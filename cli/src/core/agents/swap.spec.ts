@@ -444,6 +444,74 @@ describe('the pane-process swap', () => {
     })
   })
 
+  describe('into another row\'s home', () => {
+    const recorded = { pid: 42, executable: 'codex', startMarker: 'old' }
+    /** The row once its restart is on record: in its old home, with no process. */
+    const row = (over: Partial<RegisteredSession> = {}) => session({ engine: 'codex', codexHome: '/home-a', processIdentity: null, resumeOnly: true, ...over })
+    const into = (over: object = {}) => ({ process: recorded, row: row({ codexHome: '/home-b' }), stopping: vi.fn(), ...over })
+
+    it('stops the recorded process, which the row no longer has, in the home it ran in', async () => {
+      const { deps, swap } = setup(row())
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, into()).terminate(250)
+      // Its server is asked with the process too: how that client was started says whose server it is on.
+      expect(deps.stopNative).toHaveBeenCalledWith(row({ processIdentity: recorded }), expect.any(Function))
+      const [target, used, after] = vi.mocked(terminateDeletedAgent).mock.lastCall!
+      expect(target).toEqual(row({ processIdentity: recorded }))
+      expect(after).toBe(250)
+      // The row still has no process, and is still the one being swapped.
+      expect(used.current?.()).toBe(true)
+    })
+
+    it('says once that the old engine is stopping, in one step with the last check and before its server is asked', async () => {
+      const { deps, swap } = setup(row())
+      const calls: string[] = []
+      vi.mocked(deps.stopNative).mockImplementationOnce(async () => { calls.push('stopNative') })
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => { calls.push('signal'); return 'terminated' })
+      const stopping = vi.fn(() => { calls.push('stopping') })
+      const done = swap.paneSwapDeps(row(), place(), {}, null, () => { calls.push('current'); return true }, into({ stopping })).terminate()
+      expect(calls.slice(0, 2)).toEqual(['current', 'stopping'])
+      expect(await done).toBe('terminated')
+      expect(calls.filter(call => call !== 'current')).toEqual(['stopping', 'stopNative', 'signal'])
+    })
+
+    it('stops nothing, and does not say it is stopping, once the swap no longer holds', async () => {
+      const { deps, swap } = setup(row())
+      const target = into()
+      expect(await swap.paneSwapDeps(row(), place(), {}, null, () => false, target).terminate()).toBe('not-ours')
+      expect(target.stopping).not.toHaveBeenCalled()
+      expect(deps.stopNative).not.toHaveBeenCalled()
+      expect(terminateDeletedAgent).not.toHaveBeenCalled()
+    })
+
+    it('finds the engine gone when no process was recorded', async () => {
+      const real = await vi.importActual<typeof import('../../lib/deleteAgentFallback.js')>('../../lib/deleteAgentFallback.js')
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(real.terminateDeletedAgent)
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+      const { swap } = setup(row())
+      expect(await swap.paneSwapDeps(row(), place(), {}, null, () => true, into({ process: null })).terminate()).toBe('gone')
+      expect(kill).not.toHaveBeenCalled()
+    })
+
+    it('prepares the history of the home the launch goes to', async () => {
+      const { deps, swap } = setup(row())
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, into()).prepareResume!()
+      expect(deps.prepareSessionResume).toHaveBeenCalledExactlyOnceWith(row({ codexHome: '/home-b' }), expect.any(Function))
+    })
+
+    it.each(['claude', 'codex'] as const)('marks where the new %s engine\'s writing begins in that home\'s file', (engine) => {
+      const folder = mkdtempSync(join(tmpdir(), 'swap-into-'))
+      try {
+        const there = join(folder, 'there.jsonl'), here = join(folder, 'here.jsonl')
+        writeFileSync(there, '{"type":"user"}\n')
+        writeFileSync(here, '{"type":"user"}\n{"type":"assistant"}\n')
+        const note = vi.fn()
+        const { swap } = setup(row({ engine }), { relaunchMarks: { note } })
+        swap.paneSwapDeps(row({ engine, transcriptPath: here }), place(), {}, null, () => true, into({ row: row({ engine, transcriptPath: there }) })).relaunching!()
+        expect(note).toHaveBeenCalledExactlyOnceWith('s1', 16, true)
+      } finally { rmSync(folder, { recursive: true, force: true }) }
+    })
+  })
+
   it('reads the live process\'s bypass flag, and says no when it cannot find the process', async () => {
     const { swap } = setup()
     expect(await swap.liveBypassPermission(session())).toBe(false)
