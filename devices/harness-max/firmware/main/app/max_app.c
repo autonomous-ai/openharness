@@ -303,8 +303,9 @@ void pro_app_note_update(void)
 // The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
 // nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
 // ends with it: reached, the agent's page; refused, the card with the daemon's words (max_feed_voice_result).
-void pro_app_voice_result(int kind, const char *text)
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
+    (void)upload_id;   // the Max's recorder makes its own id and keeps none here: its result path is as it was
     const bool open = pro_voice_open();
     if (open) {
         // Before the close, as the Pro's s_result_arriving (#4943): a render step between the close and the lock

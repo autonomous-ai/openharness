@@ -149,7 +149,9 @@ enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };
 // The reply to the recording pro_cable_voice_begin started (a reply for another upload id is dropped).
 // PRO_VOICE_OK: `text` is the agent id it was routed to ("" if none). pro_cable already sent voice.confirm when the
 // daemon asked for one. PRO_VOICE_ERROR: `text` is the daemon's message ("" if none). Either ends the voice state.
-void pro_app_voice_result(int kind, const char *text);
+// `upload_id`: the reply's (NULL: none named). One that names another recording than the one opened last is dropped:
+// the cable holds the last turn's id until the next voice.begin goes out, and that turn's late reply must not end the next.
+void pro_app_voice_result(int kind, const char *text, const char *upload_id);
 // The words of the open turn for Talk (#5666), checked by pro_cable: whole UTF-8 (cut at the last whole character before
 // a bad byte), every control byte a space, the newest PRO_WORDS_MAX - 1 bytes from a word's start, and `stable` (the
 // confirmed bytes, drawn in ink) on a character's start within it. voice.partial: n >= 1, PRO_WORDS_LIVE, or

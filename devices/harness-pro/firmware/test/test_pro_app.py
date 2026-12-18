@@ -1869,11 +1869,11 @@ static void pro_app_test_voice_gate(void) {
 static void pro_app_test_voice_paths(void) {
     to_talk();
     CHECK(top() == POD_V_TALK && V.open);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
     CHECK(!V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Didn't catch that"));
     // A reply nobody waits for changes nothing
     pro_app_notice("x"); U.notice_on = false;
-    pro_app_voice_result(PRO_VOICE_ERROR, "stale");
+    pro_app_voice_result(PRO_VOICE_ERROR, "stale", NULL);
     CHECK(!U.notice_on);
     // A refused recorder: Talk is left, a notice says so
     setup();
@@ -1933,7 +1933,7 @@ static void voice_words_then_sent(void) {
         CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 0);
         const uint32_t at = now;
         pro_app_voice_words(up, 0, "Open a new pull request for the login.", 38, PRO_WORDS_FINAL);
-        pro_app_voice_result(PRO_VOICE_OK, "a1");
+        pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         if (turn_begins) pro_app_turn("a1", "started", "Reading", 0);   // at once: the words still show first
         now = at + POD_LIVE_FINAL_MS - 1;
         render();
@@ -1962,7 +1962,7 @@ static void late_partial_of_the_last_turn(void) {
     snprintf(LATE_A, sizeof LATE_A, "%s", V.upload);
     pro_app_voice_words(LATE_A, 11, "the last turn", 0, PRO_WORDS_LIVE);
     CHECK(U.nav.live.n == 11);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");   // turn A ends; Talk goes back to a1's room
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);   // turn A ends; Talk goes back to a1's room
     CHECK(top() == POD_V_AGENT && !V.open);
     LATE_BEGINS = LATE_N = -1;
     AFTER_GIVE = late_partial_lands;
@@ -1971,6 +1971,26 @@ static void late_partial_of_the_last_turn(void) {
     CHECK(top() == POD_V_TALK && strcmp(V.upload, LATE_A) && !strcmp(U.nav.live.upload, V.upload));
     pro_app_voice_words(V.upload, 1, "Open", 0, PRO_WORDS_LIVE);
     CHECK(U.nav.live.n == 1 && !strcmp(U.nav.live.text, "Open"));
+}
+
+// The last turn's late voice.transcript or voice.error on the next Talk (#5666 review): turn A ended with no abort (its
+// turn began: voice_reached), so the cable still holds A's id until B's voice.begin goes out. A's reply then names A: B's
+// voice stays open and Talk stays up. B's own reply ends it.
+static void late_result_of_the_last_turn(void) {
+    for (int kind = 0; kind < 2; kind++) {
+        to_talk();
+        char a[24];
+        snprintf(a, sizeof a, "%s", V.upload);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+        pro_app_turn("a1", "started", "Reading", 0);   // A's words reached it: the voice ends quietly, no abort
+        CHECK(!V.open && top() == POD_V_AGENT);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");   // Talk B, recording
+        CHECK(V.open && top() == POD_V_TALK && strcmp(V.upload, a));
+        pro_app_voice_result(kind ? PRO_VOICE_ERROR : PRO_VOICE_OK, kind ? "Didn't catch that" : "a1", a);
+        CHECK(V.open && top() == POD_V_TALK && !U.notice_on);
+        pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", V.upload);
+        CHECK(!V.open && top() == POD_V_AGENT && U.notice_on);
+    }
 }
 
 // The finger rules: a second finger, a lost sample or the touch that wakes the screen is never a tap.
@@ -4356,7 +4376,7 @@ static void reply_sent(void) {
 }
 static void result_in_the_gap(int kind, const char *text) {
     TICK_IN_CLOSE = true;
-    pro_app_voice_result(kind, text);
+    pro_app_voice_result(kind, text, NULL);
     CHECK(LOCK_DEPTH == 0 && !TICK_IN_CLOSE && !V.open);   // the tick ran in the gap
 }
 // Reached: the agent's page, not c1 back with Reply.
@@ -4714,7 +4734,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
-        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"voice_words_then_sent", voice_words_then_sent}, {"late_partial_of_the_last_turn", late_partial_of_the_last_turn}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
+        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"voice_words_then_sent", voice_words_then_sent}, {"late_partial_of_the_last_turn", late_partial_of_the_last_turn}, {"late_result_of_the_last_turn", late_result_of_the_last_turn}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
         {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},

@@ -1190,14 +1190,14 @@ static void handle_voice_transcript(const char *agent_id, const cJSON *p)
         msg_string(&root, "agentId", agent_id);
         send_json(root);
     }
-    pro_app_voice_result(PRO_VOICE_OK, agent_id ? agent_id : "");
+    pro_app_voice_result(PRO_VOICE_OK, agent_id ? agent_id : "", str_of(p, "uploadId"));
 }
 
 static void handle_voice_error(const cJSON *p)
 {
     if (!upload_matches(str_of(p, "uploadId"))) return;
     const char *message = cut_of(p, "message", s_verb, sizeof s_verb);
-    pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "");
+    pro_app_voice_result(PRO_VOICE_ERROR, message ? message : "", str_of(p, "uploadId"));
 }
 
 // A toast with no words has nothing to show: refused and counted.

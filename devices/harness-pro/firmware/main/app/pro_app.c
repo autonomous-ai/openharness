@@ -84,7 +84,7 @@ static int s_fxn;
 // Under the lock: a voice start is queued or its pro_voice_begin has not returned. Until then no voice is no voice yet,
 // not none: the tick's R11 leaves Talk and a Reply alone.
 static bool s_begin_pending;
-static char s_begin_upload[24];   // the id the pending begin records under (settle makes it, voice_begin_effect uses it)
+static char s_begin_upload[24];   // the id the last begin records under (settle makes it; voice_begin_effect and a reply use it)
 // Under the lock: pro_app_voice_result has closed the voice (or is about to) and has not applied the result yet. The
 // voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
 // its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result and voice_reached, on the cable_link
@@ -837,9 +837,13 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
 
 const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL, false); }
 
-void pro_app_voice_result(int kind, const char *text)
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
+    pro_app_lock();
+    const bool other = upload_id && strcmp(upload_id, s_begin_upload);   // the last turn's, late (#5666)
+    pro_app_unlock();
+    if (other) return;
     pro_app_lock();
     s_result_arriving = true;   // before the close: the tick must not end the Reply or Talk this result ends (#4943)
     pro_app_unlock();

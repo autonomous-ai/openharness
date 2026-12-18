@@ -133,7 +133,10 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 }
 void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
-void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
+{
+    ev_t *e = add(EV_VOICE, upload_id); e->n1 = kind; put(e->a, text);
+}
 void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
 {
     ev_t *e = add(EV_WORDS, upload_id); e->n1 = n; put(e->a, text); e->n2 = stable; e->n3 = state;
@@ -2871,7 +2874,7 @@ static void voice_partial_in(void)
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
     CHECK(nev == 2 && evs[0].kind == EV_WORDS && evs[0].n3 == PRO_WORDS_FINAL && evs[0].n1 == 0);
     CHECK(!strcmp(evs[0].a, "Open a new pull request.") && evs[0].n2 == 24 && evs[1].kind == EV_VOICE && evs[1].n1 == PRO_VOICE_OK);
-    CHECK(!strcmp(evs[0].id, "up1"));
+    CHECK(!strcmp(evs[0].id, "up1") && !strcmp(evs[1].id, "up1"));   // pro_app matches the result on its Talk's upload too
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\"}");
     CHECK(nev == 1 && evs[0].kind == EV_VOICE);
@@ -2891,9 +2894,13 @@ static void voice_partial_in(void)
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
     CHECK(nev == 0);
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
+    CHECK(nev == 0);
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL) && pro_cable_voice_abort("up2", "discarded"));
     reset();
     feed("{\"t\":\"voice.partial\",\"uploadId\":\"up2\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up2\",\"message\":\"Didn't catch that\"}");
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up2\",\"agentId\":\"a\",\"text\":\"x\"}");
     CHECK(nev == 0);
     // a cancel of an older upload leaves the open one
     CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL) && pro_cable_voice_cancel("up2"));

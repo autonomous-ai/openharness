@@ -298,6 +298,19 @@ static void in_roster(void) {
     CHECK(top() == POD_V_TALK && !U.notice_on);
     CHECK(!strcmp(REC.lang, "vi") && strlen(REC.upload) == 16);   // the language setting travels with the clip
 }
+// The caller's id (#5666): pro_app opens Talk with the recording's upload id, and the recorder and the wire's voice.begin
+// carry exactly it. With none, the recorder makes one.
+static void begin_takes_the_callers_id(void) {
+    situation();
+    pro_voice_begin("a1", NULL, "0123456789abcdef");
+    CHECK(pro_voice_open() && !strcmp(REC.upload, "0123456789abcdef") && wire_is("begin"));
+    CHECK(!strcmp(CAB.wire, "begin 0123456789abcdef;"));
+    pro_voice_end(false); sender_done(); pro_voice_close();
+    situation(); to_agent(1);
+    press();   // through pro_app: the id its Talk was bound to is the one recorded
+    CHECK(recording_for("a2") && strlen(REC.upload) == 16 && !strcmp(REC.upload, U.nav.live.upload));
+    CHECK(strcmp(REC.upload, "0123456789abcdef"));
+}
 static void library_only(void) {   // an agent only the library lists: no pane, no roster row
     situation();
     pro_library_row_t lib[1] = {{"lib-7", "Library", "claude", "Mac", "idle", 5}};
@@ -373,10 +386,10 @@ static void late_result_after_turn_start(void) {
     press(); mic_opens();
     tap(POD_A_TALK, 0); sender_done();
     pro_app_turn("a1", "started", "", 0);
-    pro_app_voice_result(PRO_VOICE_OK, "a1");
+    pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && top() == POD_V_AGENT && !U.notice_on);
     CHECK(!pod_model_find(&U.model, "a1")->sent);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", NULL);
     CHECK(LOCK_DEPTH == 0 && !pro_voice_open() && top() == POD_V_AGENT && !U.notice_on);
 }
 // No turn of the voice's agent after the send: another agent's turn, or a heartbeat of a turn that was running before the
@@ -429,7 +442,7 @@ static void send_and_reply(void) {
     tap(POD_A_TALK, 0);
     CHECK(REC.stops == 1 && pro_voice_waiting() && pro_voice_open() && top() == POD_V_TALK && U.nav.sending);   // the voice screen, sending
     sender_done();
-    pro_app_voice_result(PRO_VOICE_OK, "a1");
+    pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
     CHECK(!pro_voice_open() && !pro_voice_waiting() && CAB.cancels == 0);
     const pod_agent_t *sent = pod_model_find(&U.model, "a1");   // Working at once, before its turn starts
     CHECK(sent && sent->sent && pod_model_eff(&U.model, sent) == POD_WORKING);
@@ -447,7 +460,7 @@ static void error_is_a_notice(void) {
     situation(); to_agent(0);
     press(); mic_opens();
     tap(POD_A_TALK, 0); sender_done();
-    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
     CHECK(!pro_voice_open() && U.notice_on && !strcmp(U.notice, "Didn't catch that") && top() == POD_V_AGENT);
     CHECK(!pod_model_find(&U.model, "a1")->sent);   // nothing was sent: the state is the daemon's
 }
@@ -455,7 +468,7 @@ static void error_is_a_notice(void) {
 static void error_mid_recording(void) {
     situation(); to_agent(0);
     press(); mic_opens();
-    pro_app_voice_result(PRO_VOICE_ERROR, "Quota");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Quota", NULL);
     CHECK(!pro_voice_open() && REC.aborts == 1 && REC.aborts_quiet == 1 && top() == POD_V_AGENT && U.notice_on);
 }
 // R12: stopped before the recorder ever started = nothing recorded, "Not sent".
@@ -634,7 +647,7 @@ static void discard_mid_begin(void) {
     for (int step = 2; step <= 5; step++) {
         situation(); to_agent(0);
         press(); mic_opens(); tap(POD_A_TALK, 0); sender_done();
-        pro_app_voice_result(PRO_VOICE_OK, "a1");
+        pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         CAB.wire[0] = 0;
         STEP_AT = step; STEP_DO = button_discards;
         pro_voice_begin("a1", NULL, NULL);
@@ -656,7 +669,7 @@ static void pending_mid_begin(void) {
     for (int step = 2; step <= 4; step++) {
         situation(); to_agent(0);
         press(); mic_opens(); tap(POD_A_TALK, 0); sender_done();
-        pro_app_voice_result(PRO_VOICE_OK, "a1");
+        pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
         CHECK(REC.mic_tried);
         STEP_AT = step; STEP_DO = pending_now;
         pro_voice_begin("a1", NULL, NULL);
@@ -804,7 +817,7 @@ static void reply_needs_off(void) {
 static void reply_reached(void) {
     situation();
     reply_sent("a2");
-    pro_app_voice_result(PRO_VOICE_OK, "a2");
+    pro_app_voice_result(PRO_VOICE_OK, "a2", NULL);
     CHECK(!pro_voice_open() && !pod_ui_replying(&U) && !pod_ui_card_up(&U) && !pod_ui_talking(&U));
     CHECK(!strcmp(U.nav.stack[U.nav.depth - 1].agent, "a2") && !pod_model_find(&U.model, "a2")->sent);
 }
@@ -827,14 +840,14 @@ static void reply_turn_start_ends_lost_result(void) {
 static void reply_unheard(void) {
     situation();
     reply_sent("a2");
-    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
     CHECK(!pro_voice_open() && on_page() && !strcmp(U.model.needs.again, "c1") && !U.notice_on);
 }
 // Any other error: the page, and its words in the pill for 3 s.
 static void reply_error(void) {
     situation();
     reply_sent("a2");
-    pro_app_voice_result(PRO_VOICE_ERROR, "Quota");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Quota", NULL);
     CHECK(!pro_voice_open() && on_page() && !U.model.needs.again[0]);
     CHECK(U.notice_on && !strcmp(U.notice, "Quota") && U.notice_until == now + 3000);
 }
@@ -896,7 +909,7 @@ int main(int argc, char **argv) {
         {"voice_link_drop_ends_talk", voice_link_drop_ends_talk},
         {"voice_link_drop_while_waiting", voice_link_drop_while_waiting}, {"talk_over_in_tick", talk_over_in_tick},
         {"restart_ends_talk", restart_ends_talk}, {"restart_while_waiting", restart_while_waiting},
-        {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick},
+        {"begin_is_atomic_to_the_tick", begin_is_atomic_to_the_tick}, {"begin_takes_the_callers_id", begin_takes_the_callers_id},
         {"link_lost_mid_start_leaves_no_stream", link_lost_mid_start_leaves_no_stream},
         {"link_drop_mid_start_no_pill", link_drop_mid_start_no_pill},
         {"discard_mid_begin", discard_mid_begin}, {"pending_mid_begin", pending_mid_begin},

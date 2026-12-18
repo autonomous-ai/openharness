@@ -313,7 +313,7 @@ static void answer_voice(void)
 {
     if (!V.open) return;
     const bool ok = V.waiting && rnd() % 3;
-    pro_app_voice_result(ok ? PRO_VOICE_OK : PRO_VOICE_ERROR, ok ? agent_id[roster_agent] : rnd() % 2 ? "Didn't catch that" : "Quota");
+    pro_app_voice_result(ok ? PRO_VOICE_OK : PRO_VOICE_ERROR, ok ? agent_id[roster_agent] : rnd() % 2 ? "Didn't catch that" : "Quota", NULL);
     g_results++;
 }
 
