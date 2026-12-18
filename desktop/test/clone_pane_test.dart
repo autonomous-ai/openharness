@@ -471,6 +471,7 @@ void main() {
     await mount(tester, before);
     await _startFromRepository(tester);
     final creationId = first.clones.single.$1['creationId'];
+    final engine = first.clones.single.$1['engine'];
     final index = before.panes.indexWhere((pane) => pane.clone != null);
     await tester.pumpWidget(const SizedBox());
     first.endClones();
@@ -506,7 +507,7 @@ void main() {
     await tester.tap(find.byKey(const Key('clone-pane-retry')));
     await tester.pump();
     final retried = machine.clones.single.$1;
-    expect(retried['engine'], 'codex');
+    expect(retried['engine'], engine);
     expect(retried['projectSource'], 'remote');
     expect(retried['repositoryUrl'], 'owner/big-repo');
     expect(retried['creationId'], isNot(creationId));

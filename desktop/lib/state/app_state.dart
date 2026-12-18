@@ -16206,10 +16206,71 @@ class AppNotifier extends ChangeNotifier {
 
   /// Retry on a failed clone tile: a new start with the same choices, in
   /// the same tile.
-  void retryClonePane(int paneId) =>
-      _cloneFollows[paneId]?.retry(_newCreationId());
+  void retryClonePane(int paneId) {
+    _cloneFollows[paneId]?.retry(_newCreationId());
+    _saveClonePanes();
+  }
 
-  void _followClone(TerminalPane pane) {
+  /// Whether this run has read the saved clone tiles: until it has, a save
+  /// would write over the ones a restore is about to bring back.
+  bool _clonePanesRead = false;
+
+  /// The clone tiles on the desk, saved apart from it ([PaneLayoutStore.saveClonePanes]).
+  void _saveClonePanes() {
+    final store = _paneLayout;
+    if (store == null || !_clonePanesRead) return;
+    unawaited(
+      store.saveClonePanes([
+        for (final tab in swarms)
+          if (!isDraftSwarm(tab.id))
+            for (final (index, pane) in tab.panes.indexed)
+              if (pane.clone case final clone?)
+                ClonePaneRecord(
+                  machineId: clone.machineId,
+                  swarmId: tab.id,
+                  index: index,
+                  creationId: clone.creationId,
+                  repository: clone.repository,
+                  engine: clone.engine,
+                ),
+      ]),
+    );
+  }
+
+  /// The clone tiles saved for [restored]'s tabs, back where they were, each
+  /// asking its machine how its start went. A record whose tab is gone goes
+  /// with it.
+  void _restoreClonePanes(List<Swarm> restored, List<ClonePaneRecord> records) {
+    final ordered = [...records]..sort((a, b) => a.index - b.index);
+    final tiles = <TerminalPane>[];
+    for (final record in ordered) {
+      final tab = restored.where((tab) => tab.id == record.swarmId).firstOrNull;
+      if (tab == null || tab.isCompanions || tab.isDevices) continue;
+      final pane = TerminalPane(
+        id: _nextPaneId++,
+        machineId: record.machineId,
+        clone: ClonePane(
+          machineId: record.machineId,
+          creationId: record.creationId,
+          repository: record.repository,
+          repositoryUrl: record.repository,
+          choices: {
+            'engine': record.engine,
+            'projectSource': 'remote',
+            'repositoryUrl': record.repository,
+          },
+        ),
+      );
+      tab.panes.insert(record.index.clamp(0, tab.panes.length), pane);
+      tab.focusedPaneId ??= pane.id;
+      tiles.add(pane);
+    }
+    for (final pane in tiles) {
+      _followClone(pane, resume: true);
+    }
+  }
+
+  void _followClone(TerminalPane pane, {bool resume = false}) {
     final follow = ClonePaneFollow(
       clone: pane.clone!,
       request: (type, payload, timeout) =>
@@ -16223,7 +16284,7 @@ class AppNotifier extends ChangeNotifier {
     );
     _cloneFollows.remove(pane.id)?.dispose();
     _cloneFollows[pane.id] = follow;
-    follow.start();
+    resume ? follow.resume() : follow.start();
   }
 
   /// The agent a clone tile's start made goes into that same tile: same id,
@@ -21157,6 +21218,7 @@ class AppNotifier extends ChangeNotifier {
       _layoutSaveHeld = true;
       return;
     }
+    _saveClonePanes();
     final saved = swarms.where((swarm) => !isDraftSwarm(swarm.id)).toList();
     if (saved.isEmpty) return;
     final savedActive = isDraftSwarm(activeSwarmId)
@@ -21224,6 +21286,10 @@ class AppNotifier extends ChangeNotifier {
         loaded != null &&
         !PaneLayoutStore.restorableFor(loaded, currentUser?.id);
     final saved = foreign ? null : loaded;
+    final clonePanes = saved == null
+        ? const <ClonePaneRecord>[]
+        : await store.loadClonePanes();
+    _clonePanesRead = true;
     final known = foreign
         ? const <(String, String)>[]
         : await store.loadMonitorHarnesses(saved);
@@ -21390,6 +21456,7 @@ class AppNotifier extends ChangeNotifier {
         swarms
           ..clear()
           ..addAll(restored);
+        _restoreClonePanes(restored, clonePanes);
         _activeSwarmId = restored.any((s) => s.id == saved['activeId'])
             ? saved['activeId'] as String
             : restored.first.id;

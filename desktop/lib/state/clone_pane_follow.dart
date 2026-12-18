@@ -64,6 +64,10 @@ class ClonePaneFollow extends ChangeNotifier {
 
   void start() => unawaited(_create(_epoch));
 
+  /// Follows a start made before the app restarted: asks how it went rather
+  /// than starting it again.
+  void resume() => unawaited(_status(_epoch));
+
   /// Starts again after a failure, in the same tile: a new start
   /// ([creationId]) with the same choices.
   void retry(String creationId) {
