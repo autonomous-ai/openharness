@@ -34,7 +34,7 @@ enum CloneOnDesk { notYet, held, refused }
 
 /// A tile that stands for a start from a repository before its agent exists:
 /// the tile's own record, so the agent fills the same tile when the clone
-/// ends. [choices] are `createAgent`'s, sent again by Retry; [split] and
+/// ends. [choices] are `createAgent`'s ([startedHere]); [split] and
 /// [placement] are where Choose folder opens New Harness.
 class ClonePane {
   ClonePane({
@@ -50,9 +50,10 @@ class ClonePane {
     this.onDesk = CloneOnDesk.notYet,
   });
 
-  /// This window pressed Start: it announces and counts what the start made.
-  /// False for a tile from the desk, started on another computer or before
-  /// a restart.
+  /// This window pressed Start: it announces and counts what the start made,
+  /// and [choices] are the person's, whole, so Retry sends them again. False
+  /// for a tile from the desk, started on another computer or before a
+  /// restart: it has the engine and the repository alone, and Retry asks.
   final bool startedHere;
 
   final String machineId;

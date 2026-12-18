@@ -16178,8 +16178,8 @@ class AppNotifier extends ChangeNotifier {
     return null;
   }
 
-  /// Retry on a failed clone tile: a new start with the same choices, in
-  /// the same tile.
+  /// Retry on a failed clone tile this window started: a new start with the
+  /// same choices, in the same tile.
   void retryClonePane(int paneId) {
     final follow = _cloneFollows[paneId];
     if (follow == null) return;
@@ -21323,6 +21323,16 @@ class AppNotifier extends ChangeNotifier {
     _placeSharedPanesSoon();
   }
 
+  /// A start made elsewhere, as the desk tells it: no task, no model.
+  static ClonePane _cloneFromDesk(DeskCloneRef ref) => ClonePane(
+    machineId: ref.machineId,
+    creationId: ref.creationId,
+    repository: ref.repository,
+    repositoryUrl: ref.repository,
+    choices: {'engine': ref.engine},
+    onDesk: CloneOnDesk.held,
+  );
+
   /// The clones [tab] holds that [swarm] lacks, each in its place among the
   /// tab's agents and clones, followed as a start made elsewhere. A clone
   /// of [leaving]'s machine and repository is a Retry of it: that tile takes
@@ -21345,25 +21355,14 @@ class AppNotifier extends ChangeNotifier {
           .firstOrNull;
       if (retried != null) {
         leaving.remove(retried);
-        retried.clone!.creationId = ref.creationId;
+        retried.clone = _cloneFromDesk(ref);
         _followClone(retried, resume: true);
         continue;
       }
       final pane = TerminalPane(
         id: _nextPaneId++,
         machineId: ref.machineId,
-        clone: ClonePane(
-          machineId: ref.machineId,
-          creationId: ref.creationId,
-          repository: ref.repository,
-          repositoryUrl: ref.repository,
-          onDesk: CloneOnDesk.held,
-          choices: {
-            'engine': ref.engine,
-            'projectSource': 'remote',
-            'repositoryUrl': ref.repository,
-          },
-        ),
+        clone: _cloneFromDesk(ref),
       );
       // Before the first tile the desk lists after it, or at the end.
       final after = {for (final tile in tiles.skip(index + 1)) tile.key};

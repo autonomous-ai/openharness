@@ -22,7 +22,9 @@ import 'window_chrome.dart';
 import '../browser/browser_panel.dart';
 import '../clipboard/image_bytes.dart';
 import '../core/runtime_platform.dart';
+import '../core/github_repository.dart';
 import '../core/models.dart' show AgentBrowser, ConnectionStatus;
+import '../core/project_folder.dart' show ProjectFolderRequest;
 import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
@@ -2441,6 +2443,37 @@ class _PaneContent extends StatelessWidget {
   onOpenModels;
   final void Function(int paneId, PaneResizeAxis axis)? onSplitPane;
 
+  /// Retry on a clone tile this window did not start, or not in this run: it
+  /// has the repository and the agent, never the task or the model (the desk
+  /// does not carry them), so New Harness opens on what it has and the person
+  /// sees what will start. Once that starts this tile goes; closed without a
+  /// start, it stays.
+  Future<void> _retryClone(
+    BuildContext context,
+    ClonePane clone,
+    String swarmId,
+  ) async {
+    final failed = clone.creationId;
+    final repository = GitHubRepository.parse(clone.repository);
+    final result = await showNewAgentDialog(
+      context,
+      notifier,
+      clone.machineId,
+      source: 'clone_pane',
+      initialEngine: clone.engine,
+      initialProjectFolder: repository == null
+          ? null
+          : ProjectFolderRequest.remote(repository),
+      swarmId: swarmId,
+    );
+    // Not a tile that took another computer's Retry meanwhile: that start is
+    // running, and closing its tile would stop it.
+    if (result == NewAgentDialogResult.created &&
+        pane.clone?.creationId == failed) {
+      await notifier.closePane(pane.id, swarmId: swarmId);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     TerminalFontScope.watch(context);
@@ -2496,7 +2529,9 @@ class _PaneContent extends StatelessWidget {
                   progress: follow?.progress,
                   supportsCancel: follow?.supportsCancel ?? false,
                   onCancel: follow?.cancelling == true ? null : close,
-                  onRetry: () => notifier.retryClonePane(pane.id),
+                  onRetry: clone.startedHere
+                      ? () => notifier.retryClonePane(pane.id)
+                      : () => unawaited(_retryClone(context, clone, swarmId)),
                   // New Harness on the same machine and choices, for a folder
                   // that is there already; the tile it replaces goes. The
                   // tile that is its tab's only pane takes its tab with it,
