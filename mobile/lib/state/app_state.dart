@@ -11276,6 +11276,8 @@ class AppNotifier extends ChangeNotifier {
       if (window == null || agentId == null) {
         throw StateError('shared window not live');
       }
+      // As a read ([_readSharedChat]): a carrying computer that does not pass chat is not asked.
+      if (!window.chat) throw const ChatUnavailable();
       final answer = await window.request(_sharedChatSend, {
         'agentId': agentId,
         'content': text.trimRight(),
@@ -11341,6 +11343,7 @@ class AppNotifier extends ChangeNotifier {
     WsRequestTimeout() => 'no answer',
     // [SharedWindow.request]'s, unless live.
     StateError() => 'not live',
+    ChatUnavailable() => 'not passed',
     FormatException() => 'bad answer',
     _ => 'other',
   };

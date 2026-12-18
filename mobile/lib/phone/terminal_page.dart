@@ -23,6 +23,7 @@ import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
+import 'package:harness_mobile/chat/chat_transcript.dart' show ChatLoad;
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/engine_sign_in.dart';
@@ -3638,10 +3639,15 @@ class _TerminalPageState extends State<TerminalPage>
                           else if (chat != null && shared && sharedChatWritable)
                             ListenableBuilder(
                               listenable: chat,
-                              builder: (context, _) => ChatComposer(
-                                working: chat.working,
-                                onSend: _sendSharedChat,
-                              ),
+                              // An owner's or a carrying computer from before shared chat takes no message
+                              // either: nothing to type under its notice.
+                              builder: (context, _) =>
+                                  chat.load == ChatLoad.unavailable
+                                  ? const SizedBox.shrink()
+                                  : ChatComposer(
+                                      working: chat.working,
+                                      onSend: _sendSharedChat,
+                                    ),
                             )
                           else if (chat != null && !shared)
                             ListenableBuilder(
