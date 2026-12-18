@@ -308,6 +308,13 @@ describe('profileHome', () => {
     expect(claudeHomeListed(join(own, '..', '..', 'elsewhere'), options)).toBe(false)
     expect(claudeHomeListed(home, options)).toBe(false)
     expect(claudeHomeListed(join(home, 'not-listed'), options)).toBe(false)
+    // As the core asks it: of its own home and environment.
+    const before = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = work
+    try { expect([claudeHomeListed(work), claudeHomeListed(join(home, 'not-listed'))]).toEqual([true, false]) } finally {
+      if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = before
+    }
   })
 
   // One on a volume that is gone would hold the core for as long as the system waits for it, whichever home was asked for.
