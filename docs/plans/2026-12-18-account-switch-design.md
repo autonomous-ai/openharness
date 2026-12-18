@@ -77,13 +77,16 @@ Seen with the real CLIs, made-up accounts and loopback only:
 - Either engine's old process must be gone first: Claude Code's "continue automatically" stays armed, and a running
   Codex stays on the old account.
 
-**Not known:** whether the labs' servers take one account's conversation from another.
+**Whether the labs' servers take one account's conversation from another:**
 
-- **Claude Code:** one real check with Ken's two accounts, before part 3's pull request: a conversation carried from one
-  to the other goes on, and the usage counts on the second. If the server refuses, Claude Code rings with no switch and
-  this design comes back.
-- **Codex:** not checked before it ships. If the server refuses, the row says `Codex can't continue this conversation on
-  <B>`, with `Go back to <A>`, and the count says `server_refused`.
+- **Claude Code: yes,** checked by the PO on 2026-12-18 with Ken's two accounts, in throwaway homes. A session copied
+  from the first to the second and resumed by its id, with the variable below, went on under the same id with no error.
+  Without the variable, "This session belongs to another account" showed. Not checked: that the usage counts on the
+  second.
+- **On a destination at its own limit** the resumed turn ends in `You've hit your weekly limit`, an error. So a
+  destination's usage is read before anything is copied.
+- **Codex: not known,** and not checked before it ships. If the server refuses, the row says `Codex can't continue this
+  conversation on <B>`, with `Go back to <A>`, and the count says `server_refused`.
 
 ## Approaches
 
@@ -211,7 +214,8 @@ One at a time on a machine. For an agent:
 2. **Wait until it is idle:** not working, not waiting on the person, no unsent text. Unsent text is never thrown away:
    the row says `Send or clear your text first`. An automatic switch also leaves an agent with background commands
    alone, since a restart ends them: it shows the choice, with `2 background commands will stop`.
-3. **Check the destination again:** still signed in, still the next account. If not, choose again.
+3. **Check the destination again:** still signed in, still the next account, and its usage read afresh shows room. If
+   not, choose again, before anything is copied or closed. With no answer to that reading in 5 s, its last one decides.
 4. **Copy the session's files** into the new folder, each written beside its place and renamed into it. The old process
    only reads by then, so nothing is closed yet.
    - Claude Code: the transcript, its `subagents` and `tool-results`, `tasks/<id>` and `file-history/<id>`;
@@ -452,9 +456,9 @@ One pull request each, in this order:
    code.
 2. **CLI:** the accounts service: accounts, identity, order, the person's setup in the folders Harness makes, the stop,
    the choice, the switch, cooldowns and their exchange. Nothing offers a switch yet.
-3. **Devices:** the dial's choice, the pane stops taken from the service, the counters (backend first). **Its pull
-   request waits for the real Claude Code check, and so does part 4's.**
-4. **Desktop and phone:** the screen, the switcher, the choice, the pane's line. The same gate.
+3. **Devices:** the dial's choice, the pane stops taken from the service, the counters (backend first). The real Claude
+   Code check it waited for has passed.
+4. **Desktop and phone:** the screen, the switcher, the choice, the pane's line.
 5. **Automatic:** the setting, off by default with its warning, and the moves it makes.
 
 ## Cases
@@ -470,6 +474,7 @@ Each is a test that fails first, in the part that owns it.
 | Signed out, cooling down, or the same account in two folders | Skipped |
 | Room against no reading | Room first |
 | A spent reading, old, its reset ahead | Skipped |
+| The destination reached its limit since the choice was shown | Skipped before the copy; the next account, or the second line |
 | A model's weekly limit | Blocks only agents on that model |
 | Every account at its limit | The second line, first reset named |
 | The limit quoted in an answer, or in old scrollback | Nothing |

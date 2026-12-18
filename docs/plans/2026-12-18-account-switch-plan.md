@@ -548,10 +548,14 @@ export function createSwitcher(deps: SwitchDeps): {
 - **Code:** one queue; a tap goes before every automatic one. The record is saved before each step, and `said: true`
   before the message leaves. `stop: null` is a silent move (part 5): no message.
 - **Red**, with a fake door and temp folders:
-  - order: `closeLimitMenu`, `settled`, identity asked fresh, setup, copy, restart with that copy's `bytes`, then
-    `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
+  - order: `closeLimitMenu`, `settled`, identity and usage asked fresh, setup, copy, restart with that copy's `bytes`,
+    then `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
   - `draft` and `commands` (by `mayEnd: false`): nothing copied, nothing restarted, the choice stays with its `why`;
   - the destination signed out meanwhile: the next one is taken; none left: `no_account`;
+  - **the destination at its limit by its fresh usage reading** (five-hour, weekly, or the week of the agent's model),
+    its last reading having shown room: nothing is copied there, it cools down to that reading's reset, and the next one
+    is taken; none left: `no_account`, the second line, nothing closed · another model's week does not stop it · no
+    answer in 5 s: the last reading decides;
   - `changed` three times: three copies, then `busy`, nothing closed; `changed` once: one switch; the row names another
     session by then (a resume inside the engine): no second copy, the switch and its choice end, nothing closed;
   - `ran: 'old'`: `went_back`; `ran: 'new'` in another conversation: one restart back with the old home, then
@@ -817,9 +821,10 @@ export function createChoices(deps: ChoiceDeps): {
   fails, and one that comes back as another conversation · another copy in B · A to B to A · a forked Codex thread ·
   Claude's account screen not drawn on B, nor at its next restart, and drawn for a session the person resumes · an
   organization's refusal · an `apiKeyHelper` in A's `settings.json`: no choice; in B's: B is skipped, also when it is
-  added between the choice and the tap · Codex's refusal at launch and at the first turn, then `back` · a skill, an
-  agent and an MCP server of System default used on B, and one of Harness's connections there · the same models for the
-  agent and its subagents.
+  added between the choice and the tap · B at its limit by a reading newer than the choice: no file of the conversation
+  in B, the agent still on A · Codex's refusal at launch and at the first turn, then `back` · a skill, an agent and an
+  MCP server of System default used on B, and one of Harness's connections there · the same models for the agent and its
+  subagents.
 - **Depends on:** 2.16, 2.18, part 1. **Effort:** high.
 
 ### Task 2.20: End to end, the edge host, two machines and who may ask
@@ -889,7 +894,7 @@ export function createChoices(deps: ChoiceDeps): {
 
 ## Part 3: the dials, and the counters
 
-Its pull request opens as a draft and waits for [the real Claude Code check](#a-persons-check).
+The real Claude Code check it waited for has passed ([a person's check](#a-persons-check)).
 
 ### Task 3.1: The counter names, backend first
 
@@ -968,7 +973,7 @@ Its pull request opens as a draft and waits for [the real Claude Code check](#a-
 
 ## Part 4: Desktop and phone
 
-Its pull request, too, opens as a draft and waits for the real Claude Code check. An ASCII mockup of the screen, the
+An ASCII mockup of the screen, the
 strip's menu, the sign-in panel and the pane's line is confirmed by the leader before 4.3 and 4.16, as the design doc's
 checklist asks. The PO checks the lines of "Copy, exact" with it.
 
@@ -1284,10 +1289,9 @@ account, login folder or production.
 
 ### A person's check
 
-**Before part 3's pull request leaves draft, by the person with two Claude accounts, not by an agent:** a conversation
-started on the first account goes on after the switch to the second, and the second's usage moves. It runs this branch's
-build on that person's computer, after they say they are ready, and the pick is made on their dial. Refused: Claude Code
-rings with no switch and the design comes back. Codex has no such check yet (spec, Decisions).
+**Passed on 2026-12-18, by the PO with two real Claude accounts, in throwaway homes:** a conversation started on the
+first account, copied to the second and resumed by its id with the variable, goes on; without it, the account screen
+shows. Not checked: that the second's usage moves, and Codex (spec, Decisions).
 
 **Before part 4's pull request leaves draft, once, by the same person,** as the fakes can't show what the labs' pages
 do: at one computer, they add their second Claude Code account on the other, by `Sign in`. The row there shows that
@@ -1336,6 +1340,7 @@ list again on each final diff.
 | Signed out, cooling down, or the same account in two folders | 2.7 |
 | Room against no reading | 2.7 |
 | A spent reading, old, its reset ahead | 2.4, 2.7 |
+| The destination reached its limit since the choice was shown | 2.13, 2.19 |
 | A model's weekly limit | 2.5, 2.7, 5.3 |
 | Every account at its limit | 2.7, 2.23, 3.3, 4.6 |
 | The limit quoted in an answer, or in old scrollback | 2.5 |
