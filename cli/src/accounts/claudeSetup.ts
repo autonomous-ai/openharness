@@ -1,7 +1,8 @@
 /**
  * What of the person's Claude Code setup comes to an account's folder (setup.ts). The sign-in is the account's own, so no
- * key, token or helper that gives one comes, wherever it stands in their settings. Harness's hooks and permission rules
- * don't either: it installs them in each folder itself.
+ * key, token or helper that gives one comes, wherever it stands in their settings. Their MCP servers come whole, also one
+ * that holds a key: without them an agent loses its tools at a switch. Harness's hooks and permission rules don't: it
+ * installs them in each folder itself.
  */
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { hooks } from '../engines/claude/hookContract.js'
@@ -55,13 +56,16 @@ export const claudeSetup: EngineSetup = {
       for (const [name, server] of Object.entries(isRecord(root.mcpServers) ? root.mcpServers : {})) {
         if (!isConnection(server)) yield [['mcpServers', name], server]
       }
-    }, (_source, env) => join(launchHomeOf({ variable: 'CLAUDE_CONFIG_DIR', otherwise: 'home' }, null, env), '.claude.json')),
+    }, {
+      from: (_source, env) => join(launchHomeOf({ variable: 'CLAUDE_CONFIG_DIR', otherwise: 'home' }, null, env), '.claude.json'),
+      staysBehind: () => false,
+    }),
   ],
 }
 
-/** A JSON file whose values come each by its own path, as [wanted] gives them. */
+/** A JSON file whose values come each by its own path, as [wanted] gives them, but for one that [staysBehind]. */
 function jsonFile(name: string, wanted: (root: Json, folders: SetupFolders) => Iterable<[Path, unknown]>,
-  from: MergedFile['from'] = (source) => join(source, name)): MergedFile {
+  { from = (source) => join(source, name), staysBehind = holdsKey }: Partial<Pick<MergedFile, 'from'> & { staysBehind: typeof holdsKey }> = {}): MergedFile {
   return {
     name,
     from,
@@ -72,10 +76,10 @@ function jsonFile(name: string, wanted: (root: Json, folders: SetupFolders) => I
         const [key, name] = [JSON.stringify(path), path.at(-1)]
         if (Array.isArray(value)) {
           // Of a list, only the hook or the rule that holds one stays behind.
-          const kept = value.filter((item) => !holdsKey(item, name))
+          const kept = value.filter((item) => !staysBehind(item, name))
           withKey += value.length - kept.length
           if (kept.length || !value.length) keys.set(key, JSON.stringify(kept))
-        } else if (holdsKey(value, name)) withKey++
+        } else if (staysBehind(value, name)) withKey++
         else if (value !== undefined) keys.set(key, JSON.stringify(value))
       }
       return { keys, withKey }

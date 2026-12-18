@@ -67,7 +67,7 @@ const MOST = { files: 10_000, bytes: 200 * MB }
 const TRIES = 3
 /** The hash of what the account had before Harness wrote there. Nothing has it, so nothing is written over that. */
 const OWN = ''
-/** Why a server, a setting or a rule stays behind, in the log's words. */
+/** Why a setting, a hook or a rule stays behind, in the log's words. */
 const WITH_KEY = 'with a key'
 const FULL = new Set(['ENOSPC', 'EDQUOT'])
 const NOTHING_THERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP'])
@@ -193,13 +193,15 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
         const hashes = new Map(was)
         let put = 0
         for (const [key, value] of keys) {
-          const [last, next, at] = [was.get(key), sha256(value), open.at(key)]
+          // By its hash too: a key can be the name the person gave a server.
+          const name = sha256(key)
+          const [last, next, at] = [was.get(name), sha256(value), open.at(key)]
           const there = at === undefined ? undefined : sha256(at)
           if (there !== last) {
-            hashes.set(key, cut && there === next ? next : last ?? OWN)
+            hashes.set(name, cut && there === next ? next : last ?? OWN)
           } else if (there !== next) {
             open.put(key, value)
-            hashes.set(key, next)
+            hashes.set(name, next)
             put++
           }
         }
