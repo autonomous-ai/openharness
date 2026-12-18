@@ -10,7 +10,8 @@
  *   other computer of the person's it started harnesses on is told the stop, and closes them by its own record (#5693):
  *   here, a stop another computer told is in `<data>/agent-cleanup-starters.json` (lib/starterStops.ts), and what that
  *   starter started here before it closes the same way. A computer that was off or out of reach then heard no stop: as
- *   its cleanup starts, it asks each starter's computer once which of them stopped (`starters_live`).
+ *   its cleanup starts, it asks each starter's computer which of them stopped (`starters_live`), and one it did not
+ *   reach again at each of its next `START_ASK_AGAIN_LOOKS` looks.
  * - **When idle.** A harness another agent started that has sat `IDLE_CLOSE_MS` after its last answer is closed, once
  *   its screen says it is idle (`idle`): never one that works, waits for the person or holds a draft. Looked at every
  *   `LOOK_EVERY_MS`, by when its conversation last moved (`CoreApi.agents.lastActivity`), so a look costs no screen
@@ -69,6 +70,9 @@ export const SKIP_AWAY_MS = 60_000
  *  at a time, each waited for ACROSS_MS; and of each, this many starters, the newest: what `starters_live` reads. */
 export const START_ASK_COMPUTERS_MAX = 16
 export const START_ASK_IDS_MAX = 64
+/** A computer that ask did not reach is asked again, the same starters, at each of this many of the next looks, until
+ *  it answers: one that was off as this computer started may be back a minute later. A refusal is an answer. */
+export const START_ASK_AGAIN_LOOKS = 5
 /** The stops another computer told that are remembered as handled, the newest: the starters file's 64, and the start's
  *  ask of 16 computers for 64 starters each. */
 export const HANDLED_MAX = 1_088
@@ -190,6 +194,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   let firstPass: Promise<void> | null = null
   /** The start's ask of the starters' computers (`askStarters`): owed until the core could say which harnesses live. */
   let startAsk: 'owed' | 'asking' | 'asked' = 'owed'
+  /** The computers that ask did not reach, each with the starters it asked of it, and how many looks may ask again. */
+  let unreached: ReadonlyArray<[string, Set<string>]> = []
+  let looksLeft = 0
   let looking = false
   let stopped = false
 
@@ -398,6 +405,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
           failed(s, why, result)
         }
       }
+      await askAgain()
     } finally {
       looking = false
     }
@@ -460,11 +468,11 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       unwatch()
     },
   }
-  /** As the cleanup starts: each computer a live harness here was started from is asked once which of those starters
-   *  stopped, as one that stopped while this computer was off or out of reach told it nothing. Only at a start, not when
-   *  the relay comes back without one: that event is the core's alone (docs/plans/2026-12-18-cross-computer-harness-design.md,
-   *  "When B comes back"). What it says stopped closes as a told stop does, at the time it gave. False: the core could not
-   *  say which harnesses live, and nothing was asked. */
+  /** As the cleanup starts: each computer a live harness here was started from is asked which of those starters
+   *  stopped, as one that stopped while this computer was off or out of reach told it nothing; one not reached, again at
+   *  the next looks (`askAgain`). Only at a start, not when the relay comes back without one: that event is the core's
+   *  alone (docs/plans/2026-12-18-cross-computer-harness-design.md, "When B comes back"). False: the core could not say
+   *  which harnesses live, and nothing was asked. */
   const askStarters = async (): Promise<boolean> => {
     // The ledger first, as for a stop: a computer no starter on another ever started a harness on asks its core nothing.
     const remote = new Ledger(ledgerPath(core.dataDir)).latestLines().filter((line) => line.by.machineId !== line.child.machineId)
@@ -482,6 +490,14 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     }
     const computers = [...starters].slice(0, START_ASK_COMPUTERS_MAX)
     if (!computers.length) return true
+    looksLeft = START_ASK_AGAIN_LOOKS
+    await askWhichStopped(computers, false)
+    return true
+  }
+  /** Asks each of [computers] which of its starters stopped, one at a time, each waited for ACROSS_MS: what it says
+   *  stopped closes as a told stop does, at the time it gave. One not reached is asked again at the next look while
+   *  looks are left. One line, by kind. */
+  const askWhichStopped = async (computers: ReadonlyArray<[string, Set<string>]>, again: boolean): Promise<void> => {
     const stops: StarterStop[] = []
     const reaches: Reach[] = []
     for (const [machineId, ids] of computers) {
@@ -501,9 +517,15 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
         reaches.push(reachOf(error))
       }
     }
-    log(`[agent-cleanup] asked ${computers.length} other computer${computers.length === 1 ? '' : 's'} which starters stopped: ${stops.length} stopped${unanswered(reaches)}`)
+    unreached = looksLeft > 0 ? computers.filter((_, i) => reaches[i] === 'unreachable') : []
+    log(`[agent-cleanup] asked ${computers.length} other computer${computers.length === 1 ? '' : 's'}${again ? ' again' : ''} which starters stopped: ${stops.length} stopped${unanswered(reaches)}`)
     await closeStoppedElsewhere(stops)
-    return true
+  }
+  /** At a look, the computers the start's ask did not reach, until each answers or its looks have passed. */
+  const askAgain = async (): Promise<void> => {
+    if (!unreached.length) return
+    looksLeft--
+    await askWhichStopped(unreached, true)
   }
   /** As the cleanup reaches its core, at each connection: once, what another computer told while it was down; then, once,
    *  what the starters' computers say stopped meanwhile, at the first connection where the core could say which
