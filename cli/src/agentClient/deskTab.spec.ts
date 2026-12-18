@@ -372,7 +372,7 @@ describe('putting it there', () => {
 
   it('says where the harness is', () => {
     const said = (state: Added['state'], where = '"Solo"') => placedLine({ state, tab: null }, 'gpu', where)
-    expect(said('added')).toBe('The person sees it in "Solo".')
+    expect(said('added')).toBe('It is in "Solo".')
     expect(said('full')).toBe('gpu runs, but "Solo" filled meanwhile. It is in ⌘O.')
     expect(said('gone')).toBe('gpu runs, but "Solo" was closed meanwhile. It is in ⌘O.')
     expect(said('shared')).toBe('gpu runs, but "Solo" is shared with another account. It is in ⌘O.')

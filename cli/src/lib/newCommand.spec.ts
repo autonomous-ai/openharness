@@ -1086,11 +1086,11 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(createOf(socket)).not.toHaveProperty('parentAgentId')
     expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
     expect(desk.words).toEqual(['PANE_ADDED'])
-    expect(d.out).toEqual(['gpu on this computer: starting. Codex, in /work/repo.', 'The person sees it in "Solo".',
+    expect(d.out).toEqual(['gpu on this computer: starting. Codex, in /work/repo.', 'It is in "Solo".',
       'Next: harness wait gpu  (until it has answered)'])
     const json = deps(['codex', '--tab', 'solo', '--json'], makes(), { origin: async () => inPane(), desk: () => door([SOLO]) })
     expect(await newCommand(json)).toBe(0)
-    expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' }, effect: 'The person sees it in "Solo".',
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' }, effect: 'It is in "Solo".',
       next: [{ run: 'harness wait gpu', when: 'until it has answered' }] })
   })
 
@@ -1199,7 +1199,7 @@ describe('harness new: the tab it opens in (#5656)', () => {
     const d = deps([...far, '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => desk })
     expect(await newCommand(d)).toBe(0)
     expect(desk.adds).toEqual([['t-solo', { machineId: 'm1', agentId: 'a9' }]])
-    expect(d.out[1]).toBe('The person sees it in "Solo".')
+    expect(d.out[1]).toBe('It is in "Solo".')
   })
 
   it('for a person: the tab they name takes the place of ⌘O, and with none the desk is never opened', async () => {
@@ -1207,7 +1207,7 @@ describe('harness new: the tab it opens in (#5656)', () => {
     const d = deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => null, desk: () => desk })
     expect(await newCommand(d)).toBe(0)
     expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
-    expect(d.out).toEqual(['Created gpu on this computer in /work/repo.', 'The person sees it in "Solo".'])
+    expect(d.out).toEqual(['Created gpu on this computer in /work/repo.', 'It is in "Solo".'])
     const json = deps(['codex', '--tab', 'Solo', '--json'], makes(), { desk: () => door([SOLO], { filled: true }) })
     expect(await newCommand(json)).toBe(0)
     expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' },

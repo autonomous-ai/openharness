@@ -34,6 +34,14 @@ describe('harness mcp', () => {
       .toBe(`Right now:\nYou: Codex, outside Harness, on studio. Nothing can message you here.\nCan start harnesses: yes.\n\n${INSTRUCTIONS}`)
   })
 
+  // The first verb after a harness it asked for in a tab has started puts it there, and says so once (#5656).
+  it('says what whoami said beside its answer too', async () => {
+    const r = runner({ out: 'You: Codex.\n', err: 'gpu runs, but "Solo" filled meanwhile. It is in ⌘O.\n' })
+    const got = await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, deps({ run: r.run }))
+    expect((got!.result as { instructions: string }).instructions)
+      .toBe(`Right now:\nYou: Codex.\ngpu runs, but "Solo" filled meanwhile. It is in ⌘O.\n\n${INSTRUCTIONS}`)
+  })
+
   it('connects with the plain instructions when whoami fails or is slow', async () => {
     const failed = await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, deps({ run: runner({ code: 1, out: '' }).run }))
     expect((failed!.result as { instructions: string }).instructions).toBe(INSTRUCTIONS)

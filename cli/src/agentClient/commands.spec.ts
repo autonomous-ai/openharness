@@ -2088,6 +2088,29 @@ describe('a harness asked for that has not started (its engine still installing)
     expect(asker.ledger.childrenOf({ machineId: 'm', agentId: 'other' })).toMatchObject([{ child: { agentId: 'k1', creationId: 'c1' } }])
   })
 
+  it('asks after another harness\'s start no more once it is recorded, though its tab is still to come (#5656)', async () => {
+    const d = madeK1()
+    d.frames.push(frame('other', { engine: 'claude' }))
+    const h = harness(d, { desk: soloDesk('added').desk })
+    askedInSolo(h.ledger, 'other')
+    for (let i = 0; i < 3; i++) expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(d.requests.filter((r) => r.type === 'agent_create_status')).toHaveLength(1)
+  })
+
+  it('counts a start another harness recorded once, when it cannot be asked after (#5656)', async () => {
+    const d = madeK1()
+    d.frames.push(frame('other', { engine: 'claude' }))
+    const h = harness(d, { desk: soloDesk('added').desk, pane: '%other' })
+    askedInSolo(h.ledger)
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    d.extra.agent_create_status = () => { throw new AgentClientError('TIMEOUT', 'No answer.') }
+    const lead = harness(d, { desk: soloDesk('added').desk })
+    expect(await whoamiCommand(['--json'], lead.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(lead.out[0]).context.quota).toMatchObject({ open: 1, starts: 1 })
+    // Its tab is still to come: the next verb that is answered puts it there.
+    expect(lead.ledger.pendingOf({ machineId: 'm', agentId: 'lead' }, NOW)).toHaveLength(1)
+  })
+
   it('refuses a harness still to be put in its tab that starts one itself (#5656)', async () => {
     const desk = soloDesk('added')
     const h = harness(madeK1(), { desk: desk.desk, pane: '%k1' })

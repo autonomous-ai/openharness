@@ -120,6 +120,20 @@ describe('closing the harnesses a closed harness started', () => {
     expect(sessions.map((s) => s.agentId)).toEqual(['theirs', 'unknown', 'joined', 'mine'])
   })
 
+  // As every other reader of the ledger takes it (`parentOf`), and as the core's row names only a starter on this machine.
+  it('closes none by an older line, nor by one that names a starter on another computer (#5656)', async () => {
+    const ledger = new Ledger(ledgerPath(dir))
+    const startedBy = (machineId: string, by: string, agentId: string) => ledger.append({ at: NOW, depth: 1, by: { machineId, agentId: by, name: by, engine: 'claude' },
+      child: { machineId: 'm1', agentId, name: agentId } })
+    startedBy('m1', 'lead', 'handed')
+    startedBy('m1', 'someone', 'handed')
+    startedBy('m2', 'lead', 'away')
+    const { stopped, closeStarted } = setup([kid('handed', { parentAgentId: undefined }), kid('away', { parentAgentId: undefined })])
+    stopped('lead')
+    await settle()
+    expect(closeStarted).not.toHaveBeenCalled()
+  })
+
   // The core says when the record a close saved holds no conversation (lib/closeAgentService.ts `withoutConversation`):
   // the line said "Its conversation is kept." of a Codex that never bound one (docs/plans/2026-11-16-codex-help-race-design.md).
   it('says none was kept of one that had not started a conversation, and that it is kept of any other', async () => {
