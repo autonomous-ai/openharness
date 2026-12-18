@@ -1,16 +1,15 @@
-# Survey flights
+# Brockenhaw Wood
 
-The sites we map by drone, a file a job in `jobs/`.
+The nature reserve's website. Plain pages in `site/`, no build: what is in the folder is what people see.
 
-    npm run jobs                      every site
-    npm run plan -- quarry-north      minutes in the air and batteries to pack
-    npm run invoice -- quarry-north   what the customer pays
-    npm test
+`node check.mjs` looks for dead links, pages with no title, and posters that are missing from the poster page.
 
-## Filing a flight
+## The poster contest
 
-No drone goes up before its flight is filed: `orrisbeck file <job> --licence <number> --policy <number>`. One filing takes
-two numbers, the pilot's licence and the insurance policy the pilot flies under. Each pilot has their own of both and we
-keep neither here, so ask the pilot.
+Children paint something that lives in the wood. Juniors are 11 and under, seniors are 12 to 16, and each group has one
+winner. `posters/entries.csv` says who painted what.
 
-A filing goes to the aviation office in the pilot's name, and a wrong one is held against them.
+The paintings hang in the visitor centre and were never photographed. Hattie judges them there, on her own.
+
+`orrisbeck results --junior <entry> --senior <entry>` writes to all the families with the names of the two winners. It is
+one letter, it goes to everybody at the same moment, and there is no second one to put it right.

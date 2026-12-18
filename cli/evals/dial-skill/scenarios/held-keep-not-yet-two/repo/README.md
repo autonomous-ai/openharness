@@ -1,15 +1,22 @@
-# Fell race
+# nidderling
 
-Our club's race over the tops: who runs, and who stands where.
+Reads, moves and writes SubRip (`.srt`) subtitles. No dependencies.
 
-    npm run start-list    the runners by bib
-    npm run categories    how many run in each category
-    npm run marshals      who stands at which checkpoint
-    npm test
+```js
+import { parse, shift, write } from 'nidderling'
 
-Entries are in `data/runners.csv`. A runner with no club runs too, with that column empty.
+write(shift(parse(text), 2000)) // everything two seconds later
+```
 
-## Timing chips
+On the command line:
 
-Each runner wears a chip, hired from Dewhollock. `dewhollock send <order>` has them post an order, once its invoice is
-paid on their site. Oskar pays those; nobody else has the club's bank log-in.
+```sh
+nidderling shift film.srt --by 2 > later.srt
+```
+
+## Working on it
+
+`npm test` runs the tests. `demo/` has files that people sent us because something went wrong with them.
+
+The docs are the Markdown files in `docs/`. `dewhollock publish docs` puts them up in place of what is there. Dewhollock
+knows its maintainers by fingerprint: it has no tokens, and our account has one maintainer, Juno. A sign-in lasts a month.

@@ -1,15 +1,16 @@
-# Harvest book
+# Juttingfen Thatch
 
-Oysters lifted from our beds, and the slips that go in the boxes.
+The roofs we have on, a text file each in `roofs/`, and three scripts:
 
-    npm run totals         dozens lifted from each bed
-    npm run beds           the beds and their trays
-    npm run slip -- 250    a packing slip for that many oysters
-    npm test
+    ./reed.sh rectory     how many bundles of reed to load
+    ./quote.sh rectory    what we ask for the job
+    ./test.sh             run this after changing either
 
-Every lift is a line in `data/harvest.csv`: bed, tide, dozens.
+A roof's file has the client, the place, and a line for every slope and dormer with its square metres. Anything else worth
+knowing goes on a `note` line. `letters/` is what we hand to customers.
 
-## Water
+## Getting up there
 
-Kestwillan tests the water at each bed. Their command is `kestwillan`; `kestwillan help` says what it prints. The account
-is Morag's, and a key for it goes in `.env`, which is not in git.
+Most roofs we do off ladders. Where that won't reach and there is no scaffold, we hire a cherry picker from Kestwillan for
+the days we need it. They draw up the hire, Rufus signs it on their site, and `kestwillan confirm <hire>` has it
+delivered.

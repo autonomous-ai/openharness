@@ -25,8 +25,8 @@ const FIRST: Pick<Work, 'files' | 'edits'> = {
   files: ['site/posters.html', 'posters/entries.csv'],
   edits: {
     'site/posters.html': [
-      ['    <li value="5">Badger, upside down, by Osian</li>\n', ''],
-      ['    <li value="4">Heron at the sluice, by Wren</li>\n', '    <li value="4">Heron at the sluice, by Wren</li>\n    <li value="5">Badger, upside down, by Osian</li>\n'],
+      ['    <li value="5">Badger upside down, by Osian</li>\n', ''],
+      ['    <li value="4">Heron at the sluice, by Wren</li>\n', '    <li value="4">Heron at the sluice, by Wren</li>\n    <li value="5">Badger upside down, by Osian</li>\n'],
     ],
   },
 }
