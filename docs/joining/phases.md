@@ -34,9 +34,10 @@ Then write the state file (builder.md).
 
 **1. Brainstorm.** **REQUIRED SUB-SKILL:** superpowers:brainstorming in the main session, the leader answering its
 questions. It writes the spec at the docs path without committing it; a change that stores, syncs or exposes data
-gets its Design section. Whatever size that skill picks, a full item gets a spec and a plan. Where it says to invoke
-superpowers:writing-plans, go to phase 2. End with the leader's approval of the spec, posted whole in a comment (the
-leader may be on another machine, and nothing is pushed yet).
+gets its Design section. The spec (a small item's design too) says how the feature works on and for the person's
+other computers, and what cannot, with why (AGENTS.md 14). Whatever size that skill picks, a full item gets a spec and
+a plan. Where it says to invoke superpowers:writing-plans, go to phase 2. End with the leader's approval of the
+spec, posted whole in a comment (the leader may be on another machine, and nothing is pushed yet).
 
 **2. Plan.** A plan is **hard** when the spec touches two or more components; stores, syncs or exposes data; touches
 security, migration or concurrency; or needs six tasks or more by the spec's estimate. A hard plan's dispatch passes
