@@ -86,7 +86,7 @@ const heldLaunch = (detail: string): Refusal => refuse('NATIVE_LAUNCH_HELD', det
 /** Whether the computer [home] is on answers. Asked before any synchronous call on it: on Windows one on a drive that
  *  does not answer holds the core for 43 s. */
 const answers = async (home: string): Promise<boolean> => !await folderNotAnswering(home)
-export const notAnswering = (): Refusal => refuse('CWD_NOT_FOUND', 'The computer this home is on does not answer. Nothing was stopped.')
+export const notAnswering = (): Refusal => refuse('INVALID_HOME', 'The computer this home is on does not answer. Nothing was stopped.')
 
 /** The folder [home] names, whatever links or case it is spelled with; null for none. */
 function realFolder(home: string): string | null {
