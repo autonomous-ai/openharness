@@ -63,7 +63,7 @@ gives them, and the leader's answers A1-A7 (2026-12-18) to this plan's draft que
   - None of them holds content, a name, an email or an id.
 - **The guest's computer.** Each window gets a `chat` budget a minute: 120 frames and 4 MiB (`remoteWindows.ts`
   `PER_MINUTE.chat`). The window's other budgets do not change.
-- **Phone copy.** The PO checks it in the pull request.
+- **Phone copy.** The leader checks it in the pull request.
   - Chat unavailable: `Update Harness on the owner's computer`.
   - Ended: `sharedEndText` (`Access removed` / `Sharing ended`).
   - Question: the existing `Answer in terminal`.
@@ -970,7 +970,7 @@ removed, and ShareChat reads and pushes a session that is not the mark's live-on
    - CLI: macOS (Mac Studio end to end, `cli-core`), Linux (PR CI unit and `linux-e2e`), Windows (PR CI unit). The CLI
      side has no platform code.
    - Phone: iOS simulator and Android emulator (check 2).
-8. **The PO** checks the pull request before `ready-to-merge`: the copy in Global Constraints, and check 2's
+8. **The leader** checks the pull request before `ready-to-merge`: the copy in Global Constraints, and check 2's
    screenshots. The pull request body says plainly that Chat moves per turn (a turn's start, a question, a turn's end),
    not at each tool step (A1).
 

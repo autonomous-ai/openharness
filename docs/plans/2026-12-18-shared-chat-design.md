@@ -259,7 +259,7 @@ Reviewed revision: this file, 2026-12-18. Reviewer: the leader. Each line: answe
 9. **Failure.**
    | Failure | What the guest sees |
    |---|---|
-   | The owner is away or his daemon is down | The window's existing offline state |
+   | The owner's computer is off | The window's existing offline state |
    | A refused send | The terminal's words for it, with the message kept in the composer |
    | A read that fails | Chat's own retry |
    | Revoke | "Access removed", and the window does not reopen |
