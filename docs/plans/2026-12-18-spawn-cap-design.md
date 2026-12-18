@@ -26,7 +26,8 @@ No new setting.
   agent and has room (`started_children.dart`). So the start is refused only when every tab showing the caller is full.
 - **With `--tab`**, the tab whose name is the one given, in any letter case, as the person reads it in the app. No match:
   refused, with the tabs' names. Two tabs of that name: refused, with the start of each id, which `--tab` takes too. It makes
-  no tab.
+  no tab. A tab the person never named has no name on the desk (each window makes one up), so it is found by the start of its
+  id only, and a refusal lists it as `1a2b3c4d (no name)`.
 - It works with `--machine` too. A harness started on another computer opens in no tab today.
 
 With `--tab` the CLI adds the pane itself once the harness exists: one `pane.add` through this computer's daemon
@@ -61,7 +62,9 @@ a new harness in front of other people with no one asked. The apps share one int
 puts it there.
 
 So `--tab` refuses a tab shared with another account, either way round, unless the caller is in it (Leader01, 2026-12-18). The messages
-service's `shares` answer says which those are. If it fails, `--tab` is refused; Agent Messages off means no tab is shared.
+service's `shares` answer says which those are, in a new field, `deskTabs`: today it misses a tab this account shares from
+another of its computers. If it fails, `--tab` is refused. Agent Messages off means no tab is shared, as this computer's saved
+setting says: the service's `MESSAGES_OFF` is also its answer while it is starting or signed out.
 
 ## The core's watch bounds
 
@@ -87,7 +90,8 @@ The one new write is `--tab`'s `pane.add` to the account's desk. The desk, its r
    twice is once, so a retry is safe. The cap is the backend's: the CLI's check before the start is early, not final, and the
    write's answer decides.
 3. **Read cost.** One desk read for each start: a few KB here (7 tabs), about 1.4 MB for the fullest desk the route takes.
-   `--tab` adds one write, whose answer is the desk again, and one `shares` read on this computer.
+   `--tab` adds one write, whose answer is the desk again, and, for a tab the caller is not in, one `shares`
+   read, which is two backend reads.
 4. **Scale.** The start rate bounds it: 20 starts in 10 minutes from one agent are 20 reads and 20 writes. The backend's
    limit for each person is the backstop. The desk route's own measures warn first.
 5. **Compatibility.** Every app shows a pane it did not add, as it does one added on another computer. An older CLI refuses
