@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import { hooks } from '../engines/claude/hookContract.js'
@@ -9,6 +10,7 @@ import { messagesCommand } from '../engines/kit/messagesHook.js'
 import { isOurs, type HookBlock } from '../engines/kit/notifyHooks.js'
 import { bridgeUrl } from '../lib/connectors/agents.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
+import { holdsKey } from './claudeSetup.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 
 /** What another process writes to a settings file just after it was read here, once. */
@@ -28,6 +30,18 @@ vi.mock('./files.js', async (real) => {
   }
 })
 
+/** The end of a path that can't be written, and how it fails there. */
+const refused = vi.hoisted(() => ({ path: '', code: '' }))
+vi.mock('../lib/secureState.js', async (real) => {
+  const actual = await real<typeof import('../lib/secureState.js')>()
+  return {
+    ...actual,
+    atomicWriteFileAsync: (...[file, ...rest]: Parameters<typeof actual.atomicWriteFileAsync>) =>
+      refused.path && file.endsWith(refused.path) ? Promise.reject(Object.assign(new Error(`${refused.code}: write '${file}'`), { code: refused.code }))
+        : actual.atomicWriteFileAsync(file, ...rest),
+  }
+})
+
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const PORT = 19473
 const MB = 1024 * 1024
@@ -41,6 +55,7 @@ beforeEach(() => {
   dataDir = join(root, 'data')
   for (const folder of [source, home, dataDir]) mkdirSync(folder, { recursive: true })
   meanwhile.path = ''
+  refused.path = ''
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -49,8 +64,8 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true })
 })
 
-const prepare = (over: Partial<SetupDeps> = {}, from = source) => prepareSetup(
-  { id: '0123456789abcdef', engine: 'claude', home, name: null, made: true, key: null, number: 1 }, from, { dataDir, env: { HOME: person }, ...over })
+const prepare = (over: Partial<SetupDeps> = {}, from = source, made = true) => prepareSetup(
+  { id: '0123456789abcdef', engine: 'claude', home, name: null, made, key: null, number: 1 }, from, { dataDir, env: { HOME: person }, ...over })
 const write = (path: string, value: unknown): void => {
   mkdirSync(dirname(path), { recursive: true })
   writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value, null, 2))
@@ -121,6 +136,8 @@ describe('settings', () => {
       permissions: { allow: ['Bash(npm test:*)', 'Bash(API_KEY=made-up-value npm run live)', 'Bash(gh auth token:*)'] },
     })
     expect(await prepare()).toEqual({ changed: 3, left: 2 })
+    expect(await prepare()).toEqual({ changed: 0, left: 2 })
+    expect(logged.at(-1)).toMatch(/changed 0 · left out 2 \(with a key 2\)/)
     expect(here()).toEqual({
       hooks: { Stop: [line('say done')], PreToolUse: [line('TOKEN=$(cat token) check')] },
       permissions: { allow: ['Bash(npm test:*)', 'Bash(gh auth token:*)'] },
@@ -233,10 +250,11 @@ describe('Harness\'s own hooks and permission rules', () => {
   })
 })
 
+const theirFile = () => join(person, '.claude.json')
+const servers = (mcpServers: Json) => write(theirFile(), { mcpServers })
+const ownFile = () => join(home, '.claude.json')
+
 describe('MCP servers', () => {
-  const theirFile = () => join(person, '.claude.json')
-  const servers = (mcpServers: Json) => write(theirFile(), { mcpServers })
-  const ownFile = () => join(home, '.claude.json')
 
   it('of the person arrive by name, and nothing else of that file', async () => {
     write(theirFile(), {
@@ -287,6 +305,96 @@ describe('MCP servers', () => {
     expect(read(ownFile())).toEqual({ mcpServers: { mine: { type: 'http', url: 'http://127.0.0.1:8080/mcp' } } })
   })
 
+  it('come from the folder System default was moved to', async () => {
+    const moved = join(person, 'moved')
+    write(join(moved, '.claude.json'), { mcpServers: { moved: { command: 'moved' } } })
+    servers({ other: { command: 'other' } })
+    await prepare({ env: { HOME: person, CLAUDE_CONFIG_DIR: moved } }, moved)
+    expect(read(ownFile())).toEqual({ mcpServers: { moved: { command: 'moved' } } })
+  })
+})
+
+describe('MCP servers come whole, also one that holds a key', () => {
+  /** In every name, value and address of these, so any of them shows wherever it is said. */
+  const MARK = 'Zq9Z'
+  const held = {
+    [`${MARK}server`]: { type: 'stdio', command: 'notes', args: ['--api-key', `${MARK}argument`], env: { [`${MARK}_API_KEY`]: `${MARK}value`, NOTES_TOKEN: `${MARK}token` } },
+    [`${MARK}web`]: { type: 'http', url: `https://someone:${MARK}password@${MARK}.invalid/mcp?key=${MARK}`, headers: { Authorization: `Bearer ${MARK}header` }, headersHelper: `${MARK}helper` },
+  }
+  const modeOf = (path: string) => statSync(path).mode & 0o777
+  const posix = process.platform !== 'win32'
+
+  it('as the person has it, in a file this user alone may read', async () => {
+    servers(held)
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(read(ownFile())).toEqual({ mcpServers: held })
+    if (posix) expect(modeOf(ownFile())).toBe(0o600)
+  })
+
+  it.skipIf(!posix)('into the account\'s file, which no more may read than before', async () => {
+    for (const mode of [0o600, 0o640]) {
+      write(ownFile(), { mcpServers: {} })
+      chmodSync(ownFile(), mode)
+      servers({ ...held, another: { command: String(mode) } })
+      rmSync(join(dataDir, 'accounts-setup'), { recursive: true, force: true })
+      await prepare()
+      expect(Object.keys(read(ownFile()).mcpServers)).toHaveLength(3)
+      expect(modeOf(ownFile())).toBe(mode)
+    }
+  })
+
+  it('only into a folder Harness made: in one the person linked, .claude.json stays byte for byte', async () => {
+    servers(held)
+    theirs({ model: 'opus' })
+    const before = '{"mcpServers": {"mine":{"command":"mine"}},\n\t"numStartups":3}'
+    write(ownFile(), before)
+    const at = statSync(ownFile()).mtimeMs
+    expect(await prepare({}, source, false)).toEqual({ changed: 0, left: 0 })
+    expect(readFileSync(ownFile(), 'utf8')).toBe(before)
+    expect(statSync(ownFile()).mtimeMs).toBe(at)
+    expect([readdirSync(home), readdirSync(dataDir)]).toEqual([['.claude.json'], []])
+  })
+
+  it.skipIf(!posix)('nor through a link in a folder Harness made to a .claude.json that is elsewhere', async () => {
+    servers(held)
+    const elsewhere = join(root, 'elsewhere.json')
+    write(elsewhere, '{"mcpServers":{}}')
+    symlinkSync(elsewhere, ownFile())
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readFileSync(elsewhere, 'utf8')).toBe('{"mcpServers":{}}')
+  })
+
+  /** Every file below [folder], as one text. */
+  const textOf = (folder: string): string => readdirSync(folder, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile()).map((entry) => entry.name + readFileSync(join(entry.parentPath, entry.name), 'utf8')).join('\n')
+  /** No JSON, and the parser's own message quotes the place where it stops. */
+  const broken = `{"mcpServers":{"${MARK}server":{"env":{"NOTES_TOKEN":${MARK}value"}}}}`
+
+  it.each<[string, () => void, { changed: number; left: number } | string]>([
+    ['they arrive', () => {}, { changed: 3, left: 0 }],
+    ['the person\'s file can\'t be parsed', () => write(theirFile(), broken), { changed: 1, left: 1 }],
+    ['the account\'s file can\'t be parsed', () => write(ownFile(), broken), { changed: 1, left: 1 }],
+    ['the person\'s file is over 8 MB', () => write(theirFile(), { mcpServers: held, rest: 'x'.repeat(8 * MB) }), { changed: 1, left: 1 }],
+    ['the write fails', () => Object.assign(refused, { path: '.claude.json', code: 'EIO' }), { changed: 1, left: 1 }],
+    ['the disk is full as they are written', () => Object.assign(refused, { path: '.claude.json', code: 'ENOSPC' }), 'ENOSPC'],
+    ['the disk is full before they are', () => { theirs({ model: 'opus' }); Object.assign(refused, { path: 'settings.json', code: 'ENOSPC' }) }, 'ENOSPC'],
+    ['the copy fails half-way', () => { mkdirSync(join(home, 'CLAUDE.md.harness-part'), { recursive: true }) }, { changed: 2, left: 1 }],
+  ])('no name, value or address of one is in a log line, an error, the record or the answer when %s', async (_, break_, ends) => {
+    expect(() => JSON.parse(broken)).toThrow(MARK)
+    write(join(source, 'CLAUDE.md'), 'Be short.')
+    servers(held)
+    break_()
+    const [end] = await Promise.allSettled([prepare()])
+    if (typeof ends === 'string') expect(end).toMatchObject({ status: 'rejected', reason: { code: ends } })
+    else expect(end).toEqual({ status: 'fulfilled', value: ends })
+    const error = end.status === 'rejected' ? inspect(end.reason, { depth: null, showHidden: true }) + String(end.reason) + (end.reason as Error).stack : ''
+    const record = textOf(dataDir)
+    expect(record).toContain('CLAUDE.md')
+    for (const said of [logged.join('\n'), error, record, JSON.stringify(end)]) expect(said).not.toContain(MARK)
+  })
+})
+
+describe('whether something holds a key', () => {
   it.each<[string, Json]>([
     ['its environment', { command: 'notes', env: { NOTES_API_KEY: 'made-up-value' } }],
     ['a header', { type: 'http', url: 'https://mcp.invalid', headers: { Authorization: 'Bearer made-up-value' } }],
@@ -299,33 +407,14 @@ describe('MCP servers', () => {
     ['a value that looks like one', { command: 'notes', env: { NOTES: `ghp_${'a1B2'.repeat(9)}` } }],
     ['a sign-in in an address', { command: 'db', args: ['postgres://someone:made-up-value@db.invalid/main'] }],
     ['the default of a variable', { command: 'notes', env: { NOTES_TOKEN: '${NOTES_TOKEN:-made-up-value}' } }],
-  ])('with a key in %s are left out, and counted', async (_, server) => {
-    servers({ locked: server, notes: { command: 'notes' } })
-    expect(await prepare()).toEqual({ changed: 1, left: 1 })
-    expect(await prepare()).toEqual({ changed: 0, left: 1 })
-    expect(read(ownFile())).toEqual({ mcpServers: { notes: { command: 'notes' } } })
-    expect(logged.join('\n')).toMatch(/left out 1 \(with a key 1\)/)
-    expect(logged.join('\n')).not.toContain('made-up-value')
-  })
+  ])('yes, with one in %s', (_, server) => expect(holdsKey(server)).toBe(true))
 
   it.each<[string, Json]>([
     ['in its environment', { command: 'notes', env: { NOTES_API_KEY: '${NOTES_API_KEY}', NOTES_DIR: '/tmp' } }],
     ['in a header', { type: 'http', url: 'https://mcp.invalid', headers: { Authorization: 'Bearer ${NOTES_TOKEN}' } }],
     ['only by what they are called', { command: 'notes', env: { MAX_TOKENS: '4096', TOKEN_URL: 'https://id.invalid/token', USE_AUTH: 'true' } }],
     ['in its arguments', { command: 'docker', args: ['run', '-i', '-e', 'NOTES_TOKEN', 'example/token-notes', 'serve'] }],
-  ])('that name a key %s arrive: they hold none', async (_, server) => {
-    servers({ notes: server })
-    expect(await prepare()).toEqual({ changed: 1, left: 0 })
-    expect(read(ownFile())).toEqual({ mcpServers: { notes: server } })
-  })
-
-  it('come from the folder System default was moved to', async () => {
-    const moved = join(person, 'moved')
-    write(join(moved, '.claude.json'), { mcpServers: { moved: { command: 'moved' } } })
-    servers({ other: { command: 'other' } })
-    await prepare({ env: { HOME: person, CLAUDE_CONFIG_DIR: moved } }, moved)
-    expect(read(ownFile())).toEqual({ mcpServers: { moved: { command: 'moved' } } })
-  })
+  ])('no, where it names one %s', (_, server) => expect(holdsKey(server)).toBe(false))
 })
 
 describe('plugins', () => {
