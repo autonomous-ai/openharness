@@ -85,6 +85,9 @@ export interface LaunchRequestDeps {
   guestCreate?: () => GuestCreate | null
   /** Whether a `claudeHome` is a Claude profile of this machine (lib/claudeProfiles.ts claudeHomeListed); absent, any is. */
   claudeHomeListed?: (claudeHome: string) => boolean
+  /** Whether a `codexHome` is one this machine lists (lib/codexHomes.ts): anyone but the owner's app may name no other;
+   *  absent, none. */
+  codexHomeListed?: (codexHome: string) => boolean
   /** Workspaces, which make the folder a create asks git for (a clone, a worktree, the folder itself on another branch):
    *  the core runs no git. Null while they are off. */
   workspaces: () => WorkspacesPort | null
@@ -102,7 +105,7 @@ export const WORKSPACES_WAIT_MS = 10 * 60_000
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
-export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, workspaces }: LaunchRequestDeps) {
+export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, codexHomeListed, workspaces }: LaunchRequestDeps) {
   /** Since when each create has waited for workspaces, by its creation id: in memory, as its hold is retried in this
    *  core. An entry lasts only while its create waits: it goes when the create goes on, gives up or is cancelled. */
   const waitingSince = new Map<string, number>()
@@ -368,8 +371,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
   }
 
   /** Answers `agent_create`. `asker.local` says the frame came from this machine; `asker.guest`, that a guest
-   *  of a machine shared with them asks (core/guestPolicy.ts). */
-  const create = async (payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'>, reply: Reply): Promise<void> => {
+   *  of a machine shared with them asks (core/guestPolicy.ts); `asker.ownerApp`, as `relaunch`'s, that the owner's own
+   *  app does. */
+  const create = async (payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'> & { ownerApp?: boolean }, reply: Reply): Promise<void> => {
     if (asker.guest !== undefined) { await createForGuest(payload, asker.guest, reply); return }
     const engine = payload.engine as AgentEngine | undefined
     const cwd = payload.cwd
@@ -428,6 +432,14 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       : null
     if (codexHome && (engine !== 'codex' || grid.state === 'ok')) {
       reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is only valid for codex, without a grid' })
+      return
+    }
+    // A home's settings run commands as the owner, so only the owner's own app may name one this machine does not list.
+    // Anyone else's is refused, never dropped: an agent on another account would look like it worked. The look at it is
+    // synchronous, so its drive is asked first whether it answers.
+    if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null
+      && (!codexHome || await folderNotAnswering(codexHome) || !codexHomeListed?.(codexHome))) {
+      reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' })
       return
     }
     // Claude profiles (CLAUDE_CONFIG_DIR) follow the same rule: Claude only, without a grid.

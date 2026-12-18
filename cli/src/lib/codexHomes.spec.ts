@@ -4,13 +4,17 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type * as CodexHomesModule from './codexHomes.js'
 
-// Pass-through, recording each folder looked at.
-const disk = vi.hoisted(() => ({ asked: [] as string[] }))
+// Pass-through, recording each folder looked at. [gone]: a folder removed between its check and its real path.
+const disk = vi.hoisted(() => ({ asked: [] as string[], gone: '' }))
 vi.mock('fs', async original => {
   const actual = await original<typeof import('fs')>()
   return { ...actual,
     statSync: ((...args: Parameters<typeof actual.statSync>) => { disk.asked.push(String(args[0])); return actual.statSync(...args) }) as typeof actual.statSync,
-    realpathSync: Object.assign((...args: Parameters<typeof actual.realpathSync>) => { disk.asked.push(String(args[0])); return actual.realpathSync(...args) },
+    realpathSync: Object.assign((...args: Parameters<typeof actual.realpathSync>) => {
+      disk.asked.push(String(args[0]))
+      if (disk.gone && args[0] === disk.gone) throw Object.assign(new Error('ENOENT: fixture'), { code: 'ENOENT' })
+      return actual.realpathSync(...args)
+    },
       { native: actual.realpathSync.native }),
   }
 })
@@ -86,6 +90,51 @@ describe('codexHomes', () => {
     const folder = join(home, '.codex-work')
     mkdirSync(folder)
     expect(resolveCodexProfilePath(folder)).toEqual({ path: folder, label: '.codex-work' })
+  })
+
+  it('resolveCodexProfilePath rejects a folder that goes as it is resolved', async () => {
+    const { resolveCodexProfilePath } = await loadModule()
+    disk.gone = home
+    try { expect(resolveCodexProfilePath(home)).toEqual({ error: 'NOT_FOUND' }) } finally { disk.gone = '' }
+  })
+
+  // Windows takes no control character in a name.
+  it.skipIf(process.platform === 'win32')('resolveCodexProfilePath rejects a link to a folder no link could name', async () => {
+    const { resolveCodexProfilePath } = await loadModule()
+    mkdirSync(join(home, 'codex\nhome'))
+    symlinkSync(join(home, 'codex\nhome'), join(home, 'plain'))
+    expect(resolveCodexProfilePath(join(home, 'plain'))).toEqual({ error: 'INVALID_PATH' })
+  })
+
+  it('a root has no folder name: its label is the path', async () => {
+    const { profileLabel } = await loadModule()
+    expect(profileLabel('/', 'darwin')).toBe('/')
+  })
+
+  it('the linked paths are read to list them and to change them, none when there is no list', async () => {
+    const { readLinkedPaths, linkedPathsToChange } = await loadModule()
+    expect([readLinkedPaths(), linkedPathsToChange()]).toEqual([new Set(), new Set()])
+    writeFileSync(join(dataDir, 'codex-profiles.json'), JSON.stringify(['/a', 7, '/b']), { mode: 0o600 })
+    expect([readLinkedPaths(), linkedPathsToChange()]).toEqual([new Set(['/a', '/b']), new Set(['/a', '/b'])])
+  })
+
+  // Read as none by a change, the next link would drop every other profile.
+  it.skipIf(process.platform === 'win32')('a list another account could write is listed as none, and a change of it throws', async () => {
+    const { readLinkedPaths, linkedPathsToChange } = await loadModule()
+    const file = join(dataDir, 'codex-profiles.json')
+    writeFileSync(file, JSON.stringify(['/a']))
+    chmodSync(file, 0o664)
+    expect(readLinkedPaths()).toEqual(new Set())
+    expect(() => linkedPathsToChange()).toThrow('state file is group/world writable')
+  })
+
+  it('a torn list is set aside and listed as none', async () => {
+    const { readLinkedPaths } = await loadModule()
+    const file = join(dataDir, 'codex-profiles.json')
+    writeFileSync(file, '["/a', { mode: 0o600 })
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    expect(readLinkedPaths()).toEqual(new Set())
+    expect(readFileSync(`${file}.unreadable`, 'utf8')).toBe('["/a')
   })
 
   // Windows has no mode bits: the data folder's place protects the list there.

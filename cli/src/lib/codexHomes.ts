@@ -93,3 +93,16 @@ export function resolveCodexProfilePath(path: string): CodexProfile | CodexProfi
   if (resolved.length > 4096 || CONTROL_CHARS_RE.test(resolved)) return { error: 'INVALID_PATH' }
   return { path: resolved, label: profileLabel(resolved) }
 }
+
+/**
+ * Whether [home] may be named by anyone but the owner's app as an agent's CODEX_HOME: one the person linked, or the
+ * machine's default. The list holds real paths, so only [home] and the default are looked at, never another linked home,
+ * which may be on a volume that does not answer.
+ */
+export function codexHomeListed(home: string): boolean {
+  const asked = resolveCodexProfilePath(home)
+  if ('error' in asked) return false
+  if (readLinkedCodexHomes().includes(asked.path)) return true
+  const own = resolveCodexProfilePath(env.CODEX_HOME)
+  return !('error' in own) && own.path === asked.path
+}

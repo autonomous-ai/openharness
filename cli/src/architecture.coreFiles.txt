@@ -321,6 +321,7 @@ lib/childLocale.ts
 lib/claudeHomes.ts
 lib/closeAgentService.ts
 lib/cloudAgents.ts
+lib/codexHomes.ts
 lib/computerIdentity.ts
 lib/connectors/vaultOps.ts
 lib/conversationIdentity.ts
