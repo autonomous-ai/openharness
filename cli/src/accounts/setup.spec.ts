@@ -1,0 +1,432 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { notAFile } from '../testing/notAFile.js'
+import { prepareSetup, type SetupDeps } from './setup.js'
+import type { Account } from './types.js'
+
+/** Each file opened, each copy started, what a copy fails with, by the end of its path, and what happens as one starts. */
+const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (): void => {} }))
+vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
+  const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
+  return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); return actual.openTranscript(path) } }
+})
+vi.mock('./files.js', async (real) => {
+  const actual = await real<typeof import('./files.js')>()
+  return {
+    ...actual,
+    copyFile: async (from: string, to: string) => {
+      seen.copied.push(to)
+      seen.meanwhile()
+      const code = Object.entries(seen.fails).find(([end]) => to.endsWith(end))?.[1]
+      if (code) throw Object.assign(new Error(code), { code })
+      return actual.copyFile(from, to)
+    },
+  }
+})
+
+const posix = process.platform !== 'win32'
+let root = '', person = '', source = '', home = '', dataDir = ''
+let logged: string[] = []
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'accounts-setup-'))
+  person = join(root, 'person')
+  source = join(person, '.claude')
+  home = join(root, 'accounts', '1')
+  dataDir = join(root, 'data')
+  for (const folder of [source, home, dataDir]) mkdirSync(folder, { recursive: true })
+  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {} })
+  logged = []
+  for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  rmSync(root, { recursive: true, force: true })
+})
+
+const account = (over: Partial<Account> = {}): Account =>
+  ({ id: '0123456789abcdef', engine: 'claude', home, name: null, made: true, key: null, number: 1, ...over })
+const prepare = (over: Partial<SetupDeps> = {}, of = account()) => prepareSetup(of, source, { dataDir, env: { HOME: person }, ...over })
+const put = (path: string, text: string, folder = source): void => {
+  mkdirSync(dirname(join(folder, path)), { recursive: true })
+  writeFileSync(join(folder, path), text)
+}
+const there = (path: string): string | null => existsSync(join(home, path)) ? readFileSync(join(home, path), 'utf8') : null
+const recordFile = () => join(dataDir, 'accounts-setup', '0123456789abcdef.json')
+
+describe('what the person has in System default', () => {
+  it('arrives: their skills, agents, commands and CLAUDE.md, and nothing else of that folder', async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('skills/review/SKILL.md', 'Review it.')
+    put('skills/review/scripts/run.sh', '#!/bin/sh\n')
+    put('agents/tester.md', 'Test it.')
+    put('commands/team/ship.md', 'Ship it.')
+    for (const other of ['.credentials.json', 'skills/review/.credentials.json', 'history.jsonl', 'projects/-made-up/a.jsonl']) put(other, 'made-up')
+    expect(await prepare()).toEqual({ changed: 5, left: 0 })
+    expect([there('CLAUDE.md'), there('skills/review/SKILL.md'), there('skills/review/scripts/run.sh'), there('agents/tester.md'), there('commands/team/ship.md')])
+      .toEqual(['Be short.', 'Review it.', '#!/bin/sh\n', 'Test it.', 'Ship it.'])
+    expect(readdirSync(home).sort()).toEqual(['CLAUDE.md', 'agents', 'commands', 'skills'])
+    expect(there('skills/review/.credentials.json')).toBeNull()
+  })
+
+  it.skipIf(!posix)('a file that runs there runs here', async () => {
+    put('skills/review/run.sh', '#!/bin/sh\n')
+    chmodSync(join(source, 'skills/review/run.sh'), 0o755)
+    put('skills/review/SKILL.md', 'Review it.')
+    chmodSync(join(source, 'skills/review/SKILL.md'), 0o644)
+    await prepare()
+    expect([statSync(join(home, 'skills/review/run.sh')).mode & 0o777, statSync(join(home, 'skills/review/SKILL.md')).mode & 0o777]).toEqual([0o755, 0o644])
+  })
+
+  it('arrives at the next call when it changed, and so does what is new', async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('skills/review/SKILL.md', 'Review it.')
+    await prepare()
+    put('CLAUDE.md', 'Be shorter.')
+    put('skills/review/more.md', 'More.')
+    put('skills/ship/SKILL.md', 'Ship it.')
+    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    expect([there('CLAUDE.md'), there('skills/review/more.md'), there('skills/ship/SKILL.md'), there('skills/review/SKILL.md')])
+      .toEqual(['Be shorter.', 'More.', 'Ship it.', 'Review it.'])
+  })
+
+  it('is not opened again while nothing changed, and nothing is said', async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('settings.json', '{"model":"opus"}')
+    put('plugins/installed_plugins.json', '{"version":2,"plugins":{}}')
+    put('skills/review/SKILL.md', 'Review it.')
+    put('skills/mine/SKILL.md', 'Theirs.')
+    put('skills/mine/SKILL.md', 'The account\'s.', home)
+    writeFileSync(join(person, '.claude.json'), '{"mcpServers":{"notes":{"command":"notes"}}}')
+    await prepare()
+    Object.assign(seen, { opened: [], copied: [] })
+    logged = []
+    const record = statSync(recordFile()).mtimeMs
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect([seen.opened, seen.copied, logged]).toEqual([[], [], []])
+    expect(statSync(recordFile()).mtimeMs).toBe(record)
+  })
+
+  it('that is gone from there stays in the account', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    await prepare()
+    rmSync(join(source, 'skills'), { recursive: true })
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(there('skills/review/SKILL.md')).toBe('Review it.')
+  })
+
+  it('is nothing for a person who has no such folder', async () => {
+    rmSync(source, { recursive: true })
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(home)).toEqual([])
+  })
+})
+
+describe('links in System default', () => {
+  it.skipIf(!posix)('a linked skill arrives as files; a loop, a dead link and what is no file are skipped', async () => {
+    put('review/SKILL.md', 'Review it.', join(person, 'dotfiles'))
+    put('review/deep/more.md', 'More.', join(person, 'dotfiles'))
+    put('skills/ship/SKILL.md', 'Ship it.')
+    symlinkSync(join(person, 'dotfiles/review'), join(source, 'skills/review'))
+    symlinkSync('..', join(person, 'dotfiles/review/deep/up'))
+    symlinkSync('self', join(source, 'skills/self'))
+    symlinkSync(join(person, 'gone'), join(source, 'skills/dead'))
+    notAFile(join(source, 'skills/ship/pipe'))
+    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    expect([there('skills/review/SKILL.md'), there('skills/review/deep/more.md'), there('skills/ship/SKILL.md')]).toEqual(['Review it.', 'More.', 'Ship it.'])
+    expect(readdirSync(join(home, 'skills')).sort()).toEqual(['review', 'ship'])
+    expect(readdirSync(join(home, 'skills/review/deep'))).toEqual(['more.md'])
+  })
+
+  it.skipIf(!posix)('a link to the folder itself, or to one it is in, brings nothing: the login is in there', async () => {
+    put('.credentials.json', 'made-up')
+    put('settings.json', '{}')
+    put('skills/ship/SKILL.md', 'Ship it.')
+    symlinkSync(source, join(source, 'skills/all'))
+    symlinkSync(person, join(source, 'skills/everything'))
+    symlinkSync(join(root, 'accounts'), join(source, 'skills/accounts'))
+    put('history.jsonl', 'made-up', home)
+    await prepare()
+    expect(readdirSync(join(home, 'skills'))).toEqual(['ship'])
+  })
+
+  it.skipIf(!posix)('a link to what stays behind there brings it under no other name', async () => {
+    put('.credentials.json', 'made-up')
+    put('projects/-made-up/a.jsonl', 'made-up')
+    put('agents/tester.md', 'Test it.')
+    mkdirSync(join(source, 'skills'))
+    symlinkSync(join(source, '.credentials.json'), join(source, 'skills/notes.json'))
+    symlinkSync(join(source, 'projects'), join(source, 'skills/projects'))
+    symlinkSync(join(source, 'agents'), join(source, 'skills/agents'))
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(readdirSync(join(home, 'skills'))).toEqual(['agents'])
+  })
+})
+
+describe('what the account has of its own', () => {
+  it('a file it changed or deleted is left, also when System default\'s changes, and the rest goes on', async () => {
+    for (const name of ['changed', 'deleted', 'same']) put(`skills/${name}/SKILL.md`, 'First.')
+    await prepare()
+    put('skills/changed/SKILL.md', 'The account\'s.', home)
+    rmSync(join(home, 'skills/deleted/SKILL.md'))
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    for (const next of ['Second, longer.', 'Third, longer still.']) {
+      for (const name of ['changed', 'deleted', 'same']) put(`skills/${name}/SKILL.md`, next)
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([there('skills/changed/SKILL.md'), there('skills/deleted/SKILL.md'), there('skills/same/SKILL.md')]).toEqual(['The account\'s.', null, next])
+    }
+  })
+
+  it('a skill it deleted is not half brought back by a file that is new in it', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('skills/review/scripts/run.sh', 'run')
+    await prepare()
+    rmSync(join(home, 'skills/review'), { recursive: true })
+    put('skills/review/more.md', 'More.')
+    put('skills/review/scripts/more.sh', 'more')
+    put('skills/ship/SKILL.md', 'Ship it.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(readdirSync(join(home, 'skills'))).toEqual(['ship'])
+  })
+
+  it('with all its skills deleted, a new one still arrives alone', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    put('skills/README.md', 'Mine.')
+    await prepare()
+    rmSync(join(home, 'skills'), { recursive: true })
+    put('skills/ship/SKILL.md', 'Ship it.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(readdirSync(join(home, 'skills'))).toEqual(['ship'])
+  })
+
+  it('a file that was there before the first copy is left, the same one too', async () => {
+    put('CLAUDE.md', 'Theirs.')
+    put('CLAUDE.md', 'The account\'s.', home)
+    put('agents/tester.md', 'Test it.')
+    put('agents/tester.md', 'Test it.', home)
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    put('CLAUDE.md', 'Theirs, changed.')
+    put('agents/tester.md', 'Test it well.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect([there('CLAUDE.md'), there('agents/tester.md')]).toEqual(['The account\'s.', 'Test it.'])
+    rmSync(join(home, 'CLAUDE.md'))
+    put('CLAUDE.md', 'Theirs, changed again.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
+  it.skipIf(!posix)('a link it made is its own: nothing is written through it', async () => {
+    const elsewhere = join(root, 'elsewhere')
+    mkdirSync(elsewhere)
+    symlinkSync(elsewhere, join(home, 'skills'))
+    symlinkSync(join(elsewhere, 'CLAUDE.md'), join(home, 'CLAUDE.md'))
+    symlinkSync(join(elsewhere, 'settings.json'), join(home, 'settings.json'))
+    put('CLAUDE.md', 'Be short.')
+    put('skills/review/SKILL.md', 'Review it.')
+    put('settings.json', '{"model":"opus"}')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(elsewhere)).toEqual([])
+    expect(readdirSync(home).sort()).toEqual(['CLAUDE.md', 'settings.json', 'skills'])
+  })
+
+  it('a file where System default has a folder, and the other way round, stays', async () => {
+    put('skills/review', 'A note.', home)
+    put('agents/tester.md/a.md', 'A folder.', home)
+    put('skills/review/SKILL.md', 'Review it.')
+    put('agents/tester.md', 'Test it.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect([there('skills/review'), there('agents/tester.md/a.md')]).toEqual(['A note.', 'A folder.'])
+  })
+})
+
+describe('the record', () => {
+  it('holds hashes, sizes and times, no content, for this user alone', async () => {
+    put('CLAUDE.md', 'made-up-words')
+    put('settings.json', '{"model":"made-up-words"}')
+    await prepare()
+    expect(readFileSync(recordFile(), 'utf8')).not.toContain('made-up-words')
+    if (posix) expect([statSync(recordFile()).mode & 0o777, statSync(dirname(recordFile())).mode & 0o777]).toEqual([0o600, 0o700])
+  })
+
+  it('lost: the files there count as the account\'s own', async () => {
+    put('CLAUDE.md', 'Be short.')
+    await prepare()
+    rmSync(recordFile())
+    put('CLAUDE.md', 'Be shorter.')
+    put('agents/tester.md', 'Test it.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(there('CLAUDE.md')).toBe('Be short.')
+  })
+
+  it('forgets what System default has no more once that is most of it', async () => {
+    const most = { files: 1, bytes: 1000 }
+    for (const name of ['a', 'b', 'c']) {
+      rmSync(join(source, 'commands'), { recursive: true, force: true })
+      put(`commands/${name}.md`, 'A command.')
+      await prepare({ most })
+    }
+    expect(Object.keys(JSON.parse(readFileSync(recordFile(), 'utf8')).files)).toEqual(['commands/c.md'])
+  })
+
+  it.skipIf(!posix || process.getuid?.() === 0)('that can\'t be read now ends the call with nothing written: read as none, it would be lost for good', async () => {
+    put('CLAUDE.md', 'Be short.')
+    await prepare()
+    put('CLAUDE.md', 'Be shorter.')
+    chmodSync(recordFile(), 0)
+    await expect(prepare()).rejects.toMatchObject({ name: 'StateFileUnreadable' })
+    chmodSync(recordFile(), 0o600)
+    expect(there('CLAUDE.md')).toBe('Be short.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+  })
+})
+
+describe('a call cut short', () => {
+  it('by a full disk says so, and what it had copied is Harness\'s still at the next', async () => {
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'First.')
+    seen.fails['b/SKILL.md'] = 'ENOSPC'
+    await expect(prepare()).rejects.toMatchObject({ code: 'ENOSPC' })
+    expect([there('skills/a/SKILL.md'), there('skills/b/SKILL.md'), there('skills/c/SKILL.md')]).toEqual(['First.', null, null])
+
+    // The process died in the middle of `b`: its part is still there.
+    seen.fails = {}
+    put('skills/b/SKILL.md.harness-part', 'Fir', home)
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(readdirSync(join(home, 'skills/b'))).toEqual(['SKILL.md'])
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'Second, longer.')
+    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    expect(there('skills/a/SKILL.md')).toBe('Second, longer.')
+  })
+
+  it('in an update is no change of the account\'s, and what the account changed since is', async () => {
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'First.')
+    await prepare()
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'Second, longer.')
+    seen.fails['c/SKILL.md'] = 'ENOSPC'
+    await expect(prepare()).rejects.toMatchObject({ code: 'ENOSPC' })
+    seen.fails = {}
+    put('skills/b/SKILL.md', 'The account\'s.', home)
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'Third, longer still.')
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect([there('skills/a/SKILL.md'), there('skills/b/SKILL.md'), there('skills/c/SKILL.md')])
+      .toEqual(['Third, longer still.', 'The account\'s.', 'Third, longer still.'])
+  })
+
+  it('by the end of its process is no change of the account\'s either: what it wrote and kept no hash of is known by its content', async () => {
+    for (const name of ['a', 'b']) put(`skills/${name}/SKILL.md`, 'First.')
+    put('settings.json', '{"model":"opus","theme":"dark"}')
+    let kept = ''
+    seen.meanwhile = () => { kept ||= readFileSync(recordFile(), 'utf8') }
+    await prepare()
+    writeFileSync(recordFile(), kept)
+    put('skills/b/SKILL.md', 'The account\'s.', home)
+    put('skills/b/SKILL.md.harness-part', 'Fir', home)
+    put('settings.json', '{"model":"opus","theme":"light"}', home)
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(join(home, 'skills/b'))).toEqual(['SKILL.md'])
+    for (const name of ['a', 'b']) put(`skills/${name}/SKILL.md`, 'Second, longer.')
+    put('settings.json', '{"model":"haiku","theme":"darker"}')
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect([there('skills/a/SKILL.md'), there('skills/b/SKILL.md')]).toEqual(['Second, longer.', 'The account\'s.'])
+    expect(JSON.parse(there('settings.json')!)).toEqual({ model: 'haiku', theme: 'light' })
+  })
+
+  it('in a part whose file is gone from System default since: the part goes', async () => {
+    put('skills/a/SKILL.md', 'First.')
+    seen.fails['a/SKILL.md'] = 'ENOSPC'
+    await expect(prepare()).rejects.toMatchObject({ code: 'ENOSPC' })
+    put('skills/a/SKILL.md.harness-part', 'Fir', home)
+    rmSync(join(source, 'skills'), { recursive: true })
+    await prepare()
+    expect(readdirSync(join(home, 'skills/a'))).toEqual([])
+  })
+})
+
+describe('what is left out', () => {
+  it('one file that can\'t be copied, and the rest comes; it is tried again at the next call', async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('agents/tester.md', 'Test it.')
+    seen.fails['CLAUDE.md'] = 'EACCES'
+    expect(await prepare()).toEqual({ changed: 1, left: 1 })
+    expect(logged.join('\n')).toMatch(/changed 1 · left out 1 \(EACCES 1\)/)
+    seen.fails = {}
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(there('CLAUDE.md')).toBe('Be short.')
+  })
+
+  it('past the files it may look at, it stops, and says so by count', async () => {
+    for (let i = 0; i < 6; i++) put(`commands/c${i}.md`, 'A command.')
+    expect(await prepare({ most: { files: 4, bytes: 1000 } })).toEqual({ changed: 4, left: 1 })
+    expect(readdirSync(join(home, 'commands'))).toEqual(['c0.md', 'c1.md', 'c2.md', 'c3.md'])
+    expect(logged.join('\n')).toMatch(/left out 1 \(past 4 files 1\)/)
+    // The same ones at the next call.
+    expect((await prepare({ most: { files: 4, bytes: 1000 } })).changed).toBe(0)
+  })
+
+  it('folders with nothing in them count too, so a tree of them ends', async () => {
+    for (let i = 0; i < 6; i++) mkdirSync(join(source, `skills/s${i}/deep`), { recursive: true })
+    put('skills/z/SKILL.md', 'A skill.')
+    expect(await prepare({ most: { files: 4, bytes: 1000 } })).toEqual({ changed: 0, left: 1 })
+  })
+
+  it('a file that would take it past 200 MB, by count, and what fits still comes', async () => {
+    put('skills/model/weights.bin', '')
+    truncateSync(join(source, 'skills/model/weights.bin'), 200 * 1024 * 1024 + 1)
+    put('skills/review/SKILL.md', 'Review it.')
+    expect(await prepare()).toEqual({ changed: 1, left: 1 })
+    expect(readdirSync(join(home, 'skills'))).toEqual(['review'])
+    expect(logged.join('\n')).toMatch(/left out 1 \(past 200 MB 1\)/)
+  })
+})
+
+describe('whose folder it is', () => {
+  it('a folder the person made is not opened, nor is System default', async () => {
+    put('CLAUDE.md', 'Be short.')
+    expect(await prepare({}, account({ made: false }))).toEqual({ changed: 0, left: 0 })
+    expect(await prepare({}, account({ made: true, home: null }))).toEqual({ changed: 0, left: 0 })
+    expect([readdirSync(home), readdirSync(dataDir), seen.opened]).toEqual([[], [], []])
+  })
+
+  it('one that was deleted by hand is not made again', async () => {
+    put('CLAUDE.md', 'Be short.')
+    renameSync(home, `${home}-moved`)
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(existsSync(home)).toBe(false)
+  })
+})
+
+describe('calls at once', () => {
+  it('of one account are one run, and its answer is both\'s; the one after it is a run of its own', async () => {
+    put('CLAUDE.md', 'Be short.')
+    const answers = await Promise.all([prepare(), prepare()])
+    expect(answers).toEqual([{ changed: 1, left: 0 }, { changed: 1, left: 0 }])
+    expect(seen.copied).toHaveLength(1)
+    put('CLAUDE.md', 'Be shorter.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+  })
+
+  it('that fail are over for the next one too', async () => {
+    put('CLAUDE.md', 'Be short.')
+    seen.fails['CLAUDE.md'] = 'ENOSPC'
+    const ends = await Promise.allSettled([prepare(), prepare()])
+    expect(ends.map((end) => end.status)).toEqual(['rejected', 'rejected'])
+    seen.fails = {}
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+  })
+
+  it('of two accounts each get the setup', async () => {
+    put('CLAUDE.md', 'Be short.')
+    const second = join(root, 'accounts', '2')
+    mkdirSync(second)
+    await Promise.all([prepare(), prepare({}, account({ id: 'fedcba9876543210', home: second }))])
+    expect([there('CLAUDE.md'), readFileSync(join(second, 'CLAUDE.md'), 'utf8')]).toEqual(['Be short.', 'Be short.'])
+  })
+})
+
+it('the log has counts and a time, and no name, folder or word of the person\'s', async () => {
+  put('skills/made-up-name/SKILL.md', 'made-up-words')
+  put('settings.json', '{"made-up-words": ')
+  await prepare()
+  expect(logged).toHaveLength(1)
+  expect(logged[0]).toMatch(/^\[accounts\] claude setup · changed 1 · left out 1 \(SyntaxError 1\) · \d+ ms$/)
+})
