@@ -3,11 +3,18 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneFailure, cloneRepository, moveIntoPlace, prepareGitFolder, probeWayIn, RepositoryAccessError, RepositoryHostKeyError, type RunningGit } from './gitProjectFolder.js'
+import { cloneFailure, cloneRepository, cloneRun, moveIntoPlace, prepareGitFolder, probeWayIn, RepositoryAccessError, RepositoryHostKeyError, type RunningGit } from './gitProjectFolder.js'
+import { stopTree } from './gitProject.js'
 import { writeCloneMarker } from './cloneStaging.js'
 import { repositoryIdentity } from './githubRepository.js'
 import { parseProjectFolder, ProjectFolderError, type GitProjectFolder } from './projectFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+
+// Every kill of a process tree, seen: a Cancel must never kill a pid whose git has ended (Windows reuses pids quickly).
+vi.mock('./gitProject.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./gitProject.js')>()
+  return { ...actual, stopTree: vi.fn(actual.stopTree) }
+})
 
 /** A checkout at [folder] whose origin is [origin] (none when null), made by the real git, with no network. */
 function checkout(folder: string, origin: string | null): void {
@@ -496,6 +503,29 @@ describe('the project clone of a large repository', () => {
     expect(spawned?.pid).toBe(Number(await readFile(join(root, 'pid'), 'utf8')))
     await expect(spawned!.closed).resolves.toBeUndefined()
     expect(await readdir(root)).toContain('seen')
+  }, 20_000)
+
+  // #5664 review I1: Cancel pressed as the bar reached 100 % removed the staging while its checkout was being renamed into
+  // place, and killed git's pid after git had ended.
+  it('a Cancel once git has ended lets the move finish, and kills nothing', async () => {
+    const git = await fakeGit(['dest="$7"', 'mkdir -p "$dest/.git"',
+      'i=0; while [ $i -lt 50 ]; do echo $i > "$dest/file-$i"; i=$((i+1)); done', 'exit 0'].join('\n'))
+    let release!: () => void
+    const held = new Promise<void>(next => { release = next })
+    const moving = vi.fn()
+    const { rename } = await import('node:fs/promises')
+    const destination = join(root, 'repo')
+    const run = cloneRun({ destination, repository: 'o/repo', url: 'https://github.com/o/repo.git' }, () => {}, { git, probe: async () => {},
+      rename: async (from: string, to: string) => { moving(); await held; await rename(from, to) } })
+    await vi.waitFor(() => expect(moving).toHaveBeenCalled(), { timeout: 10_000, interval: 20 })
+    vi.mocked(stopTree).mockClear()
+    await run.stop()
+    release()
+    await expect(run.done).resolves.toMatchObject({ cwd: destination })
+    expect(stopTree).not.toHaveBeenCalled()
+    expect((await readdir(destination)).sort()).toEqual(['.git', ...Array.from({ length: 50 }, (_, i) => `file-${i}`)].sort())
+    await vi.waitFor(async () => expect((await readdir(root)).filter(name => name.startsWith('.harness-clone-'))).toEqual([]),
+      { timeout: 5000, interval: 20 })
   }, 20_000)
 
   it('a scanner holding a file is waited out', async () => {
