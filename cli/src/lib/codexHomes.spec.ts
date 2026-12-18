@@ -214,12 +214,12 @@ describe('codexHomeListed', () => {
   /** A link to a folder: a junction on Windows, which needs no right to make. */
   const linkTo = (target: string, name: string): string => { const path = join(home, name); symlinkSync(target, path, 'junction'); return path }
 
-  it('a linked home is listed, by its real path and through a link to it', async () => {
+  it('a linked home is listed, by its real path and through a link to it, and the answer is the real folder', async () => {
     const work = folder('.codex-work')
     link(work)
     const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(work)).toBe(true)
-    expect(codexHomeListed(linkTo(work, 'work'))).toBe(true)
+    expect(codexHomeListed(work)).toBe(work)
+    expect(codexHomeListed(linkTo(work, 'work'))).toBe(work)
   })
 
   it('the machine\'s default is listed, linked by no one, by its real path and as CODEX_HOME spells it', async () => {
@@ -227,8 +227,8 @@ describe('codexHomeListed', () => {
     const spelled = linkTo(own, 'own')
     vi.stubEnv('CODEX_HOME', spelled)
     const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(own)).toBe(true)
-    expect(codexHomeListed(spelled)).toBe(true)
+    expect(codexHomeListed(own)).toBe(own)
+    expect(codexHomeListed(spelled)).toBe(own)
   })
 
   it('a home that is neither is not listed, nor a folder inside a linked one, nor one that is gone', async () => {
@@ -237,11 +237,11 @@ describe('codexHomeListed', () => {
     link(work, gone)
     vi.stubEnv('CODEX_HOME', join(home, '.codex-none'))
     const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(folder('.codex-other'))).toBe(false)
-    expect(codexHomeListed(folder(join('.codex-work', 'inside')))).toBe(false)
-    expect(codexHomeListed(gone)).toBe(false)
-    expect(codexHomeListed(join(home, '.codex-none'))).toBe(false)
-    expect(codexHomeListed('relative/codex')).toBe(false)
+    expect(codexHomeListed(folder('.codex-other'))).toBeNull()
+    expect(codexHomeListed(folder(join('.codex-work', 'inside')))).toBeNull()
+    expect(codexHomeListed(gone)).toBeNull()
+    expect(codexHomeListed(join(home, '.codex-none'))).toBeNull()
+    expect(codexHomeListed('relative/codex')).toBeNull()
   })
 
   // Windows has no mode bits: the data folder's place protects the list there.
@@ -251,7 +251,7 @@ describe('codexHomeListed', () => {
     const file = join(dataDir, 'codex-profiles.json')
     chmodSync(file, 0o660)
     const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(work)).toBe(false)
+    expect(codexHomeListed(work)).toBeNull()
     expect(statSync(file).mode & 0o777).toBe(0o660)
   })
 
@@ -264,8 +264,8 @@ describe('codexHomeListed', () => {
     vi.stubEnv('CODEX_HOME', own)
     const { codexHomeListed } = await loadModule()
     disk.asked = []
-    expect(codexHomeListed(work)).toBe(true)
-    expect(codexHomeListed(folder('.codex-other'))).toBe(false)
+    expect(codexHomeListed(work)).toBe(work)
+    expect(codexHomeListed(folder('.codex-other'))).toBeNull()
     expect(disk.asked).toContain(work)
     expect(disk.asked).toContain(own)
     expect(disk.asked).not.toContain(other)
@@ -279,7 +279,7 @@ describe('codexHomeListed', () => {
       vi.stubEnv('CODEX_HOME', refused[0])
       const { codexHomeListed } = await loadModule()
       disk.asked = []
-      for (const path of refused) expect(codexHomeListed(path), path).toBe(false)
+      for (const path of refused) expect(codexHomeListed(path), path).toBeNull()
       expect(disk.asked).toEqual([])
     } finally {
       host.win32 = false

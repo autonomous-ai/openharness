@@ -303,7 +303,8 @@ describe('agent_create, refused before any pane exists', () => {
 
   // A home's settings run commands as the owner, so a tool (`harness new`, a package, an MCP server) is held to the list.
   it('a codexHome from anyone but the owner\'s app is accepted only when this machine lists it', async () => {
-    const listed = vi.fn((home: string) => home === '/homes/listed')
+    // The folder the look at it found: a link is followed once, there.
+    const listed = vi.fn((home: string) => ['/homes/listed', '/homes/link'].includes(home) ? '/homes/listed' : null)
     const { ask, create, status } = setup({ codexHomeListed: listed })
     const refused = { error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }
     expect(await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' }, true, false)).toStrictEqual(refused)
@@ -317,14 +318,16 @@ describe('agent_create, refused before any pane exists', () => {
     expect(create).not.toHaveBeenCalled()
 
     await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/listed' }, true, false)
+    // A link can be pointed elsewhere by the time it is launched, and at every resume after that.
+    await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/link' }, true, false)
     // A client with no home to name sends none, or null.
     await ask({ engine: 'codex', cwd: '/w' }, true, false)
     await ask({ engine: 'codex', cwd: '/w', codexHome: null }, true, false)
-    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual(['/homes/listed', null, null])
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual(['/homes/listed', '/homes/listed', null, null])
   })
 
   it('the owner\'s app starts Codex in any absolute codexHome, listed or not, and the list is not asked', async () => {
-    const listed = vi.fn(() => false)
+    const listed = vi.fn(() => null)
     const { ask, create } = setup({ codexHomeListed: listed })
     await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' })
     expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ codexHome: '/homes/other' })
@@ -333,7 +336,7 @@ describe('agent_create, refused before any pane exists', () => {
 
   // The look at the home is synchronous: on a drive whose computer does not answer it held the core for 43 s on Windows.
   it('a tool\'s codexHome on a drive that does not answer is refused before the list is asked', async () => {
-    const listed = vi.fn(() => true)
+    const listed = vi.fn((home: string) => home)
     const { ask, create } = setup({ codexHomeListed: listed })
     vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
     expect(await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/listed' }, true, false)).toMatchObject({ error: 'INVALID_CODEX_HOME' })
@@ -1304,7 +1307,7 @@ describe('agent_restart with a home', () => {
     const restart = vi.fn<RestartAgent>(async () => ends)
     const directory = join(dir, `receipts-home-${++stores}`)
     const run = setup({ byAgent: (id) => id === 'a1' ? session('a1', { engine }) : undefined, receipts: new AgentCreationReceipts(directory),
-      claudeHomeListed: vi.fn(() => true), codexHomeListed: vi.fn(() => true), ...over }, { restart })
+      claudeHomeListed: vi.fn(() => true), codexHomeListed: vi.fn((home: string) => home), ...over }, { restart })
     /** What `agent_create_status` answers in a core started since. */
     const afterARestart = () => setup({ ...run.deps, receipts: new AgentCreationReceipts(directory) }).status({ creationId: CREATION })
     /** The same ask named with a creation id, answered. */
@@ -1344,7 +1347,7 @@ describe('agent_restart with a home', () => {
 
   describe('that this machine does not list', () => {
     const refused = { error: 'INVALID_HOME', detail: 'home is not a profile of this machine' }
-    const unlisted = { claudeHomeListed: () => false, codexHomeListed: () => false }
+    const unlisted = { claudeHomeListed: () => false, codexHomeListed: () => null }
 
     it.each([['claude', TOOL], ['codex', TOOL], ['claude', OWN_APP]] as const)('refuses it for %s from %o, and nothing is closed', async (engine, asker) => {
       const run = asked(engine, undefined, unlisted)
@@ -1373,6 +1376,22 @@ describe('agent_restart with a home', () => {
       const run = asked('pi', { ok: false, error: 'HOME_UNSUPPORTED' }, unlisted)
       expect(await run.relaunch('agent_restart', into(), TOOL)).toStrictEqual({ error: 'HOME_UNSUPPORTED' })
     })
+  })
+
+  // The link a tool names can be pointed elsewhere by the time it is launched, and at every resume after that.
+  it('launches a tool\'s Codex home as the folder its check found, not as the link it was named by', async () => {
+    const run = asked('codex', undefined, { codexHomeListed: (home) => home === '/homes/link' ? '/homes/b' : null })
+    await run.relaunch('agent_restart', into({ home: '/homes/link' }), TOOL)
+    await run.named(into({ home: '/homes/link' }), TOOL)
+    expect(run.restart.mock.calls).toStrictEqual([['a1', undefined, ask], ['a1', undefined, ask]])
+  })
+
+  it('launches a home the owner\'s app or Claude Code\'s list names by its own text', async () => {
+    for (const [engine, asker] of [['codex', OWN_APP], ['claude', TOOL], ['claude', OWN_APP]] as const) {
+      const run = asked(engine, undefined, { codexHomeListed: () => '/homes/b' })
+      await run.relaunch('agent_restart', into({ home: '/homes/link' }), asker)
+      expect(run.restart.mock.calls).toStrictEqual([['a1', undefined, { ...ask, home: '/homes/link' }]])
+    }
   })
 
   it.each(['claude', 'codex'] as const)('asks the list of %s alone, for a tool', async (engine) => {
