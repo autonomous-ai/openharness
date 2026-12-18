@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createAccountStore, readAccountFolder, type AccountStore } from '../accounts/store.js'
-import { ENGINE_PROBE_REQUESTS } from '../core/api.js'
+import { ENGINE_PROBE_REQUESTS, type Asker } from '../core/api.js'
 import { ENGINES } from '../engines/types.js'
 import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -118,7 +118,7 @@ describe('an added account signed in, named by its id', () => {
   const idOf = (home: string): string => (['claude', 'codex'] as const).flatMap((engine) => store.list(engine)).find((account) => account.home === home)!.id
   /** The service as the edge host runs it: the core it is given there knows no machine id and no agent. */
   const requestsWith = (signIns: Pick<EngineSignIns, 'read'>) => startEngineProbe(processCoreApi(data, 'engineProbe'), { signIns })
-  const asks = (payload: Record<string, unknown>, asker = OWNER) => requestsWith({ read }).engine_sign_in!({ operationId: 'op1', ...payload }, asker)
+  const asks = (payload: Record<string, unknown>, asker: Asker = OWNER) => requestsWith({ read }).engine_sign_in!({ operationId: 'op1', ...payload }, asker)
 
   beforeEach(async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), 'account-sign-in-')))
@@ -160,14 +160,21 @@ describe('an added account signed in, named by its id', () => {
     expect(read).not.toHaveBeenCalled()
   })
 
-  it('is refused for a guest', async () => {
-    expect(await asks({ account: idOf(join(root, 'work')), start: true }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
-    expect(readAccountFolder).not.toHaveBeenCalled()
-    expect(read).not.toHaveBeenCalled()
+  // Who the computer is shared with may control it, and is its `owner` so; the accounts are the person's own.
+  it.each<[string, Asker]>([['a guest', GUEST], ['one the computer is shared with', { local: false, owner: true, accountOwner: false }]])(
+    'is refused for %s', async (_, asker) => {
+      expect(await asks({ account: idOf(join(root, 'work')), start: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(readAccountFolder).not.toHaveBeenCalled()
+      expect(read).not.toHaveBeenCalled()
+    })
+
+  it("is signed in from another computer of the person's", async () => {
+    expect(await asks({ account: idOf(join(root, 'work')), start: true }, { local: false, owner: true, accountOwner: true }))
+      .toEqual({ ok: true, state: 'starting' })
   })
 
   it("asks for no account's folder for the phone", async () => {
-    await asks({ engine: 'claude' })
+    await asks({ engine: 'claude' }, { local: false, owner: true })
     expect(read.mock.calls).toEqual([[{ operationId: 'op1', engine: 'claude' }]])
     expect(readAccountFolder).not.toHaveBeenCalled()
   })
