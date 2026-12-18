@@ -4131,6 +4131,52 @@ describe('while the agent changes host', () => {
     controller.forget('s1')
   })
 
+  it.each([
+    ['nothing started again', 'stopped', 'runtime_gone', 'This harness did not start again. Resume it.'],
+    ['an uncertain move', 'held', 'held', 'This harness is held until the daemon restarts.'],
+  ] as const)('a message held through %s is refused once, as itself, with the words for it', async (_name, reason, outcome, words) => {
+    const gate = new MoveGate(), typed: string[] = [], onDelivery = vi.fn(), onError = vi.fn(), person = vi.fn()
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: () => session(), validateRuntime: async () => true,
+      inject: async (_target, content) => { typed.push(content); return true }, sendKey: async () => true,
+      capture: async () => codexComposer(''), onError, onDelivery, moveGate: gate })
+    gate.hold('h1')
+    controller.submit('s1', 'a feature', 'fixture:held')
+    controller.submit('s1', 'a person', undefined, person)
+    controller.submit('s1', 'a teammate', 'team:held')
+    await (reason === 'stopped' ? gate.refuseQueued('h1') : gate.refuse('h1'))
+    expect(onDelivery.mock.calls).toEqual([
+      [{ sessionId: 's1', deliveryId: 'fixture:held', state: 'rejected', reason }],
+      [{ sessionId: 's1', deliveryId: 'team:held', state: 'rejected', reason }],
+    ])
+    expect(person.mock.calls).toEqual([[outcome]])
+    // A teammate's message is its sender's to hear of, not the person's.
+    expect(onError.mock.calls).toEqual([['s1', words], ['s1', words]])
+    expect(typed).toEqual([])
+    // Not held any more: the next message goes through.
+    controller.submit('s1', 'next')
+    await vi.waitFor(() => expect(typed).toEqual(['next']))
+    controller.forget('s1')
+  })
+
+  it('messages queued for a turn that ends in the hold are refused with the words for an agent that did not start again', async () => {
+    const gate = new MoveGate(), inject = vi.fn(async () => true), onDelivery = vi.fn(), onError = vi.fn()
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: () => session('commandcode'), validateRuntime: async () => true, inject, sendKey: async () => true,
+      onError, onDelivery, moveGate: gate })
+    controller.setTurnOpen('s1', true)
+    for (const id of ['fixture:0', 'fixture:1']) controller.submit('s1', id, id)
+    gate.hold('h1'); controller.onTurnEnded('s1')
+    await gate.refuseQueued('h1')
+    expect(onDelivery.mock.calls.map(([event]) => event).filter(event => event.state === 'rejected')).toEqual([
+      { sessionId: 's1', deliveryId: 'fixture:0', state: 'rejected', reason: 'stopped' },
+      { sessionId: 's1', deliveryId: 'fixture:1', state: 'rejected', reason: 'stopped' },
+    ])
+    expect(onError.mock.calls).toEqual(Array(2).fill(['s1', 'This harness did not start again. Resume it.']))
+    expect(inject).not.toHaveBeenCalled()
+    controller.forget('s1')
+  })
+
   const controllerWith = (gate: MoveGate, inject: (target: string, content: string) => Promise<boolean>) =>
     new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
       getSession: (id) => id === 's1' ? session() : id === 's2' ? { ...session(), sessionId: 's2', agentId: 'h2' } : undefined,

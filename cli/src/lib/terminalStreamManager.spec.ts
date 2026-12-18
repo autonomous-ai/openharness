@@ -1996,6 +1996,32 @@ describe('TerminalStreamManager', () => {
       expect(sent.filter(frame => frame.type === 'terminal_error')).toHaveLength(4)
     })
 
+    it.each([
+      ['nothing started again', 'This harness did not start again. Resume it.'],
+      ['an uncertain move', 'This harness is held until the daemon restarts.'],
+    ])('every write held through %s is told, in order, with the words for it', async (name, message) => {
+      await openFrame('web-1')
+      const streamId = readyFor('web-1')
+      gate.hold('agent-1')
+      const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47)
+      await input('web-1', streamId, 0, 'a')
+      await paste('web-1', streamId, 'P')
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, uploadKind: 'image', totalBytes: png.length })
+      await manager.handleBinary('web-1', { kind: TerminalBinaryKind.imagePaste, streamId, seq: 0, compressed: false, bytes: png })
+      await manager.handleFrame('web-1', 'terminal_scroll', { streamId, direction: 'up', lines: 3 })
+      await (name === 'an uncertain move' ? gate.refuse('agent-1') : gate.refuseQueued('agent-1'))
+      expect(sent.filter((f) => f.type === 'terminal_error').map((f) => f.payload)).toEqual([
+        expect.objectContaining({ streamId, code: 'TERMINAL_INPUT_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_SCROLL_FAILED', message }),
+      ])
+      expect(opens[0].stream.order).toEqual([])
+      // Not held any more: the next keystroke goes through.
+      await input('web-1', streamId, 1, 'b')
+      expect(opens[0].stream.order).toEqual(['raw:b'])
+    })
+
     it('held input whose stream closed during the move still reaches the row\'s pane', async () => {
       await openFrame('web-1')
       const streamId = readyFor('web-1')

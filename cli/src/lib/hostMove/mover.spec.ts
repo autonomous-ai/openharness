@@ -371,6 +371,59 @@ describe('a hand-over while a move holds input', () => {
     expect(HAND_OVER_MOVE_WAIT_MS + HAND_OVER_FLUSH_MS).toBeLessThanOrEqual(25_000)
   })
 
+  it('stops restarts first, waits for the one that holds input, and its own release delivers it', async () => {
+    const gate = new MoveGate(), calls: string[] = [], lines: string[] = []
+    let finish!: () => void
+    const ended = new Promise<void>((resolve) => { finish = resolve })
+    gate.hold('a1')
+    gate.enqueue('a1', async () => { calls.push('written') }, () => { calls.push('refused') })
+    let done = false
+    const settled = settleMovesForHandOver({
+      mover: { stop: () => { calls.push('mover stop') }, settled: async () => {} },
+      restarts: { stop: () => { calls.push('restarts stop') }, settled: () => { calls.push('restarts settled'); return ended } },
+      gate, log: (line) => lines.push(line),
+    }).then(() => { done = true })
+    expect(calls).toEqual(['restarts stop', 'mover stop', 'restarts settled'])
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(done).toBe(false)
+    await gate.release('a1')
+    finish()
+    await settled
+    expect(calls).toEqual(['restarts stop', 'mover stop', 'restarts settled', 'written'])
+    expect(lines).toEqual([])
+  })
+
+  it('a move and a restart share one wait of 20 s, after which what is left is refused', async () => {
+    vi.useFakeTimers()
+    try {
+      const gate = new MoveGate(), told: string[] = [], written = vi.fn(async () => {})
+      const never = (): Promise<void> => new Promise(() => {})
+      gate.hold('a1'); gate.hold('a2')
+      gate.enqueue('a1', written, (why) => { told.push(`a1 ${why}`) })
+      gate.enqueue('a2', written, (why) => { told.push(`a2 ${why}`) })
+      let done = false
+      void settleMovesForHandOver({ mover: { stop: vi.fn(), settled: never }, restarts: { stop: vi.fn(), settled: never }, gate, log: vi.fn() })
+        .then(() => { done = true })
+      await vi.advanceTimersByTimeAsync(HAND_OVER_MOVE_WAIT_MS - 1)
+      expect(told).toEqual([])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(told).toEqual(['a1 held', 'a2 held'])
+      expect(done).toBe(true)
+      expect(written).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('stops restarts with nothing held, and with no mover waits for the one that holds input', async () => {
+    const gate = new MoveGate(), stop = vi.fn(), settled = vi.fn(async () => {})
+    await settleMovesForHandOver({ mover: null, restarts: { stop, settled }, gate, log: () => {} })
+    expect(stop).toHaveBeenCalledOnce()
+    expect(settled).not.toHaveBeenCalled()
+    gate.hold('a1')
+    await settleMovesForHandOver({ mover: null, restarts: { stop, settled: () => gate.release('a1') }, gate, log: () => {} })
+    expect(gate.held()).toEqual([])
+    expect(stop).toHaveBeenCalledTimes(2)
+  })
+
   it('does not wait with nothing held, nor without a mover', async () => {
     const gate = new MoveGate()
     const h = harness([row('a1')])
