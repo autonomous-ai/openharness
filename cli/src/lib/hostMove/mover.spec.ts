@@ -365,7 +365,7 @@ describe('a hand-over while a move holds input', () => {
     expect(written).toEqual([])
     expect(refused).toEqual(['k1', 'k2'])
     expect(gate.holding(held)).toBe(false)
-    expect(lines).toEqual(['[terminal] move: a move still holds input after 0.03 s; refusing pending input before handing over'])
+    expect(lines).toEqual(['[terminal] an agent\'s input is still held after 0.03 s; refusing pending input before handing over'])
     // The move's own release later finds nothing left.
     finish()
     expect(HAND_OVER_MOVE_WAIT_MS + HAND_OVER_FLUSH_MS).toBeLessThanOrEqual(25_000)

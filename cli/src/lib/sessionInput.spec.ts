@@ -4132,7 +4132,7 @@ describe('while the agent changes host', () => {
   })
 
   it.each([
-    ['nothing started again', 'stopped', 'runtime_gone', 'This harness did not start again. Resume it.'],
+    ['nothing started again', 'stopped', 'runtime_gone', 'Not sent: this harness is not running.'],
     ['an uncertain move', 'held', 'held', 'This harness is held until the daemon restarts.'],
   ] as const)('a message held through %s is refused once, as itself, with the words for it', async (_name, reason, outcome, words) => {
     const gate = new MoveGate(), typed: string[] = [], onDelivery = vi.fn(), onError = vi.fn(), person = vi.fn()
@@ -4172,7 +4172,7 @@ describe('while the agent changes host', () => {
       { sessionId: 's1', deliveryId: 'fixture:0', state: 'rejected', reason: 'stopped' },
       { sessionId: 's1', deliveryId: 'fixture:1', state: 'rejected', reason: 'stopped' },
     ])
-    expect(onError.mock.calls).toEqual(Array(2).fill(['s1', 'This harness did not start again. Resume it.']))
+    expect(onError.mock.calls).toEqual(Array(2).fill(['s1', 'Not sent: this harness is not running.']))
     expect(inject).not.toHaveBeenCalled()
     controller.forget('s1')
   })

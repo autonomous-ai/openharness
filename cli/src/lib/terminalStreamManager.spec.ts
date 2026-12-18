@@ -1997,7 +1997,7 @@ describe('TerminalStreamManager', () => {
     })
 
     it.each([
-      ['nothing started again', 'This harness did not start again. Resume it.'],
+      ['nothing started again', 'Not sent: this harness is not running.'],
       ['an uncertain move', 'This harness is held until the daemon restarts.'],
     ])('every write held through %s is told, in order, with the words for it', async (name, message) => {
       await openFrame('web-1')
