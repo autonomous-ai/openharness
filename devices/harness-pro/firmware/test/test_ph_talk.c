@@ -211,6 +211,10 @@ static void live_words(void)
     live("c", true, 3015, three, 10, false, false);
     const ht_run_t *sp[8];
     CHECK(sparks(sp) == 3 && sp[0]->x + 31 == 360 - 84 && sp[2]->x + 31 == 360 + 84 && sp[1]->y == 149 - 37 && dots(d) == 3);
+    // a partial with no words (a stream that never opened says batch with none): today's listening screen, run for run
+    live("p", false, 4000, "", 0, true, false);
+    scene("claude", "payments", false, 4000);
+    CHECK(S2.count == S.count && !memcmp(S2.runs, S.runs, sizeof S.runs[0] * S.count) && talk_hit_last());
     // the same text twice is wrapped once and drawn the same
     live("p", false, 4000, three, 52, false, false);
     const int c1 = S.count;

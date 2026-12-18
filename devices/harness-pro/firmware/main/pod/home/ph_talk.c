@@ -178,10 +178,10 @@ void ph_talk_scene(pod_out_frame_t *f, const char *engine, const char *name, boo
     if (!sending) pod_hit_add(f, 0, 0, POD_W, POD_W, POD_A_TALK, 0);   // LAST: hits are scanned last to first, so nothing steals the send
 }
 
-// Live words show from the first partial until the final words' time is over (then today's sent scene).
+// Live words show from the first partial with words until the final words' time is over (then today's sent scene).
 static bool live_on(const pod_nav_t *nav, const char *name, uint32_t now_ms)
 {
-    return nav->live.n && name && *name && (!nav->live.final || live_final_shown(&nav->live, now_ms));
+    return nav->live.n && nav->live.text[0] && name && *name && (!nav->live.final || live_final_shown(&nav->live, now_ms));
 }
 
 void ph_view_talk(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)

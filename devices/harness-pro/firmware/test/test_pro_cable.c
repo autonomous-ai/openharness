@@ -134,9 +134,9 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
 void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
-void pro_app_voice_words(uint32_t n, const char *text, int stable, int state)
+void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
 {
-    ev_t *e = add(EV_WORDS, NULL); e->n1 = n; put(e->a, text); e->n2 = stable; e->n3 = state;
+    ev_t *e = add(EV_WORDS, upload_id); e->n1 = n; put(e->a, text); e->n2 = stable; e->n3 = state;
 }
 void pro_app_toast(const char *text) { ev_t *e = add(EV_TOAST, NULL); put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
@@ -2819,6 +2819,7 @@ static void voice_partial_in(void)
     // the open turn's words, as sent
     CHECK(partial("\"n\":1,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"live\"") == 1);
     CHECK(evs[0].n1 == 1 && !strcmp(evs[0].a, "Open a new pull") && evs[0].n2 == 4 && evs[0].n3 == PRO_WORDS_LIVE);
+    CHECK(!strcmp(evs[0].id, "up1"));   // pro_app matches it on the upload its Talk opened
     CHECK(partial("\"n\":2,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"batch\"") == 1 && evs[0].n3 == PRO_WORDS_BATCH);
     // another upload's, or none named: dropped, and not counted as bad (an old turn's partial may cross the new begin)
     reset();
@@ -2859,11 +2860,18 @@ static void voice_partial_in(void)
     CHECK(!strcmp(evs[0].a + len - 11, "abcdefg end") && !strncmp(evs[0].a, "word\xe1\xbb\x9f ", 8));   // a word's start
     CHECK(evs[0].n2 == (long)(600 - (643 - len)));   // the confirmed bytes the cut kept
     free(words); free(more);
+    // a newline right before the cut is a word's start as a space is: nothing more is dropped
+    char *xs = repeat("x", 99), *ys = repeat("y", 200), *zs = repeat("z", 310);   // 99 + 1 + 200 + 1 + 310 = 611 B
+    reset();
+    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":14,\"text\":\"%s\\n%s %s\",\"stable\":0,\"state\":\"live\"}", xs, ys, zs);
+    CHECK(nev == 1 && strlen(evs[0].a) == 511 && evs[0].a[0] == 'y');
+    free(xs); free(ys); free(zs);
     // voice.transcript's words, before its result; none when it has no text, nothing for another upload
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
     CHECK(nev == 2 && evs[0].kind == EV_WORDS && evs[0].n3 == PRO_WORDS_FINAL && evs[0].n1 == 0);
     CHECK(!strcmp(evs[0].a, "Open a new pull request.") && evs[0].n2 == 24 && evs[1].kind == EV_VOICE && evs[1].n1 == PRO_VOICE_OK);
+    CHECK(!strcmp(evs[0].id, "up1"));
     reset();
     feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\"}");
     CHECK(nev == 1 && evs[0].kind == EV_VOICE);
@@ -2877,6 +2885,21 @@ static void voice_partial_in(void)
     CHECK(nev == 2 && evs[0].kind == EV_WORDS && strlen(evs[0].a) <= PRO_WORDS_MAX - 1 && evs[0].n2 == (long)strlen(evs[0].a));
     CHECK(!strcmp(evs[0].a + strlen(evs[0].a) - 8, "the end.") && (!strncmp(evs[0].a, "lorem ", 6) || !strncmp(evs[0].a, "ipsum ", 6)));
     free(story);
+    // a discarded upload is no longer the open one: its late words and replies are dropped (#5666)
+    CHECK(pro_cable_voice_cancel("up1"));
+    CHECK(partial("\"n\":30,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 0);
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL) && pro_cable_voice_abort("up2", "discarded"));
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up2\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    CHECK(nev == 0);
+    // a cancel of an older upload leaves the open one
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL) && pro_cable_voice_cancel("up2"));
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up3\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    CHECK(nev == 1);
     // outside a session: nothing
     end_session();
     CHECK(partial("\"n\":20,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);

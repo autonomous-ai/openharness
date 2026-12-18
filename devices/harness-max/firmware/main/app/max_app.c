@@ -321,7 +321,10 @@ void pro_app_voice_result(int kind, const char *text)
 }
 
 // The Max's hello offers no voice stream (CABLE_HELLO_VOICE_STREAM 0), so no words come; Talk draws none (#5666).
-void pro_app_voice_words(uint32_t n, const char *text, int stable, int state) { (void)n; (void)text; (void)stable; (void)state; }
+void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
+{
+    (void)upload_id; (void)n; (void)text; (void)stable; (void)state;
+}
 
 // pro_voice_tick's notice (app/pro_app.h), on the render task before it takes the lock.
 void pro_app_notice(const char *text)
@@ -630,7 +633,7 @@ static void open_swiped(const char *id)
 // over a firmware write, and Talk backs out with "Updating". test_max_talk_voice.c's feed_begin holds this order.
 static void begin_voice(const char *agent, const char *reply)
 {
-    pro_voice_begin(agent, reply[0] ? reply : NULL);
+    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL);   // the recorder makes the id: no words are bound to it
     lock();
     const bool held = s_feed.update.held;
     unlock();

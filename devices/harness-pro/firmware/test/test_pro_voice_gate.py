@@ -598,7 +598,7 @@ void pro_voice_test_step(int step) {
 static void begin_is_atomic_to_the_tick(void) {
     situation();
     STEPS_SEEN = 0; HOOK_ON = true; REC.tick_inside = true;
-    pro_voice_begin("a1", NULL);
+    pro_voice_begin("a1", NULL, NULL);
     HOOK_ON = false; REC.tick_inside = false;
     CHECK(STEPS_SEEN == 0x3e);                         // steps 1..5 all interleaved
     CHECK(pro_voice_open() && REC.active && REC.recording && !strcmp(REC.agent, "a1"));
@@ -606,11 +606,11 @@ static void begin_is_atomic_to_the_tick(void) {
     // A start the recorder refuses, ticked the same way, closes cleanly and the next begin is not blocked.
     pro_voice_close(); sender_done();
     REC.aborts = REC.aborts_quiet = 0; REC.refuse = true; STEPS_SEEN = 0; HOOK_ON = true;
-    pro_voice_begin("a1", NULL);
+    pro_voice_begin("a1", NULL, NULL);
     HOOK_ON = false;
     CHECK(!pro_voice_open() && !REC.active && REC.starts == 1);
     REC.refuse = false;
-    pro_voice_begin("a1", NULL);
+    pro_voice_begin("a1", NULL, NULL);
     CHECK(pro_voice_open() && REC.active && REC.starts == 2);
     // A link drop that lands while the recorder is starting must not leave the microphone streaming.
     pro_voice_close(); sender_done();
@@ -621,7 +621,7 @@ static void link_lost_mid_start_leaves_no_stream(void) {
     REC.tick_inside = false;
     // Drop the link from inside pro_rec_start (the cable_link task against the touch task's begin).
     pro_test_in_start = pro_voice_link_lost;
-    pro_voice_begin("a1", NULL);
+    pro_voice_begin("a1", NULL, NULL);
     pro_test_in_start = NULL;
     CHECK(!pro_voice_open());
     CHECK(!REC.recording && REC.aborts >= 1);          // the stream that began mid-drop was aborted afterwards
@@ -637,14 +637,14 @@ static void discard_mid_begin(void) {
         pro_app_voice_result(PRO_VOICE_OK, "a1");
         CAB.wire[0] = 0;
         STEP_AT = step; STEP_DO = button_discards;
-        pro_voice_begin("a1", NULL);
+        pro_voice_begin("a1", NULL, NULL);
         STEP_AT = 0;
         sender_done();
         CHECK(!pro_voice_open() && REC.starts == 2 && wire_is("begin abort"));
     }
     situation();
     STEP_AT = 4; STEP_DO = cable_drops;
-    pro_voice_begin("a1", NULL);
+    pro_voice_begin("a1", NULL, NULL);
     STEP_AT = 0;
     sender_done();
     CHECK(!pro_voice_open() && REC.starts == 1 && wire_is("begin"));
@@ -659,7 +659,7 @@ static void pending_mid_begin(void) {
         pro_app_voice_result(PRO_VOICE_OK, "a1");
         CHECK(REC.mic_tried);
         STEP_AT = step; STEP_DO = pending_now;
-        pro_voice_begin("a1", NULL);
+        pro_voice_begin("a1", NULL, NULL);
         STEP_AT = 0;
         CHECK(pro_voice_open() && pro_voice_start_pending());
         mic_opens();

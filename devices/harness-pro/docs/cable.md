@@ -325,11 +325,12 @@ The daemon may stream a Talk turn (not a card's Reply) of a device whose hello s
 `n` 1, 2, 3 … per turn; `text` the whole visible tail, at most 400 UTF-8 bytes, cut at a word from the front (`cut`
 true then); `stable` the UTF-8 bytes of `text` confirmed, on a character boundary; `state` `"live"`, or `"batch"` once
 the stream failed and today's batch path finishes the turn. The Pro checks it in `pro_cable.c` and keeps one 512-byte
-buffer: another upload's partial is dropped; one of the wrong shape (no whole `n` of 1 or more, no string `text`, no
+buffer: another upload's partial is dropped (a `voice.abort` ends the open upload, so its late frames are dropped too); one of the wrong shape (no whole `n` of 1 or more, no string `text`, no
 whole `stable` of 0 or more, another `state`) is dropped and counted as bad; `text` is cut at the last whole character
 before a byte that is not UTF-8, its control bytes read as spaces, and past 511 bytes only its newest words are kept;
-`stable` is clamped to the text. Talk draws it (pod_nav.c): a partial outside Talk, or whose `n` is not past the last it
-took, is dropped. Its confirmed bytes are ink and the rest grey; after the stop tap all of it is ink; on `"batch"` the
+`stable` is clamped to the text. Talk draws it (pod_nav.c) for the upload it opened, bound as it opens and before its
+`voice.begin` goes out, so the last turn's late partial never lands on it; a partial outside Talk, for another upload,
+or whose `n` is not past the last it took, is dropped, and one with no words before any changes nothing. Its confirmed bytes are ink and the rest grey; after the stop tap all of it is ink; on `"batch"` the
 words not confirmed stay grey. `cut` is not read. `voice.transcript`'s `text`, when the turn showed live words, is drawn
 whole in ink for 400 ms before the sent scene. A Pro that gets no partial (an older daemon) draws today's screen.
 

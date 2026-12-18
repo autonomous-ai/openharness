@@ -414,7 +414,7 @@ static bool upload_matches(const char *upload_id)
     if (!upload_id) return true;
     bool same = false;
     if (s_upload_lock && xSemaphoreTake(s_upload_lock, portMAX_DELAY) == pdTRUE) {
-        same = !strcmp(upload_id, s_upload);
+        same = s_upload[0] && !strcmp(upload_id, s_upload);   // none open: no named reply is its
         xSemaphoreGive(s_upload_lock);
     }
     return same;
@@ -447,8 +447,19 @@ bool pro_cable_voice_end(const char *upload_id)
     return send_voice_json(root);
 }
 
+// A discarded upload is the open one no more: its late partials and replies are dropped (#5666). One that is not the open
+// one (an older clip's cancel) leaves it.
+static void forget_upload(const char *upload_id)
+{
+    if (!s_upload_lock || !upload_id || !upload_id[0]) return;
+    xSemaphoreTake(s_upload_lock, portMAX_DELAY);
+    if (!strcmp(s_upload, upload_id)) s_upload[0] = 0;
+    xSemaphoreGive(s_upload_lock);
+}
+
 bool pro_cable_voice_abort(const char *upload_id, const char *why)
 {
+    forget_upload(upload_id);
     cJSON *root = msg("voice.abort");
     if (why && why[0]) msg_string(&root, "why", why);
     msg_string(&root, "uploadId", upload_id ? upload_id : "");
@@ -458,6 +469,7 @@ bool pro_cable_voice_abort(const char *upload_id, const char *why)
 bool pro_cable_voice_cancel(const char *upload_id)
 {
     if (!upload_id || !upload_id[0]) return false;
+    forget_upload(upload_id);
     cJSON *root = msg("voice.abort");
     msg_string(&root, "uploadId", upload_id);
     msg_string(&root, "why", "discarded");
@@ -1115,7 +1127,7 @@ static size_t utf8_whole(const unsigned char *s, size_t n)
 // Talk's words (#5666), shaped here so pro_app only draws them: the whole UTF-8 of `text`, its newest PRO_WORDS_MAX - 1
 // bytes from a word's start (the daemon cuts the same way, at the front), control bytes as spaces. *stable is moved with
 // the cut and clamped to the words, on a character's start. One buffer, on the cable task alone.
-static char s_words[PRO_WORDS_MAX];
+static EXT_RAM_BSS_ATTR char s_words[PRO_WORDS_MAX];
 static const char *words_of(const char *text, int *stable)
 {
     const size_t whole = utf8_whole((const unsigned char *)text, strlen(text));
@@ -1123,8 +1135,12 @@ static const char *words_of(const char *text, int *stable)
     if (whole > sizeof s_words - 1) {
         from = whole - (sizeof s_words - 1);
         while (from < whole && ((unsigned char)text[from] & 0xC0) == 0x80) from++;
-        const char *space = text[from - 1] == ' ' ? NULL : memchr(text + from, ' ', whole - from);
-        if (space) from = (size_t)(space - text) + 1;   // the cut word's rest goes too, when a word starts after it
+        // The cut word's rest goes too, when a word starts after it (after a space, a newline or any control byte).
+        if ((unsigned char)text[from - 1] > ' ') {
+            size_t at = from;
+            while (at < whole && (unsigned char)text[at] > ' ') at++;
+            if (at < whole) from = at + 1;
+        }
     }
     const size_t len = whole - from;
     memcpy(s_words, text + from, len);
@@ -1153,7 +1169,7 @@ static void handle_voice_partial(const cJSON *p)
     }
     int st = (int)stable;
     const char *words = words_of(text, &st);
-    pro_app_voice_words((uint32_t)n, words, st, batch ? PRO_WORDS_BATCH : PRO_WORDS_LIVE);
+    pro_app_voice_words(upload, (uint32_t)n, words, st, batch ? PRO_WORDS_BATCH : PRO_WORDS_LIVE);
 }
 
 static void handle_voice_transcript(const char *agent_id, const cJSON *p)
@@ -1164,7 +1180,7 @@ static void handle_voice_transcript(const char *agent_id, const cJSON *p)
     if (text && text[0]) {
         int all = INT_MAX;
         const char *words = words_of(text, &all);
-        pro_app_voice_words(0, words, all, PRO_WORDS_FINAL);
+        pro_app_voice_words(str_of(p, "uploadId"), 0, words, all, PRO_WORDS_FINAL);
     }
     // A route the daemon was unsure of waits for us to say yes. The Pod has nothing to ask, so it confirms.
     const char *route = str_of(p, "routeId");

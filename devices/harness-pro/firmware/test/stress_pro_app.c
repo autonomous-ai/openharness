@@ -103,7 +103,8 @@ void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown =
 // flight) whose recorder starts by the next tick, a stop that sends or discards, the result that closes it, and the 600 s cap
 // now and then.
 static struct { bool open, pending, waiting; } V;
-void pro_voice_begin(const char *agent, const char *reply) {
+void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
+    (void)upload;
     CHECK(LOCK_DEPTH == 0);
     (void)agent; (void)reply;
     if (V.open || rnd() % 8 == 0) return;

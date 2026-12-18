@@ -592,8 +592,9 @@ static bool live_words(const char *suffix, uint32_t now)
     else if (!strcmp(suffix, "batch")) { snprintf(text, sizeof text, "%s tests again before", THREE); stopped = batch = true; }
     else return false;
     if (stopped) pod_nav_act(&N, &M, POD_A_TALK, 0, T0 + 1000);
-    pod_nav_live(&N, 1, text, stable, batch);
-    if (!strcmp(suffix, "final")) pod_nav_live_final(&N, DONE, now);   // inside its POD_LIVE_FINAL_MS
+    pod_nav_live_bind(&N, "up1");
+    pod_nav_live(&N, "up1", 1, text, stable, batch);
+    if (!strcmp(suffix, "final")) pod_nav_live_final(&N, "up1", DONE, now);   // inside its POD_LIVE_FINAL_MS
     return true;
 }
 

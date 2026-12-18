@@ -421,9 +421,16 @@ void pod_nav_unsend(pod_nav_t *n) {
 
 static bool talk_on_top(const pod_nav_t *n) { return n->depth && n->stack[n->depth - 1].view == POD_V_TALK; }
 
-bool pod_nav_live(pod_nav_t *n, uint32_t seq, const char *text, int stable, bool batch) {
+void pod_nav_live_bind(pod_nav_t *n, const char *upload) {
+    if (talk_on_top(n)) pod_copy_str(n->live.upload, sizeof n->live.upload, upload);
+}
+
+static bool live_upload(const pod_live_t *l, const char *upload) { return l->upload[0] && upload && !strcmp(upload, l->upload); }
+
+bool pod_nav_live(pod_nav_t *n, const char *upload, uint32_t seq, const char *text, int stable, bool batch) {
     pod_live_t *l = &n->live;
-    if (!talk_on_top(n) || l->final || seq <= l->n || !text) return false;
+    if (!talk_on_top(n) || !live_upload(l, upload) || l->final || seq <= l->n || !text) return false;
+    if (!text[0] && !l->text[0]) return false;   // no words yet (a stream that never opened says batch with none): today's screen
     pod_copy_str(l->text, sizeof l->text, text);
     const size_t len = strlen(l->text);
     l->stable = (uint16_t)(stable < 0 ? 0 : (size_t)stable > len ? len : (size_t)stable);
@@ -432,9 +439,9 @@ bool pod_nav_live(pod_nav_t *n, uint32_t seq, const char *text, int stable, bool
     return true;
 }
 
-bool pod_nav_live_final(pod_nav_t *n, const char *text, uint32_t now_ms) {
+bool pod_nav_live_final(pod_nav_t *n, const char *upload, const char *text, uint32_t now_ms) {
     pod_live_t *l = &n->live;
-    if (!talk_on_top(n) || !l->n || l->final || !text) return false;
+    if (!talk_on_top(n) || !l->n || l->final || !text || (upload && !live_upload(l, upload))) return false;
     pod_copy_str(l->text, sizeof l->text, text);
     l->stable = (uint16_t)strlen(l->text);
     l->batch = false;
