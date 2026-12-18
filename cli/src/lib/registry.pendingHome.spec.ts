@@ -451,6 +451,15 @@ it.skipIf(process.platform === 'win32')('the publication keeps the path the hook
   expect(place()).toMatchObject({ home: link, transcriptPath: at('codex', homeB) })
 })
 
+it('a publication that comes after the hook keeps the conversation the hook named, with its path', async () => {
+  const next = '44444444-4444-4444-8444-444444444444', transcriptPath = join(dirname(at('codex', homeB)), `rollout-${next}.jsonl`)
+  writeFileSync(transcriptPath, JSON.stringify({ type: 'session_meta', payload: { id: next, cwd: root, source: 'cli' } }) + '\n')
+  const { agentId, facts } = await found('codex')
+  expect(await hook('codex', transcriptPath, { sessionId: next })).not.toBeNull()
+  expect(await lib.registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } }))
+    .toMatchObject({ state: 'confirmed', entry: { sessionId: next, codexHome: homeB, transcriptPath } })
+})
+
 it('the old facts are accepted over the row the old engine\'s hook settled while they waited', async () => {
   const { registry } = lib, { agentId } = await found('codex'), { post } = await hookServer()
   const settling = held(), hooked = post('codex', homeA)
