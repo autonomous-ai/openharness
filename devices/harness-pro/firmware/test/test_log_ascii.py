@@ -5,7 +5,7 @@ The daemon keeps a dial's log line only when every byte is printable ASCII (cli/
 outside it, such as a UTF-8 letter of someone's words, drops the whole line, by design. So a `—` or `·` in a log format
 hides that line whenever it goes out as plain text: at boot, before the session's log framing starts, after it ends,
 and in the `last:` replay of a crash. This fails on any string literal in an ESP_LOG*, ESP_EARLY_LOG*, ESP_DRAM_LOG* or
-ESP_RETURN_ON_* / ESP_GOTO_ON_* call that holds a byte outside 0x20..0x7E, written as itself or as an escape
+ESP_RETURN_ON_* / ESP_RETURN_VOID_ON_* / ESP_GOTO_ON_* call that holds a byte outside 0x20..0x7E, written as itself or as an escape
 (\\xc2, \\u00b7, \\302). Comments are skipped.
 
     python3 -I test_log_ascii.py DIR...     (the folders whose .c and .h files the firmware builds)
@@ -14,7 +14,7 @@ import pathlib
 import re
 import sys
 
-CALL = re.compile(rb"\b(?:ESP_LOG[EWIDV]|ESP_EARLY_LOG[EWIDV]|ESP_DRAM_LOG[EWIDV]|ESP_(?:RETURN|GOTO)_ON_(?:ERROR|FALSE)(?:_ISR)?)"
+CALL = re.compile(rb"\b(?:ESP_LOG[EWIDV]|ESP_EARLY_LOG[EWIDV]|ESP_DRAM_LOG[EWIDV]|ESP_(?:RETURN(?:_VOID)?|GOTO)_ON_(?:ERROR|FALSE)(?:_ISR)?)"
                   rb"\s*\(")
 # A literal's escapes, read left to right so `\\\\` is one: those that write a byte outside ASCII are \x80..\xff, any \u
 # or \U, and an octal \200..\377.
@@ -24,7 +24,7 @@ ESCAPE = re.compile(rb"\\(x[0-9a-fA-F]+|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|[0-7]{1,
 def high_escape(lit: bytes) -> bool:
     for m in ESCAPE.finditer(lit):
         e = m.group(1)
-        if e[:1] in (b"u", b"U") or (e[:1] == b"x" and int(e[1:], 16) > 0x7E) or (e[:1].isdigit() and int(e, 8) > 0x7E):
+        if e[:1] in (b"u", b"U") or (e[:1] == b"x" and int(e[1:], 16) > 0x7E) or (e[:1] in b"01234567" and int(e, 8) > 0x7E):
             return True
     return False
 
@@ -36,6 +36,9 @@ def code_only(src: bytes) -> bytes:
         two = src[i : i + 2]
         if two == b"//":
             while i < n and src[i : i + 1] != b"\n":
+                if src[i : i + 2] == b"\\\n":   # a backslash at the line's end carries the comment on
+                    out += b"\n"
+                    i += 1
                 i += 1
         elif two == b"/*":
             end = src.find(b"*/", i + 2)
@@ -93,6 +96,7 @@ def scan(root: pathlib.Path):
         src = code_only(path.read_bytes())
         for m in CALL.finditer(src):
             for lit in literals(call_args(src, m.end())):
+                lit = lit.replace(b"\\\n", b"")   # a literal carried onto the next line
                 if any(b < 0x20 or b > 0x7E for b in lit) or high_escape(lit):
                     line = src.count(b"\n", 0, m.start()) + 1
                     yield f"{path}:{line}: {lit.decode('utf-8', 'replace')}"
