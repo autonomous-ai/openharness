@@ -99,8 +99,10 @@ export const deskOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('pane.move'), tabId: id, machineId, agentId, index: z.number().int().min(0) }).strict(),
   // The whole layout at once, replacing what was there: a drag on one computer is the layout everywhere.
   z.object({ op: z.literal('tab.layout'), id, layout: deskLayoutSchema }).strict(),
-  // A clone tile placed, or moved to `index` when the tab has it already (#5664).
+  // A clone tile placed (#5664). One the tab has already stays as it is: a move is clone.move.
   z.object({ op: z.literal('clone.add'), tabId: id, machineId, creationId, repository, engine, index: tileIndex }).strict(),
+  // Moved. A clone that is gone stays gone: a move landing after its agent filled the tile must not bring it back.
+  z.object({ op: z.literal('clone.move'), tabId: id, machineId, creationId, index: tileIndex }).strict(),
   // It leaves: its agent fills it (with a pane.add in the same write), or it was cancelled, closed or retried.
   z.object({ op: z.literal('clone.remove'), tabId: id, machineId, creationId }).strict(),
   // First sync from a computer that already had tabs of its own: every tab whose id the desk does
@@ -292,18 +294,22 @@ export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped
       const i = at(op.tabId)
       if (i < 0) return { tabs: next, changed: false }
       const clones = tabAt(i).clones ?? []
-      const { op: _, tabId: __, ...clone } = op
-      const j = clones.findIndex((c) => sameClone(c, op))
-      if (j >= 0) {
-        if (clones[j].index === op.index) return { tabs: next, changed: false }
-        clones[j] = clone
-      } else if (tilesOf(tabAt(i)) >= DESK_MAX_PANES) {
+      if (clones.some((c) => sameClone(c, op))) return { tabs: next, changed: false }
+      if (tilesOf(tabAt(i)) >= DESK_MAX_PANES) {
         if (dropped) dropped.panes++
         return { tabs: next, changed: false }
-      } else {
-        clones.push(clone)
       }
-      next[i] = withClones(tabAt(i), clones)
+      const { op: _, tabId: __, ...clone } = op
+      next[i] = withClones(tabAt(i), [...clones, clone])
+      return { tabs: next, changed: true }
+    }
+    case 'clone.move': {
+      const i = at(op.tabId)
+      if (i < 0) return { tabs: next, changed: false }
+      const clones = tabAt(i).clones ?? []
+      const j = clones.findIndex((c) => sameClone(c, op))
+      if (j < 0 || clones[j].index === op.index) return { tabs: next, changed: false }
+      clones[j] = { ...clones[j], index: op.index }
       return { tabs: next, changed: true }
     }
     case 'clone.remove': {
