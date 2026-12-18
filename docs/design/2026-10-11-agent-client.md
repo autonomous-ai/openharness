@@ -366,14 +366,18 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness here
     was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). One it did
     not reach (out of reach, or no answer within 10 seconds) is asked the same again at each of the cleanup's next 5
-    minute looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. That
+    minute looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. One
+    whose answer the core could not then say which harnesses live to close by is asked again the same way. That
     computer answers only for agents its own ledger says started harnesses on the asker, and only those whose every row
     is stopped and whose live row its core does not hold (one it is restoring as it starts is held); what it says
     stopped closes as a told stop does.
   - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 dropped from a full queue; 1 refused
     UNKNOWN_ACTION` for a stop, `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the
     start's ask, `[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach` for
-    a look that asked again, and each close as any other, `the harness that started it on another computer was closed`.
+    a look that asked again, `[agent-cleanup] closed nothing for 1 stopped starter; the core did not say which harnesses
+    live` for an answer it could not close by, `[agent-cleanup] told 0 other computers; the core did not say which
+    harnesses live` for a stop it could not tell, and each close as any other, `the harness that started it on another
+    computer was closed`.
   - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
     Claude Code and Codex harnesses close by the idle rule below, the others stay until the person closes them, as no
     component outside the core hears its relay come back. A stop dropped because 128 already waited for its computer
@@ -409,8 +413,11 @@ have what you need)`, and an agent's `harness ps` ends with `Next: harness show 
 it: harness close <name>)`; the MCP tools name `harness_close` instead (2026-10-15-agent-experience.md). `wait` on one Harness closed says where
 its answer still is: `kid: stopped · it was stopped; its answer is kept: harness show kid`.
 
-Not covered: harnesses an agent started on another machine when its starter closes (each machine's cleanup sees only
-its own); a cascade cut short by a restart (it is kept in memory; the idle close catches what then goes quiet); one
+Not covered: harnesses an agent started on another machine when that machine misses the stop: its relay was away and
+came back without a restart, or the starter was deleted while it was off (the idle close catches Claude Code and Codex
+harnesses, the others stay until the person closes them;
+[cross-computer design](../plans/2026-12-18-cross-computer-harness-design.md#found-not-done)); a harness whose engine
+is still installing when its starter closes, on any machine; a cascade cut short by a restart (it is kept in memory; the idle close catches what then goes quiet); one
 asked for with `--tab` that started by itself after an install, when its starter closes before any agent's command here
 has recorded it (the idle close catches it); a harness the person drives from a tmux of their own, which no window carries; and a harness the person typed into
 before this version, which nothing recorded (closable, conversation kept, once idle half an hour after the upgrade).

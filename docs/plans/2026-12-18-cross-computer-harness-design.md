@@ -145,8 +145,9 @@ above and listed under Found.
 - B: the file keeps at most 64 starters, each for 24 hours from when B heard it, the first heard dropped first.
   `starters_live` takes at most 64 ids. At start, at most 16 computers asked, one at a time, 10 s each. One not reached
   (out of reach, or no answer within the 10 s) is asked the same ids again at each of the cleanup's next 5 minute looks
-  until it answers, then no more; one that refused is not asked again. No new timer: the minute look carries it, with
-  one log line for each look that asked anyone, by kind.
+  until it answers, then no more; one that refused is not asked again. One whose answer B's core could not then say
+  which harnesses live to close by is asked again the same way, and said in a line by kind. No new timer: the minute
+  look carries it, with one log line for each look that asked anyone, by kind.
 
 ### Data (feature design rules)
 
