@@ -16,7 +16,8 @@
  * - **A mark that found no session** (a Codex agent binds its thread only once its first turn has started, so a grant
  *   given in that moment finds none) never shows a session from its start: each guest's Chat begins after the newest
  *   turn Share first sees there, its mark from then on, so the prompt of a turn begun before the grant never shows
- *   (leader, 2026-12-18). It lasts while the guest's window is open.
+ *   (leader, 2026-12-18). It lasts while the guest's window is open, and is handed to the owner to save on the grant
+ *   (`saveSessionMark`), so the guest's next windows begin there too.
  * - **`before` is Share's own.** A guest pages back only from a cursor Share handed it, under its mark and in the
  *   session the agent is in: a cursor names a place in one session, and a Codex `codex:N` reads in any, so one from
  *   another session could page from before the mark. Any other gets an empty page, and the core is never asked.
@@ -47,6 +48,9 @@ export interface ShareChatDeps {
   /** laterSessions.ts `laterSessionShown` for the agent's current session. */
   laterShown(agentId: string): boolean
   push(connId: string, agentId: string, events: ChatEvent[]): void
+  /** Where a mark that found no session has the guest on [connId] begin (see the top), for the owner to save on its
+   *  grant (grants.ts `sessionMarked`). */
+  saveSessionMark?(agentId: string, mark: ChatMark, connId: string): void
   now?: () => number
 }
 
@@ -144,7 +148,7 @@ export class ShareChat {
         : { sessionId, cursor: newest?.cursor ?? null, index: newest?.events.length ?? 0 }
       reader.join = join
       if (!join.blind) agent.at ??= join
-      if (at.sessionId === null && join.cursor !== null) reader.fence = { sessionId, cursor: join.cursor }
+      if (at.sessionId === null && join.cursor !== null) this.fence(connId, reader, { sessionId, cursor: join.cursor })
       this.hand(reader, sessionId, page.before)
       return page
     }).finally(() => { agent.lined-- })
@@ -240,6 +244,12 @@ export class ShareChat {
     return mark.sessionId !== null && mark.sessionId !== sessionId && this.deps.laterShown(agentId)
   }
 
+  /** A mark that found no session met one: its guest's Chat begins after [fence] from now on. */
+  private fence(connId: string, observer: Observer, fence: ChatMark): void {
+    observer.fence = fence
+    this.deps.saveSessionMark?.(observer.agentId, fence, connId)
+  }
+
   private hand(reader: Observer, sessionId: string, cursor: string | undefined): void {
     if (cursor === undefined) return
     const others = reader.handed.filter((given) => given.sessionId !== sessionId || given.cursor !== cursor)
@@ -302,7 +312,7 @@ export class ShareChat {
       const observer = this.observers.get(connId)!
       if (observer.join === JOINING) continue
       if (walk?.turns.length && observer.mark.sessionId === null && !observer.fence) {
-        observer.fence = { sessionId: walk.sessionId, cursor: walk.turns[0].cursor }
+        this.fence(connId, observer, { sessionId: walk.sessionId, cursor: walk.turns[0].cursor })
       }
       const events = walk ? walk.events.slice(Math.max(base, fits, this.startFor(agentId, observer, observer.join, walk))) : []
       const sent = [...(started ? [STARTED] : []), ...events, ...(ended ? [ENDED] : []), ...(restarted ? [STARTED] : [])]
