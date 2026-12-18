@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -1064,6 +1064,30 @@ describe('refusals and the person', () => {
     const json = harness(d)
     expect(await closeCommand(['theirs', '--json'], json.deps)).toBe(EXIT.refused)
     expect(JSON.parse(json.out[0])).toEqual({ error: 'NOT_YOURS', detail: 'You did not start theirs, so you may not close it. Only the person can.', code: 'NOT_YOURS', next: [] })
+  })
+
+  it('starts one more with 60 of its own running, on a computer running 200 (#5656)', async () => {
+    const d = new FakeDaemon(), mini = new FakeDaemon('mini')
+    const ids = Array.from({ length: 200 }, (_, i) => `k${i}`)
+    d.frames = [frame('lead', { engine: 'claude' }), ...ids.map((id) => frame(id))]
+    const h = harness(d, { others: { mini } })
+    started(h.ledger, 'lead', 'far', 'mini', NOW - 3_600_000)
+    // In one write: `append` takes the ledger's lock each time, 7 s for 200 of them.
+    appendFileSync(ledgerPath(dir), ids.map((id, i) => `${JSON.stringify({ at: NOW - 3_600_000, depth: 1,
+      by: { machineId: 'm', agentId: i < 60 ? 'lead' : `p${i}`, name: 'lead', engine: 'claude' }, child: { machineId: 'm', agentId: id, name: id } })}\n`).join(''))
+    await expect((await agentOrigin(h.deps))!.check()).resolves.toBeUndefined()
+    // Nothing is counted there any more, so no other computer is asked before a start.
+    expect(mini.requests).toEqual([])
+    expect(SPAWN_LIMITS).toEqual({ depth: 1, perWindow: 20, windowMs: 600_000 })
+  })
+
+  it('tells one refused by a full tab to close one or name another tab (#5656)', () => {
+    const full = new AgentClientError('SPAWN_LIMIT', 'x', 'TAB_FULL')
+    expect(refusalNext({}, full)).toEqual([
+      { run: 'harness close <name>', when: 'one in it you are done with' },
+      { run: 'harness new … --tab "<name>"', when: 'to start it in another tab' },
+    ])
+    expect(refusalNext({ HARNESS_VIA_MCP: '1' }, full)[1]).toEqual({ run: 'harness_start (tab: "<name>")', when: 'to start it in another tab' })
   })
 
   it('refuses a start over the open limit with its reason, the switch off and an orphan with theirs', async () => {
