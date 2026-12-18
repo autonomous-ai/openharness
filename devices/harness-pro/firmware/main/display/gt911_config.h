@@ -1,5 +1,6 @@
-// The GT911's config block on the Pro (#5613): read whole, tuned to GT911_TUNING, checksummed. Pure, so the host tests
-// cover it; touch_gt911.c moves it over the bus. The Max's GT9271 is not touched.
+// The GT911's config block on the Pro (#5613): read whole, tuned to GT911_TUNING, checksummed; a blank one is filled
+// from the shipped block (#5697). Pure, so the host tests cover it; touch_gt911.c moves it over the bus. The Max's GT9271
+// is not touched.
 //
 // The block is 0x8047..0x8100: 184 config bytes, their checksum (0x80FF) and Config_Fresh (0x8100), which makes the
 // chip take a written block. The chip keeps it in its own flash, across firmware: so it is written only when a value
@@ -34,3 +35,15 @@ bool gt911_config_has(const uint8_t cfg[GT911_CONFIG_LEN], const gt911_tuning_t 
 // False, and [cfg] untouched, when it carries [t] already or its own checksum is wrong (a block misread is never written
 // back).
 bool gt911_config_tune(uint8_t cfg[GT911_CONFIG_LEN], const gt911_tuning_t *t);
+
+// The block the Pro's module (TXW395039B0-HYE, config v0x43) ships with: docs/gt911-config-shipped.txt, which the host
+// test pins it to.
+extern const uint8_t GT911_SHIPPED[GT911_CONFIG_LEN];
+
+// A chip with no config (#5697): its version, x max, y max and touch count (0x8047..0x804C) all 0. It does not scan. The
+// rest may hold anything: the hardware team's app writes its sensitivity onto such a block and calls it done. A block
+// zero only in part is not blank.
+bool gt911_config_blank(const uint8_t cfg[GT911_CONFIG_LEN]);
+
+// [cfg] set to the shipped block tuned to [t], with its checksum and Config_Fresh: what a blank chip is written.
+void gt911_config_fill(uint8_t cfg[GT911_CONFIG_LEN], const gt911_tuning_t *t);

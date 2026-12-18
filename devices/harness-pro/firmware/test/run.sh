@@ -196,8 +196,9 @@ cc "${cc_flags[@]}" -o "$out/test_gt911" "$here/test_gt911.c" "$fw/main/display/
 cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_touch_health" "$here/test_touch_health.c" \
    "$fw/main/display/touch_health.c"
 "$out/test_touch_health"
-# touch_gt911.c (#5471): every open, a reopen after a stuck bus too, redoes the INT strap: the GT911 is at 0x5D.
-cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_touch_open" "$here/test_touch_open.c" \
+# touch_gt911.c (#5471): every open, a reopen after a stuck bus too, redoes the INT strap: the GT911 is at 0x5D. A chip
+# with no config gets the shipped block, once a boot (#5697).
+cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_touch_open" "$here/test_touch_open.c" \
    "$fw/main/display/touch_gt911.c" "$fw/main/display/gt911_config.c"
 "$out/test_touch_open"
 # sys/cpu_load.h (#5473): the CPU's minute from two run-time snapshots, its wrap and its line's bound.
