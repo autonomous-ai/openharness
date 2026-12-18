@@ -245,6 +245,13 @@ export class Ledger {
     return this.all().findLast((row) => same(row.child, m)) ?? null
   }
 
+  /** The line of the harness [asked] became that names no creation yet (`record`), or null: written from the pending
+   *  line, it has its time and starter. */
+  madeOf(asked: Pending): Started | null {
+    return this.all().findLast((row) => !row.child.creationId && row.at === asked.at && same(row.by, asked.by)
+      && row.child.machineId === asked.creation.machineId) ?? null
+  }
+
   /** The harnesses [m] started, newest last. */
   childrenOf(m: LedgerMember): Started[] {
     // One a harness, its latest line: two verbs recording the same start at once (`record`) both write it, and a child

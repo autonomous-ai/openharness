@@ -390,9 +390,12 @@ async function recordMade(s: Setup, where: Where, ledger: Ledger, made: Made): P
 async function askAfter(s: Setup, where: Where, daemon: Daemon, ledger: Ledger, caller: Caller | null): Promise<Asked[]> {
   const asked: Asked[] = [], made: Made[] = []
   const mine = (row: Pending) => !!caller && row.by.machineId === caller.machineId && row.by.agentId === caller.agentId
+  /** Of the caller's, not known now. One another's verb recorded as made is counted by that line, not as starting too. */
+  const unknown = (row: Pending) => { if (mine(row) && !ledger.madeOf(row)) asked.push({ row, state: 'starting', detail: '' }) }
   for (const row of ledger.pendingOf(null, s.now())) {
     const here = row.creation.machineId === where.machineId
-    if (!here && !mine(row)) continue
+    // Another's that is recorded as made has only its tab to come, which is for who asked.
+    if (!mine(row) && (!here || ledger.madeOf(row))) continue
     let line: Daemon | null = here ? daemon : null
     try {
       line ??= await s.open(where, row.creation.machineId)
@@ -405,13 +408,13 @@ async function askAfter(s: Setup, where: Where, daemon: Daemon, ledger: Ledger, 
       }
       const now = mine(row) ? askedOf(row, status) : null
       if (now) asked.push(now)
-    } catch { if (mine(row)) asked.push({ row, state: 'starting', detail: '' }) }
+    } catch { unknown(row) }
     finally { if (!here) line?.close() }
   }
   // Together, so however many started meanwhile, the verb waits on the desk once.
   await putInTabs(s, where, ledger, made)
   for (const each of made) {
-    try { await recordMade(s, where, ledger, each) } catch { asked.push({ row: each.row, state: 'starting', detail: '' }) }
+    try { await recordMade(s, where, ledger, each) } catch { unknown(each.row) }
   }
   return asked
 }
