@@ -1,7 +1,9 @@
 /**
- * What a restart into another home does before anything is held: who it refuses, what it writes in the new home, and the two
+ * A restart into another home. Before anything is held: who it refuses, what it writes in the new home, and the two
  * launches it hands on. The launches are the product's own (inspection, overrides, hooks), over throwaway homes; only
- * the engine's executable and its login shell's environment are given here.
+ * the engine's executable and its login shell's environment are given here. Then the hold, its two tries and what each end
+ * leaves, over the product's own registry, gate, pane swap and archive: only the pane, its processes and the idle reading
+ * are given.
  */
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync,
@@ -10,16 +12,44 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
+import { confirmHomes } from '../../lib/engineHomes.js'
 import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/folderCheck.js'
-import type { RegisteredSession } from '../../lib/registry.js'
+import { HOLD_WAIT_MS, MoveGate, type HoldRefusal } from '../../lib/hostMove/gate.js'
+import { setAgentSignaller } from '../../lib/processSignals.js'
+import { homeFacts, registry, type ProcessIdentity, type RegisteredSession } from '../../lib/registry.js'
+import type { RestartAgentDeps, RestartAgentReply } from '../../lib/restartAgent.js'
+import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
+import { stoppedAgents } from '../../lib/stoppedAgents.js'
+import type { RestartTarget } from '../../lib/terminalBackend.js'
+import type { TerminalPaneRead } from '../../lib/terminalTypes.js'
 import { createConnectorsLink, SYNC_WAIT_MS } from '../connectorsLink.js'
 import { createServiceLinks } from '../serviceLinks.js'
+import type { CloseActivity } from '../../lib/closeAgentService.js'
 import { createLaunchHelpers } from './launch.js'
-import { parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps } from './restartHome.js'
+import { createHomeRestart, HOME_RESTART_MS, parseHomeAsk, prepareHomeRestart, type HomeAsk, type HomeLaunchDeps, type HomeRestartDeps } from './restartHome.js'
+import { createPaneSwap } from './swap.js'
 
 type Engine = 'claude' | 'codex'
 
 const fixture = vi.hoisted(() => ({ environment: {} as Record<string, string>, help: '', identity: 0, touched: [] as string[] }))
+/** The pane's engine and the computer's processes, as every probe reads them. [unreadable]: none can be read. */
+const computer = vi.hoisted(() => ({ engine: null as import('../../lib/registry.js').ProcessIdentity | null,
+  processes: [] as import('../../lib/registry.js').ProcessIdentity[], unreadable: false }))
+vi.mock('../../lib/paneEngineProcess.js', async (original) => ({
+  ...await original<object>(),
+  resolvePaneEngineProcess: async () => computer.unreadable ? null : computer.engine,
+  lookupPaneEngineProcess: async () => !computer.unreadable && computer.engine ? { ok: true, identity: computer.engine }
+    : { ok: false, unknown: computer.unreadable, reason: 'fixture' },
+}))
+vi.mock('../../lib/processTable.js', async (original) => ({
+  ...await original<object>(),
+  processRows: async () => computer.unreadable ? null : computer.processes.map((process) => ({ ...process, parentPid: 1, args: '' })),
+}))
+// A disk flush is a full drive flush on macOS: a loaded machine takes the registry's write past the product's 5 s.
+vi.mock('node:fs/promises', async (original) => {
+  const actual = await original<typeof import('node:fs/promises')>()
+  return { ...actual, open: async (...args: Parameters<typeof actual.open>) => Object.assign(await actual.open(...args), { sync: async () => {} }) }
+})
 vi.mock('../../engines/kit/launchExecutable.js', async (original) => ({
   ...await original<object>(),
   captureLaunchExecutable: async () => ({ state: 'ready', executable: { command: '/fixture/bin/engine', identity: `engine-${fixture.identity}`, current: () => true },
@@ -37,7 +67,7 @@ vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   const seen = <T extends (...args: never[]) => unknown>(call: T): T =>
     Object.assign((...args: Parameters<T>) => { fixture.touched.push(String(args[0])); return call(...args) }, call) as unknown as T
-  return { ...actual, statSync: seen(actual.statSync), realpathSync: Object.assign(seen(actual.realpathSync), { native: seen(actual.realpathSync.native) }) }
+  return { ...actual, fsyncSync: () => {}, statSync: seen(actual.statSync), realpathSync: Object.assign(seen(actual.realpathSync), { native: seen(actual.realpathSync.native) }) }
 })
 vi.mock('../../lib/folderCheck.js', async (original) => {
   const actual = await original<typeof import('../../lib/folderCheck.js')>()
@@ -438,5 +468,627 @@ describe('the home a Claude Code conversation belongs to', () => {
     const { into } = await prepared(world({ port: 0 }), row('claude', b, { claudeConversationHome: away }), ask(c), always)
     expect(into.facts.conversationHome).toBe(away)
     expect(fixture.touched).not.toContain(away)
+  })
+})
+
+const OLD: ProcessIdentity = { pid: 7001, startMarker: 'old', executable: '/fixture/engine' }
+const PANE = { backend: 'tmux' as const, paneId: '%70' }
+/** What a respawn brings up: an engine, the native guard's shell holding it back, nothing, or no answer at all. */
+type Start = 'engine' | 'held' | 'nothing' | 'no answer'
+/** Where a test acts, in a restart's own order. `again` is the second record, `back` the second respawn. */
+type Moment = 'look' | 'record' | 'arm' | 'server' | 'stop' | 'prepare' | 'respawn' | 'publish' | 'again' | 'back'
+const ENDED: TerminalPaneRead = { dead: true, exitStatus: 1, command: '', engineExit: null }
+const never = () => new Promise<never>(() => {})
+const saved = (): RegisteredSession => JSON.parse(readFileSync(join(process.env.ADAPTER_DATA_DIR!, 'registry.json'), 'utf8'))[0]
+/** Waits for [met] with no clock: a test that holds the clock still lets the disk answer. */
+const until = async (met: () => boolean) => { while (!met()) await new Promise((resolve) => setImmediate(resolve)) }
+
+/** An agent of [engine] running in home A, the conversation it was copied with in home B, and the core around its restart. */
+async function running(engine: Engine, { starts = ['engine'] as Start[], resumeOnly = false, sync }: {
+  starts?: Start[]; resumeOnly?: boolean; sync?: HomeLaunchDeps['syncProfileHome'] } = {}) {
+  // Codex's is read as its own by its first line.
+  const text = engine === 'codex' ? `${JSON.stringify({ type: 'session_meta', payload: { id: ID, cwd: join(root, 'work'), source: 'cli' } })}\n` : TEXT
+  const bytes = Buffer.byteLength(text)
+  const a = home(engine, 'a', text), b = home(engine, 'b', text), inA = join(a, PLACE[engine]), homeOf = engine === 'codex' ? 'codexHome' : 'claudeHome'
+  if (engine === 'claude') for (const known of [a, b]) confirmHomes({ [VARIABLE.claude]: known })
+  const { agentId } = (await registry.openPendingAgent({ engine, runtimes: [PANE], cwd: join(root, 'work'), permissionMode: 'auto', [homeOf]: a }))!
+  registry.updateProcessIdentity(agentId, OLD)
+  await registry.register({ engine, sessionId: ID, transcriptPath: inA, cwd: join(root, 'work'), runtimes: [PANE], processIdentity: OLD })
+  await registry.confirmLaunch(agentId, { processIdentity: OLD, home: { home: a, transcriptPath: inA, resumeOnly } })
+  await registry.flush()
+  const before = structuredClone(registry.byAgent(agentId)!)
+
+  Object.assign(computer, { engine: OLD, processes: [OLD], unreadable: false })
+  const during: Partial<Record<Moment, () => unknown>> = {}
+  const respawns: Array<{ env?: Record<string, string>; command: string }> = [], signals: number[] = [], delivered: unknown[] = [], refused: HoldRefusal[] = []
+  const world_ = world({ sync }), gate = new MoveGate(), notes = vi.fn()
+  let allowed = true, pane: TerminalPaneRead = ENDED
+  setAgentSignaller((pid) => {
+    if (!signals.length) calls.push('stop')
+    signals.push(pid)
+    during.stop?.()
+    if (computer.engine?.pid === pid) computer.engine = null
+    computer.processes = computer.processes.filter((process) => process.pid !== pid)
+  })
+  const done = { state: 'succeeded' as const }
+  const backend = {
+    holdOpen: async () => { await during.arm?.(); return done },
+    respawn: async (_pane: unknown, { env, command }: { env?: Record<string, string>; command: string[] }) => {
+      calls.push(`respawn ${env?.[VARIABLE[engine]]}`)
+      respawns.push({ env, command: command.join(' ') })
+      await during[respawns.length === 1 ? 'respawn' : 'back']?.()
+      const start = starts[respawns.length - 1]
+      if (start === 'no answer') return never()
+      held = start === 'held'
+      computer.engine = start === 'engine' ? { ...OLD, pid: OLD.pid + respawns.length, startMarker: `start ${respawns.length}` } : null
+      if (computer.engine) computer.processes = [computer.engine]
+      return done
+    },
+    isHeld: async () => held, releaseHold: async () => {}, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
+  }
+  let held = false
+  const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id),
+    prepareSessionResume: async (_row, current) => during.prepare?.call(current), keepAbandonedConversation: () => { throw Error('a conversation was left') },
+    stopNative: async () => { await during.server?.() }, relaunchMarks: { note: notes } })
+  const swaps = { paneSwapDeps: (...args: Parameters<typeof paneSwapDeps>): RestartAgentDeps =>
+    // The product looks for 8 s; what it would find is known here.
+    ({ ...paneSwapDeps(...args), waitForProcess: async () => computer.engine }) }
+  const idle = {
+    activity: vi.fn(async (): Promise<{ activity: CloseActivity; dialog: null }> => { calls.push('look'); await during.look?.(); return { activity: 'idle', dialog: null } }),
+    current: vi.fn<HomeRestartDeps['idle']['current']>(() => true), backgroundCommands: vi.fn(async (): Promise<number | null> => 0),
+  }
+  const record = async (moment: 'record' | 'again', write: () => Promise<RegisteredSession | null>) => {
+    await during[moment]?.()
+    const row = await write()
+    calls.push(saved().launch?.state === 'starting' ? `${moment} on disk` : `${moment} not on disk`)
+    return row
+  }
+  const deps = {
+    ...world_, ...swaps, idle,
+    registry: {
+      byAgent: (id: string) => registry.byAgent(id), setLaunch: registry.setLaunch.bind(registry),
+      beginHomeRestart: vi.fn<typeof registry.beginHomeRestart>((...args) => record('record', () => registry.beginHomeRestart(...args))),
+      beginNativeDispatch: vi.fn<typeof registry.beginNativeDispatch>((...args) => record('again', () => registry.beginNativeDispatch(...args))),
+      confirmLaunch: vi.fn<typeof registry.confirmLaunch>(async (...args) => {
+        if (respawns.length) { calls.push('publish'); await during.publish?.() }
+        return registry.confirmLaunch(...args)
+      }),
+    },
+    gate: {
+      hold: (id: string) => { calls.push('hold'); gate.hold(id) }, touched: (id: string) => gate.touched(id),
+      release: (id: string) => { calls.push('release'); return gate.release(id) },
+      refuseQueued: (id: string) => { if (gate.holding(id)) calls.push('refuse'); return gate.refuseQueued(id) },
+    },
+    agentReconciler: { holdRoute: vi.fn(() => () => { calls.push('route') }) },
+    attachSession: vi.fn(async (_row: RegisteredSession) => { calls.push('attach'); return true }),
+    announceSession: vi.fn(), refreshGridAssignment: vi.fn(), startAgain: vi.fn(),
+    retainExitedSession: vi.fn(createRetainExitedSession({
+      stoppedAgents, registry, send: () => {}, publishStoppedAgent: async () => {}, turnOpen: () => false, turnHeld: () => false, endTurn: () => {},
+      announceSession: () => {}, invalidateTerminalControl: () => {}, forgetInput: () => { calls.push('retain') }, ended: () => {}, syncRecapPool: () => {}, warn: () => {},
+    })),
+  } satisfies HomeRestartDeps
+  const restart = createHomeRestart(deps)
+  return {
+    a, b, bytes, agentId, before, deps, during, gate, idle, respawns, signals, delivered, refused, restart, notes,
+    inHome: (folder: string) => ({ [homeOf]: folder, transcriptPath: join(folder, PLACE[engine]) }),
+    row: () => registry.byAgent(agentId),
+    run: (over: Partial<HomeAsk> = {}): Promise<RestartAgentReply> =>
+      restart.run(registry.byAgent(agentId)!, { backend: backend as unknown as RestartTarget['backend'], runtime: PANE }, ask(b, { transcriptBytes: bytes, ...over }), () => allowed),
+    /** The person's Stop, as the restart's coordinator hears it. */
+    cancel: () => { allowed = false },
+    /** A message for the agent: which engine took it, or why none did. */
+    send: () => { gate.enqueue(agentId, async () => { delivered.push(computer.engine?.startMarker) }, (why) => { refused.push(why) }) },
+    showPane: (state: TerminalPaneRead) => { pane = state },
+  }
+}
+
+/** Nothing was done to the agent: no signal, no new engine, its row as it was, and what waited in the old engine once. */
+function expectUntouched(agent: Awaited<ReturnType<typeof running>>): void {
+  expect(agent.signals).toEqual([])
+  expect(agent.respawns).toEqual([])
+  expect({ ...agent.row(), touchedAt: 0 }).toEqual({ ...agent.before, touchedAt: 0 })
+  expect(agent.gate.holding(agent.agentId)).toBe(false)
+  expect(agent.refused).toEqual([])
+}
+
+describe('the hold', () => {
+  beforeEach(() => {
+    // One place for every test's homes: a known home is kept for good, and the catalog holds 63.
+    rmSync(root, { recursive: true, force: true })
+    root = join(realpathSync(tmpdir()), 'restart-home-held')
+    rmSync(root, { recursive: true, force: true })
+    mkdirSync(join(root, 'home'), { recursive: true }); mkdirSync(join(root, 'work'))
+    fixture.environment = { HOME: join(root, 'home'), PATH: '/fixture/bin' }
+  })
+  afterEach(async () => {
+    setAgentSignaller(null)
+    // No path, home or session in the log.
+    const said = [console.log, console.warn, console.error].flatMap((to) => vi.mocked(to).mock.calls).flat().join('\n')
+    for (const row of registry.list()) await registry.confirmEngineExit(row.agentId, 'remove')
+    expect(said).not.toContain(root)
+    expect(said).not.toContain(ID)
+  })
+
+  describe.each(['claude', 'codex'] as const)('of a %s restart', (engine) => {
+    it('looks, records on disk, stops, starts and publishes in the new home, in that order, and lets go last', async () => {
+      const agent = await running(engine), { agentId, a, b } = agent
+      let recorded: RegisteredSession | undefined
+      agent.during.stop = () => { recorded ??= saved() }
+      agent.during.respawn = () => agent.send()
+      expect(await agent.run()).toEqual({ ok: true, session: agent.row(), resumed: true })
+
+      expect(calls.filter((call) => !call.startsWith(engine))).toEqual(
+        ['hold', 'look', 'record on disk', 'stop', `respawn ${b}`, 'publish', 'attach', 'release', 'route'])
+      expect(recorded).toMatchObject({ ...agent.inHome(a), processIdentity: null, resumeOnly: true, launch: { state: 'starting', home: { home: b } } })
+      expect(agent.signals).toEqual([OLD.pid])
+      expect(agent.respawns).toHaveLength(1)
+      expect(agent.respawns[0]!.command).toContain(ID)
+      expect(agent.deps.attachSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId, ...agent.inHome(b) }))
+      // Where the new engine's writing begins, in the copy.
+      expect(agent.notes).toHaveBeenCalledExactlyOnceWith(ID, agent.bytes, true)
+      expect([agent.delivered, agent.refused]).toEqual([['start 1'], []])
+    })
+
+    it.each([false, true])('leaves the same agent in the new home, resumeOnly %s as it was', async (resumeOnly) => {
+      const agent = await running(engine, { resumeOnly })
+      await agent.run()
+      for (const row of [agent.row()!, saved()]) {
+        expect(row).toMatchObject({ agentId: agent.agentId, sessionId: ID, ...agent.inHome(agent.b), launch: { state: 'ready' }, processIdentity: { startMarker: 'start 1' }, active: true })
+        expect(row.launch).not.toHaveProperty('home')
+        expect(row.resumeOnly === true).toBe(resumeOnly)
+      }
+    })
+
+    it.each<[string, Start]>([['no engine comes up', 'nothing'], ['the native guard holds it', 'held']])(
+      'goes back to the old home when %s in the new one', async (_what, first) => {
+        const agent = await running(engine, { starts: [first, 'engine'] }), { a, b } = agent
+        agent.during.respawn = () => agent.send()
+        expect(await agent.run()).toMatchObject({ ok: false, error: 'RESTART_FAILED', reason: 'old_home' })
+        expect(calls.filter((call) => !call.startsWith(engine))).toEqual(['hold', 'look', 'record on disk', 'stop', `respawn ${b}`, 'again on disk',
+          `respawn ${a}`, 'publish', 'attach', 'release', 'route'])
+        for (const { command } of agent.respawns) expect(command).toContain(ID)
+        for (const row of [agent.row()!, saved()]) {
+          expect(row).toMatchObject({ agentId: agent.agentId, sessionId: ID, ...agent.inHome(a), launch: { state: 'ready' }, processIdentity: { startMarker: 'start 2' } })
+          expect(row.launch).not.toHaveProperty('home')
+          expect(row).not.toHaveProperty('resumeOnly')
+        }
+        expect([agent.delivered, agent.refused]).toEqual([['start 2'], []])
+        expect(agent.deps.startAgain).not.toHaveBeenCalled()
+      })
+
+    it('ends as a stopped harness, to be resumed in its old home, when neither home brings an engine', async () => {
+      const agent = await running(engine, { starts: ['nothing', 'nothing'] })
+      agent.during.respawn = () => agent.send()
+      expect(await agent.run()).toMatchObject({ ok: false, error: 'RESTART_FAILED', reason: 'none' })
+      // Refused before the row goes, which forgets what the agent was sent.
+      expect(calls.slice(calls.lastIndexOf(`respawn ${agent.a}`))).toEqual([`respawn ${agent.a}`, 'refuse', 'pane', 'pane', 'retain', 'route'])
+      expect([agent.delivered, agent.refused]).toEqual([[], ['stopped']])
+      expect(agent.row()).toBeUndefined()
+      expect(stoppedAgents.get(agent.agentId)).toMatchObject({ sessionId: ID, ...agent.inHome(agent.a), launch: { state: 'ready' } })
+      for (const { command } of agent.respawns) expect(command).toContain(ID)
+    })
+  })
+
+  it('is over within 85 s with every step at its bound, under what a waiting sender is given', async () => {
+    const { look, record, stop, start } = HOME_RESTART_MS
+    expect([look, record, stop, start]).toEqual([5_000, 5_000, 10_000, 30_000])
+    expect(look + record + stop + start + record + start).toBe(85_000)
+    expect(85_000).toBeLessThan(HOLD_WAIT_MS)
+
+    const agent = await running('claude')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => { setTimeout(() => resolve(value), ms) })
+    let row = structuredClone(agent.before), began = NaN, ended = NaN
+    const restart = createHomeRestart({
+      ...agent.deps,
+      gate: { ...agent.deps.gate, hold: (id) => { agent.gate.hold(id); began = performance.now() } },
+      idle: { ...agent.idle, activity: () => after(look - 1, { activity: 'idle', dialog: null }) },
+      registry: {
+        ...agent.deps.registry, byAgent: () => row,
+        beginHomeRestart: async (_id, nativeToken, to) => { await after(record - 1, 0); return row = { ...row, processIdentity: null, launch: { state: 'starting', nativeToken, home: to } } },
+        beginNativeDispatch: never,
+      },
+      paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
+        holdOpen: async () => ({ ok: true }), terminate: async () => { into!.stopping(); return after(stop - 1, 'killed') },
+        respawn: never, waitForProcess: never, buildArgv: () => [], log: () => {},
+      }),
+      retainExitedSession: async () => {},
+    })
+    const answer = restart.run(row, { backend: { paneState: async () => ENDED } as unknown as RestartTarget['backend'], runtime: PANE }, ask(agent.b), () => true)
+    await until(() => agent.gate.holding(agent.agentId))
+    agent.gate.enqueue('another agent', async () => {})
+    // Queued once the old engine is being stopped: nothing is refused for it.
+    await vi.advanceTimersByTimeAsync(look + record + 1_000)
+    agent.gate.enqueue(agent.agentId, async () => {}, () => { ended = performance.now() })
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(await answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+    expect(ended - began).toBe(85_000 - 3)
+  })
+
+  describe('refuses, with nothing stopped and what waited given to the old engine once,', () => {
+    it.each<CloseActivity>(['working', 'needs_input', 'draft', 'unknown'])('a harness that is %s', async (activity) => {
+      const agent = await running('claude')
+      agent.idle.activity.mockImplementation(async () => { agent.send(); return { activity, dialog: null } })
+      expect(await agent.run()).toEqual({ ok: false, error: 'SESSION_NOT_IDLE', reason: activity, detail: expect.any(String) })
+      expect(agent.delivered).toEqual(['old'])
+      expectUntouched(agent)
+    })
+
+    it('one whose activity cannot be read', async () => {
+      const agent = await running('claude')
+      agent.idle.activity.mockRejectedValue(Error('fixture'))
+      expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'unknown' })
+      expectUntouched(agent)
+    })
+
+    it.each<Moment>(['look', 'record', 'arm'])('one used by now, at the %s', async (moment) => {
+      const agent = await running('claude')
+      agent.during[moment] = () => agent.send()
+      expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'used' })
+      expect(agent.delivered).toEqual(['old'])
+      expectUntouched(agent)
+    })
+
+    it('one used as its background commands are counted', async () => {
+      const agent = await running('claude')
+      agent.idle.backgroundCommands.mockImplementation(async () => { agent.send(); return 0 })
+      expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'used' })
+      expect(agent.delivered).toEqual(['old'])
+      expect(calls).not.toContain('record on disk')
+      expectUntouched(agent)
+    })
+
+    it.each<Moment>(['record', 'arm'])('a turn that begins and ends between the look and the stop, at the %s', async (moment) => {
+      const agent = await running('claude')
+      agent.during[moment] = () => { agent.idle.current.mockReturnValueOnce(false) }
+      expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'unknown' })
+      expectUntouched(agent)
+    })
+
+    it.each<Moment>(['look', 'record', 'arm'])('a conversation a byte longer than its copy, at the %s', async (moment) => {
+      const agent = await running('claude')
+      agent.during[moment] = () => appendFileSync(join(agent.a, PLACE.claude), '\n')
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expectUntouched(agent)
+    })
+
+    it('another conversation than the one that was copied', async () => {
+      const agent = await running('claude'), other = '0199a213-81c0-7800-8aa1-bbab2a035a54', path = join(agent.a, 'projects', '-work', `${other}.jsonl`)
+      writeFileSync(path, TEXT)
+      agent.during.look = async () => {
+        await registry.register({ engine: 'claude', sessionId: other, transcriptPath: path, cwd: join(root, 'work'), runtimes: [PANE], processIdentity: OLD, source: 'clear' })
+        agent.before = structuredClone(agent.row()!)
+      }
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(agent.row()!.sessionId).toBe(other)
+      expectUntouched(agent)
+    })
+
+    it('one that is gone', async () => {
+      const agent = await running('claude')
+      agent.during.look = () => registry.confirmEngineExit(agent.agentId, 'remove')
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect([agent.signals, agent.respawns]).toEqual([[], []])
+    })
+
+    it('running background commands, unless they may end; a count nobody knows is no reason', async () => {
+      const agent = await running('claude')
+      agent.idle.backgroundCommands.mockResolvedValue(2)
+      expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'background' })
+      expectUntouched(agent)
+      agent.idle.backgroundCommands.mockResolvedValue(null)
+      expect(await agent.run()).toMatchObject({ ok: true })
+    })
+
+    it('a record that cannot be written', async () => {
+      const agent = await running('claude')
+      agent.deps.registry.beginHomeRestart.mockRejectedValue(Error('ENOSPC'))
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expectUntouched(agent)
+    })
+
+    it('a record whose write is not confirmed, and takes it back', async () => {
+      const agent = await running('claude')
+      agent.deps.registry.beginHomeRestart.mockImplementation(async (...args) => { await registry.beginHomeRestart(...args); throw Error('EIO') })
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expectUntouched(agent)
+      expect(saved().processIdentity).toEqual(OLD)
+    })
+
+    it.each<[string, Partial<RestartAgentDeps>, string]>([
+      ['a launch this computer cannot start', { launchRefusal: () => 'It cannot start here.' }, 'ENGINE_LAUNCH_REFUSED'],
+      ['a pane that cannot be started again', { respawnRefusal: async () => 'tmux is too old.' }, 'RESTART_FAILED'],
+      ['a pane that cannot be kept open', { holdOpen: async () => ({ ok: false }) }, 'RESTART_FAILED'],
+      ['a pane that does not say', { holdOpen: async () => { throw Error('fixture') } }, 'RESTART_FAILED'],
+    ])('%s', async (_what, over, error) => {
+      const agent = await running('claude'), { paneSwapDeps } = agent.deps
+      agent.deps.paneSwapDeps = (...args) => ({ ...paneSwapDeps(...args), ...over })
+      expect(await createHomeRestart(agent.deps).run(agent.row()!, { backend: {} as never, runtime: PANE }, ask(agent.b), () => true))
+        .toEqual({ ok: false, error, detail: expect.any(String) })
+      expectUntouched(agent)
+    })
+
+    it('hooks that changed since they were confirmed', async () => {
+      const agent = await running('claude')
+      agent.during.look = () => appendFileSync(join(agent.b, HOOKS.claude), ' ')
+      expect(await agent.run()).toMatchObject({ error: 'NATIVE_LAUNCH_HELD' })
+      expectUntouched(agent)
+    })
+  })
+
+  it('lets running background commands end when it was asked to', async () => {
+    const agent = await running('claude')
+    agent.idle.backgroundCommands.mockResolvedValue(2)
+    expect(await agent.run({ endBackground: true })).toMatchObject({ ok: true })
+  })
+
+  it('goes on when the old engine writes as it exits', async () => {
+    const agent = await running('claude')
+    agent.during.stop = () => appendFileSync(join(agent.a, PLACE.claude), '{"type":"summary"}\n')
+    expect(await agent.run()).toMatchObject({ ok: true })
+  })
+
+  it('goes back to the old home when the conversation cannot be prepared in the new one', async () => {
+    const agent = await running('codex', { starts: ['engine'] })
+    agent.during.prepare = () => { if (!agent.deps.registry.beginNativeDispatch.mock.calls.length) throw Error('fixture') }
+    expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
+    expect(calls.filter((call) => call.startsWith('respawn'))).toEqual([`respawn ${agent.a}`])
+  })
+
+  it('asks for no mode the engine stopped taking', async () => {
+    const agent = await running('claude')
+    await agent.run()
+    expect(agent.respawns[0]!.command).toContain('--permission-mode')
+    await registry.confirmEngineExit(agent.agentId, 'remove')
+    fixture.help = '--dangerously-skip-permissions'; fixture.identity++
+    const older = await running('claude')
+    await older.run()
+    expect(older.respawns[0]!.command).not.toContain('--permission-mode')
+  })
+
+  it('gives a long conversation\'s repair 4 s of a try, which then starts the engine on it as it is', async () => {
+    const agent = await running('codex')
+    let repairing = false, cut = false
+    agent.during.prepare = async function (this: () => boolean) { repairing = true; await until(() => !this()); cut = true } as () => unknown
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // Gone already, so that its stop waits for nothing but one turn of the clock.
+    computer.processes = []
+    agent.during.server = () => { setImmediate(() => void vi.advanceTimersByTimeAsync(0)) }
+    const answer = agent.run()
+    await until(() => repairing)
+    await vi.advanceTimersByTimeAsync(3_999)
+    expect(cut).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await answer).toMatchObject({ ok: true })
+    expect(cut).toBe(true)
+  })
+
+  it('still tries the old home when its record cannot be written', async () => {
+    const agent = await running('claude', { starts: ['nothing', 'engine'] })
+    agent.deps.registry.beginNativeDispatch.mockRejectedValue(Error('ENOSPC'))
+    expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
+    expect(agent.row()).toMatchObject({ ...agent.inHome(agent.a), launch: { state: 'ready' }, processIdentity: { startMarker: 'start 2' } })
+  })
+
+  it('starts nothing more for a row that went between the two tries', async () => {
+    const agent = await running('claude', { starts: ['nothing', 'engine'] })
+    agent.during.again = () => registry.confirmEngineExit(agent.agentId, 'remove')
+    expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+    expect(agent.respawns).toHaveLength(1)
+    expect(agent.deps.retainExitedSession).not.toHaveBeenCalled()
+  })
+
+  it('marks the row to start again by itself when the guard holds the old home\'s launch too', async () => {
+    const agent = await running('claude', { starts: ['nothing', 'held'] })
+    agent.during.back = () => agent.send()
+    expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+    const token = agent.deps.registry.beginNativeDispatch.mock.lastCall![1]
+    expect(agent.row()).toMatchObject({ ...agent.inHome(agent.a), launch: { state: 'held', startsAgain: true, nativeToken: token } })
+    expect(agent.deps.announceSession).toHaveBeenCalledExactlyOnceWith(agent.row())
+    expect(agent.deps.startAgain).toHaveBeenCalledExactlyOnceWith(agent.agentId)
+    expect([agent.delivered, agent.refused]).toEqual([[], ['stopped']])
+    expect(agent.deps.retainExitedSession).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, TerminalPaneRead, boolean]>([
+    ['gone', 'gone', true], ['one whose engine said its end', { dead: false, exitStatus: null, command: 'zsh', engineExit: 1 }, true],
+    ['one nobody could ask', 'unknown', false], ['one that shows no end', { dead: false, exitStatus: null, command: 'zsh', engineExit: null }, false],
+  ])('with no engine in either home ends the row only when its pane proves it: %s', async (_what, state, proven) => {
+    const agent = await running('claude', { starts: ['nothing', 'nothing'] })
+    agent.showPane(state)
+    expect(await agent.run()).toMatchObject({ reason: 'none' })
+    // No second engine is started beside a late one: a `starting` record is not resumed.
+    if (proven) expect([agent.row(), stoppedAgents.get(agent.agentId)?.sessionId]).toEqual([undefined, ID])
+    else expect([agent.row()!.launch?.state, stoppedAgents.get(agent.agentId)]).toEqual(['starting', null])
+  })
+
+  it('keeps the row when an engine shows in the pane as its end is being written', async () => {
+    const agent = await running('claude', { starts: ['nothing', 'nothing'] }), { retainExitedSession } = agent.deps
+    const retain = retainExitedSession.getMockImplementation()!
+    retainExitedSession.mockImplementation((...args) => { agent.showPane({ dead: false, exitStatus: null, command: 'claude', engineExit: null }); return retain(...args) })
+    expect(await agent.run()).toMatchObject({ reason: 'none' })
+    expect(agent.row()!.launch?.state).toBe('starting')
+  })
+
+  describe('of an engine that runs and cannot be published', () => {
+    it('leaves it running, gives it what waited, and gives no reason', async () => {
+      const agent = await running('claude')
+      agent.during.publish = () => { agent.send(); throw Error('ENOSPC') }
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expect(agent.respawns).toHaveLength(1)
+      expect(agent.row()!.launch).toMatchObject({ state: 'starting', home: { home: agent.b } })
+      expect([agent.delivered, agent.refused]).toEqual([['start 1'], []])
+      expect(agent.deps.attachSession).not.toHaveBeenCalled()
+    })
+
+    it('is the same when nothing can be asked of its pane any more', async () => {
+      const agent = await running('claude')
+      agent.during.publish = () => { computer.unreadable = true }
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expect(agent.respawns).toHaveLength(1)
+    })
+
+    it('is the same in the old home', async () => {
+      const agent = await running('claude', { starts: ['nothing', 'engine'] })
+      agent.during.publish = () => { agent.send(); throw Error('ENOSPC') }
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expect([agent.delivered, agent.refused]).toEqual([['start 2'], []])
+    })
+
+    it('is told after 30 s when the publication does not answer, and nothing of it lands later', async () => {
+      const agent = await running('claude')
+      let answered!: () => void
+      agent.during.publish = () => new Promise<void>((resolve) => { answered = resolve })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      computer.processes = []
+      agent.during.server = () => { setImmediate(() => void vi.advanceTimersByTimeAsync(0)) }
+      const answer = agent.run()
+      await until(() => !!answered)
+      await vi.advanceTimersByTimeAsync(HOME_RESTART_MS.start)
+      expect(await answer).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      answered()
+      await until(() => agent.deps.registry.confirmLaunch.mock.settledResults[0]?.type === 'rejected')
+      expect(agent.row()!.launch?.state).toBe('starting')
+      expect(agent.respawns).toHaveLength(1)
+    })
+
+    it('goes back to the old home when that engine is gone meanwhile', async () => {
+      const agent = await running('claude', { starts: ['engine', 'engine'] })
+      agent.during.publish = () => { if (agent.respawns.length === 1) computer.engine = null }
+      expect(await agent.run()).toMatchObject({ reason: 'old_home' })
+      expect(agent.row()).toMatchObject({ ...agent.inHome(agent.a), processIdentity: { startMarker: 'start 2' } })
+    })
+
+    it('is done when discovery and the engine\'s hook settled the row first', async () => {
+      const agent = await running('claude'), { confirmLaunch } = agent.deps.registry
+      confirmLaunch.mockImplementation(async (...args) => { await registry.confirmLaunch(...args); throw Error('the registry owner changed') })
+      expect(await agent.run()).toEqual({ ok: true, session: agent.row(), resumed: true })
+      expect(agent.row()).toMatchObject({ ...agent.inHome(agent.b), processIdentity: { startMarker: 'start 1' } })
+      expect(agent.deps.attachSession).toHaveBeenCalledOnce()
+    })
+
+    it('says only the kind of what kept it from being followed', async () => {
+      const agent = await running('claude')
+      agent.deps.attachSession.mockRejectedValue(Error(`no file ${root}`))
+      expect(await agent.run()).toMatchObject({ ok: true })
+    })
+  })
+
+  describe('of an old engine whose stop is not confirmed starts nothing', () => {
+    it.each<[string, (agent: Awaited<ReturnType<typeof running>>) => void]>([
+      ['it cannot be signalled', () => setAgentSignaller(() => { throw Object.assign(Error('fixture'), { code: 'EPERM' }) })],
+      ['its server cannot be asked', (agent) => { agent.during.server = () => { throw Error('fixture') } }],
+    ])('and has it back on the row when %s', async (_what, arrange) => {
+      const agent = await running('claude')
+      arrange(agent)
+      agent.during.prepare = () => { throw Error('prepared') }
+      expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
+      expect(calls.at(-2)).toBe('release')
+      expectUntouched(agent)
+    })
+
+    it('after 10 s, and signals nothing later', async () => {
+      const agent = await running('claude')
+      let answered!: () => void
+      agent.during.server = () => new Promise<void>((resolve) => { answered = resolve })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const answer = agent.run()
+      await until(() => !!answered)
+      agent.send()
+      await vi.advanceTimersByTimeAsync(HOME_RESTART_MS.stop)
+      expect(await answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
+      answered()
+      await vi.advanceTimersByTimeAsync(HOME_RESTART_MS.start)
+      expect(agent.delivered).toEqual(['old'])
+      expectUntouched(agent)
+    })
+
+    it('and ends the harness when it is gone all the same', async () => {
+      const agent = await running('claude')
+      agent.during.server = () => { Object.assign(computer, { engine: null, processes: [] }); throw Error('fixture') }
+      expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+      expect(agent.respawns).toEqual([])
+      expect(agent.row()).toBeUndefined()
+    })
+  })
+
+  // Every step a Stop can come in: the engines started by then, and none after it.
+  it.each<[Moment, number, Start[]]>([
+    ['look', 0, ['engine']], ['record', 0, ['engine']], ['arm', 0, ['engine']], ['server', 0, ['engine']], ['stop', 0, ['engine']],
+    ['prepare', 0, ['engine']], ['respawn', 1, ['engine']], ['publish', 1, ['engine']], ['again', 1, ['nothing', 'engine']],
+    ['back', 2, ['nothing', 'engine']],
+  ])('starts no engine after a Stop in its %s, and gives back what waited', async (moment, engines, starts) => {
+    const agent = await running('claude', { starts })
+    agent.during[moment] = () => { agent.send(); agent.cancel() }
+    expect(await agent.run()).toMatchObject({ ok: false, error: 'AGENT_CHANGED' })
+    expect(agent.respawns).toHaveLength(engines)
+    expect([agent.delivered, agent.refused]).toEqual([[], ['stopped']])
+    expect(agent.deps.retainExitedSession).not.toHaveBeenCalled()
+    // Before anything of the old engine ended, the Stop finds its process on the row again.
+    if (['look', 'record', 'arm'].includes(moment)) expect(agent.row()!.processIdentity).toEqual(OLD)
+  })
+
+  describe('and a core that hands over', () => {
+    it.each<Moment>(['look', 'record', 'arm'])('cancels a restart before its stop, at the %s', async (moment) => {
+      const agent = await running('claude')
+      agent.during[moment] = () => agent.restart.stop()
+      const answer = agent.run()
+      expect(await answer).toMatchObject({ error: 'AGENT_CHANGED' })
+      await agent.restart.settled()
+      expectUntouched(agent)
+    })
+
+    it('waits for one past it', async () => {
+      const agent = await running('claude')
+      let settled = false, start!: () => void
+      const reached = new Promise<void>((resolve) => {
+        agent.during.respawn = () => { resolve(); return new Promise<void>((go) => { start = go }) }
+      })
+      const answer = agent.run()
+      await reached
+      agent.restart.stop()
+      const waiting = agent.restart.settled().then(() => { settled = true })
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(settled).toBe(false)
+      start()
+      expect(await answer).toMatchObject({ ok: true })
+      await waiting
+      expect(agent.row()).toMatchObject(agent.inHome(agent.b))
+    })
+
+    it('does not wait for one in its slow steps, which then holds nothing', async () => {
+      let sync!: () => void
+      const agent = await running('claude', { sync: () => new Promise((resolve) => { sync = () => resolve([]) }) })
+      const answer = agent.run()
+      await until(() => !!sync)
+      agent.restart.stop()
+      await agent.restart.settled()
+      sync()
+      expect(await answer).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(calls).not.toContain('hold')
+      expectUntouched(agent)
+    })
+
+    it('holds nothing when it comes as the slow steps end', async () => {
+      const agent = await running('claude'), native = agent.deps.native
+      let last = false
+      agent.deps.native = async (...args) => {
+        const inspected = await native(...args)
+        // The old home's launch is asked for its evidence last of all, once the connections are in place.
+        if (inspected.ok && !last) { last = true; const { launch } = inspected
+          return { ...inspected, launch: Object.create(launch, { current: { value: () => { if (calls.length) agent.restart.stop(); return launch.current() } } }) } }
+        return inspected
+      }
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(calls).not.toContain('hold')
+      expectUntouched(agent)
+    })
+
+    it('refuses the next one at once', async () => {
+      const agent = await running('claude')
+      agent.restart.stop()
+      expect(await agent.run()).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(agent.deps.native).not.toHaveBeenCalled()
+    })
   })
 })
