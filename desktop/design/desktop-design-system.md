@@ -643,9 +643,8 @@ harnesses?`), the count line (`It started 3 harnesses: 2 here, 1 on Mac
 Studio.`; "here" only for this computer), and one muted line for each computer
 that did not answer. Three actions: Cancel (plain, Escape; focused when it
 opens, so Return cancels), Only <name> (plain; several: `Only these`) and Close
-all (danger, the primary). On a computer shared with the person as a guest,
-keeping is its owner's: Cancel and Close all, with the counts as usual. It opens
-once the count is asked (`askChildrenWarning`; the terminal keeps its keys
+all (danger, the primary). It opens once the count is asked
+(`askChildrenWarning`; the terminal keeps its keys
 meanwhile), with this computer's count; other computers read `Counting on
 <computer>, <computer>…` (this one: `Counting here…`) until they answer, with
 every action there from the start. A failed count still opens it, with `Could

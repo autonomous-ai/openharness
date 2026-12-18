@@ -537,53 +537,6 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a guest on a shared computer: its counts, Close all and Cancel, no Only',
-    (tester) async {
-      final daemon = _Daemon()..children = (_) async => _counted(2);
-      final shared = _Daemon()..children = (_) async => _counted(1);
-      final app = _app({'m': daemon, 'm2': shared});
-      app.machineStates['m2'] = MachineState(
-        const Machine(
-          machineId: 'm2',
-          authMode: MachineAuthMode.remote,
-          name: 'Mac Studio',
-          machineShare: MachineShare(
-            ownerName: 'Owner',
-            ownerEmail: 'owner@example.com',
-            via: 'email',
-            added: false,
-          ),
-        ),
-      );
-
-      var result = await _warn(tester, app, [('m2', _agent('s1', 'Scout'))]);
-      expect(find.text('Close Scout?'), findsOneWidget);
-      expect(find.text('It started 1 harness on Mac Studio.'), findsOneWidget);
-      expect(_button('Close all'), findsOneWidget);
-      expect(_button('Cancel'), findsOneWidget);
-      expect(find.textContaining('Only'), findsNothing);
-      await tester.tap(_button('Close all'));
-      await tester.pumpAndSettle();
-      expect(result()!.choice, CloseChildren.all);
-
-      // With the person's own computer too: keep_children is the owner's,
-      // so Only could not keep the shared computer's.
-      result = await _warn(tester, app, [
-        ('m', _builder08),
-        ('m2', _agent('s1', 'Scout')),
-      ]);
-      expect(
-        find.text('It started 3 harnesses: 2 here, 1 on Mac Studio.'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Only'), findsNothing);
-      await tester.tap(_button('Cancel'));
-      await tester.pumpAndSettle();
-      expect(result()!.choice, CloseChildren.cancel);
-    },
-  );
-
   testWidgets('an automatic name gives way to its title, as everywhere', (
     tester,
   ) async {

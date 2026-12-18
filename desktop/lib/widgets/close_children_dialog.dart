@@ -310,10 +310,6 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
     final onlyLabel = single
         ? 'Only ${widget.parents.single.$2.displayName}'
         : 'Only these';
-    // A guest's keep would be refused: keeping is the computer's owner's.
-    final guest = widget.parents.any(
-      (parent) => _app.stateOf(parent.$1)?.machine.isSharedMachine == true,
-    );
     return TerminalPromptKeys(
       focusNode: _keys,
       cancel: _cancel,
@@ -368,11 +364,10 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
                 child: const Text('Cancel'),
               ),
             ),
-            if (!guest)
-              TextButton(
-                onPressed: _busy ? null : () => unawaited(_only()),
-                child: Text(onlyLabel),
-              ),
+            TextButton(
+              onPressed: _busy ? null : () => unawaited(_only()),
+              child: Text(onlyLabel),
+            ),
             FilledButton(
               onPressed: _busy ? null : () => unawaited(_closeAll()),
               style: grid.dangerButtonStyle(),
