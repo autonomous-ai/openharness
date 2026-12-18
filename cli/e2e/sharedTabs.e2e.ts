@@ -36,6 +36,7 @@ const aliceCore = named('alice', 'incore'), bobCore = named('bob', 'incore')
 const aliceAct = named('alice', 'activity'), bobAct = named('bob', 'activity')
 const carolFiles = named('carol', 'files'), bobFiles = named('bob', 'files')
 const aliceGuard = named('alice', 'guard'), bobGuard = named('bob', 'guard')
+const aliceNew = named('alice', 'newtab'), bobNew = named('bob', 'newtab')
 const times: string[] = []
 let backend: RealBackend
 type Side = { who: Account; d: IsolatedDaemon; machineId: string; client: LocalClient }
@@ -83,7 +84,7 @@ const storedShare = async (a: Account, id: string) =>
   ((await backend.api(a, '/api/agent-messages/shares')).body?.data?.shares ?? []).find((s: Record<string, any>) => s.sharedTabId === id) as Record<string, any> | undefined
 
 describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accounts (step 1a), real processes', () => {
-  beforeAll(async () => { backend = await startRealBackend([alice, bob, alice1b, bob1b, aliceCore, bobCore, aliceAct, bobAct, carolFiles, bobFiles, aliceGuard, bobGuard], (l) => times.push(l)) }, 180_000)
+  beforeAll(async () => { backend = await startRealBackend([alice, bob, alice1b, bob1b, aliceCore, bobCore, aliceAct, bobAct, carolFiles, bobFiles, aliceGuard, bobGuard, aliceNew, bobNew], (l) => times.push(l)) }, 180_000)
   afterAll(async () => {
     console.log('timings', times.join(' | '))
     if (process.env.SHARED_TABS_TIMINGS_FILE) appendFileSync(process.env.SHARED_TABS_TIMINGS_FILE, `${times.join(' | ')}\n`)
@@ -668,6 +669,84 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     expect(fromTheirs.out).toMatch(new RegExp(`\\n  ${helperName}  [^\\n]*\\n1 more in other tabs: `))
     expect(fromTheirs.out).toMatch(new RegExp(`${listHead}\\n  ${unnamed} \\(yours\\): ${helperName}\\n  ${unnamed}: ${writerName}\\n(?!  )`))
     for (const word of [leadName, mateName, otherName, lead.id, mate.id, other.id, A.machineId]) expect(fromTheirs.out, word).not.toContain(word)
+  }, 420_000)
+
+  // #5656: a tab's panes are the one count on the harnesses an agent starts. The unit seams fake the desk, so this is the
+  // one proof that the CLI, the daemon, Agent Messages and the backend agree on which tab a harness opens in: each step
+  // reads the desk from the backend, never only what the command printed.
+  it.concurrent('harness new opens in the tab it names, and never in a full or shared one', async ({ expect, onTestFailed }) => {
+    const sides: Side[] = []
+    onTestFailed(() => failureLogs('newtab', sides))
+    const { A, lead } = await sharedPair(aliceNew, bobNew, 'newtab', sides)
+    const on = await settings(A.d, { agentsStartAgents: true })
+    expect(on.status, await on.clone().text()).toBe(200)
+    expect(await on.json()).toMatchObject({ agentsStartAgents: true })
+    const deskOps = async (ops: Array<Record<string, unknown>>) => {
+      const answer = await backend.api(aliceNew, '/api/desk/ops', 'POST', { ops })
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+    }
+    /** Each tab's agents in order, as the backend gives them to every app. */
+    const deskNow = async (): Promise<Record<string, string[]>> => {
+      const answer = await backend.api(aliceNew, '/api/desk')
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200)
+      return Object.fromEntries(answer.body.data.tabs.map((tab: { id: string; panes: Array<{ agentId: string }> }) => [tab.id, tab.panes.map((p) => p.agentId)]))
+    }
+    const agents = async () => (await A.client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }, 30_000)).agents
+    const started = async (name: string) => {
+      const found = (await agents()).filter((a) => a.name === name)
+      expect(found, `one harness named ${name}`).toHaveLength(1)
+      return found[0]
+    }
+
+    const out = await create(A, 'newtab-out', 'out')
+    await deskOps([{ op: 'tab.rename', id: 'app', name: 'app', nameIsCustom: true },
+      { op: 'tab.create', id: 'solo', name: 'Solo', nameIsCustom: true }, { op: 'pane.add', tabId: 'solo', machineId: A.machineId, agentId: out.id }])
+    expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id] })
+
+    // Named in another case, it opens there and nowhere else. Its frame names no harness that started it: a window would
+    // open it beside that one as well.
+    const solo = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'kid', '--name', 'kid', '--tab', 'SOLO', '--', 'hello'])
+    expect(solo.code, JSON.stringify(solo)).toBe(0)
+    expect(solo.out).toContain('The person sees it in "Solo".')
+    const kid = await started('kid')
+    expect(kid).toMatchObject({ startedBy: 'agent', parentAgentId: null })
+    expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id, kid.id] })
+
+    // The tab shared with Bob, from a harness outside it: refused, with nothing started and the desk as it was.
+    const before = (await agents()).length
+    const shared = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'guest', '--name', 'guest', '--tab', 'app', '--', 'hello'])
+    expect(shared.code, JSON.stringify(shared)).toBe(5)
+    expect(shared.err).toContain('"app" is shared with another account.')
+    expect(shared.err).toContain('Nothing was started.')
+    expect(await agents()).toHaveLength(before)
+    expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id, kid.id] })
+
+    // From the lead, which is in that tab already, it opens there.
+    const own = await harness(A.d, String(lead.tmuxPane), ['new', 'claude', 'mate', '--name', 'mate', '--tab', 'app', '--', 'hello'])
+    expect(own.code, JSON.stringify(own)).toBe(0)
+    expect(own.out).toContain('The person sees it in "app".')
+    const mate = await started('mate')
+    expect(await deskNow()).toEqual({ app: [lead.id, mate.id], solo: [out.id, kid.id] })
+
+    // Full: refused with no tab named, as it would open beside its starter there.
+    await deskOps(Array.from({ length: 126 }, (_, i) => ({ op: 'pane.add', tabId: 'solo', machineId: A.machineId, agentId: `made-up-${i}` })))
+    const full = await deskNow()
+    expect(full.solo).toHaveLength(128)
+    const late = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'late', '--name', 'late', '--', 'hello'])
+    expect(late.code, JSON.stringify(late)).toBe(5)
+    expect(late.err).toContain('"Solo" is full: a tab holds 128 harnesses. Nothing was started.')
+    expect(await agents()).toHaveLength(before + 1)
+    expect(await deskNow()).toEqual(full)
+
+    // The daemon's log has one word for each, and nothing that says which tab, harness or account.
+    const logged = await until('the four starts in the daemon\'s log', () => {
+      const lines = A.d.log().split('\n').filter((l) => l.includes('[agent-start]'))
+      return lines.length >= 4 ? lines : null
+    }, 15_000, 200)
+    times.push(`newtab log: ${logged.join(' || ')}`)
+    expect(logged.map((l) => l.slice(l.indexOf('[agent-start]')).trimEnd()))
+      .toEqual(['PANE_ADDED', 'TAB_SHARED', 'PANE_ADDED', 'TAB_FULL'].map((word) => `[agent-start] ${word}`))
+    for (const line of logged) for (const word of ['Solo', 'app', lead.id, out.id, kid.id, mate.id]) expect(line, word).not.toContain(word)
   }, 420_000)
 })
 
