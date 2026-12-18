@@ -54,6 +54,10 @@ const MACHINE_REQUESTS = new Set([...SHELL_REQUESTS, 'agent_purge', 'agent_workt
   'browser_callback',
   // An engine's sign-in from Chat UI (services/engineProbe.ts, lib/engineSignIn.ts): its page, its redirect and its code.
   'engine_sign_in',
+  // The computer's Claude Code and Codex accounts (services/accounts.ts): names, emails and folders. `accounts_sync` is
+  // between the person's linked computers alone. Claude Code's folders are sealed as Codex's are (core.ts).
+  'accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync',
+  'claude_profiles_list', 'claude_profile_link',
   // Keys pressed in an agent's pane (core/input.ts): the agent and its keys are the owner's, never the relay's to read.
   'agent_keys',
   // The cards between the account's computers (services/devicesNotices.ts): an agent's words, a person's Reply to them.
