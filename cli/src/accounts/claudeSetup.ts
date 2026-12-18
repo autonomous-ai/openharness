@@ -20,7 +20,7 @@ type Json = Record<string, unknown>
 /** Where a value stands in a file: a key, or a key of a key's. */
 type Path = readonly [outer: string, inner?: string]
 
-const COPIED = ['CLAUDE.md', 'agents', 'commands', 'skills', 'plugins']
+const COPIED = ['CLAUDE.md', 'keybindings.json', 'rules', 'output-styles', 'agents', 'commands', 'skills', 'plugins']
 
 /** A login; what a plugin keeps for itself as it runs, its own sign-ins too; and a clone's git config, whose address can
  *  hold a token. A plugin runs without the last two, and a marketplace is cloned again at its next update. */
