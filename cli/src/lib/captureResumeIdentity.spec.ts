@@ -80,7 +80,8 @@ it.each([null, '/stale'])('repairs a known id with missing or invalid path %s', 
   vi.mocked(savedTranscriptEvidence).mockImplementation((_engine, _id, path) => ({ path: path === '/found' ? path : null, fileKey: 'fixture', verify: vi.fn() }))
   vi.mocked(findResumedTranscript).mockResolvedValue('/found')
   expect(await captureResumeIdentity(row)).toMatchObject({ sessionId: 'known', transcriptPath: '/found' })
-  expect(findResumedTranscript).toHaveBeenCalledWith('claude', 'known', { codexHome: '/profile' })
+  // The path it had says which home the conversation was in, for a row that names none.
+  expect(findResumedTranscript).toHaveBeenCalledWith('claude', 'known', { codexHome: '/profile', transcriptPath: transcriptPath ?? undefined })
 })
 // The home the conversation left keeps its copy, under the same id.
 it.each(['known id', 'explicit resume'])('at a Stop, finds the copy in the home its row names: %s', async evidence => {

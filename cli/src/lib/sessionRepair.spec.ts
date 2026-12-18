@@ -879,6 +879,49 @@ describe('findResumedTranscript', () => {
       await expect(repair.findResumedTranscript('claude', id, { claudeHome: null })).rejects.toThrow('Conversation identity is held')
     })
 
+    // A row back in the default names no home. The path it knew says which home was its own, and a launch that names none
+    // says where a resume would look.
+    describe.each(['claude', 'codex'] as const)('for a row that names no home and has lost its file: %s', engine => {
+      const folder = engine === 'claude' ? 'projects' : 'sessions', variable = engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'
+      async function lost(from: string | 'default' | 'moved', ...holding: ('default' | 'moved')[]) {
+        const home = { default: tempRoot(), moved: tempRoot() }, copies: Partial<typeof home> = {}
+        for (const name of holding) {
+          if (engine === 'claude') writeTranscript(join(home[name], folder), '-w', id, CWD, STARTED_AT)
+          copies[name] = engine === 'claude' ? join(home[name], folder, '-w', `${id}.jsonl`) : writeCodexRollout(home[name], id, CWD, STARTED_AT)
+        }
+        vi.stubEnv('CODEX_HOME', home.default)
+        const repair = await load(join(home.default, 'projects'))
+        ;(await import('./engineHomes.js')).adoptEngineHomes({ [variable]: home.moved }, { claudeHome: home.default, codexHome: home.default })
+        const transcriptPath = join(from === 'default' || from === 'moved' ? home[from] : from, folder, 'gone', `${id}.jsonl`)
+        return { home, copies, find: () => repair.findResumedTranscript(engine, id, { claudeHome: null, transcriptPath }) }
+      }
+
+      it.each(['default', 'moved'] as const)('finds the one in the home its path was in, with a copy in the other: %s', async from => {
+        const { copies, find } = await lost(from, 'default', 'moved')
+        await expect(find()).resolves.toBe(copies[from])
+      })
+
+      it('finds none when only a home it has left holds a copy', async () => {
+        const { find } = await lost('default', 'moved')
+        await expect(find()).resolves.toBeNull()
+      })
+
+      it('finds the one in the home a launch that names none runs in now', async () => {
+        const back = await lost('moved', 'default')
+        await expect(back.find()).resolves.toBe(back.copies.default)
+        const { home, copies, find } = await lost('default', 'moved')
+        vi.stubEnv(variable, home.moved)
+        await expect(find()).resolves.toBe(copies.moved)
+      })
+
+      it('looks in every known home when its path was in none, and never guesses between two', async () => {
+        const one = await lost('/nowhere', 'moved')
+        await expect(one.find()).resolves.toBe(one.copies.moved)
+        const { find } = await lost('/nowhere', 'default', 'moved')
+        await expect(find()).rejects.toThrow('Conversation identity is held')
+      })
+    })
+
     it('finds none in a home that has none, whatever another holds', async () => {
       const { home, repair } = await homes('default')
       await expect(repair.findResumedTranscript('claude', id, { claudeHome: home.moved })).resolves.toBeNull()
