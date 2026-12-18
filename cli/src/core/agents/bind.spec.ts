@@ -2497,6 +2497,35 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       expect(reads.slice(6)).toEqual([105, 135, 140, 145, 150, 180])
     })
 
+    // A run is judged over several reads: its timer moving says the agent works, for 30 s (core/turns/activity.ts); 30 s
+    // of it with no session in the store says the store is the wrong one; and a drop shows on it for a few seconds only,
+    // without which the turn the restart left open never closes (engines/openclaw/live.ts).
+    it('a run on it is read every 5 s until it ends', async () => {
+      await watch()
+      await until(1, status('⠦ running • 45s | connected'))
+      await until(62, IDLE)
+      await until(100)
+      expect(reads).toEqual([0, 30, 35, 40, 45, 50, 55, 60, 65, 95])
+    })
+
+    it('a drop in the middle of a run is seen, and its turn read idle twice 5 s apart after it', async () => {
+      await watch()
+      await until(1, status('⠦ running • 45s | connected'))
+      await until(41, status('⠦ running • 55s | disconnected'))
+      await until(52, IDLE)
+      await until(110)
+      expect(reads).toEqual([0, 30, 35, 40, 45, 50, 55, 60, 65, 70, 100])
+      expect(vi.mocked(run.deps.openclawPaneRead).mock.calls.slice(4, 8).map(([, reading]) => reading)).toEqual([
+        ...Array(2).fill({ ready: false, gatewayLost: true, running: true }), ...Array(2).fill({ ready: true, gatewayLost: false, running: false })])
+    })
+
+    it('a run whose Gateway stays gone keeps no pass coming', async () => {
+      await watch()
+      await until(1, status('⠦ running • 45s | disconnected'))
+      await until(140)
+      expect(reads).toEqual([0, 30, 35, 40, 45, 75, 105, 135])
+    })
+
     it('forgets the drops of agents that are gone as it remembers another', async () => {
       await watch()
       await until(1, LOST)
