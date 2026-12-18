@@ -479,6 +479,18 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     expect(t.closes()).toHaveLength(3)
   })
 
+  it('tells once every host answered a close or failed it', async () => {
+    const t = setup([A, C])
+    let closed = false
+    void Promise.resolve(t.posts.rowsClosed([S1])).then(() => { closed = true })
+    t.to(A.machineId, 'notice_close')[0].answer({ closed: 1 })
+    await flush()
+    expect(closed).toBe(false)
+    t.to(C.machineId, 'notice_close')[0].fail(new Error('NOT_LINKED'))
+    await flush()
+    expect(closed).toBe(true)
+  })
+
   it('closes a row at a host that took it after it closed here, and keeps a take once it is posted again', async () => {
     const t = setup([A])
     t.postRows([rowCard(S1)])
