@@ -47,7 +47,7 @@ export const claudeSetup: EngineSetup = {
     jsonFile('settings.json', function* (root) {
       for (const [path, value] of entries(root, (name) => BY_KEY.has(name))) {
         const [outer, inner] = path
-        if (inner === undefined ? SIGN_IN.test(outer) : outer === 'env' && (KEY_NAME.test(inner) || ELSEWHERE.has(inner.toUpperCase()))) continue
+        if (inner === undefined ? SIGN_IN.test(outer) : outer === 'env' && (namesKey(inner, String(value)) || ELSEWHERE.has(inner.toUpperCase()))) continue
         yield [path, harnessPart(path, value, false)]
       }
     }),
@@ -191,10 +191,12 @@ function textHoldsKey(text: string): boolean {
 }
 
 function isKey(name: string, value: string): boolean {
-  if (!KEY_NAME.test(name) || !/\w/.test(value.replace(REFERENCE, '')) || /^(?:true|false)$/i.test(value)) return false
-  // `MAX_TOKENS=4096` is a count, and `TOKEN_URL` an address.
-  return !(/tokens$/i.test(name) && /^\d+$/.test(value)) && !/ur[il]$/i.test(name)
+  // `USE_AUTH=true` is none, and `TOKEN_URL` is an address.
+  return namesKey(name, value) && !/ur[il]$/i.test(name) && !/^(?:true|false)$/i.test(value) && /\w/.test(value.replace(REFERENCE, ''))
 }
+
+/** Whether [name] is a key's. `MAX_THINKING_TOKENS=31999` is a count. */
+const namesKey = (name: string, value: string): boolean => KEY_NAME.test(name) && !(/tokens$/i.test(name) && /^\d+$/.test(value))
 
 const parse = (text: string): Json => jsonObject(text.replace(/^\uFEFF/, ''))
 const own = (object: Json, key: string): unknown => Object.hasOwn(object, key) ? object[key] : undefined
