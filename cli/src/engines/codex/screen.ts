@@ -13,9 +13,12 @@ import { policy } from './submissionPolicy.js'
 // gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
 // The view a queued question opens (#5520) ends in the same `enter submit` footer, but it waits on no one: the turn goes
 // on under it, and it is read as the queued question it is.
+// Codex's usage upsell ends in a footer the kit reads as a question's, but its rows buy credits or upgrade, never a
+// dial's to pick: it is no question, and a message is still held under it (#5653).
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
+  if (hasTwo(belowComposer(paneLines(capture)), UPSELL_LINES)) return null
   const view = withCodexLabels(found.view)
   return maskPaneView(view, capture, questionCounter(capture, view))
 }
@@ -39,7 +42,7 @@ export const screen: EngineScreen = {
 }
 
 function takeover(capture: string, currentUi: string): PaneTakeover | null {
-  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  const lines = paneLines(capture)
   const bottom = lines.filter(line => line.trim()).slice(-3)
   if (CODEX_TRANSCRIPT_BROWSING.test(currentUi)) return 'rewind'
   if (CODEX_PAGER_HEADER.test(lines.find((line) => line.trim()) ?? '')) return 'transcript'
@@ -48,16 +51,25 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
   // waiting screen's lines read as that screen, its rows dropped (#5623). Of the screens below only user verification
   // draws that footer, and it is read by its rows.
   const asked = bottom.some((line) => CODEX_ASKED_FOOTER.test(line))
-  // Below the last composer row: Codex draws each of these in its composer's place, or under the composer it draws
-  // while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's words above it are the
-  // conversation's.
-  const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
-  // Its blank rows dropped once: a pane under a short screen is mostly blank rows, each tried against every line
-  // of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of the update prompt 256 → 110 µs).
-  const kind = waitingScreen(lines.slice(composer + 1).filter(line => line.trim()), asked)
+  const kind = waitingScreen(belowComposer(lines), asked)
   // A live composer under them is a draft quoting them, its further rows two columns in under its `›`.
   return kind && composerState(capture) === 'absent' ? kind : null
 }
+
+/** A capture's lines, plain. */
+const paneLines = (capture: string) => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+/** The lines below the last composer row, none blank: Codex draws each screen that waits in its composer's place, or
+ *  under the composer it draws while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's
+ *  words above it are the conversation's. Its blank rows dropped once: a pane under a short screen is mostly blank
+ *  rows, each tried against every line of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of the
+ *  update prompt 256 → 110 µs). */
+function belowComposer(lines: string[]): string[] {
+  const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
+  return lines.slice(composer + 1).filter(line => line.trim())
+}
+/** Whether these lines (none blank) hold any two of a screen's own lines, one of them among the last four. */
+const hasTwo = (below: string[], own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
+  && own.some(line => below.slice(-4).some(text => line.test(text)))
 
 /** Which screen that waits on the person these lines (none blank) are, each by any two of its own lines: a pane under
  *  70 columns wraps a title, a short one cuts it off, and one line alone may be a line of the conversation (#5623).
@@ -65,9 +77,7 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
  *  person's message in the history, so the agent's reply under it, quoting a screen, comes before the view Codex
  *  draws at the bottom. */
 function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
-  const last = below.slice(-4)
-  const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
-    && own.some(line => last.some(text => line.test(text)))
+  const anyTwo = (own: RegExp[]) => hasTwo(below, own)
   // Two rows that two other views share one each (an MCP approval's `Cancel this request`, the usage-reset popup's
   // `Try again`), or that a message or reply over a view may hold loose, name a screen only as its own list: the
   // first directly over the second, and under them no more than the footer, which wraps at 40 columns.
@@ -149,6 +159,17 @@ const RATE_LIMIT_NUDGE_LINES = [
   row('Keep current model'),
   rowStart('Keep current model \\(never show again\\)'),
   /\bHide future rate limit reminders\b/,
+]
+/** Codex's usage upsell (chatwidget/backend_banners.rs, drawn as a picker by bottom_pane/actionable_banner.rs, its
+ *  footer's words from bottom_pane/popup_consts.rs, rust-v0.178.0): its Luna Reserve form's last row and its footer,
+ *  and its usage-limit form's title and the start of its description; the server writes its other rows. They buy
+ *  credits, upgrade or reset usage, a purchase no dial makes for a computer no one watches, and the usage-limit stop
+ *  the upsell comes with rings as a quota stop. */
+const UPSELL_LINES = [
+  row('Continue with Luna Reserve'),
+  /\bto continue working\s*$/,
+  /^\s*Usage limit reached\s*$/,
+  /^\s*Your included usage is exhausted\./,
 ]
 /** Sign-in (onboarding/auth.rs, rust-v0.178.0): its heading, `Choose how you want to use Codex.` while the Bedrock,
  *  Google Cloud and gateway wizards are on (0.178.0's default), else the paid-plan one; its rows and their
