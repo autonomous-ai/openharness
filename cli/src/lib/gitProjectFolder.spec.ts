@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneFailure, cloneRepository, prepareGitFolder, RepositoryAccessError, RepositoryHostKeyError } from './gitProjectFolder.js'
+import { cloneFailure, cloneRepository, prepareGitFolder, probeWayIn, RepositoryAccessError, RepositoryHostKeyError } from './gitProjectFolder.js'
 import { repositoryIdentity } from './githubRepository.js'
 import { parseProjectFolder, ProjectFolderError, type GitProjectFolder } from './projectFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
@@ -15,6 +15,8 @@ function checkout(folder: string, origin: string | null): void {
 }
 
 /** A clone, as the core parses its request: the workspaces service makes its folder. */
+/** A probe every way in answers: no network. */
+const answered = async (): Promise<void> => {}
 const remoteFolder = (repositoryUrl: string) => parseProjectFolder({ projectSource: 'remote', repositoryUrl }) as GitProjectFolder
 
 describe('a clone\'s project folder', () => {
@@ -29,11 +31,11 @@ describe('a clone\'s project folder', () => {
       await mkdir(destination)
       await writeFile(join(destination, 'README.md'), 'saved checkout')
     })
-    const folder = await prepareGitFolder(project, { root, clone })
+    const folder = await prepareGitFolder(project, { root, probe: answered, clone })
     expect(folder).toBe(join(root, 'repo'))
     expect(await readFile(join(folder, 'README.md'), 'utf8')).toBe('saved checkout')
     expect(await readdir(root)).toEqual(['repo'])
-    await expect(prepareGitFolder(project, { root, clone })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
+    await expect(prepareGitFolder(project, { root, probe: answered, clone })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
     expect(clone).toHaveBeenCalledTimes(1)
     expect(await readFile(join(folder, 'README.md'), 'utf8')).toBe('saved checkout')
   })
@@ -104,7 +106,7 @@ describe('a clone\'s project folder', () => {
       checkout(join(at, 'repo'), origin)
       await writeFile(join(at, 'repo', 'work.txt'), 'local changes')
       const project = remoteFolder(asked)
-      expect(await prepareGitFolder(project, { root: at, clone }), asked).toBe(join(at, 'repo'))
+      expect(await prepareGitFolder(project, { root: at, probe: answered, clone }), asked).toBe(join(at, 'repo'))
       expect(await readFile(join(at, 'repo', 'work.txt'), 'utf8')).toBe('local changes')
       expect(await readdir(at)).toEqual(['repo'])
     }
@@ -115,19 +117,19 @@ describe('a clone\'s project folder', () => {
     const clone = vi.fn(async () => { throw new Error('must not clone') })
     const project = remoteFolder('owner/repo')
     checkout(join(root, 'repo'), 'https://github.com/owner/other.git')
-    await expect(prepareGitFolder(project, { root, clone }))
+    await expect(prepareGitFolder(project, { root, probe: answered, clone }))
       .rejects.toMatchObject({ code: 'PROJECT_EXISTS', message: '“repo” already exists. Select that folder from your projects.' })
     await rm(join(root, 'repo'), { recursive: true })
     checkout(join(root, 'repo'), 'https://gitlab.com/owner/repo.git')
-    await expect(prepareGitFolder(project, { root, clone, resolveHost: async () => null })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
+    await expect(prepareGitFolder(project, { root, probe: answered, clone, resolveHost: async () => null })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
     await rm(join(root, 'repo'), { recursive: true })
     checkout(join(root, 'repo'), null)
-    await expect(prepareGitFolder(project, { root, clone })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
+    await expect(prepareGitFolder(project, { root, probe: answered, clone })).rejects.toMatchObject({ code: 'PROJECT_EXISTS' })
     await rm(join(root, 'repo'), { recursive: true })
     // The projects folder is itself that repository's checkout: `repo` inside it is a plain folder, not the checkout.
     checkout(root, 'https://github.com/owner/repo.git')
     await mkdir(join(root, 'repo'))
-    const refusal = await prepareGitFolder(project, { root, clone }).catch((error: unknown) => error)
+    const refusal = await prepareGitFolder(project, { root, probe: answered, clone }).catch((error: unknown) => error)
     expect(refusal).toMatchObject({ code: 'PROJECT_EXISTS' })
     // A clone's refusal names no folder to start in: only a typed name's does.
     expect((refusal as ProjectFolderError).folder).toBeUndefined()
@@ -136,7 +138,7 @@ describe('a clone\'s project folder', () => {
 
   it('takes the checkout of the same repository another start made while this one cloned, and leaves no staging', async () => {
     const project = remoteFolder('owner/repo')
-    const folder = await prepareGitFolder(project, { root, clone: async (_, destination) => {
+    const folder = await prepareGitFolder(project, { root, probe: answered, clone: async (_, destination) => {
       await mkdir(destination)
       checkout(join(root, 'repo'), 'git@github.com:owner/repo.git')
     } })
@@ -146,12 +148,12 @@ describe('a clone\'s project folder', () => {
 
   it('cleans only its private staging on failure and preserves a concurrently created destination', async () => {
     const project = remoteFolder('owner/repo')
-    await expect(prepareGitFolder(project, { root, clone: async (_, destination) => {
+    await expect(prepareGitFolder(project, { root, probe: answered, clone: async (_, destination) => {
       await mkdir(destination)
       throw new ProjectFolderError('CLONE_FAILED', 'Could not clone')
     } })).rejects.toMatchObject({ code: 'CLONE_FAILED' })
     expect(await readdir(root)).toEqual([])
-    await expect(prepareGitFolder(project, { root, clone: async (_, destination) => {
+    await expect(prepareGitFolder(project, { root, probe: answered, clone: async (_, destination) => {
       await mkdir(destination)
       await mkdir(join(root, 'repo'))
       await writeFile(join(root, 'repo', 'draft'), 'keep me')
@@ -167,23 +169,23 @@ describe('a clone GitHub refuses', () => {
   afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
   const refused = () => new RepositoryAccessError('CLONE_FAILED', 'Could not access this repository.')
-  /** A git that clones only [reachable], refusing every other address, and records what it was asked. */
+  /** A GitHub that answers only [reachable] and refuses every other address, the ways probed in [tried], and a clone. */
   function git(reachable: string | null, failure: () => Error = refused) {
     const tried: string[] = []
-    const clone = vi.fn(async (url: string, destination: string) => {
+    const probe = vi.fn(async (url: string) => {
       tried.push(url)
       if (url !== reachable) throw failure()
-      await mkdir(destination)
     })
-    return { clone, tried }
+    const clone = vi.fn(async (_url: string, destination: string) => { await mkdir(destination) })
+    return { probe, clone, tried }
   }
   const remote = remoteFolder
 
   it('tries the other transport, then the computer\'s GitHub aliases, and says which alias worked', async () => {
-    const { clone, tried } = git('git@gh-b:owner/repo.git')
+    const { probe, clone, tried } = git('git@gh-b:owner/repo.git')
     const aliases = vi.fn(async () => ['gh-a', 'gh-b'])
     const onCloned = vi.fn()
-    const folder = await prepareGitFolder(remote('https://github.com/owner/repo'), { root, clone, cloneFallback: true, githubAliases: aliases, onCloned })
+    const folder = await prepareGitFolder(remote('https://github.com/owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: aliases, onCloned })
     expect(folder).toBe(join(root, 'repo'))
     expect(tried).toStrictEqual(['https://github.com/owner/repo.git', 'git@github.com:owner/repo.git', 'git@gh-a:owner/repo.git', 'git@gh-b:owner/repo.git'])
     expect(aliases).toHaveBeenCalledOnce()
@@ -194,19 +196,19 @@ describe('a clone GitHub refuses', () => {
   it('reads no aliases when the first address works, and names no alias for a transport switch', async () => {
     const aliases = vi.fn(async () => ['gh-a'])
     const first = git('https://github.com/owner/repo.git'), onCloned = vi.fn()
-    await prepareGitFolder(remote('owner/repo'), { root, clone: first.clone, cloneFallback: true, githubAliases: aliases, onCloned })
+    await prepareGitFolder(remote('owner/repo'), { root, probe: first.probe, clone: first.clone, cloneFallback: true, githubAliases: aliases, onCloned })
     expect(first.tried).toHaveLength(1)
     expect(aliases).not.toHaveBeenCalled()
     expect(onCloned).toHaveBeenCalledWith({ url: 'https://github.com/owner/repo.git' })
     await rm(join(root, 'repo'), { recursive: true })
     const second = git('https://github.com/owner/repo.git')
-    await prepareGitFolder(remote('git@github.com:owner/repo'), { root, clone: second.clone, cloneFallback: true, githubAliases: async () => [], onCloned })
+    await prepareGitFolder(remote('git@github.com:owner/repo'), { root, probe: second.probe, clone: second.clone, cloneFallback: true, githubAliases: async () => [], onCloned })
     expect(onCloned).toHaveBeenLastCalledWith({ url: 'https://github.com/owner/repo.git' })
   })
 
   it('stays refused once every way in is, and leaves no staging behind', async () => {
-    const { clone, tried } = git(null)
-    await expect(prepareGitFolder(remote('owner/repo'), { root, clone, cloneFallback: true, githubAliases: async () => ['gh-a'] }))
+    const { probe, clone, tried } = git(null)
+    await expect(prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: async () => ['gh-a'] }))
       .rejects.toBeInstanceOf(RepositoryAccessError)
     expect(tried).toHaveLength(3)
     expect(await readdir(root)).toStrictEqual([])
@@ -217,23 +219,23 @@ describe('a clone GitHub refuses', () => {
     /** HTTPS refused, as with no credential stored; ssh to github.com stopped by its host key; an alias [reachable]. */
     function gitWithoutKnownHost(reachable: string | null) {
       const tried: string[] = []
-      const clone = vi.fn(async (url: string, destination: string) => {
+      const probe = vi.fn(async (url: string) => {
         tried.push(url)
-        if (url === reachable) return mkdir(destination)
-        throw url.startsWith('https://') ? refused() : untrusted()
+        if (url !== reachable) throw url.startsWith('https://') ? refused() : untrusted()
       })
-      return { clone, tried }
+      const clone = vi.fn(async (_url: string, destination: string) => { await mkdir(destination) })
+      return { probe, clone, tried }
     }
 
     it('still tries the aliases, one of which may reach it', async () => {
       const { clone, tried } = gitWithoutKnownHost('git@gh-a:owner/repo.git')
-      await prepareGitFolder(remote('owner/repo'), { root, clone, cloneFallback: true, githubAliases: async () => ['gh-a'] })
+      await prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: async () => ['gh-a'] })
       expect(tried).toStrictEqual(['https://github.com/owner/repo.git', 'git@github.com:owner/repo.git', 'git@gh-a:owner/repo.git'])
     })
 
     it('says so when nothing got in, rather than calling it no access', async () => {
       const { clone, tried } = gitWithoutKnownHost(null)
-      await expect(prepareGitFolder(remote('owner/repo'), { root, clone, cloneFallback: true, githubAliases: async () => [] }))
+      await expect(prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: async () => [] }))
         .rejects.toBeInstanceOf(RepositoryHostKeyError)
       expect(tried).toHaveLength(2)
       expect(await readdir(root)).toStrictEqual([])
@@ -241,7 +243,7 @@ describe('a clone GitHub refuses', () => {
 
     it('says so even when a later way in was refused', async () => {
       const refusedLast = vi.fn(async (url: string) => { throw url === 'git@github.com:owner/repo.git' ? untrusted() : refused() })
-      await expect(prepareGitFolder(remote('git@github.com:owner/repo'), { root, clone: refusedLast, cloneFallback: true, githubAliases: async () => [] }))
+      await expect(prepareGitFolder(remote('git@github.com:owner/repo'), { root, probe: refusedLast, clone: vi.fn(), cloneFallback: true, githubAliases: async () => [] }))
         .rejects.toBeInstanceOf(RepositoryHostKeyError)
       expect(refusedLast).toHaveBeenCalledTimes(2)
     })
@@ -249,50 +251,69 @@ describe('a clone GitHub refuses', () => {
 
   it('stops at a failure other than a refusal: another way in would fail the same', async () => {
     for (const failure of [() => new ProjectFolderError('CLONE_TIMEOUT', 'Cloning took too long.'), () => new ProjectFolderError('CLONE_FAILED', 'Could not resolve host'), () => new Error('disk full')]) {
-      const { clone, tried } = git(null, failure)
+      const { probe, clone, tried } = git(null, failure)
       const aliases = vi.fn(async () => ['gh-a'])
-      await expect(prepareGitFolder(remote('owner/repo'), { root, clone, cloneFallback: true, githubAliases: aliases })).rejects.toBeTruthy()
+      await expect(prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: aliases })).rejects.toBeTruthy()
       expect(tried).toHaveLength(1)
       expect(aliases).not.toHaveBeenCalled()
     }
   })
 
   it('tries one address only when not asked for more', async () => {
-    const { clone, tried } = git('git@github.com:owner/repo.git')
-    await expect(prepareGitFolder(remote('owner/repo'), { root, clone })).rejects.toBeInstanceOf(RepositoryAccessError)
+    const { probe, clone, tried } = git('git@github.com:owner/repo.git')
+    await expect(prepareGitFolder(remote('owner/repo'), { root, probe, clone })).rejects.toBeInstanceOf(RepositoryAccessError)
     expect(tried).toStrictEqual(['https://github.com/owner/repo.git'])
   })
 
   it('clones a pasted alias first, and refuses one that is not a GitHub host here', async () => {
-    const { clone, tried } = git('git@gh-work:owner/repo.git')
+    const { probe, clone, tried } = git('git@gh-work:owner/repo.git')
     const resolveHost = vi.fn(async (alias: string) => alias === 'gh-work' ? 'github.com' : 'gitlab.com')
     const project = remote('git@gh-work:owner/repo.git')
     expect(project).toStrictEqual({ source: 'remote', repositoryUrl: 'git@gh-work:owner/repo.git', name: 'repo' })
-    await prepareGitFolder(project, { root, clone, resolveHost, cloneFallback: true })
+    await prepareGitFolder(project, { root, probe, clone, resolveHost, cloneFallback: true })
     expect(tried).toStrictEqual(['git@gh-work:owner/repo.git'])
-    await expect(prepareGitFolder(remote('git@gitlab-work:owner/repo'), { root, clone, resolveHost, cloneFallback: true }))
+    await expect(prepareGitFolder(remote('git@gitlab-work:owner/repo'), { root, probe, clone, resolveHost, cloneFallback: true }))
       .rejects.toMatchObject({ code: 'INVALID_REPOSITORY', message: '“gitlab-work” isn\'t a GitHub host on this machine.' })
     expect(clone).toHaveBeenCalledOnce()
   })
 
   it('refuses an alias in a start that is not the owner\'s own, without asking ssh which aliases exist', async () => {
     // Another person's start names the address of a project that starts on this computer.
-    const { clone } = git('git@gh-work:owner/repo.git')
+    const { probe, clone } = git('git@gh-work:owner/repo.git')
     const resolveHost = vi.fn(async () => 'github.com')
     for (const url of ['git@gh-work:owner/repo.git', 'git@no-such-alias:owner/repo.git']) {
-      await expect(prepareGitFolder(remote(url), { root, clone, resolveHost }))
+      await expect(prepareGitFolder(remote(url), { root, probe, clone, resolveHost }))
         .rejects.toMatchObject({ code: 'INVALID_REPOSITORY', message: 'Enter a GitHub HTTPS or SSH URL, or owner/repository.' })
     }
     expect(resolveHost).not.toHaveBeenCalled()
     expect(clone).not.toHaveBeenCalled()
   })
 
+  // #5664: each refused way in was a whole clone, minutes of a large repository's pack, before the next was tried.
+  it('a refusal moves to the next way; one clone by the first that answers', async () => {
+    const { probe, clone, tried } = git('git@github.com:owner/repo.git')
+    await prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: async () => ['gh-a'] })
+    expect(tried).toStrictEqual(['https://github.com/owner/repo.git', 'git@github.com:owner/repo.git'])
+    expect(clone).toHaveBeenCalledOnce()
+    expect(clone.mock.calls[0]![0]).toBe('git@github.com:owner/repo.git')
+  })
+
+  it('at most five ways', async () => {
+    const { probe, clone, tried } = git(null)
+    const failure = await prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true,
+      githubAliases: async () => ['gh-a', 'gh-b', 'gh-c', 'gh-d', 'gh-e'] }).catch((error: unknown) => error)
+    expect(failure).toBeInstanceOf(RepositoryAccessError)
+    expect(tried.length).toBeLessThanOrEqual(5)
+    expect(clone).not.toHaveBeenCalled()
+    expect(await readdir(root)).toStrictEqual([])
+  })
+
   // A log line is read by whoever reads the daemon's log: the repository and the person's alias are theirs (#5664).
   it('a failed way in is logged by transport only', async () => {
     const info = vi.spyOn(console, 'info').mockImplementation(() => {})
     try {
-      const { clone, tried } = git('https://github.com/acme/secret-repo.git')
-      await prepareGitFolder(remote('git@gh-work:acme/secret-repo.git'), { root, clone, cloneFallback: true,
+      const { probe, clone, tried } = git('https://github.com/acme/secret-repo.git')
+      await prepareGitFolder(remote('git@gh-work:acme/secret-repo.git'), { root, probe, clone, cloneFallback: true,
         resolveHost: async () => 'github.com', githubAliases: async () => [] })
       expect(tried).toStrictEqual(['git@gh-work:acme/secret-repo.git', 'https://github.com/acme/secret-repo.git'])
       const lines = info.mock.calls.map(call => call.map(String).join(' '))
@@ -307,7 +328,7 @@ describe('a clone GitHub refuses', () => {
   it('starts in a checkout cloned through an alias when the browser link asks for the same repository', async () => {
     checkout(join(root, 'repo'), 'git@gh-work:Owner/repo.git')
     const clone = vi.fn()
-    const folder = await prepareGitFolder(remote('https://github.com/owner/repo'), { root, clone, resolveHost: async alias => alias === 'gh-work' ? 'github.com' : null })
+    const folder = await prepareGitFolder(remote('https://github.com/owner/repo'), { root, probe: answered, clone, resolveHost: async alias => alias === 'gh-work' ? 'github.com' : null })
     expect(folder).toBe(join(root, 'repo'))
     expect(clone).not.toHaveBeenCalled()
   })
@@ -357,13 +378,50 @@ describe('the project clone of a large repository', () => {
     // It runs a real git clone, which took over the default 5 s on a loaded CI runner.
   }, 60_000)
 
-  /** A stand-in for git at [root]/fake-git: [body] runs for `clone`; `config` succeeds. Its pid is written to [root]/pid. */
-  async function fakeGit(body: string): Promise<string> {
-    const path = join(root, 'fake-git')
-    writeExecutable(path, `#!/bin/sh\necho $$ > '${join(root, 'pid')}'\n[ "$1" = clone ] || exit 0\n${body}\n`)
+  /** A stand-in for git at [root]/fake-git: [body] runs for [command] (`clone` by default); anything else succeeds. Its pid
+   *  is written to [root]/pid. */
+  async function fakeGit(body: string, command = 'clone'): Promise<string> {
+    const path = join(root, `fake-git-${command}`)
+    writeExecutable(path, `#!/bin/sh\necho $$ > '${join(root, 'pid')}'\n[ "$1" = ${command} ] || exit 0\n${body}\n`)
     return path
   }
   const running = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+  const groupRunning = (pid: number) => { try { process.kill(-pid, 0); return true } catch { return false } }
+
+  // #5664: a hung way in ended at its own deadline, and a network that fails every way ends the start at the first.
+  it('a hung probe ends the start', async () => {
+    const git = await fakeGit('sleep 30', 'ls-remote')
+    const started = Date.now()
+    const failure = await probeWayIn('https://github.com/owner/repo.git', { git, deadlineMs: 200 }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CLONE_UNREACHABLE', message: 'Could not reach GitHub. Check the connection, then retry.' })
+    expect(Date.now() - started).toBeLessThan(2000)
+    const pid = Number(await readFile(join(root, 'pid'), 'utf8'))
+    await vi.waitFor(() => expect(groupRunning(pid)).toBe(false), { timeout: 5000, interval: 50 })
+  }, 20_000)
+
+  it('a network failure ends here', async () => {
+    const git = await fakeGit("echo 'fatal: unable to access the repository: Could not resolve host: github.com' >&2\nexit 128", 'ls-remote')
+    const probes: string[] = []
+    const clone = vi.fn()
+    const failure = await prepareGitFolder(remoteFolder('owner/repo'), { root, clone, cloneFallback: true, githubAliases: async () => ['gh-a'],
+      probe: url => { probes.push(url); return probeWayIn(url, { git }) } }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CLONE_UNREACHABLE' })
+    expect(probes).toHaveLength(1)
+    expect(clone).not.toHaveBeenCalled()
+  }, 20_000)
+
+  it('a probe tells a refusal, an untrusted key and an answer apart, and git that cannot start', async () => {
+    const refusing = await fakeGit("echo 'ERROR: Repository not found.' >&2\nexit 128", 'ls-remote')
+    await expect(probeWayIn('git@github.com:owner/repo.git', { git: refusing })).rejects.toBeInstanceOf(RepositoryAccessError)
+    const untrusting = await fakeGit("echo 'Host key verification failed.' >&2\nexit 128", 'ls-remote')
+    await expect(probeWayIn('git@github.com:owner/repo.git', { git: untrusting })).rejects.toBeInstanceOf(RepositoryHostKeyError)
+    // What it was asked, and that it may not prompt: ls-remote of HEAD alone.
+    const answering = await fakeGit(`echo "$@" > '${join(root, 'argv')}'\necho "$GIT_TERMINAL_PROMPT $GCM_INTERACTIVE" > '${join(root, 'env')}'\necho 'abc HEAD'`, 'ls-remote')
+    await expect(probeWayIn('https://github.com/owner/repo.git', { git: answering })).resolves.toBeUndefined()
+    expect((await readFile(join(root, 'argv'), 'utf8')).trim()).toBe('ls-remote --heads -- https://github.com/owner/repo.git HEAD')
+    expect((await readFile(join(root, 'env'), 'utf8')).trim()).toBe('0 Never')
+    await expect(probeWayIn('https://github.com/owner/repo.git', { git: join(root, 'no-such-git') })).rejects.toMatchObject({ code: 'GIT_UNAVAILABLE' })
+  }, 20_000)
 
   it('gives up on a clone that stops making progress, and stops its git', async () => {
     const git = await fakeGit("echo 'Receiving objects:   1%' >&2\nexec sleep 30")
