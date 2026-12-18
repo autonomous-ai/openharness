@@ -59,7 +59,7 @@ describe('a guest\'s harness, as shared machines builds it', () => {
     })
     const launched = await launches.launch(input)
     expect(launched).toEqual({ ok: true, workspace: `C:\\Users\\${KIM}\\work`, argv: ['claude', '--dangerously-skip-permissions'],
-      env: {}, guestHostUser: KIM })
+      env: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' }, guestHostUser: KIM })
     // Every other platform leaves the pane to the owner's backend and the helper.
     expect(await setup().launches.launch(input)).not.toHaveProperty('guestHostUser')
   })

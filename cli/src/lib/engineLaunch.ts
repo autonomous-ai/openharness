@@ -11,7 +11,7 @@ import { baseNode } from '../harnessd/baseNode.js'
 import { env } from '../config/env.js'
 import { harnessPathText } from '../config/harnessHome.js'
 import { launchContract, launchField } from '../engines/launches.js'
-import { startupFunctions, startupNeedsScript, startupRuns } from '../engines/kit/launchStartup.js'
+import { runEnvPrefix, startupFunctions, startupNeedsScript, startupRuns } from '../engines/kit/launchStartup.js'
 import { screenArgs, screenEnvPrefix, screenPrelude, screenVariables } from '../engines/kit/launchScreen.js'
 import { isTerminalEngine, PROCESS_ENGINES, type AgentEngine } from '../engines/types.js'
 import { isOpencodeV2 } from '../engines/opencode/contract.js'
@@ -677,8 +677,8 @@ export function buildEngineLaunchArgv(
   const interactive = interactiveEngineShell(shell)
     ?? (opts.native || startupNeedsScript(launchContract(engine)) ? { path: posixRunner(), args: ['-c'], label: 'shell' } : null)
   // No shell to run a script in (no SHELL, and the account's own shell is not an absolute path): the screen's
-  // variables still reach the engine, through env.
-  if (!interactive) return [...screenEnvPrefix(launchContract(engine)), ...command]
+  // variables and the run's still reach the engine, through env.
+  if (!interactive) return [...screenEnvPrefix(launchContract(engine)), ...runEnvPrefix(launchContract(engine)), ...command]
   const enginePrelude = engineFallbackPrelude(engine, interactive.path, tmuxBinary)
   // The clear comes FIRST, before the install as well as before the engine. An installer is a child
   // of this shell and inherits what it inherits: `npm` is not going to spend someone's Anthropic key,
@@ -712,7 +712,7 @@ export function buildEngineLaunchArgv(
   // same server-side predicate as every other held launch. No engine has run.
   const waiting = nativePaneHold(opts.native?.token ?? '', tmuxBinary, heldCommand, runtimeNode, harnessPaneOwner(env.ADAPTER_DATA_DIR))
   const guard = opts.native ? nativeLaunchGuard(opts.native, runtimeNode, waiting) : ''
-  const body = `${JOB_CONTROL}${SIGNAL_GUARD}${engineFound}shift\n${guard}${engineRunScript(engine, tmuxBinary, opts.native?.movedConversation)}`
+  const body = `${JOB_CONTROL}${SIGNAL_GUARD}${engineFound}shift\n${guard}${engineRunScript(engine, tmuxBinary)}`
   // The open-files raise goes ahead of everything, the installer included: a pane inherits the tmux
   // SERVER's soft limit, which is launchd's 256 whenever the desktop app started the daemon that
   // started the server, and an engine (Claude Code refuses outright) or an npm install under 256 is
@@ -732,15 +732,15 @@ const LAUNCH_ENVIRONMENT: Readonly<Partial<Record<AgentEngine, readonly string[]
  * The variables a launch sets around its engine. Everywhere: the daemon's non-empty values of those its engine names
  * ([LAUNCH_ENVIRONMENT]); a pane's shell does not inherit the daemon's environment, so without them a TUI would open
  * another state folder than the one Harness reads. On Windows also those it cannot put in front of the argv, having no
- * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts), a native
- * launch's marker and moved conversation's, which elsewhere are in the argv or its script. The caller sends them with
- * the pane's env (the pty host's create and respawn env), which the engine inherits, after the launch's own so they
- * win as the prefix did. A screen's cleared variables cannot ride an env; no engine declares any (facets/launch.ts
- * `clearEnvironment`).
+ * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts), the
+ * engine's every run's (facets/launch.ts `runEnvironment`) and a native launch's marker, which elsewhere are in the
+ * argv or its script. The caller sends them with the pane's env (the pty host's create and respawn env), which the
+ * engine inherits, after the launch's own so they win as the prefix did. A screen's cleared variables cannot ride an
+ * env; no engine declares any (facets/launch.ts `clearEnvironment`).
  */
 export function engineLaunchEnv(
   engine: AgentEngine,
-  native?: Pick<NativeLaunch, 'token' | 'openclawLocal' | 'movedConversation'>,
+  native?: Pick<NativeLaunch, 'token' | 'openclawLocal'>,
   platform: NodeJS.Platform = process.platform,
   daemon: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
@@ -752,7 +752,7 @@ export function engineLaunchEnv(
   // A local run's state is its own folder, over the daemon's; its OPENCLAW_HOME stays the daemon's.
   if (engine === 'openclaw' && native?.openclawLocal) variables.OPENCLAW_STATE_DIR = native.openclawLocal
   if (platform === 'win32') {
-    Object.assign(variables, screenVariables(launchContract(engine)), native?.movedConversation)
+    Object.assign(variables, screenVariables(launchContract(engine)), launchContract(engine)?.runEnvironment)
     // As the prefix wrote it: `${token}`, which a native launch always has (nativeLaunch.ts).
     if (native) variables[NATIVE_LAUNCH_MARKER] = `${native.token}`
   }
@@ -961,8 +961,8 @@ const STOP_PROOF_FUNCTIONS = [
  * An engine's declared startup decides how it is run: Codex's with its probed flag, and once more after a
  * startup that never opened its conversation (engines/kit/launchStartup.ts).
  */
-function engineRunScript(engine: AgentEngine, tmuxBinary: string | null, variables?: Readonly<Record<string, string>>): string {
-  return startupRuns(engine, launchContract(engine), tmuxBinary, variables)
+function engineRunScript(engine: AgentEngine, tmuxBinary: string | null): string {
+  return startupRuns(engine, launchContract(engine), tmuxBinary)
 }
 
 /**

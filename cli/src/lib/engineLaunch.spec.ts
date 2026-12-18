@@ -120,6 +120,8 @@ const CODEX_SCREEN = ['-c', 'tui.fullscreen_transcript=false']
 const RUN = 'if [ -t 0 ]; then if [ -n "${ZSH_VERSION:-}" ]; then setopt monitor 2>/dev/null || :; else set -m 2>/dev/null || :; fi; fi\n'
   + 'trap : INT QUIT\n'
   + 'harness_engine_bin=$1\nshift\nharness_status=0\n"$harness_engine_bin" "$@" || harness_status=$?\nharness_resume\nharness_after'
+/** Claude Code's, whose run has its own variable (facets/launch.ts `runEnvironment`). */
+const CLAUDE_RUN = RUN.replace('\n"$harness_engine_bin" "$@"', '\nCLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=\'1\' "$harness_engine_bin" "$@"')
 /** The engine's own run, in every launch. */
 const RUN_LINE = '"$harness_engine_bin" "$@" || harness_status=$?'
 /** What a POSIX login shell's `-c` is: its launch script, sourced from a one-time file. */
@@ -161,13 +163,13 @@ describe('buildEngineLaunchArgv', () => {
     expect(argv).toEqual([
       '/usr/bin/env', 'DISABLE_AUTO_UPDATE=true', '/bin/zsh', '-lic', expect.stringMatching(SOURCED), 'harness-engine', engineBin('claude'),
     ])
-    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${RUN}`)
+    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${CLAUDE_RUN}`)
   })
 
   it('uses Ubuntu bash interactive startup files without making it a login shell', () => {
     const argv = buildEngineLaunchArgv('claude', {}, '/bin/bash', undefined, undefined, NO_TMUX)
     expect(argv).toEqual(['/bin/bash', '-ic', expect.stringMatching(SOURCED), 'harness-engine', engineBin('claude')])
-    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/bash')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${RUN}`)
+    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/bash')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${CLAUDE_RUN}`)
   })
 
   it('hands the shell its script in a one-time file that removes itself, private to this user', () => {
@@ -267,7 +269,7 @@ describe('buildEngineLaunchArgv', () => {
     try {
       const argv = buildEngineLaunchArgv('claude', {}, '/bin/zsh', undefined, undefined, NO_TMUX)
       // The browser script is the one the data folder would hold: read under the folder the launch was built in.
-      expect(argv[4]).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${browserPrelude()}${NO_DEVTOOLS}${RUN}`)
+      expect(argv[4]).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${browserPrelude()}${NO_DEVTOOLS}${CLAUDE_RUN}`)
     } finally { env.ADAPTER_DATA_DIR = saved }
   })
 
@@ -311,7 +313,7 @@ describe('buildEngineLaunchArgv', () => {
       'harness-engine', '/work/project', engineBin('claude'),
     ])
     expect(launchScriptOf(argv)).toBe(
-      `${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}if ! cd -- "$1"; then printf '%s\\n' 'harness: the selected working directory is unavailable.' >&2; exit 1; fi\n${unreadableCwdGuard(process.platform)}shift\n${RUN}`,
+      `${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}if ! cd -- "$1"; then printf '%s\\n' 'harness: the selected working directory is unavailable.' >&2; exit 1; fi\n${unreadableCwdGuard(process.platform)}shift\n${CLAUDE_RUN}`,
     )
   })
 
@@ -426,7 +428,7 @@ describe('buildEngineLaunchArgv', () => {
       const lines = scriptOf(launch()).split('\n')
       const runs = lines.filter((line) => /"\$harness_engine_bin"(?: \$\{harness_codex_no_daemon:\+--no-daemon\})? "\$@" \|\| harness_status=\$\?$/.test(line.trim()))
       expect(runs.length).toBe(name.startsWith('codex, run again') || name.startsWith('codex installed') ? 4 : 1)
-      for (const run of runs) expect(run).toMatch(/^(?:\[ "\$harness_codex_go" != 1 \] \|\| )?"\$harness_engine_bin"/)
+      for (const run of runs) expect(run).toMatch(/^(?:\[ "\$harness_codex_go" != 1 \] \|\| )?(?:[A-Z_]+='[^']*' )*"\$harness_engine_bin"/)
       // The friendly install (its progress on screen, the installer's output in a log) is the same
       // install in a pipeline inside one more top-level subshell, behind the same guards.
       for (const install of lines.filter((line) => line.includes('eval '))) expect(install).toMatch(/^(?:\[ -n "\$harness_engine_bin" \] \|\| )?(?:\[ "\$harness_quiet" -eq [01] \] \|\| )?(?:\( \( )?\((?:export npm_config_prefix=.*; )?eval /)
@@ -715,10 +717,10 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
     // On this branch every pane script opens with the open-files raise, the engine-in-a-shell
     // wrapper and the grid prelude; the Node line lands after them, and a launch without
     // `harnessNode` is exactly the baseline above.
-    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${harnessNodePrelude('/opt/harness runtime/bin/node')}${RUN}`)
+    expect(launchScriptOf(argv)).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${harnessNodePrelude('/opt/harness runtime/bin/node')}${CLAUDE_RUN}`)
     expect(harnessNodePrelude('/opt/harness runtime/bin/node')).toBe(
       'if ! command -v node >/dev/null 2>&1; then PATH="${PATH:+$PATH:}"\'/opt/harness runtime/bin\'; export PATH; fi\n')
-    expect(launchScriptOf(buildEngineLaunchArgv('claude', { harnessNode: false }, '/bin/zsh', undefined, undefined, NO_TMUX))).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${RUN}`)
+    expect(launchScriptOf(buildEngineLaunchArgv('claude', { harnessNode: false }, '/bin/zsh', undefined, undefined, NO_TMUX))).toBe(`${RAISE_OPEN_FILES_SH}${FALLBACK('claude', '/bin/zsh')}${GRID_PRELUDE}${BROWSER}${NO_DEVTOOLS}${CLAUDE_RUN}`)
   })
 
   it('the DSH prelude, run by a real shell, reaches the engine\'s PATH only when node is missing', () => {
@@ -745,8 +747,9 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
   })
 
   it('falls back to direct execution when no absolute shell is available', () => {
-    expect(buildEngineLaunchArgv('claude', {}, '')).toEqual([engineBin('claude')])
-    expect(buildEngineLaunchArgv('claude', {}, 'zsh')).toEqual([engineBin('claude')])
+    expect(buildEngineLaunchArgv('claude', {}, '')).toEqual(['/usr/bin/env', 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1', engineBin('claude')])
+    expect(buildEngineLaunchArgv('claude', {}, 'zsh')).toEqual(['/usr/bin/env', 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1', engineBin('claude')])
+    expect(buildEngineLaunchArgv('opencode', {}, 'zsh')).toEqual([engineBin('opencode')])
   })
 
   // Windows 11's default execution policy refuses npm's codex.ps1, which PowerShell would pick for a bare `codex`, and
@@ -809,11 +812,6 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
       expect(script('claude').split(own)).toHaveLength(2)
       expect(script('claude').split(VARIABLE)).toHaveLength(2)
       expect(script('opencode')).not.toContain(VARIABLE)
-    })
-
-    it.runIf(process.platform !== 'win32')('Claude Code has its own with no shell to run a script in', () => {
-      expect(buildEngineLaunchArgv('claude', {}, '')).toEqual(['/usr/bin/env', `${VARIABLE}=1`, ...buildEngineCommandArgv('claude', {})])
-      expect(buildEngineLaunchArgv('opencode', {}, '')).toEqual(buildEngineCommandArgv('opencode', {}))
     })
 
     describe.runIf(process.platform !== 'win32').each(['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash'].filter(existsSync))('in %s', (real) => {

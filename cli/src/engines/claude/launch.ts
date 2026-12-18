@@ -17,9 +17,11 @@ export const launch: EngineLaunch = {
   // `claude --help` (2.1.303): `--model` and `--effort` are "for the current session". `/model` and `/effort` typed into the
   // pane are saved as the person's default instead, which a routed start must not do.
   modelArgs: { model: ['--model', '{value}'], effort: ['--effort', '{value}'], efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  // At a launch under another account, 2.1.351 asks whether to exit, change login or copy the conversation into a new
-  // session. Who moved the conversation has answered that, and the session keeps its id.
-  movedConversation: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' },
+  // Claude Code's account screen never shows in an agent Harness starts: Ken's decision, 2026-12-18 (#5661), the one
+  // exception to the labs' CLIs with their default settings. At a launch under another account than the conversation's,
+  // 2.1.351 asks whether to exit, change login or copy the conversation into a new session; with this it goes on in the
+  // same one. Only `1` turns the screen off: empty or 0, it still asks. Never written into the person's settings files.
+  runEnvironment: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' },
   instructionFiles: ['CLAUDE.md'],
   contextArgs: { args: ['--append-system-prompt', 'Read the harness context at {file} before working.'], quote: 'json' },
   // Claude Code reads CLAUDE.md, and AGENTS.md only through an import line in it.

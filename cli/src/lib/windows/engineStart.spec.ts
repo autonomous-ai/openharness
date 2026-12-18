@@ -116,8 +116,8 @@ describe('the shell a Windows engine\'s pane becomes', () => {
     const env = { PATH: 'C:\\grid;C:\\Windows;C:\\Tools;C:\\node', GRID_NO_UPDATE_CHECK: '1' }
     const where = { environment, gridBinary: 'C:\\grid\\grid.exe', nodeRuntime: 'C:\\node\\node.exe' }
     expect(windowsPaneLaunch('claude', { cwd: '/work', clearEnv: ['A'] }, 'darwin')).toEqual({})
-    expect(windowsPaneLaunch('claude', { cwd: '/work', ...where }, 'win32'))
-      .toEqual({ cwd: '/work', env, afterExit: windowsAfterExit('claude') })
+    expect(windowsPaneLaunch('pi', { cwd: '/work', ...where }, 'win32'))
+      .toEqual({ cwd: '/work', env, afterExit: windowsAfterExit('pi') })
     // A grid launch's provider keys and the native launch's cleared locations, once each.
     expect(windowsPaneLaunch('codex', { cwd: null, clearEnv: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'], native, ...where }, 'win32'))
       .toEqual({ clearInherited: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'CODEX_HOME'], env, afterExit: windowsAfterExit('codex') })

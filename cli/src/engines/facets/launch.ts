@@ -289,9 +289,9 @@ export interface EngineLaunch {
   /** How a new session is launched with a model and effort of its own, for this session only. */
   modelArgs?: ModelArgsContract
   forkArgs: { lead: string[]; after?: string[] }
-  /** The variables of a launch whose conversation belongs to another home than the one it runs in, and of no other
-   *  launch (nativeLaunch.ts `inspectNativeLaunch`). */
-  movedConversation?: Readonly<Record<string, string>>
+  /** Variables of the engine's every run in a pane Harness starts, over the person's own, and its process's alone: the
+   *  shell the pane becomes has the person's values again, or none (kit/launchStartup.ts). */
+  runEnvironment?: Readonly<Record<string, string>>
   instructionFiles: readonly string[]
   contextArgs?: ContextArgsTemplate
   envArgs?: EnvArgsTemplate

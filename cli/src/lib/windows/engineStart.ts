@@ -3,7 +3,8 @@
  * (lib/engineLaunch.ts `buildEngineLaunchArgv`), so the pane's command is the engine itself (lib/windows/launch.ts),
  * and what that script does on Unix is done here, by the daemon, or by the pty host:
  *
- * - The screen's variables and a native launch's marker: the pane's env (`engineLaunchEnv`).
+ * - The screen's variables, the engine's every run's and a native launch's marker: the pane's env (`engineLaunchEnv`).
+ *   The shell after the engine gets the person's own values of the run's back (`shellValues`).
  * - `cd` into the workspace after the rc files: there are no rc files, so the pane starts in it (`windowsPaneLaunch`).
  * - Codex's owned-process probe (`--no-daemon`): the daemon reads the engine's help as it inspects the launch
  *   (engines/nativeLaunch.ts `startupArgs`), and the flag goes first in the argv (`windowsStartupArgs`). A launch with
@@ -114,6 +115,15 @@ export function windowsAfterExit(command: string, shell: string[] = defaultWindo
   }
 }
 
+/**
+ * What the shell after [engine] starts with in place of the variables the engine's run has (facets/launch.ts
+ * `runEnvironment`), which are in the pane's environment here (`engineLaunchEnv`): the values [environment] has. The
+ * host can set a name for that shell and not remove one, so a name with no value there is empty.
+ */
+export function shellValues(engine: AgentEngine, environment: NodeJS.ProcessEnv): Record<string, string> {
+  return Object.fromEntries(Object.keys(launchContract(engine)?.runEnvironment ?? {}).map((name) => [name, environment[name] ?? '']))
+}
+
 /** What a pane request takes beside its argv on Windows (`windowsPaneLaunch`). */
 export interface WindowsPaneLaunch {
   /** The folder the engine starts in: the workspace, which a Unix launch enters after the rc files. */
@@ -138,7 +148,7 @@ export interface WindowsPaneLaunch {
 export interface WindowsPaneLaunchOptions {
   cwd?: string | null
   clearEnv?: readonly string[]
-  native?: Pick<NativeLaunch, 'clearEnvironment' | 'movedConversation'>
+  native?: Pick<NativeLaunch, 'clearEnvironment'>
   /** The argv is a held pane's (`isWindowsHeldPane`), which hands off to nothing. */
   held?: boolean
   /** The environment the pane's PATH is built from. `process.env` unless a test hands in one. */
@@ -159,15 +169,12 @@ export function windowsPaneLaunch(engine: AgentEngine, launch: WindowsPaneLaunch
   if (platform !== 'win32') return {}
   const clearInherited = [...new Set([...(launch.clearEnv ?? []), ...(launch.native?.clearEnvironment ?? [])])]
   const enginePane = !isTerminalEngine(engine) && !launch.held
-  // The shell starts from the pane's environment, which has a moved conversation's variables (`engineLaunchEnv`): given
-  // the person's own values instead. The host can set a name there and not remove one, so with none it is empty.
-  const own = Object.fromEntries(Object.keys(launch.native?.movedConversation ?? {})
-    .map((name) => [name, (launch.environment ?? process.env)[name] ?? '']))
   return {
     ...(launch.cwd ? { cwd: launch.cwd } : {}),
     ...(clearInherited.length ? { clearInherited } : {}),
     ...(enginePane ? { env: windowsPaneEnv(launch) } : {}),
-    ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine, undefined, own) } : {}),
+    ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine, undefined,
+      shellValues(engine, launch.environment ?? process.env)) } : {}),
   }
 }
 

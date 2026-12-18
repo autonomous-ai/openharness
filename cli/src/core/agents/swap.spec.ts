@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { shellValues, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -151,7 +151,7 @@ describe('the pane-process swap', () => {
     }
   })
 
-  it('sends the launch\'s Windows variables (a native launch\'s marker) in the respawn env, after its own', async () => {
+  it('sends the launch\'s Windows variables (its engine\'s own and a native launch\'s marker) in the respawn env, after its own', async () => {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     try {
       Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
@@ -159,10 +159,11 @@ describe('the pane-process swap', () => {
       const native = { token: 'prepared-native' } as NativeLaunch
       await swap.paneSwapDeps(session(), place(), { native, env: { GRID: '1' } }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({
-        command: ['claude'], env: { GRID: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
+        command: ['claude'], env: { GRID: '1', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
       }))
       // In the agent's folder, which no launch script enters there, and the pane a shell after the engine.
-      expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work', afterExit: windowsAfterExit('claude') }))
+      expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work',
+        afterExit: windowsAfterExit('claude', undefined, shellValues('claude', process.env)) }))
       // A grid swap's vendor keys: this launch alone does not inherit them from the host.
       await swap.paneSwapDeps(session(), place(), { clearEnv: ['ANTHROPIC_API_KEY'] }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ clearInherited: ['ANTHROPIC_API_KEY'] }))

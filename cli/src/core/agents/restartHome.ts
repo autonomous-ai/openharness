@@ -7,7 +7,6 @@ import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { homeIsAbsolute } from '../../engines/kit/homeAdoption.js'
 import { nativeHookLocations } from '../../engines/kit/nativeLocations.js'
-import { launchContract } from '../../engines/launches.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { isSessionStoreEngine, sessionStoreContracts, type SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
@@ -95,11 +94,10 @@ function rowWith(session: RegisteredSession, { home, transcriptPath, conversatio
     ...(conversationHome !== undefined ? { claudeConversationHome: conversationHome } : {}) }
 }
 
-/** The home's variable where [overrides] set none, and a moved conversation's where this is no launch of one. */
-function paneEnvToClear(engine: SessionStoreEngine, overrides: LaunchOverrides, native: NativeLaunch): string[] {
+/** The home's variable where [overrides] set none. */
+function paneEnvToClear(engine: SessionStoreEngine, overrides: LaunchOverrides): string[] {
   const home = sessionStoreContracts[engine].sessions.moved.variable
-  return [...(home in overrides.env ? [] : [home]),
-    ...(native.movedConversation ? [] : Object.keys(launchContract(engine)?.movedConversation ?? {}))]
+  return home in overrides.env ? [] : [home]
 }
 
 /** The new home trusts [cwd] when the old one does: the person said so once already. The trust alone:
@@ -202,7 +200,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
 
   return { ok: true,
     into: { row, facts, permission: intoPermission,
-      overrides: { ...into.overrides, native: next.launch, clearPaneEnv: paneEnvToClear(engine, into.overrides, next.launch) } },
+      overrides: { ...into.overrides, native: next.launch, clearPaneEnv: paneEnvToClear(engine, into.overrides) } },
     back: { row: session, facts: homeFacts(session, (engine === 'codex' ? session.codexHome : session.claudeHome) ?? null, transcriptPath), permission: backPermission,
-      overrides: { ...back.overrides, clearPaneEnv: paneEnvToClear(engine, back.overrides, old.launch) } } }
+      overrides: { ...back.overrides, clearPaneEnv: paneEnvToClear(engine, back.overrides) } } }
 }

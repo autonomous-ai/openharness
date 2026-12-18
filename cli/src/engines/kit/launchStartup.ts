@@ -13,7 +13,7 @@ import { isAbsolute } from 'node:path'
 import type { EngineLaunch, StartupRetry } from '../facets/launch.js'
 import { shellSingleQuote } from '../../lib/shellQuote.js'
 
-type Launch = Pick<EngineLaunch, 'startup' | 'sharedServer'> | undefined
+type Launch = Pick<EngineLaunch, 'startup' | 'sharedServer' | 'runEnvironment'> | undefined
 
 /** The flag the probe asks the engine's help about, when the contract declares the probe. */
 function probedFlag(launch: Launch): string | null {
@@ -64,12 +64,12 @@ export function startupFunctions(engine: string, launch: Launch, tmuxBinary: str
  * `... || harness_status=$?` rather than `...; harness_status=$?`: a rc file that turned on `set -e` would
  * end the script on the engine's non-zero exit before the fallback ran.
  *
- * `variables` are assigned on the engine's own run, never exported: the shell the pane becomes has the person's own
- * values of them, or none.
+ * The contract's `runEnvironment` is assigned on the engine's own run, never exported: the shell the pane becomes has
+ * the person's own values of its variables, or none.
  */
-export function startupRuns(engine: string, launch: Launch, tmuxBinary: string | null, variables: Readonly<Record<string, string>> = {}): string {
+export function startupRuns(engine: string, launch: Launch, tmuxBinary: string | null): string {
   const flag = probedFlag(launch)
-  const assigned = Object.entries(variables).map(([name, value]) => `${name}=${shellSingleQuote(value)} `).join('')
+  const assigned = Object.entries(launch?.runEnvironment ?? {}).map(([name, value]) => `${name}=${shellSingleQuote(value)} `).join('')
   const run = `${assigned}"$harness_engine_bin"${flag ? ` \${${flagVariable(engine, flag)}:+${flag}}` : ''} "$@"`
   const retry = startupRetries(launch, tmuxBinary)
   if (!retry) {
@@ -97,6 +97,12 @@ export function startupRuns(engine: string, launch: Launch, tmuxBinary: string |
     ...Array.from({ length: runs }, () => attempt).flat(),
     'harness_after',
   ].join('\n')
+}
+
+/** The contract's `runEnvironment` as an `/usr/bin/env` prefix, for an engine run with no script; none when there is none. */
+export function runEnvPrefix(launch: Launch): string[] {
+  const variables = Object.entries(launch?.runEnvironment ?? {}).map(([name, value]) => `${name}=${value}`)
+  return variables.length ? ['/usr/bin/env', ...variables] : []
 }
 
 /**
