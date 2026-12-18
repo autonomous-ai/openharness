@@ -46,6 +46,7 @@ import { askDevices, tellDevices } from '../devices/listenerClient.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { CLAUDE_SESSION_ID, devicesPipe, devicesRecordPath } from '../devices/listenerPipe.js'
 import { NOTICE_USAGE, runNotice } from '../devices/notice.js'
+import { notLinkedLine, readAccountDials } from '../lib/accountDial.js'
 import { type OrcaPluginDeps, type OrcaPluginRun, orcaRemove, orcaSetUp, orcaStatus } from '../devices/orcaPlugin.js'
 import { vscodeDisable, vscodeEnable, vscodeStatus, type VscodeChange, type VscodeEditor, type VscodeExtensionDeps } from '../devices/vscodeExtension.js'
 import { heldAs, notOver, TURN_WAIT_MS } from '../lib/engineCommand.js'
@@ -146,7 +147,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
       const running = await runningOf('claude', deps)
       const plugin = await claudeStatus({ run: deps.claude(), platform: deps.platform }, { running, settings: claudeSettingsPath(), err: deps.err })
       // Off once disable marked it, even when the uninstall after it failed: the devices service sets nothing up then.
-      const status = { ...plugin, enabled: readRemoved(deps.dataDir).claude === true ? false : plugin.enabled }
+      const status = { ...plugin, enabled: readRemoved(deps.dataDir).claude === true ? false : plugin.enabled, ...notLinked(deps) }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0
     }
@@ -221,6 +222,12 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
   }
 }
 
+/** A status's `dial`, only when the account's one dial is on a computer this one never linked (#5597, the PO). */
+function notLinked(deps: DeviceDeps): { dial?: string } {
+  const line = notLinkedLine(readAccountDials(deps.dataDir))
+  return line ? { dial: line } : {}
+}
+
 async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Promise<number> {
   const supported = deps.platform === 'darwin' || deps.platform === 'linux' || deps.platform === 'win32'
   switch (verb) {
@@ -229,6 +236,7 @@ async function codexCommand(verb: string, json: boolean, deps: DeviceDeps): Prom
       const status = {
         supported, installed: deps.codex(), enabled: setUp('codex', deps.dataDir),
         ...(running?.length && { running: running.map((command) => asListed(command)) }),
+        ...notLinked(deps),
       }
       deps.out(json ? JSON.stringify(status) : JSON.stringify(status, null, 2))
       return 0

@@ -345,7 +345,8 @@ describe('a dial elsewhere (#5597)', () => {
     // Another null than no listener is no reason to wake: the devices run.
     const hosts = vi.fn(() => dials([HOST]))
     expect(await notify(['Q'], null, { wake, dials: hosts }, 'timeout before headers (5004 ms)')).toMatchObject({ out: ['no dial'] })
-    expect(hosts).not.toHaveBeenCalled()
+    // Read once, for the answer's words alone.
+    expect(hosts).toHaveBeenCalledTimes(1)
     expect(wake).not.toHaveBeenCalled()
   })
 

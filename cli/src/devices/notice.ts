@@ -15,7 +15,7 @@ import {
   composeNotice, isNoticeCard, isNoticeResult, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX, NOTICE_SESSION, noticeFolder,
   parseNotice, type NoticeAsk,
 } from '../lib/dialNotice.js'
-import { ACCOUNT_MACHINES_MAX, readAccountDialHosts, type AccountMachine } from '../lib/accountDial.js'
+import { ACCOUNT_MACHINES_MAX, notLinkedLine, readAccountDials, type AccountDials } from '../lib/accountDial.js'
 import { maskSecrets } from '../lib/secretMask.js'
 import { askDevices } from './listenerClient.js'
 
@@ -30,8 +30,8 @@ export interface NoticeDeps {
   /** `askDevices` by default; [options.why] hears the reason for a null. */
   ask?: (message: { type: string } & Record<string, unknown>, options?: { maxBytes?: number; timeoutMs?: number; why?: (reason: string) => void }) =>
     Promise<Record<string, unknown> | number | null>
-  /** The account's other linked machines with a dial: `readAccountDialHosts` of [dataDir] by default. */
-  hosts?: () => AccountMachine[]
+  /** What `machines.json` says of the account's dials: `readAccountDials` of [dataDir] by default. */
+  dials?: () => AccountDials
   /** Starts the devices within [ms], true once they answered: `wakeDevices` by default. */
   wake?: (ms: number) => Promise<boolean>
 }
@@ -144,8 +144,11 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   let reason: string | undefined
   const why = (said: string) => { reason = said }
   let answer = await ask(notice, { timeoutMs: NOTICE_WAIT_MS, why })
+  // Read once, and only when a notice may need it: to wake the devices, or to say why none took it.
+  let read: AccountDials | undefined
+  const dials = (): AccountDials => (read ??= (deps.dials ?? (() => readAccountDials(deps.dataDir)))())
   // No devices run here: when another machine of the account has a dial, they start to send it there.
-  if (reason === 'no listener' && (deps.hosts ?? (() => readAccountDialHosts(deps.dataDir)))().length > 0) {
+  if (reason === 'no listener' && dials().hosts.length > 0) {
     const woke = await (deps.wake ?? ((ms) => wakeDevices(deps.dataDir, ms)))(NOTICE_WAIT_MS)
     if (woke) {
       reason = undefined
@@ -162,8 +165,10 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   const id = result === 'shown' && caller.sessionId && typeof given === 'string' && NOTICE_CARD_ID.test(given)
     ? given
     : undefined
-  if (json) deps.out(JSON.stringify(id ? { result, id } : { result }))
-  else deps.out(id ? `${result} ${id}` : result)
+  // A dial on a computer this one never linked: which, and how to link it, in place of the bare word.
+  const notLinked = result === 'no dial' ? notLinkedLine(dials()) : null
+  if (json) deps.out(JSON.stringify(id ? { result, id } : notLinked ? { result, unlinked: dials().unlinked.map((m) => m.name) } : { result }))
+  else deps.out(id ? `${result} ${id}` : notLinked ?? result)
   if (typeof answer === 'number' && answer !== 429) reason = `status ${answer}`
   else if (answer !== null && typeof answer === 'object' && !isNoticeResult(said)) reason = 'unknown result'
   // A no dial says why, so a failed run shows which one it was. Not for `no listener`: an agent's shell would see it

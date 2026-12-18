@@ -39,18 +39,38 @@ export function linkedIn(peers: Pick<MachinePeerStore, 'get'>): (machineId: stri
   }
 }
 
-/** The account's dial hosts as `machines.json` in [dataDir] names them. Anything but a regular file of 1 MiB at most
- *  that parses reads as none. */
-export function readAccountDialHosts(dataDir: string, linked = linkedIn(new MachinePeerStore())): AccountMachine[] {
+/** What `machines.json` says of the account's dials: the linked machines with one, those with one this computer holds no
+ *  pin for, and whether this computer has one. */
+export interface AccountDials { hosts: AccountMachine[]; unlinked: AccountMachine[]; here: boolean }
+
+/** The account's dials as `machines.json` in [dataDir] names them. Anything but a regular file of 1 MiB at most that
+ *  parses reads as none. */
+export function readAccountDials(dataDir: string, linked = linkedIn(new MachinePeerStore())): AccountDials {
+  const none = { hosts: [], unlinked: [], here: false }
   const text = readListFile(machineListCachePath(dataDir))
-  if (text === null) return []
+  if (text === null) return none
   let parsed: unknown
-  try { parsed = JSON.parse(text) } catch { return [] }
+  try { parsed = JSON.parse(text) } catch { return none }
   const machines = (parsed as { machines?: unknown } | null)?.machines
-  if (!Array.isArray(machines)) return []
+  if (!Array.isArray(machines)) return none
   const rows = machines.filter((m): m is ListedMachine =>
     typeof m === 'object' && m !== null && typeof m.machineId === 'string' && m.machineId !== '' && typeof m.name === 'string')
-  return accountDialHosts(rows, linked)
+  const dialed = rows.filter((m) => m.dial === true)
+  return {
+    hosts: accountDialHosts(rows, linked),
+    unlinked: linkedMachines(dialed, (machineId) => !linked(machineId)),
+    here: dialed.some((m) => m.local),
+  }
+}
+
+/** A dial on a computer this one never linked: a card cannot be sealed for it, so it rings nothing. The person is told
+ *  which, and how to link it, when no dial here or linked can take a card (#5597, the PO: the one-time link is the
+ *  Desktop's first open of that computer). Null otherwise. */
+export function notLinkedLine(dials: AccountDials): string | null {
+  if (dials.here || dials.hosts.length > 0 || dials.unlinked.length === 0) return null
+  const one = dials.unlinked.length === 1
+  return `no dial: ${dials.unlinked.map((m) => m.name).join(', ')} ${one ? 'is' : 'are'} not linked to this computer; `
+    + `open ${one ? 'it' : 'them'} once from the Desktop`
 }
 
 function readListFile(path: string): string | null {
