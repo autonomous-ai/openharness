@@ -1,11 +1,12 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
 import { writeExecutable } from '../testing/executableFixture.js'
+import { alive } from '../testing/spawnedRuns.js'
 import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
   signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
@@ -1764,20 +1765,37 @@ describe('Codex signed in by its one-time code', () => {
 
 // Started as the product starts it, on real processes. Codex is a stand-in, the whole search path and home a throwaway
 // folder. Windows: engineSignIn.windows.real.spec.ts.
-describe.skipIf(process.platform === 'win32')("Codex's login by a one-time code, started", { timeout: 30_000 }, () => {
+describe.skipIf(process.platform === 'win32')("Codex's login into an account's folder, started and ended", { timeout: 30_000 }, () => {
   const FAKE = new URL('../../e2e/harness/fakeEngineAccounts.mjs', import.meta.url).href
-  let dir = ''
+  let dir = '', home = ''
   let logins: EngineLogin[]
+  let signIns: EngineSignIns
+  /** What this test's sign-ins logged and recorded: one of the test before may still be ending. */
+  let said: string[], recorded: SignInEngine[]
   const soon = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 20_000, interval: 20 })
+  /** Sign-ins whose logins start as on [platform]. */
+  const signInsOn = (platform: NodeJS.Platform): EngineSignIns => {
+    const lines: string[] = said = [], engines: SignInEngine[] = recorded = []
+    return new EngineSignIns((engine, at) => {
+      const login = startEngineLogin(engine, platform, at)
+      logins.push(login)
+      return login
+    }, undefined, undefined, (engine) => { engines.push(engine) }, undefined, (line) => { lines.push(line) })
+  }
+  const asks = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine: 'codex', home })
 
   beforeEach(() => {
-    dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-device-')))
+    dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-codex-')))
+    home = join(dir, 'work folder')
+    mkdirSync(home)
     for (const name of ['HOME', 'PATH', 'TMPDIR']) vi.stubEnv(name, dir)
     logins = []
+    signIns = signInsOn(process.platform)
     // Before any start: what would be started is the stand-in.
     expect(engineExecutable('codex')).toBe('codex')
   })
   afterEach(async () => {
+    vi.useRealTimers()
     vi.unstubAllEnvs()
     for (const { child, done } of logins) { child.kill('SIGKILL'); done() }
     await soon(() => expect(logins.filter(({ child }) => child.exitCode === null && child.signalCode === null)).toEqual([]))
@@ -1786,19 +1804,13 @@ describe.skipIf(process.platform === 'win32')("Codex's login by a one-time code,
 
   it.each<NodeJS.Platform>(['darwin', 'linux', 'win32'])("as on %s: signs the account's folder in, and leaves System default as it was", async (platform) => {
     writeExecutable(join(dir, 'codex'), `#!${process.execPath}\nimport(${JSON.stringify(FAKE)}).then(({ accountCommand }) => accountCommand('codex', process.argv.slice(2), process.env.CODEX_HOME, {}))\n`)
-    const own = join(dir, 'own'), home = join(dir, 'work folder'), account = (email: string) => JSON.stringify({ email })
-    for (const folder of [own, home]) mkdirSync(folder)
+    const own = join(dir, 'own'), account = (email: string) => JSON.stringify({ email })
+    mkdirSync(own)
     writeFileSync(join(own, 'fake-account.json'), account('own@example.invalid'))
     writeFileSync(join(home, 'fake-account.json'), account('old@example.invalid'))
     writeFileSync(join(home, 'fake-next-account.json'), account('new@example.invalid'))
     vi.stubEnv('CODEX_HOME', own)
-    logged.length = 0
-    const signIns = signInsOf((engine: SignInEngine, at?: LoginAt) => {
-      const login = startEngineLogin(engine, platform, at)
-      logins.push(login)
-      return login
-    })
-    const asks = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine: 'codex', home })
+    signIns = signInsOn(platform)
     await asks({ start: true, device: true })
     await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'page', url: DEVICE_PAGE, codeUrl: null, userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{5}$/) }))
     expect(logins[0]!.opens).toBeUndefined()
@@ -1806,7 +1818,77 @@ describe.skipIf(process.platform === 'win32')("Codex's login by a one-time code,
     await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'done' }))
     expect([own, home].map((folder) => readFileSync(join(folder, 'fake-account.json'), 'utf8')))
       .toEqual([account('own@example.invalid'), account('new@example.invalid')])
-    expect(logged).toEqual([])
+    expect(said).toEqual([])
+  })
+
+  // npm's Codex is a wrapper: its child is the login. A SIGKILL ended the wrapper alone, and the login behind it kept its
+  // port, or went on asking after its code, and signed the account in after the cancel (#5661).
+  describe('ended', () => {
+    /** The login itself: it notes its pid, prints a page of either kind, and goes on until it is ended, or its folder is
+     *  gone, as after its test. */
+    const native = (before = '') => `${before}
+const { existsSync, writeFileSync } = require('node:fs')
+writeFileSync(${JSON.stringify(dir)} + '/' + process.pid + '.pid', '')
+setInterval(() => { if (!existsSync(${JSON.stringify(dir)})) process.exit(1) }, 50)
+process.stdout.write(process.argv.at(-1) === '--device-auth' ? ${JSON.stringify(DEVICE_OUTPUT)} : ${JSON.stringify(CODEX_OUTPUT)})
+`
+    /** `@openai/codex`'s bin/codex.js: it passes these signals on, and ends once its child has, as [ends] says. */
+    const wrapper = (ends: string) => `#!${process.execPath}
+const child = require('node:child_process').spawn(process.execPath, [${JSON.stringify(join(dir, 'native.js'))}, ...process.argv.slice(2)], { stdio: 'inherit' })
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+child.on('exit', (code, signal) => { ${ends} })
+`
+    const pids = () => readdirSync(dir).filter((name) => name.endsWith('.pid')).map((name) => Number(name.slice(0, -4)))
+    const shown = (sent: Record<string, unknown> = {}) => soon(async () => expect(await asks(sent)).toMatchObject({ state: 'page' }))
+
+    describe.each([
+      ["0.179.0's wrapper", "process.removeAllListeners(signal); process.kill(process.pid, signal)"],
+      // Still listening for the signal it sends itself, it ends with 0, as a login that signed in does.
+      ["0.160.0's wrapper", 'process.kill(process.pid, signal)'],
+    ])('behind %s', (_, ends) => {
+      beforeEach(() => {
+        writeFileSync(join(dir, 'native.js'), native())
+        writeExecutable(join(dir, 'codex'), wrapper(ends))
+      })
+
+      it.each([['by redirect', {}], ['by its one-time code', { device: true }]])('cancelled, %s: gone once that is answered, and not signed in', async (_by, sent) => {
+        await asks({ start: true, ...sent })
+        await shown()
+        const [pid] = pids()
+        expect(alive(pid!)).toBe(true)
+        expect(await asks({ cancel: true })).toEqual({ ok: true, state: 'cancelled' })
+        expect(alive(pid!)).toBe(false)
+        expect(await asks()).toEqual({ ok: true, state: 'cancelled' })
+        expect([recorded, said]).toEqual([[], []])
+      })
+    })
+
+    it('for a new one: gone too, and the new one goes on', async () => {
+      writeFileSync(join(dir, 'native.js'), native())
+      writeExecutable(join(dir, 'codex'), wrapper("process.removeAllListeners(signal); process.kill(process.pid, signal)"))
+      await asks({ start: true })
+      await shown()
+      const [first] = pids()
+      await asks({ operationId: 'op2', start: true, device: true })
+      await soon(() => expect(alive(first!)).toBe(false))
+      await shown({ operationId: 'op2' })
+      expect(said).toEqual([])
+    })
+
+    it('one that does not end when it is asked to is killed after 5 s, and the log says so', async () => {
+      writeExecutable(join(dir, 'codex'), `#!${process.execPath}\n${native("process.on('SIGTERM', () => {})")}`)
+      await asks({ start: true, device: true })
+      await shown()
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const cancelled = asks({ cancel: true })
+      await vi.advanceTimersByTimeAsync(4_999)
+      expect([logins[0]!.child.signalCode, said]).toEqual([null, []])
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await cancelled).toEqual({ ok: true, state: 'cancelled' })
+      expect(said).toEqual(['[engine-sign-in] codex · did not end · killed'])
+      vi.useRealTimers()
+      await soon(() => expect(logins[0]!.child.signalCode).toBe('SIGKILL'))
+    })
   })
 })
 
