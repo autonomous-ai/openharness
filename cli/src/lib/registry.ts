@@ -2893,7 +2893,18 @@ class Registry {
   }
 
   /** A backend may leave its guarded shell only after this exact native token is durable. */
-  async beginNativeDispatch(agentId: string, nativeToken: string, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+  beginNativeDispatch(agentId: string, nativeToken: string, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+    return this.beginLaunch(agentId, { state: 'starting', nativeToken }, {}, authority)
+  }
+
+  /** Durable before the old engine is stopped: the new launch's token, the pending home, no process, `resumeOnly`. With no
+   *  process, a late hook of the old engine no longer matches the row, and the new engine is found by its pane. */
+  beginHomeRestart(agentId: string, nativeToken: string, home: HomeFacts, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+    return this.beginLaunch(agentId, { state: 'starting', nativeToken, home: structuredClone(home) }, { processIdentity: null, resumeOnly: true }, authority)
+  }
+
+  private async beginLaunch(agentId: string, next: Extract<AgentLaunch, { state: 'starting' }>,
+    fields: Pick<RegisteredSession, 'resumeOnly'> & { processIdentity?: null }, authority: RegistryAuthority): Promise<RegisteredSession | null> {
     this.writer.assertOpen()
     const verifyOwner = this.ownerGuard(agentId, authority.current)
     const before = launchIdentity(this.byAgent(agentId))
@@ -2903,9 +2914,10 @@ class Registry {
         if (launchIdentity(this.byAgent(agentId)) !== before) throw new RegistryOwnershipChanged('the native launch changed before dispatch')
       }
       verify()
-      const row = this.byAgent(agentId), launch = normalizedLaunch({ state: 'starting', nativeToken })
-      if (!row || launch?.state !== 'starting' || launch.nativeToken !== nativeToken) return null
-      const candidate = { ...row, launch, active: true }
+      const row = this.byAgent(agentId), launch = normalizedLaunch(next)
+      // A token or a home that would not be read back is no record.
+      if (!row || launch?.state !== 'starting' || launch.nativeToken !== next.nativeToken || !launch.home !== !next.home) return null
+      const candidate = { ...row, ...fields, launch, active: true }
       const receipt = await this.persist(deadline, true, false, undefined, { agentId, candidate, verify, refresh: authority.refresh, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       return committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null
