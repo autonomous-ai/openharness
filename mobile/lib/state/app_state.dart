@@ -11223,14 +11223,16 @@ class AppNotifier extends ChangeNotifier {
     unawaited(chat.readNewest());
   }
 
-  /// A page of [agentId]'s chat, asked of its owner through [window]. An owner's computer, or a
-  /// carrying one, from before shared chat answers UNSUPPORTED (an older carrying computer
-  /// VIEW_ONLY): asking again does not help.
+  /// A page of [agentId]'s chat, asked of its owner through [window]. A carrying computer from
+  /// before shared chat does not say it passes it ([SharedWindow.chat]), and is not asked; one
+  /// that does answers UNSUPPORTED for an owner's computer from before it. Neither changes until
+  /// the window opens again ([_followSharedChat]).
   Future<ChatHistoryPage> _readSharedChat(
     SharedWindow window,
     String agentId,
     String? before,
   ) async {
+    if (!window.chat) throw const ChatUnavailable();
     final Map<String, dynamic> page;
     try {
       page = await window.request(_sharedChatRead, {
@@ -11239,8 +11241,7 @@ class AppNotifier extends ChangeNotifier {
       });
     } catch (error) {
       appLog.info('share', 'chat: read failed (${_sharedChatLogCode(error)})');
-      if (error is WsRequestFailure &&
-          (error.code == 'UNSUPPORTED' || error.code == 'VIEW_ONLY')) {
+      if (error is WsRequestFailure && error.code == 'UNSUPPORTED') {
         throw const ChatUnavailable();
       }
       rethrow;

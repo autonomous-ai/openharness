@@ -7,7 +7,7 @@ import '../logging/app_log.dart';
 import '../ws/ws_conn.dart';
 
 /// Opens another account's harness on the computer that carries it (`cli/src/sharing/remoteWindows.ts`):
-/// `{machineId, shareId}` up, answered `{readOnly}` or `{error}`.
+/// `{machineId, shareId}` up, answered `{readOnly, chat}` or `{error}`.
 const sharedWindowOpen = 'shared_window_open';
 
 /// The carrying computer closed the window; its `code` says why.
@@ -125,6 +125,11 @@ class SharedWindow {
   /// agent's chat only from a read of its own (#5676).
   int get opens => _opens;
   int _opens = 0;
+
+  /// Whether the computer carrying the last open passes a shared agent's chat: its open's answer says `chat`, and one
+  /// from before shared chat says nothing.
+  bool get chat => _chat;
+  bool _chat = false;
 
   /// When the carrying connection last heard from its computer: a terminal's open watchdog reads it.
   DateTime? get lastHeardAt => _conn?.lastHeardFromMachineAt;
@@ -364,6 +369,7 @@ class SharedWindow {
     _awayWaits = 0;
     // Anything but the computer's plain word that it may type reads.
     _mayType = grant.canWrite && !_writeRemoved && answer['readOnly'] == false;
+    _chat = answer['chat'] == true;
     _opens++;
     // A round ends once a computer carries it: should this one go, the others are worth asking again.
     _tried
