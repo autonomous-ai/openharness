@@ -150,8 +150,8 @@ function unanswered(reaches: readonly Reach[]): string {
   return `${outOfReach ? `; ${outOfReach} out of reach` : ''}${dropped ? `; ${dropped} dropped from a full queue` : ''}${codes.map((code) => `; ${refused.get(code)} refused ${code}`).join('')}`
 }
 
-/** What one try of a starter's close closes, by the try's number: null when the core could not say which harnesses live. */
-type Pick = (attempt: number) => Promise<RegisteredSession[] | null>
+/** What one try of a starter's close closes: null when the core could not say which harnesses live. */
+type Pick = () => Promise<RegisteredSession[] | null>
 
 /** One run of a harness's process: a resume, a restore or a restart is another. */
 const incarnation = (s: RegisteredSession): string => `${s.agentId}|${s.processIdentity?.pid ?? ''}|${s.processIdentity?.startMarker ?? ''}`
@@ -188,9 +188,10 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const seen = new Map<string, number>()
   /** The starters whose harnesses are being closed: two stops of one harness tell this twice. */
   const cascading = new Set<string>()
-  /** What a starter's close left open when the core could not say which harnesses live at its retry, with that try: the
-   *  next look tries it again, with no timer of its own. Each goes at that look. */
-  let kept: Array<{ why: string; pick: Pick; attempt: number; left: RegisteredSession[] }> = []
+  /** The closes of starters' harnesses whose last try the core could not say which harnesses live at, with that try and
+   *  what was left open (null: no try could say yet): the next look tries again, with no timer of its own. Each goes at
+   *  that look. */
+  let kept: Array<{ why: string; starters: number; pick: Pick; attempt: number; left: RegisteredSession[] | null }> = []
   /** The ledger those stops share, read again only when a file changed: each read is both files whole, up to 4 MB and
    *  13 ms, so a tab of 128 agents closing at once read apart held this process 1.7 s. Let go after the last. */
   let cascadeLedger: Ledger | null = null
@@ -201,7 +202,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   /** Each stop another computer told, by its starter, at the time it was handled: a harness the person resumed to read
    *  it is not closed again when another stop rewrites the file. */
   const handled = new Map<string, number>()
-  /** The starters file as the last pass read it, for the minute look; null once a pass could not close by it. */
+  /** The starters file as the last pass read it, for the minute look. */
   let startersSeen: string | null = null
   /** The pass running over the starters file, and whether a change was heard since it began. */
   let passing: Promise<void> | null = null
@@ -263,23 +264,28 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     const line = ledger.all().findLast((row) => row.child.agentId === s.agentId)
     return !!line && line.by.agentId === parentId && line.by.machineId === line.child.machineId
   }
-  /** Closes now the harnesses [pick] gives at each try from try [first], of them only those still left open ([open]) once
-   *  a try left some: each that would not close is tried again a moment later, and said once the tries are spent. A try
-   *  at which the core could not say which harnesses live keeps those still open for the next look (`kept`), or counts
-   *  them in one line if it was the last: a minute gives the core time to come back, and one left open goes on working
-   *  for no one. */
-  const closeTrying = async (why: string, pick: Pick, first = 1, open: RegisteredSession[] = []): Promise<void> => {
+  /** Closes now what [starters] stopped starters started, as [pick] gives it at each try from try [first], of it only
+   *  what is still left open ([open], null until a try could say) once a try left some: each that would not close is
+   *  tried again a moment later, and said once the tries are spent. A try at which the core could not say which
+   *  harnesses live, the first too, keeps the close for the next look (`kept`), or counts what stayed open in one line if
+   *  it was the last: a minute gives the core time to come back, and one left open goes on working for no one. */
+  const closeTrying = async (why: string, starters: number, pick: Pick, first = 1, open: RegisteredSession[] | null = null): Promise<void> => {
     let left = open
     for (let attempt = first; ; attempt++) {
-      const picked = await pick(attempt)
+      const picked = await pick()
       if (!picked) {
-        if (!left.length) return
-        if (attempt < CASCADE_TRIES) kept.push({ why, pick, attempt, left })
-        else log(`[agent-cleanup] could not close ${left.length} harness${left.length === 1 ? '' : 'es'} (${why}); the core did not say which harnesses live`)
+        if (attempt < CASCADE_TRIES) {
+          kept.push({ why, starters, pick, attempt, left })
+          return
+        }
+        // No harness is known when no try could say: its stopped starters are counted.
+        const what = left ? `${left.length} harness${left.length === 1 ? '' : 'es'}` : `what ${starters} stopped starter${starters === 1 ? '' : 's'} started`
+        log(`[agent-cleanup] could not close ${what} (${why}); the core did not say which harnesses live`)
         return
       }
       // A retry is of those the last try left open: not one the person resumed since its close.
-      const orphans = left.length ? picked.filter((s) => left.some((l) => l.agentId === s.agentId)) : picked
+      const still = left
+      const orphans = still ? picked.filter((s) => still.some((l) => l.agentId === s.agentId)) : picked
       const refused: Array<[RegisteredSession, AgentCloseResult]> = []
       // One at a time: each close saves a screen and stops a process, and a starter may have several.
       for (const s of orphans) {
@@ -295,7 +301,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       await wait(CASCADE_RETRY_MS)
     }
   }
-  const closeOrphans = (parentId: string, ledger: Ledger): Promise<void> => closeTrying(STARTER_CLOSED, async () => {
+  const closeOrphans = (parentId: string, ledger: Ledger): Promise<void> => closeTrying(STARTER_CLOSED, 1, async () => {
     // In its own process a core that cannot say lists none, which is not none to close.
     if (!(await refresh())) return null
     const live = core.agents.live()
@@ -369,22 +375,16 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     }
   }
   /** Closes the harnesses here that a starter on another computer started before it stopped, as [stops] say: by each
-   *  one's latest line, which names its starter, and this computer's own record of which the person typed into. False:
-   *  the core could not say which harnesses live, and nothing was closed or marked. */
-  const closeStoppedElsewhere = async (stops: readonly StarterStop[]): Promise<boolean> => {
-    if (!stops.length) return true
+   *  one's latest line, which names its starter, and this computer's own record of which the person typed into. */
+  const closeStoppedElsewhere = async (stops: readonly StarterStop[]): Promise<void> => {
+    if (!stops.length) return
     const stoppedAt = new Map(stops.map((stop) => [starterKey(stop), stop.at]))
     const latest = new Map(new Ledger(ledgerPath(core.dataDir)).latestLines().map((line) => [line.child.agentId, line]))
-    let blind = false
-    await closeTrying(STARTER_CLOSED_ELSEWHERE, async (attempt) => {
-      // A core that cannot say at the first try marks nothing, and the minute look passes again; at a retry, what is left
-      // is kept for that look (`closeTrying`).
-      if (!(await refresh())) {
-        startersSeen = null
-        if (attempt === 1) blind = true
-        return null
-      }
-      if (attempt === 1) for (const stop of stops) markHandled(stop)
+    // Handled from here on, the core able to say or not: what it cannot say of now is kept for the next looks
+    // (`closeTrying`), and a file read again closes by them no more.
+    for (const stop of stops) markHandled(stop)
+    await closeTrying(STARTER_CLOSED_ELSEWHERE, stops.length, async () => {
+      if (!(await refresh())) return null
       return core.agents.live().filter((s) => {
         // Its row names a starter only when it runs here (the core drops another computer's).
         if (s.startedBy !== 'agent' || s.parentAgentId || joined.has(s.agentId)) return false
@@ -393,7 +393,6 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
         return !!line && line.at < (stoppedAt.get(starterKey(line.by)) ?? 0)
       })
     })
-    return !blind
   }
   /** One read of the starters file: the stops not handled yet close what their starters started here. */
   const pass = async (): Promise<void> => {
@@ -462,7 +461,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       // Before the ask again, so what its close keeps waits for the next look.
       const due = kept
       kept = []
-      for (const { why, pick, attempt, left } of due) await closeTrying(why, pick, attempt + 1, left)
+      for (const { why, starters, pick, attempt, left } of due) await closeTrying(why, starters, pick, attempt + 1, left)
       await askAgain()
     } finally {
       looking = false
@@ -475,8 +474,8 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     return () => clearInterval(timer)
   })
   const unschedule = every(LOOK_EVERY_MS, () => {
-    // A watch can miss a change (one made as it re-armed, a file it could not watch), and a pass the core could not
-    // answer closed nothing: the file's look says to read it again.
+    // A watch can miss a change (one made as it re-armed, a file it could not watch): the file's look says to read it
+    // again.
     if (fileKey(startersFile) !== startersSeen) void heard()
     void look().catch((error: unknown) => log(`[agent-cleanup] a look failed: ${errorKind(error)}`))
   })
@@ -553,22 +552,20 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     return true
   }
   /** Asks each of [computers] which of its starters stopped, one at a time, each waited for ACROSS_MS: what it says
-   *  stopped closes as a told stop does, at the time it gave. One not reached, or whose answer the core could not say
-   *  which harnesses live to close by, is asked again at the next look while looks are left: set only once this ask
-   *  is done, so no look asks beside it. One line, by kind. */
+   *  stopped closes as a told stop does, at the time it gave, kept for the next looks when the core cannot say which
+   *  harnesses live (`closeTrying`). One not reached is asked again at the next look while looks are left: set only once
+   *  this ask is done, so no look asks beside it. One line, by kind. */
   const askWhichStopped = async (computers: ReadonlyArray<[string, Set<string>]>, again: boolean): Promise<void> => {
     const stops: StarterStop[] = []
     const reaches: Reach[] = []
-    for (const [machineId, asked] of computers) {
+    for (const [machineId, ids] of computers) {
       try {
-        const answer = await ask(machineId, { action: 'starters_live', agentIds: [...asked] }, ACROSS_MS)
+        const answer = await ask(machineId, { action: 'starters_live', agentIds: [...ids] }, ACROSS_MS)
         if (!Array.isArray(answer.stopped)) {
           reaches.push({ refused: 'INVALID_RESPONSE' })
           continue
         }
         reaches.push('answered')
-        // A copy: the same starters are asked again when the core cannot close by this answer.
-        const ids = new Set(asked)
         for (const entry of answer.stopped) {
           // Only a starter asked of that computer, once, at a time it gave: what it says of any other closes nothing.
           const stop = typeof entry === 'object' ? starterStopOf({ ...entry, machineId }) : null
@@ -579,14 +576,11 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       }
     }
     log(`[agent-cleanup] asked ${computers.length} other computer${computers.length === 1 ? '' : 's'}${again ? ' again' : ''} which starters stopped: ${stops.length} stopped${unanswered(reaches)}`)
-    let closed = false
     try {
-      closed = await closeStoppedElsewhere(stops)
+      await closeStoppedElsewhere(stops)
     } finally {
-      const notClosed = new Set(closed ? [] : stops.map((stop) => stop.machineId))
-      unreached = looksLeft > 0 ? computers.filter(([machineId], i) => reaches[i] === 'unreachable' || notClosed.has(machineId)) : []
+      unreached = looksLeft > 0 ? computers.filter((_, i) => reaches[i] === 'unreachable') : []
     }
-    if (!closed) log(`[agent-cleanup] closed nothing for ${stops.length} stopped starter${stops.length === 1 ? '' : 's'}; the core did not say which harnesses live`)
   }
   /** At a look, the computers the start's ask did not reach, until each answers or its looks have passed. */
   const askAgain = async (): Promise<void> => {
