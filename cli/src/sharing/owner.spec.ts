@@ -1247,6 +1247,29 @@ describe('owner authority and read-only observation', () => {
         expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
       })
 
+      // Marks share the four reads Share has at the daemon at once (chatLive.ts `CHAT_READS_AT_ONCE`), and one read of
+      // an agent serves every grant and window that waits on its mark meanwhile.
+      it('marks many agents\' grants four reads at once, one read for each agent whoever asks', async () => {
+        add('c1')
+        const ids = ['agent', 'a2', 'a3', 'a4', 'a5', 'a6']
+        for (const id of ids.slice(1)) agents.set(id, { ...agents.get('agent')!, agentId: id })
+        for (const id of ids) unmarked(id)
+        const ken = await connect()
+        held = []
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(asked).toHaveLength(4)
+        // A window's read of an agent the 30 s pass is marking waits on that same read.
+        await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(asked).toHaveLength(4)
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(store.all().map(g => g.mark)).toEqual(ids.map(() => ({ sessionId: 's', cursor: 'c1' })))
+        expect(read(ken)).toEqual([EMPTY])
+        // The six marks, and the window's page.
+        expect(asked).toHaveLength(7)
+      })
+
       it('marks a grant read with no mark yet, then pages it', async () => {
         add('c1', 'c2')
         unmarked()
