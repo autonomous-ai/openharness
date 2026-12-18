@@ -24,6 +24,7 @@ describe('the agent cleanup in its own process', () => {
     /** The stops the cleanup heard, as it follows agents (services/followLink.ts). */
     const stops: string[] = []
     let refresh: (() => Promise<boolean>) | undefined
+    const onCoreReady = vi.fn(async () => {})
     const stop = vi.fn()
     const service = runAgentCleanupService({
       dataDir: dir, socketPath: '/data/daemon-1.sock', machineId: 'm', token: 't',
@@ -32,10 +33,10 @@ describe('the agent cleanup in its own process', () => {
         api = core
         refresh = deps?.refresh
         core.agents.follow!((event) => { if (event.kind === 'stopped') stops.push(event.agentId) }, { running: false })
-        return { port, look: vi.fn(), closeStartedBy: vi.fn() }
+        return { port, look: vi.fn(), closeStartedBy: vi.fn(), onCoreReady }
       },
     })
-    return { options: options!, api: api!, port, refresh: refresh!, service, stop, stops }
+    return { options: options!, api: api!, port, refresh: refresh!, onCoreReady, service, stop, stops }
   }
 
   it('hears from the core which harness was closed and which the person typed into, and nothing else', () => {
@@ -98,6 +99,19 @@ describe('the agent cleanup in its own process', () => {
     expect(await refresh()).toBe(false)
     query.mockResolvedValueOnce({ error: 'UNKNOWN_QUERY' })
     expect(await refresh()).toBe(false)
+  })
+
+  // What another computer said stopped while this process was down is in the starters file: read once the core can say
+  // which harnesses live (#5693). The cleanup reads it at its first connection alone.
+  it('calls onCoreReady as it connects to the core', () => {
+    const { options, onCoreReady } = setup()
+    expect(onCoreReady).not.toHaveBeenCalled()
+    const query = vi.fn(async (_query: string, _payload?: Record<string, unknown>): Promise<Record<string, unknown>> => ({ agents: [] }))
+    options.onConnected!({ query })
+    expect(onCoreReady).toHaveBeenCalledTimes(1)
+    options.onDisconnected!()
+    options.onConnected!({ query })
+    expect(onCoreReady).toHaveBeenCalledTimes(2)
   })
 
   it('asks the core when a harness last moved and to close it, and takes no answer as none and not closed', async () => {
