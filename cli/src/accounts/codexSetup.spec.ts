@@ -45,6 +45,16 @@ describe('what the person has in System default', () => {
     expect(readdirSync(home).sort()).toEqual(['AGENTS.md', 'prompts', 'skills'])
   })
 
+  // What Codex reads instead of AGENTS.md, and the commands the person let it run without asking.
+  it('arrives: their AGENTS.override.md and rules, without Harness\'s own rule file, which it writes in each folder itself', async () => {
+    put('AGENTS.override.md', 'Be shorter.')
+    put('rules/default.rules', 'prefix_rule(pattern=["make"], decision="allow")')
+    put('rules/harness.rules', 'Harness\'s.')
+    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(readFileSync(join(home, 'AGENTS.override.md'), 'utf8')).toBe('Be shorter.')
+    expect(readdirSync(join(home, 'rules'))).toEqual(['default.rules'])
+  })
+
   it('arrives without the skills Codex puts in each folder itself, and a clone\'s git config', async () => {
     put('skills/.system/imagegen/SKILL.md', 'Codex\'s.')
     put('skills/team/.git/config', 'url = https://made-up-value@git.invalid/team.git')
