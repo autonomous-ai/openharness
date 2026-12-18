@@ -642,6 +642,7 @@ lib/hostTheme.spec.ts
 lib/initialLaunch.golden.spec.ts
 lib/installedCopy.spec.ts
 lib/keepAbandonedConversation.spec.ts
+lib/keptStarters.spec.ts
 lib/launchArgs.spec.ts
 lib/launchModel.spec.ts
 lib/launchOverrides.spec.ts
@@ -956,6 +957,7 @@ lib/wsLiveness.spec.ts
 localWsServer.spec.ts
 loginForceRace.spec.ts
 masterProcess.spec.ts
+messages/closeChildren.spec.ts
 messages/command.spec.ts
 messages/inbox.spec.ts
 messages/keySend.spec.ts
