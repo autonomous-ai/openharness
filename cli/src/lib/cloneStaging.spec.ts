@@ -75,6 +75,29 @@ describe('a clone\'s staging after a crash', () => {
     expect(JSON.parse(await readFile(join(gone, 'owner.json'), 'utf8'))).toEqual({ pid: 4343 })
   })
 
+  // #5664 review I3: an isolated dev daemon (its own data folder, the same home) shares the projects folder with the
+  // everyday one; its start killed the everyday daemon's live clone and removed its staging.
+  it('never kills or removes another daemon\'s live clone', async () => {
+    const theirs = join(root, `${STAGING_PREFIX}theirs`)
+    await mkdir(join(theirs, 'checkout', '.git'), { recursive: true })
+    await writeCloneMarker(theirs, 4242, async () => [row(4242)], 'another-daemon')
+    const stopTree = vi.fn(async () => null)
+    const later = Date.now() + 2 * 60 * 60_000
+    expect(await cleanCloneStagings(root, { rows: async () => [row(4242)], stopTree, now: () => later })).toEqual({ killed: 0, removed: 0 })
+    expect(stopTree).not.toHaveBeenCalled()
+    expect(await readdir(root)).toEqual([`${STAGING_PREFIX}theirs`])
+    // Its git gone and an hour past, it is a leftover its daemon may never come back for: removed, still unkilled.
+    expect(await cleanCloneStagings(root, { rows: async () => [], stopTree, now: () => later })).toEqual({ killed: 0, removed: 1 })
+    expect(stopTree).not.toHaveBeenCalled()
+  })
+
+  it('leaves another daemon\'s staging under an hour old, its git gone or not', async () => {
+    const theirs = join(root, `${STAGING_PREFIX}theirs`)
+    await mkdir(join(theirs, 'checkout'), { recursive: true })
+    await writeCloneMarker(theirs, 4242, async () => [], 'another-daemon')
+    expect(await cleanCloneStagings(root, { rows: async () => [], stopTree: vi.fn() })).toEqual({ killed: 0, removed: 0 })
+  })
+
   it('finds nothing to do in a projects folder that is not there', async () => {
     expect(await cleanCloneStagings(join(root, 'missing'), { rows: async () => [], stopTree: vi.fn() })).toEqual({ killed: 0, removed: 0 })
   })
