@@ -481,6 +481,18 @@ it.each([['older', 'the newer draft'], ['newer', 'an earlier draft']] as const)(
   expect(await draft()).toBe(kept)
 })
 
+it('a purge still finds both histories when the older one could not be removed', async () => {
+  await store.save(row)
+  const own = await manifest(), [, , name] = await earlierRelease(row), path = join(directory, name)
+  await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), savedAt: own.savedAt + 1 }))
+  vi.mocked(rm).mockRejectedValueOnce(new Error('file busy'))
+  await expect(store.dropHome(row)).rejects.toThrow('file busy')
+  expect(purged()).toEqual((await readdir(directory)).sort())
+  await store.dropHome(row)
+  expect(purged()).toHaveLength(3)
+  expect(await readdir(directory)).toHaveLength(3)
+})
+
 it('has nothing to move of a harness that names no home, or was never saved', async () => {
   await store.dropHome(row)
   const unused = { ...row, codexHome: null, sessionId: '', transcriptPath: null }
