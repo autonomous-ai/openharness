@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RepositoryAccessError } from './gitProjectFolder.js'
 import { PRODUCT_USAGE_CLONE_METRICS } from './productUsageContract.js'
 import { ProjectFolderError } from './projectFolder.js'
-import { createProjectClones, type CloneJob, type CloneProgressUpdate } from './projectClones.js'
+import { CANCEL_CLOSE_MS, createProjectClones, type CloneJob, type CloneProgressUpdate } from './projectClones.js'
 
 const job = (name: string, owner = 'o'): CloneJob =>
   ({ destination: `/p/${name}`, repository: `${owner}/${name}`, url: `https://github.com/${owner}/${name}.git` })
@@ -13,10 +13,12 @@ interface FakeRun {
   finish: (via?: 'https' | 'ssh' | 'alias', alias?: string) => void
   fail: (error: Error) => void
   stop: ReturnType<typeof vi.fn>
+  gitRunning: boolean
 }
 
-/** A registry over a fake runner: each run is held until the test finishes or fails it; stop() fails it, as a kill does. */
-function setup(options: { ready?: Promise<void>; stopFinishes?: boolean } = {}) {
+/** A registry over a fake runner: each run is held until the test finishes or fails it; stop() fails it, as a kill does, or
+ *  with [stopFails] ends nothing: its git runs on until the test says otherwise. */
+function setup(options: { ready?: Promise<void>; stopFinishes?: boolean; stopFails?: boolean } = {}) {
   const runs: FakeRun[] = []
   const counts: string[] = []
   const logs: string[] = []
@@ -28,10 +30,11 @@ function setup(options: { ready?: Promise<void>; stopFinishes?: boolean } = {}) 
       finish: (via = 'https', alias) => resolve({ cwd: cloneJob.destination, via, ...(alias ? { alias } : {}) }),
       fail: reject,
       // Git killed: the run ends with its kill, or, when the move had already begun, with the folder in place.
-      stop: vi.fn(async () => { if (options.stopFinishes) fake.finish(); else reject(new ProjectFolderError('CLONE_FAILED', 'killed')) }),
+      stop: vi.fn(async () => { if (options.stopFails) return; if (options.stopFinishes) fake.finish(); else reject(new ProjectFolderError('CLONE_FAILED', 'killed')) }),
+      gitRunning: options.stopFails === true,
     }
     runs.push(fake)
-    return { done, stop: fake.stop as unknown as () => Promise<void> }
+    return { done, stop: fake.stop as unknown as () => Promise<void>, gitRunning: () => fake.gitRunning }
   })
   const clones = createProjectClones({ run, count: metric => counts.push(metric), log: line => logs.push(line), ...(options.ready ? { ready: options.ready } : {}) })
   return { clones, run, runs, counts, logs }
@@ -211,6 +214,50 @@ describe('the clones a machine runs', () => {
     expect(await clones.cancel('/p/repo')).toEqual({ cancelled: false })
     expect(counts).toContain('clone_cancelled')
     expect(counts).not.toContain('clone_failed')
+  })
+
+  // The tile closed without a word while git went on downloading: a kill that failed was told as a clone cancelled.
+  it('a Cancel that could not stop git fails the clone and says so', async () => {
+    const { clones, runs, counts, logs } = setup({ stopFails: true })
+    const created = caught(clones.prepare(job('repo')))
+    await settle()
+    const cancelled = clones.cancel('/p/repo')
+    await vi.advanceTimersByTimeAsync(CANCEL_CLOSE_MS)
+    expect(await cancelled).toEqual({ cancelled: false })
+    const failure = { code: 'CLONE_FAILED', detail: 'Could not stop git on the selected machine. It may still be running.' }
+    expect(await created).toMatchObject({ code: failure.code, message: failure.detail })
+    const ended = await clones.watch('/p/repo', undefined, {})
+    expect(ended).toMatchObject({ clone: { phase: 'failed', failure } })
+    expect(counts).toEqual(['clone_started', 'clone_failed', 'clone_failed_other'])
+    expect(logs).toEqual(['[project] clone failed: other'])
+    // Git gone at last: the run's own end changes nothing that was said.
+    runs[0]!.gitRunning = false
+    runs[0]!.fail(new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.'))
+    await settle()
+    expect(await clones.watch('/p/repo', undefined, {})).toEqual(ended)
+    expect(counts).toHaveLength(3)
+  })
+
+  it('a clone that gives up by itself under a Cancel, its git still running, says so too', async () => {
+    const { clones, runs } = setup({ stopFails: true })
+    const created = caught(clones.prepare(job('repo')))
+    await settle()
+    const cancelled = clones.cancel('/p/repo')
+    runs[0]!.fail(new ProjectFolderError('CLONE_TIMEOUT', 'Cloning stopped making progress.'))
+    expect(await cancelled).toEqual({ cancelled: false })
+    expect(await created).toMatchObject({ code: 'CLONE_FAILED', message: expect.stringContaining('Could not stop git') })
+  })
+
+  it('a Cancel whose git closed is cancelled, however long its staging takes to go', async () => {
+    const { clones, runs, counts } = setup({ stopFails: true })
+    const created = caught(clones.prepare(job('repo')))
+    await settle()
+    runs[0]!.gitRunning = false
+    const cancelled = clones.cancel('/p/repo')
+    await vi.advanceTimersByTimeAsync(CANCEL_CLOSE_MS)
+    expect(await cancelled).toEqual({ cancelled: true })
+    expect(await created).toMatchObject({ code: 'CLONE_CANCELLED' })
+    expect(counts).toEqual(['clone_started', 'clone_cancelled'])
   })
 
   it('Cancel of a waiting clone runs nothing', async () => {

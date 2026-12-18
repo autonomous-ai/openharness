@@ -7,6 +7,7 @@ import { cloneFailure, cloneRepository, cloneRun, moveIntoPlace, prepareGitFolde
 import { stopTree } from './gitProject.js'
 import { writeCloneMarker } from './cloneStaging.js'
 import { repositoryIdentity } from './githubRepository.js'
+import { CANCEL_CLOSE_MS, createProjectClones } from './projectClones.js'
 import { parseProjectFolder, ProjectFolderError, type GitProjectFolder } from './projectFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 
@@ -572,6 +573,38 @@ describe('the project clone of a large repository', () => {
     expect((await readdir(destination)).sort()).toEqual(['.git', ...Array.from({ length: 50 }, (_, i) => `file-${i}`)].sort())
     await vi.waitFor(async () => expect((await readdir(root)).filter(name => name.startsWith('.harness-clone-'))).toEqual([]),
       { timeout: 5000, interval: 20 })
+  }, 20_000)
+
+  it.each([
+    ['refused', async () => 'taskkill exit 1 · 0 B'],
+    ['never answered', () => new Promise<string | null>(() => {})],
+  ])('a Cancel whose kill is %s fails the clone, and what git then finishes is never moved into place', async (_how, kill) => {
+    const go = join(root, 'go'), destination = join(root, 'repo')
+    const git = await fakeGit(`mkdir -p "$7/.git"\nwhile [ ! -f '${go}' ]; do sleep 0.05; done\nexit 0`)
+    const stagings = async () => (await readdir(root)).filter(name => name.startsWith('.harness-clone-'))
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const clones = createProjectClones({ log: () => {}, run: (job, progress) => cloneRun(job, progress, { git, probe: answered }) })
+    const created = clones.prepare({ destination, repository: 'o/repo', url: 'https://github.com/o/repo.git' }).then(() => null, (error: unknown) => error)
+    try {
+      await vi.waitFor(async () => expect(await readdir(join(root, (await stagings())[0]!, 'checkout'))).toEqual(['.git']), { timeout: 5000, interval: 20 })
+      vi.mocked(stopTree).mockImplementationOnce(kill)
+      // The two waits of a Cancel, for git's close and for the run's end: the clock alone is the test's.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const answer = vi.fn()
+      void clones.cancel(destination).then(answer)
+      await vi.advanceTimersByTimeAsync(CANCEL_CLOSE_MS)
+      await vi.advanceTimersByTimeAsync(CANCEL_CLOSE_MS)
+      vi.useRealTimers()
+      expect(answer).toHaveBeenCalledWith({ cancelled: false })
+      expect(await created).toMatchObject({ code: 'CLONE_FAILED', message: 'Could not stop git on the selected machine. It may still be running.' })
+      expect(said.mock.calls.map(call => String(call[0]))).toContain('[project] a clone\'s git did not stop')
+    } finally {
+      vi.useRealTimers()
+      said.mockRestore()
+      await writeFile(go, '')
+    }
+    await vi.waitFor(async () => expect(await stagings()).toEqual([]), { timeout: 5000, interval: 20 })
+    expect(await readdir(root)).not.toContain('repo')
   }, 20_000)
 
   // #5664 review M3: a Cancel during `connecting` waited out the probe (up to 15 s), past the Desktop's own wait.
