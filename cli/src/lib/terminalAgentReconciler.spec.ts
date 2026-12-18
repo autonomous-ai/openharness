@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RegistryOwnershipChanged, type RegisteredSession } from './registry.js'
 import { RegistryPersistenceUnavailable } from './registryPersistence.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
@@ -764,49 +764,204 @@ describe('a row matched by its route, before or without its process', () => {
 
 })
 
-describe('start()', () => {
-  it('keeps scanning when the opening pass fails — the interval is armed before it runs', async () => {
-    // Awaiting first meant one bad probe left discovery unscheduled for the life of the daemon, and
-    // rejected the caller's start-up on the way: no agents, no liveness, `discoveryReady` never true.
-    vi.useFakeTimers()
-    try {
-      let pass = 0
-      const scan = vi.fn(async () => {
-        pass++
-        if (pass === 1) throw new Error('ps timed out')
-        return probe([])
-      })
-      const reconciler = new TerminalAgentReconciler({
-        current: () => [], backends: [], backendOrder: ['tmux'],
-        onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn(),
-        probe: scan,
-      })
-      await expect(reconciler.start(5_000)).resolves.toBeUndefined()
-      expect(scan).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(5_000)
+/**
+ * A pass every 5 s cost the core most of its idle CPU at 128 harnesses (#5674). With no activity a pass comes at the
+ * backstop (`TERMINAL_RECONCILE_INTERVAL_MS`, 30 s by default); activity, and a pass that leaves something to confirm,
+ * bring one within 5 s.
+ */
+describe('the schedule', () => {
+  const BACKSTOP = 30_000
+  const live = (roots: Array<{ runtime: TerminalRuntimeRef; rootPid: number; cwd: string }> = []) =>
+    probe([{ instanceId: 'tmux:default', result: { state: 'available', roots } }])
+  type Deps = ConstructorParameters<typeof TerminalAgentReconciler>[0]
+  function schedule(overrides: Partial<Deps> = {}) {
+    const scan = vi.fn(async (_hints: ReadonlyMap<string, unknown>) => live())
+    const reconciler = new TerminalAgentReconciler({
+      current: () => [], backends: [], backendOrder: ['tmux'],
+      onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn(),
+      probe: scan, ...overrides,
+    })
+    return { reconciler, scan }
+  }
+  let stops: Array<() => void> = []
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+  async function started<Run extends { reconciler: TerminalAgentReconciler }>(run: Run): Promise<Run> {
+    stops.push(() => run.reconciler.stop())
+    await run.reconciler.start(BACKSTOP)
+    return run
+  }
+
+  it('with no activity, the next pass comes at the backstop, not at 5 s', async () => {
+    const { scan } = await started(schedule())
+    expect(scan).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(BACKSTOP - 1)
+    expect(scan).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(BACKSTOP)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it('activity brings a pass within 5 s, and more activity in that period no second one', async () => {
+    const { reconciler, scan } = await started(schedule())
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(1_000)
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(3_900)
+    reconciler.activity()
+    expect(scan).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+    // Activity after that pass is a new period.
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it('each pass re-arms the backstop: the next comes a backstop after the last pass, whatever asked for it', async () => {
+    const { reconciler, scan } = await started(schedule())
+    await vi.advanceTimersByTimeAsync(10_000)
+    await reconciler.trigger()
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(BACKSTOP - 1)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  // A pass that did not look found nothing: the next tries again within 5 s, as discovery did when it ran every 5 s,
+  // so `discoveryReady` after a failed opening pass and a failing tmux's recovery keep today's pace.
+  it.each<[string, Partial<Deps>]>([
+    ['it threw', { probe: vi.fn().mockRejectedValueOnce(new Error('ps timed out')).mockResolvedValue(live()) }],
+    ['its probe was given up', { passDeadlineMs: 1_000,
+      probe: vi.fn().mockReturnValueOnce(new Promise<TerminalAgentProbe>(() => {})).mockResolvedValue(live()) }],
+    ['there was no process table', { probe: vi.fn().mockResolvedValueOnce({ ...live(), processTableAvailable: false }).mockResolvedValue(live()) }],
+    ['storage refused its batch', { current: () => [session()], probe: vi.fn(async () => live()),
+      transaction: vi.fn(async (apply: () => unknown) => apply())
+        .mockRejectedValueOnce(new RegistryPersistenceUnavailable('registry storage has no available space (ENOSPC)')) as Deps['transaction'] }],
+  ])('a pass that did not look, because %s, is followed by one within 5 s', async (_why, deps) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = schedule({ passDeadlineMs: 1_000, ...deps })
+    stops.push(() => run.reconciler.stop())
+    const opening = run.reconciler.start(BACKSTOP)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await opening
+    const probed = deps.probe as ReturnType<typeof vi.fn>
+    expect(probed).toHaveBeenCalledTimes(1)
+    expect(run.reconciler.passes).toBe(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(probed).toHaveBeenCalledTimes(2)
+    expect(run.reconciler.passes).toBe(1)
+    // That one looked: the next waits for the backstop.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(probed).toHaveBeenCalledTimes(2)
+  })
+
+  describe('a first miss is confirmed within 5 s, not at the backstop', () => {
+    const pane = { runtime: tmux, rootPid: 1, cwd: '/work' }
+
+    it('an engine gone from its pane is dormant 5 s after the pass that first missed it', async () => {
+      const current = session([tmux])
+      const onDormant = vi.fn()
+      const scan = vi.fn(async () => live([pane]))
+      scan.mockResolvedValueOnce(probe(live([pane]).targets, [observed([tmux])]))
+      const validate = vi.fn(async () => ({ state: 'alive' as const }))
+      await started(schedule({ current: () => [current], probe: scan, onDormant,
+        backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] }))
+      await vi.advanceTimersByTimeAsync(BACKSTOP)
       expect(scan).toHaveBeenCalledTimes(2)
-      reconciler.stop()
-    } finally {
-      vi.useRealTimers()
-    }
+      expect(onDormant).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(scan).toHaveBeenCalledTimes(3)
+      expect(onDormant).toHaveBeenCalledWith(current, 'engine process absent after 2 confirmed scans')
+    })
+
+    it('a pane gone is removed 5 s after the pass that first missed it', async () => {
+      const current = session([tmux])
+      const onRemoved = vi.fn()
+      const scan = vi.fn(async () => live())
+      scan.mockResolvedValueOnce(probe(live([pane]).targets, [observed([tmux])]))
+      const validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'process exited' }))
+      await started(schedule({ current: () => [current], probe: scan, onRemoved,
+        backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] }))
+      await vi.advanceTimersByTimeAsync(BACKSTOP)
+      expect(onRemoved).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(onRemoved).toHaveBeenCalledWith(current, 'terminal runtime absent after 2 confirmed scans')
+    })
+  })
+
+  it('a released route brings a pass within 5 s, whether its holder released it or its hold ran out', async () => {
+    const { reconciler, scan } = await started(schedule())
+    const release = reconciler.holdRoute(terminalRouteKey(tmux), null)
+    await vi.advanceTimersByTimeAsync(1_000)
+    release()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+
+    reconciler.holdRoute(terminalRouteKey(tmux), 10_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+
+    // Releasing a route nobody holds changes nothing.
+    reconciler.releaseRoute(terminalRouteKey(tmux))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it('while busy() answers true, the next pass comes within 5 s', async () => {
+    let busy = true
+    const { scan } = await started(schedule({ busy: () => busy }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+    busy = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(scan).toHaveBeenCalledTimes(4)
+  })
+
+  it('stop() clears both timers: no pass after it, activity included', async () => {
+    const { reconciler, scan } = await started(schedule())
+    reconciler.activity()
+    reconciler.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(BACKSTOP * 2)
+    expect(scan).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pass in flight at stop() arms nothing when it ends, though it did not look', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let fail!: (error: Error) => void
+    const scan = vi.fn(async () => live())
+    const { reconciler } = await started(schedule({ probe: scan }))
+    scan.mockReturnValueOnce(new Promise<TerminalAgentProbe>((_resolve, reject) => { fail = reject }))
+    reconciler.nudge()
+    reconciler.stop()
+    fail(new Error('ps timed out'))
+    await vi.advanceTimersByTimeAsync(BACKSTOP * 2)
+    expect(scan).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('logs a failed opening pass by its kind, as its message may quote a path', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     class ProbeFailed extends Error {}
-    const reconciler = new TerminalAgentReconciler({
-      current: () => [], backends: [], backendOrder: ['tmux'],
-      onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn(),
-      probe: async () => { throw new ProbeFailed("ps failed reading '/Users/someone/private'") },
-    })
-    try {
-      await reconciler.start(60_000)
-      expect(warn).toHaveBeenCalledWith('[discovery] a pass failed, the next one tries again · ProbeFailed')
-      expect(warn.mock.calls.flat().join(' ')).not.toContain('/Users/someone')
-    } finally {
-      reconciler.stop()
-      warn.mockRestore()
-    }
+    await started(schedule({ probe: async () => { throw new ProbeFailed("ps failed reading '/Users/someone/private'") } }))
+    expect(warn).toHaveBeenCalledWith('[discovery] a pass failed, the next one tries again · ProbeFailed')
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('/Users/someone')
   })
 })
 
@@ -1051,7 +1206,7 @@ describe('a pass whose observations cannot be saved', () => {
   // the fatal guard logged an unhandled rejection for a rare ownership race (e2e/diskfull.e2e.ts asserts none).
   it.each([
     ['asked for', (reconciler: TerminalAgentReconciler) => reconciler.nudge()],
-    ['on the interval', (reconciler: TerminalAgentReconciler) => { void reconciler.start(5) }],
+    ['from start()', (reconciler: TerminalAgentReconciler) => { void reconciler.start(30_000) }],
   ])('logs a failed pass %s by its kind and leaves no rejection unhandled', async (_how, ask) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const unhandled = vi.fn()
