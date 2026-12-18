@@ -40,7 +40,7 @@ import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { LaunchAuthority, LaunchPreparation } from '../../lib/launchPreparation.js'
 import { createPendingLaunches, type PreparedCreation } from './pendingLaunches.js'
 import type { GuestCreate } from './guestCreate.js'
-import type { HomeAsk } from './restartHome.js'
+import { notAnswering, parseHomeAsk, type HomeAsk } from './restartHome.js'
 import { accountHome } from '../../lib/accountHome.js'
 
 /** Creates an agent (core/agents/create.ts). The orchestrator creates through the same one. */
@@ -85,10 +85,11 @@ export interface LaunchRequestDeps {
   modelTarget: (selection: NewAgentModel) => Promise<GridLaunchOverride | null>
   /** A guest's New Harness, as the guest's own OS user (core/agents/guestCreate.ts); null where there is none. */
   guestCreate?: () => GuestCreate | null
-  /** Whether a `claudeHome` is a Claude profile of this machine (lib/claudeProfiles.ts claudeHomeListed); absent, any is. */
+  /** Whether a `claudeHome`, or the home a Claude Code restart names, is a Claude profile of this machine
+   *  (lib/claudeHomes.ts claudeHomeListed); absent, any is. */
   claudeHomeListed?: (claudeHome: string) => boolean
-  /** Whether a `codexHome` is one this machine lists (lib/codexHomes.ts): anyone but the owner's app may name no other;
-   *  absent, none. */
+  /** Whether a `codexHome`, or the home a Codex restart names, is one this machine lists (lib/codexHomes.ts): anyone but
+   *  the owner's app may name no other; absent, none. */
   codexHomeListed?: (codexHome: string) => boolean
   /** Workspaces, which make the folder a create asks git for (a clone, a worktree, the folder itself on another branch):
    *  the core runs no git. Null while they are off. */
@@ -643,6 +644,27 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       || !['ask', 'auto', 'plan', 'full'].includes(permissionMode))) {
       reply({ error: 'INVALID_PERMISSION_MODE' }); return
     }
+    const home = parseHomeAsk(payload)
+    if (home.state !== 'absent') {
+      const refused = home.state === 'invalid' ? home.detail
+        : operation === 'resume' ? 'home is only valid for a restart'
+        : payload.launchArgs !== undefined ? 'home is only valid without launch flags' : null
+      if (refused !== null) { reply({ error: 'INVALID_HOME', detail: refused }); return }
+    }
+    const ask = home.state === 'ok' ? home.ask : undefined
+    if (ask && ask.home !== null) {
+      // One whose restart ended with no engine is among the stopped: its receipt is still asked for below.
+      const known = byAgent(target) ?? stoppedAgent(target)
+      if (!known) { reply({ error: 'AGENT_NOT_FOUND' }); return }
+      // Who may name which home is a create's rule, for the same reason: a home's settings run commands as the owner. Claude
+      // Code's must be one this machine lists, whoever asks; Codex's too, but for the owner's app, which names any.
+      const listed = known.engine === 'claude' ? claudeHomeListed : known.engine === 'codex' && !asker.ownerApp ? (path: string) => !!codexHomeListed?.(path) : undefined
+      if (listed) {
+        // The look at it is synchronous: its drive is asked first whether it answers.
+        if (await folderNotAnswering(ask.home)) { const { error, detail } = notAnswering(); reply({ error, detail }); return }
+        if (!listed(ask.home)) { reply({ error: 'INVALID_HOME', detail: 'home is not a profile of this machine' }); return }
+      }
+    }
     // Extra launch flags ride a restart or a resume of an agent the owner may change, and are checked with the engine's
     // own refused list before anything is relaunched. The engine runs them as the owner, so only the owner's own app
     // may send them (a device, an agent's own CLI and a guest may not), as only it may change a permission.
@@ -665,6 +687,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     const invoke = () => operation === 'resume'
       ? (launchArgs ? resumeAgent()!(target, permissionMode as string | undefined, launchArgs)
         : permissionMode === undefined ? restart(target) : resumeAgent()!(target, permissionMode as string))
+      : ask ? restartAgent()!(target, undefined, ask)
       : (launchArgs ? restartAgent()!(target, launchArgs) : restart(target))
     // What the record holds now: the words a successful launch saved, `[]` once cleared. Never on a failure.
     const echo = () => launchArgs ? { launchArgs: byAgent(target)?.launchArgs ?? [] } : {}
@@ -673,12 +696,13 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       if (!validCreationId(creationId)) { reply({ error: 'INVALID_CREATION_ID' }); return }
       try {
         void receipts.run(creationId, creationFingerprint({ operation, agentId: target,
-          ...(permissionMode === undefined ? {} : { permissionMode }), ...(launchArgs ? { launchArgs } : {}) }), async () => {
+          ...(permissionMode === undefined ? {} : { permissionMode }), ...(launchArgs ? { launchArgs } : {}), ...ask }), async () => {
           const result = await invoke()
           if (result.ok) return { state: 'created', agentId: result.session.agentId, resumed: result.resumed }
           // RESTART_FAILED can follow an unobserved relaunch. Never silently
-          // replace that process again when a caller checks this intent.
-          if (result.error === 'RESTART_FAILED' || result.error === 'RESUME_UNCONFIRMED') return { state: 'unconfirmed' }
+          // replace that process again when a caller checks this intent. One into another home says what runs after it.
+          if (result.error === 'RESTART_FAILED' && result.reason === 'none') return { state: 'unconfirmed', reason: 'none' }
+          if ((result.error === 'RESTART_FAILED' && result.reason !== 'old_home') || result.error === 'RESUME_UNCONFIRMED') return { state: 'unconfirmed' }
           return { state: 'failed', error: result.error, ...(result.reason ? { reason: result.reason } : {}),
             ...(result.detail ? { detail: result.detail.slice(0, 2000) } : {}) }
         }).then(async (status) => {
