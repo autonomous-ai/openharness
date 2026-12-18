@@ -26,6 +26,7 @@ class ClonePaneFollow extends ChangeNotifier {
     required this.clone,
     required this.request,
     required this.onCreated,
+    required this.onCancelled,
     this.retryAfter = const Duration(seconds: 10),
   });
 
@@ -34,6 +35,9 @@ class ClonePaneFollow extends ChangeNotifier {
 
   /// The machine's answer once the agent exists (`agent` and `clonedVia`).
   final void Function(Map<String, dynamic> created) onCreated;
+
+  /// The start ended cancelled, by this tile's Cancel or from anywhere else.
+  final VoidCallback onCancelled;
   final Duration retryAfter;
 
   /// The last watch answer; null before the first.
@@ -59,6 +63,34 @@ class ClonePaneFollow extends ChangeNotifier {
   bool _current(int epoch) => !_disposed && epoch == _epoch;
 
   void start() => unawaited(_create(_epoch));
+
+  /// Whether a Cancel was sent and the start has not ended yet.
+  bool get cancelling => _cancelling;
+  bool _cancelling = false;
+
+  /// Stops the clone on its machine. The tile goes once the start ends
+  /// cancelled ([onCancelled]); a second press sends nothing more.
+  Future<void> cancel() async {
+    if (_cancelling || _disposed) return;
+    _cancelling = true;
+    notifyListeners();
+    final epoch = _epoch;
+    try {
+      await request('project_clone_cancel', {
+        'repositoryUrl': clone.repositoryUrl,
+      }, const Duration(seconds: 10));
+    } catch (_) {
+      // Not sent, or not known to be: Cancel can be pressed again.
+      if (_current(epoch)) {
+        _cancelling = false;
+        notifyListeners();
+      }
+      return;
+    }
+    // The create waiting on the clone ends now: asked at once, not at the
+    // watch's next answer.
+    if (_current(epoch)) unawaited(_status(epoch));
+  }
 
   Future<void> _create(int epoch) async {
     final Map<String, dynamic> answer;
@@ -99,13 +131,19 @@ class ClonePaneFollow extends ChangeNotifier {
           _follow(epoch, later: true);
           return;
         }
+        if (failed['code'] == 'CLONE_CANCELLED') {
+          _end();
+          onCancelled();
+          return;
+        }
         _fail(
           failed['code'] as String,
           failed['detail'] is String ? failed['detail'] as String : null,
           accessDenied: failed['access'] == 'denied',
         );
       case 'cancelled':
-        _fail('CLONE_CANCELLED', null);
+        _end();
+        onCancelled();
       case 'missing':
         _fail('missing', null);
       case 'unavailable':

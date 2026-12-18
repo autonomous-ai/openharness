@@ -3440,6 +3440,16 @@ class AppNotifier extends ChangeNotifier {
     final pane = tab.panes.where((p) => p.id == paneId).firstOrNull;
     if (pane == null) return Future.value();
     if (tab.isCompanions || tab.isDevices) return requestCloseSwarm(tab.id);
+    // A clone tile's × is its Cancel, with no confirmation: hidden, the
+    // clone would start an agent nobody sees. One with nothing left to stop
+    // (failed, or a machine that cannot cancel) just closes.
+    if (pane.clone != null) {
+      final follow = _cloneFollows[paneId];
+      if (follow != null && follow.supportsCancel && follow.failure == null) {
+        return follow.cancel();
+      }
+      return closePane(paneId, swarmId: tab.id);
+    }
     // A Finder and its chat are one group: closing the Finder closes the chat,
     // which takes the Finder with it, exactly as the chat's own Close does.
     if (pane.isFinder && pane.ownerAgentId != null) {
@@ -16201,6 +16211,10 @@ class AppNotifier extends ChangeNotifier {
           _conn(pane.machineId)
               .request(type, payload: payload, timeout: timeout),
       onCreated: (answer) => unawaited(_cloneCreated(pane, answer)),
+      onCancelled: () {
+        final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+        if (tab != null) unawaited(closePane(pane.id, swarmId: tab.id));
+      },
     );
     _cloneFollows.remove(pane.id)?.dispose();
     _cloneFollows[pane.id] = follow;

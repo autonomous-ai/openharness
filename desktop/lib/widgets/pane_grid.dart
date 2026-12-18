@@ -2334,6 +2334,7 @@ class _PaneContent extends StatelessWidget {
                   engineLabel: engineIdentity(clone.engine).label,
                   progress: follow?.progress,
                   supportsCancel: follow?.supportsCancel ?? false,
+                  onCancel: follow?.cancelling == true ? null : close,
                   failure: failure == null
                       ? null
                       : cloneFailureLine(

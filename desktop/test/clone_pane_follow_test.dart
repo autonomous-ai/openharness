@@ -59,14 +59,17 @@ Map<String, dynamic> _watch(int revision, String? phase, {int? percent}) => {
 void main() {
   late _Machine machine;
   late List<Map<String, dynamic>> created;
+  var cancelled = 0;
 
   ClonePaneFollow follow() {
     machine = _Machine();
     created = [];
+    cancelled = 0;
     return ClonePaneFollow(
       clone: _clone(),
       request: machine.request,
       onCreated: created.add,
+      onCancelled: () => cancelled++,
     );
   }
 
@@ -273,6 +276,34 @@ void main() {
       expect(f.failure?.detail, 'Could not access this repository.');
       expect(f.failure?.accessDenied, isTrue);
       expect(machine.asked, hasLength(1));
+      f.dispose();
+    });
+  });
+
+  test('Cancel sends one cancel, then asks the status; cancelled ends it', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      unawaited(f.cancel());
+      unawaited(f.cancel());
+      async.flushMicrotasks();
+      expect(
+        machine.types.where((t) => t == 'project_clone_cancel'),
+        hasLength(1),
+      );
+      expect(f.cancelling, isTrue);
+      machine.last.answer.complete({'cancelled': true});
+      async.flushMicrotasks();
+      expect(machine.last.type, 'agent_create_status');
+      machine.last.answer.complete({
+        'state': 'failed',
+        'failure': {'code': 'CLONE_CANCELLED'},
+      });
+      async.flushMicrotasks();
+      expect(cancelled, 1);
+      expect(f.failure, isNull);
       f.dispose();
     });
   });
