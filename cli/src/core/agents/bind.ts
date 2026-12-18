@@ -641,7 +641,8 @@ export function createBinding({
   const ownTranscript = (engine: 'cursor' | 'grok' | 'agy' | 'copilot', sessionId: string, cwd: string): Promise<string | null> =>
     transcriptOf(engine, engine === 'cursor' ? cursorDataDir() : homes[engine], sessionId, cwd)
   /** Binds the agent [observed] runs as to its session. `soon` when the next pass should come within the activity
-   *  period: a repair still sweeping, an OpenClaw pane that waits, starts, or whose Gateway just went or came back. */
+   *  period: a repair still sweeping, or an OpenClaw pane that waits, starts, shows a run, or whose Gateway just went or
+   *  came back. */
   const bindObservedAgent = async (observed: DiscoveredTerminalAgent): Promise<PassAnswer> => {
     const found = registry.byProcess(observed.engine, observed.processIdentity)
     if (!found || changing(found.agentId) || isRecentlyDeleted(found.agentId)) return
@@ -803,7 +804,9 @@ export function createBinding({
       // Told on every pass, the ones that say a state too: a pass that reads the Gateway gone is what lets the stream
       // close a turn its restart left `running`. A history that did not load is under a status line that says idle.
       const ready = screen.state === 'ready' || screen.state === 'no-history'
-      if (gatewayTurned(agent.agentId, ready, screen.gatewayLost)) soon = 'soon'
+      // A run is judged over several reads (its moving timer, core/turns/activity.ts; a key its store never gets and a drop
+      // that shows for seconds, live.ts), so it is read every 5 s until it ends, but for one whose Gateway stays gone.
+      if (gatewayTurned(agent.agentId, ready, screen.gatewayLost) || (screen.state === 'busy' && !screen.gatewayLost)) soon = 'soon'
       const streamed = !!agent.sessionId && openclawPaneRead(agent.sessionId, { ready, gatewayLost: screen.gatewayLost, running: screen.running }, captured.value, revision)
       // Text in the box that Harness did not type and does not own blocks a message of Harness's: an Enter would send it
       // with the person's, and Harness never clears the person's (decision 1). Only they can, so the agent says so. Told the
