@@ -41,10 +41,14 @@ person's computers it runs on. The tab is the account's desk, which every window
 in front stays its own, so nothing here mirrors one computer on another. What still differs, and why:
 
 - **A computer that is off or out of reach when the agent closes.** Its harnesses close when it comes back (its
-  daemon starts again), after one ask of the starter's computer. A computer that only lost its connection for a while,
-  and did not restart, keeps them: a Claude Code or Codex harness until its idle rule closes it, 30 minutes after its
-  last answer; any other engine's until the person closes it, as the idle rule reads no time for those
-  (`agentCleanup.ts`, `last === null`). The starter's log says it was out of reach.
+  daemon starts again), once the starter's computer answers its ask: made as its cleanup starts and, when that computer
+  is not reached, again at each of its next 5 minute looks. A computer that only lost its connection for a while, and
+  did not restart, keeps them: a Claude Code or Codex harness until its idle rule closes it, 30 minutes after its last
+  answer; any other engine's until the person closes it, as the idle rule reads no time for those (`agentCleanup.ts`,
+  `last === null`). The starter's log says it was out of reach.
+- **More than 128 stops waiting for one computer at once.** A computer is told one stop at a time; past 128 waiting,
+  the oldest is dropped, and its line in the starter's log says so. Its harnesses there are left to the idle rule, as on
+  a computer that lost its connection.
 - **A computer on an older CLI** answers the new request `UNKNOWN_ACTION`: the same as out of reach, and the log says
   so by kind.
 - **A harness whose engine is still installing when its starter closes** is not closed, on this computer or another:
@@ -121,8 +125,9 @@ On A, `starters_live` is remote-only and answers only for the ids A's own ledger
 asking computer (B can ask about nothing else). An id is `stopped` only when A's core keeps its row and it is not live
 (a harness closed with its conversation kept, which is what a stop leaves). An id A does not know, or a core still
 restoring its agents at start, says nothing: unknown is never closed. A stopped starter is handled as if it had been
-told, with the answer's time. A that does not answer: nothing is closed. One ask per computer, 10 s, once per start of
-the cleanup, made at its first connection to the core where the core can say which harnesses live.
+told, with the answer's time. A that does not answer: nothing is closed then. One ask per computer, 10 s, once per start
+of the cleanup, made at its first connection to the core where the core can say which harnesses live; a computer it did
+not reach is asked again at the cleanup's next minute looks (Bounds).
 
 Only at a start, not when B's relay connection comes back without a restart (the leader, 2026-12-18): that event is
 the core's alone (`core/main.ts`, the backend socket's status), and a core signal only this would use breaks the core
@@ -133,10 +138,15 @@ above and listed under Found.
 ### Bounds
 
 - A: at most 16 computers asked per stop, 10 s each, one at a time; at most 128 children read from the ledger per stop.
-  A computer found out of reach is skipped by every stop for the next minute, so a tab of 128 stopping at once does not
-  wait 10 s per stop on a computer that is off; its harnesses get the restart check.
+  Across all stops, one request at a time to a computer: the others wait in its queue, at most 128, the oldest dropped
+  first and counted in its stop's log line. A computer found out of reach is skipped by every stop for the next minute,
+  so a tab of 128 stopping at once does not wait 10 s per stop on a computer that is off: what waits for it is dropped
+  and counted out of reach, and no stop is queued for it within that minute. Its harnesses get the restart check.
 - B: the file keeps at most 64 starters, each for 24 hours from when B heard it, the first heard dropped first.
-  `starters_live` takes at most 64 ids. At start, at most 16 computers asked.
+  `starters_live` takes at most 64 ids. At start, at most 16 computers asked, one at a time, 10 s each. One not reached
+  (out of reach, or no answer within the 10 s) is asked the same ids again at each of the cleanup's next 5 minute looks
+  until it answers, then no more; one that refused is not asked again. No new timer: the minute look carries it, with
+  one log line for each look that asked anyone, by kind.
 
 ### Data (feature design rules)
 
@@ -183,3 +193,5 @@ Each fails before its change, at the layer where it lives.
 - A harness on B that the person resumed only to read it, after its starter stopped, can be closed again when B's
   cleanup starts again (the start-time ask, or the starters file read again within 24 hours). On the starter's own
   computer it is not. Accepted by the leader, 2026-12-18.
+- A starter deleted while B was off: what it started on B is never closed there, as A no longer knows its id and
+  `starters_live` says nothing of an id it does not know. Those harnesses are left to the idle rule.
