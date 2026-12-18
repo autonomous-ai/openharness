@@ -415,8 +415,10 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
   (`readAccountKeys`), so a reading starts no process.
 - **Red:** a Claude report of two hours ago with its week at 100% answers `unreachable`, as today, and `windows: [{
   window: 'seven_day', usedPercent: 100, … }]` · a Claude report with both limits gives `five_hour` and `seven_day`,
-  each with its own `resetsAt`, and the model's week beside them · with no `accounts.json`, `account` is null · with it,
-  the folder's key · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
+  each with its own `resetsAt` (Claude Code's status line gives no model's week, so that one is known from a stop alone,
+  2B) · with no `accounts.json`, `account` is null · with it, the folder's key · a Claude report from before another
+  account signed in there is nobody's (the store keeps `keySince`) · a kept Codex answer of the account before is passed
+  by · a Codex window's `at` is when Codex answered, not when it was asked again · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
 - **Depends on:** 2.2. **Effort:** high.
 
 ### Task 2.5: The typed stop

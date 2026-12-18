@@ -101,6 +101,8 @@ interface Folder {
   real: string
   made: boolean
   key: string | null
+  /** When whoever was signed in there no longer was, or another account since: not set for the first one. */
+  keySince?: number
   /** Whose row it has: the last account signed in there. None yet: the row is `own`. */
   account?: string
   own?: Row
@@ -236,7 +238,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     setKey: (id, key) => change(accounts, (draft) => {
       const folder = draft.folders.find((each) => each.id === id && !each.removed)
       if (!folder) return []
-      folder.key = key
+      if (key !== folder.key) becomes(folder, key, deps.now())
       if (key === null || folder.home === null || key === folder.account) return []
       const { engine, own } = folder
       const { place } = rowOf(draft, folder)!
@@ -266,7 +268,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       const folder = draft.folders.find((each) => each.id === id && each.home !== null)
       if (!folder) return
       // Nobody looks at who is signed in there any more, so nothing is said of it.
-      Object.assign(folder, { removed: true, key: null })
+      if (folder.key !== null) becomes(folder, null, deps.now())
+      folder.removed = true
       delete folder.inUse
     }),
     cooldowns: (now) => {
@@ -305,11 +308,13 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   }
 }
 
-/** The kept keys alone, by account id, for another service. It changes nothing: the file is the store's to set aside. */
-export function readAccountKeys(dataDir: string): Readonly<Record<string, string>> {
+/** Whose each folder is, by account id, for another service; `since`: what was read there before then is somebody else's.
+ *  It changes nothing: the file is the store's to set aside. */
+export function readAccountKeys(dataDir: string): Readonly<Record<string, { key: string; since?: number }>> {
   const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
   const folders = read.state === 'ok' ? items(read.value.folders) : []
-  return Object.fromEntries(folders.map(fields).flatMap(({ id, key }) => typeof id === 'string' && isKey(key) ? [[id, key]] : []))
+  return Object.fromEntries(folders.map(fields).flatMap(({ id, key, keySince: since }) =>
+    typeof id === 'string' && isKey(key) ? [[id, { key, ...(isTime(since, ANY_TIME) ? { since } : {}) }]] : []))
 }
 
 interface StateFile<T> {
@@ -396,6 +401,12 @@ const isAdded = (folder: Folder): boolean => folder.home !== null && folder.link
 
 const newFolder = (engine: AccountEngine, home: string | null): Folder =>
   ({ id: '', engine, home, real: '', made: false, key: null, linked: true, there: true })
+
+/** Somebody else is signed in to [folder] from [now] on, or nobody. */
+function becomes(folder: Folder, key: string | null, now: number): void {
+  if (folder.key !== null || folder.keySince !== undefined) folder.keySince = now
+  folder.key = key
+}
 
 /** Gives [folder] a row when it has none: last in the order, with the next number. */
 function stand(draft: Accounts, folder: Folder, now: number): void {
@@ -498,12 +509,13 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, key, account, own, linked, there, inUse, removed } = fields(entry)
+  const { id, engine, home, real, made, key, keySince, account, own, linked, there, inUse, removed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
   return {
     id, engine, home, real, made: made === true, key: isKey(key) ? key : null,
+    ...(isTime(keySince, ANY_TIME) ? { keySince } : {}),
     ...(isKey(account) ? { account } : row ? { own: rowIn(row) } : {}),
     linked: linked === true, there: there === true,
     ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),

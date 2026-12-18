@@ -13,7 +13,10 @@ import type { CorePorts } from '../core/api.js'
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { readCodexRateLimits, type CodexRateLimits, type CodexWindow } from '../lib/codexRateLimits.js'
+import { readAccountKeys } from '../accounts/store.js'
+import type { UsageWindow } from '../accounts/types.js'
 import { accountKey, readClaudeReport, type ClaudeReport, type UsageProviderId } from '../lib/quotaReports.js'
+import { profileId } from '../lib/claudeHomes.js'
 import { profileHome } from '../lib/claudeProfiles.js'
 import { launchCodexHome } from '../lib/engineHomes.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
@@ -24,7 +27,9 @@ export { USAGE_REQUESTS } from '../core/api.js'
 
 /**
  * One provider's allowance. `answered` carries a body in the vendor's own field names; `unreachable` says why in
- * `message` when this side knows. `account` is `accountKey(provider, id)`, or null when the CLI does not name it.
+ * `message` when this side knows. `account` is `accountKey(provider, id)`, or null when it is not known: Codex names it,
+ * and Claude's is the one kept for the folder (accounts/store.ts). `windows` is each window of the last report, however
+ * old; left out when there is none, or it is from before this account signed in there.
  */
 export interface UsageReading {
   provider: UsageProviderId
@@ -34,6 +39,7 @@ export interface UsageReading {
   body?: unknown
   message?: string
   source: 'cli'
+  windows?: UsageWindow[]
 }
 
 export interface UsageDeps {
@@ -88,14 +94,17 @@ async function readerOf(core: CoreApi, engine: unknown, id: unknown, profiles: U
 }
 
 export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceRequests {
-  const codexReads = new Map<string, { value: Promise<CodexRateLimits>; until: number }>()
-  const codex = (home: string): Promise<CodexRateLimits> => {
+  const codexReads = new Map<string, { value: Promise<CodexRateLimits>; until: number; account?: string }>()
+  /** [key]: whose the home is. An answer kept of another account's is passed by. */
+  const codex = (home: string, key: string | undefined): Promise<CodexRateLimits> => {
     const kept = codexReads.get(home), now = deps.now()
     // Further ahead than any is kept for, the clock was set back since.
-    if (kept && now < kept.until && kept.until - now <= CODEX_LATE_MS) return kept.value
-    const asked = { value: deps.codex({ codexHome: home }), until: now + CODEX_FRESH_MS }
+    const anothers = key !== undefined && kept?.account !== undefined && kept.account !== key
+    if (kept && !anothers && now < kept.until && kept.until - now <= CODEX_LATE_MS) return kept.value
+    const asked: { value: Promise<CodexRateLimits>; until: number; account?: string } = { value: deps.codex({ codexHome: home }), until: now + CODEX_FRESH_MS }
     codexReads.set(home, asked)
     void asked.value.then((read) => {
+      if (read.ok && read.accountId) asked.account = accountKey('codex', read.accountId)
       if (read.ok || (read.reason !== 'late' && read.reason !== 'busy')) return
       asked.until = 0
       if (read.reason === 'late') void read.settled.then((settled) => {
@@ -120,9 +129,12 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
         only = found
       }
       const home = (engine: UsageProviderId) => only.engine === engine ? only.home : undefined
+      const keys = readAccountKeys(core.dataDir)
+      const signedIn = (engine: UsageProviderId) =>
+        keys[home(engine) === undefined ? profileId(core.daemon.machineId(), engine, 'default') : String(wanted!.id)]
       return deps.env().then((launch) => Promise.all([
-        ...(only.engine !== 'codex' ? [claudeReading(readClaudeReport(core.dataDir, home('claude') ?? launch.CLAUDE_CONFIG_DIR), deps.now())] : []),
-        ...(only.engine !== 'claude' ? [codex(launchCodexHome(home('codex'), launch)).then((read) => codexReading(read, deps.now()))] : []),
+        ...(only.engine !== 'codex' ? [claudeReading(readClaudeReport(core.dataDir, home('claude') ?? launch.CLAUDE_CONFIG_DIR), signedIn('claude'), deps.now())] : []),
+        ...(only.engine !== 'claude' ? [codex(launchCodexHome(home('codex'), launch), signedIn('codex')?.key).then((read) => codexReading(read, deps.now()))] : []),
       ])).then(
         (providers) => ({ providers }),
         () => ({ error: 'USAGE_READ_FAILED' }),
@@ -134,8 +146,11 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
 /** Claude's report as Anthropic's usage answer was shaped (`utilization`, ISO `resets_at`). Only what it still knows: a report
  *  over [CLAUDE_REPORT_FRESH_MS] old is unknown, and so is a window whose reset has passed since, which says nothing of its use
  *  after the reset; never read as unused (task #4217). */
-function claudeReading(report: ClaudeReport | null, now: number): UsageReading {
-  const unknown = (message: string): UsageReading => ({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message })
+function claudeReading(report: ClaudeReport | null, signedIn: { key: string; since?: number } | undefined, now: number): UsageReading {
+  // A `since` ahead of the clock was written by one since set back, and says nothing.
+  const anothers = report !== null && signedIn?.since !== undefined && signedIn.since <= now && report.at < signedIn.since
+  const whose = { account: report && !anothers ? signedIn?.key ?? null : null, ...(report && !anothers ? { windows: claudeWindows(report) } : {}) }
+  const unknown = (message: string): UsageReading => ({ provider: 'claude', ...whose, outcome: 'unreachable', source: 'cli', message })
   if (!report) return unknown(NO_CLAUDE_REPORT)
   if (now - report.at > CLAUDE_REPORT_FRESH_MS) return unknown(STALE_CLAUDE_REPORT)
   const body: Record<string, unknown> = {}
@@ -147,8 +162,20 @@ function claudeReading(report: ClaudeReport | null, now: number): UsageReading {
     }
   }
   if (!Object.keys(body).length) return unknown(RESET_SINCE_REPORT)
-  return { provider: 'claude', account: null, outcome: 'answered', httpStatus: 200, source: 'cli', body }
+  return { provider: 'claude', ...whose, outcome: 'answered', httpStatus: 200, source: 'cli', body }
 }
+
+const claudeWindows = (report: ClaudeReport): UsageWindow[] => (['five_hour', 'seven_day'] as const).flatMap((window) => {
+  const read = report[window]
+  return read ? [{ window, usedPercent: read.used_percentage, resetsAt: read.resets_at === null ? null : read.resets_at * 1000, at: report.at }] : []
+})
+
+/** By its length, as Codex names no window. One of another length is no limit Harness knows. */
+const CODEX_WINDOWS: Record<number, UsageWindow['window']> = { 300: 'five_hour', 10_080: 'seven_day' }
+const codexWindows = (read: CodexRateLimits & { ok: true }): UsageWindow[] => [read.primary, read.secondary].flatMap((each) => {
+  const window = each?.windowDurationMins == null ? undefined : CODEX_WINDOWS[each.windowDurationMins]
+  return each && window ? [{ window, usedPercent: each.usedPercent, resetsAt: each.resetsAt === null ? null : each.resetsAt * 1000, at: read.at }] : []
+})
 
 /** Codex's read as its usage answer was shaped (`rate_limit.primary_window`, seconds-long windows, unix `reset_at`). */
 function codexReading(read: CodexRateLimits, now: number): UsageReading {
@@ -163,7 +190,7 @@ function codexReading(read: CodexRateLimits, now: number): UsageReading {
     limit_window_seconds: w.windowDurationMins === null ? null : w.windowDurationMins * 60,
     reset_at: w.resetsAt,
   }]))
-  return { provider: 'codex', account: read.accountId ? accountKey('codex', read.accountId) : null, outcome: 'answered', httpStatus: 200, source: 'cli', body: { rate_limit } }
+  return { provider: 'codex', account: read.accountId ? accountKey('codex', read.accountId) : null, outcome: 'answered', httpStatus: 200, source: 'cli', body: { rate_limit }, windows: codexWindows(read) }
 }
 
 /** Whole minutes under an hour, of which there are at least 10, then whole hours. */

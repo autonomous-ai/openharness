@@ -229,7 +229,7 @@ describe('the usage service', () => {
 
     it('a kept Codex answer of the account before is passed by, and the new account\'s is kept', async () => {
       const other: CodexRateLimits = { ...CODEX, accountId: 'acct-other' } as CodexRateLimits
-      const codex = vi.fn(async () => CODEX).mockResolvedValueOnce(CODEX).mockResolvedValue(other)
+      const codex = vi.fn(async (): Promise<CodexRateLimits> => other).mockResolvedValueOnce(CODEX)
       const { requests } = usage({ codex })
       keys([{ id: defaultOf('codex'), key: accountKey('codex', 'acct-codex') }])
       await first(requests, 'codex')

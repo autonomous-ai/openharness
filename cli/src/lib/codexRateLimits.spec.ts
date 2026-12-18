@@ -149,10 +149,10 @@ describe('what a read asks, and what it makes of the answer', () => {
   it.each<[string, unknown, CodexRateLimits]>([
     ['a window it does not report as null, and an account it does not name as null',
       { rateLimits: { primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }, accountId: null },
-      { ok: true, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }],
+      { ok: true, at: expect.any(Number) as number, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }],
     ['a window that is not a measured percentage as none',
       { rateLimits: { primary: { usedPercent: 'lots' }, secondary: { usedPercent: 150 } }, accountId: 7 },
-      { ok: true, accountId: null, primary: null, secondary: null }],
+      { ok: true, at: expect.any(Number) as number, accountId: null, primary: null, secondary: null }],
     ['a reply with no rate limits as a failure', { accountId: 'a' }, FAILED],
   ])('reads %s', async (_, result, expected) => {
     expect(await read(fakeStart(answering({ id: 2, result })))).toEqual(expected)

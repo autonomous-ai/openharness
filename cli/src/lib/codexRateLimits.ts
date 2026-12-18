@@ -22,7 +22,8 @@ import { VERSION } from '../version.js'
 /** One window as Codex reports it (`RateLimitWindow`): `resetsAt` in unix seconds. */
 export interface CodexWindow { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null }
 export type CodexRateLimits =
-  | { ok: true; accountId: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
+  /** `at`: when Codex answered, in ms (Date.now()). An answer is kept a minute. */
+  | { ok: true; at: number; accountId: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
   | { ok: false; reason: 'missing' | 'signedOut' | 'failed' }
   /** `since`: when the oldest reader in the way started, in ms (Date.now()). */
   | { ok: false; reason: 'busy'; since: number }
@@ -188,7 +189,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
 function rateLimitsOf(result: unknown): CodexRateLimits {
   const value = record(result), limits = record(value?.rateLimits)
   if (!limits) return { ok: false, reason: 'failed' }
-  return { ok: true, accountId: typeof value!.accountId === 'string' ? value!.accountId : null, primary: windowOf(limits.primary), secondary: windowOf(limits.secondary) }
+  return { ok: true, at: Date.now(), accountId: typeof value!.accountId === 'string' ? value!.accountId : null, primary: windowOf(limits.primary), secondary: windowOf(limits.secondary) }
 }
 
 function windowOf(raw: unknown): CodexWindow | null {
