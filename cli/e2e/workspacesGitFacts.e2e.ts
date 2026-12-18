@@ -3,7 +3,8 @@
  * service in the edge host reports (services/workspaces.ts), which the core keeps and reads from memory
  * (core/frameParts.ts). On the real daemon, with `git`, `ssh` and `du` on its PATH as shims that write down who
  * started them, every git child is the edge host's and none is the core's. The edge host gone, frames keep the facts it
- * last reported; back, it fills them again.
+ * last reported; back, it fills them again. A worktree's made-up branch is named by the very pass that read its agent's
+ * title, with the product's 30 s between passes.
  *
  * GIT_FACTS_REST_SECONDS (default 20) is how long the ten agents rest while a window asks for the list every
  * GIT_FACTS_LIST_EVERY_SECONDS (default 5), as the desktop does every 60 s; the numbers are printed as JSON.
@@ -13,7 +14,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { LocalClient } from './harness/client.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { IsolatedDaemon, PRODUCT_BACKSTOP, until } from './harness/daemon.js'
 
 /** Git as the test runs it: the daemon's throwaway home, never this machine's configuration. */
 const git = (d: IsolatedDaemon, cwd: string, ...args: string[]): string =>
@@ -83,7 +84,7 @@ const percentile = (values: number[], p: number): number => {
 describe.skipIf(process.platform === 'win32')('the git facts on agents\' frames', () => {
   let daemon: IsolatedDaemon | undefined
   afterEach(async () => { await daemon?.close(); daemon = undefined })
-  const fresh = async (env: Record<string, string> = {}) => {
+  const fresh = async (env: Record<string, string | undefined> = {}) => {
     const d = await IsolatedDaemon.create({ env: {
       HARNESSD_SERVICE_INITIAL_BACKOFF_MS: '200',
       HARNESSD_SERVICE_MAX_BACKOFF_MS: '1000',
@@ -181,4 +182,28 @@ describe.skipIf(process.platform === 'win32')('the git facts on agents\' frames'
     expect(d.coresStarted()).toBe(1)
     client.close()
   })
+
+  it('a worktree\'s made-up branch takes its agent\'s title in the pass that reads it, not the next one, 30 s on', async () => {
+    const d = await fresh(PRODUCT_BACKSTOP)
+    await d.start()
+    await until('workspaces to connect to the core', () => connected(d) >= 1 || null, 30_000, 100)
+    const client = await LocalClient.connect(d)
+    const repo = repository(d, 'named'), cwd = join(d.projectsDir, 'worktrees', 'named', 'brave-otter')
+    git(d, repo, 'worktree', 'add', '-q', '-b', 'brave-otter', cwd)
+    git(d, repo, 'config', 'branch.brave-otter.harness', 'placeholder')
+    const agent = await create(client, cwd)
+    // At rest: a pass that no other followed for longer than the 5 s after activity, so the next is the backstop's.
+    let passes = await d.discoveryPasses(), passedAt: number | null = null
+    await until('a discovery pass that no other follows', async () => {
+      const now = await d.discoveryPasses()
+      if (now !== passes) { passes = now; passedAt = Date.now() }
+      return passedAt !== null && Date.now() - passedAt >= 7_000 || null
+    }, 120_000, 100)
+    // The title its engine would set. Nobody views the pane and no hook runs, so only the backstop's pass reads it.
+    await d.tmux.run('select-pane', '-t', agent.tmuxPane, '-T', 'Fix the login page')
+    await client.waitFor((frame) => frame.type === 'agent_renamed' && frame.payload?.agentId === agent.id && frame.payload?.name === 'Fix the login page',
+      45_000, 'the title as the agent\'s name')
+    await until('the branch to take the title', () => git(d, cwd, 'symbolic-ref', '--short', 'HEAD') === 'login' || null, 15_000, 100)
+    client.close()
+  }, 300_000)
 })
