@@ -43,8 +43,9 @@ export interface NoticePostsDeps {
 }
 
 /** What a post of rows came to, for RowsOut.answered: [untaken], its rows no host took (a limit, no dial, a failure);
- *  [applied], a host with a dial answered it, so an `all` post closed this computer's other rows there. */
-export interface RowsPosted { untaken: string[]; applied: boolean }
+ *  [applied], a host with a dial answered it, so an `all` post closed this computer's other rows there; [lost], it failed
+ *  on the way to a host, which may hold its rows all the same. */
+export interface RowsPosted { untaken: string[]; applied: boolean; lost: boolean }
 
 export interface PostResult {
   /** A host took the card. */
@@ -66,6 +67,10 @@ interface Held {
   /** It closed here, or no dial took it in time: a host that takes it now is closed at once. */
   gone: boolean
 }
+
+/** The failures that say a host took nothing: it refused the post, its CLI is older, or it was never sent one. After any
+ *  other (a timeout, the lane or its session gone, an answer it cannot read) the host may hold what it was sent. */
+const REFUSALS: ReadonlySet<string> = new Set(['BAD_REQUEST', 'NOT_ALLOWED', 'NOT_READY', 'NOT_LINKED', 'UNSUPPORTED'])
 
 /** A failed ask's kind for the log: its code (UNSUPPORTED from an older CLI, NOT_LINKED, …), never its words, which may
  *  quote what the other computer said. */
@@ -171,11 +176,13 @@ export class NoticePosts {
     this.trimRows()
     const taken = new Set<string>()
     let applied = false
+    let lost = false
     return Promise.all(hosts.map(({ machineId }) => this.deps.ask(machineId, 'notice_post', payload, NOTICE_POST_WAIT_MS)
       .then((reply) => parseNoticePostAnswer(reply) ?? 'malformed',
         (error: unknown) => failure(codeOrLength(error instanceof Error ? error.message : '')))
       .then((answer) => {
-        if (typeof answer !== 'string' && answer.dial) applied = true
+        if (typeof answer === 'string') lost ||= !REFUSALS.has(answer)
+        else if (answer.dial) applied = true
         if (rows.length === 0) log(`all · ${typeof answer === 'string' ? answer : answer.dial ? 'taken' : 'no dial'}`)
         const late: string[] = []
         rows.forEach(({ id, kind }, k) => {
@@ -193,7 +200,7 @@ export class NoticePosts {
       .then(() => {
         rows.forEach(({ id }, k) => this.prune(id, held[k], this.rows))
         if (rows.length > 0) this.deps.rowsPosted(rows.map(({ kind }) => kind), taken.size > 0)
-        return { untaken: rows.filter(({ id }) => !taken.has(id)).map(({ id }) => id), applied }
+        return { untaken: rows.filter(({ id }) => !taken.has(id)).map(({ id }) => id), applied, lost }
       })
   }
 
@@ -344,8 +351,13 @@ export interface RowsOutDeps {
  *  every row here, and the hosts close the others. [seq] names it to `answered`. */
 export interface RowsChange { seq: number; post: NoticeRowCard[]; close: string[]; all: boolean }
 
-/** A row as last posted: its card but for its sound, the change that carried it, and the card a host last took. */
+/** A row as last posted: its card but for its sound, the change that carried it, and the card a host last took, UNSURE once
+ *  a host may hold another. A row whose card is not the one taken waits for its post's answer. */
 interface Posted { key: string; seq: number; took: string | undefined }
+
+/** What a host holds of a row whose post had no answer: no card's key, so the next change posts the row, and it is closed
+ *  when it goes, which is harmless at a host that never had it. */
+const UNSURE = ''
 
 /** A row card but for its sound, which a change of the row alone never sets again. */
 const keyOf = (card: NoticeRowCard): string => JSON.stringify({ ...card, sound: false })
@@ -355,7 +367,8 @@ const keyOf = (card: NoticeRowCard): string => JSON.stringify({ ...card, sound: 
  * target is the newest forty the wire takes. A row sounds once for each time it became new since posting began, as a
  * dial attached here rings it (NeedsDial): what each was told is kept past its leaving. One posting's first change names
  * every row, until a host with a dial applied it, as this computer may have started again and a host holds rows it
- * forgot (the leader's answer 3). A row no host took is posted again with its sound (answer 4).
+ * forgot (the leader's answer 3). A row no host took is posted again with its sound (answer 4), and closed if it goes
+ * first when a host may hold it all the same.
  */
 export class RowsOut {
   private since: number | undefined
@@ -399,16 +412,18 @@ export class RowsOut {
       const newAt = this.soundFor(row)
       if (newAt !== undefined) this.tell(card.id, newAt)
       post.push({ ...card, sound: newAt !== undefined })
-      this.posted.set(card.id, { key, seq, took: was?.took })
+      // Its last post still waits for an answer, which says nothing once this one carries the row: a host may hold that card.
+      this.posted.set(card.id, { key, seq, took: was && was.key !== was.took ? UNSURE : was?.took })
     }
     if (all) this.lastAll = seq
     return { seq, post, close, all }
   }
 
   /** The answer to change [seq]'s post. A row of it no host took goes back to the card a host took before, or out of the
-   *  posted set, and its sound is forgotten, so the next change posts it and it rings at its first dial. A row a later
-   *  change carried is left as that one left it. */
-  answered(seq: number, untaken: readonly string[], applied: boolean): void {
+   *  posted set, and its sound is forgotten, so the next change posts it and it rings at its first dial. [lost]: a host may
+   *  hold it all the same, so it stays in the set, to be posted again or closed. A row a later change carried is left as
+   *  that one left it. */
+  answered(seq: number, untaken: readonly string[], applied: boolean, lost = false): void {
     const missed = new Set(untaken)
     for (const [id, posted] of this.posted) {
       if (posted.seq !== seq) continue
@@ -417,6 +432,7 @@ export class RowsOut {
         continue
       }
       this.told.delete(id)
+      if (lost) posted.took = UNSURE
       if (posted.took === undefined) this.posted.delete(id)
       else posted.key = posted.took
     }

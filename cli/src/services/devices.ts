@@ -2874,8 +2874,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (close.length > 0) posts.rowsClosed(close)
     if (post.length === 0 && !all) return undefined
     everyRowAsked = all
-    return posts.postRows(post, all).then(({ untaken, applied }) => {
-      rowsOut.answered(seq, untaken, applied)
+    return posts.postRows(post, all).then(({ untaken, applied, lost }) => {
+      rowsOut.answered(seq, untaken, applied, lost)
       if (!all) return
       everyRowAsked = false
       needsChanged()
