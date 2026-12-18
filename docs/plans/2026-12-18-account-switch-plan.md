@@ -265,12 +265,22 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 - **Files:** `src/accounts/identity.ts`, `identity.spec.ts`; `src/lib/engineAccount.ts` (export the status run and keep
   the parsed object's named fields), `engineAccount.spec.ts`.
 - **Consumes:** `accountKey` (`lib/quotaReports.ts`), `readCodexRateLimits` (`accountId`), `CLAUDE_ENV`.
-- **Produces:** `createIdentities(deps): { read(account: Account, fresh?: boolean): Promise<Identity> }`. 60 s, one run a folder at a time. `CLAUDE_ENV` gains `ANTHROPIC_BASE_URL` and the flags for Foundry, Anthropic on AWS and a gateway, and is the one list for the environment, the folder's `settings.json` and the setup (2.10).
-- **Code:** for Claude Code, the folder's own `settings.json` is read first, at each `fresh` too: a name of `CLAUDE_ENV` set in its `env`, or an `apiKeyHelper`, is `apiKey`, whatever the status run says. Only yes or no leaves that reader. System default's folder is read the same.
+- **Produces:** `createIdentities(deps): { read(account: Account, fresh?: boolean): Promise<Identity> }`. 60 s, one run
+  a folder at a time. `CLAUDE_ENV` gains `ANTHROPIC_BASE_URL` and the flags for Foundry, Anthropic on AWS and a gateway,
+  and is the one list for the environment, the folder's `settings.json` and the setup (2.10).
+- **Code:** for Claude Code, the folder's own `settings.json` is read first, at each `fresh` too: a name of `CLAUDE_ENV`
+  set in its `env`, or an `apiKeyHelper`, is `apiKey`, whatever the status run says. Only yes or no leaves that reader.
+  System default's folder is read the same.
 - **Red**, with a stand-in status run: email `a@example.invalid` and one organization give `key === accountKey('claude',
   'a@example.invalid:org-1')` (lower-cased email) · `orgId` and `storedLoginOrganizationUuid` that differ are `unknown`
-  · `authMethod` `api_key` and `oauth_token`, and an environment token, are `apiKey` · signed in with a subscription, and `settings.json` there has, one test each, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, and each service's flag in `env`, and `apiKeyHelper`: `apiKey`, for an added account and for System default; an empty value and other names in `env` are not · one added while the 60 s run is seen by `fresh` · a `settings.json` that isn't JSON, or is over 8 MB, is `unknown`; none is as today · Codex with another `model_provider` at the top of `config.toml` is `apiKey`; `openai`, and one named only inside a profile table, are not · exit 1 is `out` · no folder is
-  `missing` · Codex's key equals `usage_read`'s · two reads in 60 s start one process; `fresh` starts another · what is logged holds neither the email, the organization nor a value of `settings.json`.
+  · `authMethod` `api_key` and `oauth_token`, and an environment token, are `apiKey` · signed in with a subscription,
+  and `settings.json` there has, one test each, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, and
+  each service's flag in `env`, and `apiKeyHelper`: `apiKey`, for an added account and for System default; an empty
+  value and other names in `env` are not · one added while the 60 s run is seen by `fresh` · a `settings.json` that
+  isn't JSON, or is over 8 MB, is `unknown`; none is as today · Codex with another `model_provider` at the top of
+  `config.toml` is `apiKey`; `openai`, and one named only inside a profile table, are not · exit 1 is `out` · no folder
+  is `missing` · Codex's key equals `usage_read`'s · two reads in 60 s start one process; `fresh` starts another · what
+  is logged holds neither the email, the organization nor a value of `settings.json`.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.4: `usage_read` names Claude Code's account and every window it knows
@@ -426,7 +436,8 @@ export function dropParts(files: SessionFiles): Promise<void>
 
 - **Files:** `src/accounts/codexFiles.ts`, `codexFiles.spec.ts`.
 - **Consumes:** `SessionFiles`; the rollouts' folders, suffixes and walk bound as `engines/codex/sessionStore.ts`
-  declares them. Not `resolveCodexRollout`: it walks the folders synchronously.
+  declares them. Not `resolveCodexRollout`: it walks the folders synchronously. The subagents' ids from the calls in the
+  rollout, as `engines/codex/subagent.ts` reads them.
 - **Produces:** `codexFiles(home: string, into: string, transcriptPath: string, sessionId: string):
   Promise<SessionFiles>`. A talk line is a `response_item` or `compacted`: after the last `response_item` Codex adds
   only `event_msg` and `token_usage_record` lines.
@@ -437,7 +448,9 @@ export function dropParts(files: SessionFiles): Promise<void>
   one's parent's, 32 at most, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
   as it is; one that differs before it is `other_copy` · a parent in `archived_sessions` · one Codex compressed
   (`.jsonl.zst`) is carried as it is, and with another copy there already is `other_copy` · a parent that is missing is
-  `failed`, before anything is copied.
+  `failed`, before anything is copied · the rollouts of its subagents, and theirs, come too, 256 at most, the newest
+  first; one that is missing is left out and counted in the log; one already there and longer stays · the agent's card
+  of an earlier subagent has its details on B.
 - **Depends on:** 2.8. **Effort:** high.
 
 ### Task 2.10: The person's setup in a Claude Code folder Harness made
@@ -457,11 +470,13 @@ export function dropParts(files: SessionFiles): Promise<void>
 - **Red:** skill, agent, command and `CLAUDE.md` arrive, executable bit kept · changed in System default: arrives at the
   next call · changed or deleted in the account: left · nothing changed: the next call opens no file but the records · a
   linked skill folder arrives as files; a loop and a dead link are skipped · plugin records name the new folder ·
-  settings merge by key; `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper`,
-  `forceLogin*`, `env` names of `CLAUDE_ENV` or with KEY, TOKEN, SECRET or PASSWORD, Harness's hooks and its permission
-  rules are not there · `.claude.json` gains the person's MCP servers by name, none of Harness's connections, and no
-  other key of that file · a file that was there before the first copy is left · a folder the person made is not opened
-  · past 10,000 files or 200 MB it stops, and a settings file over 8 MB is left out: the log says so by count.
+  settings merge by key, `enabledMcpjsonServers`, `disabledMcpjsonServers` and `enableAllProjectMcpServers` with them,
+  so that no project asks again; `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`,
+  `otelHeadersHelper`, `forceLogin*`, `env` names of `CLAUDE_ENV` or with KEY, TOKEN, SECRET or PASSWORD, Harness's
+  hooks and its permission rules are not there · `.claude.json` gains the person's MCP servers by name, none of
+  Harness's connections, and no other key of that file · a file that was there before the first copy is left · a folder
+  the person made is not opened · past 10,000 files or 200 MB it stops, and a settings file over 8 MB is left out: the
+  log says so by count.
 - **Depends on:** 2.1, 2.24. **Effort:** xhigh (security, data).
 
 ### Task 2.11: The same for Codex
@@ -716,13 +731,14 @@ export function createChoices(deps: ChoiceDeps): {
 ```
 
 - **Red:** a stop that counts makes one cooldown and one choice with the next account · one that does not makes neither:
-  the typed stop alone does, never Claude Code's menu with no failed turn behind it · an agent whose account is `apiKey` makes neither, by its folder's `settings.json` as by its environment · two agents on one account: one
-  cooldown, two choices · the account is the one in the row's home, not the one in use · a spent reading makes a
-  cooldown, a later one with room ends it, and an open choice takes the account that has room now · all limited: `show:
-  'none'` with the first reset, and `codex: true` only with Codex signed in here with room · background commands are
-  counted in `commands` · `wait`, the person's next message and the reset each clear it; `wait` asks the engine nothing
-  · a clock that jumped past the reset in a sleep clears it at the first call after · the same stop read again after
-  `wait`, or after a restart, makes none; one not answered is made again from the transcript (2.6).
+  the typed stop alone does, never Claude Code's menu with no failed turn behind it · an agent whose account is `apiKey`
+  makes neither, by its folder's `settings.json` as by its environment · two agents on one account: one cooldown, two
+  choices · the account is the one in the row's home, not the one in use · a spent reading makes a cooldown, a later one
+  with room ends it, and an open choice takes the account that has room now · all limited: `show: 'none'` with the first
+  reset, and `codex: true` only with Codex signed in here with room · background commands are counted in `commands` ·
+  `wait`, the person's next message and the reset each clear it; `wait` asks the engine nothing · a clock that jumped
+  past the reset in a sleep clears it at the first call after · the same stop read again after `wait`, or after a
+  restart, makes none; one not answered is made again from the transcript (2.6).
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
 
 ### Task 2.16: The service, in the edge host
@@ -795,12 +811,15 @@ export function createChoices(deps: ChoiceDeps): {
 
 - **Files:** `e2e/accountSwitch.e2e.ts`, `e2e/harness/accounts.ts`.
 - **Tests**, both engines where both apply, driven by `LocalClient` alone: a limit, `accounts_switch`, the same pane,
-  agent and session id on B, one `Continue where you left off. Use the same models as before, subagents too.` in B's transcript · the limit menu open · unsent text ·
-  background commands · a message queued before the tap, and one sent during the restart · a turn begun between copy and
-  stop, and a `/resume` of another conversation there · a resume that fails, and one that comes back as another
-  conversation · another copy in B · A to B to A · a forked Codex thread · Claude's account screen not drawn on B, nor
-  at its next restart, and drawn for a session the person resumes · an organization's refusal · an `apiKeyHelper` in A's `settings.json`: no choice; in B's: B is skipped, also when it is added between the choice and the tap · Codex's refusal at launch and at the first turn, then `back` · a skill, an agent and an MCP server of System default used on B, and one
-  of Harness's connections there · the same models for the agent and its subagents.
+  agent and session id on B, one `Continue where you left off. Use the same models as before, subagents too.` in B's
+  transcript · the limit menu open · unsent text · background commands · a message queued before the tap, and one sent
+  during the restart · a turn begun between copy and stop, and a `/resume` of another conversation there · a resume that
+  fails, and one that comes back as another conversation · another copy in B · A to B to A · a forked Codex thread ·
+  Claude's account screen not drawn on B, nor at its next restart, and drawn for a session the person resumes · an
+  organization's refusal · an `apiKeyHelper` in A's `settings.json`: no choice; in B's: B is skipped, also when it is
+  added between the choice and the tap · Codex's refusal at launch and at the first turn, then `back` · a skill, an
+  agent and an MCP server of System default used on B, and one of Harness's connections there · the same models for the
+  agent and its subagents.
 - **Depends on:** 2.16, 2.18, part 1. **Effort:** high.
 
 ### Task 2.20: End to end, the edge host, two machines and who may ask
@@ -949,9 +968,9 @@ Its pull request opens as a draft and waits for [the real Claude Code check](#a-
 
 ## Part 4: Desktop and phone
 
-Its pull request, too, opens as a draft and waits for the real Claude Code check. An ASCII mockup of the screen, the strip's menu, the sign-in panel and the pane's line is
-confirmed by the leader before 4.3 and 4.16, as the design doc's checklist asks. The PO checks the lines of "Copy,
-exact" with it.
+Its pull request, too, opens as a draft and waits for the real Claude Code check. An ASCII mockup of the screen, the
+strip's menu, the sign-in panel and the pane's line is confirmed by the leader before 4.3 and 4.16, as the design doc's
+checklist asks. The PO checks the lines of "Copy, exact" with it.
 
 ### Task 4.1: The Desktop's account state
 

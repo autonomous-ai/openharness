@@ -215,7 +215,8 @@ One at a time on a machine. For an agent:
 4. **Copy the session's files** into the new folder, each written beside its place and renamed into it. The old process
    only reads by then, so nothing is closed yet.
    - Claude Code: the transcript, its `subagents` and `tool-results`, `tasks/<id>` and `file-history/<id>`;
-   - Codex: the rollout at the same dated path, and its parents'.
+   - Codex: the rollout at the same dated path, its parents', and its subagents': Codex looks an earlier subagent up
+     there, and so do the agent's cards.
 
    The switch keeps how far each file went. A copy already there is replaced only when the conversation in it is the
    beginning of the newer one; the bookkeeping lines an engine adds as it exits don't count. A forked Codex thread's
@@ -346,7 +347,9 @@ account folder would bring the agent back without them, and its subagents on oth
     Harness's own hooks and permission rules, which it installs per folder, are left out.
   - MCP servers: those of Harness's connections, as a create adds them today. The person's own, from `.claude.json`, are
     merged by name; nothing else of that file is kept, logged or used.
-- **A folder the person made** is used as it is.
+- **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
+  about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
+  Harness answers no such question for the person, and never writes to the project.
 - Codex: the same for `config.toml`, `AGENTS.md`, `skills` and `prompts`.
 
 ### The accounts screen

@@ -42,11 +42,13 @@ What the spec does not name and is most likely to bite a person. Each is a test 
 
 1. **`/clear` on the new account, then back to the first one.** The new conversation belongs to the second account, so
    the old mark must not stay, or Claude Code's screen shows on the way back (3).
-2. **An agent the guard holds,** asked for a home: refused, never started in its old home as if that were the answer (12).
+2. **An agent the guard holds,** asked for a home: refused, never started in its old home as if that were the answer
+   (12).
 3. **The engine starts but the registry cannot be written:** the engine keeps running, held input reaches it, and its
    next hook settles the row (3, 11).
 4. **Stop pressed during the hold:** the agent stops, what was typed goes back, and no engine starts after it (11, 18).
-5. **The new home on a drive whose computer does not answer** (Windows): refused in 2 s, the core not held for 43 s (10).
+5. **The new home on a drive whose computer does not answer** (Windows): refused in 2 s, the core not held for 43 s
+   (10).
 
 ## What the wire says
 
@@ -101,7 +103,8 @@ asked synchronously and together: the gate untouched, `idleCurrent` (latched: on
 transcript's size still `transcriptBytes`. After it, only ownership and the step's deadline count. The size is not
 looked at again: an engine adds lines as it exits.
 
-**The gate** stays the one `moveGate` of `core/main.ts`. It reaches the restart as a dependency, as the host move's does.
+**The gate** stays the one `moveGate` of `core/main.ts`. It reaches the restart as a dependency, as the host move's
+does.
 
 ## The record, and every state a core can stop in
 
@@ -253,7 +256,8 @@ LaunchPublicationInput.home?: HomeFacts & { resumeOnly: boolean }
 ### Task 3: A home left pending is settled by the engine's own hook
 
 - **Files:** `src/lib/registry.ts`; `registry.pendingHome.spec.ts`, `registry.binding.spec.ts`,
-  `src/lib/restoreAgents.settle.spec.ts`, `src/core/agents/discovery.spec.ts`, `src/lib/terminalAgentReconciler.spec.ts`.
+  `src/lib/restoreAgents.settle.spec.ts`, `src/core/agents/discovery.spec.ts`,
+  `src/lib/terminalAgentReconciler.spec.ts`.
 - **Consumes:** `homeHolding`, `homeFacts`.
 - **Code:** in `register`, with a pending home: the announced transcript under it settles home, path and mark together;
   under the row's own drops it; under neither, or a Codex header naming another home than the path's, binds nothing and
@@ -263,9 +267,11 @@ LaunchPublicationInput.home?: HomeFacts & { resumeOnly: boolean }
 - **Red:** Claude Code and Codex, each: first hook from the new home, then from the old · a hook with no verified
   process binds nothing · discovery that reads the new `CODEX_HOME` off the rollout first does not fill it, so home and
   path never disagree · no code path reads a process's environment (`architecture.environment.spec.ts` stays green) ·
-  `/clear` on B drops the mark, `/branch` keeps it · restore, with the rows of the table above on disk: engine alive
-  (one engine, same agent id), no engine (stopped, `RESUME_FAILED`, never a fresh launch), guard's shell (started again
-  in the old home) · the pane's engine found by its route while the row has no process keeps its agent id.
+  `/clear` on B drops the mark, `/branch` keeps it · a hook that settles the home while the restart's own publication
+  waits: that publication is accepted, in both orders · a home spelled through a link, whose files Codex names by the
+  real folder · restore, with the rows of the table above on disk: engine alive (one engine, same agent id), no engine
+  (stopped, `RESUME_FAILED`, never a fresh launch), guard's shell (started again in the old home) · the pane's engine
+  found by its route while the row has no process keeps its agent id.
 - **Depends on:** 2. **Effort:** xhigh (concurrency).
 
 ### Task 4: The same, while the daemon is down
@@ -291,11 +297,12 @@ NativeLaunch.readonly movedConversation?: Readonly<Record<string, string>>
 
 - **Code:** set once in `inspectNativeLaunch`, beside the line that sets `CLAUDE_CONFIG_DIR`, when the source has the
   mark. A field of its own: `environment` takes absolute paths only, and stays in the pane after the launch. The launch
-  script exports it after `nativeEnv`; `engineLaunchEnv` adds it on Windows, where there is no script. Nothing unsets
-  it elsewhere: a person may set it themselves.
-- **Red:** with the mark (`null` or a folder), the script exports it once and `engineLaunchEnv(…, 'win32')` has it ·
-  without the mark, neither, and `nativeLaunchCompatibility.golden.spec.ts` is unchanged · a Codex source with the
-  field gets nothing · it is not in `environment`.
+  script sets it on the engine's own run line, so the shell after the engine doesn't have it; `engineLaunchEnv` adds it
+  on Windows, where there is no script, and the shell there gets the person's own value or an empty one, which Claude
+  Code reads as off.
+- **Red:** with the mark (`null` or a folder), the engine alone gets it from the script, in sh, bash, zsh and dash, and
+  `engineLaunchEnv(…, 'win32')` has it · without the mark, neither, and `nativeLaunchCompatibility.golden.spec.ts` is
+  unchanged · a Codex source with the field gets nothing · it is not in `environment`.
 - **Depends on:** 1. **Effort:** high.
 
 ### Task 6: The gate gives input back, and a hand-over waits for a restart into a home
@@ -408,7 +415,9 @@ export function prepareHomeRestart(deps, session, ask, current): Promise<
   Claude Code's default stays `null`. The writes to `.claude.json` follow one another, never at once. `overrides`
   gain `clearPaneEnv`: the home variables this launch does not set and, for a launch without the mark, the account
   screen's, so a pane on a pty host drops what it was created with.
-- **Trust:** only when the old home trusts the folder. `folderTrust(…).record`, as a create's.
+- **Trust:** only when the old home trusts the folder, and the trust alone. A create also answers the question about MCP
+  servers found above the folder, by turning them off in the project; here that would take one approved in the old home
+  from every account.
 - **Red:**
   - each refusal of the first table, in a throwaway home where nothing was then written;
   - `into.overrides` carries the new home and, for Claude Code, the variable; `back.overrides` the old home;
@@ -455,8 +464,8 @@ export function createHomeRestart(deps: HomeRestartDeps): {
     every step at its bound, the hold ends in 85 s;
   - the order, from one list of calls: hold, look, record on disk, stop, respawn, publish, attach, release;
   - Claude Code and Codex: the row's home, path and mark after it; `resumeOnly` as it was; the same agent id;
-  - each reason of `SESSION_NOT_IDLE`; an unknown background count does not refuse; `endBackground` lets them end; a turn
-    that begins and ends between the look and the stop still refuses (the latch);
+  - each reason of `SESSION_NOT_IDLE`; an unknown background count does not refuse; `endBackground` lets them end; a
+    turn that begins and ends between the look and the stop still refuses (the latch);
   - another session id, a byte more in the transcript: `AGENT_CHANGED`; in all of these nothing was signalled, the row
     is as before, and what was queued reached the old engine once;
   - lines the old engine adds as it exits do not refuse;
@@ -476,7 +485,8 @@ export function createHomeRestart(deps: HomeRestartDeps): {
   `src/localWsServer.ts`, `src/core/main.ts`; `restart.spec.ts`, `launches.spec.ts`, `agentCreationReceipt.spec.ts`,
   `localWsServer.spec.ts`, `startupOrder.spec.ts` if the wiring moves it.
 - **Consumes:** `parseHomeAsk`, `createHomeRestart`, `codexHomeListed`, `claudeHomeListed`.
-- **Produces:** `RestartAgent = (agentId, launchArgs?, ask?: HomeAsk) => …`; `{ state: 'unconfirmed'; reason?: 'none' }`.
+- **Produces:** `RestartAgent = (agentId, launchArgs?, ask?: HomeAsk) => …`; `{ state: 'unconfirmed'; reason?: 'none'
+  }`.
 - **Code:** the handler keeps its own refusals and hands over where today's path would inspect the engine. A held agent
   with an ask is refused before `restartHeld`, which would start it in its old home. The ask is part of
   `restartJobs.run`'s variant. Owner's app: today's rule for a folder (Claude Code listed, Codex any absolute path).
@@ -550,10 +560,10 @@ export function createHomeRestart(deps: HomeRestartDeps): {
 - **Files:** new `e2e/restartHome.e2e.ts`.
 - **Tests,** Claude Code and Codex, as a tool over `LocalClient`, a home linked in the daemon's own list, the files
   copied by the test: A to B, one engine, the same pane, agent id and session id, a turn on B answered and seen by a
-  window that was open all along · a message sent during the restart arrives once, on B · the account screen is not drawn
-  on B, nor at its next restart, nor after the daemon restarts, nor in a fork; it is drawn for a session resumed by hand
-  · B to A · `/clear` on B, then A: not drawn · a background command · a turn begun after the copy · a `/resume` of
-  another conversation after the copy · text in the box: refused, and still there · B refuses the resume: back on A,
+  window that was open all along · a message sent during the restart arrives once, on B · the account screen is not
+  drawn on B, nor at its next restart, nor after the daemon restarts, nor in a fork; it is drawn for a session resumed
+  by hand · B to A · `/clear` on B, then A: not drawn · a background command · a turn begun after the copy · a `/resume`
+  of another conversation after the copy · text in the box: refused, and still there · B refuses the resume: back on A,
   `old_home`, the message delivered · both refuse: `none`, the message refused, then resumed · an unlisted folder at
   restart and at create · Stop during the hold · trust carried, so no question is drawn on B · both copies there and the
   daemon restarted: the row stays on B.
@@ -568,6 +578,16 @@ export function createHomeRestart(deps: HomeRestartDeps): {
   home is where the engine runs, a turn answered, and no second conversation on disk. `agent_create_status` answers
   `unconfirmed`, and starts nothing.
 - **Depends on:** 3, 4, 12, 17. **Effort:** high.
+
+### Task 21: A teammate's message the gate refused waits (after 6)
+
+- **Files:** `src/messages/mailbox.ts`, `src/cable/paneDelivery.ts`, `src/agentClient/commands.ts`, and their specs.
+  None is a core file.
+- **Code:** `held` and `stopped` say that nothing was typed, so the message goes back to wait for its agent. The dial
+  and `harness reply` say that the agent is gone on `stopped`.
+- **Red:** a message refused with each is delivered once when the agent takes input again · one refused after the paste
+  is closed as today.
+- **Depends on:** 6. **Effort:** high.
 
 ### Task 20: Docs
 
@@ -601,7 +621,9 @@ in this order.
 
 ## Compatibility, said in the pull request
 
-- The rule matches "only agents Harness switched" while the accounts service is the one that sends a home. Ken approved the exception for switched sessions; the field `claudeConversationHome` is what keeps it to them, as Builder07 reviewed.
+- The rule matches "only agents Harness switched" while the accounts service is the one that sends a home. Ken approved
+  the exception for switched sessions; the field `claudeConversationHome` is what keeps it to them, as Builder07
+  reviewed.
 - The list is tidiness, not a security boundary.
 - A client sends `home` only to a core whose features name `restart-home`. An older core would ignore it.
 - An older release drops the mark at its next save: Claude Code's account screen shows again. A pending home it meets is
