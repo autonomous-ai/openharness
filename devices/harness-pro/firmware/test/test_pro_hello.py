@@ -114,10 +114,7 @@ assert pairs == [
 max_pairs = hello_pairs(['-DCABLE_BOARD="max"', "-DCABLE_HELLO_OTA=1", "-DCABLE_HELLO_VOICE_STREAM=0", "-DHT_WIDTH=1920",
                          "-DHT_HEIGHT=480"], 1920)
 assert max_pairs == [("board", "max") if p == ("board", "pro") else p for p in pairs if p[0] != "voiceStream"], max_pairs
-# The Max's build says so: its main/CMakeLists.txt sets CABLE_HELLO_VOICE_STREAM=0 (it draws no live words).
-max_cmake = (main / "../../../harness-max/firmware/main/CMakeLists.txt").read_text()
-assert re.search(r"^target_compile_definitions\(\$\{COMPONENT_LIB\} PRIVATE .*\bCABLE_HELLO_VOICE_STREAM=0\b", max_cmake, re.M), \
-    "the Max's main/CMakeLists.txt does not set CABLE_HELLO_VOICE_STREAM=0"
+# That the Max's build sets CABLE_HELLO_VOICE_STREAM=0 is the Max's own test (harness-max test_max_hello.py).
 keys = {k for k, _ in pairs}
 for round_only in ("carry", "draft", "speech", "form", "visit", "workspace", "selection", "metrics", "pcm16"):
     assert round_only not in keys and round_only not in body, f"hello mentions {round_only}"
