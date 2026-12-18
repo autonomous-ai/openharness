@@ -10,12 +10,13 @@ import type { Stats } from 'node:fs'
 import { lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises'
 import { dirname, join, posix, relative, sep } from 'node:path'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
+import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
-import { copyFile, readSettings, removePart } from './files.js'
+import { COPIES_AT_ONCE, copyFile, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
 
 /** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
@@ -110,12 +111,14 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   const record: SetupRecord = requireState(recordFile, parseRecord, 'cache') ?? { files: new Map(), merged: new Map() }
   const left = new Map<string, number>()
   let changed = 0
+  let full: unknown
 
   const leave = (why: string, count = 1): void => { if (count) left.set(why, (left.get(why) ?? 0) + count) }
-  /** One file's failure leaves that file out. On a full disk every next one fails too, and the person can act on it. */
+  /** One file's failure leaves that file out. A full disk ends the call: every next one fails too, and the person can act
+   *  on it. */
   const failed = (error: unknown): void => {
-    if (FULL.has(codeOf(error))) throw error
-    leave(errorKind(error))
+    if (FULL.has(codeOf(error))) full ??= error
+    else leave(errorKind(error))
   }
 
   const found = await filesOf({ part, source, real, above: [real, realHome], most, leave, failed })
@@ -140,20 +143,22 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
   if (files.length || merges.length || gone.length) {
     // A folder Harness filled that isn't there any more was the account's to delete, so what is new in it stays behind too.
     const filled = new Set([...record.files].flatMap(([path, { hash }]) => hash === undefined ? [] : [posix.dirname(path)]))
-    const folders = new Map([['.', true]])
+    const folders = new Map([['.', Promise.resolve(true)]])
 
-    /** Whether Harness may write in [folder], made if it isn't there. A link or a file there is the account's own. */
-    async function isOpen(folder: string): Promise<boolean> {
-      const known = folders.get(folder)
-      if (known !== undefined) return known
-      let open = await isOpen(posix.dirname(folder))
-      if (open) {
-        const there = await thereOrNot(lstat(join(home, folder)))
-        open = there ? there.isDirectory() : part.copied.includes(folder) || !filled.has(folder)
-        if (open && !there) await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
-      }
-      folders.set(folder, open)
-      return open
+    /** Whether Harness may write in [folder], made if it isn't there. A link or a file there is the account's own. Looked
+     *  at once for all its files: each waits for the one look, so none is written before its folder is there. */
+    function isOpen(folder: string): Promise<boolean> {
+      const look = folders.get(folder) ?? lookAt(folder)
+      folders.set(folder, look)
+      return look
+    }
+    async function lookAt(folder: string): Promise<boolean> {
+      if (!await isOpen(posix.dirname(folder))) return false
+      const there = await thereOrNot(lstat(join(home, folder)))
+      if (there) return there.isDirectory()
+      if (filled.has(folder) && !part.copied.includes(folder)) return false
+      await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
+      return true
     }
 
     async function bringFile({ path, from, size, time, cut }: ToCopy): Promise<void> {
@@ -165,7 +170,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
         const there = await hashThere(to)
         if (there === was) {
           // not a state file: the person's own, whole or not at all
-          hash = (await copyFile(from, to)).sha256
+          hash = (await copyFile(from, to, { size })).sha256
           changed++
         } else if (cut && there === await hashOf(from)) hash = there
       }
@@ -217,16 +222,16 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     // Every plugin's update is a new folder. What is in System default no more is forgotten once it outweighs what is.
     if (record.files.size > 2 * most.files) for (const path of record.files.keys()) if (!here.has(path)) record.files.delete(path)
     await saveRecord(recordFile, record)
-    try {
-      for (const [path, { hash, size, time }] of gone) {
-        await removePart(join(home, path)).catch(failed)
-        if (hash === undefined) record.files.delete(path)
-        else record.files.set(path, { hash, size, time })
-      }
-      for (const file of files) await bringFile(file).catch(failed)
-      for (const merge of merges) await bringKeys(merge).catch(failed)
-    } finally { await saveRecord(recordFile, record) }
+    for (const [path, { hash, size, time }] of gone) {
+      await removePart(join(home, path)).catch(failed)
+      if (hash === undefined) record.files.delete(path)
+      else record.files.set(path, { hash, size, time })
+    }
+    await pooled(files, COPIES_AT_ONCE, async (file) => { if (!full) await bringFile(file).catch(failed) })
+    for (const merge of merges) if (!full) await bringKeys(merge).catch(failed)
+    await saveRecord(recordFile, record)
   }
+  if (full) throw full
 
   const count = [...left.values()].reduce((sum, some) => sum + some, 0)
   if (changed || count) {
