@@ -135,11 +135,12 @@ person.
 
 ## On the person's other computers (AGENTS.md 14)
 
-- **Where the reading runs:** the agent's own computer reads its pane. The `safety` line goes from there to every dial
-  of the account (#5597's fleet) and to the Desktop on each computer, which all show the same line.
+- **Where the reading runs:** the agent's own computer reads its pane. The `safety` line shows on the dials plugged
+  into that computer and in the Desktop on each computer, with the same words. A dialog does not reach a dial on another
+  computer yet: #5683 will send it.
 - **Answered on the computer:** means in the agent's terminal, which the person can open from any of their computers
   in Harness. The dial can't answer it from any computer, for the reasons above.
-- **What can't:** a computer that is off can't tell its stop. Its cards close on the other dials after a minute lost.
+- **What can't:** a computer that is off can't tell its stop.
 - **The phone:** keeps no map of dialog lines for any kind, unlike the Desktop. Whether it names this line is outside
   this item and noted for the leader.
 
