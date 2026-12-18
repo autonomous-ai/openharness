@@ -386,7 +386,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       }
       const pane = await step('look', engineGone)
       if (pane.done && pane.value && operation() && ours()) {
-        await deps.retainExitedSession(registry.byAgent(agentId)!, pane.value.alive, { current: () => operation() && ours(), refresh: async () => {
+        await deps.retainExitedSession(rowWith(registry.byAgent(agentId)!, back.facts), pane.value.alive, { current: () => operation() && ours(), refresh: async () => {
           if (!await engineGone()) throw new IdentityReadUnavailable('the engine is not confirmed gone')
         } })
       }
@@ -428,7 +428,8 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       if (typeof moved === 'object') { follow(moved); return { ok: true, session: moved, resumed: true } }
       if (moved === 'unsaved') { runs = true; return unsaved() }
 
-      // Not written, the old home is tried all the same: its engine running is worth more than its record.
+      // Not written, the old home is tried all the same: its engine running is worth more than its record. A hook can have
+      // put the row in the new home by then, so whatever ends below names the old one itself.
       await step('record', (live) => {
         const current = () => live() && operation() && ours()
         return recordBack(current).catch((error) => {
@@ -442,7 +443,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       if (returned === 'unsaved') { runs = true; return unsaved() }
       if (returned === 'held' && operation() && ours()) {
         // As any launch the guard held (restart.ts): marked, and started again by itself.
-        deps.announceSession(registry.setLaunch(agentId, guardHold(registry.byAgent(agentId)!, backNative.token!))!)
+        deps.announceSession(registry.setLaunch(agentId, guardHold(registry.byAgent(agentId)!, backNative.token!), back.facts)!)
         deps.startAgain(agentId)
         return failed('The harness is starting again.', 'none')
       }

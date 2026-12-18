@@ -2867,10 +2867,12 @@ class Registry {
     console.log(`[launch] ${agentId.slice(0, 8)} ${name(before)} → ${name(after)} · ${where}`)
   }
 
-  setLaunch(agentId: string, launch: AgentLaunch): RegisteredSession | null {
+  /** [home]: where that launch is, for a row that may name another. */
+  setLaunch(agentId: string, launch: AgentLaunch, home?: HomeFacts): RegisteredSession | null {
     this.writer.assertOpen()
     const entry = this.agents.get(agentId)
     if (!entry) return null
+    if (home) { entry[homeField(entry.engine)] = home.home; entry.transcriptPath = home.transcriptPath }
     const before = entry.launch
     entry.launch = normalizedLaunch(launch)
     // A held agent runs no engine yet: it is not active until its launch is.
