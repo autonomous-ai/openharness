@@ -235,7 +235,8 @@ export async function answer(message: Message, deps: McpDeps, state: { client?: 
         deps.run(['whoami'], callerEnv(deps, state.client)).catch(() => null),
         new Promise<null>((done) => { timer = setTimeout(() => done(null), deps.whoamiMs ?? 5_000); timer.unref?.() }),
       ]).finally(() => clearTimeout(timer))
-      const now = here && here.code === EXIT.ok && here.out.trim() ? `Right now:\n${here.out.trim()}\n\n` : ''
+      // What it says beside its answer too (a harness that is not in its tab, #5656): said once, it is lost if not here.
+      const now = here && here.code === EXIT.ok && here.out.trim() ? `Right now:\n${textOf(here)}\n\n` : ''
       return reply({
         protocolVersion: (PROTOCOL_VERSIONS as readonly string[]).includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
@@ -280,10 +281,13 @@ export function agentOfClient(client: string): string {
   return name.replace(/[^\w.-]+/g, '-').replace(/_/g, '-').slice(0, 40) || 'mcp-client'
 }
 
+/** What a verb printed: its answer, then what it says beside it. */
+const textOf = (ran: Ran): string => [ran.out.trim(), ran.err.trim()].filter(Boolean).join('\n')
+
 /** A verb's exit as a tool's result: its text, and an error only when it failed. Waiting that ends on the person, a
  *  stop or the clock is an answer, not a failure. */
 export function result(tool: string, ran: Ran): { content: Array<{ type: 'text'; text: string }>; isError?: boolean } {
-  const text = [ran.out.trim(), ran.err.trim()].filter(Boolean).join('\n')
+  const text = textOf(ran)
   if (tool === 'harness_wait' && ran.code === EXIT.timeout) {
     return { content: [{ type: 'text', text: `${text ? `${text}\n` : ''}Still working. Call harness_wait again to keep waiting.` }] }
   }
