@@ -32,6 +32,7 @@ import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
 import '../state/desk_sync.dart' show deskMaxArrangedTiles;
+import '../state/harness_placement.dart';
 import '../state/harness_sessions.dart' show heldLaunchDetail;
 import '../state/pane_preset.dart';
 import '../state/pane_arrangement.dart';
@@ -2497,9 +2498,19 @@ class _PaneContent extends StatelessWidget {
                   onCancel: follow?.cancelling == true ? null : close,
                   onRetry: () => notifier.retryClonePane(pane.id),
                   // New Harness on the same machine and choices, for a folder
-                  // that is there already; the tile it replaces goes.
+                  // that is there already; the tile it replaces goes. The
+                  // tile that is its tab's only pane takes its tab with it,
+                  // so that start goes to a new tab in its place (#5664
+                  // review M5).
                   onChooseFolder: () {
                     final prompt = clone.choices['prompt'];
+                    final onlyPane =
+                        notifier.swarms
+                            .where((tab) => tab.id == swarmId)
+                            .firstOrNull
+                            ?.panes
+                            .every((each) => each == pane) ??
+                        true;
                     unawaited(
                       showNewAgentDialog(
                         context,
@@ -2511,8 +2522,10 @@ class _PaneContent extends StatelessWidget {
                         initialPrompt: prompt is String ? prompt : null,
                         chooseFolder: true,
                         swarmId: swarmId,
-                        split: clone.split,
-                        placement: clone.placement,
+                        split: onlyPane ? null : clone.split,
+                        placement: onlyPane
+                            ? HarnessPlacement.newTab
+                            : clone.placement,
                       ),
                     );
                     unawaited(notifier.closePane(pane.id, swarmId: swarmId));
