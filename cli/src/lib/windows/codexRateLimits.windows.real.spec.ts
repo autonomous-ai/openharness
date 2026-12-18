@@ -18,7 +18,7 @@ import { startEngine, type EngineProcess } from '../engineProcess.js'
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = '' })
 
 const PRIMARY = { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_762_500_000 }
-const ANSWER: CodexRateLimits = { ok: true, accountId: 'acct-codex', primary: PRIMARY, secondary: null }
+const ANSWER: CodexRateLimits = { ok: true, at: expect.any(Number) as number, accountId: 'acct-codex', primary: PRIMARY, secondary: null }
 
 /** A `codex app-server` that answers both requests and ends at the end of its input; with WAITS, only once the file `go` is
  *  there. Its pid comes first, so a read that was answered has noted it. */

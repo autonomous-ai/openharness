@@ -19,7 +19,7 @@ const CLAUDE_IN = {
   state: 'in', key: accountKey('claude', 'a@example.invalid:org-1'), email: 'a@example.invalid', organization: 'Example Org', plan: 'max',
 }
 const CODEX_IN = { state: 'in', key: accountKey('codex', 'acct-1'), email: null, organization: null, plan: null }
-const CODEX_READ: CodexRateLimits = { ok: true, accountId: 'acct-1', primary: null, secondary: null }
+const CODEX_READ: CodexRateLimits = { ok: true, at: 1, accountId: 'acct-1', primary: null, secondary: null }
 const SECRET = 'made-up-value'
 const MB = 1024 * 1024
 

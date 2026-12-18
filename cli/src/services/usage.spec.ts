@@ -41,7 +41,7 @@ const ASKER = { local: false, owner: true }
 const NOW = Date.parse('2026-11-07T01:00:00Z')
 const s = (iso: string) => Date.parse(iso) / 1000
 const CODEX: CodexRateLimits = {
-  ok: true, accountId: 'acct-codex',
+  ok: true, at: NOW - 1_000, accountId: 'acct-codex',
   primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: s('2026-11-07T03:00:00Z') },
   secondary: { usedPercent: 7, windowDurationMins: 10_080, resetsAt: s('2026-11-12T00:00:00Z') },
 }
@@ -120,12 +120,20 @@ describe('the usage service', () => {
     const reply = await requests.usage_read!({}, ASKER) as Record<string, unknown>
     expect(reply).toEqual({ providers: [
       { provider: 'claude', account: null, outcome: 'answered', httpStatus: 200, source: 'cli',
-        body: { five_hour: { utilization: 23.5, resets_at: '2026-11-07T04:00:00.000Z' }, seven_day: { utilization: 41, resets_at: null } } },
+        body: { five_hour: { utilization: 23.5, resets_at: '2026-11-07T04:00:00.000Z' }, seven_day: { utilization: 41, resets_at: null } },
+        windows: [
+          { window: 'five_hour', usedPercent: 23.5, resetsAt: Date.parse('2026-11-07T04:00:00Z'), at: NOW - 60_000 },
+          { window: 'seven_day', usedPercent: 41, resetsAt: null, at: NOW - 60_000 },
+        ] },
       { provider: 'codex', account: accountKey('codex', 'acct-codex'), outcome: 'answered', httpStatus: 200, source: 'cli',
         body: { rate_limit: {
           primary_window: { used_percent: 42, limit_window_seconds: 18_000, reset_at: s('2026-11-07T03:00:00Z') },
           secondary_window: { used_percent: 7, limit_window_seconds: 604_800, reset_at: s('2026-11-12T00:00:00Z') },
-        } } },
+        } },
+        windows: [
+          { window: 'five_hour', usedPercent: 42, resetsAt: Date.parse('2026-11-07T03:00:00Z'), at: NOW - 1_000 },
+          { window: 'seven_day', usedPercent: 7, resetsAt: Date.parse('2026-11-12T00:00:00Z'), at: NOW - 1_000 },
+        ] },
     ] })
     // The default accounts: the CODEX_HOME a session launches with, none moved.
     expect(deps.codex).toHaveBeenCalledWith({ codexHome: env.CODEX_HOME })
@@ -133,7 +141,7 @@ describe('the usage service', () => {
 
   it('usage_read: the default accounts are the folders a session launches with, and a window Codex leaves out is left out', async () => {
     report({ seven_day: { used_percentage: 12, resets_at: null } }, '/fixture/claude-own')
-    const codex = vi.fn(async () => ({ ok: true as const, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }))
+    const codex = vi.fn(async () => ({ ok: true as const, at: NOW, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }))
     const { requests } = usage({ env: async () => ({ CLAUDE_CONFIG_DIR: '/fixture/claude-own/', CODEX_HOME: '/fixture/codex-own' }), codex })
     expect(await requests.usage_read!({}, ASKER)).toEqual({ providers: [
       expect.objectContaining({ provider: 'claude', body: { seven_day: { utilization: 12, resets_at: null } } }),
@@ -165,7 +173,7 @@ describe('the usage service', () => {
     expect(reply.providers[0]!.body).not.toHaveProperty('five_hour')
     report({ five_hour: { used_percentage: 98, resets_at: s('2026-11-07T00:30:00Z') } })
     const passed = await usage().requests.usage_read!({}, ASKER) as Record<string, unknown>
-    expect((passed.providers as unknown[])[0]).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: RESET_SINCE })
+    expect((passed.providers as unknown[])[0]).toMatchObject({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: RESET_SINCE })
   })
 
   it('usage_read: a report more than an hour old is unknown, with why, however its windows read (task #4217)', async () => {
@@ -174,7 +182,63 @@ describe('the usage service', () => {
     expect(((await usage().requests.usage_read!({}, ASKER)) as { providers: Array<Record<string, unknown>> }).providers[0]).toMatchObject({ outcome: 'answered' })
     report(windows, undefined, NOW - 3_600_001)
     const stale = await usage().requests.usage_read!({}, ASKER) as Record<string, unknown>
-    expect((stale.providers as unknown[])[0]).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT })
+    expect((stale.providers as unknown[])[0]).toMatchObject({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT })
+  })
+
+  describe('usage_read: each window of the last report, for the accounts', () => {
+    const W = 'a'.repeat(16), X = 'b'.repeat(16)
+    const defaultOf = (engine: 'claude' | 'codex') => profileId('machine-1', engine, 'default')
+    /** What the accounts keep (accounts/store.ts) of who each folder is signed in as. */
+    const keys = (folders: Array<{ id: string; key: string; keySince?: number }>) =>
+      writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ folders }))
+    const first = async (requests: ReturnType<typeof startUsage>, engine: 'claude' | 'codex') =>
+      ((await requests.usage_read!({ profile: { engine, id: 'default' } }, ASKER)) as { providers: unknown[] }).providers[0]
+
+    it('however old: a week spent two hours ago, its reset ahead', async () => {
+      report({ seven_day: { used_percentage: 100, resets_at: s('2026-11-10T00:00:00Z') } }, undefined, NOW - 2 * HOUR)
+      expect(await first(usage().requests, 'claude')).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT,
+        windows: [{ window: 'seven_day', usedPercent: 100, resetsAt: Date.parse('2026-11-10T00:00:00Z'), at: NOW - 2 * HOUR }] })
+    })
+
+    it('a Claude reading names the account its folder is signed in as, and no engine is asked', async () => {
+      report({ five_hour: { used_percentage: 5, resets_at: null } })
+      keys([{ id: defaultOf('claude'), key: W }])
+      const { requests, deps } = usage()
+      expect(await first(requests, 'claude')).toMatchObject({ account: W, outcome: 'answered', windows: [{ window: 'five_hour' }] })
+      expect(deps.codex).not.toHaveBeenCalled()
+    })
+
+    it('a Claude report from before another account signed in is nobody\'s; the next one is the new account\'s', async () => {
+      const spent = { seven_day: { used_percentage: 100, resets_at: s('2026-11-10T00:00:00Z') } }
+      keys([{ id: defaultOf('claude'), key: X, keySince: NOW - MINUTE }])
+      report(spent, undefined, NOW - MINUTE - 1)
+      const before = await first(usage().requests, 'claude')
+      expect(before).toMatchObject({ account: null, outcome: 'answered' })
+      expect(before).not.toHaveProperty('windows')
+      report(spent, undefined, NOW - MINUTE)
+      expect(await first(usage().requests, 'claude')).toMatchObject({ account: X, windows: [{ usedPercent: 100 }] })
+      // The clock set back since: a time ahead of it says nothing.
+      keys([{ id: defaultOf('claude'), key: X, keySince: NOW + HOUR }])
+      expect(await first(usage().requests, 'claude')).toMatchObject({ account: X, windows: [{ usedPercent: 100 }] })
+    })
+
+    it('a Codex window of any other length is in none', async () => {
+      const codex = async () => ({ ...CODEX, primary: { usedPercent: 1, windowDurationMins: 60, resetsAt: null }, secondary: { usedPercent: 2, windowDurationMins: null, resetsAt: null } } as CodexRateLimits)
+      expect(await first(usage({ codex }).requests, 'codex')).toMatchObject({ outcome: 'answered', windows: [] })
+    })
+
+    it('a kept Codex answer of the account before is passed by, and the new account\'s is kept', async () => {
+      const other: CodexRateLimits = { ...CODEX, accountId: 'acct-other' } as CodexRateLimits
+      const codex = vi.fn(async () => CODEX).mockResolvedValueOnce(CODEX).mockResolvedValue(other)
+      const { requests } = usage({ codex })
+      keys([{ id: defaultOf('codex'), key: accountKey('codex', 'acct-codex') }])
+      await first(requests, 'codex')
+      await first(requests, 'codex')
+      expect(codex).toHaveBeenCalledTimes(1)
+      keys([{ id: defaultOf('codex'), key: accountKey('codex', 'acct-other'), keySince: NOW }])
+      for (let i = 0; i < 2; i++) expect(await first(requests, 'codex')).toMatchObject({ account: accountKey('codex', 'acct-other') })
+      expect(codex).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('usage_read: no report yet is unreachable, with the reason the route shows', async () => {

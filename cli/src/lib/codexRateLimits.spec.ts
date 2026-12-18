@@ -33,7 +33,7 @@ const LIMITS = {
   accountId: 'acct-codex',
 }
 const ANSWER: CodexRateLimits = {
-  ok: true, accountId: 'acct-codex',
+  ok: true, at: expect.any(Number) as number, accountId: 'acct-codex',
   primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_762_500_000 },
   secondary: { usedPercent: 7, windowDurationMins: 10_080, resetsAt: 1_763_000_000 },
 }
@@ -530,6 +530,15 @@ describe('how many readers there are', () => {
     await advance(1)
     expect(await read(second)).toEqual(ANSWER)
     expect(second.starts).toHaveLength(1)
+  })
+
+  it('an answer says when Codex gave it, however late it is asked for', async () => {
+    const first = fakeStart(answering()), second = fakeStart(answering())
+    expect(await read(first)).toMatchObject({ at: T0 })
+    await first.end()
+    await advance(30 * SECOND)
+    expect(await read(second)).toMatchObject({ at: T0 })
+    expect(second.starts).toEqual([])
   })
 
   it('an answer is as old as it is, the clock set back', async () => {

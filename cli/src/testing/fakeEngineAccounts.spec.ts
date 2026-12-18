@@ -336,8 +336,8 @@ describe('the fake engines\' sign-ins, with `accounts` in their config', () => {
       // Read as the product reads it, the home the only one of this process's it is given.
       vi.stubEnv('HOME', root)
       const read = (codexHome: string) => readCodexRateLimits({ codexHome, codexPath: install('codex', ACCOUNTS) })
-      expect(await read(dir)).toEqual({ ok: true, accountId: 'acct-1', primary, secondary })
-      expect(await read(bare)).toEqual({ ok: true, accountId: null, primary: null, secondary: null })
+      expect(await read(dir)).toEqual({ ok: true, at: expect.any(Number), accountId: 'acct-1', primary, secondary })
+      expect(await read(bare)).toEqual({ ok: true, at: expect.any(Number), accountId: null, primary: null, secondary: null })
       expect(await read(out)).toEqual({ ok: false, reason: 'signedOut' })
     }, 30_000)
   })

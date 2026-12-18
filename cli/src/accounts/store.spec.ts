@@ -266,7 +266,7 @@ describe('the folders', () => {
     expect(rows(other)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', null, 2]])
     expect(basename(other.inUse('claude').home!)).toBe('b')
     expect(other.list('claude')[1].id).toBe(profileId('machine-2', 'claude', join(home, 'a')))
-    expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: X })
+    expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: { key: X } })
   })
 
   it("gives System default its new id too when it is all there is", async () => {
@@ -274,7 +274,7 @@ describe('the folders', () => {
     const other = opened('machine-2')
     await other.look()
     expect(other.list('claude')[0].id).toBe(profileId('machine-2', 'claude', 'default'))
-    expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: X })
+    expect(readAccountKeys(data)).toEqual({ [profileId('machine-2', 'claude', 'default')]: { key: X } })
   })
 })
 
@@ -946,6 +946,28 @@ describe('the two files', () => {
     expect(rows(opened())).toEqual([['default', null, null], ['a', 'My a', 1], ['b', 'My b', 2]])
   })
 
+  // What was read in a folder before another account signed in there is the one's before.
+  it('say since when a folder is another account\'s, a restart later too', async () => {
+    const store = await started('a')
+    const a = id(store, 'a')
+    const says = () => readAccountKeys(data)[a]
+    await store.setKey(a, W)
+    now += 60_000
+    await store.setKey(a, W)
+    expect(says()).toEqual({ key: W })
+    await store.setKey(a, X)
+    expect(says()).toEqual({ key: X, since: now })
+    const since = now
+    now += 60_000
+    await opened().setKey(a, X)
+    expect(says()).toEqual({ key: X, since })
+    // Signed out, or removed and added again: somebody else may have been there.
+    await opened().setKey(a, null)
+    now += 60_000
+    await opened().setKey(a, X)
+    expect(says()).toEqual({ key: X, since: now })
+  })
+
   it("hold an account by its key alone, and readAccountKeys answers each folder's", async () => {
     expect(readAccountKeys(data)).toEqual({})
     link('codex', folder('x'))
@@ -956,7 +978,7 @@ describe('the two files', () => {
     await store.setKey(b, null)
     // Nobody looks at who a removed folder is signed in as, so nothing is said of it.
     await store.remove(c)
-    expect(readAccountKeys(data)).toEqual({ [defaultId()]: W, [a]: X, [id(store, 'x', 'codex')]: Y })
+    expect(readAccountKeys(data)).toEqual({ [defaultId()]: { key: W }, [a]: { key: X }, [id(store, 'x', 'codex')]: { key: Y } })
     await store.hear([{ ...record(W), email: 'someone@example.invalid' } as SharedAccount], now)
     expect(readFileSync(file(), 'utf8')).not.toContain('@')
     writeFileSync(file(), '{"half')
