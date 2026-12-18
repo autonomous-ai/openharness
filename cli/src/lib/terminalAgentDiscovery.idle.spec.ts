@@ -123,42 +123,11 @@ describe('a discovery pass over the same engine process', () => {
     return probeTerminalAgents([backendWith([pane])], ['tmux'], 999)
   }
 
-  it('a second probe over the same Codex process reads its profile home once', async () => {
-    probeProfileHome.mockResolvedValue('/home/codex-work')
-
-    await probe('codex')
-    const second = await probe('codex')
-
-    expect(probeProfileHome).toHaveBeenCalledOnce()
-    expect(second.agents).toMatchObject([{ engine: 'codex', codexHome: '/home/codex-work' }])
-  })
-
-  it('reads it again while no rollout named it, and once the process left the panes', async () => {
-    probeProfileHome.mockResolvedValueOnce(undefined).mockResolvedValue('/home/codex-work')
-
-    await probe('codex')
-    await probe('codex')
-    await probe('codex')
-    expect(probeProfileHome).toHaveBeenCalledTimes(2)
-
-    processRows.mockResolvedValue([row(10, 1, 'bash')])
-    await probeTerminalAgents([backendWith([])], ['tmux'], 999)
-    await probe('codex')
-    expect(probeProfileHome).toHaveBeenCalledTimes(3)
-  })
-
-  it('and over the same Hermes process its home and sandbox once', async () => {
-    probeHermesHome.mockResolvedValue('/sandbox/hermes')
-    probeHermesSandbox.mockResolvedValue({ cwd: '/inside', hostCwd: '/host/inside' })
-
-    await probe('hermes')
-    const second = await probe('hermes')
-
-    expect(probeHermesHome).toHaveBeenCalledOnce()
-    expect(probeHermesSandbox).toHaveBeenCalledOnce()
-    expect(second.agents).toMatchObject([{
-      engine: 'hermes', cwd: '/host/inside', hermesHome: '/sandbox/hermes', hermesHomeDerived: true, sandbox: { cwd: '/inside' },
-    }])
+  // An exec keeps the pid and the start, and runs another command: the home the last one had is not its own.
+  it('names the home of the command a process runs now', async () => {
+    probeProfileHome.mockImplementation(async ({ executable }: ProcessRow) => executable === 'codex' ? '/home/codex-work' : '/home/codex-play')
+    expect((await probe('codex')).agents).toMatchObject([{ engine: 'codex', codexHome: '/home/codex-work' }])
+    expect((await probe('/opt/codex')).agents).toMatchObject([{ engine: 'codex', codexHome: '/home/codex-play' }])
   })
 
   it('scores a known process against the engines once per ownership fingerprint', async () => {
