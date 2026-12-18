@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../ws/ws_conn.dart' show WsRequestFailure;
+import '../ws/ws_conn.dart' show WsRequestFailure, WsRequestTimeout;
 import 'desk_sync.dart' show DeskCloneRef;
 
 /// Asks the clone's machine one request (`WsConn.request`).
@@ -255,7 +255,8 @@ class PhoneCloneFollow extends ChangeNotifier {
     } catch (error) {
       if (_current(epoch)) {
         _cancelling = false;
-        _silent = error is! WsRequestFailure;
+        // A connection that dropped is no silence: Cancel can be pressed again.
+        _silent = error is WsRequestTimeout;
         notifyListeners();
       }
       return;

@@ -338,9 +338,10 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
   on every screen, until someone presses Retry or Close. The server keeps no tombstone and no timer.
 - **By hand**, for a machine that never comes back: × (or Cancel) on any Desktop takes the tile off the desk when the
   machine is offline, at once, or never answers the Cancel, after its 30 s. The phone's row then offers `Close`, which
-  does the same. A machine that answers with a refusal keeps the tile, to press again. A Desktop's Cancel still goes out
-  if the machine is back within 30 s. Later than that, its clone simply goes on and the agent shows in its list, not in
-  a tile.
+  does the same. A machine that answers with a refusal keeps the tile, to press again, as does a connection that drops
+  before the answer while the machine is not known to be offline: the Cancel may never have arrived. A Desktop's Cancel
+  still goes out if the machine is back within 30 s. Later than that, its clone simply goes on and the agent shows in its
+  list, not in a tile.
 - **A restart** restores the tile from the desk: the join applies the desk's document, and the tile asks
   `agent_create_status` and goes on as in How the agent starts. `clone_panes_v1` and its code are gone.
 - **Bound per screen:** a screen follows at most **19** clone tiles at once (3 running and 16 waiting is the most one
@@ -584,7 +585,8 @@ Logs:
   made on both at once. A tile the desk refuses or drops stays, written once. No `clone.add` before the machine holds
   the start, then exactly one; an answer asked before it ends nothing; a start that never arrived keeps its line and
   Retry; a Retry is one write; `missing` keeps the entry until it is closed; no answer changes nothing; a Desktop that
-  joins again puts no old tile back; × with the machine offline, or never answering, takes the tile off both. A
+  joins again puts no old tile back; × with the machine offline, or never answering, takes the tile off both; a
+  connection that drops during a Cancel leaves it; × while the agent waits for the desk takes the tile, not the agent. A
   Desktop that wakes and hears the start's end before it reads the desk closes no tab and puts no moved agent back; an
   agent added while a clone's write is out is sent once, on an older backend too.
 - **Desktops and the phone at random** (`desktop/test/clone_pane_desk_random_test.dart`): two and three Desktops and the
@@ -596,7 +598,7 @@ Logs:
 - **The phone** (`mobile/test/clone_row_test.dart`): the tab in Find shows the clone's row with its numbers; Cancel
   stops it; the row becomes the agent's once made, and an agent moved meanwhile is not put back. A failed row's whole line at 390 points, with Close; 21 clones, 19
   followed, Cancel on the others. `missing` and `unconfirmed` end in their lines and stay until Close; Close while the
-  machine is offline, unknown to the phone, or silent after a Cancel.
+  machine is offline, unknown to the phone, or silent after a Cancel; Cancel again after a dropped connection.
 - **Gallery:** a `clone-pane` section in `test/elements_gallery_test.dart` (receiving, waiting and failed, light and
   dark), and the design doc's section in the same PR.
 

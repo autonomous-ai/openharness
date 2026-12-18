@@ -3462,9 +3462,7 @@ class AppNotifier extends ChangeNotifier {
     // answers: it may never come back.
     if (pane.clone != null) {
       final follow = _cloneFollows[paneId];
-      if (follow != null &&
-          follow.stoppable &&
-          machineStates[pane.machineId]?.isOffline != true) {
+      if (follow != null && follow.stoppable && !_cloneMachineOffline(pane)) {
         return _cancelClone(pane, follow);
       }
       return closePane(paneId, swarmId: tab.id);
@@ -16227,8 +16225,11 @@ class AppNotifier extends ChangeNotifier {
     follow.retry(_newCreationId());
   }
 
+  bool _cloneMachineOffline(TerminalPane pane) =>
+      machineStates[pane.machineId]?.isOffline ?? false;
+
   Future<void> _cancelClone(TerminalPane pane, ClonePaneFollow follow) async {
-    if (await follow.cancel()) return;
+    if (await follow.cancel(offline: () => _cloneMachineOffline(pane))) return;
     final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
     if (tab != null) await closePane(pane.id, swarmId: tab.id);
   }

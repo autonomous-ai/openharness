@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../ws/ws_conn.dart' show WsRequestFailure;
+import '../ws/ws_conn.dart' show WsRequestFailure, WsRequestTimeout;
 import 'clone_pane.dart';
 
 /// Asks the clone tile's machine one request (`WsConn.request`).
@@ -147,8 +147,9 @@ class ClonePaneFollow extends ChangeNotifier {
 
   /// Stops the clone on its machine. The tile goes once the start ends
   /// cancelled ([onCancelled]); a second press sends nothing more. False when
-  /// the machine never answered: the tile can only be closed.
-  Future<bool> cancel() async {
+  /// the machine never answered in all that time, or is [offline] by the time
+  /// the Cancel fails: the tile can only be closed.
+  Future<bool> cancel({bool Function()? offline}) async {
     if (_cancelling || _disposed) return true;
     _cancelling = true;
     notifyListeners();
@@ -162,10 +163,11 @@ class ClonePaneFollow extends ChangeNotifier {
       }, const Duration(seconds: 30));
     } catch (error) {
       if (!_current(epoch)) return true;
-      // Refused, not sent, or not known to be: Cancel can be pressed again.
+      // Refused, not sent, or not known to be (its connection dropped): Cancel
+      // can be pressed again.
       _cancelling = false;
       notifyListeners();
-      return error is WsRequestFailure;
+      return error is! WsRequestTimeout && !(offline?.call() ?? false);
     }
     if (!_current(epoch)) return true;
     // Nothing was cloning there: the create may still be held before its
