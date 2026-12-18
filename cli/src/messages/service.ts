@@ -30,6 +30,9 @@
  *   harnesses the agents to close started here and on each other computer, which it asks with `children_live` (#5704).
  * - `children_live`: from the owner's other machines (`fromAsker`), which of the harnesses here it asks about that
  *   machine's agents started and are still live, never the person's own (closeChildren.ts, #5704).
+ * - `keep_children`: from the person's own CLI, window or phone, as they close agents with "Only", their harnesses kept
+ *   here and on each other computer with some, or, with `keep: false`, no longer kept; and with `from`, from the owner's
+ *   other machines (`fromAsker`), that machine's agents' harnesses here kept for its cleanup (closeChildren.ts, #5704).
  * - `start_outcome`: from `harness new` on this machine, how it went with its tab, as one word for the log (startLog.ts).
  * - `shares` and `share_*`: tabs shared with other accounts (sharedTabs.ts), from the owner's windows, only while it is
  *   awake; `tab_pub`, this machine's key for a shared tab's roster, from the owner's other machines; `tab_pin`, a
@@ -3272,6 +3275,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           // Before a close, from the person's own CLI, window or phone; and its ask of another computer (closeChildren.ts).
           case 'children': return closeChildren.children(payload, asker)
           case 'children_live': return closeChildren.childrenLive(payload, asker)
+          // "Only" from the person, and its ask of another computer, which `from` tells apart (closeChildren.ts).
+          case 'keep_children': return closeChildren.keep(payload, asker)
           // How a `harness new` here went with its tab, for this daemon's log: a word of its list, or nothing (startLog.ts).
           case 'start_outcome':
             if (!isStartWord(payload.word)) return unknownAction()
