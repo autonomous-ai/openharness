@@ -351,8 +351,8 @@ describe('the screens Codex waits on the person at', () => {
     expect(paneModal(capture)).toBeNull()
   })
 
-  // Only the recourse's title starts `You can choose a rewrite` and goes on `to start`: any other sentence starting so,
-  // over a row `Give feedback`, is the conversation's or a question's.
+  // Only the recourse's title starts `You can choose a rewrite` and goes on, whatever line a word wraps onto, to its
+  // last word: any other sentence starting so, over a row `Give feedback`, is the conversation's or a question's.
   const reconnect = own('reconnect-0.178.0-from-source.txt').split('\n')
   const exited = [...reconnect.slice(0, reconnect.findIndex(line => /^• Done\./.test(plain(line)))), '• Two ways:', '',
     '  You can choose a rewrite of the parser.', '  4. Give feedback', '', 'user@host work % '].join('\n')
@@ -361,6 +361,13 @@ describe('the screens Codex waits on the person at', () => {
     ['a request_user_input question submitted with ⌃j', replaced(own('request-user-input-0.178.0-100x30.txt'), [
       [/enter to submit answer/, ['  tab to add notes | ⌃j to submit answer | esc to interrupt']],
       [/^\s*Which colour should the button be\?/, ['  You can choose a rewrite or keep going.']],
+      [/^\s*2\. Green/, ['    2. Give feedback']],
+    ])],
+    ['a reply wrapped after `to`',
+      exited.replace('  You can choose a rewrite of the parser.', '  You can choose a rewrite to\n  keep the parser.')],
+    ['a request_user_input question wrapped after `rewrite`', replaced(own('request-user-input-0.178.0-100x30.txt'), [
+      [/enter to submit answer/, ['  tab to add notes | ⌃j to submit answer | esc to interrupt']],
+      [/^\s*Which colour should the button be\?/, ['  You can choose a rewrite', '  or keep going.']],
       [/^\s*2\. Green/, ['    2. Give feedback']],
     ])],
   ])('reads no safety dialog from %s starting You can choose a rewrite', (_variant, capture) => {
