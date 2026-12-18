@@ -1549,7 +1549,7 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
   /** The person closes Builder08, here. Its computer answers each ask as [answers] say; [said] is every ask, question and
    *  close, in order. [reply]: on a terminal, the person's answer. */
   function person(answers: { children?: Answer; away?: Answer; keep?: Answer; unkeep?: Answer },
-    { reply, ...over }: Partial<ClientDeps> & { reply?: string } = {}) {
+    { reply, ...over }: Parameters<typeof harness>[1] & { reply?: string } = {}) {
     const d = new FakeDaemon()
     d.frames = [frame('Builder08', { engine: 'claude' })]
     const said: string[] = [], questions: string[] = []

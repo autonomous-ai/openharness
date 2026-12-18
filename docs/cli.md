@@ -258,6 +258,20 @@ first tab showing the agent that has room. It is refused when every such tab is 
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
 `harness wait --machine office check` and `harness show --machine office check`.
 
+`harness close <name>`, run by the person, first asks the computer the harness runs on how many live harnesses it
+started, there and on each other computer of the account (`agent_messages { action: 'children' }`, 15 s at most). None:
+it closes as before, and so it does when that computer's CLI is too old for the ask. Some: it says how many and where
+(`It started 3 harnesses: 2 here, 1 on Mac Studio.`, each computer that did not answer on a line of its own) and, on a
+terminal, asks `Close all, only <name>, or cancel? [a/o/c]`; anything but `a` or `o` prints `Nothing was closed.` and
+exits 0. When the ask fails or does not answer, it asks the same with `Could not check what it started.` in place of the
+counts. Close all (`a`, or `--with-children`) closes them with it, as before, after dropping any earlier keep. Only (`o`,
+or `--only`) first keeps them, there and on each other computer, as the person's: when the keep fails on its own computer
+it prints `Could not keep its harnesses. Nothing was closed.` and exits 1; after the close, a line on stderr names each
+other computer that did not keep them (`Mac Studio did not keep them: they close with <name>.`). With no terminal, or
+with `--json`, and neither flag, it closes nothing and exits 5: `CHILDREN_LIVE`, with the counts, or `CHILDREN_UNCHECKED`
+when they could not be checked. Both flags together are a usage error. An agent's close asks nothing: a harness an agent
+started starts none.
+
 `harness ps --machines` lists every machine of your account's own at once (never one shared with it), each under its
 name: every machine is asked together, each for 5 s, and one that does not answer is listed as `unreachable` with why,
 never left out. At most 32 other machines are asked; the rest are listed as `not_asked`. `--json` answers
