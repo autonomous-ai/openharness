@@ -225,9 +225,10 @@ void main() {
   test(
     'the line: here, on a computer, counting, 64+, all closed, could not check',
     () {
-      const macBook = ChildrenComputer(machineId: 'm1', name: 'MacBook');
-      const macStudio = ChildrenComputer(machineId: 'm2', name: 'Mac Studio');
       bool nowhere(String _) => false;
+      // m1 is the computer the person is at.
+      ChildrenComputer macBook(int? count) =>
+          ChildrenComputer(machineId: 'm1', name: 'MacBook', count: count);
       ChildrenComputer studio(int? count, {bool more = false}) =>
           ChildrenComputer(
             machineId: 'm2',
@@ -236,81 +237,56 @@ void main() {
             more: more,
           );
       String line(
-        ChildrenAnswer answer, {
-        ChildrenComputer parents = macBook,
+        List<ChildrenComputer> away, {
+        List<ChildrenComputer> notAsked = const [],
         bool Function(String machineId)? isHere,
       }) => childrenLine(
-        answer,
-        parents: parents,
+        ChildrenAnswer(here: 0, away: away, notAsked: notAsked),
         isHere: isHere ?? (machineId) => machineId == 'm1',
       );
 
       expect(
-        line(ChildrenAnswer(here: 2, away: [studio(1)])),
+        line([macBook(2), studio(1)]),
         'It started 3 harnesses: 2 here, 1 on Mac Studio.',
       );
       expect(
-        line(ChildrenAnswer(here: 2, away: [studio(1)]), isHere: nowhere),
+        line([macBook(2), studio(1)], isHere: nowhere),
         'It started 3 harnesses: 2 on MacBook, 1 on Mac Studio.',
       );
       expect(
-        line(
-          const ChildrenAnswer(
-            here: 1,
-            away: [
-              ChildrenComputer(machineId: 'm1', name: 'MacBook', count: 2),
-            ],
-          ),
-          parents: macStudio,
-        ),
+        line([studio(1), macBook(2)]),
         'It started 3 harnesses: 1 on Mac Studio, 2 here.',
       );
+      expect(line([macBook(2)]), 'It started 2 harnesses here.');
+      expect(line([macBook(1)]), 'It started 1 harness here.');
       expect(
-        line(const ChildrenAnswer(here: 2)),
-        'It started 2 harnesses here.',
-      );
-      expect(line(const ChildrenAnswer(here: 1)), 'It started 1 harness here.');
-      expect(
-        line(ChildrenAnswer(here: 0, away: [studio(2)])),
+        line([macBook(0), studio(2)]),
         'It started 2 harnesses on Mac Studio.',
       );
       expect(
-        line(ChildrenAnswer(here: 2, away: [studio(null)])),
+        line([macBook(2), studio(null)]),
         'It started 2 harnesses here. Counting on Mac Studio…',
       );
+      expect(line([macBook(0), studio(null)]), 'Counting on Mac Studio…');
       expect(
-        line(ChildrenAnswer(here: 0, away: [studio(null)])),
-        'Counting on Mac Studio…',
-      );
-      expect(
-        line(ChildrenAnswer(here: 2, away: [studio(64, more: true)])),
+        line([macBook(2), studio(64, more: true)]),
         'It started 66+ harnesses: 2 here, 64+ on Mac Studio.',
       );
-      expect(
-        line(ChildrenAnswer(here: 0, away: [studio(0)])),
-        'Its harnesses have closed.',
-      );
+      expect(line([macBook(0), studio(0)]), 'Its harnesses have closed.');
       // A computer that did not answer has its own line (notAnsweredLine).
+      const notAnswered = [
+        ChildrenComputer(machineId: 'm2', name: 'Mac Studio'),
+      ];
       expect(
-        line(
-          const ChildrenAnswer(
-            here: 2,
-            notAsked: [ChildrenComputer(machineId: 'm2', name: 'Mac Studio')],
-          ),
-        ),
+        line([macBook(2)], notAsked: notAnswered),
         'It started 2 harnesses here.',
       );
+      expect(line([macBook(0)], notAsked: notAnswered), '');
       expect(
-        line(
-          const ChildrenAnswer(
-            here: 0,
-            notAsked: [ChildrenComputer(machineId: 'm2', name: 'Mac Studio')],
-          ),
+        childrenLine(
+          const ChildrenAnswer.unchecked(),
+          isHere: (machineId) => machineId == 'm1',
         ),
-        '',
-      );
-      expect(
-        line(const ChildrenAnswer.unchecked()),
         'Could not check what it started.',
       );
       expect(

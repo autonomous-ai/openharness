@@ -285,11 +285,8 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     final total = _total;
-    final first = widget.parents.first.$1;
     final line = childrenLine(
       total,
-      // Every count is in `away`, so where the parents run is not read.
-      parents: ChildrenComputer(machineId: first, name: _name(first)),
       isHere: (machineId) => _app.stateOf(machineId)?.isLocalMachine == true,
     );
     final single = widget.parents.length == 1;

@@ -91,13 +91,13 @@ class ChildrenAnswer {
   }
 }
 
-/// The warning's count line, in Global Constraints' words. "here" is said only
-/// for the computer the person is at ([isHere]); [parents] is the computer the
-/// parents run on. Empty when nothing is counted and every computer left
-/// did not answer: their own [notAnsweredLine]s say it.
+/// The warning's count line, in Global Constraints' words. Every count is a
+/// computer's in [ChildrenAnswer.away], each parents' computer's own count
+/// folded in there by the dialog. "here" is said only for the computer the
+/// person is at ([isHere]). Empty when nothing is counted and every computer
+/// left did not answer: their own [notAnsweredLine]s say it.
 String childrenLine(
   ChildrenAnswer answer, {
-  required ChildrenComputer parents,
   required bool Function(String machineId) isHere,
 }) {
   if (answer.unchecked) return 'Could not check what it started.';
@@ -107,10 +107,6 @@ String childrenLine(
   final parts = <(String, String)>[];
   var total = 0;
   var more = false;
-  if (answer.here > 0) {
-    parts.add(('${answer.here}', where(parents)));
-    total += answer.here;
-  }
   final counting = <String>[];
   for (final computer in answer.away) {
     final count = computer.count;
