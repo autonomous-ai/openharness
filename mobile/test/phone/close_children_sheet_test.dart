@@ -161,6 +161,7 @@ void main() {
         : {
             'notKept': [
               {'machineId': 'm2', 'name': 'Mac Studio'},
+              {'machineId': 'm3', 'name': 'Linux box'},
             ],
           };
     await hold(tester, 'Stop Harness…');
@@ -171,8 +172,12 @@ void main() {
       'action': 'keep_children',
       'agentIds': ['lead'],
     });
+    // One line a computer, once the close went.
     expect(
-      find.text('Mac Studio did not keep them: they close with Builder08.'),
+      find.text(
+        'Mac Studio did not keep them: they close with Builder08.\n'
+        'Linux box did not keep them: they close with Builder08.',
+      ),
       findsOneWidget,
     );
     await tester.pumpWidget(const SizedBox());
@@ -322,6 +327,26 @@ void main() {
       [for (final payload in conn.payloadsOf('agent_purge')) payload['mode']],
       ['inspect', 'delete'],
     );
+    await tester.pumpWidget(const SizedBox());
+
+    // Only, then Cancel on Delete's prompt: nothing closed, so no computer's line.
+    (_, conn) = await pump(tester);
+    conn.answers['agent_messages'] = (payload) =>
+        payload['action'] == 'children'
+        ? counted(2)
+        : {
+            'notKept': [
+              {'machineId': 'm2', 'name': 'Mac Studio'},
+            ],
+          };
+    await hold(tester, 'Delete Harness…');
+    await tester.tap(find.text('Only Builder08'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete Builder08?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(conn.payloadsOf('agent_purge'), isEmpty);
+    expect(find.textContaining('did not keep them'), findsNothing);
     await tester.pumpWidget(const SizedBox());
 
     (_, conn) = await pump(tester);
