@@ -53,6 +53,13 @@ The quiet MacbookPro "before", measured by Tester01 in #5612, is 2.45% at 128.
 
 A reaches the limit with the smallest change. C can come later if the 30 s backstop proves too slow anywhere.
 
+## On the person's other computers (AGENTS.md 14)
+
+Each computer's daemon runs its own pass, so every computer on this CLI idles the same way. A pane is watched the same way whichever computer it lives on and whichever computer it is watched from.
+- A window, the phone or another computer viewing or typing in a pane reaches that pane's own daemon. Its output and input are activity there, so a pass comes within 5 s, as for a local window.
+- Windows works the same way: its pty host's exit and title notices count as activity.
+- **What can differ:** a computer still on an older CLI keeps today's 5 s pass, and its cost, until it updates. Nothing here crosses computers, so no computer waits on another.
+
 ## Bounds and failures
 
 - **One pass at a time,** as today (`inFlight`). Nudges inside a pass collapse into one more pass.
