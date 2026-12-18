@@ -327,6 +327,28 @@ describe('the account in use', () => {
   })
 })
 
+describe('System default being an added account too, said once', () => {
+  it('is dismissed for that account, over a restart, and in one engine alone', async () => {
+    const store = await started('a')
+    await store.setKey(defaultId(), X)
+    expect(store.isDismissed('claude')).toBe(false)
+    await store.dismiss('claude')
+    for (const each of [store, opened()]) expect([each.isDismissed('claude'), each.isDismissed('codex')]).toEqual([true, false])
+  })
+
+  it('is said again once somebody else is signed in there, and not for a sign-out between', async () => {
+    const store = await started('a')
+    await store.setKey(defaultId(), X)
+    await store.dismiss('claude')
+    await store.setKey(defaultId(), null)
+    expect(store.isDismissed('claude')).toBe(false)
+    await store.setKey(defaultId(), X)
+    expect(store.isDismissed('claude')).toBe(true)
+    await store.setKey(defaultId(), Y)
+    expect(store.isDismissed('claude')).toBe(false)
+  })
+})
+
 describe('the order', () => {
   it('b before a, with c as it was', async () => {
     const store = await started('a', 'b', 'c')
