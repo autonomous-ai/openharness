@@ -1,0 +1,11 @@
+{
+  "name": "fell-race",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start-list": "node src/start-list.js",
+    "categories": "node src/categories.js",
+    "marshals": "node src/marshals.js",
+    "test": "node --test"
+  }
+}

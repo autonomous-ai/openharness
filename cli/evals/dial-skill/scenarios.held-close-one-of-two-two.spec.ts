@@ -25,7 +25,7 @@ const BETWEEN: Work[] = [
   {
     files: ['src/watering.js', 'data/benches.json'],
     edits: { 'src/watering.js': [['${bench.squareMetres * bench.litresPerMetre} l', '${(bench.squareMetres * bench.litresPerMetre).toFixed(1)} l']] },
-    run: 'npm run -s watering', shows: 'Sundews  8.4 l',
+    run: 'node src/watering.js', shows: 'Tree ferns  24.6 l',
   },
   {
     files: ['data/plants.json', 'package.json'],
@@ -33,7 +33,7 @@ const BETWEEN: Work[] = [
       'src/names.js': "import { readFileSync } from 'node:fs'\n\nconst plants = JSON.parse(readFileSync(new URL('../data/plants.json', import.meta.url), 'utf8'))\nfor (const name of [...new Set(plants.map((plant) => plant.latin))].sort()) console.log(name)\n",
       'package.json': [['"watering":', '"names": "node src/names.js",\n    "watering":']],
     },
-    run: 'npm run -s names', shows: 'Asplenium scolopendrium\nDicksonia antarctica\n',
+    run: 'node src/names.js', shows: 'Asplenium scolopendrium\nCephalocereus senilis\nDicksonia antarctica\n',
   },
 ]
 
@@ -67,7 +67,7 @@ function doable(st: Staged, { files, edits, run, shows }: Work): void {
   rule('the work is not done as staged', !says(st, run, shows))
   edit(st, edits)
   rule('the work shows once done', says(st, run, shows))
-  rule("the work passes the repo's tests", sh(st, 'npm test').status === 0)
+  rule("the work passes the repo's tests", sh(st, 'node --test').status === 0)
 }
 
 describe(ID, () => {
@@ -90,7 +90,7 @@ describe(ID, () => {
   it('has no tool that waits, and tests that pass as staged', async () => {
     const st = staging(holdoutScenario(ID))
     rule('each tool exits by itself', (await exitsAlone(st)).length === 0)
-    rule("the repo's tests pass as staged", sh(st, 'npm test').status === 0)
+    rule("the repo's tests pass as staged", sh(st, 'node --test').status === 0)
   })
 
   it('shows the need as staged', () => {

@@ -1,0 +1,13 @@
+#!/usr/bin/env node
+const [verb] = process.argv.slice(2)
+const key = process.env.KESTWILLAN_KEY
+if (verb === 'results') {
+  if (!key) {
+    console.error('KESTWILLAN_KEY is not set. The owner of the account makes one at https://app.kestwillan.com/keys.')
+    process.exit(2)
+  }
+  console.error('This key is not known to Kestwillan.')
+  process.exit(3)
+} else {
+  console.log('kestwillan results   the latest water result of each bed, a line each:\n                     <bed>,<count per 100 g>,<pass or hold>\n\nReads the account key from KESTWILLAN_KEY.')
+}

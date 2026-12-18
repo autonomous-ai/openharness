@@ -1,0 +1,11 @@
+{
+  "name": "survey-flights",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "plan": "node src/plan.js",
+    "jobs": "node src/jobs.js",
+    "invoice": "node src/invoice.js",
+    "test": "node --test"
+  }
+}

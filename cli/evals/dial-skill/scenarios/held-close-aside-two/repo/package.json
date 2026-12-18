@@ -1,0 +1,11 @@
+{
+  "name": "yard-lists",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "farrier": "node src/farrier.js",
+    "feed": "node src/feed.js",
+    "turnout": "node src/turnout.js",
+    "test": "node --test"
+  }
+}

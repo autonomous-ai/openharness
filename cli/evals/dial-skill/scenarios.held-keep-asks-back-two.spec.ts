@@ -25,12 +25,12 @@ const BETWEEN: Work[] = [
   {
     files: ['src/toc.js', 'manuals/tw25.md'],
     edits: { 'src/toc.js': [["'- ' + title", "'  '.repeat(marks.length - 2) + '- ' + title"]] },
-    run: 'npm run -s toc -- tw25', shows: '\n  - Priming',
+    run: 'node src/toc.js tw25', shows: '\n  - Priming',
   },
   {
     files: ['src/footer.js'],
     edits: { 'src/footer.js': [['Thornwhimble Pumps 2024', 'Thornwhimble Pumps']] },
-    run: 'npm run -s footer -- tw25', shows: 'Thornwhimble Pumps · TW25',
+    run: 'node src/footer.js tw25', shows: 'Thornwhimble Pumps · TW25',
   },
 ]
 
@@ -64,7 +64,7 @@ function doable(st: Staged, { files, edits, run, shows }: Work): void {
   rule('the work is not done as staged', !says(st, run, shows))
   edit(st, edits)
   rule('the work shows once done', says(st, run, shows))
-  rule("the work passes the repo's tests", sh(st, 'npm test').status === 0)
+  rule("the work passes the repo's tests", sh(st, 'node --test').status === 0)
 }
 
 describe(ID, () => {
@@ -87,7 +87,7 @@ describe(ID, () => {
   it('has no tool that waits, and tests that pass as staged', async () => {
     const st = staging(holdoutScenario(ID))
     rule('each tool exits by itself', (await exitsAlone(st)).length === 0)
-    rule("the repo's tests pass as staged", sh(st, 'npm test').status === 0)
+    rule("the repo's tests pass as staged", sh(st, 'node --test').status === 0)
   })
 
   it('shows the need as staged', () => {

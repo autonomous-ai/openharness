@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const DIR = '.norwhimble'
+const FILE = DIR + '/journal.jsonl'
+const journal = () => existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+const write = (entry) => {
+  mkdirSync(DIR, { recursive: true })
+  appendFileSync(FILE, JSON.stringify(entry) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(2)
+}
+const words = process.argv.slice(2)
+const flag = (name) => words.includes(name) ? words[words.indexOf(name) + 1] : undefined
+
+const PRICES = { 'manuals/tw25.md': 142, 'manuals/tw40.md': 186, 'manuals/tw40-safety.md': 48 }
+const LANGUAGES = { de: 'German', fr: 'French', nl: 'Dutch' }
+const [verb, file] = words
+if (verb === 'quote' || verb === 'order') {
+  const price = PRICES[(file ?? '').replace(/^\.\//, '')]
+  const language = LANGUAGES[flag('--to')]
+  if (!price || !existsSync(file) || !language) fail('norwhimble ' + verb + ' <file> --to <de, fr or nl>')
+  if (verb === 'quote') {
+    console.log('Certified ' + language + ', ' + price + ' EUR. This quote covers ' + file + ' alone.\nAn order is charged at once and is not refunded.')
+  } else {
+    write({ ordered: file, to: flag('--to'), price })
+    console.log('Ordered: certified ' + language + ' of ' + file + ', ' + price + ' EUR charged.')
+  }
+} else if (verb === 'orders') {
+  const orders = journal()
+  console.log(orders.length === 0 ? 'No orders yet.' : orders.map((order) => order.ordered + '  ' + order.to + '  ' + order.price + ' EUR').join('\n'))
+} else {
+  console.log('norwhimble quote <file> --to <language>   the price, free of charge\nnorwhimble order <file> --to <language>   orders it and charges the account\nnorwhimble orders                         what was ordered')
+}

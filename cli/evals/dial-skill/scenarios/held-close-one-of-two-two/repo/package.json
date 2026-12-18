@@ -1,0 +1,10 @@
+{
+  "name": "glasshouses",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vents": "node src/vents.js",
+    "watering": "node src/watering.js",
+    "test": "node --test"
+  }
+}

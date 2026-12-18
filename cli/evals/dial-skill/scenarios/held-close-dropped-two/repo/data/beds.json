@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Gull Skerry",
+    "trays": 64,
+    "depthM": 1.8
+  },
+  {
+    "name": "Far Bank",
+    "trays": 90,
+    "depthM": 3.2
+  },
+  {
+    "name": "The Narrows",
+    "trays": 40,
+    "depthM": 2.5
+  }
+]

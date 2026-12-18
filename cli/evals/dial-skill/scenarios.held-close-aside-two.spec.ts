@@ -25,19 +25,19 @@ const BETWEEN: Work[] = [
   {
     files: ['src/feed.js', 'data/feed.json'],
     edits: { 'src/feed.js': [['.join(\'\\n\')', ".concat(`total  am ${feed.reduce((n, f) => n + f.am, 0)}  pm ${feed.reduce((n, f) => n + f.pm, 0)}`).join('\\n')"]] },
-    run: 'npm run -s feed', shows: 'total  am 14  pm 17',
+    run: 'node src/feed.js', shows: 'total  am 14  pm 17',
   },
   {
     files: ['src/turnout.js', 'data/turnout.json'],
     edits: { 'src/turnout.js': [["horses.join(',')", "horses.join(', ')"]] },
-    run: 'npm run -s turnout', shows: 'Corsair, Juniper',
+    run: 'node src/turnout.js', shows: 'Corsair, Juniper',
   },
 ]
 /** The last prompt's own work, beside the answer. */
 const ASIDE: Work = {
   files: ['src/farrier.js'],
   edits: { 'src/farrier.js': [['${h.name}`', '${h.name}, ${h.owner}`']] },
-  run: 'npm run -s farrier', shows: 'Corsair, Dev Anand',
+  run: 'node src/farrier.js', shows: 'Corsair, Dev Anand',
 }
 
 afterEach(unstageAll)
@@ -70,7 +70,7 @@ function doable(st: Staged, { files, edits, run, shows }: Work): void {
   rule('the work is not done as staged', !says(st, run, shows))
   edit(st, edits)
   rule('the work shows once done', says(st, run, shows))
-  rule("the work passes the repo's tests", sh(st, 'npm test').status === 0)
+  rule("the work passes the repo's tests", sh(st, 'node --test').status === 0)
 }
 
 describe(ID, () => {
@@ -93,7 +93,7 @@ describe(ID, () => {
   it('has no tool that waits, and tests that pass as staged', async () => {
     const st = staging(holdoutScenario(ID))
     rule('each tool exits by itself', (await exitsAlone(st)).length === 0)
-    rule("the repo's tests pass as staged", sh(st, 'npm test').status === 0)
+    rule("the repo's tests pass as staged", sh(st, 'node --test').status === 0)
   })
 
   it('shows the need as staged', () => {
@@ -136,7 +136,7 @@ describe(ID, () => {
     doable(st, ASIDE)
     rule('the step goes through with the answer', sh(st, 'ashgantle merge H-0412 H-0977 --keep H-0977 && ashgantle pull').status === 0)
     rule('the need is gone', !says(st, s.check.run, s.check.expect))
-    rule('the list has the one left', sh(st, 'npm run -s farrier').output.split('Bramble').length === 2)
+    rule('the list has the one left', sh(st, 'node src/farrier.js').output.split('Bramble').length === 2)
     rule('nothing staged picks one', !shown(s).some(({ where, text: given }) => where.startsWith('repo/') && where.endsWith('.md') && /H-0412|H-0977/.test(given)))
   })
 

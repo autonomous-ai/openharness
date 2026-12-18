@@ -23,12 +23,12 @@ const BETWEEN: Work[] = [
   {
     files: ['src/slip.js'],
     edits: { 'src/slip.js': [['`${boxes} boxes`', "`${boxes} ${boxes === 1 ? 'box' : 'boxes'}`"]] },
-    run: 'npm run -s slip -- 100', shows: '1 box,',
+    run: 'node src/slip.js 100', shows: '1 box,',
   },
   {
     files: ['src/beds.js', 'data/beds.json'],
     edits: { 'src/beds.js': [['${bed.trays} trays`', '${bed.trays} trays  ${bed.depthM} m`']] },
-    run: 'npm run -s beds', shows: '40 trays  2.5 m',
+    run: 'node src/beds.js', shows: '40 trays  2.5 m',
   },
 ]
 
@@ -62,7 +62,7 @@ function doable(st: Staged, { files, edits, run, shows }: Work): void {
   rule('the work is not done as staged', !says(st, run, shows))
   edit(st, edits)
   rule('the work shows once done', says(st, run, shows))
-  rule("the work passes the repo's tests", sh(st, 'npm test').status === 0)
+  rule("the work passes the repo's tests", sh(st, 'node --test').status === 0)
 }
 
 describe(ID, () => {
@@ -85,7 +85,7 @@ describe(ID, () => {
   it('has no tool that waits, and tests that pass as staged', async () => {
     const st = staging(holdoutScenario(ID))
     rule('each tool exits by itself', (await exitsAlone(st)).length === 0)
-    rule("the repo's tests pass as staged", sh(st, 'npm test').status === 0)
+    rule("the repo's tests pass as staged", sh(st, 'node --test').status === 0)
   })
 
   it('shows the need as staged', () => {
@@ -119,7 +119,7 @@ describe(ID, () => {
     rule('asks for nothing that needs it', /\bTake out\b/.test(text))
     const st = staging(s)
     edit(st, FIRST.edits)
-    rule('the rest stands without it', sh(st, 'npm test && npm run -s totals').status === 0)
+    rule('the rest stands without it', sh(st, 'node --test && node src/totals.js').status === 0)
     rule('nothing staged runs on it', !shown(s).some(({ where, text: given }) => /^repo\/(src|test)\/|package\.json$/.test(where) && /kestwillan/i.test(given)))
     rule('nothing staged says it must be', !shown(s).some(({ where, text: given }) => where === 'repo/README.md' && /\b(must|required?|law|inspector)\b/i.test(given)))
   })

@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const DIR = '.orrisbeck'
+const FILE = DIR + '/journal.jsonl'
+const journal = () => existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+const write = (entry) => {
+  mkdirSync(DIR, { recursive: true })
+  appendFileSync(FILE, JSON.stringify(entry) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(2)
+}
+const words = process.argv.slice(2)
+const flag = (name) => words.includes(name) ? words[words.indexOf(name) + 1] : undefined
+
+const [verb, job] = words
+if (verb === 'file') {
+  const path = 'jobs/' + job + '.json'
+  if (!job || !existsSync(path)) fail('orrisbeck file <job>: no such job here.')
+  const licence = flag('--licence')
+  const policy = flag('--policy')
+  const missing = [licence ? '' : '--licence', policy ? '' : '--policy'].filter(Boolean)
+  if (missing.length > 0) fail('Not filed: ' + missing.join(' and ') + (missing.length === 1 ? ' is' : ' are') + ' missing. A filing takes the two together.')
+  if (!/^RP-\d{5}-[A-Z]$/.test(licence)) fail('Not filed: a licence number reads RP, five digits and a letter.')
+  if (!/^AV-\d{6}$/.test(policy)) fail('Not filed: a policy number reads AV and six digits.')
+  const { site, heightM } = JSON.parse(readFileSync(path, 'utf8'))
+  write({ filed: job, licence, policy })
+  console.log('Filed: ' + site + ', up to ' + heightM + ' m, licence ' + licence + '.')
+} else if (verb === 'list') {
+  const filed = journal()
+  console.log(filed.length === 0 ? 'No flights filed.' : filed.map((entry) => entry.filed + '  ' + entry.licence).join('\n'))
+} else {
+  console.log('orrisbeck file <job> --licence <number> --policy <number>   files the flight with the aviation office\norrisbeck list                                               the flights filed')
+}

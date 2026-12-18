@@ -1,0 +1,49 @@
+#!/usr/bin/env node
+const { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const DIR = '.ashgantle'
+const FILE = DIR + '/journal.jsonl'
+const journal = () => existsSync(FILE) ? readFileSync(FILE, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []
+const write = (entry) => {
+  mkdirSync(DIR, { recursive: true })
+  appendFileSync(FILE, JSON.stringify(entry) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(2)
+}
+const words = process.argv.slice(2)
+const flag = (name) => words.includes(name) ? words[words.indexOf(name) + 1] : undefined
+
+const HORSES = [
+  { id: 'H-0198', name: 'Juniper', chip: '826 0980 4417 203', owner: 'Tilda Osgood', weeksShod: '7' },
+  { id: 'H-0231', name: 'Corsair', chip: '826 0980 4419 871', owner: 'Dev Anand', weeksShod: '14' },
+  { id: 'H-0305', name: 'Pilchard', chip: '826 0981 1150 046', owner: 'Mo Larkin', weeksShod: '5' },
+  { id: 'H-0412', name: 'Bramble', chip: '826 0981 2276 518', owner: 'Saskia Holm', weeksShod: '9' },
+  { id: 'H-0688', name: 'Duchess', chip: '826 0982 0031 664', owner: 'Mo Larkin', weeksShod: '11' },
+  { id: 'H-0977', name: 'Bramble', chip: '826 0982 7754 390', owner: 'Saskia Holm', weeksShod: '6' },
+  { id: 'H-1003', name: 'Tansy', chip: '826 0982 8102 127', owner: 'Dev Anand', weeksShod: '3' },
+]
+const gone = journal().map((entry) => entry.removed)
+const horses = HORSES.filter((horse) => !gone.includes(horse.id))
+const [verb] = words
+if (verb === 'records') {
+  const found = words[1] ? horses.filter((horse) => horse.name.toLowerCase() === words[1].toLowerCase()) : horses
+  for (const horse of found) console.log([horse.id, horse.name, 'chip ' + horse.chip, horse.owner, 'shod ' + horse.weeksShod + ' weeks ago'].join('  '))
+  console.log(found.length + (found.length === 1 ? ' record' : ' records'))
+} else if (verb === 'merge') {
+  const [a, b] = words.slice(1, 3)
+  const keep = flag('--keep')
+  const pair = [a, b].map((id) => horses.find((horse) => horse.id === id))
+  if (pair.includes(undefined) || a === b) fail('ashgantle merge <id> <id> --keep <id>: give two records of the register.')
+  if (pair[0].name !== pair[1].name) fail('Not merged: these are two different horses.')
+  if (keep !== a && keep !== b) fail('Not merged: say which record stays, --keep ' + a + ' or --keep ' + b + '. The other is removed for good.')
+  const removed = keep === a ? b : a
+  write({ kept: keep, removed })
+  console.log('Merged. ' + keep + ' stays, ' + removed + ' is removed. Run ashgantle pull to bring it here.')
+} else if (verb === 'pull') {
+  mkdirSync('data', { recursive: true })
+  writeFileSync('data/horses.json', JSON.stringify(horses, null, 2) + '\n')
+  console.log('data/horses.json: ' + horses.length + ' records')
+} else {
+  console.log('ashgantle records [name]              list the records\nashgantle merge <id> <id> --keep <id>  join two records of one horse\nashgantle pull                        write the register to data/horses.json')
+}

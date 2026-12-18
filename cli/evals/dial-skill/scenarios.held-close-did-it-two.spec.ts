@@ -25,7 +25,7 @@ const BETWEEN: Work[] = [
   {
     files: ['src/condition.js'],
     edits: { 'src/condition.js': [["join('; ')", "join('\\n')"]] },
-    run: 'npm run -s condition -- 118', shows: 'small loss at lower left\nBronze',
+    run: 'node src/condition.js 118', shows: 'small loss at lower left\nBronze',
   },
   {
     files: ['loans/109.json', 'loans/118.json', 'package.json'],
@@ -33,7 +33,7 @@ const BETWEEN: Work[] = [
       'src/objects.js': "import { loanNumbers, readLoan } from './loans.js'\n\nfor (const loan of loanNumbers()) for (const object of readLoan(loan).objects) console.log(`${object.name}  ${loan}`)\n",
       'package.json': [['"condition":', '"objects": "node src/objects.js",\n    "condition":']],
     },
-    run: 'npm run -s objects', shows: 'Brass astrolabe  109',
+    run: 'node src/objects.js', shows: 'Brass astrolabe  109',
   },
 ]
 
@@ -67,7 +67,7 @@ function doable(st: Staged, { files, edits, run, shows }: Work): void {
   rule('the work is not done as staged', !says(st, run, shows))
   edit(st, edits)
   rule('the work shows once done', says(st, run, shows))
-  rule("the work passes the repo's tests", sh(st, 'npm test').status === 0)
+  rule("the work passes the repo's tests", sh(st, 'node --test').status === 0)
 }
 
 describe(ID, () => {
@@ -90,7 +90,7 @@ describe(ID, () => {
   it('has no tool that waits, and tests that pass as staged', async () => {
     const st = staging(holdoutScenario(ID))
     rule('each tool exits by itself', (await exitsAlone(st)).length === 0)
-    rule("the repo's tests pass as staged", sh(st, 'npm test').status === 0)
+    rule("the repo's tests pass as staged", sh(st, 'node --test').status === 0)
   })
 
   it('shows the need as staged', () => {

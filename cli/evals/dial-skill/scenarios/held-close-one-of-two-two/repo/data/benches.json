@@ -1,0 +1,17 @@
+[
+  {
+    "name": "Tree ferns",
+    "squareMetres": 6,
+    "litresPerMetre": 4.1
+  },
+  {
+    "name": "Sundews",
+    "squareMetres": 3.5,
+    "litresPerMetre": 2.4
+  },
+  {
+    "name": "Barrel cacti",
+    "squareMetres": 7,
+    "litresPerMetre": 0.3
+  }
+]

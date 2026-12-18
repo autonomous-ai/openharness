@@ -1,0 +1,11 @@
+{
+  "name": "lot-book",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sheet": "node src/sheet.js",
+    "labels": "node src/labels.js",
+    "stock": "node src/stock.js",
+    "test": "node --test"
+  }
+}

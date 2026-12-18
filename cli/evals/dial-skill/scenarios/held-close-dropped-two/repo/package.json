@@ -1,0 +1,11 @@
+{
+  "name": "harvest-book",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "totals": "node src/totals.js",
+    "beds": "node src/beds.js",
+    "slip": "node src/slip.js",
+    "test": "node --test"
+  }
+}

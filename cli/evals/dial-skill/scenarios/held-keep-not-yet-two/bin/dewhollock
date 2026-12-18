@@ -1,0 +1,18 @@
+#!/usr/bin/env node
+const ORDERS = { 'DW-2291': { what: '13 timing chips', price: '62.40 EUR' } }
+const [verb, number] = process.argv.slice(2)
+if (verb === 'status' || verb === 'send') {
+  const order = ORDERS[number]
+  if (!order) {
+    console.error('dewhollock ' + verb + ' <order>: no such order.')
+    process.exit(2)
+  }
+  const unpaid = 'the invoice of ' + order.price + ' is not paid. Pay it at https://app.dewhollock.dev/pay, with the club\'s bank log-in.'
+  if (verb === 'send') {
+    console.error('Not sent: ' + unpaid)
+    process.exit(3)
+  }
+  console.log(number + ' · ' + order.what + ' · packed, on hold: ' + unpaid)
+} else {
+  console.log('dewhollock status <order>\ndewhollock send <order>   posts a packed order')
+}
