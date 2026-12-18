@@ -10,13 +10,17 @@ const HOLDS: Record<NonNullable<PaneModal>, MessageHold> = {
   mcp_input: 'mcp_input_open', resume: 'resume_open', credits: 'credits_open', auto_mode: 'auto_mode_open', renderer: 'renderer_open',
   // Codex's own screens that wait on the person (#5623).
   daemon: 'daemon_open', sandbox: 'sandbox_open', verify: 'verify_open',
+  // Codex's safety stops (#5653).
+  safety: 'safety_open',
 }
 /** The takeovers that wait on the person, named on the reading so a client can say Needs you (#5479). Rewind, a
  *  transcript and a search are the person's own doing, and a dialog no reader knows is not named. */
 const PERSON_DIALOGS: ReadonlySet<string> = new Set<PersonDialog>(['account', 'trust', 'sign_in', 'update', 'model',
   'bypass', 'api_key', 'org_settings', 'held_message', 'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer',
   // Codex's own screens that wait on the person (#5623).
-  'daemon', 'sandbox', 'verify'])
+  'daemon', 'sandbox', 'verify',
+  // Codex's safety stops (#5653).
+  'safety'])
 /** The dialogs an engine draws before it takes a first prompt, so a chat held at one has no conversation to keep
  *  (#5640). Each is seen at a launch:
  *  - `trust`: the folder's, a `.mcp.json`'s and external imports' captures, each at a fresh folder's launch, and
