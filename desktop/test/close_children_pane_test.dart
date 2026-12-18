@@ -434,8 +434,10 @@ void main() {
       daemon.children = (_, _) => asked.future;
     }
 
-    bool typing(WidgetTester tester) =>
-        tester.widget<TerminalView>(find.byType(TerminalView)).focusNode!.hasFocus;
+    bool typing(WidgetTester tester) => tester
+        .widget<TerminalView>(find.byType(TerminalView))
+        .focusNode!
+        .hasFocus;
 
     testWidgets('closing a pane', (tester) async {
       holdAsk();

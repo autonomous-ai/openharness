@@ -731,9 +731,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           if (!mounted) return null;
           final warned = warning == null
               ? const CloseChildrenResult(CloseChildren.none)
-              : await _modal(
-                  () => showChildrenWarning(context, app, warning),
-                );
+              : await _modal(() => showChildrenWarning(context, app, warning));
           if (warned.choice == CloseChildren.cancel) return null;
           final error = await app.pauseAgent(
             session.machineId,

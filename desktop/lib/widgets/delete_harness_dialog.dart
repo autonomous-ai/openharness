@@ -40,12 +40,7 @@ Future<void> confirmDeleteHarness(
   Future<void> prompts() async {
     final warned = warning == null
         ? const CloseChildrenResult(CloseChildren.none)
-        : await showChildrenWarning(
-            context,
-            notifier,
-            warning,
-            keymap: keymap,
-          );
+        : await showChildrenWarning(context, notifier, warning, keymap: keymap);
     if (warned.choice == CloseChildren.cancel || !context.mounted) return;
     await showTerminalPrompt<void>(
       context,
