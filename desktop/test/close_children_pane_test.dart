@@ -56,6 +56,12 @@ class _Daemon extends WsConn {
     return {'closed': true};
   }
 
+  /// Each Agent Messages request's payload, in order.
+  List<Map<String, dynamic>> get messages => [
+    for (final (type, payload) in sent)
+      if (type == 'agent_messages') payload,
+  ];
+
   /// The asks, keeps and closes sent, in order: Agent Messages by action
   /// (`:drop` for Close all's), `agent_close` by mode.
   List<String> get steps => [
@@ -219,7 +225,7 @@ void main() {
       'close:inspect',
       'close:idle',
     ]);
-    expect(daemon.sent[1].$2['agentIds'], ['a0']);
+    expect(daemon.messages[1]['agentIds'], ['a0']);
     expect(app.allPanes, isEmpty);
     // A computer that did not keep them is said where the pane says its own.
     expect(
@@ -319,9 +325,9 @@ void main() {
         findsOneWidget,
       );
       expect(daemon.steps, ['children']);
-      expect(daemon.sent.single.$2['agentIds'], ['a0', 'a1']);
+      expect(daemon.messages.single['agentIds'], ['a0', 'a1']);
       expect(studio.steps, ['children']);
-      expect(studio.sent.single.$2['agentIds'], ['s0']);
+      expect(studio.messages.single['agentIds'], ['s0']);
       await tester.tap(_button('Close all'));
       await tester.pumpAndSettle();
       expect(daemon.steps.where((s) => s == 'children'), hasLength(1));

@@ -33,6 +33,7 @@ import '../logging/debug_surface.dart';
 import '../models/api_connections_controller.dart' show agentOnApiModel;
 import '../models/models_panel.dart';
 import '../models/model_search_catalog.dart';
+import '../widgets/close_children_dialog.dart';
 import '../widgets/resting_section.dart'
     show confirmStopInUse, confirmSwitchAnyway;
 import '../widgets/finger_target.dart';
@@ -2866,11 +2867,28 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (restoreEntry) await _ensureEmptyEntry();
   }
 
+  /// Before a close stops [targets], the harnesses they started are closed
+  /// or kept as the person picks (#5704). False when the person cancelled, or
+  /// when the warning could not open: children never close without it.
+  Future<bool> _warnChildren(List<(String, Agent)> targets) async {
+    CloseChildrenResult? result;
+    await _dialog(() async {
+      result = await warnChildren(context, app, targets, keymap: _keymap);
+    }, restoreEntry: false);
+    final chosen = result;
+    if (chosen == null || chosen.choice == CloseChildren.cancel) return false;
+    if (chosen.notKept.isNotEmpty) {
+      _showPaneActionHint(chosen.notKept.join(' '));
+    }
+    return true;
+  }
+
   Future<bool> _reviewSessionClose(
     List<(String, Agent)> targets, {
     String? tabName,
     bool Function(String machineId, String agentId)? canStop,
   }) async {
+    if (!await _warnChildren(targets) || !mounted) return false;
     final requests = [
       for (final (machine, agent) in targets)
         app.prepareSessionClose(machine, agent),
@@ -6566,6 +6584,18 @@ class _SwarmScreenState extends State<SwarmScreen> {
           agentId = search.agentSelectionId;
       if (machineId == null || agentId == null) return;
       _closeSearch(restoreFocus: true);
+      // The switch stops the old run, and with it what that run started.
+      if (!choice.destination.addsClaudeAccount) {
+        final agent = app
+            .stateOf(machineId)
+            ?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull;
+        if (agent != null && !await _warnChildren([(machineId, agent)])) {
+          return;
+        }
+        if (!mounted) return;
+      }
       final error = choice.destination.addsClaudeAccount
           ? await app.addClaudeAccount(machineId, agentId)
           : await app.changeAgent(
