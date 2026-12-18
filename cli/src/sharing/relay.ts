@@ -55,6 +55,15 @@ export const RELAY_MESSAGES_PER_SECOND = 60
 /** How many messages, a binary frame's pieces each counted, may be waiting to leave when input comes; past it that
  *  input is refused whole and the window told it failed. 256 pieces are 8 MiB, four seconds at this pace. */
 const QUEUED_INPUT_MAX = 256
+/** The longest id a window names in a Chat request, and the longest request id this relay's own answer carries back: as
+ *  Share takes one (guestStreams.ts). */
+const ID_MAX = 128
+const isId = (value: unknown): value is string => typeof value === 'string' && value.length <= ID_MAX
+/** A JSON frame's JSON, at most. Sealed with its 16-byte tag, in base64 and in `observer_input` with the largest
+ *  counter, 48,128 bytes are 64,282, 1,254 under the server's 64 KiB a message (backend observerWs.ts), past which it
+ *  closes the whole window. A Chat message's own bound (input.ts `CHAT_SEND_MAX_BYTES`) leaves the frame's other fields
+ *  free, and no other frame has one. */
+const FRAME_MAX_BYTES = 47 * 1024
 /** Anything waiting to leave, at most, in messages. Acks and sizes fold into one a stream, scrolls into the one before
  *  them, and the other frames come one a person's action, so only a broken window queues this many; it is closed, as
  *  the server would have closed it. */
@@ -117,9 +126,10 @@ export class HarnessShareRelay {
       if (!taking.delete(requestId)) return
       sink.sendFrame({ type: 'terminal_error', payload: { requestId, code: 'VIEW_ONLY' } })
     }
-    /** A window's request answered here, never sent on: its `<type>_result` with the code. */
+    /** A window's request answered here, never sent on: its `<type>_result` with the code, and its request id when it is
+     *  one this relay takes. */
     const answer = (type: string, requestId: unknown, error: string) =>
-      sink.sendFrame({ type: `${type}_result`, payload: { requestId, error } })
+      sink.sendFrame({ type: `${type}_result`, payload: { ...(isId(requestId) ? { requestId } : {}), error } })
     /** Chat sends queued or sent and not yet answered by the owner, answered here when dropped, as Take control is. */
     const sending = new Set<unknown>()
     const unsent = (requestId: unknown) => { if (sending.delete(requestId)) answer(CHAT_SEND, requestId, 'VIEW_ONLY') }
@@ -299,11 +309,14 @@ export class HarnessShareRelay {
           sink.sendFrame({ type: 'terminal_error', payload: { requestId: payload.requestId, code: 'VIEW_ONLY' } }); return
         }
         if (!(writable ? WRITE_FRAMES : READ_FRAMES).has(type)) { answer(type, payload.requestId, 'VIEW_ONLY'); return }
-        // The server closes the whole window at a message past 64 KiB: a Chat message too long for one is refused here,
-        // and the owner checks the same bound again.
-        if (type === CHAT_SEND && chatContentError(payload.content) === 'TOO_LARGE') {
-          answer(type, payload.requestId, 'TOO_LARGE'); return
+        // A Chat request whose ids or content no window sends goes no further (the owner checks its content again), and
+        // nor does any frame the server would close the whole window for.
+        if (type === CHAT_READ || type === CHAT_SEND) {
+          const error = !isId(payload.requestId) || !isId(payload.agentId) ? 'INVALID'
+            : type === CHAT_SEND ? chatContentError(payload.content) : null
+          if (error) { answer(type, payload.requestId, error); return }
         }
+        if (Buffer.byteLength(JSON.stringify(frame)) > FRAME_MAX_BYTES) { answer(type, payload.requestId, 'TOO_LARGE'); return }
         // An open goes as the window sent it: one with no `takeover` key, as every older Desktop opens, is read on the
         // owner's read path, so an old Desktop behind this relay stays read only (#5035, answer 3).
         if (!input) { post('observer_frame', frame); return }
