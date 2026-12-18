@@ -1483,6 +1483,19 @@ describe('owner authority and read-only observation', () => {
         expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
       })
 
+      // A newest turn with no cursor (A6) gives no mark yet: nothing is shown, which is no failure of Harness's. The phone
+      // says unavailable as "Update Harness on the owner's computer".
+      it('answers a read an empty page while its mark finds no cursor, and marks it once one comes', async () => {
+        sessions.s = [{ cursor: '', events: [{ type: 'user_message', payload: { content: 'ask' } }] }]
+        unmarked()
+        const ken = await connect()
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toBeNull()
+        add('c1')
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+      })
+
       it('answers a page the daemon could not read as unavailable: a newest page lets go of the window, a page back keeps its live', async () => {
         add('c1')
         await invite()
