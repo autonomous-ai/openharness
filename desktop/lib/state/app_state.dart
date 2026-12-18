@@ -20520,7 +20520,9 @@ class AppNotifier extends ChangeNotifier {
       'creationId': clone.deskCreationId,
       'repository': clone.repository,
       'engine': clone.engine,
-      'index': index,
+      // Past the cap (tiles the desk has not taken yet stand before it) is
+      // the end: an index its schema refuses would take the tile off the desk.
+      'index': min(index, deskMaxPanes),
     });
   }
 
