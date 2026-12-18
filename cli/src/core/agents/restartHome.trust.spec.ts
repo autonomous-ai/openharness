@@ -88,6 +88,20 @@ it.each([
   expect(readFileSync(join(b, file), 'utf8')).toBe(text)
 })
 
+it.each([
+  ['no settings of its own', null], ['settings of its own', '{"permissions": {"allow": ["Bash(ls)"]},   "disabledMcpjsonServers": ["mail"]}'],
+])('a project with %s keeps them as they are: an MCP server from a folder above, approved in the old home alone, is not turned off', async (_what, own) => {
+  const above = join(root, 'above'), cwd = join(above, 'project'), settings = join(cwd, '.claude', 'settings.local.json')
+  mkdirSync(join(cwd, '.claude'), { recursive: true })
+  write(join(above, '.mcp.json'), { mcpServers: { notes: { command: 'notes' } } })
+  write(join(a, 'settings.json'), { enabledMcpjsonServers: ['notes'] })
+  if (own !== null) writeFileSync(settings, own)
+  write(join(a, '.claude.json'), accepted(cwd)); write(join(b, '.claude.json'), {})
+  expect((await move('claude', { cwd })).ok).toBe(true)
+  expect(JSON.parse(readFileSync(join(b, '.claude.json'), 'utf8')).projects[cwd].hasTrustDialogAccepted).toBe(true)
+  expect(existsSync(settings) ? readFileSync(settings, 'utf8') : null).toBe(own)
+})
+
 it('a home its engine never ran in gets no settings file, and a harness with no folder no trust', async () => {
   write(join(a, '.claude.json'), accepted(work))
   expect((await move('claude', { cwd: null })).ok).toBe(true)
