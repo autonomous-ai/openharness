@@ -10,8 +10,9 @@ import { fakeCore } from '../testing/fakeCore.js'
 import { Ledger, ledgerPath, type Told } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
 import { messagesRpc, NotSentError, refusalOf } from '../messages/rpc.js'
-import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, type AgentCleanupDeps } from './agentCleanup.js'
+import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, type AgentCleanupDeps } from './agentCleanup.js'
 import { processLockIdentity } from '../lib/processLiveness.js'
+import { addStarterStop, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 
 // Pass-through, recording each call that opens, writes or renames a file by its name.
 const disk = vi.hoisted(() => ({ events: [] as string[][] }))
@@ -70,9 +71,13 @@ function setup(sessions: RegisteredSession[], quietFor: Record<string, number | 
   const waited: number[] = []
   // Every other computer hears a stop: no spec opens a socket.
   const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => ({ heard: true }))
+  // The starters file's watch, fired by hand: no spec holds a real one.
+  let changed: (() => void) | null = null
+  const watch = vi.fn((_path: string, heard: () => void) => { changed = heard; return () => { changed = null } })
   const cleanup = createAgentCleanup(core, { now: () => clock, log, every: (_ms, run) => { tick = run; return () => { tick = null } },
-    wait: async (ms) => { waited.push(ms) }, ask, ...over })
-  return { cleanup, core, closeStarted, lastActivity, log, waited, ask, hub, stopped: hub.stopped, advance: (ms: number) => { clock += ms }, tick: () => tick }
+    wait: async (ms) => { waited.push(ms) }, ask, watch, ...over })
+  return { cleanup, core, closeStarted, lastActivity, log, waited, ask, watch, fire: () => changed!(), watching: () => changed !== null, hub,
+    stopped: hub.stopped, advance: (ms: number) => { clock += ms }, tick: () => tick }
 }
 
 /** Lets the closes a notice started finish. */
@@ -374,6 +379,187 @@ describe('telling the other computers a starter stopped (#5693)', () => {
     await t.cleanup.closeStartedBy('lead')
     expect(vi.mocked(messagesRpc).mock.calls).toEqual([[{ port: env.PORT, dataDir: dir, machineId: 'm-b' }, stopOf('lead'), ACROSS_MS]])
     expect(lines(t.log)).toEqual(['[agent-cleanup] told 1 other computer'])
+  })
+})
+
+// The other side: this computer hears that a starter on another computer stopped (the messages service writes it in the
+// starters file), and closes what that starter started here by its own record (#5693).
+describe('closing what a starter on another computer started (#5693)', () => {
+  /** A's time of the stop, within the 24 hours the file keeps it. */
+  const STOP = NOW - 10 * MIN
+  /** [by] on [byMachine] started [child] here at [at], on A's clock. */
+  const started = (at: number, by: string, child: string, byMachine = 'm-a') =>
+    new Ledger(ledgerPath(dir)).append({ at, depth: 1, by: { machineId: byMachine, agentId: by, name: by, engine: 'claude' },
+      child: { machineId: 'm-b', agentId: child, name: child } })
+  /** A harness an agent on another computer started: this computer's core drops a starter it does not run. */
+  const far = (agentId: string, over: Partial<RegisteredSession> = {}) => row(agentId, { startedBy: 'agent', ...over })
+  const stopOf = (agentId: string, at = STOP): StarterStop => ({ machineId: 'm-a', agentId, at })
+  const say = (stop: StarterStop) => addStarterStop(dir, stop, NOW)
+  const lines = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(([line]) => line as string)
+
+  it('closes the harnesses a starter on another computer started before its stop, once the file says so (#5693)', async () => {
+    started(STOP - 5 * MIN, 'lead', 'kid1')
+    // Started after the stop, by the starter resumed since: not the stop's.
+    started(STOP + 5 * MIN, 'lead', 'late')
+    const t = setup([far('kid1'), far('late')])
+    say(stopOf('lead'))
+    t.fire()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    expect(lines(t.log)).toEqual(['[agent-cleanup] closed kid1: the harness that started it on another computer was closed. Its conversation is kept.'])
+  })
+
+  it('never closes one the person typed into or started, one whose latest line names another starter, or one whose row names a starter here', async () => {
+    for (const child of ['kid1', 'joined', 'mine', 'handed', 'here']) started(STOP - 5 * MIN, 'lead', child)
+    started(STOP - 4 * MIN, 'other', 'handed')
+    // Another computer's starter of the same id is not the stop's.
+    started(STOP - 5 * MIN, 'lead', 'theirs', 'm-c')
+    const t = setup([far('kid1'), far('joined'), row('mine'), far('handed'), kid('here', { parentAgentId: 'lead-here' }), far('theirs'), far('unknown')])
+    t.cleanup.port.typed('joined')
+    say(stopOf('lead'))
+    t.fire()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+  })
+
+  it('heard twice closes once, and another stop later does not close again what the person resumed', async () => {
+    started(STOP - 5 * MIN, 'lead', 'kid1')
+    const sessions = [far('kid1')]
+    const t = setup(sessions)
+    say(stopOf('lead'))
+    t.fire()
+    t.fire()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    // The person resumed it to read it: a new run. Another starter's stop rewrites the file.
+    sessions.push(far('kid1', { processIdentity: { pid: 2, startMarker: 'b', executable: 'claude' } }))
+    say(stopOf('other', STOP + MIN))
+    t.fire()
+    await settle()
+    expect(t.closeStarted).toHaveBeenCalledTimes(1)
+  })
+
+  it('reads the file as it first reaches its core, and at a minute look when a watch event was lost', async () => {
+    started(STOP - 5 * MIN, 'lead', 'kid1')
+    started(STOP - 5 * MIN, 'lead2', 'kid2')
+    say(stopOf('lead'))
+    const t = setup([far('kid1'), far('kid2')])
+    await t.cleanup.onCoreReady()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    // A stop the watch did not hear: a second onCoreReady reads nothing, the minute look does.
+    say(stopOf('lead2'))
+    await t.cleanup.onCoreReady()
+    expect(t.closeStarted).toHaveBeenCalledTimes(1)
+    t.tick()!()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now'], ['kid2', 'now']])
+  })
+
+  it('marks nothing while the core cannot say, and closes once it can', async () => {
+    started(STOP - 5 * MIN, 'lead', 'kid1')
+    let answers = false
+    const t = setup([far('kid1')], {}, { refresh: async () => answers })
+    say(stopOf('lead'))
+    t.fire()
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    // Nothing changed in the file since: the minute look passes again, as the last pass could not close by it.
+    answers = true
+    t.tick()!()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+  })
+
+  it('tries a close three times, then says it once', async () => {
+    started(STOP - 5 * MIN, 'lead', 'stuck')
+    started(STOP - 5 * MIN, 'lead', 'blip')
+    const refuse: Record<string, AgentCloseResult> = { stuck: { error: 'CLOSE_FAILED' }, blip: { error: 'IDENTITY_UNAVAILABLE' } }
+    const t = setup([far('stuck'), far('blip')], {}, { refuse, wait: async (ms) => { t.waited.push(ms); delete refuse.blip } })
+    say(stopOf('lead'))
+    t.fire()
+    await settle()
+    expect(t.closeStarted.mock.calls.filter(([id]) => id === 'stuck')).toHaveLength(CASCADE_TRIES)
+    expect(t.closeStarted.mock.calls.filter(([id]) => id === 'blip')).toHaveLength(2)
+    expect(t.waited).toEqual(Array(CASCADE_TRIES - 1).fill(CASCADE_RETRY_MS))
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] closed blip: the harness that started it on another computer was closed. Its conversation is kept.',
+      '[agent-cleanup] could not close stuck (the harness that started it on another computer was closed): CLOSE_FAILED',
+    ])
+    // Said once: the file heard again tries it no more.
+    t.fire()
+    await settle()
+    expect(t.closeStarted).toHaveBeenCalledTimes(CASCADE_TRIES + 2)
+    // One that failed otherwise is said, and the next stop is still heard.
+    const failing = setup([], {}, { refresh: async () => { throw new Error('the core is gone') } })
+    failing.fire()
+    await settle()
+    expect(failing.log).toHaveBeenCalledWith('[agent-cleanup] could not close what a starter on another computer started: Error')
+  })
+
+  it('makes the file at its start and watches it', async () => {
+    const t = setup([])
+    expect(JSON.parse(readFileSync(starterStopsPath(dir), 'utf8'))).toEqual({ version: 1, starters: [] })
+    expect(t.watch.mock.calls).toEqual([[starterStopsPath(dir), expect.any(Function)]])
+    t.cleanup.port.stop()
+    expect(t.watching()).toBe(false)
+    // Not made (a folder where it goes): said, and the minute look stands in for the watch.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const blocked = mkdtempSync(join(tmpdir(), 'agent-cleanup-blocked-'))
+    mkdirSync(starterStopsPath(blocked))
+    const sessions = [far('kid1')]
+    const log = vi.fn()
+    const ticks: Array<() => void> = []
+    const core = fakeCore({ dataDir: blocked, agents: { live: vi.fn(() => [...sessions]), closeStarted: vi.fn(async (): Promise<AgentCloseResult> => ({ closed: true })) } })
+    try {
+      createAgentCleanup(core, { now: () => NOW, log, every: (_ms, run) => { ticks.push(run); return () => {} }, watch: () => () => {} })
+      expect(log.mock.calls).toEqual([['[agent-cleanup] could not make the starters file: StateFileUnreadable']])
+      // A folder there is not read, and nothing there is not looked at again: once the file is there, it is read.
+      ticks[0]!()
+      await settle()
+      rmSync(starterStopsPath(blocked), { recursive: true })
+      ticks[0]!()
+      await settle()
+      new Ledger(ledgerPath(blocked)).append({ at: STOP - MIN, depth: 1, by: { machineId: 'm-a', agentId: 'lead', name: 'lead', engine: 'claude' },
+        child: { machineId: 'm-b', agentId: 'kid1', name: 'kid1' } })
+      addStarterStop(blocked, stopOf('lead'), NOW)
+      ticks[0]!()
+      await settle()
+      expect(core.agents.closeStarted).toHaveBeenCalledWith('kid1', 'now')
+    } finally { rmSync(blocked, { recursive: true, force: true }) }
+    expect(warn).toHaveBeenCalled()
+  })
+
+  it('closes by the file at once in the core\'s own process', async () => {
+    // It reads the file by the real clock: a stop within its 24 hours.
+    const at = Date.now() - MIN
+    started(at - MIN, 'lead', 'kid1')
+    addStarterStop(dir, stopOf('lead', at), Date.now())
+    const closeStarted = vi.fn(async (): Promise<AgentCloseResult> => ({ closed: true }))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const ports = emptyPorts()
+    startAgentCleanup(fakeCore({ dataDir: dir, agents: { live: vi.fn(() => [far('kid1')]), closeStarted } }), ports)
+    await vi.waitFor(() => expect(closeStarted).toHaveBeenCalledWith('kid1', 'now'))
+    ports.agentCleanup!.stop()
+  })
+
+  it(`forgets the oldest of the stops it handled past ${HANDLED_MAX}`, async () => {
+    expect(HANDLED_MAX).toBe(1_088)
+    const t = setup([])
+    // Written whole, 64 at a time, as the file holds them: the first stop is the oldest handled.
+    const starters = Array.from({ length: HANDLED_MAX + 1 }, (_, i) => stopOf(`s${i}`, STOP + i))
+    for (let i = 0; i < starters.length; i += 64) {
+      writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: starters.slice(i, i + 64) }))
+      t.fire()
+      await settle()
+    }
+    // Both said again: the oldest is forgotten and closes what it started; the second oldest is still handled.
+    started(STOP - MIN, 's0', 'kid0')
+    started(STOP - MIN, 's1', 'kid1')
+    ;(t.core.agents.live as ReturnType<typeof vi.fn>).mockReturnValue([far('kid0'), far('kid1')])
+    writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: starters.slice(0, 2) }))
+    t.fire()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid0', 'now']])
   })
 })
 
@@ -682,7 +868,7 @@ describe('what the cleanup keeps and how it runs', () => {
     const core = fakeCore({ dataDir: join(blocked, 'data') })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const log = vi.fn()
-    createAgentCleanup(core, { log, every: () => () => {} }).port.typed('kid')
+    createAgentCleanup(core, { log, every: () => () => {}, watch: () => () => {} }).port.typed('kid')
     expect(log).toHaveBeenCalledWith(expect.stringMatching(/^\[agent-cleanup\] could not keep which harnesses the person joined: E[A-Z]+$/))
   })
 
@@ -724,7 +910,7 @@ describe('what the cleanup keeps and how it runs', () => {
     const core = fakeCore({ dataDir: dir, agents: { live: vi.fn(() => sessions) } })
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     let clock = NOW
-    const cleanup = createAgentCleanup(core, { every: () => () => {}, wait: async () => {}, now: () => clock })
+    const cleanup = createAgentCleanup(core, { every: () => () => {}, wait: async () => {}, now: () => clock, watch: () => () => {} })
     await cleanup.look()
     clock += IDLE_CLOSE_MS
     await cleanup.look()
