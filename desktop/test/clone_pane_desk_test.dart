@@ -1128,6 +1128,55 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('the connection drops just after Start: the tile goes on the '
+        'desk once it is back, while the clone runs', (tester) async {
+      final desk = _BoundedDesk();
+      final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+      await _sync(tester, app);
+      final tabId = app.activeSwarmId;
+      machine.holdsEarly = true;
+      unawaited(
+        app.createAgent(
+          'm',
+          engine: 'codex',
+          folder: '',
+          projectFolder: ProjectFolderRequest.remote(
+            GitHubRepository.parse('owner/big-repo')!,
+          ),
+          swarmId: tabId,
+        ),
+      );
+      await tester.pump();
+      // The start had arrived; neither answer did.
+      final dropped = Exception('WS disconnected');
+      machine.clones.single.$2.completeError(dropped);
+      machine.early.single.$2.completeError(dropped);
+      await tester.pump();
+      for (var i = 1; i <= 3; i++) {
+        machine.watches.last.$2.complete({
+          'revision': i,
+          'clone': {'phase': 'receiving', 'percent': i},
+        });
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      await _sync(tester, app);
+      expect(_order(app, tabId), ['a0', 'clone']);
+      expect(cloneOps(desk), isEmpty);
+
+      await tester.pump(const Duration(milliseconds: 500));
+      final id = machine.clones.single.$1['creationId'];
+      machine.statuses.single.$2.complete({
+        'creationId': id,
+        'state': 'pending',
+      });
+      await _sync(tester, app);
+      expect(desk.tab(tabId)!.clones.single.creationId, id);
+      expect(cloneOps(desk), ['clone.add']);
+      await tester.pump(const Duration(minutes: 1));
+      expect(machine.statuses, hasLength(1), reason: 'held: asked no more');
+      await _quit(tester, [(app, machine)]);
+    });
+
     testWidgets('an answer asked before the add cannot drop the new entry', (
       tester,
     ) async {

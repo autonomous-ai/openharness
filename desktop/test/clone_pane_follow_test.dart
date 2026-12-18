@@ -70,17 +70,18 @@ Map<String, dynamic> _watch(int revision, String? phase, {int? percent}) => {
 void main() {
   late _Machine machine;
   late List<Map<String, dynamic>> created;
-  var cancelled = 0;
+  var cancelled = 0, held = 0;
 
   ClonePaneFollow follow() {
     machine = _Machine();
     created = [];
-    cancelled = 0;
+    cancelled = held = 0;
     return ClonePaneFollow(
       clone: _clone(),
       request: machine.request,
       onCreated: created.add,
       onCancelled: () => cancelled++,
+      onHeld: () => held++,
     );
   }
 
@@ -146,6 +147,88 @@ void main() {
       machine.last.answer.complete({'state': 'missing'});
       async.flushMicrotasks();
       expect(f.failure?.code, 'missing');
+      f.dispose();
+    });
+  });
+
+  // A clone seen running is not its start held: the desk waits for that word.
+  test('neither the create nor the first status answered: the status is asked '
+      'beside the watch, at the gaps, until the machine holds the start', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      final dropped = Exception('WS disconnected');
+      machine.last.answer.completeError(dropped);
+      machine.early.single.answer.completeError(dropped);
+      async.flushMicrotasks();
+      List<_Asked> asked(String type) => [
+        for (final request in machine.asked)
+          if (request.type == type) request,
+      ];
+      var percent = 0;
+      void clones() {
+        final watch = asked('project_clone_watch').last;
+        expect(watch.answer.isCompleted, isFalse, reason: 'one at a time');
+        percent++;
+        watch.answer.complete(_watch(percent, 'receiving', percent: percent));
+        async.flushMicrotasks();
+      }
+
+      clones();
+      var statuses = 0;
+      for (final gap in const [500, 1000, 2000, 4000, 10000, 10000]) {
+        async.elapse(Duration(milliseconds: gap - 1));
+        clones();
+        expect(asked('agent_create_status'), hasLength(statuses));
+        async.elapse(const Duration(milliseconds: 1));
+        expect(asked('agent_create_status'), hasLength(++statuses));
+        // None beside one that is still out.
+        async.elapse(const Duration(seconds: 9));
+        clones();
+        expect(asked('agent_create_status'), hasLength(statuses));
+        expect(held, 0);
+        if (statuses == 6) break;
+        asked('agent_create_status').last.answer.completeError(dropped);
+        async.flushMicrotasks();
+      }
+      asked('agent_create_status').last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      expect(held, 1);
+      for (var i = 0; i < 6; i++) {
+        async.elapse(const Duration(seconds: 10));
+        clones();
+      }
+      expect(asked('agent_create_status'), hasLength(statuses));
+      expect(f.progress?.percent, percent);
+
+      // Its end is asked about from the first gap again.
+      asked('project_clone_watch').last.answer
+          .complete(_watch(percent + 1, 'done'));
+      async.flushMicrotasks();
+      asked('agent_create_status').last.answer.complete({'state': 'pending'});
+      async.elapse(const Duration(milliseconds: 500));
+      expect(asked('agent_create_status'), hasLength(statuses + 2));
+      f.dispose();
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('missing from a status asked before a create that is never answered is '
+      'asked again', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.completeError(TimeoutException('create'));
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(1, 'receiving', percent: 1));
+      async.flushMicrotasks();
+      machine.early.single.answer.complete({'state': 'missing'});
+      async.elapse(const Duration(milliseconds: 500));
+      expect(f.failure, isNull);
+      expect(machine.last.type, 'agent_create_status');
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      expect(held, 1);
       f.dispose();
     });
   });
