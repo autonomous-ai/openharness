@@ -32,6 +32,7 @@ import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/close_children.dart';
 import 'package:harness/state/dial_status.dart';
 import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
@@ -42,6 +43,7 @@ import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
+import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
@@ -372,6 +374,10 @@ Future<Future<void> Function()> _show(
     _listBrowserApp(null),
     _listBrowserApp((width: 1920, height: 1080)),
   ];
+  // This computer, where Builder08 runs and the warning is read.
+  final closeApp = createApp();
+  addTearDown(closeApp.dispose);
+  closeApp.stateOf('m')!.localOnly = true;
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
@@ -397,6 +403,7 @@ Future<Future<void> Function()> _show(
           listBrowserApps: listBrowserApps,
           connectorsApp: connectorsApp,
           connectors: connectors,
+          closeApp: closeApp,
         ),
       ),
     ),
@@ -726,6 +733,7 @@ class _Gallery extends StatelessWidget {
     required this.listBrowserApps,
     required this.connectorsApp,
     required this.connectors,
+    required this.closeApp,
   });
 
   /// Where Browser settings reads Faye's.
@@ -765,6 +773,9 @@ class _Gallery extends StatelessWidget {
   /// The computer Settings ▸ Connectors reads, and its cards.
   final AppNotifier connectorsApp;
   final ConnectorsController connectors;
+
+  /// This computer, where the closing agent runs.
+  final AppNotifier closeApp;
 
   /// Each section's boundary is keyed this prefix and its id, the name of its images.
   static const sectionPrefix = 'elements/';
@@ -1297,6 +1308,38 @@ class _Gallery extends StatelessWidget {
                 child: ConnectorsSection(
                   notifier: connectorsApp,
                   controller: connectors,
+                ),
+              ),
+            ],
+          ),
+          section(
+            'close-children',
+            'Close an agent that started harnesses: counted here and on one '
+                'other computer, another that did not answer',
+            [
+              SizedBox(
+                width: 560,
+                height: 300,
+                child: CloseChildrenPrompt(
+                  app: closeApp,
+                  parents: [
+                    ('m', Agent(id: 'b8', name: 'Builder08', engine: 'claude')),
+                  ],
+                  answers: const {
+                    'm': ChildrenAnswer(
+                      here: 2,
+                      away: [
+                        ChildrenComputer(
+                          machineId: 'm2',
+                          name: 'Mac Studio',
+                          count: 1,
+                        ),
+                      ],
+                      notAsked: [
+                        ChildrenComputer(machineId: 'm3', name: 'Linux box'),
+                      ],
+                    ),
+                  },
                 ),
               ),
             ],
