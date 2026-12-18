@@ -299,15 +299,28 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
   other Desktop that has the tile: a clone leaving as an agent of its machine arrives in its tab is that agent, filled
   in the same tile, same id and place. Several screens writing the same fill is the same op twice. A tab that shows
   the agent already never gets it twice: the clone tile goes instead.
+  - The fill reads the desk first (5 s at most): a screen that slept may hear `created` after another filled the tile
+    and the person moved the agent or closed it. Then it writes nothing. A desk that does not answer holds up no agent:
+    the tile is filled, and written once the desk is back.
 - **Retry** changes the entry's `creationId`: `clone.remove` of the old, `clone.add` of the new at the same place, in
   one write, once the machine holds the new start. Until then the old entry keeps its place. Closed elsewhere meanwhile,
   it is not put back, and the new start is added once it is held.
   Another Desktop keeps its tile and follows the new start (a clone leaving as a clone of the same machine and
   repository arrives is the same tile), as a start made elsewhere, even on the Desktop that made the first.
 - **A tile the desk does not take** (the write refused, or the tab at its 128 tiles) stays this window's for the run,
-  with its Cancel, and is not written again. A tile goes with the desk only when the desk held it before.
+  with its Cancel, and is not written again. A tile goes with the desk only when the desk held it before. One read as
+  not taken while its add was still out, and then on the desk after all, is the desk's again.
+- **The queue of writes.** The ops a write carried leave the queue by identity once it is answered, never as many from
+  the front: a read meanwhile may have taken some of them out, and what queued behind them is still to be sent. A clone
+  whose own removal is queued is not one the desk dropped.
 - **Cancel, ×, a closed tab:** the tile leaves the desk (`clone.remove`, or `tab.close`), so it leaves every screen.
   Only the screen that pressed sends `project_clone_cancel`; the others just let the tile go.
+- **A tab closes with its last tile only where someone pressed** Cancel, × or Close on a Desktop. Every other window, and
+  the phone, takes the tile alone off the desk (`clone.remove`), however its start ended: what it last read of the tab
+  may be old, and `tab.close` would take the agents that joined the tab since off every computer. So a Cancel on the
+  phone leaves a tab that held nothing else empty.
+- **A closed tab with a tile the desk never took** (below, or not held by its machine yet): the window that has the tile
+  stops its clone, since the one that closed the tab did not know of it.
 - **An entry leaves by itself** only when its machine says the start is finished (its agent fills the tile, or the tab
   shows it already) or cancelled. A start that failed, is `missing` or is `unconfirmed` keeps its entry, with its line
   on every screen, until someone presses Retry or Close. The server keeps no tombstone and no timer.
@@ -445,10 +458,11 @@ In the same PR:
 6. **Migration and rollback.** The desk's document (`desks.tabs`, a JSON field) gains an optional `clones` list on a tab: no
    database migration, no existing row changes. A rolled-back CLI answers the watch `UNSUPPORTED` (as 5).
    - Order: the backend first (it must take `clone.add` and serve `clones`), then the CLI, then the Desktop and phone.
-     A new Desktop on an older backend: its write with `clone.add` is refused 400 (the schema is strict) and dropped
-     as any refused desk write (`_deskDropRefused`); the rest of that write goes again once without the tile, which
-     stays this window's for the run, as without the desk. `clone.move` ships with `clone.add`, so no backend has one
-     without the other.
+     A new Desktop on an older backend: its write with `clone.add` (or a `seed` whose tab holds a clone) is refused 400
+     (the schema is strict). Every clone op leaves the queue, `clone.move` and `clone.remove` too, and the clones of a
+     seeded tab (`_deskQueueWithoutClones`), so the ops beside them go through in the next write. The tile stays this
+     window's for the run, as without the desk. `clone.move` ships with `clone.add`, so no backend has one without the
+     other.
    - Rolling the backend back: an older backend reads a stored tab with `clones` as a tab it cannot read whole
      (`UnreadTab`): it serves it to no app and keeps it as stored through every write, as it does for any later
      backend's field today. So for that time the tab is hidden, never lost; rolled forward, it is back with its
@@ -557,11 +571,17 @@ Logs:
   made on both at once. A tile the desk refuses or drops stays, written once. No `clone.add` before the machine holds
   the start, then exactly one; an answer asked before it ends nothing; a start that never arrived keeps its line and
   Retry; a Retry is one write; `missing` keeps the entry until it is closed; no answer changes nothing; a Desktop that
-  joins again puts no old tile back; × with the machine offline, or never answering, takes the tile off both.
+  joins again puts no old tile back; × with the machine offline, or never answering, takes the tile off both. A
+  Desktop that wakes and hears the start's end before it reads the desk closes no tab and puts no moved agent back; an
+  agent added while a clone's write is out is sent once, on an older backend too.
+- **Desktops and the phone at random** (`desktop/test/clone_pane_desk_random_test.dart`): two and three Desktops and the
+  phone's writes on one desk, every request, read and write answered in a random order, some lost, on fixed seeds (those
+  that failed before included). Then the writes stop, every Desktop shows the desk in its order, no agent is lost or
+  doubled, and no window closed a tab nobody closed there.
 - **The follow** (`desktop/test/clone_pane_follow_test.dart`): the status beside the create and its gaps; `unconfirmed`
   while the clone runs, at each of its ends, and with none.
 - **The phone** (`mobile/test/clone_row_test.dart`): the tab in Find shows the clone's row with its numbers; Cancel
-  stops it; the row becomes the agent's once made. A failed row's whole line at 390 points, with Close; 21 clones, 19
+  stops it; the row becomes the agent's once made, and an agent moved meanwhile is not put back. A failed row's whole line at 390 points, with Close; 21 clones, 19
   followed, Cancel on the others. `missing` and `unconfirmed` end in their lines and stay until Close; Close while the
   machine is offline, unknown to the phone, or silent after a Cancel.
 - **Gallery:** a `clone-pane` section in `test/elements_gallery_test.dart` (receiving, waiting and failed, light and
