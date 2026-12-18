@@ -64,6 +64,7 @@ import 'agent_model_sections.dart';
 import 'first_task_suggestion.dart';
 import 'welcome/onboarding_copy.dart';
 import 'agent_model_sheet.dart';
+import 'close_children_sheet.dart';
 import 'daemon_chip.dart';
 import 'daemon_scope.dart';
 import 'delete_agent.dart';
@@ -1900,6 +1901,18 @@ class _TerminalPageState extends State<TerminalPage>
         .firstOrNull;
     final engine = agent?.engine;
     if (engine != 'claude' && engine != 'codex') {
+      // The restart stops it first, and what it started closes with it unless the person keeps
+      // them. Cancel changes nothing, so there is nothing to say.
+      if (agent != null && !agent.isStopped) {
+        final warned = await warnChildren(
+          context,
+          widget.notifier,
+          widget.machineId,
+          widget.agentId,
+          agent.name,
+        );
+        if (warned == CloseChildren.cancel || !mounted) return null;
+      }
       return widget.notifier.restartAgentWithPermission(
         widget.machineId,
         widget.agentId,
@@ -4483,6 +4496,15 @@ class _TerminalPageState extends State<TerminalPage>
       ],
     );
     if (picked == null || picked == current || !mounted) return;
+    // The switch stops this agent, and what it started closes with it unless the person keeps them.
+    final warned = await warnChildren(
+      context,
+      widget.notifier,
+      widget.machineId,
+      widget.agentId,
+      agent.name,
+    );
+    if (warned == CloseChildren.cancel || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final shell = PhoneShellScope.maybeOf(context);
     // A veil for the whole switch, the page held under it: several round trips to the computer,
@@ -4559,14 +4581,26 @@ class _TerminalPageState extends State<TerminalPage>
       enabled: !pending,
       destructive: !queued,
       quiet: true,
-      onTap: () => unawaited(_stopAfter(queued: queued)),
+      onTap: () => unawaited(_stopAfter(agent, queued: queued)),
     );
   }
 
   /// What the queued Stop came to, said once its machine has answered — on the snackbar, as
   /// Restart's answer is.
-  Future<void> _stopAfter({required bool queued}) async {
+  Future<void> _stopAfter(Agent agent, {required bool queued}) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    // The queued Stop closes what it started too, unless the person keeps them; Keep running
+    // closes nothing.
+    if (!queued) {
+      final warned = await warnChildren(
+        context,
+        widget.notifier,
+        widget.machineId,
+        widget.agentId,
+        agent.name,
+      );
+      if (warned == CloseChildren.cancel || !mounted) return;
+    }
     final error = queued
         ? await widget.notifier.keepRunning(widget.machineId, widget.agentId)
         : await widget.notifier.stopAfterTask(widget.machineId, widget.agentId);
