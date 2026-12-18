@@ -165,10 +165,13 @@ export async function runNotice(words: string[], deps: NoticeDeps): Promise<numb
   const id = result === 'shown' && caller.sessionId && typeof given === 'string' && NOTICE_CARD_ID.test(given)
     ? given
     : undefined
-  // A dial on a computer this one never linked: which, and how to link it, in place of the bare word.
+  // A dial on a computer that holds no pin here: which, why and what helps, in place of the bare word.
   const notLinked = result === 'no dial' ? notLinkedLine(dials()) : null
-  if (json) deps.out(JSON.stringify(id ? { result, id } : notLinked ? { result, unlinked: dials().unlinked.map((m) => m.name) } : { result }))
+  const unlinked = notLinked ? dials().unlinked.map(({ name, reason }) => ({ name, reason })) : []
+  if (json) deps.out(JSON.stringify(id ? { result, id } : notLinked ? { result, unlinked } : { result }))
   else deps.out(id ? `${result} ${id}` : notLinked ?? result)
+  // Each reason by its kind alone, as the reasons below: a name is the person's.
+  for (const reason of new Set(unlinked.map((m) => m.reason))) deps.err(`harness device notify: not linked · ${reason}`)
   if (typeof answer === 'number' && answer !== 429) reason = `status ${answer}`
   else if (answer !== null && typeof answer === 'object' && !isNoticeResult(said)) reason = 'unknown result'
   // A no dial says why, so a failed run shows which one it was. Not for `no listener`: an agent's shell would see it

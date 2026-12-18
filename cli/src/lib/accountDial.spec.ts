@@ -5,7 +5,10 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ListedMachine } from '../device/machineList.js'
-import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, notLinkedReason, readAccountDials, type TrustRead } from './accountDial.js'
+import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, notLinkedReason, readAccountDials, readTrust, type TrustRead } from './accountDial.js'
+import { emptyDevLogState } from './e2ee/deviceLog.js'
+import { DeviceLogStore } from './e2ee/deviceLogStore.js'
+import { TrustGroupStore } from './e2ee/trustGroup.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 
 const PUB = Buffer.alloc(32, 7).toString('base64')
@@ -96,6 +99,17 @@ describe('the account\'s machines', () => {
     // Its key was blocked or taken out here: it signs in again, with a new key.
     expect(notLinkedReason('studio', trust({ blocked: ['k-studio'] }))).toBe('removed')
     expect(notLinkedReason('studio', trust({ removed: ['k-studio'] }))).toBe('removed')
+  })
+
+  it('reads the device log and the trust group this computer keeps, and none it cannot read', () => {
+    // No log yet: nothing to tell from.
+    expect(readTrust()).toBeNull()
+    const store = new DeviceLogStore()
+    const member = { pub: PUB, kind: 'machine' as const, machineId: 'studio', label: 'Mac Studio', addedAt: 1, seq: 1 }
+    store.write({ ...store.read(), state: { ...emptyDevLogState('acct'), active: { [PUB]: member } } })
+    new TrustGroupStore().block(PUB)
+    expect(readTrust()).toEqual({ frozen: false, members: [{ pub: PUB, machineId: 'studio' }], suspended: [], blocked: [PUB], removed: [] })
+    expect(notLinkedReason('studio', readTrust())).toBe('removed')
   })
 
   it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597, the PO)', () => {
