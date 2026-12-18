@@ -130,6 +130,9 @@ typedef struct {
     // (ok false, a send the link refused, no answer); and the times they closed with none sent. voice_out: a voice is
     // open, recording or waiting for its result (pod_ui_voice_out).
     bool asks_on, ask_pet, ask_open, ask_press, ask_on_it, voice_out;
+    // The app's voice gate (pro_app's block_reason): why a voice to this agent would be refused, NULL if it would not.
+    // The hold is offered only where it passes, so it follows every refusal of a tap's. NULL: no gate past the glue's.
+    const char *(*voice_refusal)(const char *agent_id);
     uint8_t ask_kind, ask_out_kind, ask_depth;
     pod_view_t ask_view;
     char ask_agent[ID_MAX], ask_out[ID_MAX];
@@ -308,8 +311,8 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 // on one sends it (POD_FX_ASK, the agent and "status" or "needs"), its button pressed while the finger is on it, and
 // Talk's sending screen shows (pod_nav_ask_sent); a finger that slides off sends nothing. A tap elsewhere, which does
 // nothing more, or POD_ASK_IDLE_MS with no finger on the glass, closes them; so do a change of their screen (its agent,
-// its view, the agent asking or offline, its app taking no voice), a card, the update, the rest screen, the link and a
-// welcome without `ask`. Off: none of it, and a hold on the pet is a press like any other.
+// its view, the agent asking or offline, its app taking no voice, the voice gate refusing it), a card, the update, the
+// rest screen, the link and a welcome without `ask`. Off: none of it, and a hold on the pet is a press like any other.
 #define POD_ASK_HOLD_MS 1000
 #define POD_ASK_IDLE_MS 5000
 // The daemon answers every ask it takes (`ask.done`); one with no answer this long after it went (a frame lost, a daemon
