@@ -100,6 +100,14 @@ void main() {
     );
     expect(
       line({
+        'here': 0,
+        'away': [computer('m2', 'Mac Studio'), computer('m3', 'Linux box')],
+        'notAsked': <Object>[],
+      }),
+      'Counting on Mac Studio, Linux box…',
+    );
+    expect(
+      line({
         'here': 2,
         'away': [
           {...computer('m2', 'Mac Studio', 64), 'more': true},
