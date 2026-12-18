@@ -254,6 +254,59 @@ void main() {
     await _close(tester);
   });
 
+  for (final (state, line) in [
+    ('missing', 'This start is no longer on Test host.'),
+    (
+      'unconfirmed',
+      'Lost track of this start on Test host. It may be running there.',
+    ),
+  ]) {
+    testWidgets('$state once the clone is over ends in its line, asks no '
+        'more, and stays on the desk until Close', (tester) async {
+      final (app, conn, _) = await _find(tester);
+      Map<String, dynamic> status() => {
+        'creationId': _creationId,
+        'state': state,
+      };
+      if (state == 'unconfirmed') {
+        // Its clone runs on: the numbers and Cancel stay.
+        conn.statuses.single.$2.complete(status());
+        await tester.pump();
+        conn.watches.single.$2.complete({
+          'revision': 2,
+          'clone': {
+            'repository': 'owner/big-repo',
+            'phase': 'receiving',
+            'percent': 48,
+          },
+        });
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('48%'), findsOneWidget);
+        expect(find.text('Cancel'), findsOneWidget);
+        conn.watches.last.$2.complete({'revision': 0, 'clone': null});
+        await tester.pump();
+      }
+      conn.statuses.last.$2.complete(status());
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(line), findsOneWidget);
+      expect(find.text('Cancel'), findsNothing);
+      List<String> about() => [
+        for (final (type, _) in conn.asked)
+          if (type == 'agent_create_status' || type.startsWith('project_clone'))
+            type,
+      ];
+      final asked = about().length;
+      await tester.pump(const Duration(minutes: 1));
+      expect(about(), hasLength(asked));
+      expect(deskApiOf(app).written, isEmpty);
+      expect(app.deskTabs.single.clones, hasLength(1));
+      await _closeRow(tester, app);
+      await _close(tester);
+    });
+  }
+
   testWidgets('an agent made and then gone reads as on the Desktop, with '
       'Close', (tester) async {
     final (app, conn, _) = await _find(tester);

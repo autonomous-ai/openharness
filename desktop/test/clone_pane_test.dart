@@ -400,6 +400,71 @@ void main() {
       expect(app.panes.where((pane) => pane.id == tile.id).single, same(tile));
     });
 
+    // A core that restarted mid-clone never says how the start went.
+    testWidgets('a start the machine lost track of says so, asks no more, and '
+        'its Retry may meet the folder the clone left', (tester) async {
+      machine = SlowCloneMachine();
+      app = createApp(connectionForTest: (_) => machine);
+      app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await startFromRepository(tester);
+      final tile = app.panes.singleWhere((pane) => pane.clone != null);
+      final (payload, clone) = machine.clones.single;
+      final id = payload['creationId'];
+      clone.complete({'creationId': id, 'state': 'pending'});
+      await tester.pump();
+      machine.watches.last.$2.complete({
+        'revision': 3,
+        'clone': {'repository': 'owner/big-repo', 'phase': 'done'},
+      });
+      await tester.pump();
+      machine.statuses.last.$2.complete({
+        'creationId': id,
+        'state': 'unconfirmed',
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text(
+          'Lost track of this start on Test host. It may be running there.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('clone-pane-cancel')), findsNothing);
+      final asked = machine.asked.length;
+      await tester.pump(const Duration(minutes: 1));
+      expect(
+        machine.asked.skip(asked).where((a) => a.$1 != 'agents_list'),
+        isEmpty,
+      );
+
+      // The machine starts in a checkout of this repository; a folder of the
+      // same name that holds anything else is the person's to choose.
+      await tester.tap(find.byKey(const Key('clone-pane-retry')));
+      await tester.pump();
+      final (again, refused) = machine.clones.last;
+      expect(again['creationId'], isNot(id));
+      refused.complete({
+        'creationId': again['creationId'],
+        'state': 'failed',
+        'failure': {'code': 'PROJECT_EXISTS'},
+      });
+      await tester.pump();
+      expect(
+        find.text(
+          'big-repo already exists in your projects. Choose it as a folder.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('clone-pane-choose-folder')), findsOneWidget);
+      expect(app.panes, contains(tile));
+    });
+
     // #5664 review M6: an agent this app could not read left the tile saying
     // Cloning, with no follow, and Retry did nothing.
     testWidgets(

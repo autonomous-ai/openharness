@@ -435,6 +435,110 @@ void main() {
     });
   });
 
+  // A core that restarts mid-clone answers `unconfirmed` for good (cli
+  // agentCreationReceipt.ts): asked again every 10 s, the tile waited for ever.
+  for (final end in ['done', 'failed', null]) {
+    test('unconfirmed while the clone runs is watched on; at its end '
+        '(${end ?? 'clone: null'}) the start is lost, and nothing more is '
+        'asked', () {
+      fakeAsync((async) {
+        final f = follow()..resume();
+        async.flushMicrotasks();
+        expect(machine.last.type, 'agent_create_status');
+        machine.last.answer.complete({'state': 'unconfirmed'});
+        async.flushMicrotasks();
+        expect(machine.last.type, 'project_clone_watch');
+        machine.last.answer.complete(_watch(2, 'receiving', percent: 90));
+        async.flushMicrotasks();
+        expect(f.failure, isNull);
+        expect(f.progress?.percent, 90);
+        expect(f.stoppable, isTrue, reason: 'its Cancel still works');
+        expect(machine.last.type, 'project_clone_watch');
+        machine.last.answer.complete(_watch(end == null ? 0 : 3, end));
+        async.flushMicrotasks();
+        expect(machine.last.type, 'agent_create_status');
+        machine.last.answer.complete({'state': 'unconfirmed'});
+        async.flushMicrotasks();
+        expect(f.failure?.code, 'unconfirmed');
+        expect(f.following, isFalse);
+        final before = machine.asked.length;
+        async.elapse(const Duration(minutes: 5));
+        expect(machine.asked.length, before);
+        expect(cancelled, 0);
+        f.dispose();
+      });
+    });
+  }
+
+  test('unconfirmed with no clone there is lost at once', () {
+    fakeAsync((async) {
+      final f = follow()..resume();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'unconfirmed'});
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(0, null));
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'unconfirmed'});
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'unconfirmed');
+      expect(machine.asked, hasLength(3));
+      async.elapse(const Duration(minutes: 5));
+      expect(machine.asked, hasLength(3));
+      f.dispose();
+    });
+  });
+
+  test('unconfirmed on a machine whose clone cannot be watched is lost', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.completeError(_refused('UNSUPPORTED'));
+      async.elapse(const Duration(seconds: 10));
+      machine.last.answer.complete({'state': 'unconfirmed'});
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'unconfirmed');
+      f.dispose();
+    });
+  });
+
+  test('a lost start whose clone is cancelled ends cancelled', () {
+    fakeAsync((async) {
+      final f = follow()..resume();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'unconfirmed'});
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(2, 'cancelled'));
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'unconfirmed'});
+      async.flushMicrotasks();
+      expect(cancelled, 1);
+      expect(f.failure, isNull);
+      f.dispose();
+    });
+  });
+
+  for (final (name, error) in <(String, Object)>[
+    ('a timeout', TimeoutException('status')),
+    ('an error', _refused('CREATION_STORAGE_FAILED')),
+  ]) {
+    test('$name of the status changes nothing', () {
+      fakeAsync((async) {
+        final f = follow()..resume();
+        async.flushMicrotasks();
+        machine.last.answer.completeError(error);
+        async.flushMicrotasks();
+        expect(f.failure, isNull);
+        expect(cancelled, 0);
+        expect(f.following, isTrue);
+        async.elapse(const Duration(seconds: 10));
+        expect(machine.asked, hasLength(2));
+        f.dispose();
+      });
+    });
+  }
+
   test('dispose ends every timer and request', () {
     fakeAsync((async) {
       final f = follow()..start();
