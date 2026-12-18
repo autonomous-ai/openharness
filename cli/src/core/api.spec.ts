@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { projectDisplayName, type RegisteredSession } from '../lib/registry.js'
 import { AGENT_BROWSER_FALLBACKS, AGENT_BROWSER_REQUESTS, mayOpenBrowser, CLOUD_DOWN, CLOUD_FALLBACKS, CONNECTOR_VAULT_OFF, CONVERSATIONS_OFF, ACCOUNT_BACKEND_OFF, accountIdentity, AGENT_ACTIONS_OFF, AGENT_CLEANUP_FALLBACKS, createCoreApi, DAEMON_UNKNOWN, DELIVERIES_OFF, DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, GATEWAY_REQUESTS, LANE_OFF, MACHINE_ADDON_REQUESTS, PAIR_WAIT_MS, SERVICE_HTTP_ROUTES, SERVICE_WS_FRAMES, WIFI_REQUESTS, LONG_ANSWERS, MODELS_OFF, STORE_OFF, MODELS_REQUESTS, MONITOR_OFF, OBSERVER_KEY_OFF, ORCHESTRATOR_FALLBACKS, RECAPS_FALLBACKS, resolveAgent, SHARED_MACHINES_FALLBACKS, SHARED_MACHINES_OFF, SHARING_FALLBACKS, MESSAGES_FALLBACKS, TAB_KEY_OFF, TAB_RELAY_OFF, TERMINALS_OFF, TURN_DELIVERERS, WIFI_FALLBACKS, WIFI_OFF, WORKSPACES_FALLBACKS, WORKSPACES_OFF, WORKSPACES_UNAVAILABLE, type CoreApiDeps } from './api.js'
+import * as api from './api.js'
 import { FAIL, readFallback } from './serviceHost.js'
 import { answerAgentQuery } from './agentQueries.js'
 import { shownAgents } from './experimentQueries.js'
@@ -696,5 +697,17 @@ describe('the core API services stand on', () => {
     expect(SHARED_MACHINES_OFF.stop()).toBeUndefined()
     expect(SHARED_MACHINES_FALLBACKS.stop).toBeUndefined()
     expect(LONG_ANSWERS.sharedMachines).toEqual({ guestLaunch: 2 * 60_000, shared_machines: 11 * 60_000 })
+  })
+})
+
+describe('the apps\' requests of workspaces', () => {
+  it('workspaces answer the apps two requests, no other service\'s', () => {
+    // A clone's progress and its Cancel (#5664): the core routes them to workspaces from this list alone.
+    expect(api.WORKSPACES_REQUESTS).toEqual(['project_clone_watch', 'project_clone_cancel'])
+    const others = Object.entries(api).filter(([name, value]) => name.endsWith('_REQUESTS') && name !== 'WORKSPACES_REQUESTS' && Array.isArray(value))
+      .flatMap(([, value]) => value as readonly string[])
+      .concat(Object.values(api.EXPERIMENTS).flatMap(experiment => experiment.requests))
+    expect(others.length).toBeGreaterThan(20)
+    for (const type of api.WORKSPACES_REQUESTS) expect(others, type).not.toContain(type)
   })
 })
