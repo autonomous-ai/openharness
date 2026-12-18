@@ -88,9 +88,9 @@ export interface LaunchRequestDeps {
   /** Whether a `claudeHome`, or the home a Claude Code restart names, is a Claude profile of this machine
    *  (lib/claudeHomes.ts claudeHomeListed); absent, any is. */
   claudeHomeListed?: (claudeHome: string) => boolean
-  /** Whether a `codexHome`, or the home a Codex restart names, is one this machine lists (lib/codexHomes.ts): anyone but
-   *  the owner's app may name no other; absent, none. */
-  codexHomeListed?: (codexHome: string) => boolean
+  /** The real folder of a `codexHome`, or of the home a Codex restart names, when this machine lists it (lib/codexHomes.ts):
+   *  anyone but the owner's app may name no other, and is launched in that folder; absent, none. */
+  listedCodexHome?: (codexHome: string) => string | null
   /** Workspaces, which make the folder a create asks git for (a clone, a worktree, the folder itself on another branch):
    *  the core runs no git. Null while they are off. */
   workspaces: () => WorkspacesPort | null
@@ -108,7 +108,7 @@ export const WORKSPACES_WAIT_MS = 10 * 60_000
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
-export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, codexHomeListed, workspaces }: LaunchRequestDeps) {
+export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, listedCodexHome, workspaces }: LaunchRequestDeps) {
   /** Since when each create has waited for workspaces, by its creation id: in memory, as its hold is retried in this
    *  core. An entry lasts only while its create waits: it goes when the create goes on, gives up or is cancelled. */
   const waitingSince = new Map<string, number>()
@@ -429,7 +429,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     // not a guarantee about what arrives on the wire. Absolute as this platform spells it: on Windows a drive-letter path,
     // which a leading-'/' check refused, so a linked profile's agent ran on the default account (#4183).
     const rawCodexHome = typeof payload.codexHome === 'string' ? payload.codexHome : null
-    const codexHome = rawCodexHome && homeIsAbsolute(rawCodexHome) && rawCodexHome.length <= 4096
+    let codexHome = rawCodexHome && homeIsAbsolute(rawCodexHome) && rawCodexHome.length <= 4096
       && !/[\x00-\x1f\x7f]/.test(rawCodexHome)
       ? rawCodexHome
       : null
@@ -440,10 +440,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     // A home's settings run commands as the owner, so only the owner's own app may name one this machine does not list.
     // Anyone else's is refused, never dropped: an agent on another account would look like it worked. The look at it is
     // synchronous, so its drive is asked first whether it answers.
-    if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null
-      && (!codexHome || await folderNotAnswering(codexHome) || !codexHomeListed?.(codexHome))) {
-      reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' })
-      return
+    if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null) {
+      codexHome = codexHome && !await folderNotAnswering(codexHome) ? listedCodexHome?.(codexHome) ?? null : null
+      if (!codexHome) { reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }); return }
     }
     // Claude profiles (CLAUDE_CONFIG_DIR) follow the same rule: Claude only, without a grid.
     const rawClaudeHome = typeof payload.claudeHome === 'string' ? payload.claudeHome : null
@@ -651,18 +650,22 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
         : payload.launchArgs !== undefined ? 'home is only valid without launch flags' : null
       if (refused !== null) { reply({ error: 'INVALID_HOME', detail: refused }); return }
     }
-    const ask = home.state === 'ok' ? home.ask : undefined
+    let ask = home.state === 'ok' ? home.ask : undefined
     if (ask && ask.home !== null) {
       // One whose restart ended with no engine is among the stopped: its receipt is still asked for below.
       const known = byAgent(target) ?? stoppedAgent(target)
       if (!known) { reply({ error: 'AGENT_NOT_FOUND' }); return }
       // Who may name which home is a create's rule, for the same reason: a home's settings run commands as the owner. Claude
-      // Code's must be one this machine lists, whoever asks; Codex's too, but for the owner's app, which names any.
-      const listed = known.engine === 'claude' ? claudeHomeListed : known.engine === 'codex' && !asker.ownerApp ? (path: string) => !!codexHomeListed?.(path) : undefined
+      // Code's must be one this machine lists, whoever asks, and is launched by its text, which its sign-in goes by; Codex's
+      // too, but for the owner's app, which names any, and is launched as the folder the list's check found.
+      const listed = known.engine === 'claude' ? claudeHomeListed && ((path: string) => claudeHomeListed(path) ? path : null)
+        : known.engine === 'codex' && !asker.ownerApp ? listedCodexHome ?? (() => null) : undefined
       if (listed) {
         // The look at it is synchronous: its drive is asked first whether it answers.
         if (await folderNotAnswering(ask.home)) { const { error, detail } = notAnswering(); reply({ error, detail }); return }
-        if (!listed(ask.home)) { reply({ error: 'INVALID_HOME', detail: 'home is not a profile of this machine' }); return }
+        const found = listed(ask.home)
+        if (found === null) { reply({ error: 'INVALID_HOME', detail: 'home is not a profile of this machine' }); return }
+        ask = { ...ask, home: found }
       }
     }
     // Extra launch flags ride a restart or a resume of an agent the owner may change, and are checked with the engine's

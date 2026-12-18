@@ -207,7 +207,7 @@ describe('codexHomes', () => {
 })
 
 // A home's settings run commands as the owner: anyone but the owner's app may start Codex only in one of these.
-describe('codexHomeListed', () => {
+describe('listedCodexHome', () => {
   const folder = (name: string): string => { const path = join(home, name); mkdirSync(path); return path }
   /** The list as a link writes it: real paths, this account's alone. */
   const link = (...homes: string[]): void => writeFileSync(join(dataDir, 'codex-profiles.json'), JSON.stringify(homes), { mode: 0o600 })
@@ -217,18 +217,18 @@ describe('codexHomeListed', () => {
   it('a linked home is listed, by its real path and through a link to it, and the answer is the real folder', async () => {
     const work = folder('.codex-work')
     link(work)
-    const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(work)).toBe(work)
-    expect(codexHomeListed(linkTo(work, 'work'))).toBe(work)
+    const { listedCodexHome } = await loadModule()
+    expect(listedCodexHome(work)).toBe(work)
+    expect(listedCodexHome(linkTo(work, 'work'))).toBe(work)
   })
 
   it('the machine\'s default is listed, linked by no one, by its real path and as CODEX_HOME spells it', async () => {
     const own = folder('.codex')
     const spelled = linkTo(own, 'own')
     vi.stubEnv('CODEX_HOME', spelled)
-    const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(own)).toBe(own)
-    expect(codexHomeListed(spelled)).toBe(own)
+    const { listedCodexHome } = await loadModule()
+    expect(listedCodexHome(own)).toBe(own)
+    expect(listedCodexHome(spelled)).toBe(own)
   })
 
   it('a home that is neither is not listed, nor a folder inside a linked one, nor one that is gone', async () => {
@@ -236,12 +236,12 @@ describe('codexHomeListed', () => {
     const gone = join(home, '.codex-gone')
     link(work, gone)
     vi.stubEnv('CODEX_HOME', join(home, '.codex-none'))
-    const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(folder('.codex-other'))).toBeNull()
-    expect(codexHomeListed(folder(join('.codex-work', 'inside')))).toBeNull()
-    expect(codexHomeListed(gone)).toBeNull()
-    expect(codexHomeListed(join(home, '.codex-none'))).toBeNull()
-    expect(codexHomeListed('relative/codex')).toBeNull()
+    const { listedCodexHome } = await loadModule()
+    expect(listedCodexHome(folder('.codex-other'))).toBeNull()
+    expect(listedCodexHome(folder(join('.codex-work', 'inside')))).toBeNull()
+    expect(listedCodexHome(gone)).toBeNull()
+    expect(listedCodexHome(join(home, '.codex-none'))).toBeNull()
+    expect(listedCodexHome('relative/codex')).toBeNull()
   })
 
   // Windows has no mode bits: the data folder's place protects the list there.
@@ -250,8 +250,8 @@ describe('codexHomeListed', () => {
     link(work)
     const file = join(dataDir, 'codex-profiles.json')
     chmodSync(file, 0o660)
-    const { codexHomeListed } = await loadModule()
-    expect(codexHomeListed(work)).toBeNull()
+    const { listedCodexHome } = await loadModule()
+    expect(listedCodexHome(work)).toBeNull()
     expect(statSync(file).mode & 0o777).toBe(0o660)
   })
 
@@ -262,10 +262,10 @@ describe('codexHomeListed', () => {
     const other = join(home, '.codex-on-a-dead-volume')
     link(other, work)
     vi.stubEnv('CODEX_HOME', own)
-    const { codexHomeListed } = await loadModule()
+    const { listedCodexHome } = await loadModule()
     disk.asked = []
-    expect(codexHomeListed(work)).toBe(work)
-    expect(codexHomeListed(folder('.codex-other'))).toBeNull()
+    expect(listedCodexHome(work)).toBe(work)
+    expect(listedCodexHome(folder('.codex-other'))).toBeNull()
     expect(disk.asked).toContain(work)
     expect(disk.asked).toContain(own)
     expect(disk.asked).not.toContain(other)
@@ -277,9 +277,9 @@ describe('codexHomeListed', () => {
       const refused = ['\\\\server\\share\\.codex', '\\\\?\\C:\\Users\\u\\.codex', '\\\\.\\C:\\Users\\u\\.codex', 'C:.codex']
       link(...refused)
       vi.stubEnv('CODEX_HOME', refused[0])
-      const { codexHomeListed } = await loadModule()
+      const { listedCodexHome } = await loadModule()
       disk.asked = []
-      for (const path of refused) expect(codexHomeListed(path), path).toBeNull()
+      for (const path of refused) expect(listedCodexHome(path), path).toBeNull()
       expect(disk.asked).toEqual([])
     } finally {
       host.win32 = false

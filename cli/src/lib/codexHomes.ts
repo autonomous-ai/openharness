@@ -95,14 +95,15 @@ export function resolveCodexProfilePath(path: string): CodexProfile | CodexProfi
 }
 
 /**
- * Whether [home] may be named by anyone but the owner's app as an agent's CODEX_HOME: one the person linked, or the
- * machine's default. The list holds real paths, so only [home] and the default are looked at, never another linked home,
+ * The real folder of [home] when anyone but the owner's app may name it as an agent's CODEX_HOME, else null: one the person
+ * linked, or the machine's default. That folder is what is launched, never [home] itself: a link can be pointed elsewhere
+ * once it was looked at. The list holds real paths, so only [home] and the default are looked at, never another linked home,
  * which may be on a volume that does not answer.
  */
-export function codexHomeListed(home: string): boolean {
+export function listedCodexHome(home: string): string | null {
   const asked = resolveCodexProfilePath(home)
-  if ('error' in asked) return false
-  if (readLinkedCodexHomes().includes(asked.path)) return true
+  if ('error' in asked) return null
+  if (readLinkedCodexHomes().includes(asked.path)) return asked.path
   const own = resolveCodexProfilePath(env.CODEX_HOME)
-  return !('error' in own) && own.path === asked.path
+  return !('error' in own) && own.path === asked.path ? asked.path : null
 }

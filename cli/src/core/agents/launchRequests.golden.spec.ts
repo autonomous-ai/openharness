@@ -81,7 +81,7 @@ it.each(['linux', 'darwin'])('preserves healthy launch requests and durable rece
           return { networkId: 'fixture-grid', networkName: 'Fixture', baseUrl: 'http://fixture.invalid/v1', apiKey: 'fixture-key', model: 'fixture-model' }
         },
         workspaces: () => null,
-        codexHomeListed: home => home === join(root, 'CODEX_HOME') ? home : null,
+        listedCodexHome: home => home === join(root, 'CODEX_HOME') ? home : null,
       }
       const requests = createLaunchRequests(deps)
       const payload: Record<string, unknown> = kind === 'fork'
