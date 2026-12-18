@@ -825,6 +825,32 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     expect(lines(t.log).at(-1)).toBe('[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped')
   })
 
+  it('says an answer the core could not close by, and asks that computer again at the next look (#5693)', async () => {
+    started(50, 'lead', 'kid1')
+    // The core cannot say which harnesses live from the first answer until the second ask.
+    let answers = true
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => {
+      answers = ask.mock.calls.length > 1
+      return { stopped: [{ agentId: 'lead', at: 100 }] }
+    })
+    const t = setup([far('kid1')], {}, { ask, refresh: async () => answers })
+    await t.cleanup.onCoreReady()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    t.tick()!()
+    await settle()
+    expect(asks(ask)).toEqual([
+      ['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000],
+      ['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000],
+    ])
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
+      '[agent-cleanup] closed nothing for 1 stopped starter; the core did not say which harnesses live',
+      '[agent-cleanup] asked 1 other computer again which starters stopped: 1 stopped',
+      '[agent-cleanup] closed kid1: the harness that started it on another computer was closed. Its conversation is kept.',
+    ])
+  })
+
   it('a later file read of a starter the ask closed for closes nothing again', async () => {
     const STOP = NOW - 10 * MIN
     started(STOP - 5 * MIN, 'lead', 'kid1')
