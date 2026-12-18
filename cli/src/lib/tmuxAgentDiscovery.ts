@@ -47,6 +47,23 @@ function execText(
   })
 }
 
+/** Characters of a title a listing asks for: the 80 a harness's name keeps (`cleanPaneTitle`), and as many for the marks
+ *  and spaces it drops before them. */
+const TITLE_CHARACTERS = 160
+
+/** The tmux format for a pane's title, cut. tmux keeps up to 1 MB of one, from any program in any pane on the server, and
+ *  Node ends a child that writes over 1 MiB: one such title made every pane unreadable while it stood (#5674).
+ *
+ *  `#{=N:}` alone does not bound it. It counts cells, so characters with no width go through whole, and so does a
+ *  `#[…]` from 3.0 on. From 3.0 (as pane options are) `s` takes a regular expression, which counts characters. Before, a
+ *  title is cut by cells, and one that is still long is left out: no name is made of such characters. The guard's `?`
+ *  is a byte on some systems, and 256 cells of flags are 1,024. Measured on 2.7, 2.8, 3.0a, 3.1c, 3.3a and 3.7c. */
+function paneTitleFormat(paneOptions: boolean): string {
+  if (paneOptions) return `#{s/^(${'.'.repeat(TITLE_CHARACTERS)}).*/\\1/:pane_title}`
+  const cut = '#{=256:pane_title}'
+  return `#{?#{m:${'?'.repeat(1_025)}*,${cut}},,${cut}}`
+}
+
 /** What every pane listing asks tmux for. The owner tag goes last: a folder's path can hold `|`, the tag
  *  never does, so the last `|` is always the one before it. How the tag is read depends on the tmux
  *  (`paneOwnerFormat`): before 3.0 it is not a pane option. The server's pid rides with the root pid, read in
@@ -55,9 +72,12 @@ function execText(
  *  The title rides in the same call, which a second `list-panes` every 5 s read before (#5674). Its engine sets it, so
  *  anything can be in it but a control character (tmux keeps none in a title: measured on 3.7c, an OSC title's newline
  *  and tab are dropped and `select-pane -T` refuses one), so it never starts a line of its own. The pane's id goes
- *  again before it: the cwd ends at the first `|<pane id>|`, and the title runs from there to the tag. */
+ *  again before it: the cwd ends at the first `|<pane id>|`, and the title runs from there to the tag.
+ *
+ *  Of these fields, only the title can be made long by a program that merely prints (`paneTitleFormat`). The cwd is a
+ *  path as the kernel gives it (4 KB at most), and a session's name and its tag are set through tmux's own socket. */
 export function paneFormat(paneOptions: boolean): string {
-  return `#{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|#{pane_id}|#{pane_title}|${paneOwnerFormat(paneOptions)}`
+  return `#{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|#{pane_id}|${paneTitleFormat(paneOptions)}|${paneOwnerFormat(paneOptions)}`
 }
 
 /** The listing on a tmux with pane options. */
@@ -116,7 +136,7 @@ export type TmuxPaneInventory =
 export async function listTmuxPanes(owner: string = harnessPaneOwner(env.ADAPTER_DATA_DIR)): Promise<TmuxPaneInventory> {
   // No server, as tmux said under a minute ago, and still no socket: no panes, without starting tmux (lib/tmux.ts).
   if (noTmuxServerYet()) return { ok: true, panes: [], noServer: true }
-  // Printable delimiters survive tmux's POSIX-locale output sanitiser (see PANE_FORMAT).
+  // Printable delimiters survive tmux's POSIX-locale output sanitiser (see paneFormat).
   const format = paneFormat((await tmuxFeatures()).paneOptions)
   const read = () => execText('tmux', ['list-panes', '-a', '-F', format], 2_000)
   let result = await read()
@@ -162,7 +182,7 @@ export async function adoptLegacyHarnessSessions(
   now: number = Date.now(),
 ): Promise<AdoptedLegacySession[]> {
   if (!ownedPanes.size) return []
-  const result = await execText('tmux', ['list-panes', '-a', '-F', PANE_FORMAT], 2_000)
+  const result = await execText('tmux', ['list-panes', '-a', '-F', paneFormat((await tmuxFeatures()).paneOptions)], 2_000)
   if (!result.ok) return []
   const adopted: AdoptedLegacySession[] = []
   const seen = new Set<string>()
