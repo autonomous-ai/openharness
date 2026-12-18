@@ -1225,3 +1225,230 @@ describe('a pass whose observations cannot be saved', () => {
     }
   })
 })
+
+// At 128 harnesses a pass every 5 s wrote every row it saw, though nothing had changed: the writes and their row
+// fingerprints were the most of the apply's 217 ms a minute (#5674). A pass now applies an observation only when it
+// differs from the one last applied to that agent, or the row no longer records it, or the row has something due
+// (`onUnchanged`, core/agents/discovery.ts).
+describe('a pass applies only what changed', () => {
+  type Deps = ConstructorParameters<typeof TerminalAgentReconciler>[0]
+  const pane = (n: number): TerminalRuntimeRef => ({ backend: 'tmux', paneId: `%${n}` })
+  const roots = (count: number) => Array.from({ length: count }, (_, n) => ({ runtime: pane(n), rootPid: 1000 + n, cwd: '/work' }))
+  /** [count] agents, each in its own pane. The fake `onObserved` records what it saw on the row, as discovery's writes do,
+   *  so after a pass that applied, the row agrees with the observation. */
+  function fleet(count: number, over: Partial<Deps> = {}) {
+    const rows = Array.from({ length: count }, (_, n): RegisteredSession => ({ ...session([pane(n)]),
+      agentId: `agent-${n}`, sessionId: `session-${n}`, processIdentity: { ...identity, pid: 1000 + n } }))
+    const seen = rows.map((row, n): DiscoveredTerminalAgent => ({ ...observed([pane(n)]), processIdentity: row.processIdentity! }))
+    let inventory = roots(count)
+    const scan = vi.fn(async () => probe([{ instanceId: 'tmux:default', result: { state: 'available', roots: inventory } }], [...seen]))
+    const onObserved = vi.fn(async (agent: DiscoveredTerminalAgent, row: RegisteredSession): Promise<'soon' | void> => {
+      row.processIdentity = agent.processIdentity
+      row.runtimes = agent.runtimes
+      row.primaryRuntimeKey = agent.primaryRuntimeKey
+      row.active = true
+    })
+    const onUnchanged = vi.fn((_agent: DiscoveredTerminalAgent, _row: RegisteredSession) => true)
+    const reconciler = new TerminalAgentReconciler({
+      current: () => rows, backends: [], backendOrder: ['tmux'], probe: scan,
+      onDiscovered: vi.fn(), onObserved, onUnchanged, onDormant: vi.fn(), onRemoved: vi.fn(), ...over,
+    } as Deps)
+    return { rows, seen, scan, onObserved, onUnchanged, reconciler, inventory: (next: typeof inventory) => { inventory = next } }
+  }
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('a second pass over 128 unchanged agents calls onObserved 0 times (today 128)', async () => {
+    const run = fleet(128)
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(128)
+    expect(run.onUnchanged).not.toHaveBeenCalled()
+    run.onObserved.mockClear()
+    await run.reconciler.trigger()
+    expect(run.onObserved).not.toHaveBeenCalled()
+    expect(run.onUnchanged).toHaveBeenCalledTimes(128)
+    expect(run.onUnchanged).toHaveBeenCalledWith(expect.objectContaining({ processIdentity: run.rows[5]!.processIdentity }), run.rows[5])
+  })
+
+  // An agent whose row has no session yet is matched by its pane, so its process may change under it (a launcher's exec);
+  // its pane is the second of two so either may become its primary one.
+  describe('an observation that differs in any field is applied', () => {
+    function twoPanes() {
+      const run = fleet(1)
+      run.rows[0]!.sessionId = ''
+      run.inventory(roots(3))
+      run.seen[0] = { ...run.seen[0]!, runtimes: [pane(0), pane(1)], primaryRuntimeKey: terminalRouteKey(pane(0)) }
+      return run
+    }
+    it.each<[string, (agent: DiscoveredTerminalAgent) => DiscoveredTerminalAgent]>([
+      // A process the pane's launcher replaced.
+      ['pid', (agent) => ({ ...agent, processIdentity: { ...agent.processIdentity, pid: 7 } })],
+      // The same process after a clock step (ProcessIdentity.startTicks).
+      ['start marker', (agent) => ({ ...agent, processIdentity: { ...agent.processIdentity, startMarker: 'Sat Aug 15 11:00:00 2026' } })],
+      // A process that renamed itself, or one now in full mode.
+      ['args', (agent) => ({ ...agent, args: 'claude --dangerously-skip-permissions' })],
+      ['cwd', (agent) => ({ ...agent, cwd: '/elsewhere' })],
+      // A pane moved, or one more added.
+      ['runtimes', (agent) => ({ ...agent, runtimes: [pane(0), pane(1), pane(2)] })],
+      ['primaryRuntimeKey', (agent) => ({ ...agent, primaryRuntimeKey: terminalRouteKey(pane(1)) })],
+      // A profile home found later.
+      ['codexHome', (agent) => ({ ...agent, codexHome: '/codex-home' })],
+      ['gateway', (agent) => ({ ...agent, gateway: 'ori' as const })],
+    ])('%s', async (_field, change) => {
+      const run = twoPanes()
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(1)
+      expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+      run.seen[0] = change(run.seen[0]!)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onObserved).toHaveBeenLastCalledWith(run.seen[0], run.rows[0])
+      expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+      // Applied, it is the one the next pass compares with.
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('onUnchanged answering false has onObserved run', async () => {
+    const run = fleet(1)
+    run.onUnchanged.mockReturnValue(false)
+    await run.reconciler.trigger()
+    await run.reconciler.trigger()
+    expect(run.onUnchanged).toHaveBeenCalledOnce()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+  })
+
+  // Evidence newer than the state (core rule 6): a skip needs the row as it is now to agree, not only the observation.
+  it.each<[string, (row: RegisteredSession) => void]>([
+    // As a restart that rebound the row leaves it, the same pid and start under another executable.
+    ['another processIdentity', (row) => { row.processIdentity = { ...row.processIdentity!, executable: 'claude-2' } }],
+    // A row moved to another pane of its own, or that lost one.
+    ['another placement', (row) => { row.primaryRuntimeKey = terminalRouteKey(pane(1)) }],
+    ['dormant', (row) => { row.active = false }],
+    ['launch starting', (row) => { row.launch = { state: 'starting' } }],
+  ])('a row that no longer agrees is applied though the observation is the same: %s', async (_how, change) => {
+    const run = fleet(1)
+    run.rows[0]!.runtimes = [pane(0), pane(1)]
+    run.inventory(roots(2))
+    run.seen[0] = { ...run.seen[0]!, runtimes: [pane(0), pane(1)] }
+    await run.reconciler.trigger()
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(1)
+    change(run.rows[0]!)
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+    expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pass whose batch storage refused memoizes nothing: the next pass applies again', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // Two batches a pass; the second pass's apply is refused.
+    let batch = 0
+    const run = fleet(1, { transaction: async (apply) => {
+      const result = await apply()
+      if (batch++ === 3) throw new RegistryPersistenceUnavailable('registry storage has no available space (ENOSPC)')
+      return result
+    } })
+    await run.reconciler.trigger()
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(1)
+    expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+    expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pass that throws memoizes nothing: the next pass applies again', async () => {
+    const run = fleet(2)
+    await run.reconciler.trigger()
+    run.onUnchanged.mockImplementationOnce(() => { throw new Error('fixture') })
+    await expect(run.reconciler.trigger()).rejects.toThrow('fixture')
+    run.onObserved.mockClear()
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+  })
+
+  describe('an agent not observed, held or dormant is forgotten: seen again, it is applied', () => {
+    it('not observed for a pass', async () => {
+      const run = fleet(1)
+      await run.reconciler.trigger()
+      const seen = run.seen.splice(0)
+      await run.reconciler.trigger()
+      run.seen.push(...seen)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+
+    it('held for a pass', async () => {
+      const run = fleet(1)
+      await run.reconciler.trigger()
+      const release = run.reconciler.holdRoute(terminalRouteKey(pane(0)), null)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(1)
+      release()
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+
+    // Held or released while the probe ran: what it saw is applied, never remembered as applied.
+    it('held while the pass ran', async () => {
+      const run = fleet(1)
+      run.onObserved.mockImplementationOnce(async (agent, row) => {
+        Object.assign(row, { processIdentity: agent.processIdentity, runtimes: agent.runtimes, primaryRuntimeKey: agent.primaryRuntimeKey })
+        run.reconciler.holdRoute(terminalRouteKey(pane(0)), null)()
+      })
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+
+    it('dormant, then woken', async () => {
+      const run = fleet(1)
+      run.reconciler = new TerminalAgentReconciler({ current: () => run.rows, backends: [], backendOrder: ['tmux'], probe: run.scan,
+        onDiscovered: vi.fn(), onObserved: run.onObserved, onUnchanged: run.onUnchanged, onRemoved: vi.fn(),
+        onDormant: (row) => { row.active = false } } as Deps)
+      await run.reconciler.trigger()
+      const seen = run.seen.splice(0)
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.rows[0]!.active).toBe(false)
+      // Woken by another door (its hook), before the pass sees its engine again.
+      run.rows[0]!.active = true
+      run.seen.push(...seen)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each(['onObserved', 'onDiscovered'] as const)('%s answering soon brings the next pass within the activity period', async (callback) => {
+    vi.useFakeTimers()
+    const run = fleet(1)
+    // Every pass asks it: a row with something due, or a process no row owns.
+    run.onUnchanged.mockReturnValue(false)
+    if (callback === 'onDiscovered') run.rows.splice(0)
+    const answer = vi.fn(async (): Promise<'soon' | void> => 'soon')
+    const reconciler = new TerminalAgentReconciler({ current: () => run.rows, backends: [], backendOrder: ['tmux'], probe: run.scan,
+      onDiscovered: vi.fn(), onObserved: run.onObserved, onUnchanged: run.onUnchanged, onDormant: vi.fn(), onRemoved: vi.fn(),
+      [callback]: answer } as Deps)
+    try {
+      await reconciler.start(30_000)
+      expect(answer).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(run.scan).toHaveBeenCalledTimes(2)
+      // Not soon: the backstop's.
+      answer.mockResolvedValue(undefined)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(run.scan).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(run.scan).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(run.scan).toHaveBeenCalledTimes(4)
+    } finally { reconciler.stop() }
+  })
+})

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -852,6 +852,97 @@ describe('binding a running process to its session', () => {
       await run.binding.bindObservedAgent(observed())
       expect(continuationOf).not.toHaveBeenCalled()
     })
+
+    // A bound Claude Code's transcript tail was read on every 5 s pass, for a marker no hook tells of (#5674: 44 ms a
+    // minute at 128 harnesses). A marker only lands in a transcript that grows: one whose size and time have not moved
+    // since the last look is not read again, unless that look found a marker still waiting.
+    describe('a pass over a process whose observation has not changed (`due`)', () => {
+      const started = Date.parse('2026-10-04T10:00:00Z')
+      function bound() {
+        const run = setup(), dir = mkdtempSync(join(tmpdir(), 'core-bind-')); dirs.push(dir)
+        const transcript = join(dir, 's1.jsonl'); writeFileSync(transcript, '{}\n')
+        utimesSync(transcript, new Date(started + 60_000), new Date(started + 60_000))
+        const row = agent({ transcriptPath: transcript })
+        run.byAgent.set(row.agentId, row)
+        vi.mocked(run.deps.registry.byProcess).mockReturnValue(row)
+        // As discovery's `onUnchanged` asks it, and runs the bind only when it answers yes.
+        const pass = async () => { if (await run.binding.due(row)) await run.binding.bindObservedAgent(observed()) }
+        return { run, dir, transcript, row, pass }
+      }
+
+      it('reads the continuation tail only when the transcript moved or a marker waits', async () => {
+        const { transcript, pass } = bound()
+        for (let n = 0; n < 3; n++) await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(1)
+        // It grew.
+        appendFileSync(transcript, '{}\n')
+        await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(2)
+        // A marker whose next file has no turn yet: due on every pass, though the transcript no longer grows.
+        vi.mocked(continuationOf).mockImplementation(async (_engine, _path, waiting) => { waiting?.(); return null })
+        appendFileSync(transcript, '{"type":"continued-in","continuedInSessionId":"s2"}\n')
+        await pass(); await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(5)
+        vi.mocked(continuationOf).mockResolvedValue(null)
+        await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(6)
+      })
+
+      it('keeps a marker it found due until the agent is on it, but not one written before its process started', async () => {
+        const { run, dir, transcript, row, pass } = bound()
+        vi.mocked(continuationOf).mockResolvedValue({ sessionId: 's2', transcriptPath: join(dir, 's2.jsonl') })
+        // Another agent holds it, and may let it go.
+        vi.mocked(run.deps.registry.has).mockReturnValue(true)
+        await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(2)
+        // Written before its process started: no rollover of this process while the file stays as it is.
+        vi.mocked(run.deps.registry.has).mockReturnValue(false)
+        utimesSync(transcript, new Date(started - 60_000), new Date(started - 60_000))
+        await pass(); await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(3)
+        expect(run.deps.registry.register).not.toHaveBeenCalled()
+        // Another transcript, as a hook's rebind leaves the row: looked at. One that cannot be stated, on every pass.
+        vi.mocked(continuationOf).mockResolvedValue(null)
+        row.transcriptPath = join(dir, 's3.jsonl'); writeFileSync(row.transcriptPath, '{}\n')
+        await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(4)
+        row.transcriptPath = join(dir, 'gone.jsonl')
+        await pass(); await pass()
+        expect(continuationOf).toHaveBeenCalledTimes(6)
+      })
+
+      it('is due for a hold a failed read set, until a pass reads completely', async () => {
+        const { row, pass, run } = bound()
+        vi.mocked(continuationOf).mockRejectedValueOnce(new Error('transcript unreadable'))
+        await pass()
+        expect(row.identityHold).toBe('transcript unreadable')
+        // Let go by another path: the hold it remembers still asks for a pass, which forgets it.
+        delete row.identityHold
+        await expect(run.binding.due(row)).resolves.toBe(true)
+        await pass()
+        await expect(run.binding.due(row)).resolves.toBe(false)
+        expect(continuationOf).toHaveBeenCalledTimes(2)
+      })
+
+      it('is due for what reads on every pass by its own rules, and not for a bound row with nothing to read', async () => {
+        const { run } = bound()
+        for (const [row, due] of [
+          // The repair, and a hold to revalidate.
+          [agent({ sessionId: '' }), true],
+          [agent({ identityHold: 'waiting for native evidence' }), true],
+          // OpenClaw's footer and Copilot's lock, read per pass.
+          [agent({ engine: 'openclaw' } as Partial<RegisteredSession>), true],
+          [agent({ engine: 'copilot' } as Partial<RegisteredSession>), true],
+          // A Hermes with no record followed is bound by its hooks; Codex declares no continuation; a Claude Code with no
+          // transcript has none to read.
+          [agent({ engine: 'hermes' } as Partial<RegisteredSession>), false],
+          [agent({ engine: 'codex', transcriptPath: '/t/rollout.jsonl' } as Partial<RegisteredSession>), false],
+          [agent(), false],
+        ] as const) expect(await run.binding.due(row), JSON.stringify(row)).toBe(due)
+        const followed = setup({ hermesTerminal: {} as BindDeps['hermesTerminal'] })
+        await expect(followed.binding.due(agent({ engine: 'hermes' } as Partial<RegisteredSession>))).resolves.toBe(true)
+      })
+    })
   })
 
   describe('a resume named on the command line', () => {
@@ -1011,6 +1102,30 @@ describe('binding a running process to its session', () => {
       await run.binding.bindObservedAgent(observed())
       expect(findLiveSession).toHaveBeenCalledTimes(25)
       expect(findLiveSession).toHaveBeenLastCalledWith('claude', '/work', Date.parse('2026-10-04T10:00:00Z'), { bornOnly: true, pid: 42, codexHome: undefined, hermesHome: undefined, expectedProcess: observed().processIdentity })
+    })
+
+    // With a pass at the backstop only, the eager sweep would take 12 minutes: each sweep asks for the next pass within
+    // the activity period, as the sweep came every 5 s before (#5674).
+    it('answers soon while an unbound row is in its eager repair, and not after it', async () => {
+      vi.useFakeTimers()
+      vi.setSystemTime(Date.parse('2026-10-04T10:00:00Z'))
+      const run = setup()
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(agent({ sessionId: '' }))
+      const answers: unknown[] = []
+      for (let sweep = 0; sweep < 25; sweep++) answers.push(await run.binding.bindObservedAgent(observed()))
+      expect(answers).toEqual([...Array(23).fill('soon'), undefined, undefined])
+      expect(findLiveSession).toHaveBeenCalledTimes(24)
+      // Once a minute after that, at the pace of the passes that come.
+      vi.advanceTimersByTime(60_000)
+      expect(await run.binding.bindObservedAgent(observed())).toBeUndefined()
+      expect(findLiveSession).toHaveBeenCalledTimes(25)
+      // A sweep that binds asks for nothing more.
+      const other = setup()
+      vi.mocked(other.deps.registry.byProcess).mockReturnValue(agent({ agentId: 'a2', sessionId: '' }))
+      vi.mocked(findLiveSession).mockResolvedValueOnce({ sessionId: 'found', transcriptPath: '/t/found.jsonl' } as never)
+      vi.mocked(other.deps.registry.register).mockResolvedValueOnce({ entry: agent({ agentId: 'a2', sessionId: 'found' }), ...meta({ isNew: true }) } as never)
+      expect(await other.binding.bindObservedAgent(observed())).toBeUndefined()
+      expect(other.deps.registry.register).toHaveBeenCalledOnce()
     })
 
     it('repairs a Windows process from its start', async () => {
@@ -1977,6 +2092,30 @@ describe('binding an OpenClaw pane, read from its screen', () => {
     vi.mocked(run.deps.registry.byProcess).mockReturnValue(pane())
     await run.binding.bindObservedAgent(tui())
     expect(run.deps.capturePane).toHaveBeenCalledTimes(2)
+  })
+
+  // Nothing else brings a pass for a pane that waits on its own screen: its first task, a message typed and not confirmed or
+  // one waiting for the pane to be able to send, or the person's text in its box. Each read comes within the activity
+  // period, as every 5 s before (#5674); an idle bound pane waits for the next pass that comes.
+  it('answers soon while its pane waits: a first task, a message awaiting confirmation or the pane, or its box held', async () => {
+    const run = setup({ capturePane: vi.fn(async () => screen('screen-plain')), openclawPaneDue: vi.fn(() => false) })
+    const bound = (over: Partial<RegisteredSession> = {}) => pane({ sessionId: 'agent:main:plain', ...over } as Partial<RegisteredSession>)
+    vi.mocked(run.deps.registry.byProcess).mockReturnValue(bound())
+    expect(await run.binding.bindObservedAgent(tui())).toBeUndefined()
+    vi.mocked(run.deps.registry.byProcess).mockReturnValue(bound({ firstTask: 'Write the tests' } as Partial<RegisteredSession>))
+    expect(await run.binding.bindObservedAgent(tui())).toBe('soon')
+    vi.mocked(run.deps.registry.byProcess).mockReturnValue(bound())
+    vi.mocked(run.deps.input.awaitingConfirmation).mockReturnValue(true)
+    expect(await run.binding.bindObservedAgent(tui())).toBe('soon')
+    vi.mocked(run.deps.input.awaitingConfirmation).mockReturnValue(false)
+    vi.mocked(run.deps.input.waitsForPane).mockReturnValue(true)
+    expect(await run.binding.bindObservedAgent(tui())).toBe('soon')
+    vi.mocked(run.deps.input.waitsForPane).mockReturnValue(false)
+    vi.mocked(run.deps.registry.byProcess).mockReturnValue(bound({ identityHold: OPENCLAW_STATES.boxHeld }))
+    expect(await run.binding.bindObservedAgent(tui())).toBe('soon')
+    // A pane not bound yet is read on every pass, at the pace of the passes that come.
+    vi.mocked(run.deps.registry.byProcess).mockReturnValue(pane())
+    expect(await run.binding.bindObservedAgent(tui())).toBeUndefined()
   })
 
   // Found end to end (2026-11-11): a store the Gateway does not write never changes and opens no turn, so the pass before

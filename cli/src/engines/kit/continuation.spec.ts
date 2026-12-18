@@ -41,3 +41,21 @@ it.skipIf(process.platform === 'win32')('on Windows a continuation that is a str
   expect(await continued('next', 'win32')).toEqual({ found: true, asked: true })
   expect(await continued('of:stream', 'win32')).toEqual({ found: false, asked: false })
 })
+
+// A marker whose file holds no turn yet is no continuation, and the transcript that ends in it no longer grows: the bind
+// reads it again on each pass though it has not moved, until that file holds a turn (core/agents/bind.ts `due`, #5674).
+it('tells the caller of a marker whose file holds no turn yet, and of none else', async () => {
+  const from = join(dir, 'one.jsonl'), next = join(dir, 'next.jsonl')
+  const waiting = vi.fn()
+  writeFileSync(from, JSON.stringify({ type: 'continued-in', continuedInSessionId: 'next' }) + '\n')
+  expect(await continuationOf('claude', from, waiting)).toBeNull()
+  writeFileSync(next, JSON.stringify({ type: 'ai-title' }) + '\n')
+  expect(await continuationOf('claude', from, waiting)).toBeNull()
+  expect(waiting).toHaveBeenCalledTimes(2)
+  writeFileSync(next, JSON.stringify({ type: 'user' }) + '\n')
+  expect(await continuationOf('claude', from, waiting)).toEqual({ sessionId: 'next', transcriptPath: next })
+  writeFileSync(from, JSON.stringify({ type: 'user' }) + '\n')
+  expect(await continuationOf('claude', from, waiting)).toBeNull()
+  expect(await continuationOf('claude', join(dir, 'missing.jsonl'), waiting)).toBeNull()
+  expect(waiting).toHaveBeenCalledTimes(2)
+})
