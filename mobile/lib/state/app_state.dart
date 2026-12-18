@@ -6393,7 +6393,11 @@ class AppNotifier extends ChangeNotifier {
   PendingQuestion? questionFor(String machineId, String agentId) =>
       machineStates[machineId]?.blockedAgents[agentId];
 
-  void _cancelTurnActivity(String machineId, String agentId) {
+  void _cancelTurnActivity(
+    String machineId,
+    String agentId, {
+    bool keepDialog = false,
+  }) {
     final key = _turnActivityKey(machineId, agentId);
     _turnActivityWatchdogs.remove(key)?.cancel();
     // Every ordinary end of a turn comes through here — `turn_ended`, a
@@ -6407,6 +6411,12 @@ class AppNotifier extends ChangeNotifier {
     // same thing from the other end, tearing down and announcing a close when
     // the turn ends. Clearing here as well means the row cannot survive a close
     // frame that was dropped, and this is also the path a deleted agent takes.
+    // A dialog is the engine's own screen, not the turn's: the daemon keeps it
+    // past the turn's end while it is drawn and closes it itself, as the
+    // Desktop's `clearQuestion: false` reads. So a turn's end ([keepDialog])
+    // leaves one; a disconnect or a deleted agent still clears it.
+    final asked = machine?.blockedAgents[agentId];
+    if (keepDialog && asked?.dialog != null) return;
     machine?.blockedAgents.remove(agentId);
   }
 
@@ -12135,7 +12145,11 @@ class AppNotifier extends ChangeNotifier {
         if (agentId != null) {
           // The answer just landed — the moment a recency sort should follow.
           machine.agentActivityAt[agentId] = DateTime.now();
-          _cancelTurnActivity(machine.machine.machineId, agentId);
+          _cancelTurnActivity(
+            machine.machine.machineId,
+            agentId,
+            keepDialog: true,
+          );
           _announceTurnEnd(machine, agentId, event, payload);
         } else {
           final sessionId = _eventSessionId(event, payload);
@@ -12289,6 +12303,7 @@ class AppNotifier extends ChangeNotifier {
             ?.turnReply,
       ),
       watching: () => _watchedAgent == who.ref,
+      dialogOpen: machine.blockedAgents[agentId]?.dialog != null,
     );
   }
 
@@ -12318,7 +12333,7 @@ class AppNotifier extends ChangeNotifier {
     agentNotices.questionAsked(
       who,
       requestId: asked.requestId,
-      prompt: asked.prompt,
+      prompt: asked.line,
       watching: () => _watchedAgent == who.ref,
     );
   }
