@@ -1895,8 +1895,9 @@ class AppNotifier extends ChangeNotifier {
   /// The live harnesses [agentIds] started, counted on [machineId], the
   /// computer they run on (#5704): its own count and each other computer
   /// named, or with [away] each of those counted too. Null only when that
-  /// computer's CLI predates the ask, so the close goes as today; any other
-  /// failure is `ChildrenAnswer.unchecked()`, and the warning still opens.
+  /// computer's CLI predates the ask or refuses it to a guest
+  /// (`GUEST_NOT_ALLOWED`), so the close goes as today; any other failure is
+  /// `ChildrenAnswer.unchecked()`, and the warning still opens.
   /// [closing]: every harness the close stops, on any computer.
   Future<ChildrenAnswer?> childrenOf(
     String machineId,

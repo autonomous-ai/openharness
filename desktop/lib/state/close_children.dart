@@ -159,10 +159,12 @@ class KeepOutcome {
 }
 
 /// A failed ask, by kind, for the log and for [KeepOutcome.error]: `old` (the
-/// parents' CLI predates the action), `unavailable` (its messages service is
-/// down), `timeout`, or `error`.
+/// parents' CLI predates the action), `guest` (the person is a guest on the
+/// parents' computer), `unavailable` (its messages service is down),
+/// `timeout`, or `error`.
 String childrenFailureKind(Object error) => switch (error) {
   WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+  WsRequestFailure(code: 'GUEST_NOT_ALLOWED') => 'guest',
   WsRequestFailure(code: 'MESSAGES_UNAVAILABLE') => 'unavailable',
   WsRequestTimeout() => 'timeout',
   _ => 'error',
@@ -173,8 +175,12 @@ typedef ChildrenRequest = Future<Map<String, dynamic>> Function(
   Map<String, dynamic> payload,
 );
 
-/// R7: null only for an older computer (close as today); any other failure,
-/// an unreadable answer included, is unchecked. Each failure logs its kind.
+/// R7: null for an older computer, and for a guest, whose ask the core's guest
+/// policy refuses with exactly `GUEST_NOT_ALLOWED`: both close as today. A
+/// guest may close only a harness it started, and that one runs as the guest's
+/// own user with no Harness token, so it starts no harnesses: nothing to count.
+/// Any other failure, an unreadable answer included, is unchecked. Each
+/// failure logs its kind.
 /// [closing]: every harness the close stops, so a child closing with its
 /// parent is counted nowhere; past [closingMax], the rest are counted.
 Future<ChildrenAnswer?> askChildren(
@@ -200,7 +206,9 @@ Future<ChildrenAnswer?> askChildren(
   }
   final kind = childrenFailureKind(failure);
   appLog.warn('close', 'children ask: $kind');
-  return kind == 'old' ? null : const ChildrenAnswer.unchecked();
+  return kind == 'old' || kind == 'guest'
+      ? null
+      : const ChildrenAnswer.unchecked();
 }
 
 /// `keep_children` on the parents' computer; [keep] false drops any keep (D2).

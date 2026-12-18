@@ -39,7 +39,8 @@ class ChildrenWarning {
 typedef PromptHold = Future<void> Function(Future<void> Function() prompts);
 
 /// Before a close that stops [targets]: each computer is asked once,
-/// together. Null when nothing warns: no children, or only older computers.
+/// together. Null when nothing warns: no children, or only older computers
+/// and computers shared with the person as a guest.
 /// Asked before the prompt's hold, so the terminal keeps its keys meanwhile.
 Future<ChildrenWarning?> askChildrenWarning(
   AppNotifier app,
@@ -59,7 +60,8 @@ Future<ChildrenWarning?> askChildrenWarning(
     for (final MapEntry(key: machineId, value: agentIds) in ids.entries)
       app.childrenOf(machineId, agentIds, closing: closing),
   ]);
-  // An older computer (null) cannot keep, and its parents close as before.
+  // An older computer or a guest's (null) cannot keep, and its parents close
+  // as before.
   final answers = <String, ChildrenAnswer>{
     for (final (i, machineId) in ids.keys.indexed) machineId: ?asked[i],
   };
