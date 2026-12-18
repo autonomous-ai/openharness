@@ -712,7 +712,8 @@ PR_READS = {
     # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
     "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
                "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
-               "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
+               # The phone's dialog tests read the lines the daemon sends (#5694).
+               "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",
                "daemons/banner.json", "daemons/frames.json", "daemons/plates.json", "daemons/roster.json",

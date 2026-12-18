@@ -1,3 +1,16 @@
+/// What a dialog kind may look like; anything else is no wait (#5479).
+final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
+
+/// The line a dialog's frame carries, kept only as 1 to 80 characters once
+/// trimmed (counted by code point), else null: the daemon writes it, but the
+/// phone draws it, so a malformed or overlong line never reaches the screen.
+String? _dialogLine(Object? line) {
+  if (line is! String) return null;
+  final trimmed = line.trim();
+  final length = trimmed.runes.length;
+  return length >= 1 && length <= 80 ? trimmed : null;
+}
+
 /// One agent stopped mid-turn to ask the person something.
 ///
 /// The daemon finds these by reading the pane while a turn is open — the
@@ -14,6 +27,10 @@
 /// the same path — so the ring cannot outlive a dialog somebody else closed.
 ///
 /// The tile's amber ring and Needs input picker read this same live state.
+///
+/// A dialog is the engine's own screen (a sign-in, a trust prompt), answered
+/// in its terminal: it has no words, options or answer key here, only its
+/// [dialog] kind and the line its daemon sent (#5694).
 class PendingQuestion {
   PendingQuestion({
     required this.machineId,
@@ -24,6 +41,8 @@ class PendingQuestion {
     required this.options,
     required this.multi,
     required this.since,
+    this.dialog,
+    this.dialogLine,
   });
 
   final String machineId;
@@ -52,6 +71,18 @@ class PendingQuestion {
   /// which is the honest claim.
   final DateTime since;
 
+  /// The kind of the engine's own dialog, a code the daemon checked; null for
+  /// a question.
+  final String? dialog;
+
+  /// The line the daemon sent with [dialog], kept under [_dialogLine]'s rule;
+  /// null when none was kept, as from a daemon before #5694.
+  final String? dialogLine;
+
+  /// What a row says: a question's words, or a dialog's line. A kind this phone
+  /// has never heard of still shows its daemon's line, with no app release.
+  String get line => dialog == null ? prompt : dialogLine ?? 'Needs you';
+
   /// Same question, same agent — used to keep [since] across the re-announce
   /// that follows a reconnect, so reattaching does not reset every clock.
   bool sameAs(PendingQuestion other) =>
@@ -66,10 +97,12 @@ class PendingQuestion {
     options: options,
     multi: multi,
     since: value,
+    dialog: dialog,
+    dialogLine: dialogLine,
   );
 
   /// Build from a `commander_question` payload, or null if it carries nothing
-  /// answerable. The daemon sends `questions` as a list but a pane-derived
+  /// to wait on. The daemon sends `questions` as a list but a pane-derived
   /// dialog is always exactly one — take the first and ignore the rest rather
   /// than inventing a queue no engine currently produces.
   static PendingQuestion? fromPayload({
@@ -81,7 +114,24 @@ class PendingQuestion {
     final requestId = payload['requestId'];
     if (requestId is! String || requestId.isEmpty) return null;
     final questions = payload['questions'];
-    if (questions is! List || questions.isEmpty) return null;
+    if (questions is! List) return null;
+    if (questions.isEmpty) {
+      // An engine's own dialog: a code the daemon checked, never its words.
+      final dialog = payload['dialog'];
+      if (dialog is! String || !_dialogCode.hasMatch(dialog)) return null;
+      return PendingQuestion(
+        machineId: machineId,
+        agentId: agentId,
+        requestId: requestId,
+        answerKey: '',
+        prompt: '',
+        options: const [],
+        multi: false,
+        since: now,
+        dialog: dialog,
+        dialogLine: _dialogLine(payload['line']),
+      );
+    }
     final first = questions.first;
     if (first is! Map) return null;
 
