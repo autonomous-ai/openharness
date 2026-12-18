@@ -10,6 +10,7 @@
 import { AskQuestionController, QuestionWatcher, type HookQuestion, type QuestionAnswerPayload, type QuestionAnswerResult, type QueuedQuestion } from '../lib/questionController.js'
 import type { AutonomousDeviceInput } from './deviceInput.js'
 import { sid } from '../lib/log.js'
+import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import type { TerminalControl } from './terminals/control.js'
 
@@ -150,7 +151,8 @@ export function createQuestions({
       console.log(`[question] ${sid(sessionId)} asking the user · ${detail?.queued ? 'queued question' : 'question'} ${(shaped[0]?.q ?? '').length} chars · req=${requestId}`)
     },
     // A dialog only the person answers, in the terminal (#5479): said as a question with none to answer, by its kind,
-    // a code each client words itself, never the screen's words, which can name the person's accounts. Nothing is
+    // a code, and Harness's own fixed line for it (#5694), so an app shows a kind it has never heard of; never the
+    // screen's words, which can name the person's accounts. The log names the kind alone. Nothing is
     // remembered to answer, it is no AskUserQuestion to hold a message behind, and the dial is not told the agent
     // works: a dialog at a resume has no turn. It closes as a question does (onQuestionGone).
     onDialog: (sessionId, requestId, dialog) => {
@@ -159,7 +161,7 @@ export function createQuestions({
         type: 'commander_question',
         agentId: agentIdFor(sessionId),
         dbSessionId: sessionId,
-        payload: { requestId, questions: [], dialog, notification: { id: requestId, kind: 'needsYou' } },
+        payload: { requestId, questions: [], dialog, line: DIALOG_LINES[dialog], notification: { id: requestId, kind: 'needsYou' } },
       }
       heard?.('asked', sessionId, requestId)
       clients.sendCommander(asked)

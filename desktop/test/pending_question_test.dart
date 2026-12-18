@@ -168,12 +168,12 @@ void main() {
       }
     });
 
-    // The daemon's devices write the same seventeen lines (cli/src/cable/dialogLines.ts):
+    // The daemon's devices write the same seventeen lines (cli/src/lib/dialogLines.ts):
     // a dial shows one dialog in one set of words, whichever way it heard of it.
     // A line holding an apostrophe is double-quoted there (#5623).
     test('a dialog\'s lines are the CLI\'s, word for word (#5479, #5623)', () {
-      final table = File('../cli/src/cable/dialogLines.ts').readAsStringSync();
-      final body = RegExp(r'DIALOG_LINES[^{]*\{([^}]*)\}')
+      final table = File('../cli/src/lib/dialogLines.ts').readAsStringSync();
+      final body = RegExp(r'export const DIALOG_LINES[^{]*\{([^}]*)\}')
           .firstMatch(table)!
           .group(1)!;
       final cli = {
