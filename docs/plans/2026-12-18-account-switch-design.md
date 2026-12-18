@@ -136,8 +136,10 @@ message after it. It needs no entry in the core's list of turn deliverers.
     email and the stored login's organization, made as `accountKey` makes Codex's. When the two organizations it prints
     differ, the identity is unknown.
   - Codex: the account its app-server already names.
-- The key is the same on every machine. The name shown is the person's own (Rename), else what the CLI says. A name and
-  a place in the order belong to the account, so they go to the person's other linked machines, as a cooldown does.
+- The key is the same on every machine. The name shown is the person's own (Rename), else what the CLI says. A name, a
+  place in the order and the number in `Account 2` belong to the account, so they go to the person's other linked
+  machines, as a cooldown does: by its key, each with the time it was changed, and nothing else. System default is a
+  place, not an account: it keeps that name on every machine, and its row says the name its account has elsewhere.
 - Two folders with one key are one account: one quota, never a move from one to the other. When System default is also
   an added account, the screen says so once, and the person can dismiss it.
 - An API key, a token in the environment, an unknown identity or a signed-out folder is never a destination. An agent on
@@ -183,13 +185,14 @@ A stop counts only when all of these hold; otherwise it rings as today:
 
 `{ engine, account key, window, model?, until, hitAt }`. `until` is the reset time, else 5 hours after the stop. A
 model's weekly limit blocks the account only for agents on that model. It ends at `until`, or when a later reading shows
-room in that window. A usage reading that is spent makes one too, to its reset. A hand pick of that account sets it
-aside on this machine alone, until `until`, whatever another machine sends.
+room in that window, which the other machines are told too. A usage reading that is spent makes one too, to its reset. A
+hand pick of that account sets it aside on this machine alone, until `until`, whatever another machine sends.
 
 Each new one goes to the person's other **linked** machines that are online, as a sealed request over the link their own
 tools use today (`openDaemon` with a machine id). It needs no dial and no backend change. The service asks the others
-for theirs as it starts, and before it chooses an account when their last answer is over 10 minutes old. A machine that
-was away or is not linked meets the limit once itself.
+for theirs as it starts, before it chooses an account and as an agent is used when their last answer is over 10 minutes
+old, and as a list is opened when it is over a minute old. Nothing tells a service that its computer woke or that the
+relay is back, so using it is what asks. A machine that is not linked meets the limit once itself.
 
 ### Choosing the next account
 
@@ -210,8 +213,9 @@ Shown on the pane, phone and dials, and in Needs you:
   message, or the limit resets.
 - On the Pro dial it is a Needs you row with two labelled choices, which firmware from #5587 on draws. It takes the
   place of the quota row and of Claude Code's own limit menu for that agent, so one stop is one row. A label is at most
-  41 bytes, so a long name is cut. Older firmware and round dials show the line, and the choice is made on the phone or
-  computer.
+  41 bytes, so a long name is cut. A dial on another of the person's computers shows the same row, also a limit's with
+  no choice, and says which computer. Older firmware and round dials show the line, and the choice is made on the phone
+  or computer.
 - Outside a pane: today's ring, with `<B> has room` added.
 
 A choice names the stop it answers. One that arrives twice, or after the stop is gone, does nothing more.
@@ -359,9 +363,9 @@ until there is something to say. Each event is told once, also after a restart o
 switch checks again.
 
 **Labels, never an email.** A tool sees `System default`, the person's own name for an account, or `Account 2`: a number
-given as the account is added, never used again. A name with an `@` in it counts as none. Two accounts with one label on
-one machine are refused until the person renames one. Nothing personal is in what the commands take, print, refuse with
-or log.
+given as the account is added, never used again, and the same on every linked machine. A name with an `@` in it counts
+as none. Two accounts with one label on one machine are refused until the person renames one. Nothing personal is in
+what the commands take, print, refuse with or log.
 
 **No rounds.** An agent may move one agent once in 10 minutes, unless that agent is at its limit. An account at its
 limit is never a destination, so a chain ends at the last one.
@@ -527,15 +531,21 @@ From any of their computers the person sees, sets and does the same with any age
 | Switching an agent | From any computer's pane, the phone, a dial or an agent's command. The switch runs on the computer the agent lives on, to an account signed in there. The pane's line shows wherever that pane is open |
 | The limit and the choice | With the agent, on every computer, phone and dial of the person |
 | Adding, signing in, removing, the account for new agents | For any computer, from any computer |
-| An account's name and place in the order | One for the account, on every linked computer; the last change wins |
-| A limit | Known on every linked computer. One that was off asks when it is back |
+| An account's name, place in the order and `Account 2` | One for the account, on every linked computer; the last name and the last drag win. Two computers that meet for the first time may both have an `Account 2`: the one named so later changes, once |
+| Percent used | The account's newest reading on any computer, in the apps |
+| A limit, and its early end | Known on every linked computer. One that was off or asleep asks as an agent is next used there, or a list opened |
 | The automatic setting | One for all computers |
 
 **What can't be the same, and why:**
 
 - **A sign-in stays on its computer.** No login crosses, so an account is signed in once on each, and an agent can't go
-  to an account its computer has no sign-in for. The list says so, with `Sign in`.
-- **The account for new agents is picked for each computer,** as each has its own sign-ins.
+  to an account its computer has no sign-in for. A computer's list has the accounts added there, and one that is signed
+  out says `Sign in to see usage`.
+- **The account for new agents is picked for each computer,** as each has its own sign-ins. So a pick of an account at
+  its limit counts there alone; that it is at its limit shows everywhere.
+- **System default is each computer's own login,** so it can be another account on each.
+- **An agent's `harness accounts`** gives each computer's own readings, with their age past 10 minutes: an answer that
+  holds no key can't say that two rows are one account.
 - **A computer that is off or doesn't answer** shows as such, and nothing can be changed there until it is back.
 - **A computer that isn't linked** hears of no limit, name or order: they travel sealed between linked computers only.
 
@@ -631,6 +641,12 @@ Each is a test that fails first, in the part that owns it.
 | A machine on part 2's release, which answers with emails | Read as an older machine; nothing of its answer is shown |
 | No account has room | `--next` gives the first reset; the agent waits for it or tells the person |
 | A new agent asked for on an account that is signed out or at its limit | Refused; it doesn't start on another |
+| An account named or dragged while another computer is off | That one has it once it is used again |
+| Two computers name one account at once | The later change, the same on both |
+| An order from a computer that lacks some of the accounts | Those keep their places |
+| An account removed on one computer | Still on the others; added again, it has its name, place and number |
+| A limit on a computer with no dial | Every dial of the person rings once, with the choice; the pick switches it there |
+| The choice picked on the dials of two computers | One switch |
 
 ## Design (docs/feature-design-rules.md)
 
@@ -640,9 +656,9 @@ Reviewed revision: ______  Reviewer: ______
 
 | Record | Created | Updated | Ends | Lost or purged | Again under the same key |
 |---|---|---|---|---|---|
-| Account (this machine's file) | Added or linked | Name, order, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder, new name, place and number |
-| Account's number (with the account; the next one beside it) | As the account is added | Never | With the account; never given again | With the file: numbered again in the list's order | A new number |
-| Cooldown (this machine's file, 64 at most) | A stop here, a spent reading, or another machine's | The later `until` wins; set aside here by a hand pick | At `until`, or a reading with room | Dropped past 31 days or over 64, earliest end first | A new stop makes a new one |
+| Account (this machine's file) | Added or linked | Its last key, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder |
+| An account's name, place and number (each linked machine's file, by key, 64 an engine) | As the account is first signed in | Name and place: the last change wins. Number: the first given wins | Stays when the account is removed, as another machine may have it | Over 64: those with no folder here, the longest unchanged first. The file lost: asked of the others; with none, numbered again in the list's order | The same name, place and number |
+| Cooldown (this machine's file, 64 at most) | A stop here, a spent reading, or another machine's | The later `until` wins; set aside here by a hand pick | At `until`, or a reading with room: marked so until then, for the machines that missed it | Dropped past 31 days or over 64, earliest end first | A new stop makes a new one |
 | Choice (memory) | A stop that counts | Its destination, as readings change | Answered, reset, or a message sent | The daemon restarts: rebuilt from the saved stop if its reset is ahead | One per agent |
 | Switch (this machine's file, one per agent) | A tap, an agent's ask or automatic | Its step | Done, back on the old account, cancelled, or 30 minutes of waiting | Older than a day: dropped at start | One at a time; the person's goes first |
 | An agent's last move by an agent (memory) | Its restart | At the next one | After 10 minutes | The daemon restarts: gone, so one more is allowed | One per agent |
@@ -653,9 +669,10 @@ Reviewed revision: ______  Reviewer: ______
 
 **2. Concurrency.** The service is the one writer of its files, written beside and renamed. One queue per machine for
 switches; a pick jumps it, and one waiting for a turn's end holds no place in it. The core's restart holds its own
-per-agent lock and refuses a changed agent. Two machines never write one record: each keeps its own cooldowns, and the
-later `until` wins. The old process and the new one never run together: the core ends the first before it starts the
-second.
+per-agent lock and refuses a changed agent. Two machines never write one record: each keeps its own copy of the
+cooldowns and of the accounts' names, places and numbers, merged by rules that give both the same whoever hears whom
+first: the later `until`, the last change, the first number. A change made after hearing another wins, though its clock
+is behind. The old process and the new one never run together: the core ends the first before it starts the second.
 
 **3. Read cost.** `harness accounts` asks 32 machines at most, 5 s each, and starts no usage reading. `accounts_list`:
 at most 32 accounts per engine, under 20 KB. The agent's frame says that something changed, and an app then reads the
@@ -665,10 +682,11 @@ switch; the answer stands for 60 seconds. No timer polls. `harness ps` asks each
 and goes on without it after 2 s. `wait` and `watch` hold one question a machine, asked again every 25 s, as the core
 gives a service 30 s to answer; 64 at once.
 
-**4. Scale.** 10x is 30 accounts, 30 machines and 200 agents. A cooldown is one small request per linked machine, at
-most 16 (`ACCOUNT_MACHINES_MAX`). Two hundred idle agents move one after another, which takes minutes; a progress count
-is on the engine's row. The first thing to slow is the copy of a large transcript: its size and time are logged, with a
-target under 2 s for 100 MB.
+**4. Scale.** 10x is 30 accounts, 30 machines and 200 agents. A cooldown, a name or a drag is one small request per
+linked machine, at most 16 (`ACCOUNT_MACHINES_MAX`); asking for all of them is one, under 70 KB, at most once a minute
+while lists are opened and once in 10 minutes while agents work. Two hundred idle agents move one after another, which
+takes minutes; a progress count is on the engine's row. The first thing to slow is the copy of a large transcript: its
+size and time are logged, with a target under 2 s for 100 MB.
 
 **5. Compatibility.**
 - An older CLI answers `accounts_*` with `UNSUPPORTED`: the Desktop and phone show no accounts for that machine, and
@@ -677,7 +695,8 @@ target under 2 s for 100 MB.
 - An older CLI on another machine: `harness accounts` says to update it, and ⌘K ▸ Models keeps today's rows for it.
 - What `ps`, `show`, `wait` and `watch` print today stays; fields, lines and events are added. One answer changes: a
   Codex agent that stopped at a limit read as done.
-- An older machine answers the cooldown request `UNSUPPORTED`: logged by code, and skipped.
+- An older machine answers the cooldown request `UNSUPPORTED`: logged by code, and skipped. A dial on an older machine
+  shows the limit's line from a newer one, with no choice.
 - An older core never gets a restart with a home ([the core's part](#the-cores-part)).
 - Readers of an agent's home treat it as fixed: part 1 takes each one.
 - `claude_profiles_*` gains the relay's seal, as `codex_profiles_*` has.
@@ -689,14 +708,14 @@ back release shows Claude Code's account screen again. The backend change is one
 missing.
 
 **7. Audience.** Accounts, names, emails and organizations go only to the owner's own clients and dials, sealed on the
-relay. A guest, a shared tab and another account never get them: `accounts_*` is the account's own only, a stricter rule
-than control of the machine. Harness's commands and MCP tools give an agent labels, percent, resets and states, and no
-email, organization, id, key or folder. An agent could still ask the local API itself: any process of the person on that
-computer, an agent's shell too, counts as the owner there. A page or message that talks an agent into a switch can do no
-more than move one of the person's agents to another of their accounts with room, once in 10 minutes, with a line in the
-pane. A guest with `Can control` who types into the owner's agent can have it run these, as any command today. A shared
-pane's line says `Switched accounts`, with no names. Logs hold kinds, codes and counts. The backend sees one boolean and
-counts.
+relay, and a name the person gave goes to their other linked computers the same way. A guest, a shared tab and another
+account never get them: `accounts_*` is the account's own only, a stricter rule than control of the machine. Harness's
+commands and MCP tools give an agent labels, percent, resets and states, and no email, organization, id, key or folder.
+An agent could still ask the local API itself: any process of the person on that computer, an agent's shell too, counts
+as the owner there. A page or message that talks an agent into a switch can do no more than move one of the person's
+agents to another of their accounts with room, once in 10 minutes, with a line in the pane. A guest with `Can control`
+who types into the owner's agent can have it run these, as any command today. A shared pane's line says `Switched
+accounts`, with no names. Logs hold kinds, codes and counts. The backend sees one boolean and counts.
 
 **8. Identity.** Each agent runs under the login of the folder it is launched on, on its own machine. Never another
 machine's, never a guest's: a guest's harness is refused. When the login is missing, the switch stops and says so.
@@ -743,11 +762,13 @@ here.
     percent used (call 6).
 19. An agent moves one agent once in 10 minutes, and waits 30 minutes at most for a turn to end.
 20. `&` no longer lists the same engine's other accounts: one way to change account, and it keeps the conversation.
-21. An agent's tools say `Account 2` for an account with no name, and the Accounts screen shows that number.
+21. An agent's tools say `Account 2` for an account with no name, and the Accounts screen shows that number. It is the
+    same on every linked computer, or an agent that read one computer's list would move an agent on another to the wrong
+    account.
 22. The phone has no switch of a pane by hand. It switches at a limit, and sets the account for new agents.
 23. An agent that stopped at a limit ends `harness wait` with exit 3, "needs the person", as Claude Code's limit menu
     does today, though another agent may move it.
 24. `harness switch` to the account an agent is on already is a success, so a workflow can run it twice.
 25. `harness new` takes `--account`: an agent just started can't be moved, as it is at work.
-26. An account's name and order are the same on every linked computer. The account for new agents is each computer's
-    own.
+26. An account's name, order and number are the same on every linked computer. The account for new agents is each
+    computer's own, and System default takes no name.

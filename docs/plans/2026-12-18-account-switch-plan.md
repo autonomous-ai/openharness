@@ -27,11 +27,12 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
 - **No credential** is opened, copied, sent or logged. No email, account id or organization in a log, a count, a fixture
   or a test: made-up names at `example.invalid`. `loginReads.spec.ts` stays green with no exception added.
 - **One usage reader, one quota-stop parser** (`services/usage.ts`, `cable/quotaStop.ts`): extended, never doubled.
-- **Values:** 32 accounts an engine; `accounts_list` under 20 KB; 64 cooldowns, none over 31 days; no reset is 5 hours;
-  a reading shows room for 60 minutes; an identity stands 60 s; the last 256 KB of a transcript; 3 copies at most; a
-  switch record over 1 day old is dropped at start; a dial label is at most 41 bytes; a sign-in lasts 15 minutes; an
-  engine's logout is waited for 30 s; a switch waits 30 minutes at most for a turn to end; an agent moves one agent once
-  in 10 minutes (6.2); 64 events, none over a day, and 64 asks held at once, 25 s each (6.10).
+- **Values:** 32 accounts an engine; `accounts_list` under 20 KB; 64 cooldowns, none over 31 days; an account's name is
+  at most 64 characters, and 64 accounts an engine keep their name, place and number; no reset is 5 hours; a reading
+  shows room for 60 minutes; an identity stands 60 s; the last 256 KB of a transcript; 3 copies at most; a switch record
+  over 1 day old is dropped at start; a dial label is at most 41 bytes; a sign-in lasts 15 minutes; an engine's logout
+  is waited for 30 s; a switch waits 30 minutes at most for a turn to end; an agent moves one agent once in 10 minutes
+  (6.2); 64 events, none over a day, and 64 asks held at once, 25 s each (6.10).
 - **One way to sign in:** `engine_sign_in` (`lib/engineSignIn.ts`), the phone's. Its page, redirect, code and `state` go
   in no log, count or error. Without an account it does exactly what it does today.
 - **In the edge host.** `accounts` shares one process, heap and event loop with usage, Agent Messages, the shell
@@ -151,10 +152,11 @@ Tasks that cannot pass without part 1 merged: **2.19, 2.20, 2.21, 3.6, 5.6, 6.7,
 ## Files
 
 New, under `src/accounts/`: `types.ts` the shapes · `files.ts` one file, in pieces · `store.ts` the two state files ·
-`identity.ts` who a folder is signed in as · `stops.ts` the typed stop · `watch.ts` when to read it · `rules.ts`
-cooldowns and the next account, pure · `choices.ts` what each agent is offered · `copy.ts`, `claudeFiles.ts`,
+`identity.ts` who a folder is signed in as · `stops.ts` the typed stop · `watch.ts` when to read it · `shared.ts` an
+account's name, place and number, the same on every linked machine, pure · `rules.ts` cooldowns and the next account,
+pure · `choices.ts` what each agent is offered · `copy.ts`, `claudeFiles.ts`,
 `codexFiles.ts` the session's files · `setup.ts`, `claudeSetup.ts`, `codexSetup.ts` the person's setup · `coreDoor.ts`
-the core · `switcher.ts` the switch · `exchange.ts` cooldowns between machines · `folders.ts` make, link, sign out,
+the core · `switcher.ts` the switch · `exchange.ts` what linked machines tell · `folders.ts` make, link, sign out,
 remove · `automatic.ts` (part 5) · `labels.ts` what a tool calls an account, `events.ts` what happened to an agent (part
 6). The verbs: `accounts.ts`, `switch.ts`, `agentAccounts.ts` and `accountEvents.ts` in `src/agentClient/`. The service:
 `src/services/accounts.ts`, and `src/services/accountsProcess.ts`, its runner in the edge host: each service there has
@@ -176,7 +178,8 @@ Nothing offers a switch when this lands: no client asks, and no account is added
 ```ts
 export type AccountEngine = 'claude' | 'codex'
 /** `home` null: System default. `id`: profileId, opaque. `made`: Harness made the folder. `key`: the last one.
- *  `number`: its own for good on this machine and engine, for `Account <n>` (6.1); null: System default. */
+ *  `name`, and `number` for `Account <n>` (6.1), are the account's, the same on every linked machine (2.30). System
+ *  default has no number, and its `name` is the one its account has where it was added, or null. */
 export interface Account {
   id: string; engine: AccountEngine; home: string | null; name: string | null; made: boolean; key: string | null
   number: number | null
@@ -194,8 +197,17 @@ export interface Stop {
 export interface UsageWindow {
   window: LimitWindow; model?: string; usedPercent: number; resetsAt: number | null; at: number
 }
+/** `ended`: when a later reading showed room. Such a one is kept until `until`, so that an older word of the limit from
+ *  another machine doesn't bring it back. */
 export interface Cooldown {
-  engine: AccountEngine; key: string; window: LimitWindow; model?: string; until: number; hitAt: number
+  engine: AccountEngine; key: string; window: LimitWindow; model?: string; until: number; hitAt: number; ended?: number
+}
+/** What is the account's own, by its key: the same on every linked machine (2.30). `at`: when that was changed. */
+export interface SharedAccount {
+  engine: AccountEngine; key: string
+  name?: { value: string | null; at: number }    // null: taken off. Left out: never named
+  place: { value: number; at: number }           // sorts the order. `at` 0: nobody has dragged it
+  number: { value: number; at: number }          // the first it was given, and when
 }
 export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'disk' | 'went_back'
   | 'lab_refused' | 'unsure' | 'stopped' | 'no_room'
@@ -221,6 +233,48 @@ export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'n
 
 - **Depends on:** none. **Effort:** medium.
 
+### Task 2.30: One name, place and number on every computer (pure, before 2.2)
+
+- **Files:** `src/accounts/shared.ts`, `shared.spec.ts`.
+- **Produces:**
+
+```ts
+export const NAME_MAX = 64      // characters, trimmed, no control character
+export const SHARED_MAX = 64    // accounts an engine
+/** Two machines that merge the same two records get the same one, whoever heard whom. */
+export function merged(mine: SharedAccount | undefined, heard: SharedAccount): SharedAccount
+/** A drag: the places [keys] hold now, dealt out again in their new order. The records it changed; no other moves. */
+export function dealt(records: readonly SharedAccount[], keys: readonly string[], now: number): SharedAccount[]
+/** The number each account shows, by key. */
+export function numbersOf(records: readonly SharedAccount[]): Map<string, number>
+/** The time of a change made here: now, or one past the change it takes the place of. */
+export function changeAt(now: number, last: number | undefined): number
+/** What another machine sent, checked: a record out of its bounds is dropped and the others stay. */
+export function sharedFrom(value: unknown, now: number): SharedAccount[]
+```
+
+- **Code:**
+  - **Each part by itself.** The name and the place: the later `at` wins. The number: the earlier one. At the same `at`,
+    the smaller value, and null before any name. So the order in which the machines hear each other changes nothing.
+  - **The place** is at first the time the account was added, with `at` 0, where the earlier wins: undragged, accounts
+    stand in the order they were first added anywhere. A drag deals out only the places of the accounts it lists, two
+    equal ones made distinct. An account the person added only elsewhere keeps its place between them.
+  - **The number.** In the order they were given, each account shows its own when no earlier one has it. One that finds
+    it taken shows the smallest number that nobody was given. A new one is given one past the highest shown or given.
+  - **Clocks that differ.** `changeAt` makes a change made after another was heard win on every machine, whatever the
+    two clocks say. Only two changes made apart are compared by their clocks. An `at` over 31 days ahead is dropped, as
+    a cooldown is.
+- **Red** (`merged is not a function`): five records heard in every order give three machines the same names, order and
+  numbers · named on one, then on the other: the second; both while apart: the later; in the same millisecond: the same
+  one on both; a name taken off beats an older name and loses to a newer · one account dragged here and another renamed
+  there while apart: both stay · the order is W, X, Y, and a machine that has only X and Y puts Y first: W, Y, X on the
+  one that has W · two added apart, undragged: the earlier first on both · a clock an hour ahead renames, then the other
+  machine does: the second wins on both · 1 and 2 given on one machine, and 1 later on another that had not met it: the
+  last shows 3 on both, and one more added is 4 · a name of 65 characters, one with a control character, an `at` that
+  isn't a whole number or is 32 days ahead, another engine, a key that isn't one: that record is dropped, its neighbors
+  stay · 65 records of an engine: 64 are read.
+- **Depends on:** 2.1. **Effort:** high (data).
+
 ### Task 2.2: The state files
 
 - **Files:** `src/accounts/store.ts`, `store.spec.ts`; `src/lib/stateWrites.guard.spec.ts` (owner entry).
@@ -231,7 +285,8 @@ export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'n
 ```ts
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore
 // Read once at the start, then answered from memory. Each change is written in turn; its promise ends once on the disk.
-// accounts.json: order, names, keys, in use, removed, person's pick times, each account's number and the next one.
+// accounts.json: this machine's folders with their last key, in use, removed, the person's pick times; and by key, the
+// names, places and numbers (2.30), of accounts that only other machines have too.
 // accounts-state.json: cooldowns, switches, handled stops.
 interface AccountStore {
   /** Looks at the folders: which are there, which are one. At the start, for a list, before a choice and a switch. */
@@ -240,17 +295,24 @@ interface AccountStore {
   list(engine: AccountEngine): Account[]
   inUse(engine: AccountEngine): Account                        // System default when none, gone or missing
   use(engine: AccountEngine, id: string, at: number): Promise<boolean>   // also sets that key's cooldowns aside here
-  order(engine: AccountEngine, ids: string[]): Promise<void>
-  rename(id: string, name: string | null): Promise<boolean>
-  setKey(id: string, key: string | null): Promise<void>
-  add(engine: AccountEngine, home: string): Promise<Account>   // linked already (2.15); no longer removed; a new number
+  /** These two and `setKey` answer the records they changed, to be sent (2.14). Null: no such account, or System
+   *  default, which takes no name and no place. */
+  order(engine: AccountEngine, ids: string[]): Promise<SharedAccount[] | null>
+  rename(id: string, name: string | null): Promise<SharedAccount[] | null>
+  shared(): SharedAccount[]
+  /** What another machine sent: the ones that changed anything here. */
+  hear(entries: readonly SharedAccount[], now: number): Promise<SharedAccount[]>
+  setKey(id: string, key: string | null): Promise<SharedAccount[]>   // the record a key known for the first time makes
+  add(engine: AccountEngine, home: string): Promise<Account>         // linked already (2.15); no longer removed
   /** A mark here: the profile files are the models service's to write. */
   remove(id: string): Promise<void>
   /** The later of the machine's pick and that agent's hand switch. */
   pickedAt(engine: AccountEngine, agentId: string): number
-  cooldowns(now: number): Cooldown[]                           // without those set aside
+  cooldowns(now: number): Cooldown[]                           // what is chosen by: none ended, none set aside here
+  limits(now: number): Cooldown[]                              // what is shown: none ended
   cool(entries: Cooldown[], now: number): Promise<Cooldown[]>  // the ones that changed anything
-  endCooldown(engine: AccountEngine, key: string, window: LimitWindow): Promise<void>
+  /** A reading taken [at] shows room: the cooldown with its `ended`, to be sent; null when there is none older. */
+  endCooldown(engine: AccountEngine, key: string, window: LimitWindow, at: number): Promise<Cooldown | null>
   handled(stopId: string): boolean
   handle(stop: Stop): Promise<void>
   switches(now: number): SwitchRecord[]
@@ -261,19 +323,28 @@ interface AccountStore {
 export function readAccountKeys(dataDir: string): Readonly<Record<string, string>>
 ```
 
+- **Code:** an account that was never signed in has no key, so its name, place and number are here alone, by its folder.
+  `setKey` gives them to its key, unless another machine has told of that key: then the account's own show. A folder
+  signed in with another account shows that account's, and one nobody knew stands where the row stood. Two folders with
+  one key are one account: one name, one place, one number. A record stays when its account is removed here, for the
+  other machines and for its return; past 64, those on no folder here go first, the longest unchanged of them.
 - **Red** (`createAccountStore is not a function`): `order(['b','a'])` with `c` linked lists `default, b, a, c`, and an
-  unknown id changes nothing · a removed folder no longer lists, though it is still linked; linked again, it has a new
-  name and place · two paths to one real folder are one account, also by another letter case where the file system
-  ignores it · `inUse` of a deleted folder is System default, and the folder still lists · 65 cooldowns keep the 64 that
-  end last; `until` 32 days ahead is dropped · for one key and window the later `until` wins · `use(b)` hides `b`'s
-  cooldown here until its `until`, also after the same one is heard again · a switch 25 h old is gone · a file that
-  cannot be parsed is set aside by `readState` and lists System default · two changes at once are both in the file, and
-  a write that fails rejects that change alone · folders linked before this release list after System default, and
-  `made` is true for those under Harness's own `claude-profiles/`, the ones today's `Add Claude account…` made among
-  them · numbers: 1, 2, 3 for an engine as they are added, and in the list's order for those linked before; a drag, a
-  rename and a restart change none; 2 removed, the next is 4, and 2 linked again is 5; two added at once get two; System
-  default has none.
-- **Depends on:** 2.1. **Effort:** xhigh (data).
+  unknown id changes nothing · a removed folder no longer lists, though it is still linked; linked again and signed in
+  as the same account, it has its name, place and number again · two paths to one real folder are one account, also by
+  another letter case where the file system ignores it · `inUse` of a deleted folder is System default, and the folder
+  still lists · 65 cooldowns keep the 64 that end last; `until` 32 days ahead is dropped · for one key and window the
+  later `until` wins, an `ended` at or after its `hitAt` beats it, whichever comes first, and a later stop beats that ·
+  `use(b)` hides `b`'s cooldown here until its `until`, also after the same one is heard again, and `limits` still has
+  it · a switch 25 h old is gone · a file that cannot be parsed is set aside by `readState` and lists System default ·
+  two changes at once are both in the file, and a write that fails rejects that change alone · folders linked before
+  this release list after System default, and `made` is true for those under Harness's own `claude-profiles/`, the ones
+  today's `Add Claude account…` made among them · numbers: 1, 2, 3 for an engine as they are added, and in the list's
+  order for those linked before; a drag, a rename and a restart change none; 2 removed, the next is 4, and 2 signed in
+  again is 2; two added at once get two; System default has none, and `rename` and `order` of it write nothing · a name
+  heard for an account that isn't here is kept, and shows once it is added; heard for a key here, it shows at once;
+  heard twice, nothing is written · named before it was signed in: the name goes to its key, and a name that key has
+  already wins · the account of System default named on another machine: `name` there has it.
+- **Depends on:** 2.1, 2.30. **Effort:** xhigh (data).
 
 ### Task 2.3: Who a folder is signed in as
 
@@ -614,20 +685,30 @@ export function createSwitcher(deps: SwitchDeps): {
     minutes are over; at `restarting`, by the row's home and `creationId`; at `saying` with `said: true`, no message.
 - **Depends on:** 2.2, 2.3, 2.5, 2.7, 2.8, 2.9, 2.10, 2.11, 2.12. **Effort:** xhigh (concurrency, data).
 
-### Task 2.14: Cooldowns between machines
+### Task 2.14: What linked machines tell each other
 
 - **Files:** `src/accounts/exchange.ts`, `exchange.spec.ts`.
 - **Consumes:** `linkedMachines`, `linkedIn`, `ACCOUNT_MACHINES_MAX` (`lib/accountDial.ts`); `openDaemon(where,
-  machineId)`.
-- **Produces:** `createExchange(deps): { send(entries: Cooldown[]): void; ask(): Promise<void>; take(payload: unknown):
-  Cooldown[] }`. `accounts_cooldowns` carries `{ cooldowns }` to put, or nothing to get; both answer `{ cooldowns }`.
-- **Code:** each machine 5 s, four at once. `ask` runs as the service starts, and before an account is chosen when the
-  last one is over 10 minutes old: a service is not told that the relay reconnected. The bound is the one there is, 16
-  machines.
-- **Red:** a new cooldown goes once to each linked online machine and never back to where it came from · `UNSUPPORTED`,
-  no link and no answer are one log line by code each, and the others still get it · `take` keeps well-formed entries
-  only, 64 at most, none over 31 days, and lets one set aside here stay aside · no account name, email or folder is in
-  what is sent.
+  machineId)`; `sharedFrom` (2.30); `AccountStore.cool`, `hear`, `shared`.
+- **Produces:** `interface News { cooldowns: Cooldown[]; accounts: SharedAccount[] }`; `createExchange(deps): {
+  send(news: Partial<News>): void; ask(olderThanMs?: number): Promise<void>; take(payload: unknown): Promise<News> }`.
+  `accounts_sync` carries a `News` to put, or nothing to get; both answer all that machine holds.
+- **Code:**
+  - Each machine 5 s, four at once. The bound is the one there is, 16 machines. A change is sent as its own records
+    alone; an answer is whole, 64 cooldowns and 128 accounts at most, under 70 KB.
+  - **Who hears later.** A change that reached no one is not kept to be sent again: the other machine asks. `ask` runs
+    as the service starts; before an account is chosen and as an agent's row changes, when the last one is over 10
+    minutes old; and for a list (2.16), when it is over a minute old. A service is told neither that the relay
+    reconnected nor that its computer woke, so what is done there is what asks. No timer; a computer with no added
+    account is told, and asks nothing.
+- **Red:** a new cooldown, its end, a name and an order go once to each linked online machine and never back to where
+  they came from · named here with the other machine off, with this one's service down, and with the relay away: the
+  other has it after its first row change, and its first list · `UNSUPPORTED` (an older machine), no link and no answer
+  are one log line by code each, and the others still get it · a machine someone else shares is never asked nor sent to
+  · `take` keeps well-formed entries only, 64 cooldowns at most, none over 31 days, and lets one set aside here stay
+  aside · an ended cooldown heard from a third machine that missed the end does not come back · 100 row changes in 10
+  minutes: one ask · no email, organization, plan, account id or folder is in what is sent: an account is its key, and
+  its name what the person typed.
 - **Depends on:** 2.2. **Effort:** high.
 
 ### Task 2.15: Make, link, sign out, remove
@@ -778,11 +859,12 @@ export function createChoices(deps: ChoiceDeps): {
   the typed stop alone does, never Claude Code's menu with no failed turn behind it · an agent whose account is `apiKey`
   makes neither, by its folder's `settings.json` as by its environment · two agents on one account: one cooldown, two
   choices · the account is the one in the row's home, not the one in use · a spent reading makes a cooldown, a later one
-  with room ends it, and an open choice takes the account that has room now · all limited: `show: 'none'` with the first
-  reset, and `codex: true` only with Codex signed in here with room · background commands are counted in `commands` ·
-  `wait`, the person's next message and the reset each clear it; `wait` asks the engine nothing · a clock that jumped
-  past the reset in a sleep clears it at the first call after · the same stop read again after `wait`, or after a
-  restart, makes none; one not answered is made again from the transcript (2.6).
+  with room ends it and the end goes to the exchange as the limit did, and an open choice takes the account that has
+  room now · all limited: `show: 'none'` with the first reset, and `codex: true` only with Codex signed in here with
+  room · background commands are counted in `commands` · `wait`, the person's next message and the reset each clear it;
+  `wait` asks the engine nothing · a clock that jumped past the reset in a sleep clears it at the first call after · the
+  same stop read again after `wait`, or after a restart, makes none; one not answered is made again from the transcript
+  (2.6).
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
 
 ### Task 2.16: The service, in the edge host
@@ -799,23 +881,27 @@ export function createChoices(deps: ChoiceDeps): {
 
 | Request | Takes | Answers |
 |---|---|---|
-| `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
+| `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, key, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
 | `accounts_choices` | none | `{ choices: [{ agentId, state: AccountState, from: name, to: name, codex: boolean }] }` |
 | `accounts_switch`, a choice | `{ agentId, stop, action: 'switch' \| 'wait' \| 'back', mayEnd? }` | `{ ok }` at once, or `STALE_STOP`, `UNSUPPORTED` |
 | `accounts_switch`, picked by name | `{ agentId, to: id, mayEnd? }` (4.18); `{ agentId, action: 'cancel' }`; by label, 6.2 | `{ state: 'waiting' \| 'moving' }` at once, or `{ error: 'REFUSED', why, resetsAt?, commands? }`, `ALREADY_ON`, `NO_ACCOUNTS`, `NOT_YOURS`, `ALREADY`, `UNSUPPORTED` |
-| `accounts_cooldowns` | 2.14 | 2.14 |
+| `accounts_sync` | 2.14 | 2.14 |
 
 - **No request is `LOCAL_ONLY`.** The person's other computers may add, sign in and remove here (spec, call 7), and
   refusing them would protect nothing: they already open a shell here (`shell_open`) and link any folder
   (`claude_profile_link`, `codex_profile_link`). `ownAccount` is the rule for all seven, and the relay's seal (2.17).
   `asker.owner` alone is not enough: it is also true for a verified machine share (`core/api.ts`, `Asker`).
 - **Code:** `refresh` asks that account's identity and usage afresh, which is how a sign-in shows. `sameAs` is the first
-  account in the order with the same key, when that is another. No `hears`: an agent stopped or deleted while the host
-  was down is not in the rows of the next catch-up, and what is kept for it goes then. With no account added and no
-  limit, it holds the rows, one watch a transcript and no timer.
+  account in the order with the same key, when that is another. `key` is the one `usage_read` answers as `account`, so
+  an app knows one account on two computers. `limitedUntil`, and `limited` in 6.1, are from `limits`: a limit shows on
+  every computer, also where the person picked that account anyway. A list first asks the other machines when they were
+  asked over a minute ago (2.14), and waits 1 s at most: what comes later is in the next one. 6.10's `agents` never
+  does. No `hears`: an agent stopped or deleted while the host was down is not in the rows of the next catch-up, and
+  what is kept for it goes then. With no account added and no limit, it holds the rows, one watch a transcript and no
+  timer.
 - **Red:** the edge host runs `accounts`, no process of that name is started, and `accountState` is its alone to publish
   · a stop that counts publishes one `accountState: { show: 'choice', … }` and answers one `choices` row; its end
   publishes none · the same in the core's process, as on Windows · an old core (no feature): no choice · `stop` of
@@ -823,9 +909,11 @@ export function createChoices(deps: ChoiceDeps): {
   no `accountOwner`: the same, its own test · what is published holds no name, email or path · picked by name: the
   agent's own account is `ALREADY_ON`; an agent on an API key, a local or an API model is `NO_ACCOUNTS`; a guest's
   harness is `NOT_YOURS`; none starts anything · the owner from another computer adds, lists and removes as here · two
-  folders with one key: the second has `sameAs` · 32 accounts of long names: under 20 KB · a new cooldown goes to the
-  exchange, one heard from it is not sent on · a store, door, identity or exchange that rejects is one log line by kind
-  each, and no promise is left to end the host · with `accounts` down, `agent_create` works.
+  folders with one key: the second has `sameAs` · 32 accounts of long names: under 20 KB · a new cooldown, its end, a
+  name and an order go to the exchange, and one heard from it is not sent on · `rename` and `order` asked by another
+  computer are sent on like one asked here · a list with the other machines asked 2 minutes ago has the name one of them
+  changed since; with one that doesn't answer, it comes after 1 s · a store, door, identity or exchange that rejects is
+  one log line by kind each, and no promise is left to end the host · with `accounts` down, `agent_create` works.
 - **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
 
 ### Task 2.17: The relay's seal
@@ -884,7 +972,8 @@ export function createChoices(deps: ChoiceDeps): {
     and the most it holds resident, read with `ps` each second, is at most 64 MiB over what it held just before (read
     whole, either would add 100 at least);
   - `startFleet`: A's cooldown reaches B, B's restart asks for it, one B set aside stays aside, an unlinked machine gets
-    nothing;
+    nothing; renamed and dragged on A, then on B while A is down: both lists are the same, name, order and number, once
+    A is back; removed on A, the account is on B as it was;
   - a tool that sends a folder not listed is refused for both engines and changes nothing.
 - **Also measured, no test:** the edge host's idle memory and CPU before and after. `e2e/footprint.e2e.ts` as it is, on
   the part's base and on its head, on one machine, one after the other: the `harnessd-edge` line and the total, in the
@@ -932,7 +1021,8 @@ export function createChoices(deps: ChoiceDeps): {
 ### Task 2.22: Docs (one commit)
 
 - **Files:** `cli/AGENTS.md` and `cli/src/services/AGENTS.md` (`accounts` in the edge host's row of each process table),
-  `docs/cli.md` (a section "Accounts": files, what is copied, what never is, how a sign-in from another computer goes).
+  `docs/cli.md` (a section "Accounts": files, what is copied, what never is, what is the same on every linked computer
+  and what isn't, how a sign-in from another computer goes).
 - **Depends on:** 2.16, 2.27. **Effort:** medium.
 
 ---
@@ -984,10 +1074,10 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `accounts.spec.ts`.
 - **Code:** a frame part is not told to other services (`core/agentLife.ts` `view`), so the service posts to the
   devices' own listener. The devices read the names from `accounts_choices`, also as they start, through `openDaemon`,
-  and send a pick as `accounts_switch`. `codexQuota` and the plugin's report for a session in a pane go.
-  `limitMenuAsked` stays: it is how the menu's row gives way, and a menu with no failed turn behind it keeps today's
-  card. An agent on another computer gets no choice on a dial, as it gets no quota row today: the phone and Desktop show
-  its own. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
+  and send a pick as `accounts_switch`, with `mayEnd: true` when the row's line says that background commands will stop.
+  `codexQuota` and the plugin's report for a session in a pane go. `limitMenuAsked` stays: it is how the menu's row
+  gives way, and a menu with no failed turn behind it keeps today's card. The dials of the person's other computers are
+  3.8's. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
   quota row with their two readers: known, and left.
 - **Red:** a pane's stop rings once with the service's word and not from the transcript card or the plugin's report · a
   stop that does not count (credits, team, API key) still shows today's quota row, from the service's word · a pick
@@ -995,26 +1085,88 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   answers · devices started after the stop show it · an outside session is as today.
 - **Depends on:** 3.2, 3.3. **Effort:** xhigh (concurrency).
 
+### Task 3.8: The limit and the choice on the dials of the person's other computers (before 3.5)
+
+**Today,** read in the code: a quota stop's row is made only where its agent runs (`codexQuota` and the plugin's report
+look at this computer's agents). A dial elsewhere gets the failed turn's card, or Claude Code's limit menu as a plain
+question, and no row in Needs you. So the plain row, with no choice, has the same gap, and goes the same way here.
+
+- **Files:** `src/cable/noticeFrames.ts`, `noticePosts.ts`, `remoteNotices.ts`, `needs.ts`,
+  `src/services/devicesNotices.ts`, `devices.ts`, `accounts.ts` (`tellDevices`), and their specs.
+- **Consumes:** the way of a notice's card (#5597); `readAccountDialHosts` (`lib/accountDial.ts`), `wakeDevices`
+  (`devices/notice.ts`); 3.4's row.
+- **Produces:**
+
+```ts
+// On NoticePostCard: the card stands for a usage limit. `choice`: only when there is one.
+limit?: { choice?: { stop: string; mayEnd?: true; opts: { key: 'stop' | 'wait'; label: string }[] } }
+// NoticePosts: a row made or changed. Nobody waits for its answers.
+row(card: NoticePostCard, restored: boolean): void
+```
+
+- **Code:**
+  - **The row is a card to the other dials.** The agent's computer is its home. Its devices send every limit row they
+    hold, in a pane or outside one, to the account's dial hosts as `notice_post`: the row's line, its id without the
+    `u`, the kind `waiting`, and `limit`. The rows are in what `NoticePosts` calls open, before the notices and within
+    the 40, so a dial plugged in later, or a host that started again, gets them by its sync, with no ring.
+  - **Changed** (another account to go to, its `why`): sent again, restored, so the same row has the new words. **Gone**
+    (picked, waited, a message of the person's, the reset, ✕, the agent deleted): one `notice_close`, as for any card.
+  - **The pick** is the request 3.4 sends here, asked of the agent's computer: `openDaemon(where, machineId)`,
+    `accounts_switch { agentId, stop, action, mayEnd? }`. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
+    take the row off here, and its home closes it everywhere. Any other answer, or none in 15 s, leaves it, with `Not
+    sent: <computer> did not answer.`
+  - **Reply and ✕** on it go back as a card's do, `notice_answer`, and `answerNotice` looks among the limit rows too:
+    Reply by `quotaPin`, its words as they are; ✕ takes the row from every dial, and the apps keep the choice.
+  - **One ring a stop.** The home asks the notify limits once, also with no dial of its own, and says it in `sound`. On
+    the host, the failed turn's card of that agent within `QUOTA_TURN_MS`, and Claude Code's limit menu from there
+    (`limitMenu` on its question) while it is open, give way to the row, whichever came first. That menu is not kept in
+    `farOpen`, which would hide the row.
+  - **Many at once.** A host answers `limited` past five posts in a second. Such a row is sent it once more, restored:
+    it shows and doesn't ring.
+  - **Drawn** by `remoteRow`: `act: 'm'` with its choices on a dial that picks; the line, with Reply, on one that
+    doesn't; `<agent> · <computer>` under it.
+  - **Devices that don't run.** On a computer with no dial, `tellDevices` finds no listener. When another linked
+    computer has a dial, it wakes them as `notify` does, and tells them once more. With no dial in the account, nothing
+    starts.
+  - **Old and new.** An older host doesn't read `limit`: the line, with Reply, and no choice. An older home sends no
+    row: as today. No new request, nothing in the core, and the same seal.
+- **Red**, the home's side and the host's each with a fake of the other: a stop on a computer with no dial: one row and
+  one ring on each dial elsewhere, with the choice; a credits stop and an outside session's: the row, no choice · the
+  pick asks the agent's computer once and this one never; two hosts pick: one switch, counted once, as `tap`, on the
+  agent's computer, and both rows go; the second gets `ALREADY` or `STALE_STOP` and says nothing · waited, answered on
+  the phone, the person's message, the reset: gone on every dial · the account to go to changes: the same row, new
+  label, no ring · the computer doesn't answer: the row stays with its line, and picks again · the menu first, then the
+  row, and the other way; the failed turn first, then the row, and the other way: one entry, one ring · a dial plugged
+  in an hour later shows it without a ring · 12 agents stop in one second: 12 rows · no listener and a dial elsewhere:
+  woken once, then told; no dial anywhere: not woken · a `limit` with a label of 42 bytes, three choices or a `stop`
+  that isn't one: the whole post is refused · a post parsed by the code of before: a card with that line · a machine
+  someone else shares, and another account: refused, and never sent to · no name, email or machine id in a log line.
+- **Depends on:** 3.4. **Effort:** xhigh (concurrency, security).
+
 ### Task 3.5: Outside a pane, the account with room
 
 - **Files:** `src/services/devices.ts`, `devices.spec.ts`; `src/services/accounts.ts` (`accounts_choices { engine, home
   }` answers `{ room: name }`), `accounts.spec.ts`.
 - **Red:** an outside Claude Code or Codex stop adds `<B> has room` · none has room, or the session's home is not known:
   today's line · no choice, no switch, no cooldown.
-- **Depends on:** 3.4. **Effort:** high.
+- **Depends on:** 3.8. **Effort:** high.
 
 ### Task 3.6: End to end, the dial
 
 - **Files:** `e2e/dialAccounts.e2e.ts`.
 - **Tests:** with `FakeDial`, pick then Send switches the agent, and an older dial shows the line; the row goes at the
-  person's message and at the reset; an open card outlives the switch.
+  person's message and at the reset; an open card outlives the switch · `startFleet`, a dial on A alone and no devices
+  running on B: B's agent hits its limit, A's dial rings once and says which computer, pick then Send switches it on B,
+  and the row goes · a dial on each: picked on both, one switch, and both rows go · a credits stop on B: its line on A's
+  dial, no choice.
 - **Depends on:** 3.4, 3.5, 2.18, part 1. **Effort:** high.
 
 ### Task 3.7: Docs (one commit)
 
 - **Files:** `docs/product-measurement.md` (one row: how often a switch carries an agent on), `cli/AGENTS.md` (the
-  devices row), `docs/cli.md`, `devices/harness-pro/docs/cable.md` (what a `needs.pick` row may be).
-- **Depends on:** 3.4. **Effort:** medium.
+  devices row), `docs/cli.md` (a limit rings every dial of the account), `devices/harness-pro/docs/cable.md` (what a
+  `needs.pick` row may be).
+- **Depends on:** 3.8. **Effort:** medium.
 
 ---
 
@@ -1031,10 +1183,14 @@ exact" with it.
   `desktop/test/accounts_controller_test.dart`.
 - **Produces:** `class AccountsController extends ChangeNotifier { List<EngineAccounts> of(String machineId);
   AccountChoice? choice(String machineId, String agentId); Future<void> refresh(String machineId, {String? id});
-  Future<String?> update(…); add(…); remove(…); switchAgent(…); }`. The future's string is the error to show.
+  Future<String?> update(…); add(…); remove(…); switchAgent(…); AccountUsage? usageOf(EngineAccount account); }`.
+  `usageOf` is the account's newest reading, whichever computer took it, matched by `key`; with no key, that row's own.
+  The future's string is the error to show.
 - **Red:** a frame with `accountState` that differs is not equal, and reads `accounts_choices` once · a machine that
   answers `UNSUPPORTED` has no accounts and is asked again only after it reconnects · an older frame without the field ·
-  a removed account drops its card.
+  a removed account drops its card · one account read an hour ago here and a minute ago there: `usageOf` is the newer
+  for both rows; two with no key: each its own · the screen opened, and the app back in front: each computer's list is
+  read again, so a name changed elsewhere shows.
 - **Depends on:** 2.16, 2.17. **Effort:** high.
 
 ### Task 4.2: The lines
@@ -1049,13 +1205,14 @@ exact" with it.
 - **Files:** `desktop/lib/settings/settings_section.dart`, `settings_body.dart`, `settings_nav.dart`,
   `settings_compact.dart`; `desktop/lib/settings/sections/accounts/accounts_section.dart`, `account_row.dart`,
   `other_machines.dart`; `desktop/test/accounts_section_test.dart`, `settings_section_test.dart`.
-- **Red:** per engine, System default first and not draggable, then the count and search, then the rows; a drag sends
-  `order` · a row's name, `This device`, `Active`, organization and plan, percent used, `resets in 3h 11m`, refresh ·
-  one with no name of the person's, or a name with an `@`, also says `Account 2`, which is what agents call it ·
-  signed out `Sign in to see usage`, at its limit `Limited`, a folder that is gone `Missing` · the same account twice
-  said once and dismissed for good, and on the row of any other `Same account as <A>` · `Other machines ›` has the same
-  rows and menus, add, sign in and remove too · a machine with no accounts service: the section says nothing for it ·
-  200% text and a narrow window lay out.
+- **Red:** per engine, System default first, not draggable and with no `Rename`; when its account has a name, `System
+  default · Work`, then the count and search, then the rows; a drag sends `order` · a row's name, `This device`,
+  `Active`, organization and plan, percent used, `resets in 3h 11m`, refresh · one with no name of the person's, or a
+  name with an `@`, also says `Account 2`, which is what agents call it · signed out `Sign in to see usage`, at its
+  limit `Limited`, a folder that is gone `Missing` · the same account twice said once and dismissed for good, and on the
+  row of any other `Same account as <A>` · `Other machines ›` has the same rows and menus, add, sign in and remove too ·
+  one account on two computers: the same name, place and percent on both, and a rename or a drag on either shows on the
+  other · a machine with no accounts service: the section says nothing for it · 200% text and a narrow window lay out.
 - **Depends on:** 4.1. **Effort:** high.
 
 ### Task 4.14: The catcher (before 4.15)
@@ -1161,8 +1318,8 @@ class AccountSignIn extends ChangeNotifier {
   `desktop/test/workspace_status_test.dart`, `models_menu_test.dart`.
 - **Red:** 27% left reads `73%` used, and no string in the strip, its menu or its detail says left or remaining; ⌘K's
   rows say left (4.18) · the tones keep their thresholds (80 and 95 used) · a click lists the engine's accounts with
-  `Use <B> on this machine` and `Manage accounts…`, and no longer opens ⌘K (`_openSubscription` goes) · unknown is never
-  0% or 100%.
+  `Use <B> on this machine` and `Manage accounts…`, and no longer opens ⌘K (`_openSubscription` goes) · the percent is
+  the account's newest reading on any computer (4.1) · unknown is never 0% or 100%.
 - **Depends on:** 4.1. **Effort:** high.
 
 ### Task 4.6: The choice on the pane and in Needs you
@@ -1173,7 +1330,8 @@ class AccountSignIn extends ChangeNotifier {
   Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends `mayEnd: true`
   · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
   stop is one entry in Needs you and one alert, gone on every window once answered · someone else's shared pane shows
-  `Switched accounts` and no buttons · VoiceOver reads it.
+  `Switched accounts` and no buttons · an agent on another computer: the same line and buttons, and the tap asks that
+  computer · VoiceOver reads it.
 - **Depends on:** 4.2. **Effort:** high.
 
 ### Task 4.7: New agents on the Desktop use the account in use
@@ -1218,8 +1376,9 @@ class AccountSignIn extends ChangeNotifier {
 
 - **Files:** `mobile/lib/phone/accounts_page.dart`, `settings_page.dart`, `usage_page.dart` (percent used);
   `mobile/test/accounts_page_test.dart`.
-- **Red:** per machine and engine: the accounts, percent used, `Use on this machine`, the order and `Rename`; no sign
-  in, add, remove or automatic toggle, and the line of "Copy, exact" that says where the first three are.
+- **Red:** per machine and engine: the accounts, percent used, `Use on this machine`, the order and `Rename`; the same
+  name, order and newest percent for one account on two computers; no sign in, add, remove or automatic toggle, and the
+  line of "Copy, exact" that says where the first three are.
 - **Depends on:** 4.9. **Effort:** high.
 
 ### Task 4.18: ⌘K ▸ Models switches a pane, or sets the account for new agents
@@ -1271,8 +1430,9 @@ over all machines, titled by the lab and the email.
     agent and `Work`'s id, no `accounts_update` and no `agent_retarget`; the pane's line follows the frame;
   - click-through: ⌘K, `Models`, `Work`, `Use`, with that same pane focused: one `accounts_update` `use`, no
     `accounts_switch`, and the next new agent carries `Work`'s folder;
-  - rows: two Claude accounts read `Personal` and `Work`, each with the lab, its own percent left and reset; `●` on the
-    right one from each entry; `Limited`; `unknown` is never a percent; no row holds an email of a named account;
+  - rows: two Claude accounts read `Personal` and `Work`, each with the lab, its own percent left and reset, from the
+    account's newest reading (4.1); `●` on the right one from each entry; `Limited`; `unknown` is never a percent; no
+    row holds an email of a named account;
   - a pane on a local model: its own account's row brings it back by today's `clearGrid`, another's is off with its
     reason · Codex the same · a local model picked from each entry: as today, test by test;
   - the focused pane changes, closes or gets another agent while the list is open: the pick changes nothing;
@@ -1335,10 +1495,11 @@ turned off (`kModelSheetEnabled`). So the phone switches an agent at its limit (
   void; left(engine): number }`.
 - **Red:** off, missing or unreadable: no move · a stop with a destination switches with `by: 'auto'`; with background
   commands or unsent text it shows the choice · a cooldown, made here or heard, moves the other agents on that key one
-  after another, each busy one when it goes idle, with `stop: null` and no message; a model's only those on it · an
-  agent with an API key, a guest's, and one picked by hand after the stop stay · a tap, a pick or an agent's ask for
-  that agent drops one not yet restarting · B at its limit too is a new stop, and the chain ends with `none` · turned
-  off midway: the one that restarts ends, the rest stay · 200 idle agents: one at a time, and `left` counts down.
+  after another, each busy one when it goes idle, with `stop: null` and no message; a model's only those on it · a
+  computer that slept through the limit hears it as an agent there is next used, and then moves the others · an agent
+  with an API key, a guest's, and one picked by hand after the stop stay · a tap, a pick or an agent's ask for that
+  agent drops one not yet restarting · B at its limit too is a new stop, and the chain ends with `none` · turned off
+  midway: the one that restarts ends, the rest stay · 200 idle agents: one at a time, and `left` counts down.
 - **Depends on:** 5.2. **Effort:** xhigh (concurrency).
 
 ### Task 5.4: New agents skip an account at its limit
@@ -1429,7 +1590,7 @@ agent's ask is one more `by`.
 ```ts
 /** What a tool calls an account: never an email. A name of the person's that has an `@` in it counts as none. */
 export function labelOf(account: Account): string            // 'System default' | name | `Account ${number}`
-/** Case and outer spaces don't matter. */
+/** Case and outer spaces don't matter. Folders with one key are one account: the first of them that is signed in. */
 export function byLabel(accounts: readonly Account[], label: string): Account | 'none' | 'several'
 /** A window's last reading. Null: none, or its reset has passed. */
 export interface LabelledWindow { usedPercent: number; resetsAt: number | null }
@@ -1456,8 +1617,9 @@ export interface LabelledAccount {
   `agentId` is the agent to move: its account is left out and its model counts. With none, no account is left out. It
   is answered within 25 s, by the last readings when the fresh ones take longer.
 - **Red** (`labelOf is not a function`): no name is `Account 3`; `a@example.invalid`, and `Mine (a@example.invalid)`,
-  are `Account 3` too; System default keeps its label whatever it was named · ` work ` finds `Work`; two, one of them
-  `WORK`, are `several`; a person's own `Account 3` beside the unnamed third is `several` · both windows are there, each
+  are `Account 3` too; System default keeps its label whatever its account is named elsewhere · an unnamed account on
+  two linked machines has one label on both · ` work ` finds `Work`; two, one of them `WORK`, are `several`; a person's
+  own `Account 3` beside the unnamed third is `several`; two folders with one key are one · both windows are there, each
   with its own reset; one whose reset is past is `null`, never 0%, and the other stays · a 5-hour stop, a weekly one,
   and a cooldown heard from another machine are `limited` with their `by` and `until`; both spent: the weekly · a
   model's week alone is not `limited`, and is in `limitedModels` · the agents of each account by name, 21 as 20 and 1
@@ -1689,7 +1851,8 @@ Every account spent:  harness accounts --next claude says the first reset. Tell 
     `watch` prints `limit`, `switched` by `auto`, then `working`;
   - the edge host killed while `watch` runs, and a switch meanwhile: each event once;
   - `startFleet`: an agent here moves one there, to an account there, and `wait --machine` hears its limit and its
-    switch; a machine that is off is a line, and exit 0;
+    switch; a machine that is off is a line, and exit 0; an account with no name has the same label in both machines'
+    lists, and that label moves an agent there to that account;
   - a guest's window asks `accounts_list` and `accounts_switch`: `OWNER_REQUIRED` each, and `harness accounts` on the
     guest's own computer does not list the shared machine;
   - another account's computer, with nothing shared: it does not reach this machine, and its `harness accounts` and
@@ -1881,19 +2044,19 @@ just started can't be moved, as it is at work on its first turn.
 
 | Part | Start together | Longest chain |
 |---|---|---|
-| 2 | 2.1 (minutes), 2.17, 2.18, 2.24, 2.26; then 2.2, 2.3, 2.5, 2.7, 2.8, 2.10, 2.12; then 2.4, 2.6, 2.9, 2.11, 2.14, 2.23, 2.25; then 2.15, 2.27 | 2.1 → 2.10 → 2.11 → 2.13 → 2.16 → 2.19 (six; through 2.8 and 2.9, and through 2.15 to 2.28, as long) |
-| 3 | 3.1, 3.3 | 3.1 → 3.2 → 3.4 → 3.5 → 3.6 |
+| 2 | 2.1 (minutes), 2.17, 2.18, 2.24, 2.26; then 2.30, and 2.2 after it, 2.3, 2.5, 2.7, 2.8, 2.10, 2.12; then 2.4, 2.6, 2.9, 2.11, 2.14, 2.23, 2.25; then 2.15, 2.27 | 2.1 → 2.10 → 2.11 → 2.13 → 2.16 → 2.19 (six; through 2.30 and 2.2, through 2.8 and 2.9, and through 2.15 to 2.28, as long) |
+| 3 | 3.1, 3.3 | 3.1 → 3.2 → 3.4 → 3.8 → 3.5 → 3.6 |
 | 4 | 4.1, 4.8, 4.9, 4.14 | 4.1 → 4.5 → 4.7 → 4.18 → 4.12 (five; 4.14 → 4.15 → 4.16 → 4.4 → 4.12 as long) |
 | 5 | 5.1 | 5.1 → 5.2 → 5.3 → 5.4 → 5.6 |
 | 6 | 6.1, 4.8 (beside part 4); then 6.2, 6.10 and 6.13, one after another in the service's file; then 6.3, 6.4, 6.11, 6.12 | 6.1 → 6.2 → 6.4 → 6.5 → 6.7 → 6.8 (six; 6.1 → 6.10 → 6.3 → 6.5 → 6.6 → 6.9 as long) |
 
-`src/services/accounts.ts` is one task's at a time (2.16, 3.2, 3.4, 3.5, 5.3, 5.4, 6.1, 6.2, 6.10, 6.13), which their
-dependencies order within a part, and part 6's in this order; parts 5 and 6 are not built at once.
+`src/services/accounts.ts` is one task's at a time (2.16, 3.2, 3.4, 3.8, 3.5, 5.3, 5.4, 6.1, 6.2, 6.10, 6.13), which
+their dependencies order within a part, and part 6's in this order; parts 5 and 6 are not built at once.
 `agentClient/commands.ts` is 6.4's, then 6.11's, then 6.12's. `switcher.ts` is 2.13's, then 6.2's. `app_state.dart` is
 4.1's, then 4.7's; `accounts_controller.dart` is 4.1's, then 4.4's, then 4.18's; `swarm_search.dart` is 4.5's, 4.7's,
-then 4.18's. `engineSignIn.ts` is 2.26's, then 2.25's, then 2.27's, and `store.ts` is 2.2's, then 2.25's.
-`stateWrites.guard.spec.ts` gains a line in 2.2 and in 2.10, and `transcriptOpen.guard.spec.ts` in 2.6 and in 2.24,
-merged by hand.
+then 4.18's. `engineSignIn.ts` is 2.26's, then 2.25's, then 2.27's, `src/services/devices.ts` is 3.4's, 3.8's, then
+3.5's, and `store.ts` is 2.2's, then 2.25's. `stateWrites.guard.spec.ts` gains a line in 2.2 and in 2.10, and
+`transcriptOpen.guard.spec.ts` in 2.6 and in 2.24, merged by hand.
 
 ## Verification
 
@@ -2025,10 +2188,20 @@ list again on each final diff.
 | A machine whose CLI answers a tool with emails | 6.1, 6.3, 6.11 |
 | The next account; none has room | 2.13, 6.1, 6.3 |
 | New harnesses on different accounts | 6.13, 6.7 |
+| Named or dragged with the other computer off, or its service down | 2.14, 2.16, 2.20 |
+| Named on two computers at once; clocks that differ | 2.30 |
+| An order from a computer that lacks some of the accounts | 2.30, 2.20 |
+| One account with no name on two computers | 2.30, 6.1, 6.7 |
+| Removed on one computer, still on another; added again | 2.2, 2.20 |
+| A limit that ended early | 2.2, 2.14, 2.23 |
+| A limit on a computer with no dial, a dial on another | 3.8, 3.6 |
+| Picked on the dials of two computers | 3.8, 3.6 |
+| One account read on two computers at different times | 4.1, 4.3, 4.5, 4.11, 4.18 |
 
 | Design line | Where |
 |---|---|
-| 1. Growth: account and its number, cooldown, switch, handled stop | 2.2 |
+| 1. Growth: account, cooldown, switch, handled stop | 2.2 |
+| 1. Growth: an account's name, place and number, kept by key | 2.30, 2.2 |
 | 1. Growth: the time an agent's ask last moved an agent; an event | 6.2; 6.10 |
 | 1. Growth: choice; copied session; record of the setup | 2.23; 2.8, 2.24; 2.10 |
 | 2. One writer, one queue, a pick jumps it, the later `until` wins | 2.2 (and 2.24, 2.10), 2.13, 2.14; the per-agent lock and one engine at a time are part 1's |
@@ -2041,6 +2214,7 @@ list again on each final diff.
 | 8. Each folder's own login; a guest refused; a missing login stops | 2.15, 2.25; 2.6, 2.16, 2.25; 2.13 |
 | 9. A line for each failure; the service down; a stopped agent | 2.13, 4.2; 2.16, 3.4; 2.13 |
 | 10. macOS, Linux, Windows, where it runs in the core's process; phone and dials; WSL folders not offered | 2.19, 2.28, 2.16, 2.21, 2.25, 2.27; 4.10, 3.6; 2.15 |
+| On the person's other computers: name, order, number, limit; percent; dials | 2.30, 2.2, 2.14, 2.16; 4.1; 3.8, 3.6 |
 | The pieces: a service in the edge host | 2.16, 2.20 |
 | The account new agents use | 2.2, 4.7, 4.8, 4.9, 5.4 |
 | The accounts screen; the status bar; ⌘K ▸ Models | 4.3, 4.4, 4.11; 4.5; 4.18 |
