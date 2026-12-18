@@ -18,7 +18,7 @@ import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { homeFacts, matchesLaunchReceipt, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
+import { homeFacts, matchesLaunchReceipt, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
@@ -227,7 +227,7 @@ export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: 10_000, start
 const REPAIR_MS = 4_000
 
 export interface HomeRestartDeps extends HomeLaunchDeps, RelaunchCommitDeps {
-  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'beginHomeRestart' | 'beginNativeDispatch' | 'setLaunch'>
+  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'beginHomeRestart' | 'setLaunch'>
   paneSwapDeps: PaneSwap['paneSwapDeps']
   agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'>
   /** The one gate of the agents' input, the host move's too. */
@@ -305,6 +305,17 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       }
       if (there()) await step('record', (live) => registry.confirmLaunch(agentId, { processIdentity: session.processIdentity!,
         home: { ...back.facts, resumeOnly: session.resumeOnly === true } }, { current: () => live() && there() }))
+    }
+
+    /** The old home's launch is written down as the new one's was: with no process, so that a late hook of the engine that
+     *  failed is of none. Where one has settled the row in the new home already, the row goes back first: whatever comes
+     *  next, a resume or a start by the held passes too, opens the old home. */
+    const recordBack = async (current: () => boolean): Promise<void> => {
+      const row = registry.byAgent(agentId)
+      if (settledAs(recorded!, row) !== recorded) {
+        await registry.confirmLaunch(agentId, { processIdentity: row!.processIdentity, home: { ...back.facts, resumeOnly: true } }, { current })
+      }
+      await registry.beginHomeRestart(agentId, backNative.token!, back.facts, { current })
     }
 
     /** One try: [launch]'s engine in the pane, then on the row. The first stops the old engine before it. */
@@ -425,7 +436,14 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       if (moved === 'unsaved') { runs = true; return unsaved() }
 
       // Not written, the old home is tried all the same: its engine running is worth more than its record.
-      await step('record', (live) => registry.beginNativeDispatch(agentId, backNative.token!, { current: () => live() && operation() && ours() }))
+      await step('record', (live) => {
+        const current = () => live() && operation() && ours()
+        return recordBack(current).catch((error) => {
+          // That hook came while the record waited for the disk: once more, from the row it left.
+          if (!(error instanceof RegistryOwnershipChanged) || !current()) throw error
+          return recordBack(current)
+        })
+      })
       const returned = await tryIn(back).start()
       if (typeof returned === 'object') { follow(returned); return inOldHome() }
       if (returned === 'unsaved') { runs = true; return unsaved() }

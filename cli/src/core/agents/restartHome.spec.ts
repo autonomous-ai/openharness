@@ -485,7 +485,7 @@ const PANE = { backend: 'tmux' as const, paneId: '%70' }
 /** What a respawn brings up: an engine, the native guard's shell holding it back, nothing, or no answer at all. */
 type Start = 'engine' | 'held' | 'nothing' | 'no answer'
 /** Where a test acts, in a restart's own order. `again` is the second record, `back` the second respawn. */
-type Moment = 'look' | 'record' | 'arm' | 'server' | 'stop' | 'prepare' | 'respawn' | 'publish' | 'refused' | 'again' | 'back'
+type Moment = 'look' | 'record' | 'arm' | 'server' | 'stop' | 'prepare' | 'respawn' | 'publish' | 'refused' | 'release' | 'again' | 'back'
 const ENDED: TerminalPaneRead = { dead: true, exitStatus: 1, command: '', engineExit: null }
 const never = () => new Promise<never>(() => {})
 const saved = (): RegisteredSession => JSON.parse(readFileSync(join(process.env.ADAPTER_DATA_DIR!, 'registry.json'), 'utf8'))[0]
@@ -535,7 +535,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
       if (computer.engine) computer.processes = [computer.engine]
       return done
     },
-    isHeld: async () => held, releaseHold: async () => {}, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
+    isHeld: async () => held, releaseHold: async () => { await during.release?.() }, rootProcess: async () => 7000, paneState: async () => { calls.push('pane'); return pane },
   }
   let held = false
   const { paneSwapDeps } = createPaneSwap({ byAgent: (id) => registry.byAgent(id),
@@ -560,7 +560,6 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
       byAgent: (id: string) => registry.byAgent(id), setLaunch: registry.setLaunch.bind(registry),
       beginHomeRestart: vi.fn<typeof registry.beginHomeRestart>((...args) =>
         record(respawns.length || signals.length ? 'again' : 'record', () => registry.beginHomeRestart(...args))),
-      beginNativeDispatch: vi.fn<typeof registry.beginNativeDispatch>((...args) => record('again', () => registry.beginNativeDispatch(...args))),
       confirmLaunch: vi.fn<typeof registry.confirmLaunch>(async (...args) => {
         if (respawns.length) { calls.push('publish'); await during.publish?.() }
         try { return await registry.confirmLaunch(...args) } catch (error) { await during.refused?.(); throw error }
@@ -755,7 +754,6 @@ describe('the hold', () => {
           await after(record - 1, 0)
           return row = { ...row, processIdentity: null, launch: { state: 'starting', nativeToken, home: to } }
         },
-        beginNativeDispatch: never,
       },
       paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
         holdOpen: async () => ({ ok: true }), terminate: async () => { into!.stopping(); return after(stop - 1, 'killed') },
@@ -1083,15 +1081,16 @@ describe('the hold', () => {
   })
 
   describe.each(['claude', 'codex'] as const)('whose %s engine reports by its own hook', (engine) => {
-    it.each([['before its publication', 'as listed'], ['after it', 'as listed'], ['before its publication', 'by its real folder'], ['after it', 'by its real folder']])(
+    it.each(['before its publication', 'as that lets the pane go', 'after it'].flatMap((order) => ['as listed', 'by its real folder'].map((spelled) => [order, spelled])))(
       'is done in the new home when that comes %s, the home spelled %s', async (order, spelled) => {
         const agent = await running(engine), { discovered, hook, bound } = await hookServer(engine, agent)
         const to = link(agent.b, 'listed'), announced = join(spelled === 'as listed' ? to : agent.b, PLACE[engine])
         if (engine === 'claude') confirmHomes({ [VARIABLE.claude]: to })
         agent.during.publish = async () => {
           if (order === 'after it') void hook(announced)
-          else { await discovered(); await hook(announced) }
+          if (order === 'before its publication') { await discovered(); await hook(announced) }
         }
+        if (order === 'as that lets the pane go') agent.during.release = () => hook(announced)
         expect(await agent.run({ home: to })).toMatchObject({ ok: true })
         await vi.waitFor(() => expect(bound).toHaveBeenCalledOnce(), { timeout: 10_000 })
         for (const row of [agent.row()!, saved()]) {
