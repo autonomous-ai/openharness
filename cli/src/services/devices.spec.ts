@@ -33471,6 +33471,22 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(remote).toEqual(local)
   })
 
+  // The engine waits on a dialog in its pane (#5479): the core says so with its kind, and says its close.
+  it('a dialog in a Harness pane: made, ignored on the Pro and closed, made by another agent and closed, as if its agent ran on A', async () => {
+    const DIALOGS = ['account', 'trust'] as const
+    const dialogIn = (n: 1 | 2): Step => (_p, on) =>
+      on.started.port.card({ type: 'commander_question', agentId: agentOf(on, n), payload: { requestId: `d_${n}`, questions: [], dialog: DIALOGS[n - 1] } })
+    const closed = (n: 1 | 2): Step => (_p, on) =>
+      on.started.port.card({ type: 'commander_question_close', agentId: agentOf(on, n), payload: { requestId: `d_${n}` } })
+    // What the core says as a dial comes is quiet for 5 s (needs.ts PANE_SETTLE_MS).
+    const settled: Step = () => vi.advanceTimersByTimeAsync(5_000)
+    const { local, remote } = await parity([settled, dialogIn(1), ignoredOnPro, closed(1), dialogIn(2), closed(2)])
+    expect(local.map(({ pro }) => pro)).toEqual([[],
+      [expect.objectContaining({ kind: 'pane', act: '', text: 'Choose a Claude account', ring: true })], [], [],
+      [expect.objectContaining({ kind: 'pane', act: '', text: 'Trust this folder?', ring: true })], []])
+    expect(remote).toEqual(local)
+  })
+
   it('a row made once the lane is held rings once on each dial, where its agent is, and one made before it is quiet', async () => {
     const p = await pair({ listed: [] })
     stopTurn(p.b)
