@@ -960,6 +960,57 @@ void main() {
     await _quit(tester, [(app, machine)]);
   });
 
+  // The read takes the clone's own op out of the queue while its write is out:
+  // counted from the front, the answer would take the new tab with it.
+  testWidgets('a tab opened while the add into a tab that fills up is out is '
+      'on the desk, with its agent', (tester) async {
+    final desk = DeskApi();
+    final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+    await _sync(tester, app);
+    final tabId = app.activeSwarmId;
+    final gate = desk.writeGate = Completer<void>();
+    unawaited(
+      app.createAgent(
+        'm',
+        engine: 'codex',
+        folder: '',
+        projectFolder: ProjectFolderRequest.remote(
+          GitHubRepository.parse('owner/big-repo')!,
+        ),
+        swarmId: tabId,
+      ),
+    );
+    await tester.pump();
+    expect(desk.batches.last.map((op) => op['op']), ['clone.add']);
+    app.newSwarm();
+    final own = app.activeSwarmId;
+    await app.assignAgentToPane(null, 'm', 'a7', swarmId: own);
+    await tester.pump();
+    desk.doc = DeskDoc(
+      revision: desk.doc.revision + 1,
+      tabs: [
+        for (final tab in desk.doc.tabs)
+          tab.copyWith(
+            panes: [
+              const DeskPaneRef(machineId: 'm', agentId: 'a0'),
+              for (var i = 1; i < deskMaxPanes; i++)
+                DeskPaneRef(machineId: 'm', agentId: 'other$i'),
+            ],
+          ),
+      ],
+    );
+    await app.deskFetchForTest();
+    desk.writeGate = null;
+    gate.complete();
+    await tester.pump();
+    for (var round = 0; round < 2; round++) {
+      await _sync(tester, app);
+    }
+    expect(desk.tab(own)?.panes.map((p) => p.agentId), ['a7']);
+    expect(desk.addsOf('a7'), hasLength(1));
+    await _quit(tester, [(app, machine)]);
+  });
+
   for (final late in ['another Desktop', 'the Desktop that started it']) {
     testWidgets('$late hears late that the agent is made, after the person '
         'moved it to another tab: it is not put back', (tester) async {
