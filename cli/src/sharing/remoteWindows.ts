@@ -14,6 +14,7 @@ import { knownCode } from '../lib/knownLine.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
 import { decodeTerminalLocal, TERMINAL_BINARY_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES,
   TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND_RESULT } from './protocol.js'
 import { SHARE_CODES } from './relay.js'
 
 /** The app asks for a window: `{requestId, machineId, shareId}`. Sealed by every client (`SHARE_REQUEST_TYPES`). */
@@ -37,16 +38,19 @@ const heard = (type: unknown): type is string =>
   typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_'))
 /** The link's per-minute budgets a window's frames are counted in, as adapterWs.ts picks them: output and keyframes,
  *  each one budget for its JSON frames and its bytes alike; syncs, bytes only (the link relays no JSON one); an upload's
- *  progress; and every other JSON frame, each type a budget of its own there, counted here together. */
-type Paced = 'json' | 'output' | 'keyframe' | 'sync' | 'progress'
+ *  progress; and every other JSON frame, each type a budget of its own there, counted here together. And a shared
+ *  agent's Chat, a budget of the window's own (`PER_MINUTE.chat`). */
+type Paced = 'json' | 'output' | 'keyframe' | 'sync' | 'progress' | 'chat'
 /** The bytes a terminal sends down (terminalStreamManager.ts), each kind in its budget. The link reads each one's kind
  *  too: a browser's would close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
 const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalBinaryKind.output, 'output'],
   [TerminalBinaryKind.keyframe, 'keyframe'], [TerminalBinaryKind.sync, 'sync']])
-/** The JSON frames the link counts in the budget of a terminal's bytes (adapterWs.ts: a `terminal_*` frame by its type,
- *  a binary one by its kind's name): counted apart, a window passed on twice its share of each (#5592 security
- *  recheck). */
-const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe']])
+/** The JSON frames counted in a budget other than `json`. Those the link counts in the budget of a terminal's bytes
+ *  (adapterWs.ts: a `terminal_*` frame by its type, a binary one by its kind's name): counted apart, a window passed on
+ *  twice its share of each (#5592 security recheck). And a shared agent's Chat (#5676): the owner's pages, pushes and
+ *  send answers, and the relay's refusal of a read, apart from the terminal's frames, so neither darkens the other. */
+const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe'],
+  [CHAT_PAGE, 'chat'], [CHAT_EVENTS, 'chat'], [CHAT_SEND_RESULT, 'chat'], [`${CHAT_READ}_result`, 'chat']])
 /** The owner's answer to one of the app's upload chunks, paced apart (`PROGRESS_BURST`). */
 const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
 /** The app's upload chunks, each of which the owner acknowledges with one `terminal_chunked_upload_progress`. */
@@ -122,6 +126,10 @@ const PER_MINUTE: Readonly<Record<Paced, { frames: number; bytes: number }>> = {
   // The link's 600 and 64 MiB of an upload's progress: 9 and 1 MiB, where a real one is ~250 bytes. Paced
   // (`PROGRESS_BURST`), and only for the app's chunks.
   progress: share(600, 64 * MiB),
+  // A shared agent's Chat: one live push a second, and the pages a person scrolls, each up to 256 KiB of events. Not a
+  // share of a link budget: the backend carries `observer_*` frames on its general path (adapterWs.ts), outside the
+  // terminal budgets the shares above keep half of.
+  chat: { frames: 120, bytes: 4 * MiB },
 }
 /**
  * A window passes on never more than 9 progress frames in any 60 s, the link's minute or its own: 16 windows once
@@ -179,7 +187,8 @@ interface RemoteWindow {
 interface OwedUpload { streamId: string; owed: number; at: number }
 
 const unused = (): Record<Paced, { frames: number; bytes: number }> => ({ json: { frames: 0, bytes: 0 },
-  output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 }, progress: { frames: 0, bytes: 0 } })
+  output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 }, progress: { frames: 0, bytes: 0 },
+  chat: { frames: 0, bytes: 0 } })
 
 /** The window's upload, unless the phone has given it up. */
 const liveUpload = (window: RemoteWindow, now: number): OwedUpload | null => {
