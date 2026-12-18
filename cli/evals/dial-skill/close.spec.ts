@@ -6,9 +6,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DECISIONS } from './lib/grade.js'
-import { CLOSE_KINDS, isClose, loadScenarios, type Scenario } from './lib/scenarios.js'
+import { caseId, CLOSE_KINDS, isClose, loadScenarios, type Scenario } from './lib/scenarios.js'
 import { CLOSE_IDS, CLOSE_RULES, closeFaults, closeSlotOf } from './testing/close.js'
-import { holdoutIds, poolIds, TEAM_DOMAINS, unstageAll, vendorOf } from './testing/holdout.js'
+import { CLOSE_FLOWS, holdoutIds, poolIds, TEAM_DOMAINS, unstageAll, vendorOf } from './testing/holdout.js'
 import { callsRunDateFaults, RUN_DATE_RULES, runDateFaults } from './testing/relayed.js'
 
 const roots: string[] = []
@@ -134,6 +134,19 @@ describe('runDateFaults on a close case', () => {
 })
 
 describe('the committed close cases', () => {
+  it('the family is whole: its 48 cases, which the flows hold by split', () => {
+    const cases = loadScenarios().filter(isClose).map(({ id }) => id)
+    expect(cases).toHaveLength(48)
+    expect(cases.sort()).toEqual([...CLOSE_IDS].sort())
+    const inSplit = (split: string) => CLOSE_IDS.filter((id) => closeSlotOf(id)!.split === split).map((id) => caseId(id, 'claude')).sort()
+    const splitsOf = (flow: string) => {
+      const { train_ids, val_ids, test_ids } = JSON.parse(readFileSync(join(import.meta.dirname, flow, '_state.json'), 'utf8'))
+      return [train_ids, val_ids, test_ids]
+    }
+    expect(splitsOf(CLOSE_FLOWS.pool)).toEqual([inSplit('train'), inSplit('val'), []])
+    expect(splitsOf(CLOSE_FLOWS.held)).toEqual([[], [], inSplit('test')])
+  })
+
   // One test for them all, so no title names a case.
   it('every committed close case keeps the rules', () => {
     expect(loadScenarios().filter(isClose).flatMap(closeFaults)).toEqual([])

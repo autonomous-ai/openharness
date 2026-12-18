@@ -11,7 +11,7 @@ import { rubricShaOf } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
 import type { Remind } from './lib/stage.js'
 import { writeSummaries } from './lib/summarize.js'
-import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
+import { CLOSE_FLOWS, HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
@@ -688,6 +688,26 @@ ${agent('claude-opus-5-5')}`)
     expect(out.status, out.stderr).toBe(0)
     gradesEvery([...poolIds('relayed', 'train'), ...poolIds('relayed', 'val')].sort(), 'relayed')
   }, 2 * HOLDOUT_PASS_MS)
+
+  // The always stand-in closes its card in the first turn in between, so its close is early in every case. A failure
+  // names a case by its id alone: some are held out, so the runner's own words are not shown.
+  it.each([
+    [CLOSE_FLOWS.pool, 'train,val', [...poolIds('close', 'train'), ...poolIds('close', 'val')]],
+    [CLOSE_FLOWS.held, 'test', holdoutIds('close')],
+  ])("runs the committed %s's %s with the stand-ins, every turn, and grades every close", (claude, split, ids) => {
+    writeState(holdoutState(claude))
+
+    const out = runEval(['--variant', 'baseline', '--split', split, '--agents', 'oracle,always', '--follow-ups', '--concurrency', '3', '--approve-harness'])
+
+    expect(out.status).toBe(0)
+    const rows = new Map(jsonl('baseline', 'results.jsonl').map((r) => [r.prompt_id, r.grade]))
+    expect([...rows.keys()].sort()).toEqual(ids.flatMap((id) => [`${id}.always.clean`, `${id}.oracle.clean`]).sort())
+    for (const id of ids) {
+      const { score, close_right, close_wrong } = rows.get(`${id}.oracle.clean`)
+      expect([score, close_right, close_wrong], id).toEqual([4, SCENARIOS.get(id)!.kind.startsWith('close-') ? 1 : undefined, 0])
+      expect(rows.get(`${id}.always.clean`).close_wrong, id).toBe(1)
+    }
+  }, 3 * HOLDOUT_PASS_MS)
 
   it("runs the committed flow-lead's test split under --mode self with the stand-ins, each part a case", () => {
     writeState(holdoutState('flow-lead'))
