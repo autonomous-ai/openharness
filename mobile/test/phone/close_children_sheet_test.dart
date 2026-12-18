@@ -32,6 +32,8 @@ void main() {
     WidgetTester tester, {
     bool stopped = false,
     bool overHome = false,
+    String name = 'Builder08',
+    String? title,
   }) async {
     final conn = ScriptedConn();
     conn.answers['agent_purge'] = (payload) => payload['mode'] == 'inspect'
@@ -57,7 +59,8 @@ void main() {
       ..agents = [
         Agent(
           id: 'lead',
-          name: 'Builder08',
+          name: name,
+          title: title,
           engine: 'claude',
           sessionId: 's0',
           status: stopped ? 'stopped' : 'active',
@@ -249,6 +252,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Close Builder08?'), findsNothing);
     expect(conn.asked, ['agent_messages', 'agent_messages', 'agent_delete']);
+  });
+
+  testWidgets('while Only keeps them, a tap outside, Back or a drag down '
+      'waits too', (tester) async {
+    final (_, conn) = await pump(tester);
+    final kept = Completer<Map<String, dynamic>>();
+    conn.answers['agent_messages'] = (payload) =>
+        payload['action'] == 'children' ? counted(2) : kept.future;
+    await hold(tester, 'Stop Harness…');
+
+    await tester.tap(find.text('Only Builder08'));
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsOneWidget);
+    await tester.drag(find.text('Close Builder08?'), const Offset(0, 600));
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsOneWidget);
+
+    kept.complete({'notKept': <Object>[]});
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsNothing);
+    expect(conn.asked, ['agent_messages', 'agent_messages', 'agent_delete']);
+  });
+
+  testWidgets('names an auto-named harness as its row does, by its title', (
+    tester,
+  ) async {
+    final (_, conn) = await pump(tester, name: 'harness-3', title: 'Fix login');
+    conn.answers['agent_messages'] = (payload) =>
+        payload['action'] == 'children' ? counted(2) : {'notKept': <Object>[]};
+    await hold(tester, 'Stop Harness…');
+
+    expect(find.text('Close Fix login?'), findsOneWidget);
+    expect(find.text('Only Fix login'), findsOneWidget);
   });
 
   testWidgets('the page that opened it goes: the sheet goes with it, and '
