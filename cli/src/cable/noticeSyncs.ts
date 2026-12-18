@@ -36,6 +36,10 @@ export class NoticeSyncs {
   /** When each machine was last asked, only those asked within the minute: no timer, the clock is compared. */
   private readonly sentAt = new Map<string, number>()
   private readonly logged = new Set<string>()
+  /** The machines whose last sync failed on the way (no sealed session yet, a timeout), each sent again once when it is
+   *  next heard from: the real pair's first sync went while their session was being made, and was never sent again
+   *  (#5597, the real check). At most the 16 machines synced; a resend that fails is not owed again. */
+  private readonly owed = new Set<string>()
 
   constructor(private readonly deps: NoticeSyncsDeps) {}
 
@@ -51,6 +55,12 @@ export class NoticeSyncs {
     if (this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) this.sync(machineId)
   }
 
+  /** [machineId] answered under a sealed session (the lane's `alive`): a sync it is owed goes now, inside its minute. */
+  alive(machineId: string): void {
+    if (!this.owed.delete(machineId) || !this.deps.dialHere()) return
+    if (this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) void this.ask(machineId, false)
+  }
+
   private sync(machineId: string): void {
     const now = this.deps.now()
     const last = this.sentAt.get(machineId)
@@ -58,16 +68,20 @@ export class NoticeSyncs {
     // Counted from the send, whatever comes back, so a failed sync is not tried again before its minute.
     for (const [id, at] of this.sentAt) if (now - at >= NOTICE_SYNC_MS) this.sentAt.delete(id)
     this.sentAt.set(machineId, now)
-    void this.ask(machineId)
+    this.owed.delete(machineId)
+    void this.ask(machineId, true)
   }
 
-  private async ask(machineId: string): Promise<void> {
+  /** [owe]: a failure on the way is sent again at the machine's next answer; false for that resend itself. */
+  private async ask(machineId: string, owe: boolean): Promise<void> {
     const payload = { kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId) }
     let answer: Record<string, unknown>
     try {
       answer = await this.deps.ask(machineId, payload, NOTICE_SYNC_WAIT_MS)
     } catch (error) {
       const code = codeOrLength(error instanceof Error ? error.message : '')
+      // A refusal (an older CLI, not allowed, not linked) is the same at the next answer: only the way is owed again.
+      if (owe && !FAILURE_CODES.has(code)) this.owed.add(machineId)
       return this.failed(FAILURE_CODES.has(code) ? code.toLowerCase() : 'error')
     }
     const read = parseNoticeSyncAnswer(answer, machineId)

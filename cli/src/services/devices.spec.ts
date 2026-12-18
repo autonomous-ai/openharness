@@ -32006,6 +32006,20 @@ describe('the cards between computers of one account', () => {
   const asQuestion = (line: string) => [{ key: 'notice', q: line, options: [] }]
   const onLane = () => seen.fleet!.calls.find(([name]) => name === 'onLane')![1][0] as (event: LaneEvent) => void
 
+  it('sends a sync that failed before the sealed session was up again once B answers on the lane (#5597, the real check)', async () => {
+    await linked({ now: () => 0 })
+    const answers = [{ ok: false, error: 'E2EE_SESSION_GONE' }, synced()]
+    const asked = lane(() => answers.shift())
+    seen.host.watching!(true)
+    await vi.waitFor(() => expect(logs).toContain('[device] notice · sync · error'))
+    expect(asked).toHaveLength(1)
+    // B heard from under its session, within the minute: the sync goes again, once.
+    onLane()({ kind: 'alive', machineId: B })
+    onLane()({ kind: 'alive', machineId: B })
+    await vi.waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked[1]).toEqual([B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000])
+  })
+
   it('syncs every linked machine when a dial attaches, and one that comes online', async () => {
     let now = 0
     await linked({ now: () => now })

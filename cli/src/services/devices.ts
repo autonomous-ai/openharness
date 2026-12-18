@@ -2976,7 +2976,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'open') {
       for (const m of machines.list().machines) if (m.state === 'ready') remote.back(m.machineId)
     } else if (event.kind === 'gone') remote.lost(event.machineId)
-    else remote.back(event.machineId)
+    else {
+      remote.back(event.machineId)
+      syncs.alive(event.machineId)
+    }
   }))
   machines.onOnline((machineId) => part.call('dial', () => {
     remote.back(machineId)
