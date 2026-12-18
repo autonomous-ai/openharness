@@ -1,0 +1,35 @@
+/**
+ * What the accounts service asks of the daemon, as any tool of this computer's owner would: over its local line
+ * (agentClient/daemon.ts), opened for one request and closed after it.
+ */
+import { AgentClientError, openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
+import type { AccountEngine, UsageWindow } from './types.js'
+
+/** Each rejects when the daemon can't be asked. */
+export interface CoreDoor {
+  /** `path`: as it is linked now. */
+  link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
+  /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
+  usage(engine: AccountEngine, id: string): Promise<{ key: string; windows: UsageWindow[] } | null>
+}
+
+export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
+  async function ask(type: string, payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const line = await open()
+    try { return await line.request(type, payload) } finally { line.close() }
+  }
+  return {
+    async link(engine, path) {
+      const { error, profile } = await ask(`${engine}_profile_link`, { path })
+      if (error === 'INVALID_PATH' || error === 'NOT_FOUND') return { error }
+      const linked = (profile as { path?: unknown } | undefined)?.path
+      if (typeof linked !== 'string') throw new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', `Harness did not link the ${engine} folder.`)
+      return { path: linked }
+    },
+    async usage(engine, id) {
+      const { providers } = await ask('usage_read', { profile: { engine, id } })
+      const [read] = (providers ?? []) as Array<{ account: string | null; windows?: UsageWindow[] }>
+      return read?.account && read.windows ? { key: read.account, windows: read.windows } : null
+    },
+  }
+}
