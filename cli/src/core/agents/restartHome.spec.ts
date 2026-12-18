@@ -826,28 +826,28 @@ describe('the hold', () => {
     it('a record that cannot be written', async () => {
       const agent = await running('claude')
       agent.deps.registry.beginHomeRestart.mockRejectedValue(Error('ENOSPC'))
-      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', reason: 'old_home', detail: expect.any(String) })
       expectUntouched(agent)
     })
 
     it('a record whose write is not confirmed, and takes it back', async () => {
       const agent = await running('claude')
       agent.deps.registry.beginHomeRestart.mockImplementation(async (...args) => { await registry.beginHomeRestart(...args); throw Error('EIO') })
-      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', reason: 'old_home', detail: expect.any(String) })
       expectUntouched(agent)
       expect(saved().processIdentity).toEqual(OLD)
     })
 
-    it.each<[string, Partial<RestartAgentDeps>, string]>([
-      ['a launch this computer cannot start', { launchRefusal: () => 'It cannot start here.' }, 'ENGINE_LAUNCH_REFUSED'],
-      ['a pane that cannot be started again', { respawnRefusal: async () => 'tmux is too old.' }, 'RESTART_FAILED'],
-      ['a pane that cannot be kept open', { holdOpen: async () => ({ ok: false }) }, 'RESTART_FAILED'],
-      ['a pane that does not say', { holdOpen: async () => { throw Error('fixture') } }, 'RESTART_FAILED'],
-    ])('%s', async (_what, over, error) => {
+    it.each<[string, Partial<RestartAgentDeps>, object]>([
+      ['a launch this computer cannot start', { launchRefusal: () => 'It cannot start here.' }, { error: 'ENGINE_LAUNCH_REFUSED' }],
+      ['a pane that cannot be started again', { respawnRefusal: async () => 'tmux is too old.' }, { error: 'RESTART_FAILED', reason: 'old_home' }],
+      ['a pane that cannot be kept open', { holdOpen: async () => ({ ok: false }) }, { error: 'RESTART_FAILED', reason: 'old_home' }],
+      ['a pane that does not say', { holdOpen: async () => { throw Error('fixture') } }, { error: 'RESTART_FAILED', reason: 'old_home' }],
+    ])('%s', async (_what, over, answer) => {
       const agent = await running('claude'), { paneSwapDeps } = agent.deps
       agent.deps.paneSwapDeps = (...args) => ({ ...paneSwapDeps(...args), ...over })
       expect(await createHomeRestart(agent.deps).run(agent.row()!, { backend: {} as never, runtime: PANE }, ask(agent.b), () => true))
-        .toEqual({ ok: false, error, detail: expect.any(String) })
+        .toEqual({ ok: false, ...answer, detail: expect.any(String) })
       expectUntouched(agent)
     })
 
