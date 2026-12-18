@@ -13,6 +13,7 @@ import { MessageError } from '../messages/model.js'
 import { messagesRpc, NotSentError, refusalOf } from '../messages/rpc.js'
 import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_AGAIN_LOOKS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, TELL_QUEUE_MAX, type AgentCleanupDeps } from './agentCleanup.js'
 import { processLockIdentity } from '../lib/processLiveness.js'
+import { KEPT_STARTER_MS, keepStarters, keptStartersPath, readKeptStarters } from '../lib/keptStarters.js'
 import { joinedPath } from '../lib/startedChildren.js'
 import { addStarterStop, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 
@@ -1051,6 +1052,147 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     const t = setup([far('kid1')], {}, { refresh: async () => { throw new Error('the core is gone') } })
     await t.cleanup.onCoreReady()
     expect(lines(t.log)).toEqual(['[agent-cleanup] could not ask the starters\' computers which stopped: Error'])
+  })
+})
+
+// "Only" (#5704): the person closed an agent and kept what it started. The messages service writes its starter in the
+// kept file before the close; the cleanup reads it at each try, and what it would have closed becomes the person's.
+describe('keeping what the person kept as they closed its starter (#5704)', () => {
+  const LEAD = { machineId: 'm-a', agentId: 'lead' }
+  /** [by] on [byMachine] started [child] on [machineId] at [at], on [byMachine]'s clock. */
+  const started = (at: number, by: string, child: string, machineId: string, byMachine = 'm-a') =>
+    new Ledger(ledgerPath(dir)).append({ at, depth: 1, by: { machineId: byMachine, agentId: by, name: by, engine: 'claude' },
+      child: { machineId, agentId: child, name: child } })
+  /** A harness an agent on another computer started: this computer's core drops a starter it does not run. */
+  const far = (agentId: string) => row(agentId, { startedBy: 'agent' })
+  const joinedNow = () => JSON.parse(readFileSync(joinedPath(dir), 'utf8')).joined as Record<string, number>
+  const lines = (log: ReturnType<typeof vi.fn>) => log.mock.calls.map(([line]) => line as string)
+
+  it('keeps a kept starter\'s harnesses here as the person\'s, and closes none (#5704)', async () => {
+    keepStarters(dir, [LEAD], NOW)
+    const t = setup([kid('kid')])
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(joinedNow()).toEqual({ kid: NOW })
+    expect(lines(t.log)).toEqual(['[agent-cleanup] kept 1 as the person\'s'])
+    // Used once: a later stop of the same agent closes as any other.
+    expect(readKeptStarters(dir, NOW)).toEqual([])
+  })
+
+  it('reads the file at each try: a keep written between tries keeps', async () => {
+    const t = setup([kid('kid')], {}, { refuse: { kid: { error: 'IDENTITY_UNAVAILABLE' } }, wait: async () => { keepStarters(dir, [LEAD], NOW) } })
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid', 'now']])
+    expect(joinedNow()).toEqual({ kid: NOW })
+    expect(lines(t.log)).toEqual(['[agent-cleanup] kept 1 as the person\'s'])
+  })
+
+  it('still tells the other computers a kept starter stopped', async () => {
+    started(NOW - MIN, 'lead', 'far-kid', 'm-b')
+    keepStarters(dir, [LEAD], NOW)
+    const t = setup([kid('kid')])
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    // Each keeps by its own entry: one that did not take the keep closes them as before (R1).
+    expect(t.ask.mock.calls).toEqual([['m-b', { action: 'starter_stopped', from: LEAD, at: NOW }, ACROSS_MS]])
+    expect(lines(t.log)).toEqual(['[agent-cleanup] kept 1 as the person\'s', '[agent-cleanup] told 1 other computer'])
+  })
+
+  it('keeps what a kept starter on another computer started here, when its stop is told', async () => {
+    const STOP = NOW - 10 * MIN
+    for (const child of ['kid1', 'kid2']) started(STOP - 5 * MIN, 'lead', child, 'm-b')
+    started(STOP - 5 * MIN, 'other', 'kid3', 'm-b')
+    // Written here by `keep_children { from }`. The same agent id on another computer is another starter.
+    keepStarters(dir, [LEAD, { machineId: 'm-c', agentId: 'other' }], NOW)
+    const t = setup([far('kid1'), far('kid2'), far('kid3')])
+    addStarterStop(dir, { ...LEAD, at: STOP }, NOW)
+    addStarterStop(dir, { machineId: 'm-a', agentId: 'other', at: STOP }, NOW)
+    t.fire()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid3', 'now']])
+    expect(joinedNow()).toEqual({ kid1: NOW, kid2: NOW })
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] kept 2 as the person\'s',
+      '[agent-cleanup] closed kid3: the harness that started it on another computer was closed. Its conversation is kept.',
+    ])
+    // The entry it used is forgotten, and the one it did not use is left.
+    expect(readKeptStarters(dir, NOW)).toEqual([{ machineId: 'm-c', agentId: 'other' }])
+  })
+
+  it('keeps them when the start\'s ask finds a kept starter stopped', async () => {
+    started(50, 'lead', 'kid1', 'm-here')
+    keepStarters(dir, [LEAD], NOW)
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> =>
+      ({ stopped: [{ agentId: 'lead', at: 100 }] }))
+    const t = setup([far('kid1')], {}, { ask })
+    await t.cleanup.onCoreReady()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(joinedNow()).toEqual({ kid1: NOW })
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
+      '[agent-cleanup] kept 1 as the person\'s',
+    ])
+  })
+
+  // A Stop after task the person chose "Only" for, whose turn ended more than 24 hours later.
+  it('an entry past 24 hours keeps nothing', async () => {
+    keepStarters(dir, [LEAD, { machineId: 'm-a', agentId: 'late' }], NOW)
+    const t = setup([kid('a'), kid('b', { parentAgentId: 'late' })])
+    t.advance(KEPT_STARTER_MS - 1)
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    t.advance(1)
+    t.stopped('late')
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['b', 'now']])
+    expect(joinedNow()).toEqual({ a: NOW + KEPT_STARTER_MS - 1 })
+  })
+
+  it('closes nothing while the file cannot be read, and says so once the tries are spent', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // A folder where the file goes: it cannot be read, and is never read as none.
+    mkdirSync(keptStartersPath(dir))
+    const t = setup([kid('kid')])
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(t.waited).toEqual(Array(CASCADE_TRIES - 1).fill(CASCADE_RETRY_MS))
+    expect(lines(t.log)).toEqual(['[agent-cleanup] could not read which harnesses the person kept; closed none'])
+    // Read again at the next try: once it can be, what it does not keep closes.
+    const again = setup([kid('kid2', { parentAgentId: 'lead2' })], {}, { wait: async () => { rmSync(keptStartersPath(dir), { recursive: true }) } })
+    again.stopped('lead2')
+    await settle()
+    expect(again.closeStarted.mock.calls).toEqual([['kid2', 'now']])
+  })
+
+  it('a kept harness is never closed by the idle rule', async () => {
+    keepStarters(dir, [LEAD], NOW)
+    const t = setup([kid('kid')], { kid: 10 * IDLE_CLOSE_MS })
+    t.stopped('lead')
+    await settle()
+    await t.cleanup.look()
+    t.advance(IDLE_CLOSE_MS)
+    await t.cleanup.look()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+  })
+
+  it('keeps them all the same when the entry cannot be forgotten, and says why by kind', async () => {
+    keepStarters(dir, [LEAD], NOW)
+    // Another writer's lock, held: this process's own, which is alive.
+    writeFileSync(`${keptStartersPath(dir)}.lock`, JSON.stringify({ pid: process.pid, ...processLockIdentity(process.pid) }))
+    const t = setup([kid('kid')])
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(joinedNow()).toEqual({ kid: NOW })
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] kept 1 as the person\'s',
+      '[agent-cleanup] could not forget which harnesses the person kept: FileLockBusy',
+    ])
   })
 })
 
