@@ -539,7 +539,8 @@ this computer included. The rest of the app is used while it clones.
 - **Cancel** (neutral) while it clones; the tile's × is the same Cancel, with no
   confirmation. The tile goes once the machine says the start ended, from here or
   from anywhere else. A machine whose Harness is older shows no numbers and no
-  Cancel; its × just closes the tile.
+  Cancel; its × just closes the tile, as it does when the machine is offline or
+  never answers the Cancel.
 - Failed: the failure line in place of the line above, two short sentences at
   most (`No access to owner/big-repo on Studio.`, `Could not reach GitHub from
   Studio. Check the connection, then retry.`), then **Choose folder** (neutral)
@@ -554,7 +555,10 @@ this computer included. The rest of the app is used while it clones.
   front; elsewhere it arrives without moving the person's tab or focus.
 - A restart brings the tile back from the desk and asks the machine how its
   start went; a start the machine no longer knows reads `This start is no
-  longer on Studio.` with Retry. Tiles are within the desk's 128 per tab, and a
+  longer on Studio.` with Retry. One it cannot say the outcome of (its Harness
+  restarted meanwhile) reads `Lost track of this start on Studio. It may be
+  running there.` with Retry, once its clone is over. Either stays on every
+  screen until someone presses Retry or closes it. Tiles are within the desk's 128 per tab, and a
   window follows at most 19 at once (a tile past them shows its line alone,
   with Cancel, until one ends).
 - **On the phone** the tile is a row of its tab in Find, at its place among the
@@ -562,7 +566,8 @@ this computer included. The rest of the app is used while it clones.
   numbers in metadata type, then a 2-point bar (green on the dim rule) while it
   clones. Failed: the repository on line 1, the failure line in red under it, on
   up to 3 lines so it reads whole (other rows keep one), and `Close` at the end
-  of line 1, which takes the tile off the desk. No Retry or Choose folder
+  of line 1, which takes the tile off the desk. `Close` stands in for `Cancel`
+  too while the machine is offline or has not answered one. No Retry or Choose folder
   there: a start on the phone is its New page. The row becomes the agent's row
   once the agent is made.
 

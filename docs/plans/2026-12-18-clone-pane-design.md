@@ -207,7 +207,8 @@ dialog.
 
 - The tile's header shows the repository's name (`big-repo`) and the machine, as any tile's does. The bar repaints only
   on a new answer.
-- `Cancel` sends `project_clone_cancel` and closes the tile once the create answers. The tile's × does the same.
+- `Cancel` sends `project_clone_cancel` and closes the tile once the create answers. The tile's × does the same. When
+  the machine is offline, or never answers the Cancel (30 s), the tile just closes (By hand, below).
 - `Retry` sends a new `agent_create` (a new `creationId`) with the same choices, in the same tile, on the Desktop that
   pressed Start. A tile that came from the desk (another Desktop, or after a restart) has the repository and the agent
   alone, never the task or the model: there Retry opens New Harness on those two, so the person sees what will start and
@@ -229,6 +230,8 @@ Failure lines, by code (two short sentences at most; `Mac Studio` is the machine
 | `CLONE_BUSY` | `Mac Studio is cloning 19 repositories. Retry when one ends.` |
 | `SERVICE_UNAVAILABLE` (workspaces restarted) | `Harness restarted while cloning. Retry.` |
 | other `CLONE_FAILED` | the CLI's detail, as today (`git said: …`) |
+| status `missing` (the machine has no record of the start) | `This start is no longer on Mac Studio.` |
+| status `unconfirmed`, its clone over (the machine cannot say how the start went) | `Lost track of this start on Mac Studio. It may be running there.` |
 
 ### How the agent starts
 
@@ -238,6 +241,24 @@ The core's create goes on by itself once `prepareFolder` answers (`launches.ts:1
   today.
 - `failed`: the failure line.
 - `pending`: it watches again.
+- `missing`: its line, with Retry (the phone: Close). Not final from a status asked while the create was still out: that
+  one may have arrived first, so it is asked again (0.5, 1, 2, 4 s, then every 10 s) until the create answers.
+- `unconfirmed`: a core that restarted during the start never learns how it went. While `project_clone_watch` shows the
+  clone running, the tile keeps its numbers and Cancel. Once the clone is over, or unknown there, the follow ends with
+  its line, with Retry (the phone: Close), and asks nothing more. A clone that ended cancelled closes the tile:
+  nothing started from it.
+- No answer (offline, a timeout, an error) changes nothing; it is asked again after 10 s.
+
+`unconfirmed` never turns into `created`. The core writes a start's result once, against a claim only the process that
+made it can complete, and never runs a claimed start again; the old core has exited before the next one starts
+(`agentCreationReceipt.ts` `intentStatus`, `updateHandoff.ts`). An agent may still be running: the core can have
+stopped after the engine was launched and before the result was written, or the launch itself answered that it cannot
+tell (`SPAWN_FAILED`, `REGISTRATION_FAILED`). Such an agent shows in its machine's list as any agent does. The tile never
+holds it, so it is shown once, and closing the tile leaves it alone.
+
+**Retry after `unconfirmed`** can meet the folder the finished clone left. A checkout of the same repository is started
+in, not cloned again; a clone still running is joined. Anything else of that name there is `PROJECT_EXISTS`: `big-repo
+already exists in your projects. Choose it as a folder.`, beside Choose folder.
 
 ### The desk entry: every computer and the phone
 
@@ -261,8 +282,13 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
 - **Order.** A window writes a move only when the order the desk would show differs from its own. When the desk's order
   moved from the one the window last believed, the window moves its tiles, agents and clones, to it and writes nothing:
   one move is one write, and every other Desktop follows it. Two moves at once settle on the desk's last.
-- **Start** (the Desktop that pressed it): its tile is placed and focused as today, and the projection writes
-  `clone.add`. Only this Desktop opens the tile and brings it to front.
+- **Start** (the Desktop that pressed it): its tile is placed and focused as today. The projection writes `clone.add`
+  only once the machine has said it holds the start: any answer to the create, or to the status asked right beside it,
+  that names a state other than `missing`. So whoever sees an entry and asks gets a true answer, and an older answer
+  can't end a new entry. Until then, and for a start that never reached the machine or that it refused, the tile is
+  this window's alone, with its line and Retry. Only this Desktop opens the tile and brings it to front.
+- **No client writes `clone.add` otherwise.** The phone never does. A Desktop that joins the desk again leaves out of
+  its seed a tile the desk held before: the entry left meanwhile, so the tile goes too.
 - **Every other Desktop** gets the entry with the desk's next document (`desk_changed`): the tile arrives in the tab
   at its place, without opening the tab, coming to front or taking focus, as an agent placed on another computer
   arrives. It follows the clone with `project_clone_watch {repositoryUrl: 'owner/name'}` and `agent_create_status
@@ -273,16 +299,25 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
   other Desktop that has the tile: a clone leaving as an agent of its machine arrives in its tab is that agent, filled
   in the same tile, same id and place. Several screens writing the same fill is the same op twice. A tab that shows
   the agent already never gets it twice: the clone tile goes instead.
-- **Retry** changes the entry's `creationId`: `clone.remove` of the old, `clone.add` of the new at the same place.
+- **Retry** changes the entry's `creationId`: `clone.remove` of the old, `clone.add` of the new at the same place, in
+  one write, once the machine holds the new start. Until then the old entry keeps its place. Closed elsewhere meanwhile,
+  it is not put back, and the new start is added once it is held.
   Another Desktop keeps its tile and follows the new start (a clone leaving as a clone of the same machine and
   repository arrives is the same tile), as a start made elsewhere, even on the Desktop that made the first.
 - **A tile the desk does not take** (the write refused, or the tab at its 128 tiles) stays this window's for the run,
   with its Cancel, and is not written again. A tile goes with the desk only when the desk held it before.
 - **Cancel, ×, a closed tab:** the tile leaves the desk (`clone.remove`, or `tab.close`), so it leaves every screen.
   Only the screen that pressed sends `project_clone_cancel`; the others just let the tile go.
+- **An entry leaves by itself** only when its machine says the start is finished (its agent fills the tile, or the tab
+  shows it already) or cancelled. A start that failed, is `missing` or is `unconfirmed` keeps its entry, with its line
+  on every screen, until someone presses Retry or Close. The server keeps no tombstone and no timer.
+- **By hand**, for a machine that never comes back: × (or Cancel) on any Desktop takes the tile off the desk when the
+  machine is offline, at once, or never answers the Cancel, after its 30 s. The phone's row then offers `Close`, which
+  does the same. A machine that answers with a refusal keeps the tile, to press again. A Desktop's Cancel still goes out
+  if the machine is back within 30 s. Later than that, its clone simply goes on and the agent shows in its list, not in
+  a tile.
 - **A restart** restores the tile from the desk: the join applies the desk's document, and the tile asks
-  `agent_create_status` (`created` fills it, `pending` watches, `failed` its line, `missing` `This start is no longer on
-  Mac Studio.` with Retry). `clone_panes_v1` and its code are gone.
+  `agent_create_status` and goes on as in How the agent starts. `clone_panes_v1` and its code are gone.
 - **Bound per screen:** a screen follows at most **19** clone tiles at once (3 running and 16 waiting is the most one
   machine takes). A tile past it shows `Cloning owner/name` with no numbers, and its Cancel still works; it is followed
   as soon as another tile ends.
@@ -294,8 +329,9 @@ tile's place among the tab's harnesses. Line 1 is the tile's line (`Cloning owne
 row past them shows its line alone, its Cancel still works, and it is followed once one of the 19 ends.
 Cancel sends `project_clone_cancel` and the row goes once the start says cancelled (`clone.remove`). Once its agent
 exists the row is that agent's row, at the same place (the phone writes the fill if it learns it first). A failed
-start shows its line whole, on up to 3 lines, with `Close`, which takes the entry off the desk. An agent made and then
-gone, or one the phone cannot place, is such a line too: `This harness started but is no longer available.`
+start shows its line whole, on up to 3 lines, with `Close`, which takes the entry off the desk; `missing` and
+`unconfirmed` are such lines. While its machine is offline, or has not answered a Cancel, the row offers `Close` in place
+of `Cancel`. An agent made and then gone, or one the phone cannot place, is such a line too: `This harness started but is no longer available.`
 
 **No Retry and no Choose folder on the phone.** A start on the phone is its New page, with its own form and receipt
 (`AgentCreationAttempt`); a Retry from the row would be a second way to start a harness there, with none of that form's
@@ -311,6 +347,8 @@ same:
 - **Without the desk** (signed out, or a daemon or backend too old for it) the tile is this window's for the run: the
   clone and the start go on, and after a restart the agent shows in the machine's list, not in a tile.
 - **A computer that is off** cannot show it; it gets the tile, or the agent in its place, when it next reads the desk.
+  When it is the one that clones, the tile stays on the others with its last numbers, until it answers or the tile is
+  closed by hand (above).
 
 ### Removing the Desktop's own clone
 
@@ -353,7 +391,7 @@ In the same PR:
    | --- | --- | --- | --- | --- | --- |
    | Workspaces clone record (memory) | first `prepareFolder` for a destination | each progress line, ≤ 1/s | done, failed, cancelled | edge host restart (the create fails `SERVICE_UNAVAILABLE`) | 60 s after it ends |
    | Staging folder + `owner.json` | clone start | git writes it | renamed into place, or removed | left on disk | the next workspaces start (step 8) |
-   | Desk clone entry (`tab.clones`) | tile placed (`clone.add`) | Retry (new `creationId`), a move (`clone.move`) | the agent fills it (`clone.remove` + `pane.add`), Cancel, ×, Choose folder, phone's Close | kept on the desk; every screen follows it again | `clone.remove`, or with its tab (`tab.close`) |
+   | Desk clone entry (`tab.clones`) | its machine holds the start (`clone.add`) | Retry (new `creationId`), a move (`clone.move`) | the agent fills it (`clone.remove` + `pane.add`), Cancel, ×, Choose folder, phone's Close | kept on the desk; every screen follows it again | `clone.remove`, or with its tab (`tab.close`) |
    | Creation receipt (exists) | `agent_create` | as today | as today | as today | as today |
 
 2. **Concurrency.** The registry is keyed by destination, so one clone runs per destination. Only workspaces write it,
@@ -367,8 +405,10 @@ In the same PR:
    - A clone's end reaches its watchers as `done`, `failed` or `cancelled`. After 60 s, `clone: null` sends them to
      `agent_create_status`.
    - Tests assert the rate and the size.
-   - The desk: an entry is about 300 B. Start is one write, each Retry one, each move one (and at most one more to
-     settle moves made on two screens at once), and its end at most one per screen following it. Each write that changes
+   - Beside each create, `agent_create_status` is asked until the machine holds the start: usually once, at most 6 times
+     in the create's 20 s.
+   - The desk: an entry is about 300 B. Start is one write, once its machine holds it, each Retry one, each move one (and
+     at most one more to settle moves made on two screens at once), and its end at most one per screen following it. Each write that changes
      the desk is a `desk_changed` and one read per window, as any tab change; a window that only follows the desk writes
      nothing. At the bound (128 tiles a tab, all clones) a tab is
      about 38 KB, within the 2 MiB write bound (`deskWriteMaxBytes`). Each screen's follows are its own: 19 at most.
@@ -440,7 +480,11 @@ In the same PR:
    folder.
    - Workspaces restart mid-clone: the create fails `SERVICE_UNAVAILABLE`; the staging is removed at the next start.
    - The machine goes offline: the tile keeps its last numbers under the machine's offline header, and watches again
-     when it is back.
+     when it is back. × and the phone's Close take it off the desk.
+   - The core restarts mid-clone (an update does): the clone runs on in workspaces, and the start is `unconfirmed` for
+     good. The tile shows the clone to its end, then `Lost track of this start on Mac Studio. It may be running there.`
+     with Retry (the phone: Close).
+   - The machine has no record of the start: `This start is no longer on Mac Studio.`, the same way.
    - The Desktop quits: the clone and the start go on (receipt); the tile is restored.
    - Every failure is counted by kind.
 10. **Platforms.** macOS, Linux and Windows; see Platforms.
@@ -510,10 +554,16 @@ Logs:
 - **Two Desktops on one desk** (`desktop/test/clone_pane_desk_test.dart`, a fake machine and the test desk): A starts;
   B shows the tile in that tab without focus; B cancels and A's tile goes. Then a clone that finishes: both get the
   agent in the same tile. A move, of the clone or an agent beside it, shows on both and the writes stop; so do moves
-  made on both at once. A tile the desk refuses or drops stays, written once.
+  made on both at once. A tile the desk refuses or drops stays, written once. No `clone.add` before the machine holds
+  the start, then exactly one; an answer asked before it ends nothing; a start that never arrived keeps its line and
+  Retry; a Retry is one write; `missing` keeps the entry until it is closed; no answer changes nothing; a Desktop that
+  joins again puts no old tile back; × with the machine offline, or never answering, takes the tile off both.
+- **The follow** (`desktop/test/clone_pane_follow_test.dart`): the status beside the create and its gaps; `unconfirmed`
+  while the clone runs, at each of its ends, and with none.
 - **The phone** (`mobile/test/clone_row_test.dart`): the tab in Find shows the clone's row with its numbers; Cancel
   stops it; the row becomes the agent's once made. A failed row's whole line at 390 points, with Close; 21 clones, 19
-  followed, Cancel on the others.
+  followed, Cancel on the others. `missing` and `unconfirmed` end in their lines and stay until Close; Close while the
+  machine is offline, unknown to the phone, or silent after a Cancel.
 - **Gallery:** a `clone-pane` section in `test/elements_gallery_test.dart` (receiving, waiting and failed, light and
   dark), and the design doc's section in the same PR.
 

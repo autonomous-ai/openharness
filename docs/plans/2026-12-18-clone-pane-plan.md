@@ -107,13 +107,16 @@ stopped, `{cancelled: false}` when there was none. Errors: `OWNER_REQUIRED`, `IN
 
 ### The Desktop's follow (one per clone tile)
 
-1. Send `agent_create`. `created` or `failed`: done (step 4). `pending`, or no answer within its timeout: go on.
+1. Send `agent_create`, and `agent_create_status` beside it until the machine holds the start: only then does the tile
+   go on the desk. `created` or `failed`: done (step 4). `pending`, or no answer within its timeout: go on.
 2. Watch with `after` = the last revision. On each answer, repaint. On `done`, `failed`, `cancelled` or `clone: null`,
    ask `agent_create_status` once (step 3). On `UNSUPPORTED` (an older CLI) or `OWNER_REQUIRED` (a guest's start),
    show no numbers and no Cancel, and ask `agent_create_status` every 10 s. On `TOO_MANY_WATCHES`, `SERVICE_UNAVAILABLE`, `SERVICE_FAILED`, a timeout or an
    answer without an integer `revision`, keep the last numbers and watch again after 10 s.
-3. `agent_create_status`: `created` fills the tile; `failed` shows the failure line; `pending` or `unconfirmed` goes
-   back to step 2; `missing` shows `This start is no longer on <machine>.` with Retry.
+3. `agent_create_status`: `created` fills the tile; `failed` shows the failure line; `pending` goes back
+   to step 2; `missing` shows `This start is no longer on <machine>.` with Retry, unless it was asked while the create was
+   out; `unconfirmed` goes back to step 2 while the clone runs, then shows `Lost track of this start on <machine>. It may
+   be running there.` with Retry.
 4. Every timer and request of the follow ends when its tile closes or the app is disposed.
 
 ## Review focus
