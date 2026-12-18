@@ -26,10 +26,12 @@ void main() {
   });
   tearDown(() => appLog = before);
 
-  /// The harness list of a computer named Test host, one harness on it: Builder08.
+  /// The harness list of a computer named Test host, one harness on it: Builder08. [overHome]: the
+  /// list is a page over another, so it can go.
   Future<(AppNotifier, ScriptedConn)> pump(
     WidgetTester tester, {
     bool stopped = false,
+    bool overHome = false,
   }) async {
     final conn = ScriptedConn();
     conn.answers['agent_purge'] = (payload) => payload['mode'] == 'inspect'
@@ -63,10 +65,14 @@ void main() {
           createdAt: DateTime.utc(2026, 12, 18, 1),
         ),
       ];
+    final page = AgentsPage(notifier: app, machineId: 'm');
     await tester.pumpWidget(
-      MaterialApp(
-        home: AgentsPage(notifier: app, machineId: 'm'),
-      ),
+      overHome
+          ? MaterialApp(
+              routes: {'/': (_) => const SizedBox(), '/list': (_) => page},
+              initialRoute: '/list',
+            )
+          : MaterialApp(home: page),
     );
     await tester.pumpAndSettle();
     return (app, conn);
@@ -239,6 +245,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Close Builder08?'), findsNothing);
     expect(conn.asked, ['agent_messages', 'agent_messages', 'agent_delete']);
+  });
+
+  testWidgets('the page that opened it goes: the sheet goes with it, and '
+      'nothing closes', (tester) async {
+    final (_, conn) = await pump(tester, overHome: true);
+    conn.answers['agent_messages'] = (_) => counted(2);
+    final page = ModalRoute.of(tester.element(find.byType(AgentsPage)))!;
+    await hold(tester, 'Stop Harness…');
+    expect(find.text('Close Builder08?'), findsOneWidget);
+
+    page.navigator!.removeRoute(page);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AgentsPage), findsNothing);
+    expect(find.text('Close Builder08?'), findsNothing);
+    expect(conn.asked, ['agent_messages']);
+    expect(log.lines, ['info close children: cancel']);
   });
 
   testWidgets('the ask failed: the sheet with no count, and the three '
