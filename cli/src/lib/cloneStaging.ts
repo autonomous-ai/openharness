@@ -57,6 +57,15 @@ async function readMarker(staging: string): Promise<Marker | null> {
   } catch { return null }
 }
 
+/** Removes a clone's staging; false, said in the log by its code alone (the path names the person's folders), when it
+ *  could not. Retried: on Windows a file of a git just killed, or one a scanner holds, can refuse a removal for a moment. */
+export async function removeStaging(staging: string): Promise<boolean> {
+  return rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).then(() => true, (error: unknown) => {
+    console.warn(`[project] could not remove a clone's staging · ${(error as NodeJS.ErrnoException).code ?? 'error'}`)
+    return false
+  })
+}
+
 /**
  * This daemon's stagings under [root], from a process of its that went: a marked one whose git is still that git is
  * stopped with what it started, then each is removed, and an unmarked one older than an hour. Run before any clone is
@@ -96,9 +105,7 @@ export async function cleanCloneStagings(root: string, deps: { rows?: Rows; stop
       if (problem) console.warn(`[project] could not stop a clone left from before: ${problem}`)
       else killed++
     }
-    // Retried: on Windows a file of a git just killed, or one a scanner holds, can refuse a removal for a moment.
-    await rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).then(() => { removed++ },
-      (error: unknown) => console.warn(`[project] could not remove a clone's staging · ${(error as NodeJS.ErrnoException).code ?? 'error'}`))
+    if (await removeStaging(staging)) removed++
   }
   return { killed, removed }
 }

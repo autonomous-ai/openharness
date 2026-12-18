@@ -5,7 +5,7 @@
  * the request and makes a new empty folder itself (lib/projectFolder.ts), and asks for these.
  */
 import { execFile, spawn } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, rename, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { PreparedFolder } from '../core/api.js'
 import { GitProjectError, prepareGitProject, stopTree } from './gitProject.js'
@@ -14,7 +14,7 @@ import { ProjectFolderError, projectsRoot, type GitProjectFolder } from './proje
 import { githubAliases, resolveHost } from './sshHosts.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { gitPath } from './gitOnPath.js'
-import { STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
+import { removeStaging, STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
 import { CANCEL_CLOSE_MS, type CloneJob, type CloneProgressUpdate, type CloneRun, type ProjectClones } from './projectClones.js'
 import { progressLines, type CloneNumbers } from './cloneProgress.js'
 import { scmByKind } from '../scm/scmProjects.js'
@@ -194,7 +194,7 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
     }
     await moveIntoPlace(checkout, job.destination, options.rename ? { rename: options.rename } : {})
     return cloned
-  })().finally(async () => { if (staging) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}) })
+  })().finally(async () => { if (staging) await removeStaging(staging) })
   return {
     done,
     stop: async () => {
