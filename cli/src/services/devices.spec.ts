@@ -863,6 +863,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
   const ports: CorePorts = emptyPorts()
   const onExit = vi.fn()
   const gone: Array<() => void> = []
+  const connected: Array<() => void> = []
   const requests = startDevices(core, ports, {
     logsDir: join(dataDir, 'logs'),
     petsDir: join(dataDir, 'pets'),
@@ -904,6 +905,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     log: (line) => { logs.push(line) },
     onExit,
     onCoreGone: (run) => { gone.push(run) },
+    onCoreConnected: (run) => { connected.push(run) },
     listen: over.listen,
     tty: over.tty,
     // A tab's process and the readers of its tty that are not read unless the spec gives its own: no spec runs ps or lsof.
@@ -953,7 +955,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
   // Stopped once the spec ends, as the process stops them: a dial left attached on real timers keeps its 60 s scan, which
   // would count in a later spec's scans.
   onTestFinished(() => port.stop())
-  return { core, ports, port, requests, onExit, gone, orcaHomes }
+  return { core, ports, port, requests, onExit, gone, connected, orcaHomes }
 }
 
 const calls = (name: string) => seen.cable.calls.filter(([called]) => called === name).map(([, args]) => args)
@@ -32024,6 +32026,20 @@ describe('the cards between computers of one account', () => {
   const asQuestion = (line: string) => [{ key: 'notice', q: line, options: [] }]
   const onLane = () => seen.fleet!.calls.find(([name]) => name === 'onLane')![1][0] as (event: LaneEvent) => void
 
+  it('sends a sync that failed before the sealed session was up again once B answers on the lane (#5597, the real check)', async () => {
+    await linked({ now: () => 0 })
+    const answers = [{ ok: false, error: 'E2EE_SESSION_GONE' }, synced()]
+    const asked = lane(() => answers.shift())
+    seen.host.watching!(true)
+    await eventually(() => expect(logs).toContain('[device] notice · sync · error'))
+    expect(asked).toHaveLength(1)
+    // B heard from under its session, within the minute: the sync goes again, once.
+    onLane()({ kind: 'alive', machineId: B })
+    onLane()({ kind: 'alive', machineId: B })
+    await eventually(() => expect(asked).toHaveLength(2))
+    expect(asked[1]).toEqual([B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000])
+  })
+
   it('syncs every linked machine when a dial attaches, and one that comes online', async () => {
     let now = 0
     await linked({ now: () => now })
@@ -32667,6 +32683,38 @@ describe('the cards between computers of one account', () => {
     expect(await listener.notice(ASK)).toEqual({ result: 'no dial', missed: ['Studio'] })
     await eventually(() => expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]]))
     expect(fleetCalls('readList')).toHaveLength(1)
+  })
+
+  it('holds the send-only lane again each time the devices connect to the core (#5597, the real check)', async () => {
+    // The real B: its devices read Studio's dial in machines.json at their start and held the lane 5 ms before they were
+    // connected to the core, whose token the lane reads: TOKEN_UNAVAILABLE, and nothing held it again.
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [
+      { machineId: B, name: 'Studio', state: 'ready', authMode: 'self', local: false, dial: true },
+    ] }))
+    const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => dialList([B]) as typeof listed) } })
+    const { connected, port } = start({ core, peers: pins, listen: fakeListener().listen })
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([['laneForSend', [true]], ['laneEstablish', [B]]])
+    // A dial here holds the lane itself: a connection holds no send-only lane then.
+    seen.host.watching!(true)
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]])
+    // Nor once the devices stopped: a link that connects as they go holds nothing.
+    seen.host.watching!(false)
+    await port.stop()
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([])
+  })
+
+  it('logs each sync it answers, by its kind alone (#5597, the real check)', async () => {
+    const { requests } = await linked()
+    seen.host.watching!(false)
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)).toMatchObject({ ok: true })
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)).toMatchObject({ ok: true })
+    expect(logs.filter((line) => line === '[device] notice · sync · answered')).toHaveLength(2)
   })
 
   it('holds the send-only lane only while the account has a dial elsewhere and none is attached here', async () => {

@@ -121,6 +121,8 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
   }
   /** What the devices end for a core that goes (services/devices.ts `onCoreGone`). */
   let coreGone: (() => void) | undefined
+  /** What the devices run each time the core connects (services/devices.ts `onCoreConnected`). */
+  let coreConnected: (() => void) | undefined
   /** What the devices run as their first view lands (services/devices.ts `onFirstView`), and never again. */
   let firstView: (() => void) | undefined
   const ask = async (query: string, payload: Record<string, unknown> = {}): Promise<Record<string, unknown>> => {
@@ -246,6 +248,7 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     refresh,
     agentsRead: () => viewed,
     onCoreGone: (run) => { coreGone = run },
+    onCoreConnected: (run) => { coreConnected = run },
     onFirstView: (run) => { firstView = run },
     // Their own listener: the devices started inside the core's process are given none but on Windows (services/inline.ts).
     listen: listenForDevices(options.dataDir, options.platform ?? process.platform, options.openListener ?? openDevicesListener),
@@ -319,6 +322,7 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     },
     onConnected: (connection) => {
       core = connection
+      coreConnected?.()
       if (dialWatching) tell('dialWatching', { watching: true })
       if (dialStatus) tell('sendLocal', { frame: dialStatus })
       void refresh()
