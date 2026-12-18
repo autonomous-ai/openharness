@@ -28,8 +28,9 @@ class CloseChildrenResult {
 /// Otherwise, an unchecked answer included (children never close without a warning), a sheet that
 /// says how many it started and where, whose lines read again as the other computers answer.
 /// Close all, `Only <name>`, and Cancel; a tap outside is Cancel too. The sheet stays, its rows
-/// off, while Close all drops an earlier keep or Only keeps them; a keep that failed is said on it,
-/// and the person chooses again.
+/// off and a tap outside, Back and a drag held, while Close all drops an earlier keep or Only keeps
+/// them, so none lands after a Cancel; a keep that failed is said on it, and the person chooses
+/// again.
 Future<CloseChildrenResult> warnChildren(
   BuildContext context,
   AppNotifier notifier,
@@ -44,7 +45,8 @@ Future<CloseChildrenResult> warnChildren(
   if (agent == null || agent.isStopped) {
     return const CloseChildrenResult(CloseChildren.none);
   }
-  final name = agent.name;
+  // As its row and its page name it: an auto-named one by its title, as the Desktop's warning does.
+  final name = agent.displayName;
   final first = await notifier.childrenOf(machineId, [agentId]);
   if (first == null || !first.any) {
     return const CloseChildrenResult(CloseChildren.none);
@@ -205,7 +207,7 @@ class _WarningState extends State<_Warning> {
         style: tty.style(size: TtySize.meta, color: color),
       ),
     );
-    return SingleChildScrollView(
+    final sheet = SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -229,6 +231,15 @@ class _WarningState extends State<_Warning> {
           choice('Only ${widget.name}', CloseChildren.only, tty.text),
           choice('Cancel', CloseChildren.cancel, tty.faint),
         ],
+      ),
+    );
+    // A tap outside and Back ask the route, which waits while a keep is out; a drag closes the
+    // sheet without asking it, so the sheet takes the drag itself meanwhile.
+    return PopScope(
+      canPop: !_busy,
+      child: GestureDetector(
+        onVerticalDragUpdate: _busy ? (_) {} : null,
+        child: sheet,
       ),
     );
   }
