@@ -354,8 +354,8 @@ static bool dismiss_drawn(void)
         if (S.runs[i].pro_kind == POD_TRI && S.runs[i].y < 100) return false;
     return true;
 }
-// The logo and the name centred as one in the room left of k/N, or of Dismiss with one page, 16 px short of it, from
-// x 40 (#5603).
+// The logo at the card's left margin, x 40 (the letter's edge), the name after it, both in the room left of k/N, or of
+// Dismiss with one page, 16 px short of it (#5603; Diego's option B, 12-18: left, not centred).
 static bool name_in_room(void)
 {
     const ht_run_t *logo = logo_run(), *name = NULL;
@@ -367,7 +367,7 @@ static bool name_in_room(void)
             kn = &S.runs[i];
     if (!logo || !name || name->x != logo->x + 44 + 12) return false;
     const int right = (kn ? kn->x : 540) - 16;
-    return logo->x >= 40 && name->x + name->w <= right && abs(logo->x + (44 + 12 + name->w) / 2 - (40 + right) / 2) <= 2;
+    return logo->x == 40 && name->x == 40 + 44 + 12 && name->x + name->w <= right;
 }
 static bool no_x(void) { return !hit_of(POD_A_NEED_IGNORE) && !hit_of(POD_A_NEED_ASIDE); }
 // A text run in `font` and `rgb`, centred on x 360 and, by its middle, in the band y0..y1.
