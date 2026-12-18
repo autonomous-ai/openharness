@@ -347,7 +347,7 @@ class PhoneDesk {
   String? refusalForNewAgent({String? tabId, bool newTab = false}) {
     if (!_state.enabled || newTab || _newTabForNextAgent) return null;
     final tab = _adoptingTab(tabId);
-    return tab != null && tab.panes.length >= deskMaxPanes
+    return tab != null && tab.panes.length + tab.clones.length >= deskMaxPanes
         ? tabFullForNewText
         : null;
   }
@@ -460,7 +460,10 @@ class PhoneDesk {
   /// nothing is sent and the refusal is returned.
   String? _add(DeskTab tab, DeskPaneRef pane) {
     if (tab.panes.contains(pane)) return null;
-    if (tab.panes.length >= deskMaxPanes) return tabFullText;
+    // A clone tile is one of the tab's tiles too (#5664).
+    if (tab.panes.length + tab.clones.length >= deskMaxPanes) {
+      return tabFullText;
+    }
     _queue([
       {'op': 'pane.add', 'tabId': tab.id, ...pane.toJson()},
     ]);
@@ -523,6 +526,42 @@ class PhoneDesk {
     ];
     if (ops.isEmpty) return;
     _queue(ops);
+  }
+
+  /// A clone tile's agent is made (#5664): in every tab that holds the tile,
+  /// the agent takes its place, the clone leaving first, in one write. The
+  /// window or phone that learns it first writes it; the same write from
+  /// another is the same ops again.
+  void fillClone(DeskCloneRef clone, String agentId) {
+    if (!_state.enabled) return;
+    final pane = DeskPaneRef(machineId: clone.machineId, agentId: agentId);
+    final ops = <Map<String, dynamic>>[];
+    for (final tab in _state.synced) {
+      final tiles = tab.tiles;
+      final at = tiles.indexWhere((tile) => tile.key == clone.key);
+      if (at < 0) continue;
+      ops.add({'op': 'clone.remove', 'tabId': tab.id, ...clone.idJson});
+      if (tab.panes.contains(pane)) continue;
+      ops.add({
+        'op': 'pane.add',
+        'tabId': tab.id,
+        ...pane.toJson(),
+        'index': tiles.take(at).whereType<DeskPaneRef>().length,
+      });
+    }
+    if (ops.isNotEmpty) _queue(ops);
+  }
+
+  /// A clone tile leaves every tab that holds it: its start was cancelled,
+  /// or it failed and the person closed it (#5664).
+  void dropClone(DeskCloneRef clone) {
+    if (!_state.enabled) return;
+    final ops = [
+      for (final tab in _state.synced)
+        if (tab.clones.any((c) => c.key == clone.key))
+          {'op': 'clone.remove', 'tabId': tab.id, ...clone.idJson},
+    ];
+    if (ops.isNotEmpty) _queue(ops);
   }
 
   /// Believe the write, show it, and send it. The desk's answer (or a document

@@ -84,11 +84,8 @@ Future<(AppNotifier, _CloneConn, PhoneSearchController)> _find(
     ),
   ))!;
   final search = PhoneSearchController(notifier: app, modes: false);
-  addTearDown(() async {
+  addTearDown(() {
     conn.end();
-    await tester.pumpWidget(const SizedBox());
-    // Opening Find reaches the machines: let its timers run out.
-    await tester.pump(const Duration(seconds: 30));
     search.dispose();
     app.dispose();
   });
@@ -104,6 +101,12 @@ Future<(AppNotifier, _CloneConn, PhoneSearchController)> _find(
   await tester.tap(find.text('Work'));
   await tester.pump();
   return (app, conn, search);
+}
+
+/// Find closes. Opening it reached the machines: their timers run out.
+Future<void> _close(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox());
+  await tester.pump(const Duration(seconds: 30));
 }
 
 double _top(WidgetTester tester, Finder finder) => tester.getTopLeft(finder).dy;
@@ -170,6 +173,7 @@ void main() {
       },
     ]);
     expect(app.deskTabs.single.clones, isEmpty);
+    await _close(tester);
   });
 
   testWidgets('once its agent is made, the row is the agent\'s, at the same '
@@ -206,5 +210,6 @@ void main() {
       },
     ]);
     expect(app.deskTabs.single.panes.map((p) => p.agentId), ['a', 'big', 'b']);
+    await _close(tester);
   });
 }

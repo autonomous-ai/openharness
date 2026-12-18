@@ -73,6 +73,7 @@ import '../sharing/shared_window.dart';
 import 'pane_layout_store.dart';
 import 'session_preview.dart';
 import 'terminal_pane.dart';
+import 'clone_follow.dart';
 import 'desk_sync.dart';
 import 'machine_profile.dart';
 import 'phone_desk.dart';
@@ -924,6 +925,80 @@ class AppNotifier extends ChangeNotifier {
 
   /// The pick the last run kept, read back at launch — see [PhoneDesk.restore].
   void restoreDeskTab(String tabId) => _desk.restore(tabId);
+
+  // ── clone tiles: a start from a repository on the desk (#5664) ─────────────
+
+  /// The most clone tiles this phone follows at once: 3 running and 16
+  /// waiting is the most one machine takes. A row past it shows its line
+  /// alone until one ends.
+  static const cloneFollowsMax = 19;
+
+  /// Each followed clone tile, by [DeskCloneRef.key], with how many rows
+  /// hold it. A row holds it while it is drawn, so a phone follows only what
+  /// is on screen.
+  final _cloneFollows = <String, (PhoneCloneFollow, int)>{};
+
+  /// The follow of [clone]'s start, for a row drawing it: null past
+  /// [cloneFollowsMax], or for a machine this phone does not dial. Every
+  /// hold is given back with [releaseClone].
+  PhoneCloneFollow? holdClone(DeskCloneRef clone) {
+    final held = _cloneFollows[clone.key];
+    if (held != null) {
+      _cloneFollows[clone.key] = (held.$1, held.$2 + 1);
+      return held.$1;
+    }
+    if (_disposed ||
+        _cloneFollows.length >= cloneFollowsMax ||
+        isSharedMachine(clone.machineId) ||
+        (_pool == null && connectionForTest == null)) {
+      return null;
+    }
+    final follow = PhoneCloneFollow(
+      clone: clone,
+      request: (type, payload, timeout) =>
+          _conn(clone.machineId)
+              .request(type, payload: payload, timeout: timeout),
+      onCreated: (answer) => _cloneCreated(clone, answer),
+      onCancelled: () => _desk.dropClone(clone),
+    );
+    _cloneFollows[clone.key] = (follow, 1);
+    follow.start();
+    return follow;
+  }
+
+  /// A row stops drawing [clone]: the last one ends its follow.
+  void releaseClone(DeskCloneRef clone) {
+    final held = _cloneFollows[clone.key];
+    if (held == null) return;
+    if (held.$2 > 1) {
+      _cloneFollows[clone.key] = (held.$1, held.$2 - 1);
+      return;
+    }
+    _cloneFollows.remove(clone.key);
+    held.$1.dispose();
+  }
+
+  /// A failed clone tile closed on the phone: it leaves the desk.
+  void closeClone(DeskCloneRef clone) => _desk.dropClone(clone);
+
+  /// [clone]'s agent is made: it joins its machine's list and takes the
+  /// tile's place on the desk.
+  void _cloneCreated(DeskCloneRef clone, Map<String, dynamic> answer) {
+    final raw = answer['agent'];
+    final machine = machineStates[clone.machineId];
+    if (_disposed || raw is! Map || machine == null) return;
+    final Map<String, dynamic> json;
+    final Agent agent;
+    try {
+      json = Map<String, dynamic>.from(raw);
+      agent = Agent.fromJson(json);
+    } catch (_) {
+      return;
+    }
+    _upsertAgent(machine, agent, json: json);
+    _desk.fillClone(clone, agent.id);
+    notifyListeners();
+  }
 
   /// Whether the desk can be WRITTEN to — what the two `+`s on the tabs panel
   /// are drawn on. False before the first read answers, and on a backend with
@@ -12611,6 +12686,10 @@ class AppNotifier extends ChangeNotifier {
     }
     sessionPreviews.dispose();
     agentNotices.dispose();
+    for (final (follow, _) in _cloneFollows.values) {
+      follow.dispose();
+    }
+    _cloneFollows.clear();
     _desk.dispose();
     daemonHabits.dispose();
     individualArt.dispose();
