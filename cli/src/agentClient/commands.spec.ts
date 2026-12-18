@@ -1,13 +1,15 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
 import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
-import { refusalOf, type Rpc } from '../messages/rpc.js'
+import { messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
+import type { StartWord } from '../messages/startLog.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
-import { Ledger, ledgerPath, type Starter } from './ledger.js'
+import { DESK_MAX_PANES, type Added, type DeskDoor, type DeskTab } from './deskTab.js'
+import { Ledger, ledgerPath, type LedgerMember, type Starter } from './ledger.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
 import type { Frame } from './model.js'
@@ -68,6 +70,16 @@ beforeEach(() => {
 })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); signedOutForTest() })
 
+/** The account's desk as [tabs], null when it cannot be read, and how often it was read. */
+function fakeDesk(tabs: DeskTab[] | null) {
+  const read = { n: 0 }
+  const door: DeskDoor = {
+    tabs: async () => { read.n++; return tabs },
+    add: async () => null, shared: async () => null, log: async () => {},
+  }
+  return { read, desk: () => door }
+}
+
 function harness(daemon: FakeDaemon, over: Partial<ClientDeps> & { others?: Record<string, FakeDaemon> } = {}) {
   const out: string[] = [], err: string[] = []
   let clock = NOW
@@ -82,6 +94,9 @@ function harness(daemon: FakeDaemon, over: Partial<ClientDeps> & { others?: Reco
     ledger: (d) => new Ledger(ledgerPath(d)),
     out: (l) => out.push(l), err: (l) => err.push(l),
     now: () => clock, sleep: async (ms) => { clock += ms }, intervalMs: 1_000,
+    desk: fakeDesk(null).desk,
+    // The person's close asks first what its harness started (#5704): here, none.
+    record: async (target, payload, ms) => (payload.action === 'children' ? { here: 0, away: [], notAsked: [] } : messagesRpc(target, payload, ms)),
     ...over,
   }
   return { deps, out, err, ledger: new Ledger(ledgerPath(dir)), advance: (ms: number) => { clock += ms } }
@@ -122,7 +137,7 @@ describe('harness ps', () => {
     started(h.ledger, 'lead', 'kid')
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
     const text = h.out.join('\n')
-    expect(text).toMatch(/^You: Claude Code "lead" \(lead\), inside Harness, on studio\.\nCan start harnesses: yes\.\nYours: 1 open of 8 · 1 of 20 starts in the last 10 minutes\nNAME +AGENT +STATE +STARTED BY +ACTIVE +FOLDER/)
+    expect(text).toMatch(/^You: Claude Code "lead" \(lead\), inside Harness, on studio\.\nCan start harnesses: yes\.\nYours: 1 open · 1 of 20 starts in the last 10 minutes\nNAME +AGENT +STATE +STARTED BY +ACTIVE +FOLDER/)
     expect(text).toMatch(/kid +Codex +working +you +1m +\/work\/kid \(main\)\n  kid recap/)
     expect(text).toMatch(/lead +Claude Code +idle +person \(you\)/)
     expect(text).not.toContain('sh ')
@@ -1066,16 +1081,33 @@ describe('refusals and the person', () => {
     expect(JSON.parse(json.out[0])).toEqual({ error: 'NOT_YOURS', detail: 'You did not start theirs, so you may not close it. Only the person can.', code: 'NOT_YOURS', next: [] })
   })
 
-  it('refuses a start over the open limit with its reason, the switch off and an orphan with theirs', async () => {
+  it('starts one more with 60 of its own running, on a computer running 200 (#5656)', async () => {
+    const d = new FakeDaemon(), mini = new FakeDaemon('mini')
+    const ids = Array.from({ length: 200 }, (_, i) => `k${i}`)
+    d.frames = [frame('lead', { engine: 'claude' }), ...ids.map((id) => frame(id))]
+    const h = harness(d, { others: { mini } })
+    started(h.ledger, 'lead', 'far', 'mini', NOW - 3_600_000)
+    // In one write: `append` takes the ledger's lock each time, 7 s for 200 of them.
+    appendFileSync(ledgerPath(dir), ids.map((id, i) => `${JSON.stringify({ at: NOW - 3_600_000, depth: 1,
+      by: { machineId: 'm', agentId: i < 60 ? 'lead' : `p${i}`, name: 'lead', engine: 'claude' }, child: { machineId: 'm', agentId: id, name: id } })}\n`).join(''))
+    await expect((await agentOrigin(h.deps))!.check()).resolves.toBeUndefined()
+    // Nothing is counted there any more, so no other computer is asked before a start.
+    expect(mini.requests).toEqual([])
+    expect(SPAWN_LIMITS).toEqual({ depth: 1, perWindow: 20, windowMs: 600_000 })
+  })
+
+  it('tells one refused by a full tab to close one or name another tab (#5656)', () => {
+    const full = new AgentClientError('SPAWN_LIMIT', 'x', 'TAB_FULL')
+    expect(refusalNext({}, full)).toEqual([
+      { run: 'harness close <name>', when: 'one in it you are done with' },
+      { run: 'harness new … --tab "<name>"', when: 'to start it in another tab' },
+    ])
+    expect(refusalNext({ HARNESS_VIA_MCP: '1' }, full)[1]).toEqual({ run: 'harness_start (tab: "<name>")', when: 'to start it in another tab' })
+  })
+
+  it('refuses a start with the switch off, and an orphan\'s, each with its reason', async () => {
     const d = new FakeDaemon()
-    const kids = Array.from({ length: SPAWN_LIMITS.livePerHarness }, (_, i) => `k${i}`)
-    d.frames = [frame('lead', { engine: 'claude' }), ...kids.map((id) => frame(id))]
-    const h = harness(d)
-    for (const kid of kids) started(h.ledger, 'lead', kid)
-    const full = await (await agentOrigin(h.deps))!.check().catch((e) => e)
-    expect(full).toBeInstanceOf(AgentClientError)
-    expect([full.code, full.reason]).toEqual(['SPAWN_LIMIT', 'OPEN_LIMIT'])
-    expect(refusalNext({}, full)).toEqual([{ run: 'harness close <name>', when: 'one you are done with, to free a place' }])
+    d.frames = [frame('lead', { engine: 'claude' })]
     setAgentSettingsForTest(dir, { agentsStartAgents: false })
     const off = await (await agentOrigin(harness(d).deps))!.check().catch((e) => e)
     expect([off.code, off.reason]).toEqual(['TURNED_OFF', 'SWITCH_OFF'])
@@ -1310,7 +1342,7 @@ describe('harness close', () => {
     const h = harness(d)
     started(h.ledger, 'lead', 'kid')
     expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
-    expect(h.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open of 8.'])
+    expect(h.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open.'])
     expect(d.requests.at(-1)).toMatchObject({ type: 'agent_close', payload: { agentId: 'kid', sessionId: 's-kid', mode: 'idle' } })
     const now = harness(d)
     expect(await closeCommand(['kid', '--now', '--json'], now.deps)).toBe(EXIT.ok)
@@ -1325,7 +1357,7 @@ describe('harness close', () => {
     started(h.ledger, 'lead', 'kid')
     started(h.ledger, 'lead', 'other')
     expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
-    expect(h.out.join('\n')).toBe('kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open of 8.')
+    expect(h.out.join('\n')).toBe('kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open.')
     const json = harness(d)
     expect(await closeCommand(['other', '--json'], json.deps)).toBe(EXIT.ok)
     expect(JSON.parse(json.out[0])).toEqual({ name: 'other', id: 'other', closed: true, effect: 'Its conversation is kept; the person can resume it.', next: [], open: 1 })
@@ -1410,7 +1442,7 @@ describe('harness close', () => {
     const h = harness(d)
     started(h.ledger, 'lead', 'kid')
     expect(await closeCommand(['kid', '--now'], h.deps)).toBe(EXIT.ok)
-    expect(h.out).toEqual(['kid on studio: closed. It had not started a conversation, so none was kept.\nNext: nothing; you have 0 open of 8.'])
+    expect(h.out).toEqual(['kid on studio: closed. It had not started a conversation, so none was kept.\nNext: nothing; you have 0 open.'])
     expect(await closeCommand(['kid', '--now', '--json'], h.deps)).toBe(EXIT.ok)
     expect(JSON.parse(h.out[1])).toEqual({ name: 'kid', id: 'kid', closed: true, conversationKept: false, effect: 'It had not started a conversation, so none was kept.', next: [], open: 0 })
     expect(await closeCommand(['kid', '--now'], h.deps)).toBe(EXIT.failed)
@@ -1431,7 +1463,7 @@ describe('harness close', () => {
     expect(readFileSync(ledgerPath(dir), 'utf8').trim().split('\n')).toHaveLength(2)
     const unwritable = harness(d, { ledger: (data) => Object.assign(new Ledger(ledgerPath(data)), { append: () => { throw new Error('read-only') } }) })
     expect(await closeCommand(['kid'], unwritable.deps)).toBe(EXIT.ok)
-    expect(unwritable.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open of 8.'])
+    expect(unwritable.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open.'])
   })
 
   it('refuses one that still runs background commands, and sends no close', async () => {
@@ -1469,12 +1501,12 @@ describe('harness close', () => {
     }
     for (const count of [0, undefined]) {
       counting(d, [count])
-      expect(await closes()).toEqual({ code: EXIT.ok, out: ['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open of 8.'], err: [] })
+      expect(await closes()).toEqual({ code: EXIT.ok, out: ['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open.'], err: [] })
       expect(modes()).toEqual(['inspect', 'idle'])
     }
     d.extra.agent_close = (p) => (p.mode === 'inspect' ? { activity: 'working' } : { error: 'SESSION_NOT_IDLE', activity: 'working' })
     expect(await closes()).toEqual({ code: EXIT.failed, out: [], err: ['kid is working. Wait for it (harness wait kid), or close it anyway with --now.'] })
-    expect(modes()).toEqual(['inspect', 'idle'])
+    expect(modes()).toEqual(['inspect'])
     // An inspect that fails: the close is still sent.
     d.extra.agent_close = (p) => { if (p.mode === 'inspect') throw new Error('gone'); return { closed: true } }
     expect((await closes()).code).toBe(EXIT.ok)
@@ -1500,6 +1532,259 @@ describe('harness close', () => {
     expect(await closeCommand([], h.deps)).toBe(EXIT.usage)
     expect(await closeCommand(['a', 'b'], h.deps)).toBe(EXIT.usage)
     expect(h.err).toContain('Close one harness at a time.')
+  })
+})
+
+describe('harness close: a harness that started harnesses (#5704)', () => {
+  const NONE = { here: 0, away: [], notAsked: [] }
+  const COUNTING = { here: 2, away: [{ machineId: 'm2', name: 'Mac Studio', count: null }], notAsked: [] }
+  const COUNTED = { here: 2, away: [{ machineId: 'm2', name: 'Mac Studio', count: 1 }], notAsked: [] }
+  const LATE = { here: 2, away: [], notAsked: [{ machineId: 'm2', name: 'Mac Studio' }] }
+  type Answer = Record<string, unknown> | (() => Promise<Record<string, unknown>>)
+  const refused = (error: string) => () => Promise.reject(refusalOf({ error }, true))
+  const ADD = 'Add --with-children to close them too, or --only to keep them.'
+  const CLOSED = 'Builder08 on studio: closed. Its conversation is kept; the person can resume it.'
+  const QUESTION = 'Close all, only Builder08, or cancel? [a/o/c] '
+
+  /** The person closes Builder08, here. Its computer answers each ask as [answers] say; [said] is every ask, question and
+   *  close, in order. [reply]: on a terminal, the person's answer. */
+  function person(answers: { children?: Answer; away?: Answer; keep?: Answer; unkeep?: Answer },
+    { reply, ...over }: Parameters<typeof harness>[1] & { reply?: string } = {}) {
+    const d = new FakeDaemon()
+    d.frames = [frame('Builder08', { engine: 'claude' })]
+    const said: string[] = [], questions: string[] = []
+    const asks: Array<{ machineId: string; own?: boolean; payload: Record<string, unknown>; ms?: number }> = []
+    const closing = (p: Record<string, unknown>) => {
+      if (p.mode === 'inspect') return { activity: 'idle' }
+      said.push('agent_close')
+      return { closed: true }
+    }
+    d.extra.agent_close = closing
+    const record: Rpc = async (target, payload, ms) => {
+      asks.push({ machineId: target.machineId, own: target.own, payload, ms })
+      const which = payload.action === 'children' ? (payload.away ? 'away' : 'children') : payload.keep === false ? 'unkeep' : 'keep'
+      said.push(which)
+      const answer = answers[which]
+      if (answer === undefined) throw new Error(`asked ${which}`)
+      return typeof answer === 'function' ? answer() : answer
+    }
+    const terminal = reply === undefined ? {} : { terminal: true, ask: async (q: string) => { questions.push(q); said.push('question'); return reply } }
+    return { d, h: harness(d, { pane: undefined, record, ...terminal, ...over }), said, asks, questions, closing }
+  }
+
+  it('closes as before when it started none, and asks nothing more', async () => {
+    const p = person({ children: NONE }, { reply: 'a' })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    // What the close closes is the harness alone (`closing`); a tab's close on the Desktop names more.
+    expect(p.asks).toEqual([{ machineId: 'm', own: true, payload: { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'] }, ms: 15_000 }])
+    expect(p.questions).toEqual([])
+    expect(p.h.out).toEqual([CLOSED])
+    // A flag changes nothing then.
+    const flagged = person({ children: NONE })
+    expect(await closeCommand(['Builder08', '--only'], flagged.h.deps)).toBe(EXIT.ok)
+    expect(flagged.said).toEqual(['children', 'agent_close'])
+  })
+
+  it('refuses a harness that is not idle before it asks, unless --now', async () => {
+    const cases = [['working', 'working'], ['needs_input', 'waiting for the person'], ['draft', 'working']] as const
+    for (const [activity, said] of cases) {
+      const p = person({ children: COUNTING, away: COUNTED }, { reply: 'a' })
+      p.d.extra.agent_close = (payload) => (payload.mode === 'inspect' ? { activity } : p.closing(payload))
+      expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.failed)
+      expect(p.h.err).toEqual([`Builder08 is ${said}. Wait for it (harness wait Builder08), or close it anyway with --now.`])
+      expect(p.said).toEqual([])
+      expect(p.questions).toEqual([])
+    }
+    const now = person({ children: COUNTING, away: COUNTED, unkeep: { notKept: [] } }, { reply: 'a' })
+    now.d.extra.agent_close = (payload) => (payload.mode === 'inspect' ? { activity: 'working' } : now.closing(payload))
+    expect(await closeCommand(['Builder08', '--now'], now.h.deps)).toBe(EXIT.ok)
+    expect(now.said).toEqual(['children', 'away', 'question', 'unkeep', 'agent_close'])
+  })
+
+  it('on a terminal, says which computers it counts on before it waits for them', async () => {
+    let out = (): string[] => []
+    const atCount: string[] = []
+    const away = () => { atCount.push(...out()); return Promise.resolve(COUNTED) }
+    const p = person({ children: { ...COUNTING, away: [...COUNTING.away, { machineId: 'm3', name: 'Mac mini', count: null }] }, away }, { reply: 'c' })
+    out = () => p.h.out
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(atCount).toEqual(['Counting on Mac Studio, Mac mini…'])
+    // This computer, holding harnesses another computer's agent started (`--machine`), is "here", as its count says it.
+    const mine = person({ children: { ...COUNTING, away: [{ machineId: 'm', name: 'studio', count: null }, ...COUNTING.away] }, away }, { reply: 'c' })
+    out = () => mine.h.out
+    atCount.length = 0
+    expect(await closeCommand(['Builder08'], mine.h.deps)).toBe(EXIT.ok)
+    expect(atCount).toEqual(['Counting here and on Mac Studio…'])
+  })
+
+  it('closes as before when the second count finds none live, and asks nothing', async () => {
+    const empty = { here: 0, away: [{ machineId: 'm2', name: 'Mac Studio', count: null }], notAsked: [] }
+    const closed = { here: 0, away: [{ machineId: 'm2', name: 'Mac Studio', count: 0 }], notAsked: [] }
+    for (const reply of ['c', undefined]) {
+      const p = person({ children: empty, away: closed }, { reply })
+      expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+      expect(p.said).toEqual(['children', 'away', 'agent_close'])
+      expect(p.questions).toEqual([])
+      expect(p.h.out).toEqual(reply === undefined ? [CLOSED] : ['Counting on Mac Studio…', CLOSED])
+    }
+  })
+
+  it('on a terminal: a closes all, o keeps them first, anything else closes nothing', async () => {
+    const all = person({ children: COUNTING, away: COUNTED, unkeep: { notKept: [] } }, { reply: 'a' })
+    expect(await closeCommand(['Builder08'], all.h.deps)).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'away', 'question', 'unkeep', 'agent_close'])
+    expect(all.questions).toEqual([QUESTION])
+    expect(all.h.out).toEqual(['Counting on Mac Studio…', 'It started 3 harnesses: 2 here, 1 on Mac Studio.', CLOSED])
+    expect(all.asks.slice(1).map((a) => a.payload)).toEqual([
+      { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'], away: true }, { action: 'keep_children', agentIds: ['Builder08'], keep: false },
+    ])
+    const only = person({ children: COUNTING, away: COUNTED, keep: { notKept: [] } }, { reply: 'o' })
+    expect(await closeCommand(['Builder08'], only.h.deps)).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'away', 'question', 'keep', 'agent_close'])
+    expect(only.asks[2].payload).toEqual({ action: 'keep_children', agentIds: ['Builder08'] })
+    for (const reply of ['c', '', 'yes']) {
+      const none = person({ children: COUNTING, away: COUNTED }, { reply })
+      expect(await closeCommand(['Builder08'], none.h.deps)).toBe(EXIT.ok)
+      expect(none.said).toEqual(['children', 'away', 'question'])
+      expect(none.h.out).toEqual(['Counting on Mac Studio…', 'It started 3 harnesses: 2 here, 1 on Mac Studio.', 'Nothing was closed.'])
+    }
+  })
+
+  it('off a terminal: refuses with the counts and both flags, exit 5, and closes nothing', async () => {
+    const p = person({ children: COUNTING, away: COUNTED })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.refused)
+    expect(p.h.err).toEqual([`Builder08 started 3 harnesses: 2 here, 1 on Mac Studio. ${ADD}`])
+    expect(p.h.out).toEqual([])
+    expect(p.said).toEqual(['children', 'away'])
+    // A computer that did not answer, or a second answer that failed, is named as not answered.
+    for (const away of [LATE, refused('MESSAGES_UNAVAILABLE')]) {
+      const late = person({ children: COUNTING, away })
+      expect(await closeCommand(['Builder08'], late.h.deps)).toBe(EXIT.refused)
+      expect(late.h.err).toEqual([`Builder08 started 2 harnesses here. Mac Studio did not answer: its harnesses close when it is back, unless you keep them there. ${ADD}`])
+    }
+    // --json is a program's: refused with its code, never a question.
+    const json = person({ children: COUNTING, away: COUNTED }, { reply: 'a' })
+    expect(await closeCommand(['Builder08', '--json'], json.h.deps)).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ error: 'CHILDREN_LIVE', code: 'CHILDREN_LIVE', detail: `Builder08 started 3 harnesses: 2 here, 1 on Mac Studio. ${ADD}` })
+    expect(json.questions).toEqual([])
+    expect(json.said).not.toContain('agent_close')
+  })
+
+  it('--with-children drops any keep first, then closes them; --only keeps them first; both is a usage error', async () => {
+    for (const unkeep of [{ notKept: [] }, refused('MESSAGES_UNAVAILABLE')]) {
+      const all = person({ children: COUNTING, unkeep })
+      expect(await closeCommand(['Builder08', '--with-children'], all.h.deps)).toBe(EXIT.ok)
+      expect(all.said).toEqual(['children', 'unkeep', 'agent_close'])
+      expect(all.asks[1].payload).toEqual({ action: 'keep_children', agentIds: ['Builder08'], keep: false })
+      expect(all.h.out).toEqual([CLOSED])
+    }
+    const only = person({ children: COUNTING, keep: { notKept: [] } })
+    expect(await closeCommand(['Builder08', '--only'], only.h.deps)).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'keep', 'agent_close'])
+    expect(only.h.err).toEqual([])
+    const both = person({ children: COUNTING })
+    expect(await closeCommand(['Builder08', '--only', '--with-children'], both.h.deps)).toBe(EXIT.usage)
+    expect(both.h.err[0]).toBe('Give --with-children or --only, not both.')
+    expect(both.said).toEqual([])
+  })
+
+  it('--only says each computer that did not keep them, and closes nothing when the keep failed here', async () => {
+    const p = person({ children: COUNTING, keep: { notKept: [{ machineId: 'm2', name: 'Mac Studio' }] } })
+    expect(await closeCommand(['Builder08', '--only'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'keep', 'agent_close'])
+    expect(p.h.out).toEqual([CLOSED])
+    expect(p.h.err).toEqual(['Mac Studio did not keep them: they close with Builder08.'])
+    for (const keep of [refused('MESSAGES_UNAVAILABLE'), { notKept: 'm2' }, () => Promise.reject(new Error('gone'))]) {
+      const failed = person({ children: COUNTING, keep })
+      expect(await closeCommand(['Builder08', '--only'], failed.h.deps)).toBe(EXIT.failed)
+      expect(failed.h.err).toEqual(['Could not keep its harnesses. Nothing was closed.'])
+      expect(failed.said).toEqual(['children', 'keep'])
+    }
+  })
+
+  it('an agent closes as before and asks nothing', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead'), frame('kid')]
+    const asks: unknown[] = []
+    const h = harness(d, { record: async (_target, payload) => { asks.push(payload.action); return NONE } })
+    started(h.ledger, 'lead', 'kid')
+    expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
+    expect(asks).toEqual([])
+  })
+
+  it('--machine asks that computer, and says its count on it, not here', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true }, { machineId: 'office-id', label: 'office', status: 'online', current: false }]
+    const office = new FakeDaemon('office-id')
+    office.frames = [frame('Builder08', { engine: 'claude' })]
+    const p = person({ children: { here: 2, away: [{ machineId: 'm', name: 'studio', count: null }], notAsked: [] },
+      away: { here: 2, away: [{ machineId: 'm', name: 'studio', count: 1 }], notAsked: [] } }, { machines, others: { 'office-id': office } })
+    office.extra.agent_close = p.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], p.h.deps)).toBe(EXIT.refused)
+    expect(p.asks[0]).toEqual({ machineId: 'office-id', own: false, payload: { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'] }, ms: 15_000 })
+    expect(p.h.err).toEqual([`Builder08 started 3 harnesses: 2 on office, 1 here. ${ADD}`])
+    expect(p.said).toEqual(['children', 'away'])
+  })
+
+  it('a guest on a computer shared with them (GUEST_NOT_ALLOWED): nothing to count, closes as before; any other refusal still warns', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true },
+      { machineId: 'shared-id', label: 'office', status: 'online', current: false, sharedBy: 'Owner' }]
+    const shared = new FakeDaemon('shared-id')
+    shared.frames = [frame('Builder08', { engine: 'claude' })]
+    // Over the relay: another computer's refusal, told by its code alone.
+    const guest = () => Promise.reject(refusalOf({ error: 'GUEST_NOT_ALLOWED' }, false))
+    const p = person({ children: guest }, { machines, others: { 'shared-id': shared } })
+    shared.extra.agent_close = p.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    expect(p.h.err).toEqual([])
+
+    const owner = () => Promise.reject(refusalOf({ error: 'OWNER_REQUIRED' }, false))
+    const other = person({ children: owner }, { machines, others: { 'shared-id': shared } })
+    shared.extra.agent_close = other.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], other.h.deps)).toBe(EXIT.refused)
+    expect(other.h.err).toEqual([`Could not check what Builder08 started. ${ADD}`])
+    expect(other.said).toEqual(['children'])
+  })
+
+  it('an older computer (UNKNOWN_ACTION): closes as before and asks nothing', async () => {
+    const p = person({ children: refused('UNKNOWN_ACTION') }, { reply: 'c' })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    expect(p.questions).toEqual([])
+    expect(p.h.out).toEqual([CLOSED])
+  })
+
+  it('the ask failed: on a terminal, "Could not check what it started." and the question', async () => {
+    vi.useFakeTimers()
+    try {
+      const never = () => new Promise<Record<string, unknown>>(() => {})
+      for (const children of [refused('MESSAGES_UNAVAILABLE'), never, () => Promise.reject(new Error('gone')), { here: 'two' }]) {
+        const p = person({ children, unkeep: { notKept: [] } }, { reply: 'a' })
+        const closing = closeCommand(['Builder08'], p.h.deps)
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(await closing).toBe(EXIT.ok)
+        expect(p.h.out).toEqual(['Could not check what it started.', CLOSED])
+        expect(p.questions).toEqual([QUESTION])
+        expect(p.said).toEqual(['children', 'question', 'unkeep', 'agent_close'])
+      }
+    } finally { vi.useRealTimers() }
+  })
+
+  it('the ask failed, off a terminal: refuses CHILDREN_UNCHECKED, exit 5, and closes nothing; --only and --with-children still close', async () => {
+    const p = person({ children: refused('MESSAGES_UNAVAILABLE') })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.refused)
+    expect(p.h.err).toEqual([`Could not check what Builder08 started. ${ADD}`])
+    expect(p.said).toEqual(['children'])
+    const json = person({ children: refused('MESSAGES_UNAVAILABLE') })
+    expect(await closeCommand(['Builder08', '--json'], json.h.deps)).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ error: 'CHILDREN_UNCHECKED', code: 'CHILDREN_UNCHECKED' })
+    const only = person({ children: refused('MESSAGES_UNAVAILABLE'), keep: { notKept: [] } })
+    expect(await closeCommand(['Builder08', '--only'], only.h.deps)).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'keep', 'agent_close'])
+    const all = person({ children: refused('MESSAGES_UNAVAILABLE'), unkeep: { notKept: [] } })
+    expect(await closeCommand(['Builder08', '--with-children'], all.h.deps)).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'unkeep', 'agent_close'])
   })
 })
 
@@ -1572,6 +1857,54 @@ describe('harness delete', () => {
     expect(agent.requests('agent_purge')).toEqual([])
   })
 
+  it('a running harness that started harnesses: asks the person first, as close does (#5704)', async () => {
+    const STARTED = { here: 2, away: [], notAsked: [] }
+    /** The person deletes [name]; [said] is each ask, question and purge, in order. */
+    const deletes = (name: string, argv: string[], over: Partial<ClientDeps> & { reply?: string } = {}) => {
+      const said: string[] = []
+      const { reply, ...rest } = over
+      const { d } = setupDelete()
+      const purge = d.extra.agent_purge
+      d.extra.agent_purge = (payload) => { said.push(`purge ${String(payload.mode)}`); return purge(payload) }
+      const record: Rpc = async (_target, payload) => {
+        said.push(payload.action === 'children' ? 'children' : payload.keep === false ? 'unkeep' : 'keep')
+        return payload.action === 'children' ? STARTED : { notKept: [] }
+      }
+      const terminal = reply === undefined ? {} : { terminal: true, ask: async () => { said.push('question'); return reply } }
+      const h = harness(d, { pane: undefined, record, ...terminal, ...rest })
+      return { said, h, code: deleteCommand([name, ...argv], h.deps) }
+    }
+    const off = deletes(KID, [])
+    expect(await off.code).toBe(EXIT.refused)
+    expect(off.h.err).toEqual(['kid started 2 harnesses here. Add --with-children to close them too, or --only to keep them.'])
+    expect(off.said).toEqual(['children'])
+    const json = deletes(KID, ['--json'])
+    expect(await json.code).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ code: 'CHILDREN_LIVE' })
+    expect(json.said).toEqual(['children'])
+    const only = deletes(KID, [], { reply: 'o' })
+    expect(await only.code).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'question', 'keep', 'purge inspect', 'purge delete'])
+    const all = deletes(KID, ['--with-children'])
+    expect(await all.code).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'unkeep', 'purge inspect', 'purge delete'])
+    const cancel = deletes(KID, [], { reply: 'c' })
+    expect(await cancel.code).toBe(EXIT.ok)
+    expect(cancel.h.out.at(-1)).toBe('Nothing was deleted.')
+    expect(cancel.said).toEqual(['children', 'question'])
+    const both = deletes(KID, ['--only', '--with-children'])
+    expect(await both.code).toBe(EXIT.usage)
+    expect(both.said).toEqual([])
+    // A closed harness runs nothing to close, and an agent's harness started none: neither asks.
+    const closed = deletes('old', [])
+    expect(await closed.code).toBe(EXIT.ok)
+    expect(closed.said).toEqual(['purge inspect', 'purge delete'])
+    started(new Ledger(ledgerPath(dir)), 'lead', KID)
+    const agent = deletes(KID, [], { pane: '%lead' })
+    expect(await agent.code).toBe(EXIT.ok)
+    expect(agent.said).toEqual(['purge inspect', 'purge delete'])
+  })
+
   it('says what was kept and why', async () => {
     const { run } = setupDelete({ deleted: true, kept: [{ what: 'engine-store', reason: KEPT }] })
     expect((await run(['claw'])).out).toEqual(['claw on studio: deleted. Everything Harness kept of it is erased.', KEPT])
@@ -1609,7 +1942,7 @@ describe('harness delete', () => {
 
   it('works on this computer only, one harness at a time, and never a cloud one', async () => {
     const { run, requests } = setupDelete()
-    expect(await run(['--machine', 'office', 'kid'])).toMatchObject({ code: EXIT.usage, err: ['harness delete works on this computer only.', expect.stringContaining('Usage: harness delete <name> [--json]')] })
+    expect(await run(['--machine', 'office', 'kid'])).toMatchObject({ code: EXIT.usage, err: ['harness delete works on this computer only.', expect.stringContaining('Usage: harness delete <name> [--with-children | --only] [--json]')] })
     expect((await run([])).err[0]).toBe('Name the harness to delete.')
     expect((await run(['a', 'b'])).err[0]).toBe('Delete one harness at a time.')
     expect(await run(['devin-1'])).toMatchObject({ code: EXIT.usage, err: ["devin-1 runs in its maker's cloud: delete it there.", expect.any(String)] })
@@ -1808,48 +2141,31 @@ describe('harness new, run by an agent', () => {
     expect(h.ledger.childrenOf({ machineId: 'm', agentId: 'lead' }).map((r) => r.child.agentId)).toEqual(['far', 'far2'])
   })
 
-  it('refuses past the limits: depth, live harnesses per harness and per machine, and starts in ten minutes', () => {
+  it('refuses past the limits: depth, and starts in ten minutes', () => {
     const l = new Ledger(ledgerPath(dir))
     const lead = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
-    const live = new Set(['m/lead'])
-    expect(spawnRefusal(lead, live, l, 'm', NOW)).toBeNull()
+    expect(spawnRefusal(lead, l, NOW)).toBeNull()
     l.append({ at: NOW, depth: SPAWN_LIMITS.depth, by: { ...lead, agentId: 'up' }, child: { machineId: 'm', agentId: 'deep', name: 'deep' } })
-    expect(spawnRefusal({ ...lead, agentId: 'deep' }, live, l, 'm', NOW)).toBe(DEPTH_REFUSAL)
-    for (let i = 0; i < SPAWN_LIMITS.livePerHarness - 1; i++) {
-      started(l, 'lead', `k${i}`, 'm', NOW - 3_600_000)
-      live.add(`m/k${i}`)
-    }
-    started(l, 'lead', 'far', 'mini', NOW - 3_600_000)
-    expect(spawnRefusal(lead, live, l, 'm', NOW)).toBeNull()
-    live.add('mini/far')
-    expect(spawnRefusal(lead, live, l, 'm', NOW)).toBe('You have 8 harnesses running. Close one you are done with first (harness close <name>).')
-    const crowd = new Ledger(ledgerPath(mkdtempSync(join(dir, 'crowd-'))))
-    const busy = new Set<string>()
-    for (let i = 0; i < SPAWN_LIMITS.livePerMachine; i++) {
-      crowd.append({ at: 0, depth: 1, by: { ...lead, agentId: `p${i}` }, child: { machineId: 'm', agentId: `c${i}`, name: `c${i}` } })
-      busy.add(`m/c${i}`)
-    }
-    expect(spawnRefusal(lead, busy, crowd, 'm', NOW)).toMatch(/^Agents have 40 harnesses running on this machine/)
-    const quick = new Ledger(ledgerPath(mkdtempSync(join(dir, 'quick-'))))
-    for (let i = 0; i < SPAWN_LIMITS.perWindow; i++) started(quick, 'lead', `q${i}`, 'm', NOW - 60_000)
-    expect(spawnRefusal(lead, new Set(), quick, 'm', NOW)).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
+    expect(spawnRefusal({ ...lead, agentId: 'deep' }, l, NOW)).toBe(DEPTH_REFUSAL)
+    for (let i = 0; i < SPAWN_LIMITS.perWindow - 1; i++) started(l, 'lead', `q${i}`, 'm', NOW - 60_000)
+    expect(spawnRefusal(lead, l, NOW)).toBeNull()
+    started(l, 'lead', 'last', 'm', NOW - 60_000)
+    expect(spawnRefusal(lead, l, NOW)).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
   })
 
-  it('keeps a harness another agent started from starting more: eight of its own at most, one level down', () => {
+  it('keeps a harness another agent started from starting more: one level down', () => {
     // Owner, October 12: "be very careful about when to start a new agent so we don't waste user token". Two levels went
-    // then: a harness an agent started could start more, and each of those spent the person's tokens. Eight at once came
-    // back on November 11 (four in between): one level down and forty a computer are what stop a runaway.
-    expect(SPAWN_LIMITS).toMatchObject({ livePerHarness: 8, depth: 1, livePerMachine: 40, perWindow: 20 })
+    // then: a harness an agent started could start more, and each of those spent the person's tokens.
     const l = new Ledger(ledgerPath(dir))
     const kid = { machineId: 'm', agentId: 'kid', name: 'kid', engine: 'codex' }
     // The person's harness: no line, no parent.
-    expect(spawnRefusal(kid, new Set(), l, 'm', NOW)).toBeNull()
+    expect(spawnRefusal(kid, l, NOW)).toBeNull()
     // Its record says another agent started it.
     started(l, 'lead', 'kid')
-    expect(spawnRefusal(kid, new Set(), l, 'm', NOW)).toBe('A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what else is needed.')
+    expect(spawnRefusal(kid, l, NOW)).toBe('A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what else is needed.')
     // The record lost its line, but the core's row names its starter.
     const lost = new Ledger(ledgerPath(mkdtempSync(join(dir, 'lost-'))))
-    expect(spawnRefusal({ ...kid, startedByAgent: true }, new Set(), lost, 'm', NOW)).toBe(DEPTH_REFUSAL)
+    expect(spawnRefusal({ ...kid, startedByAgent: true }, lost, NOW)).toBe(DEPTH_REFUSAL)
   })
 
   it('refuses a harness another agent started, from its pane, before anything is asked', async () => {
@@ -1866,50 +2182,38 @@ describe('harness new, run by an agent', () => {
     await expect((await agentOrigin(harness(d, { pane: '%far' }).deps))!.check()).rejects.toThrow(DEPTH_REFUSAL)
   })
 
-  it('counts harnesses asked for and still installing as running, toward every limit', () => {
+  it('counts harnesses asked for and still installing as started, toward the rate', () => {
     // Each starts by itself once its engine is installed: asked for meanwhile, they passed every limit and started at once.
     const lead = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
-    const waiting = (n: number, machineId = 'm', at = NOW) => Array.from({ length: n }, (_, i) => ({ at, depth: 1, by: lead,
-      creation: { machineId, creationId: `w${i}`, name: `w${i}`, engine: 'codex' } }))
-    const empty = new Ledger(ledgerPath(mkdtempSync(join(dir, 'waiting-'))))
-    expect(spawnRefusal(lead, new Set(), empty, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness - 1))).toBeNull()
-    expect(spawnRefusal(lead, new Set(), empty, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness)))
-      .toBe('You have 8 harnesses running or starting. Close one you are done with first (harness close <name>).')
-    const crowd = new Ledger(ledgerPath(mkdtempSync(join(dir, 'crowd-waiting-'))))
-    const busy = new Set<string>()
-    for (let i = 0; i < SPAWN_LIMITS.livePerMachine - 1; i++) {
-      crowd.append({ at: 0, depth: 1, by: { ...lead, agentId: `p${i}` }, child: { machineId: 'm', agentId: `c${i}`, name: `c${i}` } })
-      busy.add(`m/c${i}`)
-    }
-    expect(spawnRefusal(lead, busy, crowd, 'm', NOW, waiting(1, 'mini'))).toBeNull()
-    expect(spawnRefusal(lead, busy, crowd, 'm', NOW, waiting(1))).toMatch(/^Agents have 39 harnesses running on this machine/)
+    const waiting = (at = NOW) => Array.from({ length: 7 }, (_, i) => ({ at, depth: 1, by: lead,
+      creation: { machineId: 'm', creationId: `w${i}`, name: `w${i}`, engine: 'codex' } }))
     const quick = new Ledger(ledgerPath(mkdtempSync(join(dir, 'quick-waiting-'))))
-    for (let i = 0; i < SPAWN_LIMITS.perWindow - SPAWN_LIMITS.livePerHarness + 1; i++) started(quick, 'lead', `q${i}`, 'm', NOW - 60_000)
-    expect(spawnRefusal(lead, new Set(), quick, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness - 1))).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
-    expect(spawnRefusal(lead, new Set(), quick, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness - 1, 'm', NOW - 11 * 60_000))).toBeNull()
+    for (let i = 0; i < SPAWN_LIMITS.perWindow - 7; i++) started(quick, 'lead', `q${i}`, 'm', NOW - 60_000)
+    expect(spawnRefusal(lead, quick, NOW)).toBeNull()
+    expect(spawnRefusal(lead, quick, NOW, waiting())).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
+    expect(spawnRefusal(lead, quick, NOW, waiting(NOW - 11 * 60_000))).toBeNull()
   })
 
-  it('counts what it started on other machines as those machines say, and a day of them when one cannot be asked', async () => {
+  it('takes one it started on another machine as that machine says, and as running when it cannot be asked', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead')]
     const mini = new FakeDaemon('mini')
-    // Seven closed on mini: they free their places.
-    mini.frames = [frame('alive'), ...Array.from({ length: 7 }, (_, i) => frame(`gone${i}`, { status: 'stopped' }))]
+    mini.frames = [frame('alive'), frame('gone', { status: 'stopped' })]
     const h = harness(d, { others: { mini } })
     started(h.ledger, 'lead', 'alive', 'mini')
-    for (let i = 0; i < 7; i++) started(h.ledger, 'lead', `gone${i}`, 'mini')
-    await expect((await agentOrigin(h.deps))!.check()).resolves.toBeUndefined()
+    started(h.ledger, 'lead', 'gone', 'mini')
+    started(h.ledger, 'lead', 'far', 'offline')
+    const origin = (await agentOrigin(h.deps))!
+    expect(await origin.existing!('alive', { machineId: 'mini', engine: 'codex' })).toMatchObject({ machineId: 'mini', agentId: 'alive', state: 'running' })
     expect(mini.closed).toBe(true)
-    // An old one is not asked about.
-    started(h.ledger, 'lead', 'ancient', 'away', NOW - 8 * 24 * 3_600_000)
-    // A machine that cannot be asked: its last day's starts count.
-    for (let i = 0; i < 8; i++) started(h.ledger, 'lead', `x${i}`, 'offline', NOW - 3_600_000)
-    await expect((await agentOrigin(h.deps))!.check()).rejects.toThrow(/You have 9 harnesses running/)
-    const later = harness(d, { others: { mini }, now: () => NOW + 2 * 86_400_000 })
-    await expect((await agentOrigin(later.deps))!.check()).resolves.toBeUndefined()
+    expect(await origin.existing!('gone', { machineId: 'mini', engine: 'codex' })).toBeNull()
+    // Asked again for one on a machine that cannot be asked: a second one would do the same work twice.
+    expect(await origin.existing!('far', { machineId: 'offline', engine: 'codex' })).toMatchObject({ machineId: 'offline', agentId: 'far', state: 'running' })
+    // An answer that is no list names nothing running, and does not fail the start.
     const odd = new FakeDaemon('mini')
     odd.extra.agents_list = () => ({ agents: 'nope' })
-    await expect((await agentOrigin(harness(d, { others: { mini: odd } }).deps))!.check()).rejects.toThrow(/You have 8 harnesses running/)
+    const unread = (await agentOrigin(harness(d, { others: { mini: odd } }).deps))!
+    expect(await unread.existing!('alive', { machineId: 'mini', engine: 'codex' })).toBeNull()
   })
 })
 
@@ -2008,6 +2312,155 @@ describe('a harness asked for that has not started (its engine still installing)
     h.out.length = 0
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
     expect(h.out.join('\n')).toMatch(/\naway +Codex +starting +you /)
+  })
+
+  /** A desk where what is added to the tab "Solo" comes to [state], and what was added to it. */
+  const soloDesk = (state: Added['state'], onAdd = () => {}) => {
+    const adds: Array<[string, LedgerMember]> = [], words: StartWord[] = []
+    const writes = { n: 0 }
+    const solo = (panes: LedgerMember[]): DeskTab => ({ id: 't-solo', name: 'Solo', named: true, panes })
+    const door: DeskDoor = {
+      tabs: async () => [solo([])], shared: async () => new Set(state === 'shared' ? ['t-solo'] : []), log: async (word) => { words.push(word) },
+      add: async (puts) => {
+        onAdd()
+        writes.n++
+        for (const put of puts) adds.push([put.tabId, put.pane])
+        return state === 'failed' ? null : state === 'gone' ? [] : [solo(state === 'added' ? puts.map((put) => put.pane) : [])]
+      },
+    }
+    return { adds, words, writes, desk: () => door }
+  }
+  const askedInSolo = (ledger: Ledger, by = 'lead', creationId = 'c1') => ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: by, name: by, engine: 'claude' },
+    creation: { machineId: 'm', creationId, name: 'cx', engine: 'codex', tabId: 't-solo' } })
+  const K1 = { machineId: 'm', agentId: 'k1' }
+  const madeK1 = () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead', { engine: 'claude' }), frame('k1', { name: 'cx' })]
+    d.extra.agent_create_status = () => ({ state: 'created', agent: frame('k1', { name: 'cx' }) })
+    return d
+  }
+
+  it('puts a harness that started by itself in the tab it was asked for, once (#5656)', async () => {
+    const recorded: unknown[] = []
+    const desk = soloDesk('added', () => { recorded.push(h.ledger.parentOf(K1)) })
+    const h = harness(madeK1(), { desk: desk.desk })
+    askedInSolo(h.ledger)
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([['t-solo', K1]])
+    expect(desk.words).toEqual(['PANE_ADDED'])
+    // Not recorded yet as it is added: a verb cut off there leaves the pending line, and the next one finishes it.
+    expect(recorded).toEqual([null])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ by: { agentId: 'lead' }, child: { creationId: 'c1' } })
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toHaveLength(1)
+    expect(h.err).toEqual([])
+  })
+
+  it.each([
+    ['full', 'cx runs, but "Solo" filled meanwhile. It is in ⌘O.'],
+    ['gone', 'cx runs, but its tab was closed meanwhile. It is in ⌘O.'],
+    ['failed', 'cx runs, but Harness could not put it in its tab. It is in ⌘O.'],
+    // Shared while its engine was installed: put there, it would be in front of another account with no one asked.
+    ['shared', 'cx runs, but "Solo" is shared with another account. It is in ⌘O.'],
+  ] as const)('says a harness that started by itself is not in its tab (%s), beside the JSON, and records it (#5656)', async (state, line) => {
+    const desk = soloDesk(state)
+    const h = harness(madeK1(), { desk: desk.desk })
+    askedInSolo(h.ledger)
+    expect(await psCommand(['--json'], h.deps)).toBe(EXIT.ok)
+    expect(h.err).toEqual([line])
+    expect(h.out).toHaveLength(1)
+    JSON.parse(h.out[0])
+    expect(desk.words).toEqual(['PANE_NOT_ADDED'])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ child: { creationId: 'c1' } })
+  })
+
+  it('leaves another harness\'s start to be put in its tab by who asked, who hears when it is not there (#5656)', async () => {
+    const desk = soloDesk('full'), d = madeK1()
+    d.frames.push(frame('other', { engine: 'claude' }))
+    const h = harness(d, { desk: desk.desk })
+    askedInSolo(h.ledger, 'other')
+    // Two verbs of another's: neither waits on the desk, and whose it is and its depth are known at once.
+    for (let i = 0; i < 2; i++) expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ by: { agentId: 'other' }, depth: 1 })
+    expect(h.ledger.all()).toHaveLength(1)
+    const asker = harness(d, { desk: desk.desk, pane: '%other' })
+    for (let i = 0; i < 2; i++) expect(await psCommand([], asker.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([['t-solo', K1]])
+    expect([h.err, asker.err]).toEqual([[], ['cx runs, but "Solo" filled meanwhile. It is in ⌘O.']])
+    expect(asker.ledger.childrenOf({ machineId: 'm', agentId: 'other' })).toMatchObject([{ child: { agentId: 'k1', creationId: 'c1' } }])
+  })
+
+  it('asks after another harness\'s start no more once it is recorded, though its tab is still to come (#5656)', async () => {
+    const d = madeK1()
+    d.frames.push(frame('other', { engine: 'claude' }))
+    const h = harness(d, { desk: soloDesk('added').desk })
+    askedInSolo(h.ledger, 'other')
+    for (let i = 0; i < 3; i++) expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(d.requests.filter((r) => r.type === 'agent_create_status')).toHaveLength(1)
+  })
+
+  it('counts a start another harness recorded once, when it cannot be asked after (#5656)', async () => {
+    const d = madeK1()
+    d.frames.push(frame('other', { engine: 'claude' }))
+    const h = harness(d, { desk: soloDesk('added').desk, pane: '%other' })
+    askedInSolo(h.ledger)
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    d.extra.agent_create_status = () => { throw new AgentClientError('TIMEOUT', 'No answer.') }
+    const lead = harness(d, { desk: soloDesk('added').desk })
+    expect(await whoamiCommand(['--json'], lead.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(lead.out[0]).context.quota).toMatchObject({ open: 1, starts: 1 })
+    // Its tab is still to come: the next verb that is answered puts it there.
+    expect(lead.ledger.pendingOf({ machineId: 'm', agentId: 'lead' }, NOW)).toHaveLength(1)
+  })
+
+  it('refuses a harness still to be put in its tab that starts one itself (#5656)', async () => {
+    const desk = soloDesk('added')
+    const h = harness(madeK1(), { desk: desk.desk, pane: '%k1' })
+    askedInSolo(h.ledger)
+    const refused = await (await agentOrigin(h.deps))!.check().catch((error) => error)
+    expect(refused).toMatchObject({ code: 'SPAWN_LIMIT', reason: 'DEPTH' })
+    expect(desk.adds).toEqual([])
+  })
+
+  it('puts all that started meanwhile in their tabs with one write (#5656)', async () => {
+    const desk = soloDesk('added'), d = madeK1()
+    d.extra.agent_create_status = (payload) => ({ state: 'created', agent: frame(`k-${payload.creationId}`) })
+    const h = harness(d, { desk: desk.desk })
+    for (const id of ['c1', 'c2', 'c3']) askedInSolo(h.ledger, 'lead', id)
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds.map(([, pane]) => pane.agentId)).toEqual(['k-c1', 'k-c2', 'k-c3'])
+    expect(desk.writes.n).toBe(1)
+    expect(desk.words).toEqual(['PANE_ADDED'])
+    expect(h.ledger.pendingOf(null, NOW)).toEqual([])
+  })
+
+  it('opens no desk for a harness asked for in no tab (#5656)', async () => {
+    let desks = 0
+    const h = harness(madeK1(), { desk: () => { desks++; return soloDesk('added').desk() } })
+    asked(h.ledger, 'cx', 'c1')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.ledger.parentOf(K1)).not.toBeNull()
+    expect(desks).toBe(0)
+  })
+
+  it('puts one that starts while its starter waits on it in the tab its start was recorded with (#5656)', async () => {
+    const d = new FakeDaemon(), desk = soloDesk('full')
+    d.frames = [frame('lead', { engine: 'claude' })]
+    let asks = 0
+    d.extra.agent_create_status = () => {
+      if (++asks < 3) return installing
+      // Made: in the list from now on, as the daemon lists what it made.
+      if (!d.frames.some((f) => f.id === 'k1')) d.frames.push(frame('k1', { name: 'cx' }))
+      return { state: 'created', agent: frame('k1', { name: 'cx' }) }
+    }
+    d.pages.set('s-k1', [{ events: [ev('user_message', { content: 'go' }), ev('text_delta', { content: 'done' })], hasMore: false }])
+    const h = harness(d, { desk: desk.desk })
+    const origin = (await agentOrigin(h.deps))!
+    expect(origin.pending!('m', { creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' })).toBeNull()
+    expect(await waitCommand(['cx'], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([['t-solo', K1]])
+    expect(h.err).toEqual(['cx runs, but "Solo" filled meanwhile. It is in ⌘O.'])
   })
 })
 
@@ -2352,21 +2805,20 @@ describe('a harness on another machine, named with --machine', () => {
 describe('spawnCheck and spawnCount', () => {
   const lead = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
 
-  it('counts what the limits count, and names the limit that refuses', () => {
+  it('counts what it has open, which refuses nothing, and names the depth that does', () => {
     const ledger = new Ledger(ledgerPath(dir))
-    const kids = Array.from({ length: SPAWN_LIMITS.livePerHarness }, (_, i) => `k${i}`)
+    const kids = Array.from({ length: 8 }, (_, i) => `k${i}`)
     for (const kid of kids) started(ledger, 'lead', kid)
     const live = new Set(kids.map(kid => `m/${kid}`))
     expect(spawnCount(lead, live, ledger, NOW)).toEqual({ open: 8, starts: 8, depth: 0, oldestStartAt: NOW })
-    expect(spawnCheck(lead, live, ledger, 'm', NOW)).toEqual({ reason: 'OPEN_LIMIT', message: spawnRefusal(lead, live, ledger, 'm', NOW) })
-    expect(spawnCheck(lead, new Set(['m/k0']), ledger, 'm', NOW)).toBeNull()
-    expect(spawnCheck({ ...lead, startedByAgent: true }, new Set(), ledger, 'm', NOW)).toEqual({ reason: 'DEPTH', message: DEPTH_REFUSAL })
+    expect(spawnCheck(lead, ledger, NOW)).toBeNull()
+    expect(spawnCheck({ ...lead, startedByAgent: true }, ledger, NOW)).toEqual({ reason: 'DEPTH', message: DEPTH_REFUSAL })
   })
 
   it('names the start rate, and the oldest start in the window', () => {
     const ledger = new Ledger(ledgerPath(dir))
     for (let i = 0; i < SPAWN_LIMITS.perWindow; i++) started(ledger, 'lead', `k${i}`, 'm', NOW - 60_000 + i)
-    expect(spawnCheck(lead, new Set(), ledger, 'm', NOW)?.reason).toBe('START_RATE')
+    expect(spawnCheck(lead, ledger, NOW)?.reason).toBe('START_RATE')
     expect(spawnCount(lead, new Set(), ledger, NOW)).toMatchObject({ open: 0, starts: SPAWN_LIMITS.perWindow, oldestStartAt: NOW - 60_000 })
   })
 })
@@ -2395,7 +2847,7 @@ describe('harness whoami', () => {
     expect(h.out.join('\n')).toBe([
       'You: Claude Code "lead" (lead), inside Harness, on studio.',
       'Can start harnesses: yes.',
-      'Yours: 1 open of 8 · 1 of 20 starts in the last 10 minutes · other machines: office (running), box (offline)',
+      'Yours: 1 open · 1 of 20 starts in the last 10 minutes · other machines: office (running), box (offline)',
     ].join('\n'))
     expect(d.closed).toBe(true)
     // The list the daemon keeps, never the backend: a request left open held the process for 10 to 35 s (review).
@@ -2443,6 +2895,52 @@ describe('harness whoami', () => {
       expect(await psCommand([], h.deps)).toBe(EXIT.ok)
       expect(net.asked.n).toBe(0)
     }
+  })
+
+  /** A tab of [count] panes, one of them `lead`'s. */
+  const tabWithLead = (name: string, count: number): DeskTab => ({ id: `id-${name}`, name, named: true,
+    panes: [{ machineId: 'm', agentId: 'lead' }, ...Array.from({ length: count - 1 }, (_, i) => ({ machineId: 'm', agentId: `p${i}` }))] })
+  const leadAlone = () => { const d = new FakeDaemon(); d.frames = [frame('lead', { engine: 'claude' })]; return d }
+
+  it('says the caller\'s tab is full, and that another takes its harness (#5656)', async () => {
+    const full = fakeDesk([tabWithLead('openharness-01', DESK_MAX_PANES)])
+    const asked: Where[] = []
+    const h = harness(leadAlone(), { desk: (at) => { asked.push(at); return full.desk() } })
+    expect(await whoamiCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.out.join('\n').split('\n')[1]).toBe('Can start harnesses: only in another tab. "openharness-01" is full: a tab holds 128 harnesses. Close one in it, or: harness new … --tab "<name>"')
+    // The desk of the daemon the caller runs on.
+    expect(asked).toEqual([where])
+    const mcp = harness(leadAlone(), { desk: full.desk, env: { HARNESS_VIA_MCP: '1' } })
+    expect(await whoamiCommand(['--json'], mcp.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(mcp.out.join('\n')).context.canStart).toEqual({ ok: false, reason: 'TAB_FULL',
+      message: '"openharness-01" is full: a tab holds 128 harnesses.', fix: 'harness_start (tab: "<name>")', fixBy: 'you' })
+  })
+
+  it('may start while one of its tabs has room, or when the desk cannot be read (#5656)', async () => {
+    for (const tabs of [[tabWithLead('a', DESK_MAX_PANES), tabWithLead('b', DESK_MAX_PANES - 1)], null]) {
+      const desk = fakeDesk(tabs)
+      const h = harness(leadAlone(), { desk: desk.desk })
+      expect(await whoamiCommand([], h.deps)).toBe(EXIT.ok)
+      expect(h.out.join('\n').split('\n')[1]).toBe('Can start harnesses: yes.')
+      expect(desk.read.n).toBe(1)
+    }
+  })
+
+  it('reads the desk for no one it changes nothing for: refused already, outside Harness, the person, ps or close (#5656)', async () => {
+    const desk = fakeDesk([tabWithLead('openharness-01', DESK_MAX_PANES)])
+    for (const over of [{ pane: undefined, env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'S1' } }, { pane: undefined }]) {
+      expect(await whoamiCommand([], harness(leadAlone(), { desk: desk.desk, ...over }).deps)).toBe(EXIT.ok)
+    }
+    const d = leadAlone()
+    d.frames.push(frame('kid'))
+    const h = harness(d, { desk: desk.desk })
+    started(h.ledger, 'lead', 'kid')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
+    setAgentSettingsForTest(dir, { agentsStartAgents: false })
+    expect(await whoamiCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.out.at(-1)).toContain('Can start harnesses: no.')
+    expect(desk.read.n).toBe(0)
   })
 
   it('says why when Harness cannot be reached, as ps does', async () => {

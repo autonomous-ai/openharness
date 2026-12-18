@@ -31,8 +31,10 @@ import { buildContext, formatContext, type Context, type SpawnCount, type SpawnR
 import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 import { AgentClientError, openDaemon, whereFor, type Daemon, type Where } from './daemon.js'
+import { deskDoor, fullLine, fullTabs, place, placedLine, tabWord, type DeskDoor } from './deskTab.js'
 import { Ledger, ledgerPath, type Pending, type Started, type Told } from './ledger.js'
 import { lineByCode, messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
+import { childrenAnswerOf, childrenLine, CHILDREN_WAIT_MS, countingLine, hasChildren, keepAnswerOf, notAnsweredLine, UNCHECKED_LINE, type ChildrenAnswer, type Computer, type KeepAnswer } from '../messages/childrenWire.js'
 import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
 import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
@@ -48,6 +50,8 @@ export interface ClientDeps {
   where?: () => Where
   open?: (where: Where, machineId?: string) => Promise<Daemon>
   ledger?: (dataDir: string) => Ledger
+  /** The account's desk, through the daemon the caller runs on. */
+  desk?: (where: Where) => DeskDoor
   out?: (line: string) => void
   err?: (line: string) => void
   now?: () => number
@@ -61,6 +65,10 @@ export interface ClientDeps {
   machines?: () => Promise<NewMachine[]>
   /** How long `ps --machines` waits on each other machine. */
   answerMs?: number
+  /** One line from the person at a terminal. */
+  ask?: (question: string) => Promise<string>
+  /** stdin and stdout are both a terminal; false when not given. */
+  terminal?: boolean
 }
 
 export const REPLY_USAGE = `Usage: harness reply [--machine <name>] <name> [--json] -- <words…>
@@ -112,18 +120,23 @@ asks and when it has only finished, so read the words and cloud.providerStatus.
 Exit status: 4 once it stops or is gone (with --mine, once every one has), 124 when --timeout passes. --timeout takes
 90s, 30m, 2h; 0, the default, follows as long as they live.
 ${ON_MACHINE}`
-export const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--json]
+export const CLOSE_USAGE = `Usage: harness close [--machine <name>] <name> [--now] [--with-children | --only] [--json]
 
 Saves the harness's screen and stops it. Its conversation is kept: the person can resume it.
 It is refused while the harness is working or still runs background commands, unless --now. An agent may close only
 harnesses it started: closing another's exits 5.
+When the person closes a harness that started harnesses, it says how many and where first, and asks: close them too,
+keep them as the person's, or cancel. With no terminal to ask on, --with-children closes them too and --only keeps them;
+without either it exits 5 and closes nothing.
 ${ON_MACHINE}`
-export const DELETE_USAGE = `Usage: harness delete <name> [--json]
+export const DELETE_USAGE = `Usage: harness delete <name> [--with-children | --only] [--json]
 
 Stops the harness and erases its conversation and everything Harness keeps of it: its saved screen, recaps, search
 rows and task records. Its folder is kept. A conversation Harness cannot prove safe to erase is kept, and the output
 says what and where. A closed harness can be deleted too, however long ago it closed; a Terminal, by its id.
 An agent may delete only harnesses it started: deleting another's exits 5.
+When the person deletes a running harness that started harnesses, it asks first as harness close does, and takes
+--with-children and --only as close does.
 This computer only.`
 export const WHOAMI_USAGE = `Usage: harness whoami [--json]
 
@@ -135,12 +148,19 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 /** Not a failure: the caller may not do this. It should not retry; it tells the person or does the work itself.
  *  `TELL_OFF` and `NOT_RUNNING` are `harness tell`'s and `REPLY_OFF` is `harness reply`'s: retried, they are refused
  *  the same. `NOT_IDLE` is not among them: once the harness has finished, the reply is taken. */
-export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
-  'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY'])
+export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
+  'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY', 'CHILDREN_LIVE', 'CHILDREN_UNCHECKED'])
 
-/** What a refused caller may do instead: close one of its own when it is at its limit; otherwise the message says. */
+/** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
+export const tabStep = (env: NodeJS.ProcessEnv): string =>
+  env[VIA_MCP_ENV] === '1' ? 'harness_start (tab: "<name>")' : 'harness new … --tab "<name>"'
+
+/** What a refused caller may do instead: make room in a full tab, or name another (#5656); otherwise the message says. */
 export function refusalNext(env: NodeJS.ProcessEnv, error: AgentClientError): NextStep[] {
-  return error.reason === 'OPEN_LIMIT' ? [{ run: step(env, 'close', '<name>'), when: 'one you are done with, to free a place' }] : []
+  return error.reason === 'TAB_FULL' ? [
+    { run: step(env, 'close', '<name>'), when: 'one in it you are done with' },
+    { run: tabStep(env), when: 'to start it in another tab' },
+  ] : []
 }
 
 /** A state as an agent reads it: one that waits on a question or a permission says who answers it. JSON keeps the word. */
@@ -225,6 +245,7 @@ function setup(deps: ClientDeps) {
     where: deps.where ?? (() => whereFor(pane)),
     open: deps.open ?? ((where: Where, machineId?: string) => openDaemon(where, machineId)),
     ledger: deps.ledger ?? ((dataDir: string) => new Ledger(ledgerPath(dataDir))),
+    desk: deps.desk ?? deskDoor,
     out: deps.out ?? ((line: string) => console.log(line)),
     err: deps.err ?? ((line: string) => console.error(line)),
     now: deps.now ?? Date.now,
@@ -236,6 +257,8 @@ function setup(deps: ClientDeps) {
     intervalMs: deps.intervalMs ?? DEFAULT_INTERVAL_MS,
     record: deps.record ?? messagesRpc,
     answerMs: deps.answerMs ?? PS_MACHINES_ANSWER_MS,
+    ask: deps.ask ?? (async () => ''),
+    terminal: deps.terminal ?? false,
     machines: deps.machines ?? (async (): Promise<NewMachine[]> => {
       throw new AgentClientError('MACHINES_UNAVAILABLE', 'Harness could not list your machines here.')
     }),
@@ -325,17 +348,48 @@ export function askedOf(row: Pending, status: Record<string, unknown>): Asked | 
   return { row, state: 'failed', detail: detail.slice(0, 500) }
 }
 
+/** A harness asked for and made since. */
+interface Made { row: Pending; agent: Frame }
+
+const startedOf = ({ row, agent }: Made): Started => ({ at: row.at, by: row.by, depth: row.depth,
+  child: { machineId: row.creation.machineId, agentId: agent.id, name: agent.name || row.creation.name, creationId: row.creation.creationId } })
+
+/** Another's start, as a verb of this caller's records it. One asked for in a tab names no creation, so its line stays
+ *  pending and the tab is left to who asked (#5656): only it can be told when the harness is not there, and no other
+ *  agent's verb waits on the desk. */
+function startedOfAnother(made: Made): Started {
+  const { child: { creationId, ...child }, ...started } = startedOf(made)
+  return { ...started, child: made.row.creation.tabId ? child : { ...child, creationId } }
+}
+
+/**
+ * Puts each of the caller's harnesses asked for in a tab there (#5656), and tells the caller of one that is not there,
+ * beside the answer, which can be JSON. Before it is recorded (`recordMade`): its line stays pending until then, so a
+ * verb cut off between the two is finished by the next, and adding it twice is once.
+ */
+async function putInTabs(s: Setup, where: Where, ledger: Ledger, made: readonly Made[]): Promise<void> {
+  const asked = made.flatMap((each) => {
+    const { child, by } = startedOf(each), { tabId } = each.row.creation
+    if (!tabId || ledger.parentOf(child)?.child.creationId) return []
+    return [{ called: child.name || 'The harness', put: { tabId, pane: { machineId: child.machineId, agentId: child.agentId }, caller: by } }]
+  })
+  if (!asked.length) return
+  const added = await place(s.desk(where), asked.map(({ put }) => put))
+  added.forEach((each, i) => {
+    if (each.state !== 'added') s.err(placedLine(each, asked[i].called, each.tab ? tabWord(each.tab) : 'its tab'))
+  })
+}
+
 /**
  * Records a harness asked for and made since as started by who asked (`Started`, with its creation), here and, for one
  * on another machine, there too, as `harness new` does (`created`): there its limits and depth start from it.
  */
-async function recordMade(s: Setup, where: Where, ledger: Ledger, row: Pending, agent: Frame): Promise<void> {
-  const started: Started = { at: row.at, by: row.by, depth: row.depth,
-    child: { machineId: row.creation.machineId, agentId: agent.id, name: agent.name || row.creation.name, creationId: row.creation.creationId } }
-  if (ledger.parentOf(started.child)) return
+async function recordMade(s: Setup, where: Where, ledger: Ledger, made: Made): Promise<void> {
+  const started = startedOf(made)
+  if (ledger.parentOf(started.child)?.child.creationId) return
   ledger.record(started)
-  if (row.creation.machineId !== where.machineId) {
-    await s.record({ port: where.port, dataDir: where.dataDir, machineId: row.creation.machineId }, { action: 'started', row: started }, 10_000).catch(() => {})
+  if (started.child.machineId !== where.machineId) {
+    await s.record({ port: where.port, dataDir: where.dataDir, machineId: started.child.machineId }, { action: 'started', row: started }, 10_000).catch(() => {})
   }
 }
 
@@ -346,21 +400,33 @@ async function recordMade(s: Setup, where: Where, ledger: Ledger, row: Pending, 
  * follows. A machine that cannot be asked keeps its line as starting: a second harness by that name is the risk here.
  */
 async function askAfter(s: Setup, where: Where, daemon: Daemon, ledger: Ledger, caller: Caller | null): Promise<Asked[]> {
-  const asked: Asked[] = []
+  const asked: Asked[] = [], made: Made[] = []
   const mine = (row: Pending) => !!caller && row.by.machineId === caller.machineId && row.by.agentId === caller.agentId
+  /** Of the caller's, not known now. One another's verb recorded as made is counted by that line, not as starting too. */
+  const unknown = (row: Pending) => { if (mine(row) && !ledger.madeOf(row)) asked.push({ row, state: 'starting', detail: '' }) }
   for (const row of ledger.pendingOf(null, s.now())) {
     const here = row.creation.machineId === where.machineId
-    if (!here && !mine(row)) continue
+    // Another's that is recorded as made has only its tab to come, which is for who asked.
+    if (!mine(row) && (!here || ledger.madeOf(row))) continue
     let line: Daemon | null = here ? daemon : null
     try {
       line ??= await s.open(where, row.creation.machineId)
       const status = await line.request('agent_create_status', { creationId: row.creation.creationId }, 8_000)
       const agent = (status.agent ?? {}) as Frame
-      if (status.state === 'created' && typeof agent.id === 'string' && agent.id) { await recordMade(s, where, ledger, row, agent); continue }
+      if (status.state === 'created' && typeof agent.id === 'string' && agent.id) {
+        if (mine(row)) made.push({ row, agent })
+        else ledger.record(startedOfAnother({ row, agent }))
+        continue
+      }
       const now = mine(row) ? askedOf(row, status) : null
       if (now) asked.push(now)
-    } catch { if (mine(row)) asked.push({ row, state: 'starting', detail: '' }) }
+    } catch { unknown(row) }
     finally { if (!here) line?.close() }
+  }
+  // Together, so however many started meanwhile, the verb waits on the desk once.
+  await putInTabs(s, where, ledger, made)
+  for (const each of made) {
+    try { await recordMade(s, where, ledger, each) } catch { unknown(each.row) }
   }
   return asked
 }
@@ -999,21 +1065,31 @@ function machinesForContext(where: Where): NewMachine[] {
 }
 
 /** Where the caller is and what it may do (context.ts), from what `opened` read: this machine's live harnesses only,
- *  so it costs no other machine a question; `new` still counts the other machines' exactly. */
-function contextFor(s: Setup, o: Opened): Context {
+ *  so it costs no other machine a question. No limit counts them (#5656). [full]: that its tab is full, which only
+ *  `whoami` asks. */
+function contextFor(s: Setup, o: Opened, full: string | null = null): Context {
   const live = new Set(o.frames.filter((f) => f.status === 'active').map((f) => memberKey(o.where.machineId, f.id)))
   const waiting = o.asked.filter((a) => a.state !== 'failed').map((a) => a.row)
   const caller = o.caller
   return buildContext({
     caller, orphan: o.orphan, machine: o.machine,
     signedIn: !!readAuthSession(), switchOn: startsOn(o.where.dataDir),
-    check: caller ? spawnCheck(caller, live, o.ledger, o.where.machineId, s.now(), waiting) : null,
+    check: caller ? spawnCheck(caller, o.ledger, s.now(), waiting) : null,
     count: caller ? spawnCount(caller, live, o.ledger, s.now(), waiting) : null,
-    limits: SPAWN_LIMITS, machines: machinesForContext(o.where), closeStep: step(s.env, 'close', '<name>'),
+    full, tabStep: tabStep(s.env),
+    limits: SPAWN_LIMITS, machines: machinesForContext(o.where),
   })
 }
 
 // ── whoami ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** That every tab showing the caller is full, as `harness new` refuses it (#5656); null with room, or when the desk
+ *  cannot be read: it starts then too. */
+async function tabFull(s: Setup, o: Opened): Promise<string | null> {
+  if (!o.caller || o.caller.outside) return null
+  const full = fullTabs(await s.desk(o.where).tabs() ?? [], o.caller)
+  return full.length ? fullLine(full) : null
+}
 
 export function whoamiCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(WHOAMI_USAGE, deps, wantsJson, argv, async (s) => {
@@ -1021,7 +1097,9 @@ export function whoamiCommand(argv: readonly string[], deps: ClientDeps = {}): P
     if (names.length || machine !== null) throw new UsageError('harness whoami takes no names and no --machine: it is about you, here.')
     const o = await opened(s)
     try {
-      const context = contextFor(s, o)
+      let context = contextFor(s, o)
+      // Read only when nothing else refuses a start: the desk is the backend's, up to 3 s away.
+      if (context.canStart?.ok) context = contextFor(s, o, await tabFull(s, o))
       s.out(flags.has('--json') ? JSON.stringify({ context }, null, 1) : formatContext(context))
       return EXIT.ok
     } finally { o.daemon.close() }
@@ -1583,7 +1661,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           const status = await line.request('agent_create_status', { creationId: a.row.creation.creationId }, 8_000)
           const frame = (status.agent ?? {}) as Frame
           if (status.state === 'created' && typeof frame.id === 'string' && frame.id) {
-            await recordMade(s, o.where, o.ledger, a.row, frame)
+            const made = { row: a.row, agent: frame }
+            await putInTabs(s, o.where, o.ledger, [made])
+            await recordMade(s, o.where, o.ledger, made)
             targets.push({ daemon: line, frame: { ...frame, name: frame.name || a.row.creation.name }, machineId: a.row.creation.machineId,
               machine: here ? o.machine : away?.label ?? a.row.creation.machineId.slice(0, 8), yours: true, remote: !here })
             following.splice(following.indexOf(a), 1)
@@ -2039,9 +2119,13 @@ function printWatch(s: Setup, json: boolean, chars: number, t: Target, event: Wa
 
 export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(CLOSE_USAGE, deps, wantsJson, argv, async (s) => {
-    const { names, flags, machine } = words(argv, { '--now': 'flag', '--json': 'flag', [PROGRAM_TOKEN_FLAG]: 'value' })
+    const { names, flags, machine } = words(argv, { '--now': 'flag', '--json': 'flag', '--with-children': 'flag', '--only': 'flag', [PROGRAM_TOKEN_FLAG]: 'value' })
     if (names.length !== 1) throw new UsageError(names.length ? 'Close one harness at a time.' : 'Name the harness to close.')
+    if (flags.has('--with-children') && flags.has('--only')) throw new UsageError('Give --with-children or --only, not both.')
     if (flags.has(PROGRAM_TOKEN_FLAG) && machine !== null) throw new UsageError(`${PROGRAM_TOKEN_FLAG} is for a harness on this computer: leave out --machine.`)
+    if (flags.has(PROGRAM_TOKEN_FLAG) && (flags.has('--with-children') || flags.has('--only'))) {
+      throw new UsageError(`${PROGRAM_TOKEN_FLAG} closes what its harness started with it: leave out --with-children and --only.`)
+    }
     const away = await machineOf(s, s.where(), machine)
     const o = await opened(s)
     let t: Target | null = null
@@ -2079,18 +2163,24 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       // An agent closes only what it started; the person, at a terminal, closes anything.
       if (o.caller && !t.yours) throw new AgentClientError('NOT_YOURS', `You did not start ${name}, so you may not close it. Only the person can.`)
       const anyway = s.env[VIA_MCP_ENV] === '1' ? 'now: true' : '--now'
+      const busy = (waiting: boolean) => new AgentClientError('WORKING',
+        `${name} is ${waiting ? 'waiting for the person' : 'working'}. Wait for it (${step(s.env, 'wait', onAway(name, away))}), or close it anyway with ${anyway}.`)
       // Idle with background commands still running is not done, and a close would end them (it ends the engine's whole
       // process tree). Refused here, not by the daemon: its idle close keeps its rule for the windows' Close.
       if (!flags.has('--now')) {
-        const { background } = await inspect(t)
+        const { screen, background } = await inspect(t)
         if (background) throw new AgentClientError('WORKING', `${name}: ${backgroundSaid(background)}; ${anyway} closes anyway`)
+        // The daemon's idle close refuses it anyway: refused before the person is asked what to do with its harnesses.
+        if (screen && screen !== 'idle') throw busy(screen === 'needs-input')
       }
+      // The person's close only: an agent's target started none (the depth rule), so it asks nothing. A program has no
+      // one to ask: what its harness started closes with it, as before, and the cleanup logs them by count.
+      const notKept = o.caller || p ? [] : await childrenChoice(s, o, t, name, flags, 'closed')
+      if (!notKept) { s.out('Nothing was closed.'); return EXIT.ok }
       const reply = await t.daemon.request('agent_close', {
         agentId: t.frame.id, sessionId: t.frame.sessionId ?? '', createdAt: t.frame.createdAt ?? '', mode: flags.has('--now') ? 'now' : 'idle',
       }, 60_000)
-      if (reply.error === 'SESSION_NOT_IDLE') {
-        throw new AgentClientError('WORKING', `${name} is ${reply.activity === 'needs_input' ? 'waiting for the person' : 'working'}. Wait for it (${step(s.env, 'wait', onAway(name, away))}), or close it anyway with ${anyway}.`)
-      }
+      if (reply.error === 'SESSION_NOT_IDLE') throw busy(reply.activity === 'needs_input')
       if (reply.error === 'AGENT_CHANGED') throw new AgentClientError('AGENT_CHANGED', `${name} changed while closing. Check it with ${step(s.env, 'show', onAway(name, away))}, then try again.`)
       // Its machine cannot read which conversation it is in just now, and closing it would lose that conversation. The
       // machine's own reason ("the native control descriptor type is unavailable") means nothing to the agent asking.
@@ -2114,10 +2204,80 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       const open = o.caller ? contextFor(s, o).quota?.open ?? null : null
       s.out(flags.has('--json')
         ? JSON.stringify({ name, id: t.frame.id, closed: true, ...(kept ? {} : { conversationKept: false }), effect, next: [], ...(open === null ? {} : { open }) })
-        : [`${name} on ${t.machine}: closed. ${effect}`, open === null ? null : `Next: nothing; you have ${open} open of ${SPAWN_LIMITS.livePerHarness}.`].filter(Boolean).join('\n'))
+        : [`${name} on ${t.machine}: closed. ${effect}`, open === null ? null : `Next: nothing; you have ${open} open.`].filter(Boolean).join('\n'))
+      for (const computer of notKept) s.err(`${computer.name} did not keep them: they close with ${name}.`)
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
+}
+
+const CHILDREN_FLAGS = 'Add --with-children to close them too, or --only to keep them.'
+
+/** [asked], or a throw past [ms]: whatever the line does, the person is not kept waiting on it. */
+function within<T>(asked: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => fail(new AgentClientError('TIMEOUT', 'No answer.')), ms) })
+  return Promise.race([asked, late]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * The harnesses [t] started, said and decided before it closes (#5704, docs/plans/2026-12-18-close-warns-children-design.md):
+ * asked of the computer it runs on. Children never close without a warning: an ask that fails still asks, with no count;
+ * only a computer too old for the ask (`UNKNOWN_ACTION`), which has no keep either, closes as before, and so does a guest's
+ * close on a computer shared with them, whose ask the core refuses with exactly `GUEST_NOT_ALLOWED`: a guest's harness
+ * runs as the guest's own user with no Harness token, so it starts no harnesses. Close all drops any
+ * keep first, Only keeps them first. Answers the computers that did not keep them, or null when nothing is to close.
+ * [done]: what the person's command does, `harness close`'s or `harness delete`'s, as a failed keep says it did not.
+ */
+async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flags: ReadonlyMap<string, string | true>,
+  done: 'closed' | 'deleted'): Promise<Computer[] | null> {
+  const at = { port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own: t.machineId === o.where.machineId }
+  const asked = (payload: Record<string, unknown>) => within(s.record(at, { ...payload, agentIds: [t.frame.id] }, CHILDREN_WAIT_MS), CHILDREN_WAIT_MS)
+  // What this close closes is the harness alone (`closing`): a tab's close on the Desktop names its other harnesses too.
+  const count = (away?: true) => asked({ action: 'children', closing: [t.frame.id], ...(away ? { away } : {}) })
+  let first: ChildrenAnswer | null = null
+  try { first = childrenAnswerOf(await count()) } catch (error) {
+    if (error instanceof MessageError && (error.code === 'UNKNOWN_ACTION' || error.code === 'GUEST_NOT_ALLOWED')) return []
+  }
+  if (first && !hasChildren(first)) return []
+  let choice = flags.has('--with-children') ? 'a' : flags.has('--only') ? 'o' : null
+  if (!choice) {
+    const asking = s.terminal && !flags.has('--json')
+    // Each other computer may take seconds to answer: the person sees what is being waited on.
+    if (asking && first?.away.length) s.out(countingLine(first.away, o.where.machineId))
+    const answer = first ? await counted(count, first) : null
+    // Each other computer counted none live: they closed since the first count, so the close goes on as before.
+    if (answer && !answer.here && !answer.notAsked.length && answer.away.every((c) => c.count === 0 && !c.more)) return []
+    const lines = answer
+      ? [childrenLine(answer, { machineId: t.machineId, name: t.machine }, o.where.machineId), ...answer.notAsked.map(notAnsweredLine)].filter(Boolean)
+      : null
+    if (!asking) {
+      throw lines ? new AgentClientError('CHILDREN_LIVE', [...lines, CHILDREN_FLAGS].join(' ').replace(/^It started/, `${name} started`))
+        : new AgentClientError('CHILDREN_UNCHECKED', `Could not check what ${name} started. ${CHILDREN_FLAGS}`)
+    }
+    for (const line of lines ?? [UNCHECKED_LINE]) s.out(line)
+    choice = (await s.ask(`Close all, only ${name}, or cancel? [a/o/c] `)).trim().toLowerCase()
+  }
+  if (choice === 'a') {
+    // A keep left by an earlier Only that could not be dropped only keeps harnesses: the close goes on (R6).
+    await asked({ action: 'keep_children', keep: false }).catch(() => {})
+    return []
+  }
+  if (choice !== 'o') return null
+  let kept: KeepAnswer | null = null
+  try { kept = keepAnswerOf(await asked({ action: 'keep_children' })) } catch { /* not kept, below */ }
+  if (!kept) throw new AgentClientError('NOT_KEPT', `Could not keep its harnesses. Nothing was ${done}.`)
+  return kept.notKept
+}
+
+/** [first], once each other computer is counted; each that did not answer is not asked. */
+async function counted(count: (away: true) => Promise<Record<string, unknown>>, first: ChildrenAnswer): Promise<ChildrenAnswer> {
+  let answer: ChildrenAnswer | null = first
+  if (first.away.length) {
+    try { answer = childrenAnswerOf(await count(true)) } catch { answer = null }
+  }
+  // A count that failed leaves each computer still counting not answered.
+  return answer ?? { here: first.here, away: [], notAsked: [...first.notAsked, ...first.away.map(({ machineId, name }) => ({ machineId, name }))] }
 }
 
 // ── delete ─────────────────────────────────────────────────────────────────────────────────────────
@@ -2130,8 +2290,9 @@ type Kept = { what: string; reason: string }
  *  purge answers its owner alone. */
 export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(DELETE_USAGE, deps, wantsJson, argv, async (s) => {
-    const { names, flags, machine } = words(argv, { '--json': 'flag' })
+    const { names, flags, machine } = words(argv, { '--json': 'flag', '--with-children': 'flag', '--only': 'flag' })
     if (names.length !== 1) throw new UsageError(names.length ? 'Delete one harness at a time.' : 'Name the harness to delete.')
+    if (flags.has('--with-children') && flags.has('--only')) throw new UsageError('Give --with-children or --only, not both.')
     if (machine !== null) throw new UsageError('harness delete works on this computer only.')
     // Stopped ones too: a closed harness's conversation is still there to delete.
     const o = await opened(s, true)
@@ -2154,6 +2315,10 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
         throw new AgentClientError('NOT_YOURS', 'That is your own harness. The person deletes it.')
       }
       if (o.caller && !t.yours) throw new AgentClientError('NOT_YOURS', `You did not start ${name}, so you may not delete it. Only the person can.`)
+      // A running harness's purge stops it, and what it started closes with it as with a close: the person is asked
+      // first, as `harness close` asks. A closed one has closed its harnesses already; an agent's target started none.
+      const notKept = o.caller || t.frame.status === 'stopped' ? [] : await childrenChoice(s, o, t, name, flags, 'deleted')
+      if (!notKept) { s.out('Nothing was deleted.'); return EXIT.ok }
       // A harness with no conversation yet lists '' and purge reads it as none (null): '' was "changed" for good.
       const which = { agentId: t.frame.id, sessionId: t.frame.sessionId || null, createdAt: Date.parse(t.frame.createdAt ?? '') }
       const failed = (reply: Record<string, unknown>) => {
@@ -2172,6 +2337,7 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
           : `${name} on ${t.machine}: deleted. Its conversation and everything Harness kept of it are erased.`)
         for (const k of kept) s.out(k.reason)
       }
+      for (const computer of notKept) s.err(`${computer.name} did not keep them: they close with ${name}.`)
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -2182,12 +2348,11 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
 /**
  * Limits on starting harnesses (the design's "Limits"): runaway spawning is the risk, and every harness started is
  * the person's tokens. One level down (owner, October 12: "be very careful about when to start a new agent so we don't
- * waste user token"): a harness another agent started does its work itself. That, the forty a computer and the starts
- * in ten minutes are what stop a runaway. Eight at once for one agent (owner, November 11, of the four set a month
- * before: "that was too long. let's update it"): with four, one agent could not hand a night's packages to a builder
- * each. It was four from October 12, and eight before.
+ * waste user token"): a harness another agent started does its work itself. That and the starts in ten minutes are
+ * what stop a runaway. How many run is not counted, per agent or per computer (Ken, 2026-12-18, #5656): an agent was
+ * refused at eight, long before its tab was full.
  */
-export const SPAWN_LIMITS = { livePerHarness: 8, livePerMachine: 40, depth: 1, perWindow: 20, windowMs: 10 * 60_000 } as const
+export const SPAWN_LIMITS = { depth: 1, perWindow: 20, windowMs: 10 * 60_000 } as const
 
 /** Said to a harness another agent started when it runs `harness new`. */
 export const DEPTH_REFUSAL = 'A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what else is needed.'
@@ -2195,12 +2360,12 @@ export const DEPTH_REFUSAL = 'A harness another agent started may not start harn
 /** How long a harness the caller started by a name stops it starting another by that name: a retry, not new work. */
 export const DUPLICATE_WITHIN_MS = 10 * 60_000
 
-/** A harness by machine and id, as the limits count the live ones. */
+/** A harness by machine and id. */
 const memberKey = (machineId: string, agentId: string): string => `${machineId}/${agentId}`
 
 /**
- * What the limits count for [caller]: its live harnesses, and those asked for and not started yet ([waiting]), its
- * starts in the window, and its depth.
+ * What `whoami` counts for [caller]: its harnesses in [live] and those asked for and not started yet ([waiting]), its
+ * starts in the window, and its depth. The limits read the last two.
  */
 export function spawnCount(caller: Caller, live: ReadonlySet<string>, ledger: Ledger, now: number, waiting: readonly Pending[] = []): SpawnCount {
   const mine = ledger.childrenOf(caller)
@@ -2214,22 +2379,12 @@ export function spawnCount(caller: Caller, live: ReadonlySet<string>, ledger: Le
   }
 }
 
-/**
- * Which limit refuses [caller] another harness now, and what it is told, or null. [live] holds the live harnesses the
- * limits count: this machine's, and the caller's on the other machines it reached.
- */
-export function spawnCheck(caller: Caller, live: ReadonlySet<string>, ledger: Ledger, localMachineId: string, now: number, waiting: readonly Pending[] = []): { reason: SpawnReason; message: string } | null {
-  const count = spawnCount(caller, live, ledger, now, waiting)
+/** Which limit refuses [caller] another harness now, and what it is told, or null. */
+export function spawnCheck(caller: Caller, ledger: Ledger, now: number, waiting: readonly Pending[] = []): { reason: SpawnReason; message: string } | null {
+  // Harnesses asked for and not started yet ([waiting]) count as started: each starts by itself once its engine is
+  // installed, and an agent asking for more meanwhile would otherwise pass the rate until they all started at once.
+  const count = spawnCount(caller, new Set(), ledger, now, waiting)
   if (count.depth >= SPAWN_LIMITS.depth) return { reason: 'DEPTH', message: DEPTH_REFUSAL }
-  // Harnesses asked for and not started yet ([waiting]) count as running: each starts by itself once its engine is
-  // installed, and an agent asking for more meanwhile would otherwise pass every limit until they all started at once.
-  if (count.open >= SPAWN_LIMITS.livePerHarness) {
-    return { reason: 'OPEN_LIMIT', message: `You have ${count.open} harnesses running${waiting.length ? ' or starting' : ''}. Close one you are done with first (harness close <name>).` }
-  }
-  const machineWide = new Set(ledger.all().filter((row) => row.child.machineId === localMachineId && live.has(memberKey(localMachineId, row.child.agentId))).map((row) => row.child.agentId))
-  if (machineWide.size + waiting.filter((row) => row.creation.machineId === localMachineId).length >= SPAWN_LIMITS.livePerMachine) {
-    return { reason: 'MACHINE_LIMIT', message: `Agents have ${machineWide.size} harnesses running on this machine, the most allowed. Close some first.` }
-  }
   if (count.starts >= SPAWN_LIMITS.perWindow) {
     return { reason: 'START_RATE', message: `You started ${SPAWN_LIMITS.perWindow} harnesses in 10 minutes. Wait, or work with the ones you have.` }
   }
@@ -2237,18 +2392,17 @@ export function spawnCheck(caller: Caller, live: ReadonlySet<string>, ledger: Le
 }
 
 /** Why [caller] may not start another harness now, or null: `spawnCheck`'s message. */
-export function spawnRefusal(caller: Caller, live: ReadonlySet<string>, ledger: Ledger, localMachineId: string, now: number, waiting: readonly Pending[] = []): string | null {
-  return spawnCheck(caller, live, ledger, localMachineId, now, waiting)?.message ?? null
+export function spawnRefusal(caller: Caller, ledger: Ledger, now: number, waiting: readonly Pending[] = []): string | null {
+  return spawnCheck(caller, ledger, now, waiting)?.message ?? null
 }
 
-/** How long a harness started on another machine counts toward the limits when that machine cannot be asked. */
+/** How long a harness started on another machine is taken as running when that machine cannot be asked. */
 const UNREACHABLE_LIVE_MS = 24 * 60 * 60_000
 
 /**
- * The live harnesses the limits count: this machine's, and those the caller started on other machines, asked of
- * each (a harness closed there frees its place: counted for a day whatever became of it, eight of them on another
- * machine refused every start for that day, and `close` did not help; the review of #1180). A machine that cannot be
- * asked has its last day's starts counted.
+ * The harnesses that run now, for `existing` to tell a retry from new work: this machine's, and those the caller started
+ * on other machines, asked of each. A machine that cannot be asked has its last day's starts taken as running: a retry
+ * is then told so, not given a second harness for the same work.
  */
 async function liveFor(s: Setup, o: Opened, caller: Caller): Promise<Set<string>> {
   const live = new Set(o.frames.filter((f) => f.status === 'active').map((f) => memberKey(o.where.machineId, f.id)))
@@ -2318,8 +2472,7 @@ export async function agentOrigin(deps: ClientDeps = {}, record: Rpc = messagesR
     // A harness in a pane here: the new one is opened beside it in the windows. An agent outside Harness has no pane.
     ...(caller.outside ? {} : { parentAgentId: caller.agentId }),
     check: async () => {
-      const refusal = spawnCheck(caller, await liveFor(s, o, caller), o.ledger, o.where.machineId, s.now(),
-        o.asked.filter((a) => a.state !== 'failed').map((a) => a.row))
+      const refusal = spawnCheck(caller, o.ledger, s.now(), o.asked.filter((a) => a.state !== 'failed').map((a) => a.row))
       if (refusal) throw new AgentClientError('SPAWN_LIMIT', refusal.message, refusal.reason)
     },
     existing: async (name, asking) => {

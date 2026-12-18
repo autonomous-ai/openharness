@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox` and `connections-card`. Words are left out of the
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card` and `close-children`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -564,6 +564,13 @@ Deliberate differences from Desktop, and only these:
   attention tone in place of what the agent is doing, below only Waiting for
   you, where Desktop puts it in a pane note.
 
+**Close warning** (#5704): the phone's closes that stop an agent that started
+harnesses (Stop, Stop after task, Delete, Change agent, the restart under
+another permission mode) open a sheet (`phoneSheetRoute`) with the Desktop
+dialog's lines, each computer named by its name (the phone is none of them),
+and the same three actions: Close all (danger), Only <name>, Cancel. A long
+name in Only is cut with an ellipsis, so its row stays one line.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
@@ -578,8 +585,22 @@ took control of this terminal`, or `Nobody controls this terminal` once the
 holder let go) and `Typing is paused. Tap here to take control.`, which a key
 typed or pressed on the key bar turns to `Keys are ignored — tap here to take
 control.` until the holder changes. A tap or ⏎ takes, and the line reads
-`Taking control…` until it has; arriving and a scroll never do. Neither grant has
-the mic, Chat UI, answer bands or any row that acts on the owner's harness.
+`Taking control…` until it has; arriving and a scroll never do. Both grants
+have Chat UI (`Show chat` / `Show terminal`), in the phone's own Chat style and
+rows, holding the turns since the grant began; it moves at a turn's start, at
+a question and at a turn's end. While the window is not live, Chat shows a
+spinner while it connects, and the cover's words when the owner is away or no
+computer is on. A write grant's composer shows while it may type, its hint
+`Ask anything`, with no Stop, model chip, `+`, mic or `/` commands; a send
+takes control first, and a refusal shows a short red line in Chat's own style
+(`✗ View only`, `✗ Typing is paused` or `✗ not sent`). A question shows
+read-only, with `Answer in terminal`.
+An older owner's computer reads `Update Harness on the owner's computer`; when
+every one of the person's computers that is on is older, Chat names the one
+carrying the window, `Update Harness on <computer>` (`your computer` with no
+name), and the terminal works through it; an ended share's Chat reads
+`Access removed` or `Sharing ended`. Neither grant has the mic, answer bands
+or any row that acts on the owner's harness.
 The owner out of reach reads `Waiting for the owner to reconnect.`; none of
 the account's computers on reads `One of your computers must be on` over the
 terminal, on the offline state's cover.
@@ -616,6 +637,26 @@ overflows, including before the first scroll gesture. Text leaves 12 points of
 clearance for the thumb. Short content has no visible scroll furniture; nested
 editors keep their own input and scrolling behavior.
 
+**Close warning** (`showChildrenWarning`, `widgets/close_children_dialog.dart`; gallery
+`close-children`, #5704) — before a close stops an agent that started
+harnesses, one task dialog: the heading `Close <name>?` (several: `Close <n>
+harnesses?`), the count line (`It started 3 harnesses: 2 here, 1 on Mac
+Studio.`; "here" only for this computer), and one muted line for each computer
+that did not answer. Three actions: Cancel (plain, Escape; focused when it
+opens, so Return cancels), Only <name> (plain; several: `Only these`) and Close
+all (danger, the primary), in one row: Only takes what the other two leave, a
+long name cut with an ellipsis (the heading says it whole), so it stays one
+line. It opens once the count is asked
+(`askChildrenWarning`; the terminal keeps its keys
+meanwhile), with this computer's count; other computers read `Counting on
+<computer>, <computer>…` (this one: `Counting here…`) until they answer, with
+every action there from the start. A failed count still opens it, with `Could
+not check what it started.` in place of the count. Only and Close all hold
+every action, Escape and a click outside included, while they reach the
+computers; Only that could not keep them leaves the dialog open, its footer
+saying `Could not keep its harnesses. Nothing was closed.` A computer that did
+not keep them gets one line once the close goes on. No children: no dialog.
+
 **About box** (`showAboutTim`, `widgets/about_tim_dialog.dart`; gallery
 `about`) — About Tim opens one box on every platform, in the style of Vim's
 boot screen: the macOS app menu sends `showAbout` on the menu channel, the
@@ -646,10 +687,13 @@ drawn alike, in thickness, radius and color: the vertical one at the area's
 right edge, the horizontal one at its bottom, each shown only while the area
 overflows that way and held at the viewport's edge whatever the other axis'
 offset. A pane taller than the area is drawn as tall as the area and stays in
-place while the rest scrolls. When the area opens or the window changes size,
-the focused pane is scrolled into view, so its bottom stays above the footer; a
-tab does so when it is first shown, and when it is shown again at another window
-size.
+place while the rest scrolls. A tile scrolled out of view is not drawn; its
+terminal stays connected, at its size. When the area opens or the window
+changes size, the focused pane is scrolled into view, so its bottom stays above
+the footer; a tab does so when it is first shown, and when it is shown again at
+another window size. Past 20 panes, Main left draws the first pane in the left
+half, as tall as the area and still, and the rest in two columns of
+floor-height tiles that scroll beside it, with no dividers.
 
 **Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
 `pane-list`) — ⇧⌘L (Alt+Shift+L on Linux and Windows) opens it on a tab of 2
@@ -659,6 +703,7 @@ current one in the accent wash with a check, the arrow keys' cursor a 2-point
 accent ring. At most seven cards: the
 count's grid shapes (`PanePreset.paletteFor`), then List, always last, its
 diagram up to five short rows in a column 30% wide beside one full-height tile.
+Past 20 panes there are two cards, Main left then List.
 Seven cards sit four over three; at large text a card narrows, never below 108
 points, so the lines stay. Click, Enter or a card's digit (1–7) applies; the
 arrows and hjkl move the cursor and wrap; the same key again steps it.
@@ -716,7 +761,8 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   reader's increase and decrease step it 2%. The width is kept
   per agent on this computer, never synced.
 - List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
-  and List comes back with a second pane. Zoom wins: the zoomed pane fills the
+  and List comes back with a second pane. The column scrolls through every row,
+  up to `deskMaxPanes`. Zoom wins: the zoomed pane fills the
   area and the column hides. Split and the resize command are off in List, as
   while zoomed; the one divider is the one between the pane and its viewers.
 - A hidden pane stays mounted, its session attached and its output read, laid

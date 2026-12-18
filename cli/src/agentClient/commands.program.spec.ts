@@ -261,6 +261,29 @@ describe('harness reply to a program\'s own harness (#4393)', () => {
     expect(d.requests.some((r) => r.type === 'agent_resume')).toBe(false)
   })
 
+  it('closes its own harness as before, asking nothing of what it started, and takes neither --with-children nor --only (#5704)', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('a1')]
+    own('a1')
+    d.extra.agent_close = (payload) => (payload.mode === 'inspect' ? { activity: 'idle' } : { closed: true })
+    const h = harness(d)
+    // Its harness started two here: the person's close would ask first.
+    const asked: Array<Record<string, unknown>> = []
+    h.deps.record = async (_target, payload) => { asked.push(payload); return { here: 2, away: [], notAsked: [] } }
+    const close = (extra: string[] = []) => closeCommand(['openclaw-1', '--program-token-file', token, '--json', ...extra], h.deps)
+    const closes = () => d.requests.filter((r) => r.type === 'agent_close' && r.payload.mode !== 'inspect').length
+    expect(await close()).toBe(EXIT.ok)
+    expect(JSON.parse(h.out[0])).toMatchObject({ id: 'a1', closed: true })
+    expect(closes()).toBe(1)
+    for (const flag of ['--with-children', '--only']) {
+      expect(await close([flag])).toBe(EXIT.usage)
+      expect(h.err.shift()).toBe('--program-token-file closes what its harness started with it: leave out --with-children and --only.')
+      h.err.length = 0
+    }
+    expect(closes()).toBe(1)
+    expect(asked).toEqual([])
+  })
+
   it('keeps every reply without a token as it was: refused while programs-reply is off', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('a1')]

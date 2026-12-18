@@ -17,6 +17,7 @@ import { CHUNK_BYTES, LIMITS, MessageError, parseMessage } from './model.js'
 import { keyChangeBytes, parseRoster, type SignedRoster } from './roster.js'
 import { RosterStore } from './rosterStore.js'
 import { RefusedError, type Rpc } from './rpc.js'
+import { memberDeskTabId } from './sharedDirectory.js'
 import { resign, shareIdOf } from './sharedTabsFixtures.js'
 import { PUSH_BATCH_MS } from './statusPush.js'
 import type { TaskReader, TaskResult } from './tasks.js'
@@ -179,7 +180,7 @@ describe('Agent Messages\' shared tabs', () => {
     expect(t.rpcCalls.filter(([, action]) => action === 'tab_pub')).toEqual([['m2', 'tab_pub']])
     expect(t.relay.open).toHaveBeenCalledWith(SHARE_A)
     // The windows' read, over the relay too.
-    expect(await t.ask({ action: 'shares' }, OWNER_REMOTE)).toMatchObject({ rosters: [{ sharedTabId: SHARE_A, version: 2 }], invites: [], alerts: [], pending: [], notices: [], untrusted: [] })
+    expect(await t.ask({ action: 'shares' }, OWNER_REMOTE)).toMatchObject({ rosters: [{ sharedTabId: SHARE_A, version: 2 }], invites: [], alerts: [], pending: [], notices: [], untrusted: [], deskTabs: ['app'] })
     // Each action reaches the shared tabs: refused there, as nothing here is shared with another account.
     expect(await t.ask({ action: 'share_invite', sharedTabId: 'b'.repeat(24), emails: ['x@y.io'], days: 7 })).toMatchObject({ error: 'NOT_OWNER' })
     expect(await t.ask({ action: 'share_revoke', inviteId: 'i' })).toMatchObject({ error: 'NOT_FOUND' })
@@ -593,7 +594,7 @@ describe('Agent Messages\' shared tabs', () => {
     const t = setup({ memberOf: [{ sharedTabId: id, owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'm9', version: 3, roster: signed }] })
     t.service.start()
     await t.settle()
-    expect(await t.ask({ action: 'shares' })).toMatchObject({ rosters: [], untrusted: [{ sharedTabId: id, ownerEmail: 'carol@z.io' }] })
+    expect(await t.ask({ action: 'shares' })).toMatchObject({ rosters: [], untrusted: [{ sharedTabId: id, ownerEmail: 'carol@z.io' }], deskTabs: [memberDeskTabId(id)] })
     expect(await t.ask({ action: 'share_retrust_check', sharedTabId: id }, OWNER_REMOTE)).toEqual({ sharedTabId: id, ownerEmail: 'carol@z.io',
       ownerPub: b64e(carol.pub), fingerprint: fingerprint(carol.pub), version: 3, pinnedFingerprint: null })
     // A confirm that names no key is no confirm of this one.
@@ -601,6 +602,29 @@ describe('Agent Messages\' shared tabs', () => {
     expect(await t.ask({ action: 'share_retrust', sharedTabId: id, ownerPub: b64e(carol.pub) })).toEqual({ sharedTabId: id, fingerprint: fingerprint(carol.pub) })
     expect(t.relay.open).toHaveBeenCalledWith(id)
     expect(await t.ask({ action: 'shares' })).toMatchObject({ rosters: [{ sharedTabId: id, version: 3 }], untrusted: [], alerts: [] })
+    t.service.stop()
+  })
+
+  it('never lists the desk tabs shared as whole when it cannot know them: no read, no list (#5656)', async () => {
+    let down = false
+    const memberOf: Record<string, unknown>[] = []
+    const t = setup({ sharesDown: () => down, memberOf })
+    t.service.start()
+    // In no shared tab: an empty list, which is the backend's word.
+    expect(await t.ask({ action: 'shares' })).toMatchObject({ deskTabs: [] })
+    await t.ask({ action: 'share_tab', tabId: 'app', name: 'app' })
+    expect(await t.ask({ action: 'shares' })).toMatchObject({ deskTabs: ['app'] })
+    // The read fails after one that did not: an error, never what was read before.
+    down = true
+    const failed = await t.ask({ action: 'shares' })
+    expect(failed).toMatchObject({ error: 'SHARES_UNAVAILABLE' })
+    expect(failed).not.toHaveProperty('deskTabs')
+    down = false
+    // A share this build cannot read: the windows still get the rest, and the CLI no list.
+    memberOf.push({ sharedTabId: 'a newer id', owner: false, ownerEmail: 'carol@z.io', ownerMachineId: 'm9', version: 1, roster: null })
+    const partial = await t.ask({ action: 'shares' })
+    expect(partial).toMatchObject({ rosters: [{ sharedTabId: SHARE_A }] })
+    expect(partial).not.toHaveProperty('deskTabs')
     t.service.stop()
   })
 

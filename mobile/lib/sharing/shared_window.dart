@@ -7,7 +7,7 @@ import '../logging/app_log.dart';
 import '../ws/ws_conn.dart';
 
 /// Opens another account's harness on the computer that carries it (`cli/src/sharing/remoteWindows.ts`):
-/// `{machineId, shareId}` up, answered `{readOnly}` or `{error}`.
+/// `{machineId, shareId}` up, answered `{readOnly, chat}` or `{error}`.
 const sharedWindowOpen = 'shared_window_open';
 
 /// The carrying computer closed the window; its `code` says why.
@@ -52,7 +52,9 @@ String sharedEndText(String code) =>
 ///
 /// Which computer: the first of [computers] not yet tried this round. One that cannot carry it (too
 /// old, refusing, busy, off, or not linked) is let go and the next tried; none left is
-/// [SharedWindowStatus.noComputer]. Any other answer, or none in [openTimeout], is the owner's
+/// [SharedWindowStatus.noComputer]. One from before shared chat opens it and says nothing of Chat:
+/// it is let go while another is left to try, which may pass the agent's Chat, and carries it only
+/// should none of them (AGENTS.md 14). Any other answer, or none in [openTimeout], is the owner's
 /// machine away: the same computer is asked again. The carrying computer's relay, and behind it the
 /// backend and the owner, decide what may be typed; [readOnly] only keeps the phone from trying.
 class SharedWindow {
@@ -121,12 +123,34 @@ class SharedWindow {
   String? get endedText => _endedText;
   String? _endedText;
 
+  /// The opens this window has had, counted: each is a new observer on the owner's machine, which follows a shared
+  /// agent's chat only from a read of its own (#5676).
+  int get opens => _opens;
+  int _opens = 0;
+
+  /// Whether the computer carrying the last open passes a shared agent's chat: its open's answer says `chat`, and one
+  /// from before shared chat says nothing.
+  bool get chat => _chat;
+  bool _chat = false;
+
+  /// The account's own computer carrying the last open when it is one from before shared chat, and so the one to
+  /// update for Chat; null when it speaks for the owner's computer ([chat]).
+  String? get olderCarrier => _olderCarrier;
+  String? _olderCarrier;
+
   /// When the carrying connection last heard from its computer: a terminal's open watchdog reads it.
   DateTime? get lastHeardAt => _conn?.lastHeardFromMachineAt;
 
   WsConn? _conn;
   String? _carrier;
   final _tried = <String>{};
+
+  /// An open on [_conn] was kept: the computer carries it, and keeps it through a lost connection.
+  bool _carried = false;
+
+  /// The first computer this round that opened it saying nothing of Chat, let go for another: dialled again should
+  /// none of the rest open it, as its terminal works.
+  String? _older;
 
   /// Bumped when a connection is let go: what its callbacks say afterwards is no longer this one's.
   int _dialed = 0;
@@ -169,6 +193,7 @@ class SharedWindow {
   Future<void> open() async {
     if (_over || _conn != null) return;
     _tried.clear();
+    _older = null;
     _next();
   }
 
@@ -223,6 +248,26 @@ class SharedWindow {
     return conn.sendTerminalFrame(type, payload);
   }
 
+  /// Asks the owner through the carrying computer, as a shared agent's chat is read and sent
+  /// (`observer_chat_read`, `observer_chat_send`), answered as [WsConn.request] is. A [StateError],
+  /// and nothing sent, unless live on a ready connection: one not ready would hold the request for
+  /// its next session, which carries no window. [timeout]: the owner's computer reads a chat page
+  /// for up to 10 s, behind the carrying computer and the relay.
+  Future<Map<String, dynamic>> request(
+    String type,
+    Map<String, dynamic> payload, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final conn = _conn;
+    if (_over ||
+        _status != SharedWindowStatus.live ||
+        conn == null ||
+        !conn.isReady) {
+      throw StateError('shared window not live');
+    }
+    return conn.request(type, payload: payload, timeout: timeout);
+  }
+
   /// False, and nothing leaves the phone, while [readOnly] or not live.
   Future<bool> sendBinary(Uint8List localFrame) async {
     final conn = _conn;
@@ -249,12 +294,11 @@ class SharedWindow {
       _set(SharedWindowStatus.connecting);
       return;
     }
-    String? next;
-    for (final machineId in computers()) {
-      if (machineId != ownerMachineId && !_tried.contains(machineId)) {
-        next = machineId;
-        break;
-      }
+    var next = _untried();
+    // None of the rest opened it: back, once, to the older one that did, whose terminal works.
+    if (next == null && computers().contains(_older)) {
+      next = _older;
+      _older = null;
     }
     if (next == null) {
       appLog.info('share', 'window: no computer of the account can carry it');
@@ -280,6 +324,16 @@ class SharedWindow {
     );
     _set(SharedWindowStatus.connecting);
     unawaited(conn.connect());
+  }
+
+  /// The first of the account's computers not yet tried this round; never the owner's machine.
+  String? _untried() {
+    for (final machineId in computers()) {
+      if (machineId != ownerMachineId && !_tried.contains(machineId)) {
+        return machineId;
+      }
+    }
+    return null;
   }
 
   void _onStatus(ConnectionStatus status) {
@@ -337,15 +391,29 @@ class SharedWindow {
     if (asked != _asked || _over || carrier == null) return;
     _opening = false;
     _awayWaits = 0;
+    // A computer from before shared chat says nothing of Chat; one that says it, true or false, speaks for the
+    // owner's. The first is let go before it carries anything while another is left to try; one carrying it keeps it.
+    final chat = answer['chat'];
+    if (chat is! bool && !_carried && _untried() != null) {
+      _older ??= carrier;
+      _passOver('no chat');
+      return;
+    }
+    _carried = true;
+    _older = null;
     // Anything but the computer's plain word that it may type reads.
     _mayType = grant.canWrite && !_writeRemoved && answer['readOnly'] == false;
+    _chat = chat == true;
+    _olderCarrier = chat is bool ? null : carrier;
+    _opens++;
     // A round ends once a computer carries it: should this one go, the others are worth asking again.
     _tried
       ..clear()
       ..add(carrier);
     appLog.info(
       'share',
-      'window: open through ${_short(carrier)}${readOnly ? ' · view only' : ''}',
+      'window: open through ${_short(carrier)}${readOnly ? ' · view only' : ''}'
+          '${chat is bool ? '' : ' · no chat'}',
     );
     _set(SharedWindowStatus.live);
   }
@@ -473,6 +541,7 @@ class SharedWindow {
     _asked++;
     _opening = false;
     _unanswered = false;
+    _carried = false;
     _reopen?.cancel();
     _reopen = null;
     _stopTerminalRetry();

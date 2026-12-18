@@ -62,7 +62,7 @@ static void tune_sensitivity(i2c_master_dev_handle_t dev, uint8_t block[GT911_CO
             ESP_LOGI(TAG, "GT911 sensitivity already set: touch %u / leave %u, shake %u, report %u ms, idle %u s",
                      t->touch_level, t->leave_level, t->shake, 5u + t->report, t->idle_s);
         else
-            ESP_LOGW(TAG, "GT911 config block misread (checksum) — sensitivity left alone");
+            ESP_LOGW(TAG, "GT911 config block misread (checksum) - sensitivity left alone");
         return;
     }
     uint8_t out[2 + GT911_CONFIG_LEN] = { GT911_CONFIG_REG >> 8, GT911_CONFIG_REG & 0xFF };
@@ -81,9 +81,78 @@ static void tune_sensitivity(i2c_master_dev_handle_t dev, uint8_t block[GT911_CO
     s_unheld = err == ESP_OK;
     if (!s_said) {
         s_said = true;
-        ESP_LOGW(TAG, "GT911 sensitivity could not be written (%s) — %s", err == ESP_OK ? "not read back" : esp_err_to_name(err),
+        ESP_LOGW(TAG, "GT911 sensitivity could not be written (%s) - %s", err == ESP_OK ? "not read back" : esp_err_to_name(err),
                  s_unheld ? "not tried again this boot" : "tried again at the next open");
     }
+}
+
+/* A chip with no config does not scan (#5697): some modules left the factory so, and the hardware team does not yet know
+ * which step should have written it. Only a GT911 whose version, x max, y max and touch count all read 0 is written, the
+ * shipped block with GT911_TUNING; any other block, another module's included, stays its own. One try a boot, every
+ * transfer bounded (under a second in all): a write that fails or does not hold leaves touch opening as before (dead,
+ * as it was), and the boot goes on. What the chip held is logged before the write, so the log alone tells what
+ * happened. Once it holds, [block] is the written block. */
+static void fill_blank(i2c_master_dev_handle_t dev, uint8_t block[GT911_CONFIG_LEN])
+{
+    static bool s_tried;
+    if (s_tried || !gt911_config_blank(block)) return;
+    s_tried = true;
+    const uint8_t reg[2] = { 0x81, 0x40 };   // the product ID: "911" and a NUL on a GT911
+    uint8_t pid[4] = { 0 };
+    esp_err_t err = i2c_master_transmit_receive(dev, reg, sizeof reg, pid, sizeof pid, CONFIG_IO_TIMEOUT_MS);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "touch chip config blank, its product ID unread (%s): left alone", esp_err_to_name(err));
+        return;
+    }
+    if (memcmp(pid, "911", 4) != 0) {
+        ESP_LOGW(TAG, "touch chip config blank, but product %02X %02X %02X %02X is not a GT911: left alone", pid[0], pid[1],
+                 pid[2], pid[3]);
+        return;
+    }
+    // Blank again a moment later, not one read caught mid-load: a chip's own config is never written over.
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_CONFIRM_MS));
+    uint8_t again[GT911_CONFIG_LEN];
+    err = read_block(dev, again);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "GT911 config re-read failed (%s): left alone", esp_err_to_name(err));
+        return;
+    }
+    if (!gt911_config_blank(again)) {
+        ESP_LOGW(TAG, "GT911 config read blank once, then not: left alone");
+        memcpy(block, again, GT911_CONFIG_LEN);   // the chip's own block, as the open goes on with it
+        return;
+    }
+    // What the chip held, before anything is written: the sensitivity bytes and checksum tell the hardware team's app's
+    // 35 / 20 / 15 on zeros (checksum 0xBA) from a chip never written at all.
+    ESP_LOGW(TAG, "GT911 (product 911) has no config: v0x%02X x %u y %u touches %u, levels %u/%u idle 0x%02X, checksum "
+             "0x%02X - writing the shipped block", again[0], (unsigned)(again[1] | again[2] << 8),
+             (unsigned)(again[3] | again[4] << 8), again[5], again[12], again[13], again[14], again[184]);
+    uint8_t out[2 + GT911_CONFIG_LEN] = { GT911_CONFIG_REG >> 8, GT911_CONFIG_REG & 0xFF };
+    const uint8_t *want = out + 2;
+    gt911_config_fill(out + 2, &GT911_TUNING);
+    err = i2c_master_transmit(dev, out, sizeof out, CONFIG_IO_TIMEOUT_MS);
+    // Read back even when the bus reported an error: the chip may have taken all of it, and the log should say so.
+    vTaskDelay(pdMS_TO_TICKS(CONFIG_STORE_MS));
+    uint8_t back[GT911_CONFIG_LEN] = { 0 };
+    bool answered = false;
+    for (int i = 0; i < CONFIG_CONFIRM_TRIES; i++) {
+        if (i) vTaskDelay(pdMS_TO_TICKS(CONFIG_CONFIRM_MS));
+        if (read_block(dev, back) != ESP_OK) continue;
+        answered = true;
+        // Held: the version, size and touch count written, today's tuning, and a checksum that holds.
+        if (memcmp(back, want, 6) == 0 && gt911_config_has(back, &GT911_TUNING)
+            && gt911_config_checksum(back) == back[184]) {
+            memcpy(block, back, GT911_CONFIG_LEN);
+            ESP_LOGW(TAG, "GT911 had no config: written, v0x%02X read back", block[0]);
+            return;
+        }
+    }
+    if (!answered)
+        ESP_LOGW(TAG, "GT911 had no config and it could not be written (%s; read back: unread) - not tried again this boot",
+                 err == ESP_OK ? "written, unconfirmed" : esp_err_to_name(err));
+    else
+        ESP_LOGW(TAG, "GT911 had no config and it could not be written (%s; read back v0x%02X touches %u checksum 0x%02X) - "
+                 "not tried again this boot", err == ESP_OK ? "not held" : esp_err_to_name(err), back[0], back[5], back[184]);
 }
 
 /* INT low → RESET low 20 ms → RESET high → 50 ms to settle → INT released to input.
@@ -122,7 +191,7 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool
 
     i2c_master_bus_handle_t bus = board_i2c_get();
     if (!bus) {
-        if (!quiet) ESP_LOGW(TAG, "shared i2c bus unavailable — touch disabled");
+        if (!quiet) ESP_LOGW(TAG, "shared i2c bus unavailable - touch disabled");
         return false;
     }
 
@@ -132,11 +201,11 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool
     uint16_t addr = BSP_TOUCH_ADDR;
     if (i2c_master_probe(bus, BSP_TOUCH_ADDR, 50) != ESP_OK) {
         if (i2c_master_probe(bus, BSP_TOUCH_ADDR_ALT, 50) != ESP_OK) {
-            if (!quiet) ESP_LOGW(TAG, "GT911 answered at neither 0x%02X nor 0x%02X — check the reset order",
+            if (!quiet) ESP_LOGW(TAG, "GT911 answered at neither 0x%02X nor 0x%02X - check the reset order",
                                  BSP_TOUCH_ADDR, BSP_TOUCH_ADDR_ALT);
             return false;
         }
-        ESP_LOGW(TAG, "GT911 came up at its backup address 0x%02X — the INT strap did not take",
+        ESP_LOGW(TAG, "GT911 came up at its backup address 0x%02X - the INT strap did not take",
                  BSP_TOUCH_ADDR_ALT);
         addr = BSP_TOUCH_ADDR_ALT;
     }
@@ -151,7 +220,7 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool
     };
     i2c_master_dev_handle_t dev = NULL;
     if (i2c_master_bus_add_device(bus, &cfg, &dev) != ESP_OK) {
-        if (!quiet) ESP_LOGW(TAG, "GT911 could not be added to the bus — touch disabled");
+        if (!quiet) ESP_LOGW(TAG, "GT911 could not be added to the bus - touch disabled");
         return false;
     }
 
@@ -160,9 +229,10 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool
     uint8_t block[GT911_CONFIG_LEN];
     if (read_block(dev, block) != ESP_OK) {
         i2c_master_bus_rm_device(dev);
-        if (!quiet) ESP_LOGW(TAG, "GT911 config could not be read — touch disabled");
+        if (!quiet) ESP_LOGW(TAG, "GT911 config could not be read - touch disabled");
         return false;
     }
+    fill_blank(dev, block);   // then block[0] is the written version, so the edge table applies at once
     const uint8_t config = block[0];
     tune_sensitivity(dev, block);
     static bool s_told;   // a module of another config is named once a boot, not at every reopen
@@ -171,7 +241,7 @@ bool touch_ctrl_open(i2c_master_dev_handle_t *out_dev, uint8_t *out_config, bool
         ESP_LOGW(TAG, "GT911 config v0x%02X, not v0x%02X: its edges are not corrected", config, TOUCH_EDGE_CONFIG);
     }
 
-    ESP_LOGI(TAG, "GT911 @ 0x%02X · %dx%d · config v0x%02X", addr, BSP_LCD_H_RES, BSP_LCD_V_RES, config);
+    ESP_LOGI(TAG, "GT911 @ 0x%02X, %dx%d, config v0x%02X", addr, BSP_LCD_H_RES, BSP_LCD_V_RES, config);
     *out_dev = dev;
     *out_config = config;
     return true;

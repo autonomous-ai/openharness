@@ -3,6 +3,8 @@
  * agent's every fourth turn starts a background subagent that finishes inside it (`!bgagent`), so the hooks it waits
  * for are measured too. Each phase reports the hook processes the fake engines ran, by event.
  * PERF_SECONDS=60, PERF_AGENTS=25, PERF_ACTIVE=4, PERF_WARMUP_SECONDS=20, PERF_HISTORY_MIB=1.
+ * PERF_STREAMS=4 (at most PERF_AGENTS): the terminal streams the two windows hold open, one an agent, as a tab
+ * showing every pane does.
  * PERF_PROFILE=1 adds node --cpu-prof; PERF_HEAP=1 writes snapshots AFTER measurement windows.
  * PERF_REPORT=<file> writes JSON; raw artifacts stay in its recorded private temporary directory.
  * Run alone. CPU is the core's process CPU (100% = one logical CPU), never the master's/children's.
@@ -165,8 +167,10 @@ class PerfWindow {
 
 describe.runIf(process.env.PERF === '1')('core CPU and memory under a working desk', () => {
   it('reports empty, populated-idle and turning windows without losing an agent or stream', async () => {
-    const agents = knob('PERF_AGENTS', 25, 4, 100)
+    // Up to the desk's cap of panes a tab (backend DESK_MAX_PANES).
+    const agents = knob('PERF_AGENTS', 25, 4, 128)
     const active = knob('PERF_ACTIVE', 4, 2, agents)
+    const streams = knob('PERF_STREAMS', 4, 1, agents)
     const seconds = knob('PERF_SECONDS', 60, 10, 600)
     const warmup = knob('PERF_WARMUP_SECONDS', 20, 0, 120)
     const historyMiB = knob('PERF_HISTORY_MIB', 1, 0, 8)
@@ -201,7 +205,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         cpu: cpus()[0]?.model, ramBytes: totalmem(), tmux: execFileSync('tmux', ['-V'], { encoding: 'utf8', timeout: 5_000 }).trim() },
       workload: { modelControls: measureControls, psRuns: measurePs ? PS_RUNS : 0,
         questions: measureQuestions ? { agents: questionAgents, seconds: questionSeconds, kinds: QUESTION_KINDS, answeredThrough: 'question_response from a local window, as the desktop app answers', retries: 0 } : null,
-        readerPageEveryMs: measureReaders ? 2000 : null, agents, active, windows: 2, terminalStreams: 4, seconds, warmup, historyMiB,
+        readerPageEveryMs: measureReaders ? 2000 : null, agents, active, windows: 2, terminalStreams: streams, seconds, warmup, historyMiB,
         turnDelayMs: '5000 + a unique round offset; none for a Claude Code agent\'s every fourth turn, which starts and finishes a background subagent (!bgagent)', inventoryEveryMs: 60_000, heartbeatEveryMs: 5_000, ackEveryMs: 16 },
       instrumentation: { profile, heaps, delayResolutionMs: 10, rssSampleEveryMs: 1_000, cpuPercentBasis: 'one logical CPU',
         scope: measureWorkers ? 'core PID and both engine worker PIDs (engine-claude, engine-codex) by in-process probe; the master by ps, reported separately; excludes other services, engines and tmux' : 'core PID only; the master by ps, reported separately; excludes services, engines and tmux', heapPausesOutsideWindows: true },
@@ -398,7 +402,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         saved.push({ id: agent.id, sessionId: agent.sessionId, engine })
       }
       for (const window of windows) window.stop()
-      for (let i = 0; i < 4; i++) await windows[i % 2].open(saved[i].id)
+      for (let i = 0; i < streams; i++) await windows[i % 2].open(saved[i].id)
       for (const window of windows) window.start()
       for (let round = 0; round < 5; round++) {
         for (let i = 0; i < saved.length; i += 4) await Promise.all(saved.slice(i, i + 4).map(agent => turn(agent.id, `warm ${round}`)))

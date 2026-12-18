@@ -38,7 +38,7 @@ import { DIAL_USAGE_FILE } from '../src/lib/dialUsageContract.js'
 import { startTimes } from '../src/testing/spawnedRuns.js'
 import { LocalClient, type Frame } from './harness/client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './harness/daemon.js'
-import { Desk } from './harness/desk.js'
+import { Desk, untilUnplugged } from './harness/desk.js'
 import { acrossDays } from './harness/dialUsageDays.js'
 import { FakeBackend, type FakeMachine } from './harness/fakeBackend.js'
 import type { DialMessage, FakeDial } from './harness/fakeDial.js'
@@ -582,6 +582,26 @@ describe('a turn whose engine died with no end', () => {
     expect(d.log()).not.toContain('Selected model')
     expect(d.log()).not.toContain('hit your usage limit')
     logHolds(d, ...[capacity, usage, control].flatMap((agent) => [agent.id, agent.sessionId]))
+  }, 240_000)
+
+  // #5681: the row of a quota stop goes at its agent's next turn start though no dial is plugged in by then, as the
+  // recaps tell this computer's devices every start; a dial plugged in after is not told the row again.
+  it('codex in a Harness pane: its usage-limit row goes at its next turn with no dial plugged in, and a dial plugged in after has no row', async () => {
+    const { d, dial, window: w } = await fresh()
+    const pane = await inPane(d, dial, 'codex', 'usage-pane')
+    const quota = (row: Row) => QUOTA_ROW_ID.test(String(row.id)) && row.agentId === pane.agentId
+    w.send('message', { agentId: pane.agentId, content: '!fail usage' })
+    await dial.next((m) => m.t === 'needs' && rowsOf(m).some(quota), SEEN_MS, 'the usage row')
+    for (const serial of ['E2E-A', 'E2E-B']) {
+      await desk!.unplug(serial)
+      await untilUnplugged(w, serial)
+    }
+    await w.turn(pane.agentId, 'go on', TURN_MS)
+    await until('the row closed at the turn start', () => d.log().includes('[device] quota · closed · turn') || null, SEEN_MS, 50)
+    // A dial that says `needs` is told its rows as it attaches, none among them or not.
+    const back = await plugged(desk!, ROUND, 'E2E-C', 'e2:e0:00:00:00:1c')
+    expect(rowsOf(await back.next((m) => m.t === 'needs', SEEN_MS, 'its rows')).filter(quota)).toEqual([])
+    logHolds(d, pane.agentId, pane.sessionId)
   }, 240_000)
 
   // A failed turn's end goes on aborted, so no recap rings it finished too: the next turn's recap, the control, comes

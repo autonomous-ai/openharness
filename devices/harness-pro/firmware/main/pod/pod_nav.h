@@ -39,6 +39,20 @@ typedef struct {
 
 enum { POD_NAV_DEPTH = 4 };
 
+// The words while you speak (#5666): what Talk shows of the turn as it is spoken (voice.partial), then its final words
+// (voice.transcript's text). n 0: no live words on this Talk, which draws today's screen.
+#define POD_LIVE_BYTES 512
+#define POD_LIVE_FINAL_MS 400   // the final words show this long before the sent scene
+typedef struct {
+    char upload[24];             // the recording this Talk opened (pod_nav_live_bind); its words alone are taken
+    char text[POD_LIVE_BYTES];   // the visible tail: the confirmed words, then the ones still changing
+    uint16_t stable;             // bytes of text confirmed (drawn in ink; the rest grey)
+    uint32_t n;                  // the last partial's number taken; 0: none on this Talk
+    bool batch;                  // the stream failed and the batch path finishes the turn: the unconfirmed words stay grey
+    bool final;                  // text is the final words, all ink, until final_ms + POD_LIVE_FINAL_MS
+    uint32_t final_ms;
+} pod_live_t;
+
 typedef struct {
     pod_frame_t stack[POD_NAV_DEPTH];
     uint8_t depth;
@@ -48,6 +62,7 @@ typedef struct {
     pod_view_t talk_prev;  // AGENT or RECAP: the screen TALK was opened from (talk_over goes back to it)
     bool sending;          // TALK after the stop tap: the voice screen shows SEND until the agent's real turn begins (or POD_SENT_WAIT_MS)
     bool sent_seen;        // the model has marked sent_agent's optimistic Working (pod_model_sent) since the stop tap
+    bool asked;            // that SEND is the pet's ask (pod_nav_ask_sent), not a voice's stop tap: a voice's result never ends it
     char seen_agent[ID_MAX];   // the open agent as pod_nav_flip_recaps last saw it (empty: none), and whether it was
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
     bool home_tabs;            // Home's level 2, Harness's tabs (false, the zeroed nav, is level 1: pod_home_apps). Set by the Harness
@@ -55,6 +70,7 @@ typedef struct {
                                // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
     pod_card_t card;
+    pod_live_t live;       // Talk's words while you speak; emptied as each Talk opens, and for an ask's sending screen
 } pod_nav_t;
 
 typedef enum {
@@ -89,18 +105,22 @@ typedef enum {
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
                         // scrolls the frame with it, pod_nav_act ignores it.
-    POD_A_NEED_BAND     // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
+    POD_A_NEED_BAND,    // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
                         // that row, pod_nav_act ignores it.
+    // Hits only (#5643), the glue's; pod_nav_act ignores them. PET: the pet on the agent's own screens while the asks are
+    // on (its hold opens them, its tap talks as anywhere in the room). ASK: one of the two open asks, arg 0 Status, 1 Needs me.
+    POD_A_PET, POD_A_ASK
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
                POD_FX_CLARIFY,   // clarify: agent and row name the card
                POD_FX_NEEDS_IGNORE,  // needs.ignore: row names the row; agent is empty, the send names none
-               POD_FX_NEEDS_PICK     // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
+               POD_FX_NEEDS_PICK,    // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
+               POD_FX_ASK            // ask (#5643): agent names the agent, row the ask ("status" or "needs")
 } pod_effect_t;
-// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; empty for every
-// other effect. swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row, ASK's ask; empty for
+// every other effect. swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every
 // other effect.
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
@@ -121,6 +141,22 @@ void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
 void pod_nav_talk_over(pod_nav_t *);
 // The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
 void pod_nav_unsend(pod_nav_t *);
+// The upload id of the recording a Talk just opened, bound in the same step as the open, before its voice.begin goes
+// out: a late partial of the last turn (whose id the cable still holds until then) is never this Talk's. Nothing when
+// TALK is not on top.
+void pod_nav_live_bind(pod_nav_t *, const char *upload);
+// voice.partial on Talk (#5666): its upload, its whole tail `text` (the cable checked it: whole UTF-8 within
+// POD_LIVE_BYTES - 1, no control bytes), its number n and the confirmed bytes `stable` (clamped to the text). Dropped
+// (false) unless TALK is on top, the upload is the one bound to it, no final words came yet and n is past the last
+// taken; an empty text before any words changes nothing. batch: the newest frame says the batch path finishes it.
+bool pod_nav_live(pod_nav_t *, const char *upload, uint32_t n, const char *text, int stable, bool batch);
+// voice.transcript's words on a Talk that showed live words: all ink from now_ms, and the sent scene and the release to the
+// agent wait POD_LIVE_FINAL_MS for them. False, and nothing changes, on a Talk with no live words (today's screen), for
+// another upload (none named: the open one, as the cable takes the reply), or after final words.
+bool pod_nav_live_final(pod_nav_t *, const char *upload, const char *text, uint32_t now_ms);
+// An ask went out from the agent's screen (#5643): Talk's sending screen over it, the SEND a voice's stop tap leaves,
+// released as that one is (pod_nav_flip_recaps) and undone by pod_nav_unsend. Nothing unless the top is Agent or Recap.
+void pod_nav_ask_sent(pod_nav_t *, uint32_t now_ms);
 // The list the top frame's agents come from (a TAB frame or an agent view): the tab in pane order, skipping
 // unknown slots, or the Recent list. An agent open from the Recent list stays in it (at the end if it has fallen
 // off the newest 8), so watching an agent finish never throws the user out of it. An agent open in a tab that

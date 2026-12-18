@@ -17,7 +17,8 @@
  *
  * WHAT BOUNDS IT. Every clip is paid on Harness's Deepgram key, so a signed-in account is held to what its
  * device would be held to (lib/deviceWs.ts), in this order, each before anything is spent on the next:
- *   1. a per-minute cap per account, counted in Redis across every pod (lib/rateLimit.ts);
+ *   1. a per-minute cap per account, counted in Redis across every pod with the streaming voice socket's streams
+ *      (lib/rateLimit.ts `voiceRateLimiter`);
  *   2. the process-wide voice memory budget (lib/voiceBudget.ts), taken for the whole request before the
  *      upload is buffered and given back once it is answered;
  *   3. the account's plan's daily voice seconds (lib/voiceQuota.ts), charged by the clip's length before
@@ -38,8 +39,8 @@ import { randomUUID } from 'node:crypto'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import multipart from '@fastify/multipart'
 
-import { VOICE_WAV_LANGS, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
-import { createRateLimiter } from '../lib/rateLimit.js'
+import { pickVoiceLang, transcribeWavWithDeepgram } from '../lib/deepgramWav.js'
+import { voiceRateLimiter } from '../lib/rateLimit.js'
 import { wavDurationMs } from '../lib/wav.js'
 import { FALLBACK_MODEL, sttFallback, transcribeFallback } from '../lib/fallbackStt.js'
 import { releaseVoice, reserveVoice } from '../lib/voiceBudget.js'
@@ -55,10 +56,6 @@ export const VOICE_STT_PATH = '/api/voice/stt'
 /** ~25 MB — far above any dictation clip this serves, while still bounding one request's buffer. */
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
-/** Per account. Dictation is a clip every few seconds at most; a client in a loop does not get far. */
-const PER_MINUTE = 10
-const MINUTE_MS = 60_000
-
 /** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. This bounds its length, and so
  *  the wait, as the clip's deadline grows with it, at 29 s; FALLBACK_MAX_BYTES bounds its size. */
 const FALLBACK_MAX_MS = 60_000
@@ -73,20 +70,13 @@ function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   return `You've used today's voice limit (${minutes} minutes a day). It resets at midnight UTC.`
 }
 
-/** The language the dial stated. Unknown values fall back rather than failing: a transcript in the wrong
- *  language is recoverable by the person; a 400 in the middle of a spoken turn is not. */
-function pickLang(value: unknown): string {
-  const v = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  return VOICE_WAV_LANGS.has(v) ? v : 'en'
-}
-
 export async function voiceRoutes(app: FastifyInstance): Promise<void> {
   // Registered inside this plugin's scope, not in server.ts: multipart parsing exists for this route and
   // nothing else, so no other endpoint's body handling changes by adding it.
   await app.register(multipart, { limits: { fileSize: MAX_AUDIO_BYTES, files: 1 } })
 
   // Per plugin instance, so each app (and each test) counts from zero in this process when Redis is absent.
-  const perMinute = createRateLimiter('voice-stt', MINUTE_MS, PER_MINUTE)
+  const perMinute = voiceRateLimiter()
 
   if (!sttFallback()) logger.info('stt fallback off: no JEV_OPENROUTER_API_KEY')
 
@@ -172,7 +162,7 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
 
     const quotaMs = since(quotaStarted)
     const query = req.query as { lang?: unknown; fallback?: unknown } | undefined
-    const lang = pickLang(query?.lang)
+    const lang = pickVoiceLang(query?.lang)
     const offered = sttFallback()
     // Exactly the one value: a repeated query parses to an array, and anything else is an ordinary upload.
     const viaFallback = query?.fallback === '1' && offered && durationMs <= FALLBACK_MAX_MS

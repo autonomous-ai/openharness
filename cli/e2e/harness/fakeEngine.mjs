@@ -68,7 +68,8 @@
 // before another directive (`!heldstop !permit printf hi`), `!lagwrite` (Claude Code) writes its turn to the transcript
 // only once its Stop has returned, each record with the time it was made, as a transcript the daemon reads after the
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
-// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), and
+// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those,
+// `!fail nudge` draws the rate-limit nudge before it writes that turn, once the test writes `nudge.release`), and
 // (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `accountScreen`), `!bypass` (Claude Code) draws the bypass mode warning (see
@@ -2096,6 +2097,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       ? { prompt_id: randomUUID(), permission_mode: permissionMode, prompt }
       : { turn_id: `turn-${turn + 1}`, prompt }, promptHeld)
     if (!late) await promptHooks
+    // `!fail nudge` (Codex): the rate-limit nudge drawn before the turn is written, which waits for the test's
+    // `nudge.release`: the daemon reads the dialog before it sees that turn's start, as it can under load (#5682).
+    let nudged
+    if (engine === 'codex' && /^!fail nudge$/.test(prompt.replace(START_HEADER, ''))) {
+      const lines = rateLimitNudge()
+      nudged = new Promise((resolve) => {
+        eraseComposer()
+        dialog = { kind: 'ratelimit', lines, cursor: 0, drawn: 0, resolve }
+        drawDialog()
+      })
+      const release = join(config.root, 'nudge.release')
+      await released(release)
+      rmSync(release, { force: true })
+    }
     turn++
     open = `turn-${turn}`
     sayStatus('busy')
@@ -2446,7 +2461,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const { message } = error
       codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error })
       open = null
-      say(`\r\n■ ${message}\r\n\r\n`)
+      if (nudged) {
+        // Written above the nudge, which stays under it until Esc closes it.
+        eraseDialog()
+        process.stdout.write(`\r\n■ ${message}\r\n\r\n`)
+        drawDialog()
+        await nudged
+      } else {
+        say(`\r\n■ ${message}\r\n\r\n`)
+      }
       return
     }
     if (engine === 'claude' && directive?.[1] === 'fail') {

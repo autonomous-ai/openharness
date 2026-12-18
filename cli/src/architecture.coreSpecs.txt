@@ -34,9 +34,11 @@ backendSocket.spec.ts
 backendSocket.toolWatch.spec.ts
 cable/cableHost.spec.ts
 cable/cableVoice.spec.ts
+cable/cableVoiceStream.spec.ts
 cable/devWatch.spec.ts
 cable/dialCodexPluginSetup.spec.ts
 cable/dialSetup.spec.ts
+cable/dialogLines.spec.ts
 cable/hosts/cmuxCli.spec.ts
 cable/hosts/codexAppThreads.spec.ts
 cable/hosts/codexQueue.spec.ts
@@ -548,6 +550,7 @@ lib/databaseHistory.spec.ts
 lib/deleteAgentFallback.spec.ts
 lib/deleteSecretFile.spec.ts
 lib/dialUsageContract.spec.ts
+lib/dialogLines.spec.ts
 lib/discoveryScripts.spec.ts
 lib/e2ee/accountTrust.spec.ts
 lib/e2ee/deviceLogStore.spec.ts
@@ -641,6 +644,7 @@ lib/hostTheme.spec.ts
 lib/initialLaunch.golden.spec.ts
 lib/installedCopy.spec.ts
 lib/keepAbandonedConversation.spec.ts
+lib/keptStarters.spec.ts
 lib/launchArgs.spec.ts
 lib/launchModel.spec.ts
 lib/launchOverrides.spec.ts
@@ -828,6 +832,7 @@ lib/sqliteThread.spec.ts
 lib/startEnvironment.spec.ts
 lib/startIfDown.spec.ts
 lib/startReport.spec.ts
+lib/starterStops.spec.ts
 lib/stopAgentService.spec.ts
 lib/stoppedAgents.spec.ts
 lib/subscriptionModel.spec.ts
@@ -955,6 +960,7 @@ lib/wsLiveness.spec.ts
 localWsServer.spec.ts
 loginForceRace.spec.ts
 masterProcess.spec.ts
+messages/closeChildren.spec.ts
 messages/command.spec.ts
 messages/inbox.spec.ts
 messages/keySend.spec.ts

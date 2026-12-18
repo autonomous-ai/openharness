@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { heardClip } from './__fixtures__/heardClip.js'
 import { CableFleet as SourceFleet, testDialDiscovery, type CableFleetOptions, type EyeDock } from './cableFleet.js'
 import { CableSession, SHOWN_ONLY_PREFIX, type CableHost, type CablePort } from './cableSession.js'
@@ -495,6 +495,58 @@ describe('the computer locked (#5553)', () => {
     const f = fixture()
     await f.fleet.sleep()
     expect(f.host.log).toHaveBeenCalledWith('cable: lock sleep · dials=0')
+  })
+})
+
+// A Pro's Status and Needs me on a held pet (#5643): each ask a line of the fleet's log with no dial's id, as the glass is
+// counted, and never its agent or the agent's name.
+describe("a Pro's ask (#5643)", () => {
+  it('is counted untagged, by its kind and outcome alone', async () => {
+    const f = fixture()
+    f.host.listAgents = async () => [{ id: 'agent-7f3c', name: 'Payroll secrets', engine: 'codex' }]
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, round] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', swarms: 'members-v1' })
+      round.say({ t: 'hello', product: 'harness', mac: round.path, fw: 'fixture', proto: 3 })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      expect(pro.sent.filter(m => m.t === 'agent').map(m => m.id)).toEqual(['agent-7f3c'])
+      const before = vi.mocked(f.host.log).mock.calls.length
+      const answers = () => pro.sent.filter(m => m.t === 'ask.done')
+      pro.say({ t: 'ask', agentId: 'agent-7f3c', ask: 'status' })
+      await vi.waitFor(() => expect(answers()).toHaveLength(1))
+      // Refused for an agent the Pro was not sent: no clock to beat, as a repeat within 5 s would be.
+      pro.say({ t: 'ask', agentId: 'gone-1', ask: 'needs' })
+      await vi.waitFor(() => expect(answers()).toHaveLength(2))
+      expect(vi.mocked(f.host.sendTurn).mock.calls.map(([agent, text]) => [agent, text.split(':')[0]])).toEqual([['agent-7f3c', 'Status update']])
+      const lines = vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line)
+      expect(lines.filter(line => line.startsWith('cable: ask'))).toEqual(['cable: ask status · sent', 'cable: ask needs · refused'])
+      for (const line of lines) expect(line).not.toMatch(/agent-7f3c|gone-1|Payroll/)
+    } finally { await f.fleet.stop() }
+  })
+
+  // The sent lines are the measure: each is written, and the session's four a second bounds them.
+  it('two asks typed to two agents within a second write two lines', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const f = fixture()
+    f.host.listAgents = async () => [{ id: 'a', name: 'A', engine: 'codex' }, { id: 'b', name: 'B', engine: 'codex' }]
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', swarms: 'members-v1' })
+      await vi.waitFor(() => expect(pro.sent.some(m => m.t === 'agents.end')).toBe(true))
+      const before = vi.mocked(f.host.log).mock.calls.length
+      pro.say({ t: 'ask', agentId: 'a', ask: 'status' })
+      pro.say({ t: 'ask', agentId: 'b', ask: 'status' })
+      // Drained, never waited for: vi.waitFor moves the held clock at each poll.
+      for (let i = 0; i < 50 && pro.sent.filter(m => m.t === 'ask.done').length < 2; i++) await new Promise(r => setTimeout(r, 0))
+      expect(vi.mocked(f.host.sendTurn).mock.calls.map(([agent]) => agent)).toEqual(['a', 'b'])
+      expect(vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line).filter(line => line.startsWith('cable: ask')))
+        .toEqual(['cable: ask status · sent', 'cable: ask status · sent'])
+    } finally { await f.fleet.stop() }
   })
 })
 

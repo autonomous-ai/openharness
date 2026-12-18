@@ -180,6 +180,28 @@ void main() {
     );
   });
 
+  test('search finds a dialog by its line (#5694)', () {
+    app.machineStates['m']!.blockedAgents['a0'] = PendingQuestion(
+      machineId: 'm',
+      agentId: 'a0',
+      requestId: 'd_x',
+      answerKey: '',
+      prompt: '',
+      options: const [],
+      multi: false,
+      since: DateTime(2026, 12, 18),
+      dialog: 'trust',
+      dialogLine: 'Trust this folder?',
+    );
+    expect(
+      visibleHarnessSessions(
+        harnessSessions(app),
+        query: 'trust folder',
+      ).single.agent.id,
+      'a0',
+    );
+  });
+
   test('inventory deduplicates views, searches context, and sorts deterministically', () async {
     await app.addAgentToSwarm('m', 'a0');
     app.newSwarm(name: 'Second view');

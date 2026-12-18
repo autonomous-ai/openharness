@@ -168,13 +168,16 @@ class AgentAnnouncer {
   /// One turn ended, and the daemon says how loudly on the `turn_summary`
   /// after it ([tierDecided]). The notice waits for that, at most [tierWait];
   /// an end that is not news waits for nothing. Where the person is, is read
-  /// when it goes.
+  /// when it goes. [dialogOpen]: the agent is still on an engine's dialog,
+  /// which outlives its turn until the daemon closes it, so its mark stays and
+  /// no "done" is told over it.
   void turnEndedAwaitingTier(
     NoticeAgent agent,
     TurnEnd end, {
     required bool Function() watching,
+    bool dialogOpen = false,
   }) {
-    questionClosed(agent.ref);
+    if (!dialogOpen) questionClosed(agent.ref);
     _awaitingTier.remove(agent.ref)?.timer.cancel();
     if (_teams(agent.ref)) return;
     if (!isNewsEnd(end)) {

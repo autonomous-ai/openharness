@@ -466,7 +466,7 @@ export function tabLabel(tab: { name: string; named: boolean }): string {
  *  `harness send`'s list, so the note stays its tabmates' size however large the account. */
 export const moreLine = (more: number): string => `${more} more in other tabs: \`harness send\` lists them.`
 
-/** The most harnesses `harness send` alone names (the spec's section 8): the desk holds 24 tabs of 64 panes, and every
+/** The most harnesses `harness send` alone names (the spec's section 8): the desk holds 24 tabs of 128 panes, and every
  *  name is in the agent's context from then on. */
 export const LIST_MAX = 200
 

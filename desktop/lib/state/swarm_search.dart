@@ -1283,11 +1283,11 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   int get capacity {
-    if (placement == HarnessPlacement.newTab) return AppNotifier.maxPanes;
+    if (placement == HarnessPlacement.newTab) return app.harnessRoom(null);
     final target = app.swarms
         .where((swarm) => swarm.id == targetId)
         .firstOrNull;
-    return target == null ? 0 : AppNotifier.maxPanes - target.panes.length;
+    return target == null ? 0 : app.harnessRoom(target);
   }
 
   bool get canAccept => canSubmit(selected);
@@ -1388,7 +1388,7 @@ class SwarmSearchController extends ChangeNotifier {
                 swarm.id == targetId &&
                 !swarm.isUtility &&
                 !swarm.isOrchestrator &&
-                swarm.panes.length < AppNotifier.maxPanes,
+                !app.tabFull(swarm),
           )) &&
       (split == null || app.isPaneSplitCurrent(split!));
 
@@ -1603,11 +1603,8 @@ class SwarmSearchController extends ChangeNotifier {
           return SwarmDestination(
             id: session.id,
             title: session.agent.displayName,
-            // A dialog's wait has no words (#5479): its state alone.
-            detail: [
-              session.status,
-              session.question!.prompt,
-            ].where((part) => part.isNotEmpty).join(' · '),
+            // A dialog's wait reads its line, never its empty prompt (#5694).
+            detail: '${session.status} · ${session.question!.line}',
             machineLabel: session.machine.machine.displayName,
             terminalDetail:
                 '${session.status} · ${session.machine.machine.displayName}',
@@ -1622,7 +1619,7 @@ class SwarmSearchController extends ChangeNotifier {
             current: original?.current ?? false,
             searchFields: [
               ...?original?.fields,
-              session.question!.prompt,
+              session.question!.line,
               session.machine.machine.displayName,
               session.status,
             ],
@@ -2555,7 +2552,7 @@ class SwarmSearchController extends ChangeNotifier {
                       swarm.id == targetId &&
                       !swarm.isUtility &&
                       !swarm.isOrchestrator &&
-                      swarm.panes.length < AppNotifier.maxPanes,
+                      !app.tabFull(swarm),
                 ))
       : !navigating &&
             history == null &&
@@ -2576,8 +2573,7 @@ class SwarmSearchController extends ChangeNotifier {
                               swarm.id == targetId &&
                               !swarm.isUtility &&
                               !swarm.isOrchestrator &&
-                              swarm.panes.length + _missingCount(row) <=
-                                  AppNotifier.maxPanes,
+                              _missingCount(row) <= app.harnessRoom(swarm),
                         )));
 
   SwarmSearchSelection? addHere() => adding || isGroupMode || isHelpMode

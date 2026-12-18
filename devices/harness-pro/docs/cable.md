@@ -41,10 +41,12 @@ Full key list, in the order the Pro sends it:
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
+| `voiceStream` | `"v1"` | capability: the Pro's Talk draws the turn's words while it is spoken (`voice.partial`, #5666); behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`, which the Max's build sets to 0, so the Max never sends it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
-A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does.
+A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does, and no
+`voiceStream`.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.
@@ -67,6 +69,7 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 | `wake: "v1"` | the `wake` frame | `{t:"wake"}`, no fields, no reply. Below. No welcome feature. |
 | `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
+| `voiceStream: "v1"` | a Talk turn may stream; the `voice.partial` frame | `{t:"voice.partial", uploadId, n, text, stable, cut, state}`. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -92,8 +95,8 @@ daemon to dial. It is the whole list, replaced on arrival: sent at attach after 
 sends none. The rows that words took (the one a Voice answered, all of that agent's for plain words) are gone before that
 voice's `voice.transcript`, or that draft's `draft.state`. A press of a card that is refused (no card to pin, a `clarify`
 the daemon looked at) is answered after the list, in case the frame that took the card was lost. The dial takes the frame
-only once its welcome lists `needs`. A Pro that says it gets at most 14 names in all (`needsText` and `needsIgnore`
-among them), depending on the host, under the 16 its firmware reads.
+only once its welcome lists `needs`. A Pro that says it gets at most 15 names in all (`needsText`, `needsIgnore` and
+`ask` among them), depending on the host, under the 16 its firmware reads.
 
 | Field | Type | Limit | Meaning |
 |---|---|---|---|
@@ -145,7 +148,7 @@ nothing was asked, so the words go as they are, unquoted; its row goes once they
 question or a menu types nothing and answers `Not sent. Answer on the computer.`, the row kept.
 
 **`needs.text`: a card's whole text** (docs/plans/2026-12-02-notice-long-design.md). `welcome.features` lists
-`needsText` only beside `needs` (at most 14 names in all to a Pro, depending on the host). The dial then asks, by
+`needsText` only beside `needs` (at most 15 names in all to a Pro, depending on the host). The dial then asks, by
 row id, for the whole text of the page on the glass and of the next page, and draws the row's `text` until it lands.
 
 | Message | Field | Type | Limit | Meaning |
@@ -166,7 +169,7 @@ The person knows, and wants the row gone without sending the agent anything.
 
 | | |
 |---|---|
-| Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (14 names at most to a Pro) |
+| Feature | `needsIgnore` in `welcome.features`, beside `needs` and `needsText` (15 names at most to a Pro) |
 | Message | `needs.ignore` (dial to daemon): `{t:"needs.ignore", id}`, `id` 1..15 B, a row of the last `needs` frame sent to that dial |
 | Answer | that dial's `needs` list, at once, whether the press was taken or refused as unknown (as a refused `clarify` is answered), so a lost frame or a refused press never leaves the Pro without the row. A press refused as too fast gets no answer of its own: the presses refused in a second are answered with one list as it ends |
 
@@ -256,6 +259,55 @@ What the daemon does with it on:
   subagent's start, a further Stop, a failure or a yes says that the turn went on. A notice sent while it waits on a
   prompt rings as that closes. Another agent, and a session a Harness pane holds, ring as ever.
 
+**`ask` and `ask.done`: the pet's two asks** (#5643). Two questions the person asks an agent every day, a hold on its
+pet away on the Pro: **Status** (a checklist: where its tasks stand) and **Needs me** (a raised hand: what waits on the
+person). The Pro sends only which one; the words the agent gets are the daemon's, so they change with no firmware
+update.
+
+| | |
+|---|---|
+| Feature | `ask` in `welcome.features`, beside `resync`, to a Pro or a Max (`board: "pro"` or `"max"`); 15 names at most to a Pro. A welcome without it (an older daemon) turns the hold off: a hold on the pet is then a press like any other |
+| Message | `ask` (dial to daemon): `{t:"ask", agentId, ask}`, no other field. `agentId` an agent of the list the daemon last sent that dial, `ask` `"status"` or `"needs"` |
+| Answer | `ask.done` (daemon to dial): `{t:"ask.done", agentId, ask, ok}`, `agentId` and `ask` as asked, `ok` a bool: `true`, the agent was sent its words |
+
+The daemon answers every ask it takes, with `ok: false` for an agent not in the list it last sent that dial, a second
+ask for the same agent within 5 s, or a send the host refused or that threw. It answers nothing for an ask before the
+welcome, from a dial whose welcome did not name `ask`, or for a malformed frame, such as an `agentId` over 64 B.
+
+On the Pro (`app/pod_glue.c`, `pod_ui_asks_on`):
+
+- **The hold.** A finger that comes down on the pet and stays within 24 px of where it came down for 1 s
+  (`POD_ASK_HOLD_MS`) opens the two: on the agent's room, resting or working, fanned above the pet as its thought; on
+  its Recap, beside the small pet in its name's place. That contact records nothing and does nothing more. A quick tap
+  on the pet talks, as a tap anywhere in the room; a press anywhere else records as ever; a swipe or a drag that starts
+  on the pet swipes or scrolls as ever. No hold where a tap would record nothing: on an agent that asks (its question
+  waits on the person), whose machine is offline or whose app takes no voice (its tap says where to see it), nor on one
+  the voice gate refuses (a terminal pane, a computer to link). None while the update, a Needs you card, Talk or the
+  rest screen is up, nor with the link down, nor while the last ask waits for its answer (one at a time), nor while a
+  voice is out, recording or sent and waiting for its result, its screen gone or not.
+- **Open.** They stay open after the lift. A tap on one sends its `ask` for the agent on the glass, the button pressed
+  while the finger is on it; a finger that slides off it before the lift sends nothing, and they stay open. A tap
+  anywhere else closes them and does nothing more, as does one that lands as they close; so do 5 s with no finger on
+  the glass (`POD_ASK_IDLE_MS`), another screen or agent, that agent coming to ask, its machine going offline, its app
+  taking no voice or the voice gate refusing it, a card, the update, the rest screen, the link going down, the glass
+  going dark and a welcome without `ask`.
+- **Sent.** Talk's sending screen shows at once (the pet posting a letter), as a voice's send, until the agent's turn
+  begins or 30 s pass. `ok: true`: the agent shows Working until its turn speaks, as a voice the daemon took.
+  `ok: false`, no answer within 10 s (`POD_ASK_ANSWER_MS`), or an `ask` the link could not take: the ask's own sending
+  screen goes back to the screen it came from, and `Not sent` shows; when the person has moved on to a voice (Talk or
+  a card's Reply, recording or sending), nothing shows over it, only the count and the log say so: a bare `Not sent`
+  would read as the voice's. No voice is out while the ask's sending screen is up, so no voice's result or notice is
+  over it. The link going down forgets the ask: Home, and no `Not sent`, counted as failed. An answer to another
+  agent or ask, or a second one, changes nothing; one that is not whole (an `agentId` empty or of 48 B or more, another
+  `ask`, an `ok` that is not a bool) is dropped as malformed.
+- **Counted** on the glass line, since boot, with no id: `asks=status:N,needs:N,failed:N,closed:N`, the asks the cable
+  took by kind, those that failed and the times the two closed with none sent. `failed` counts every ask that did not
+  reach the agent, a send the link refused too, which is in neither `status` nor `needs`: `ok: false`, the link refusing
+  the send, no answer within 10 s, the link going down while it waits. Each failure also logs one warning, with no id:
+  `ask: failed (refused)`, `(not sent)`, `(no answer)` or `(link)`.
+
+The Max takes the feature and sends no `ask`: it draws no pet to hold.
+
 **`clock: "v1"`: the computer's wall clock** (#4962). The daemon sends it to a device whose hello says `clock`: at
 session up, every 600 s, and when the offset changes. The Pro's Pets read the date for their holiday look (#5141,
 `pod_xmas_on`): none before the first frame. The round dial reads the date alone (#5142). The Max takes it and
@@ -272,7 +324,7 @@ The Pro takes the frame whole or not at all: a field missing, of another type, n
 and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
 
 A `clock` frame the guard or the parser refuses keeps the last clock too; the warning says
-`frame refused by the guard: <clock|other> · <reason> · <n> B` or `frame did not parse: <clock|other> · <n> B`, with no
+`frame refused by the guard: <clock|other>, <reason>, <n> B` or `frame did not parse: <clock|other>, <n> B`, with no
 name, id or text. A link loss keeps the clock; a reboot clears it.
 
 **`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and
@@ -313,8 +365,28 @@ the locked minute, never because nobody touched it.
   `glass` keeps its own idle sleep.
 
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
-the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`.
+the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`,
+then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
 The Max takes both frames and ignores them.
+
+**`voiceStream: "v1"`: the words while you speak** (#5666, docs/plans/2026-12-18-pro-voice-stream-design.md section
+5.2). The daemon may stream a Talk turn (not a card's Reply) of a device whose hello says it and `board: "pro"`, and
+sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` while it is spoken and until its `voice.transcript`:
+`n` 1, 2, 3 … per turn; `text` the whole visible tail, at most 400 UTF-8 bytes, cut at a word from the front (`cut` true
+then); `stable` the UTF-8 bytes of `text` confirmed, on a character boundary; `state` `"live"`, or `"batch"` once the
+stream failed and today's batch path finishes the turn. The Pro checks it in `pro_cable.c` and keeps one 512-byte
+buffer: another upload's partial is dropped (a `voice.abort` ends the open upload, so its late frames are dropped too);
+one of the wrong shape (no whole `n` of 1 or more, no string `text`, no whole `stable` of 0 or more, another `state`) is
+dropped and counted as bad; `text` is cut at the last whole character before a byte that is not UTF-8, its control bytes
+read as spaces, and past 511 bytes only its newest words are kept; `stable` is clamped to the text. Talk draws it
+(pod_nav.c) for the upload it opened, bound as it opens and before its `voice.begin` goes out, so the last turn's late
+partial never lands on it; a partial outside Talk, for another upload, or whose `n` is not past the last it took, is
+dropped, and one with no words before any changes nothing. In the same way a `voice.transcript` or `voice.error` that
+names another upload than the one opened last never ends the open voice (`pro_app_voice_result`). Its confirmed bytes
+are ink and the rest grey; after the stop tap all of it is ink; on `"batch"` the words not confirmed stay grey. `cut` is
+not read. `voice.transcript`'s `text`, when the turn showed live words, is drawn whole in ink for 400 ms before the sent
+scene. A Pro that gets no partial (an older daemon) draws today's screen, and an ask's sending screen (#5643) shows no
+words.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The
@@ -327,8 +399,8 @@ still does. So `agents.end` can say `tab: ""` while the last `swarms` still hold
 when the last `agents.end` has a non-empty `tab`, or the last `swarms` holds a tab. A device without `members-v1` (the
 round dial) gets an empty `swarms` on an app's ring, as before.
 
-**Welcome size.** With `appFilter`, `questionTier` and `needs`, the welcome to a Pro lists at most 14 names in `features`
-(past 16 the firmware reads none of them, `cable_features.c`).
+**Welcome size.** With `appFilter`, `questionTier`, `needs` and `ask`, the welcome to a Pro lists at most 15 names in
+`features` (past 16 the firmware reads none of them, `cable_features.c`).
 
 Order of arrival the firmware tolerates: any. Every field above is optional on the device side; a missing one
 leaves the Pod showing an empty body, never an error.
@@ -398,11 +470,12 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 `player.overview`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
 `machine.error`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
-`turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
-`voice.error`, `needs`, `needs.text`, `clarify.result`, `toast` (its `text` in the notice pill for 3 s; while a Needs
+`turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript` (and
+its `text`, #5666), `voice.partial`, `voice.error`, `needs`, `needs.text`, `clarify.result`, `ask.done`, `toast` (its
+`text` in the notice pill for 3 s; while a Needs
 you card or Talk is up it waits for them, the newest one only, and one older than 10 s is dropped; one shown ends when a
 card or Talk comes up); and sends `hello`, `machines.list`, `agents.list`,
-`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`,
+`player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`, `ask`,
 `pong`, the voice stream (`replyId` on a Reply's) and `voice.abort` (why "discarded").
 
 ## 6. Open points

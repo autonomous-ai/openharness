@@ -2,8 +2,9 @@
  * A shared harness on the phone, end to end on the real backend (#5592): the member's phone, which has no daemon, opens
  * a harness the owner's account shared with the member through one of the member's own computers, which carries it on
  * its Share relay (sharing/remoteWindows.ts). Two accounts, the owner's daemon and the member's, and the phone
- * (harness/windowPhone.ts), its key paired on the member's daemon. Each step prints its `PASS n` line with codes and
- * counts alone: no account, share, harness or typed word.
+ * (harness/windowPhone.ts), its key paired on the member's daemon. Steps 8-13 are the shared agent's Chat on that
+ * window (#5676): only the turns since the grant began, live, a send by Can control alone, and later sessions. Each step
+ * prints its `PASS n` line with codes and counts alone: no account, share, harness or typed word.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { execFile } from 'node:child_process'
@@ -14,11 +15,12 @@ import { join, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { b64d, b64e, newIdentity } from '../src/lib/e2ee/core.js'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND } from '../src/sharing/protocol.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
 import { LocalClient } from './harness/client.js'
 import { writeE2ee } from './harness/fleet.js'
 import { account, signIn, startRealBackend, type RealBackend } from './harness/realBackend.js'
-import { SelectRefused, WindowPhone } from './harness/windowPhone.js'
+import { SelectRefused, WindowPhone, type WindowFrame } from './harness/windowPhone.js'
 
 const exec = promisify(execFile)
 const owner = account('owner'), member = account('member')
@@ -26,7 +28,11 @@ const phoneKey = newIdentity()
 /** What each side types: distinct words, so a capture or a log line holding one is that keystroke's. */
 const word = (name: string) => `${name}-${randomBytes(3).toString('hex')}`
 const typed = { owner1: word('owner-1'), owner2: word('owner-2'), owner3: word('owner-3'), phoneRo: word('phone-ro'),
-  phoneRw: word('phone-rw') }
+  phoneRw: word('phone-rw'), chatPre: word('chat-pre'), chatPost: word('chat-post'), chatLive: word('chat-live'),
+  chatRo: word('chat-ro'), chatRw: word('chat-rw'), chatNew: word('chat-new'), chatResumed: word('chat-resumed'),
+  chatReopened: word('chat-reopened') }
+/** The words typed in the Chat steps, none of which a log may hold. */
+const chatWords = Object.entries(typed).filter(([key]) => key.startsWith('chat')).map(([, value]) => value)
 /** Step 6: the windows held on the share, half the 16 one computer carries (remoteWindows.ts `REMOTE_WINDOWS_MAX`). */
 const WINDOWS = 8
 const SWITCHES = 5
@@ -41,6 +47,8 @@ let listening18473: string
 const phones: WindowPhone[] = []
 /** The windows step 6 holds open, which step 7 asks on. */
 let held: WindowPhone[] = []
+/** The Can view window steps 8-10 read the Chat on. */
+let chatWindow: WindowPhone
 
 const pass = (line: string) => console.log(`PASS ${line}`)
 const since = (t: number) => `${((Date.now() - t) / 1000).toFixed(1)} s`
@@ -97,6 +105,42 @@ const phoneShows = (phone: WindowPhone, streamId: string, what: string, ms = 30_
 const keyframe = (phone: WindowPhone, streamId: string) => until('the stream\'s keyframe', () =>
   phone.binaries.some((f) => f.streamId === streamId && f.kind === TerminalBinaryKind.keyframe) || null, 30_000, 100)
 const sharingLines = (log: string, what: RegExp) => log.split('\n').filter((line) => what.test(line))
+
+/** The owner's agent as its row is now. */
+const ownerRow = async (): Promise<Record<string, any>> => {
+  const found = (await O.client.request<{ agents: Array<Record<string, any>> }>('agents_list', { includeStopped: true }))
+    .agents.find((a) => a.id === agentId)
+  if (!found) throw new Error('the owner\'s harness is not listed')
+  return found
+}
+/** Until the owner's own history holds [what]: a turn's end is told before its transcript is read back, and the grant's
+ *  mark is the newest turn the history holds (sharing/chat.ts `markOf`). */
+const inHistory = (what: string) => until('the owner\'s history to hold a typed word', async () => {
+  const page = await O.client.request('session_get', { sessionId: (await ownerRow()).sessionId, limit: 5 }, 30_000)
+  return JSON.stringify(page.events ?? []).includes(what) || null
+}, 30_000, 250)
+/** A Chat page as the phone asks it: the owner's `observer_chat_page`, or the relay's own refusal
+ *  (`observer_chat_read_result`). */
+const chatRead = (phone: WindowPhone, ms = 30_000) => phone.request(CHAT_READ, { agentId }, ms,
+  (frame) => frame.type === CHAT_PAGE || frame.type === `${CHAT_READ}_result`)
+/** The phone's send in a shared agent's Chat, answered `observer_chat_send_result`. */
+const chatSend = (phone: WindowPhone, content: string) => phone.request(CHAT_SEND, { agentId, content })
+/** Whether a page's or a push's events hold [what]. */
+const holds = (events: unknown, what: string) => JSON.stringify(events ?? []).includes(what)
+/** The turns a page holds: each begins with the person's message. */
+const turnsIn = (events: unknown) => (Array.isArray(events) ? events : []).filter((event) => event?.type === 'user_message').length
+/** The live pushes a window heard. */
+const pushes = (phone: WindowPhone): WindowFrame[] => phone.frames.filter((f) => f.type === CHAT_EVENTS)
+/** Until a page on [phone] holds [what]: the owner's reads are paced, so this asks once a second. */
+const pageHolding = (phone: WindowPhone, what: string) => until('a Chat page to hold a typed word', async () => {
+  const page = await chatRead(phone)
+  return holds(page.events, what) ? page : null
+}, 30_000, 1_000)
+/** The owner's Chat lines (owner.ts `chatRead`, `refuseChat`; guestStreams.ts `ShareMeasure`). */
+const chatLines = () => sharingLines(O.daemon.log(), /\[share\] (share_chat_|chat )/)
+/** Until the owner's log holds a Chat line with [what]: Share logs it after the frame it counts has left. */
+const chatLogged = (what: string) =>
+  until(`the owner's log to hold ${what}`, () => chatLines().some((line) => line.includes(what)) || null, 10_000, 100)
 
 /** The read of the account's shares list a window costs (gateway/start.ts, the Share relay's list). */
 const SHARES_READ = 'GET /api/harness-shares'
@@ -353,5 +397,180 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
     // Whether a window's terminal reached its per-minute budgets anywhere in the run (remoteWindows.ts `PER_MINUTE`).
     const capped = sharingLines(log, /\[sharing\] remote_window_capped/).length
     pass(`7 · windowed agents_list 0 listed · plain agents_list ${ids.length} own · ${lines.length} remote_window lines fixed · ${matches} name matches over ${names.length} names · ${capped} capped lines · ${since(t)}`)
+  }, 240_000)
+
+  it('8. Chat: a window reads only the turns after its grant\'s mark', async () => {
+    const t = Date.now()
+    await O.client.request('harness_share_remove', { agentId, id: shareId })
+    // Step 3 left the owner's last keys in the composer, unsent: emptied, as a person does, so each message below is a
+    // turn of its own.
+    await O.daemon.tmux.run('send-keys', '-t', pane, 'C-c')
+    await O.client.turn(agentId, typed.chatPre)
+    await inHistory(typed.chatPre)
+    // A grant given after a removal is fresh: its mark is the newest turn now, the one just written (grants.ts).
+    const invited = await O.client.request('harness_share_invite', { agentId, emails: [member.email], days: 7, permission: 'read' })
+    shareId = invited.shares[0].id
+    await O.client.turn(agentId, typed.chatPost)
+    await inHistory(typed.chatPost)
+    chatWindow = await dial()
+    expect(await openWindow(chatWindow, 60_000)).toMatchObject({ readOnly: true })
+    const asked = Date.now()
+    const page = await chatRead(chatWindow)
+    const took = Date.now() - asked
+    expect(page.error).toBeUndefined()
+    expect(holds(page.events, typed.chatPost)).toBe(true)
+    expect(holds(page.events, typed.chatPre)).toBe(false)
+    // Nor any word typed before the grant, in steps 1-3.
+    const typedBefore = [typed.owner1, typed.owner2, typed.owner3, typed.phoneRo, typed.phoneRw]
+    expect(typedBefore.filter((w) => holds(page.events, w))).toEqual([])
+    await chatLogged('[share] share_chat_read')
+    pass(`8 · page ${took} ms · ${turnsIn(page.events)} turns · more=${page.more} · after the mark only · 0 of ${typedBefore.length} words of steps 1-3 · share_chat_read logged · ${since(t)}`)
+  }, 240_000)
+
+  it('9. Chat live: a turn reaches the open window, nothing it read before', async () => {
+    const t = Date.now()
+    const heard = chatWindow.next((f) => f.type === CHAT_EVENTS && holds(f.payload?.events, typed.chatLive), 30_000,
+      'observer_chat_events holding the live turn')
+    const sent = Date.now()
+    await O.client.turn(agentId, typed.chatLive)
+    await heard
+    const took = Date.now() - sent
+    // A push repeats nothing the window read: step 8's turn, after the mark and before its join, is in none. What came
+    // before the mark is behind the join too, so only chatLive.spec.ts can show the mark's own filter.
+    expect(pushes(chatWindow).filter((f) => holds(f.payload?.events, typed.chatPost))).toEqual([])
+    pass(`9 · live turn heard ${took} ms after its send · ${pushes(chatWindow).length} pushes · 0 holding the turn it read · ${since(t)}`)
+  }, 120_000)
+
+  it('10. Chat on Can view: a send is refused and reaches nothing', async () => {
+    const t = Date.now()
+    expect(await chatSend(chatWindow, typed.chatRo)).toMatchObject({ error: 'VIEW_ONLY' })
+    // A request behind the send on the same connection, which the owner answers: had the send gone on, it reached the
+    // owner before this.
+    await answered(chatWindow)
+    expect(await O.daemon.capture(pane)).not.toContain(typed.chatRo)
+    // A Can view window's send never leaves the member's computer: its VIEW_ONLY is the relay's (relay.ts), and the
+    // owner, which logs each one it refuses, logged none. The owner's own refusal is owner.spec.ts's.
+    expect(chatLines().filter((line) => line.includes('chat VIEW_ONLY'))).toEqual([])
+    pass(`10 · send VIEW_ONLY from the member's relay, none logged by the owner · 0 in pane · ${since(t)}`)
+  }, 120_000)
+
+  it('11. Chat on Can control: a send needs control, then lands in the pane and the Chat', async () => {
+    const t = Date.now()
+    // The switch's word reached the open window, so the member's computer lists it Can control for the next (step 2).
+    const told = chatWindow.next((f) => f.type === 'observer_share_changed', 30_000, 'observer_share_changed')
+    await O.client.request('harness_share_invite', { agentId, emails: [member.email], permission: 'write' })
+    await told
+    chatWindow.close()
+    const phone = await dial()
+    expect(await openWindow(phone, 60_000)).toMatchObject({ readOnly: false })
+    expect(await chatSend(phone, typed.chatRw)).toMatchObject({ error: 'NOT_HELD' })
+    const taken = await phone.terminalOpen({ agentId, takeover: true })
+    expect(taken).toMatchObject({ readOnly: false })
+    expect(await chatSend(phone, typed.chatRw)).toMatchObject({ ok: true })
+    await paneShows(typed.chatRw)
+    const page = await pageHolding(phone, typed.chatRw)
+    await chatLogged('[share] share_chat_send')
+    await chatLogged('[share] chat NOT_HELD')
+    // Control goes back with the window, so the owner's own messages below are the owner's.
+    phone.close()
+    pass(`11 · open readOnly=false · send NOT_HELD · takeover · send ok · in pane · page ${turnsIn(page.events)} turns · share_chat_send and chat NOT_HELD logged · ${since(t)}`)
+  }, 240_000)
+
+  it('12. Chat on later sessions: each is live only, a cleared one too', async () => {
+    const t = Date.now()
+    // The turns of the session the grant was marked in: a later session's window neither reads nor is pushed any.
+    const earlier = [typed.chatPre, typed.chatPost, typed.chatLive, typed.chatRw]
+    const pushed = (phone: WindowPhone, words: string[]) =>
+      words.filter((w) => pushes(phone).some((f) => holds(f.payload?.events, w)))
+    // `/clear` starts an empty session, and it too is live only (leader, 2026-12-18): its window reads none of its turns,
+    // before or after one, and hears that turn only live.
+    const before = (await ownerRow()).sessionId
+    await O.daemon.tmux.run('send-keys', '-t', pane, '!clear', 'Enter')
+    const cleared = await until('the owner\'s harness to bind its new conversation', async () => {
+      const row = await ownerRow()
+      return row.sessionId && row.sessionId !== before && row.status === 'active' ? row : null
+    }, 30_000, 250)
+    const fresh = await dial()
+    expect(await openWindow(fresh, 60_000)).toMatchObject({ readOnly: false })
+    const page = await chatRead(fresh)
+    expect(page.error).toBeUndefined()
+    expect(turnsIn(page.events)).toBe(0)
+    const heardNew = fresh.next((f) => f.type === CHAT_EVENTS && holds(f.payload?.events, typed.chatNew), 30_000,
+      'observer_chat_events holding the turn after the clear')
+    await O.client.turn(agentId, typed.chatNew)
+    await heardNew
+    await inHistory(typed.chatNew)
+    const after = await chatRead(fresh)
+    expect(after.error).toBeUndefined()
+    expect(turnsIn(after.events)).toBe(0)
+    expect(holds(after.events, typed.chatNew)).toBe(false)
+    expect(earlier.filter((w) => holds(page.events, w) || holds(after.events, w))).toEqual([])
+    expect(pushed(fresh, earlier)).toEqual([])
+    fresh.close()
+    // Each path that reopens the session with turns written before: live only from then on (laterSessions.ts), none of
+    // its own turns read or pushed. A restore after a reboot is one too, which this run cannot drive: its daemon stops
+    // with the engine's pane alive.
+    const ownTurns: string[] = [typed.chatNew]
+    const reopened: string[] = []
+    for (const [path, said] of [['restart', typed.chatResumed], ['stop and resume', typed.chatReopened]] as const) {
+      if (path === 'restart') {
+        expect((await O.client.request('agent_restart', { agentId }, 90_000)).error).toBeUndefined()
+      } else {
+        expect((await O.client.request('agent_delete', { agentId }, 60_000)).error).toBeUndefined()
+        await until('the owner\'s harness to stop', async () => (await ownerRow()).status === 'stopped' || null, 45_000, 500)
+        expect((await O.client.request('agent_resume', { agentId }, 90_000)).error).toBeUndefined()
+      }
+      const back = await until(`the owner's harness back on its conversation (${path})`, async () => {
+        const row = await ownerRow()
+        return row.status === 'active' && row.sessionId === cleared.sessionId && row.tmuxPane ? row : null
+      }, 60_000, 500)
+      pane = back.tmuxPane
+      const past = [...earlier, ...ownTurns]
+      const phone = await dial()
+      expect(await openWindow(phone, 60_000)).toMatchObject({ readOnly: false })
+      const read = await chatRead(phone)
+      expect(read.error).toBeUndefined()
+      expect(turnsIn(read.events)).toBe(0)
+      expect(past.filter((w) => holds(read.events, w))).toEqual([])
+      const heard = phone.next((f) => f.type === CHAT_EVENTS && holds(f.payload?.events, said), 30_000,
+        `observer_chat_events holding the turn after ${path}`)
+      await O.client.turn(agentId, said)
+      await heard
+      expect(pushed(phone, past)).toEqual([])
+      phone.close()
+      ownTurns.push(said)
+      reopened.push(`${path}: page ${turnsIn(read.events)} turns, live heard`)
+    }
+    pass(`12 · cleared: pages ${turnsIn(page.events)} and ${turnsIn(after.events)} turns, its turn heard live only · ${reopened.join(' · ')} · 0 earlier turns read or pushed · ${since(t)}`)
+  }, 420_000)
+
+  it('13. Chat after a revoke: the window ends, and no log holds a word of it', async () => {
+    const t = Date.now()
+    const phone = await dial()
+    expect(await openWindow(phone, 60_000)).toMatchObject({ readOnly: false })
+    expect((await chatRead(phone)).error).toBeUndefined()
+    const closed = phone.next((f) => f.type === 'shared_window_closed', 60_000, 'shared_window_closed')
+    await O.client.request('harness_share_remove', { agentId, id: shareId })
+    const code = String((await closed).payload?.code)
+    expect(['ACCESS_REMOVED', 'SHARING_ENDED']).toContain(code)
+    const fresh = await dial()
+    expect(await openWindow(fresh, 60_000)).toMatchObject({ error: 'SHARING_ENDED' })
+    phone.close(); fresh.close()
+    const ownerLog = O.daemon.log(), memberLog = M.daemon.log()
+    const said = chatWords.reduce((total, w) => total + ownerLog.split(w).length - 1 + memberLog.split(w).length - 1, 0)
+    expect(said).toBe(0)
+    // The owner's Chat lines are fixed words, and step 7's count of names on the member's computer still holds.
+    const lines = chatLines()
+    expect(lines.filter((line) => !/\[share\] (share_chat_(read|send|refused)|chat [A-Z_]+)$/.test(line.trimEnd()))).toEqual([])
+    const windowLines = sharingLines(memberLog, /\[sharing\] remote_window_/)
+    const fixed = /\[sharing\] remote_window_(opened|owed_capped|refused [A-Z_]+|closed [A-Z_]+|capped [a-z]+)$/
+    expect(windowLines.filter((line) => !fixed.test(line.trimEnd()))).toEqual([])
+    const names = [owner.email, owner.id, agentName, shareId, ...Object.values(typed)].filter((name) => name.length >= 4)
+    const matches = names.reduce((total, name) => total + memberLog.split(name).length - 1, 0)
+    expect(matches).toBe(0)
+    // A window's Chat stays inside its budget (remoteWindows.ts `PER_MINUTE.chat`) through every step.
+    const capped = sharingLines(memberLog, /\[sharing\] remote_window_capped chat/).length
+    expect(capped).toBe(0)
+    pass(`13 · closed ${code} · new open SHARING_ENDED · ${said} chat words in 2 logs · ${lines.length} chat lines fixed · ${matches} name matches over ${names.length} names · ${capped} chat capped · ${since(t)}`)
   }, 240_000)
 })

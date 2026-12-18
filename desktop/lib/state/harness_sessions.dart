@@ -202,7 +202,7 @@ List<HarnessSession> visibleHarnessSessions(
       row.project?.cwd,
       row.project?.branch,
       row.status,
-      row.question?.prompt,
+      row.question?.line,
     ].whereType<String>().join(' ').toLowerCase();
     return terms.every(text.contains);
   }).toList();

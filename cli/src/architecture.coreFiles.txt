@@ -336,6 +336,7 @@ lib/deleteAgentFallback.ts
 lib/deleteSecretFile.ts
 lib/deletedSessions.ts
 lib/dialogEnd.ts
+lib/dialogLines.ts
 lib/engineBin.ts
 lib/engineExitOption.ts
 lib/engineHomes.ts

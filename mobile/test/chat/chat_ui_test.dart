@@ -191,6 +191,115 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a composer with no Stop keeps Send in its place while the agent works',
+    (tester) async {
+      setPhone(tester, largePhone);
+      final sent = <String>[];
+      await tester.pumpWidget(
+        phoneApp(
+          Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ChatComposer(
+                working: true,
+                onSend: (text) async {
+                  sent.add(text);
+                  return true;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byTooltip('Stop'), findsNothing);
+      expect(find.byTooltip('Send'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'look at the logs');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pump();
+      expect(sent, ['look at the logs']);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'a read-only question shows the question and Answer in terminal, never its answers',
+    (tester) async {
+      setPhone(tester, largePhone);
+      final conversation = ChatConversation(
+        read: (_) async => (
+          events: const <Map<String, dynamic>>[],
+          hasMore: false,
+          oldestCursor: null,
+        ),
+      );
+      await conversation.open();
+      const question = QuestionPaneView(
+        question: 'Do you want to proceed?',
+        rows: [
+          QuestionPaneRow(number: '1', label: 'Yes', checked: false),
+          QuestionPaneRow(number: '2', label: 'No', checked: false),
+        ],
+        multi: false,
+        enterSubmits: false,
+        partial: false,
+      );
+      var inTerminal = 0;
+      await tester.pumpWidget(
+        phoneApp(
+          ChatTranscriptView(
+            conversation: conversation,
+            question: question,
+            questionReadOnly: true,
+            onAnswer: (_, _) => fail('a read-only question is never answered'),
+            onAnswerInTerminal: () => inTerminal++,
+          ),
+        ),
+      );
+      await frames(tester);
+
+      expect(find.text('Do you want to proceed?'), findsOneWidget);
+      expect(find.text('1. Yes'), findsNothing);
+      expect(find.text('2. No'), findsNothing);
+      await tester.tap(find.text('Answer in terminal'));
+      expect(inTerminal, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    "a chat the owner's Harness cannot give says to update it, with no Retry",
+    (tester) async {
+      setPhone(tester, largePhone);
+      var reads = 0;
+      final conversation = ChatConversation(
+        read: (_) async {
+          reads++;
+          throw const ChatUnavailable();
+        },
+      );
+      await conversation.open();
+      expect(conversation.load, ChatLoad.unavailable);
+      await tester.pumpWidget(
+        phoneApp(ChatTranscriptView(conversation: conversation)),
+      );
+      await frames(tester);
+
+      expect(
+        find.text("Update Harness on the owner's computer"),
+        findsOneWidget,
+      );
+      expect(find.byType(ChatNotice), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(reads, 1);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('+ offers the ways in on one card, and a pick closes it first', (
     tester,
   ) async {

@@ -8,6 +8,7 @@ import 'package:harness_mobile/state/pending_question.dart';
 import 'package:harness_mobile/state/terminal_pane.dart';
 
 import '../agent_pager_fixture.dart';
+import '../support/cli_dialog_lines.dart';
 
 void main() {
   test('the daemon watches questions, turns and failed starts', () {
@@ -54,6 +55,38 @@ void main() {
     seen = observeDaemon(app);
     expect(seen.watch.failing, isEmpty);
   });
+
+  // A dialog is the engine's own screen: the face says the line its daemon
+  // sent, as it says a question's words (#5694).
+  for (final MapEntry(key: kind, value: line) in cliDialogLines().entries) {
+    test('the daemon counts a $kind dialog as waiting, by its line', () {
+      final app = pagerApp(PagerConn());
+      addTearDown(app.dispose);
+      final machine = app.stateOf('m')!;
+      final second = machine.agents[1].id;
+      PendingQuestion dialog({String? line}) => PendingQuestion.fromPayload(
+        machineId: 'm',
+        agentId: second,
+        payload: {
+          'requestId': 'd_$kind',
+          'questions': <Object>[],
+          'dialog': kind,
+          'line': ?line,
+        },
+        now: DateTime(2026),
+      )!;
+
+      machine.blockedAgents[second] = dialog(line: line);
+      var seen = observeDaemon(app);
+      expect(seen.watch.needs, {'m/$second#d_$kind'});
+      expect(seen.facts.waiting.single.q, line);
+
+      // A daemon from before #5694 sends no line.
+      machine.blockedAgents[second] = dialog();
+      seen = observeDaemon(app);
+      expect(seen.facts.waiting.single.q, 'Needs you');
+    });
+  }
 
   test('a harness open here that failed to start is a failure', () {
     final app = pagerApp(PagerConn());

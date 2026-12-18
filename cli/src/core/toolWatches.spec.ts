@@ -115,6 +115,10 @@ describe('a tool\'s watch on the harnesses it named', () => {
     expect(watches.watch('local:more', true, ['a'])).toEqual({ ok: true })
   })
 
+  it('lets every harness one watch can follow wait on its own (#5656)', () => {
+    expect(TOOL_WATCHES_MAX).toBeGreaterThan(TOOL_WATCH_MAX_AGENTS)
+  })
+
   it('forgets a connection that closed, or that a frame could not reach', () => {
     const { watches, sent, close } = setup()
     watches.watch('local:t', true, ['a'])

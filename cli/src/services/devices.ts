@@ -30,7 +30,7 @@ import { CableFleet, testDialDiscovery, type CableFleetOptions } from '../cable/
 import { createEye } from '../cable/eye/eye.js'
 import { isLocalOnly } from '../lib/cardUpdate.js'
 import { TurnStats, type TurnStatsFields } from '../cable/turnStats.js'
-import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, type CableHostWiring } from '../cable/cableHost.js'
+import { cableEventFor, cableStepFor, cableQuestionCloseFor, cableQuestionFor, DaemonCableHost, VOICE_STREAM_FILE, type CableHostWiring } from '../cable/cableHost.js'
 import { CableSession, NOTICE_KEY, SHOWN_ONLY_PREFIX, type DialStatus, type FollowCause, type SendOutcome } from '../cable/cableSession.js'
 import { createDialUsage, waitingAgent, waitingOutcome, type DialAgent, type DialUsage } from '../cable/dialUsage.js'
 import { dialogLine } from '../cable/dialogLines.js'
@@ -196,6 +196,9 @@ export interface DevicesDeps {
   onCoreGone?: (run: () => void) => void
   /** Called with what this part runs as the core's first view lands. Absent inside the core's process, as `agentsRead`. */
   onFirstView?: (run: () => void) => void
+  /** Called with a function this part runs each time its link to the core connects, the first time too. Absent inside the
+   *  core's process, which is always connected. */
+  onCoreConnected?: (run: () => void) => void
   /** An agent's conversation token totals, read fresh (not the 15 s cache); null when unknown or remote.
    *  Defaults to the core's `usageFresh`. */
   readUsage?: (agentId: string) => Promise<{ input?: number; cached?: number; output?: number } | null>
@@ -1705,6 +1708,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     signedIn: () => core.account.signedIn(),
     accessToken: (opts) => core.account.accessToken(opts),
     environment: () => core.account.environment(),
+    voiceStreamFile: join(core.dataDir, VOICE_STREAM_FILE),
     transcribe: deps.transcribe,
     watching: (on) => {
       core.clients.dialWatching(on)
@@ -2574,6 +2578,28 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  Whether it was: said again, the same or the next in its place, since its turn last started. The core's watcher says
    *  it as a turn takes the row over, and owns its close (toCable). */
   const queuedOpen = new Map<string, boolean>()
+  /** The agents whose open question was asked while the devices had them stopped or idle, and whether a failure the
+   *  core told since shows it was read with a turn whose start the recaps have yet to tell (#5682): the core tells a
+   *  failure as it reads it, the recaps that turn's start a round trip later, seconds under load. That start is the
+   *  question's own turn's, which it outlives; the next is another turn's. Never set by a stop alone: a menu drawn
+   *  after one goes at the next start. A turn that does not fail gives the devices no such sign, so its late start
+   *  still drops the row: that is left to the core's own read of its open question (#5687). */
+  const askedStopped = new Map<string, boolean>()
+  /** The agents whose turn runs as the core's cards come (toCable): from a working card not behind a failure told
+   *  ahead to that turn's done or failure, or the agent's delete (a resumed one keeps its id), at most RANG_MAX, the
+   *  oldest out first. Not `began`, set as the card's turn in the agent's queue comes: behind the last turn's done,
+   *  which waits on its token read (TOKENS_WAIT_MS) while a dial wants stats, a dialog asked in a turn told started
+   *  read as asked stopped, and its failure kept the row through the next start (#5682). */
+  const turnsRunning = new Set<string>()
+  /** A question or dialog of that agent's is announced. One asked again, or after another, with no start between, is of
+   *  the same stretch as that one, so the mark a failure set stays. Read from the turn the devices know runs
+   *  (`turnsRunning`), not the dial's state: a question's close draws an idle agent working there, which hid a retry's
+   *  nudge read after Codex's closed one, and a failure leaves `error`, which cleared the mark as the core said the
+   *  same dialog again before the late start. */
+  const noteAsked = (agentId: string): void => {
+    if (turnsRunning.has(agentId)) askedStopped.delete(agentId)
+    else if (!askedStopped.has(agentId)) askedStopped.set(agentId, false)
+  }
   const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
     inOrder(agentId, () => { void cable[question.quiet ? 'hold' : 'question'](agentId, question.id, question.questions) })
@@ -2976,7 +3002,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'open') {
       for (const m of machines.list().machines) if (m.state === 'ready') remote.back(m.machineId)
     } else if (event.kind === 'gone') remote.lost(event.machineId)
-    else remote.back(event.machineId)
+    else {
+      remote.back(event.machineId)
+      syncs.alive(event.machineId)
+    }
   }))
   machines.onOnline((machineId) => part.call('dial', () => {
     remote.back(machineId)
@@ -4717,8 +4746,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     .catch((error: unknown): null => { log(`[devices] listener not opened · ${errorKind(error)}`); return null })
 
   let stopped = false
-  // The account's dial hosts as machines.json names them at the start.
+  // The account's dial hosts as machines.json names them at the start. In a process of their own the devices start before
+  // their link to the core is up, and the lane's token is the core's: that first hold failed with TOKEN_UNAVAILABLE on the
+  // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
+  deps.onCoreConnected?.(() => part.call('dial', () => { if (!stopped) followHosts() }))
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
   else if (!listening) cable.start()
   else {
@@ -4852,6 +4884,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       const { said, rang } = dialogRang(agentId, requestId, dialogLine(dialog), dialog)
       // A wait on the person in a Harness pane, rung as its question is.
       if (rang) questionRang(agentId, requestId)
+      noteAsked(agentId)
       cableHost.harness.noteCard(agentId, 'question')
       log(`[device] dialog · ${dialog} · ${said}`)
       return
@@ -4878,6 +4911,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         questionAnswered(agentId, open!)
       }
       questionAsked(agentId, requestId, follows)
+      noteAsked(agentId)
       cableHost.harness.noteCard(agentId, 'question')
       // Counted only when it rings a dial that says `needs`: the core says it again as a dial comes ('same'). The log
       // names what became of its row, never its words.
@@ -4896,7 +4930,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
-    const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string } }
+    const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string; unstreamed?: boolean } }
     if (ran.payload?.kind === 'reply_text' && ran.agentId) {
       const update = (ran.payload as { update?: unknown }).update
       if (typeof update === 'string' && update) { latestUpdate.set(ran.agentId, update); replyText(ran.agentId, update) }
@@ -4904,15 +4938,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (ran.payload?.kind === 'turn_started' && ran.agentId) {
       const agentId = ran.agentId
-      turnEngine(agentId)
+      // A start no device streams (lib/commander.ts emit) reads no engine and no tokens, as before it was told (#5681).
+      if (!ran.payload.unstreamed) turnEngine(agentId)
       const over = behindEnd(agentId, 'start')
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
       part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
-      count((usage) => usage.turnStarted(agentId))
+      if (!ran.payload.unstreamed) count((usage) => usage.turnStarted(agentId))
       // Not the start of the turn that failed, told after its failure (Review Focus 4). Whose start it is only the core
       // knows: the person's when its tile is on the window in front (decided question 1).
-      if (!over) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
+      if (!over && !ran.payload.unstreamed) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
       // is sent now, as at its close. Not a queued one said again for this start (#5520): Codex sends its answer back at
       // once, between tool calls, which ends the turn and starts the next in one batch while it still holds the call's
@@ -4920,10 +4955,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // this start, and owns its close (lib/questionController.ts endTurn, start): it sends the next in its place, or the
       // close once the pane shows the block gone for two reads. Its row, its wait, its ring and the notice behind it stay
       // until then. One not said again was left by a close that never came, from a core that went (the devices outlive
-      // it): it goes now, as before, and outlives one turn at most (core review M1).
-      const kept = queuedOpen.get(agentId) ? questionsOpen.get(agentId) : undefined
-      if (kept) queuedOpen.set(agentId, false)
-      else queuedOpen.delete(agentId)
+      // it): it goes now, as before, and outlives one turn at most (core review M1). One read with this start's own
+      // turn, told failed before it (askedStopped), stays: its dialog still waits, and goes at the next start if no
+      // close came.
+      const ahead = askedStopped.get(agentId) === true || (over && askedStopped.has(agentId))
+      askedStopped.delete(agentId)
+      const kept = ahead || queuedOpen.get(agentId) ? questionsOpen.get(agentId) : undefined
+      if (queuedOpen.get(agentId)) queuedOpen.set(agentId, false)
+      else if (!kept) queuedOpen.delete(agentId)
       questionsEnded(agentId, 'answered', kept)
       if (!kept && questionsOpen.delete(agentId)) {
         needs.paneClosed(agentId)
@@ -4934,7 +4973,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!over) quotaGone(agentId, 'turn')
       endReplies(ran.agentId, false)
       stats.take(ran.agentId)
-      if (cable.wantsStats()) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
+      if (cable.wantsStats() && !ran.payload.unstreamed) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
       return
     }
     if (isLocalOnly(frame) && ran.agentId && ran.payload?.id) {
@@ -4944,7 +4983,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown; stoppedIn?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); queuedOpen.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); queuedOpen.delete(gone.payload.agentId); askedStopped.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); turnsRunning.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -4956,6 +4995,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (!event) return
     if (!event.subagent) {
+      // A failure while a question asked stopped is open: of a turn whose start was never told, read with it.
+      if (event.kind === 'error' && askedStopped.has(event.agentId) && questionsOpen.has(event.agentId)) {
+        askedStopped.set(event.agentId, true)
+      }
       // Read before this card is noted: whether its turn's start was told.
       if (event.kind === 'error') failedAhead(event.agentId)
       else if (event.kind !== 'processing') {
@@ -4966,7 +5009,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       // A working card of a turn whose end was told is of a turn that is over: on the dials it would start it again.
       else if (behindEnd(event.agentId, 'working')) return
+      if (event.kind === 'processing') markNewest(turnsRunning, event.agentId)
     }
+    // Flagged `subagent` too: an agent's own turn ends so once its wait for sub-agents times out (lib/commander.ts).
+    if (event.kind === 'done' || event.kind === 'error') turnsRunning.delete(event.agentId)
     // A silent one (a sub-agent's, a restored recap) is not news of the agent itself.
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     // A turn that failed on its account's quota is its agent's Needs you row, in place of the failed-turn card on the dials

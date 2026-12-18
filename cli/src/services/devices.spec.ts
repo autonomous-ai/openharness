@@ -76,6 +76,8 @@ import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
 import * as orcaPluginSetupModule from '../cable/orcaPluginSetup.js'
 import * as dialSetupModule from '../cable/dialSetup.js'
+import * as dialUsageModule from '../cable/dialUsage.js'
+import * as ringCountsModule from '../cable/ringCounts.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -142,6 +144,9 @@ vi.mock('../devices/orcaPlugin.js', async (real) => ({ ...await real<object>() }
 vi.mock('../cable/orcaPluginSetup.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can read the deps the devices give their dial setup.
 vi.mock('../cable/dialSetup.js', async (real) => ({ ...await real<object>() }))
+// Copies too, so a spec can watch which turn starts the dial's usage and ring counts are told.
+vi.mock('../cable/dialUsage.js', async (real) => ({ ...await real<object>() }))
+vi.mock('../cable/ringCounts.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -863,6 +868,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
   const ports: CorePorts = emptyPorts()
   const onExit = vi.fn()
   const gone: Array<() => void> = []
+  const connected: Array<() => void> = []
   const requests = startDevices(core, ports, {
     logsDir: join(dataDir, 'logs'),
     petsDir: join(dataDir, 'pets'),
@@ -904,6 +910,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     log: (line) => { logs.push(line) },
     onExit,
     onCoreGone: (run) => { gone.push(run) },
+    onCoreConnected: (run) => { connected.push(run) },
     listen: over.listen,
     tty: over.tty,
     // A tab's process and the readers of its tty that are not read unless the spec gives its own: no spec runs ps or lsof.
@@ -953,7 +960,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
   // Stopped once the spec ends, as the process stops them: a dial left attached on real timers keeps its 60 s scan, which
   // would count in a later spec's scans.
   onTestFinished(() => port.stop())
-  return { core, ports, port, requests, onExit, gone, orcaHomes }
+  return { core, ports, port, requests, onExit, gone, connected, orcaHomes }
 }
 
 const calls = (name: string) => seen.cable.calls.filter(([called]) => called === name).map(([, args]) => args)
@@ -1970,6 +1977,16 @@ describe('what the windows say, reaching the dial', () => {
         await vi.advanceTimersByTimeAsync(1000)
         expect(calls('turnStats')).toHaveLength(1)
       } finally { vi.useRealTimers() }
+    })
+
+    // #5681: a start no device streams (lib/commander.ts emit) reads no tokens, as before it was told.
+    it('reads no tokens at a start no device streams', () => {
+      const read = readings({ input: 1, cached: 0, output: 1 })
+      const { port } = start({ readUsage: read })
+      ev(port, { kind: 'turn_started', unstreamed: true })
+      expect(read).not.toHaveBeenCalled()
+      ev(port, { kind: 'turn_started' })
+      expect(read).toHaveBeenCalledTimes(1)
     })
 
     it('drops the start reading when the turn errors, so the next turn starts clean', async () => {
@@ -12686,12 +12703,13 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       /** A dial whose firmware is older than `needs`: it gets no row. */
       const OLDER = ROUND
       const AT_TIME = 'You’ve hit your usage limit. Try again at 1:36 PM.'
+      /** Claude Code's usage-limit menu, as the core asks it (#5326). */
+      const MENU_Q = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+        options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
 
       // Claude Code's own menu after a turn that ended on its limit, as the core announces it (#5326): one card of the
       // agent, its row picked on the dial and sent once through the core's reviewed answer, which reads the pane again.
       describe("Claude Code's usage-limit menu (#5326)", () => {
-        const MENU_Q = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
-          options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
         const menuAsked = (requestId = 'm1') => question(requestId, [MENU_Q])
         /** The menu's card on this computer's clock, as the quota row's line is. */
         const card = () => menuCard(limitMenu(MENU_Q, Date.now())!, Date.now(), { h24: host().localClock().h24, offsetMin: localOffsetMin })
@@ -12822,6 +12840,18 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(menuRow()).toMatchObject({ id, text: 'Upgrade on your computer.' })
           expect([core.questions.answerReviewed, core.questions.answer, core.turns.send].map((fn) => vi.mocked(fn).mock.calls)).toEqual([[], [], []])
           expect(menuLines()).toEqual(['[device] limit menu · upgrade'])
+        })
+
+        // Drawn after its turn stopped on the limit, nothing sent to the agent since: the next start is a turn after
+        // it, which ends it (#5682).
+        it('a menu announced while its agent is stopped goes at the next start', () => {
+          const { port } = withNeeds()
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'processing', text: 'Working' } })
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'error', text: 'Usage limit reached' } })
+          port.card(menuAsked())
+          expect(menuRow()).toBeDefined()
+          port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started' } })
+          expect(menuRow()).toBeUndefined()
         })
 
         // One beep a need (#5494): the menu after a quota row that rang is that stop, drawn as Claude Code asks it.
@@ -13067,6 +13097,187 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             '[device] quota · closed · turn'])
         })
 
+        // The core can read a pane before its rollout (#5682): a dialog or question drawn as its turn fails is
+        // announced, then the failure, then the recaps' start. The core holds it open until the pane shows it gone, so
+        // its row stays through that start, and goes at the next if no close came.
+        it.each([
+          ['a dialog', { requestId: 'd_1', questions: [], dialog: 'daemon' }],
+          ['a pane question', { requestId: 'q_1', questions: [{ key: 'go', q: 'Deploy now?', options: ['Yes'] }] }],
+        ])('%s asked before its failed turn\'s start was told keeps its row through that start', async (_, payload) => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async ([needs]) => {
+            port.card({ type: 'commander_question', agentId: 'h1', payload })
+            await vi.advanceTimersByTimeAsync(0)
+            const [{ id }] = rows()
+            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows().map((row) => row.id)).toEqual([id])
+            expect(items(framed(needs, 'needs').at(-1))!.map((row) => row.id)).toEqual([id])
+            // Its close lost, it outlives that one turn alone.
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // The other order: the failure told first, then a dialog drawn after it, both before that turn's start.
+        it('a dialog read after its turn\'s failure, before that turn\'s start was told, keeps its row through it',
+          async () => {
+            const { port } = devices({ core: codexPane() })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([NEEDS], async () => {
+              port.card(failed('Something went wrong.'))
+              port.card({ type: 'commander_question', agentId: 'h1',
+                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } })
+              await vi.advanceTimersByTimeAsync(0)
+              const [{ id }] = rows()
+              for (const frame of [turnStarted(), DONE]) port.card(frame)
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows().map((row) => row.id)).toEqual([id])
+              port.card(turnStarted())
+              port.card(processing())
+              await vi.advanceTimersByTimeAsync(0)
+              expect(rows()).toEqual([])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
+        // Codex's nudge after a failed turn, closed with Esc: its close draws the idle agent working on the dial's list
+        // (hosts/harness.ts noteCard), which is no turn of its. The retry fails at once and its nudge is read before
+        // that retry's start.
+        it('a dialog after a closed one, read before its failed turn\'s start, keeps its row through that start',
+          async () => {
+            const { port } = devices({ core: codexPane() })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([NEEDS], async () => {
+              const nudge = { type: 'commander_question', agentId: 'h1',
+                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
+              for (const frame of [turnStarted(), processing(), failed('Something went wrong.'), DONE, nudge]) {
+                port.card(frame)
+              }
+              await vi.advanceTimersByTimeAsync(0)
+              expect(rows()).toHaveLength(1)
+              port.card(closed('d_1'))
+              await vi.advanceTimersByTimeAsync(0)
+              expect(rows()).toEqual([])
+              port.card(nudge)
+              await vi.advanceTimersByTimeAsync(0)
+              const [{ id }] = rows()
+              for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows().map((row) => row.id)).toEqual([id])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
+        // The core says its open dialog again as a dial comes, or after a repaint's miss: between the failure and that
+        // turn's late start, it is still the same dialog of the same turn.
+        it('a dialog said again between its failure and its late start keeps its row through that start', async () => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async () => {
+            const dialog = { type: 'commander_question', agentId: 'h1',
+              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
+            port.card(dialog)
+            await vi.advanceTimersByTimeAsync(0)
+            const [{ id }] = rows()
+            for (const frame of [failed('Something went wrong.'), dialog, turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows().map((row) => row.id)).toEqual([id])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // The previous turn's done waits on its token read (TOKENS_WAIT_MS) while a dial wants stats, so this turn's
+        // first working card waits behind it: a dialog asked meanwhile is still of a turn told started, and its failure
+        // is no start told late. The next start is another turn's.
+        it('a dialog in a turn told started, its working card behind a done\'s token read, goes at the next start',
+          async () => {
+            let reads = 0
+            // The turn's start reading comes; every end reading hangs, so each done waits its whole TOKENS_WAIT_MS.
+            const readUsage = () => (++reads % 2 === 1 ? Promise.resolve({ input: 1, cached: 0, output: 1 })
+              : new Promise<never>(() => {}))
+            const { port } = devices({ core: codexPane(), readUsage })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([NEEDS], async () => {
+              for (const frame of [turnStarted(), processing()]) port.card(frame)
+              await vi.advanceTimersByTimeAsync(1_000)
+              port.card(DONE)
+              await vi.advanceTimersByTimeAsync(0)
+              const dialog = { type: 'commander_question', agentId: 'h1',
+                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
+              for (const frame of [turnStarted(), processing(), dialog, failed('Something went wrong.'), DONE]) {
+                port.card(frame)
+              }
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows()).toHaveLength(1)
+              port.card(turnStarted())
+              port.card(processing())
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows()).toEqual([])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
+        // A turn over without an ordinary end card: one held for sub-agents ends on a done flagged `subagent` once the
+        // wait for them times out (lib/commander.ts emit), and a deleted agent's has no end, while a resumed agent
+        // keeps its id. The agent is stopped after either, so the next dialog is of a turn whose start may come late.
+        it.each([
+          ['its turn\'s end held for sub-agents timed out',
+            { type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done', subagent: true } }],
+          ['it was deleted mid-turn and resumed', { type: 'agent_deleted', payload: { agentId: 'h1' } }],
+        ])('a dialog asked after %s keeps its row through its failed turn\'s late start', async (_, over) => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async () => {
+            for (const frame of [turnStarted(), processing(), over]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            port.card({ type: 'commander_question', agentId: 'h1',
+              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } })
+            await vi.advanceTimersByTimeAsync(0)
+            const [{ id }] = rows()
+            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows().map((row) => row.id)).toEqual([id])
+            // Its close lost, it outlives that one turn alone.
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
+        // Bounded: a kept row whose close was lost goes at the next start that fails ahead too, unless said again.
+        it.each([
+          ['goes at the next start, that turn failed ahead too', false, 0],
+          ['said again after the kept start, outlives the next one too', true, 1],
+        ])('a kept dialog %s', async (_, sayAgain, left) => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async () => {
+            const dialog = { type: 'commander_question', agentId: 'h1',
+              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
+            port.card(dialog)
+            await vi.advanceTimersByTimeAsync(0)
+            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows()).toHaveLength(1)
+            if (sayAgain) port.card(dialog)
+            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows()).toHaveLength(left)
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
         // Every failed turn, not a quota stop's alone: its failure stays the agent's last turn, in the round dial's drawer too.
         it('an ordinary failed turn stays failed, and its start is not told after it', async () => {
           const { port } = devices({ core: codexPane() })
@@ -13117,6 +13328,118 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(rows()).toEqual([])
             expect(started()).toHaveLength(1)
           })
+        })
+      })
+
+      // #5681: the recaps tell a Harness agent's turn start to the devices here whether a device streams this computer or
+      // not, one no device streams marked `unstreamed` (lib/commander.ts emit). Every stop's row goes at its agent's next
+      // start, as at any start, and the dial's counts are told only the starts a device was shown, as before.
+      describe('closed by its agent\'s next turn start with no dial attached (#5681)', () => {
+        const unstreamed = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
+        const R = '/codex/sessions/r-cx-1.jsonl'
+        const CODEX_OUTSIDE = { engine: 'codex', sessionId: 'cx-1', transcriptPath: R } as const
+        /** The turn starts the dial's usage counts and ring counts were told, as `usage <agent>` and `rings <agent>`: watched
+         *  from the devices' start, so called before them. */
+        const startsCounted = (): string[] => {
+          const told: string[] = []
+          const usage = dialUsageModule.createDialUsage
+          vi.spyOn(dialUsageModule, 'createDialUsage').mockImplementation((deps) => {
+            const made = usage(deps)
+            const started = made.turnStarted.bind(made)
+            made.turnStarted = (agentId, byPerson) => { told.push(`usage ${agentId}`); started(agentId, byPerson) }
+            return made
+          })
+          const rings = ringCountsModule.createRingCounts
+          vi.spyOn(ringCountsModule, 'createRingCounts').mockImplementation((deps) => {
+            const made = rings(deps)
+            const started = made.turnStarted.bind(made)
+            made.turnStarted = (agentId, byPerson) => { told.push(`rings ${agentId}`); started(agentId, byPerson) }
+            return made
+          })
+          return told
+        }
+        /** [counts]: what the next start tells the dial's counts. A Harness agent's start no device streams counts nothing; an
+         *  outside agent's start is its own hook's, never gated, and counts as before. */
+        interface Source { core?: () => CoreApi; stop(port: DevicesPort, listener: Listener): Promise<void>; next(port: DevicesPort): void; counts?: string[] }
+        const CX = observedAgentId('codex', 'cx-1')
+        /** One Claude Code stop of each kind the fixture has, as the plugin's StopFailure hook reports it for h1's session. */
+        const claudeStops = [...new Map(CLAUDE.map((c) => [c.stop!.kind, c.stop!])).values()]
+        const SOURCES: Array<[string, Source]> = [
+          ...claudeStops.map((stop): [string, Source] => [`Claude Code's ${stop.kind} stop, from its StopFailure`, {
+            stop: async (_, listener) => { listener.quota({ engine: 'claude', sessionId: 's-h1', ...stop }) },
+            next: (port) => port.card(unstreamed()),
+          }]),
+          ['a Codex pane\'s usage stop, from its failed turn', {
+            core: () => codexPane(),
+            stop: async (port) => { port.card(processing()); port.card(failed(AT_TIME)) },
+            next: (port) => port.card(unstreamed()),
+          }],
+          ['Claude Code\'s usage-limit menu beside its stop', {
+            stop: async (port, listener) => {
+              listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+              port.card(question('m1', [MENU_Q]))
+            },
+            next: (port) => port.card(unstreamed()),
+          }],
+          // No core card ever told its start: its own hook does, as before.
+          ['an outside Codex\'s usage stop, from its rollout', {
+            stop: async (port) => {
+              port.observed(hook('session-start', CODEX_OUTSIDE))
+              port.observed(hook('turn-start', CODEX_OUTSIDE))
+              readers.known.set('cx-1', 'terminal')
+              readers.owners.set('cx-1', { engine: 'codex', pid: 4242 })
+              readers.working.set('cx-1', false)
+              readers.failures.set(R, AT_TIME)
+              await vi.advanceTimersByTimeAsync(3_000)
+            },
+            next: (port) => port.observed(hook('turn-start', CODEX_OUTSIDE)),
+            counts: [`rings ${CX}`, `usage ${CX}`],
+          }],
+        ]
+        beforeEach(() => { vi.setSystemTime(AT_C) })
+
+        it.each(SOURCES)('%s', async (_, source) => {
+          const told = startsCounted()
+          const { port, listener } = withNeeds(source.core ? { core: source.core() } : {})
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await source.stop(port, listener)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows().filter(({ id }) => QUOTA_ROW_ID.test(id))).toHaveLength(1)
+          const before = told.length
+          source.next(port)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(quotaLines().at(-1)).toBe('[device] quota · closed · turn')
+          expect(told.slice(before)).toEqual(source.counts ?? [])
+        })
+
+        it('a start a device was shown is counted as before', async () => {
+          const told = startsCounted()
+          const { port, listener } = withNeeds()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+          port.card(turnStarted())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(told).toEqual(['usage h1', 'rings h1'])
+        })
+
+        // The start of the very turn that failed, told after its failure, is no next turn: marked or not (behindEnd).
+        it('the start of the turn that stopped leaves its row; the next start closes it', async () => {
+          const { port } = withNeeds({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          port.card(failed(AT_TIME))
+          port.card(unstreamed())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', id: expect.stringMatching(QUOTA_ROW_ID) })])
+          expect(quotaLines()).toEqual(['[device] quota · codex · usage · quiet'])
+          port.card(unstreamed())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(quotaLines()).toEqual(['[device] quota · codex · usage · quiet', '[device] quota · closed · turn'])
         })
       })
 
@@ -13471,6 +13794,28 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         expect(rows()).toEqual([expect.objectContaining({ agentId: 't1', engine: 'codex', text: STOPPED_LINE })])
         expect(stoppedLines()).toEqual(['[device] stopped · codex · pane · quiet'])
         expect(stops(await counted(port))).toEqual({ dial_stopped_codex_pane: 1 })
+      })
+
+      // #5681: a start no device streams reads no engine and asks for no read of the view, as before it was told: the
+      // engine's exit after it, with no dial, is the same as with no start.
+      it('a start no device streams reads no engine: its stop with no dial is no row and no count, as before', async () => {
+        let view: AgentView[] = []
+        const core = fakeCore({ dataDir, agents: {
+          all: vi.fn(() => view),
+          advertised: vi.fn(() => view as unknown as RegisteredSession[]),
+          byAgent: vi.fn((agentId: string) => view.find((agent) => agent.agentId === agentId)),
+        } })
+        const refresh = vi.fn(async () => {
+          view = [{ agentId: 'h1', registeredAt: 1, engine: 'codex', sessionId: 's-h1', active: true, runtimes: [] }] as unknown as AgentView[]
+        })
+        const { port } = devices({ core, refresh })
+        port.card({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(refresh).not.toHaveBeenCalled()
+        port.card(stoppedIn())
+        expect(rows()).toEqual([])
+        expect(stoppedLines()).toEqual(['[device] stopped · pane · engine unknown'])
+        expect(stops(await counted(port))).toEqual({})
       })
 
       it('the engines of the 64 newest turn starts are kept', () => {
@@ -14604,6 +14949,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           ring(listener, PROCEEDING, 's-h1')
           seen.host.spoke!('h1')
           expect(left(listener, 's-h1')).toEqual([PROCEEDING])
+        })
+
+        // A Pro's Status on a held pet (#5643): its fixed prompt goes as the person's own words to it go, delivered once
+        // under a dial: id, and the Pro is answered done.
+        it("a Pro's Status is delivered to it as its words are, and answered done", async () => {
+          const STATUS = "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble."
+          const { core, delivered, tell } = paneRig()
+          await plugged([POD], async ([pro]) => {
+            expect(framed(pro, 'agent').map(({ id }) => id)).toContain('h1')
+            pro.say({ t: 'ask', agentId: 'h1', ask: 'status' })
+            await eventually(() => expect(framed(pro, 'ask.done')).toEqual([expect.objectContaining({ agentId: 'h1', ask: 'status', ok: true })]))
+            expect(delivered()).toEqual(['h1', STATUS, DIAL_ID])
+            tell('delivered')
+            await vi.advanceTimersByTimeAsync(PANE_TOLD_MS)
+            expect(framed(pro, 'toast')).toEqual([])
+          })
+          expect(core.turns.deliver).toHaveBeenCalledTimes(1)
+          expect(core.turns.send).not.toHaveBeenCalled()
         })
 
         // paneAgent takes none whose engine stopped: there is no pane to deliver into, and the router sends them as before.
@@ -17326,7 +17689,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         return { add, asked, reads, table }
       }
 
-      // The PO's first (2026-12-17): an agent a hook or the scan lists costs no read, at work or idle. The fourth process,
+      // An agent a hook or the scan lists costs no read, at work or idle. The fourth process,
       // which no list holds, shows the look ran.
       it('a listed agent outside a pane gets 0 reads: one hooked and working, one hooked and idle, one found by the scan and idle', async () => {
         const [WORKING, IDLE, SCANNED, UNLISTED] = [4242, 4343, 4444, 4545]
@@ -32006,6 +32369,20 @@ describe('the cards between computers of one account', () => {
   const asQuestion = (line: string) => [{ key: 'notice', q: line, options: [] }]
   const onLane = () => seen.fleet!.calls.find(([name]) => name === 'onLane')![1][0] as (event: LaneEvent) => void
 
+  it('sends a sync that failed before the sealed session was up again once B answers on the lane (#5597, the real check)', async () => {
+    await linked({ now: () => 0 })
+    const answers = [{ ok: false, error: 'E2EE_SESSION_GONE' }, synced()]
+    const asked = lane(() => answers.shift())
+    seen.host.watching!(true)
+    await eventually(() => expect(logs).toContain('[device] notice · sync · error'))
+    expect(asked).toHaveLength(1)
+    // B heard from under its session, within the minute: the sync goes again, once.
+    onLane()({ kind: 'alive', machineId: B })
+    onLane()({ kind: 'alive', machineId: B })
+    await eventually(() => expect(asked).toHaveLength(2))
+    expect(asked[1]).toEqual([B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000])
+  })
+
   it('syncs every linked machine when a dial attaches, and one that comes online', async () => {
     let now = 0
     await linked({ now: () => now })
@@ -32649,6 +33026,38 @@ describe('the cards between computers of one account', () => {
     expect(await listener.notice(ASK)).toEqual({ result: 'no dial', missed: ['Studio'] })
     await eventually(() => expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]]))
     expect(fleetCalls('readList')).toHaveLength(1)
+  })
+
+  it('holds the send-only lane again each time the devices connect to the core (#5597, the real check)', async () => {
+    // The real B: its devices read Studio's dial in machines.json at their start and held the lane 5 ms before they were
+    // connected to the core, whose token the lane reads: TOKEN_UNAVAILABLE, and nothing held it again.
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [
+      { machineId: B, name: 'Studio', state: 'ready', authMode: 'self', local: false, dial: true },
+    ] }))
+    const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => dialList([B]) as typeof listed) } })
+    const { connected, port } = start({ core, peers: pins, listen: fakeListener().listen })
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([['laneForSend', [true]], ['laneEstablish', [B]]])
+    // A dial here holds the lane itself: a connection holds no send-only lane then.
+    seen.host.watching!(true)
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]])
+    // Nor once the devices stopped: a link that connects as they go holds nothing.
+    seen.host.watching!(false)
+    await port.stop()
+    seen.fleet!.calls.length = 0
+    for (const run of connected) run()
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([])
+  })
+
+  it('logs each sync it answers, by its kind alone (#5597, the real check)', async () => {
+    const { requests } = await linked()
+    seen.host.watching!(false)
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)).toMatchObject({ ok: true })
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)).toMatchObject({ ok: true })
+    expect(logs.filter((line) => line === '[device] notice · sync · answered')).toHaveLength(2)
   })
 
   it('holds the send-only lane only while the account has a dial elsewhere and none is attached here', async () => {

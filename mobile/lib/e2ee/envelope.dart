@@ -18,6 +18,10 @@ const int e2eVersion = 1;
 const Set<String> encryptedDownTypes = {
   'harness_devices_list',
   'harness_device_settings',
+  // What a closing agent started, and Only's keep (`AppNotifier.childrenOf`, `keepChildren`). The CLI
+  // refuses Agent Messages unsealed (messages/wire.ts): sent in the clear, every close of a harness
+  // would warn that its children could not be checked.
+  'agent_messages',
   'message',
   'question_response',
   'agents_list',
@@ -114,6 +118,10 @@ const Set<String> encryptedDownTypes = {
   // (`sharing/shared_window.dart`): which share, on whose machine. The computer's gateway takes it
   // sealed only, and the relay never learns it.
   'shared_window_open',
+  // A shared agent's chat, asked on that window (`SharedWindow.request`): which agent, and what the
+  // guest typed. Sealed as the open is.
+  'observer_chat_read',
+  'observer_chat_send',
   'p2p_offer',
   'p2p_answer',
   'p2p_ice_candidate',
