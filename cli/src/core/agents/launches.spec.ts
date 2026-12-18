@@ -1387,7 +1387,7 @@ describe('agent_restart with a home', () => {
   it.each([['claude', TOOL], ['codex', TOOL], ['claude', OWN_APP]] as const)('refuses one on a computer that does not answer before the list of %s is asked', async (engine, asker) => {
     const run = asked(engine)
     vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
-    expect(await run.relaunch('agent_restart', into(), asker)).toStrictEqual({ error: 'CWD_NOT_FOUND', detail: 'The computer this home is on does not answer. Nothing was stopped.' })
+    expect(await run.relaunch('agent_restart', into(), asker)).toStrictEqual({ error: 'INVALID_HOME', detail: 'The computer this home is on does not answer. Nothing was stopped.' })
     expect(folderNotAnswering).toHaveBeenCalledExactlyOnceWith('/homes/b')
     expect(run.deps.claudeHomeListed).not.toHaveBeenCalled()
     expect(run.deps.codexHomeListed).not.toHaveBeenCalled()

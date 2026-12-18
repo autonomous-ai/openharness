@@ -341,7 +341,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       await asking
       await vi.advanceTimersByTimeAsync(FOLDER_BOUND_MS)
       await waiting
-      expect(reply).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: expect.stringContaining('home') })
+      expect(reply).toEqual({ ok: false, error: 'INVALID_HOME', detail: expect.stringContaining('home') })
       expect(fixture.touched.filter((path) => path.startsWith(gone))).toEqual([])
       if (which === 'the new home') expect(deps.native).not.toHaveBeenCalled()
       expect(deps.relaunchOverrides).not.toHaveBeenCalled()
