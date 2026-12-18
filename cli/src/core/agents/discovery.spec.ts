@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RegisteredSession } from '../../lib/registry.js'
+import { registry, type RegisteredSession } from '../../lib/registry.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { bypassPermissionActive, permissionModeFromArgv } from '../../lib/processTable.js'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { env } from '../../config/env.js'
+import { removeRegistryAgent } from '../../testing/registryFixtures.js'
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../../engines/openclaw/contract.js'
 import { createDiscoveryHandlers, type DiscoveryDeps } from './discovery.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
@@ -1151,4 +1154,50 @@ it('cannot promote an unadmitted external waiting pane into a live engine', asyn
   expect(test.deps.registry.updateProcessIdentity).not.toHaveBeenCalled()
   expect(test.deps.registry.setLaunch).not.toHaveBeenCalled()
   expect(test.deps.bindObservedAgent).not.toHaveBeenCalled()
+})
+
+// A pass can read the new CODEX_HOME off the rollout its process holds open before the engine's hook has run. Over the
+// registry itself: filled then, the row would name the new home with the transcript of the old one.
+describe('a Codex on its way to another home', () => {
+  const id = '33333333-3333-4333-8333-333333333333', pane = { backend: 'tmux' as const, paneId: '%71' }
+  const started = { pid: 7102, startMarker: 'new', executable: 'codex' }, codexHome = env.CODEX_HOME
+  let root = ''
+  afterEach(async () => {
+    for (const entry of registry.list()) await removeRegistryAgent(registry, entry.agentId)
+    await registry.flush()
+    env.CODEX_HOME = codexHome
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it.each(['onObserved', 'onDiscovered'] as const)('keeps its agent, and its home and transcript together, until its hook: %s', async pass => {
+    root = mkdtempSync(join(tmpdir(), 'discovery-home-'))
+    const rollout = (home: string) => join(root, home, 'sessions', `rollout-${id}.jsonl`)
+    for (const home of ['old', 'new']) {
+      mkdirSync(join(root, home, 'sessions'), { recursive: true })
+      writeFileSync(rollout(home), JSON.stringify({ type: 'session_meta', payload: { id, cwd: root, source: 'cli' } }) + '\n')
+    }
+    env.CODEX_HOME = join(root, 'old')
+    const hook = (home: string, processIdentity: typeof started) => registry.register({ engine: 'codex', sessionId: id, transcriptPath: rollout(home),
+      cwd: root, runtimes: [pane], processIdentity }, { verifiedNativeSource: true })
+    const { agentId } = (await registry.openPendingAgent({ engine: 'codex', runtimes: [pane], cwd: root }))!
+    const before = { ...started, pid: 7101, startMarker: 'old' }
+    registry.updateProcessIdentity(agentId, before)
+    expect(await hook('old', before)).not.toBeNull()
+    expect(await registry.beginHomeRestart(agentId, '11111111-1111-1111-1111-111111111111',
+      { home: join(root, 'new'), transcriptPath: rollout('new') })).not.toBeNull()
+
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValue(started)
+    const observed = seen({ engine: 'codex', cwd: root, runtimes: [pane], primaryRuntimeKey: registry.byAgent(agentId)!.primaryRuntimeKey,
+      processIdentity: started, args: 'codex', codexHome: join(root, 'new') })
+    const { handlers } = setup({ registry })
+    for (let look = 0; look < 2; look++) {
+      if (pass === 'onObserved') await handlers.onObserved(observed, registry.byAgent(agentId)!)
+      else await handlers.onDiscovered(observed)
+      expect(registry.list()).toHaveLength(1)
+      expect(registry.byAgent(agentId)).toMatchObject({ processIdentity: started, codexHome: null, transcriptPath: rollout('old'),
+        launch: { state: 'ready', home: { home: join(root, 'new') } } })
+    }
+    expect(await hook('new', started)).not.toBeNull()
+    expect(registry.byAgent(agentId)).toMatchObject({ codexHome: join(root, 'new'), transcriptPath: rollout('new') })
+  })
 })

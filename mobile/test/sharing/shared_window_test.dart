@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestTimeout;
 
 import 'fake_shared_dial.dart';
 
@@ -141,6 +142,97 @@ void main() {
     });
   });
 
+  // A shared agent's chat is asked of the owner through the carrying computer, as its terminal is.
+  group('a request', () {
+    const read = 'observer_chat_read';
+
+    /// [shared]'s chat read as far as it went: its answer, its error, or null while it waits.
+    Object? Function() asking(SharedWindow shared) {
+      Object? outcome;
+      shared
+          .request(read, {'agentId': 'x'})
+          .then<void>(
+            (answer) => outcome = answer,
+            onError: (Object error) => outcome = error,
+          );
+      return () => outcome;
+    }
+
+    test(
+      'goes on the carrying connection while live, and its answer comes back',
+      () {
+        fakeAsync((async) {
+          final shared = live(async);
+          final m1 = dial['m1'];
+          final outcome = asking(shared);
+          async.flushMicrotasks();
+          expect(m1.payloadsOf(read), [
+            {'agentId': 'x'},
+          ]);
+
+          m1.requests.last.answer.complete({
+            'requestId': 'r',
+            'events': const [],
+            'more': false,
+          });
+          async.flushMicrotasks();
+          expect(outcome(), {'requestId': 'r', 'events': [], 'more': false});
+        });
+      },
+    );
+
+    test('unanswered, fails after 30 s', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        final outcome = asking(shared);
+        async.elapse(const Duration(seconds: 29));
+        expect(outcome(), isNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(outcome(), isA<WsRequestTimeout>());
+      });
+    });
+
+    test('connecting, owner away, a connection not ready, or ended: throws, and nothing is asked', () {
+      fakeAsync((async) {
+        final shared = window();
+        unawaited(shared.open());
+        async.flushMicrotasks();
+        final m1 = dial['m1'];
+        Object? now() {
+          final outcome = asking(shared);
+          async.flushMicrotasks();
+          return outcome();
+        }
+
+        expect(now(), isStateError);
+        m1.up();
+        expect(shared.status, SharedWindowStatus.connecting);
+        expect(now(), isStateError);
+
+        m1.refuse('OWNER_OFFLINE');
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ownerAway);
+        expect(now(), isStateError);
+
+        async.elapse(const Duration(seconds: 1));
+        m1.answer(readOnly: false);
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.live);
+        // Not ready before its status says so (a redial on its way): the request would wait in
+        // the connection's queue and leave on its next session, which carries no window.
+        m1.ready = false;
+        expect(now(), isStateError);
+        m1.ready = true;
+
+        unawaited(m1.event(sharedWindowClosed, {'code': 'ACCESS_REMOVED'}));
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ended);
+        expect(now(), isStateError);
+        expect(m1.payloadsOf(read), isEmpty);
+      });
+    });
+  });
+
   test('a read grant stays read whatever the computer says; nothing typed leaves the phone', () {
     fakeAsync((async) {
       final shared = live(async, share: grant(permission: 'read'));
@@ -192,6 +284,120 @@ void main() {
       dial['m4'].answer(readOnly: false);
       async.flushMicrotasks();
       expect(shared.status, SharedWindowStatus.live);
+    });
+  });
+
+  // A computer from before shared chat opens the share and says nothing of Chat: its terminal works,
+  // and only another of the account's computers can pass the agent's Chat (AGENTS.md 14).
+  group('a computer from before shared chat', () {
+    /// [machineId] up, and the share open there: by default from a computer from before shared
+    /// chat, else [chat] as [ScriptedConn.answer] says it.
+    void opens(FakeAsync async, String machineId, {bool? chat}) {
+      dial[machineId].up();
+      dial[machineId].answer(readOnly: false, chat: chat);
+      async.flushMicrotasks();
+    }
+
+    /// A window over [own], its first computer one from before shared chat: open there, and let go.
+    SharedWindow passedOver(
+      FakeAsync async, {
+      List<String> own = const ['m1', 'm2', 'm3'],
+    }) {
+      final shared = window(own: own);
+      unawaited(shared.open());
+      async.flushMicrotasks();
+      opens(async, own[0]);
+      expect(dial.dialled, [own[0], own[1]]);
+      return shared;
+    }
+
+    test('is let go while another is left, before it carries anything; one '
+        'that speaks for the owner is kept, passing Chat or not', () {
+      for (final passes in [true, false]) {
+        fakeAsync((async) {
+          final shared = passedOver(async);
+          expect(shared.status, SharedWindowStatus.connecting);
+          expect(changes, 0);
+          expect(dial['m1'].closed, isTrue);
+
+          opens(async, 'm2', chat: passes);
+          expect(
+            (shared.status, shared.chat, shared.readOnly),
+            (SharedWindowStatus.live, passes, false),
+          );
+          expect(dial.dialled, ['m1', 'm2']);
+        });
+      }
+    });
+
+    test(
+      'every one of them: the last to open carries it, typing, with no Chat',
+      () {
+        fakeAsync((async) {
+          final shared = passedOver(async, own: ['m1', 'm2']);
+          opens(async, 'm2');
+          expect(
+            (shared.status, shared.chat, shared.readOnly),
+            (SharedWindowStatus.live, false, false),
+          );
+          expect(dial.dialled, ['m1', 'm2']);
+          expect(dial['m2'].closed, isFalse);
+        });
+      },
+    );
+
+    test('let go, and none of the rest opens it: carried by it again', () {
+      fakeAsync((async) {
+        final shared = passedOver(async);
+        dial['m2'].up();
+        dial['m2'].refuse('NOT_ALLOWED');
+        async.flushMicrotasks();
+        dial['m3'].refuseLink();
+        async.flushMicrotasks();
+        expect(dial.dialled, ['m1', 'm2', 'm3', 'm1']);
+        opens(async, 'm1');
+        expect(
+          (shared.status, shared.chat, shared.readOnly),
+          (SharedWindowStatus.live, false, false),
+        );
+      });
+    });
+
+    test('carried again once a round: should it not open, none is left', () {
+      fakeAsync((async) {
+        final shared = passedOver(async, own: ['m1', 'm2']);
+        dial['m2'].refuseLink();
+        async.flushMicrotasks();
+        expect(dial.dialled, ['m1', 'm2', 'm1']);
+        dial['m1'].refuseLink();
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.noComputer);
+        async.elapse(const Duration(hours: 1));
+        expect(dial.dialled, ['m1', 'm2', 'm1']);
+      });
+    });
+
+    test('one gone from the list meanwhile is not dialled again', () {
+      fakeAsync((async) {
+        final shared = passedOver(async, own: ['m1', 'm2']);
+        computers = ['m2'];
+        dial['m2'].refuseLink();
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.noComputer);
+        expect(dial.dialled, ['m1', 'm2']);
+      });
+    });
+
+    test('carrying it, keeps it through a lost connection', () {
+      fakeAsync((async) {
+        final shared = passedOver(async, own: ['m1', 'm2']);
+        opens(async, 'm2');
+        dial['m2'].lose();
+        opens(async, 'm2');
+        expect(shared.status, SharedWindowStatus.live);
+        expect(dial['m2'].payloadsOf(sharedWindowOpen), hasLength(2));
+        expect(dial.dialled, ['m1', 'm2']);
+      });
     });
   });
 

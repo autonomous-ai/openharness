@@ -9,13 +9,16 @@ import 'desktop_chrome.dart';
 import 'desktop_prompt_surface.dart';
 import 'engine_identity.dart' show isTerminalEngine;
 import 'box_chrome.dart' show BoxAnnouncer;
+import 'close_children_dialog.dart';
 import 'terminal_prompt.dart';
 
 /// Delete Harness: a harness gone for good, with its saved conversation when
 /// the daemon can prove that safe ([AppNotifier.purgeAgent]); a conversation it
 /// keeps leaves the dialog open on `Deleted.` and why. Stop keeps the
 /// conversation to reopen; this is how a harness leaves Open Harness. Running
-/// or stopped alike.
+/// or stopped alike. A running harness that started others warns first
+/// (#5704); this prompt still follows, as it erases the conversation. [hold]
+/// holds the screen for the prompts only, once the count is in.
 Future<void> confirmDeleteHarness(
   BuildContext context,
   AppNotifier notifier,
@@ -23,16 +26,37 @@ Future<void> confirmDeleteHarness(
   String agentId,
   String name, {
   AppKeymap? keymap,
-}) => showTerminalPrompt<void>(
-  context,
-  keymap: keymap,
-  builder: (_) => _DeleteHarnessPrompt(
-    notifier: notifier,
-    machineId: machineId,
-    agentId: agentId,
-    name: name,
-  ),
-);
+  PromptHold? hold,
+}) async {
+  final agent = notifier
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull;
+  final warning = agent == null
+      ? null
+      : await askChildrenWarning(notifier, [(machineId, agent)]);
+  if (!context.mounted) return;
+  Future<void> prompts() async {
+    final warned = warning == null
+        ? const CloseChildrenResult(CloseChildren.none)
+        : await showChildrenWarning(context, notifier, warning, keymap: keymap);
+    if (warned.choice == CloseChildren.cancel || !context.mounted) return;
+    await showTerminalPrompt<void>(
+      context,
+      keymap: keymap,
+      builder: (_) => _DeleteHarnessPrompt(
+        notifier: notifier,
+        machineId: machineId,
+        agentId: agentId,
+        name: name,
+        notKept: warned.notKept,
+      ),
+    );
+  }
+
+  await (hold == null ? prompts() : hold(prompts));
+}
 
 class _DeleteHarnessPrompt extends StatefulWidget {
   const _DeleteHarnessPrompt({
@@ -40,9 +64,14 @@ class _DeleteHarnessPrompt extends StatefulWidget {
     required this.machineId,
     required this.agentId,
     required this.name,
+    required this.notKept,
   });
   final AppNotifier notifier;
   final String machineId, agentId, name;
+
+  /// The other computers that did not keep its harnesses, said after the
+  /// delete beside what it kept.
+  final List<String> notKept;
   @override
   State<_DeleteHarnessPrompt> createState() => _DeleteHarnessPromptState();
 }
@@ -54,7 +83,8 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
   final _announcer = BoxAnnouncer();
   bool _deleting = false;
   String? _error;
-  // Set once deleted with something kept: the dialog stays to say what.
+  // Set once deleted with something kept, here or as harnesses another
+  // computer did not keep: the dialog stays to say what.
   String? _kept;
 
   @override
@@ -107,11 +137,12 @@ class _DeleteHarnessPromptState extends State<_DeleteHarnessPrompt> {
     }
     if (!mounted) return;
     final error = outcome.error;
-    if (error == null && outcome.kept.isEmpty) {
+    final said = [...outcome.kept, ...widget.notKept];
+    if (error == null && said.isEmpty) {
       Navigator.pop(context);
       return;
     }
-    final kept = error == null ? 'Deleted. ${outcome.kept.join(' ')}' : null;
+    final kept = error == null ? 'Deleted. ${said.join(' ')}' : null;
     setState(() {
       _deleting = false;
       _error = error;

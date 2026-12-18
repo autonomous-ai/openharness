@@ -341,6 +341,8 @@ describe('PaneDelivery.sendTold', () => {
   it.each<[string, ToastLine]>([
     ['agent_gone', { kind: 'gone', name: 'docs' }],
     ['runtime_gone_pre_paste', { kind: 'gone', name: 'docs' }],
+    ['stopped', { kind: 'gone', name: 'docs' }],
+    ['held', { kind: 'refused', app: 'harness' }],
     ['queue_full', { kind: 'refused', app: 'harness' }],
     ['permission_open', { kind: 'refused', app: 'harness' }],
     ['draft_open', { kind: 'refused', app: 'harness' }],

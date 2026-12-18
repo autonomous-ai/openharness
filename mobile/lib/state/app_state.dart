@@ -65,6 +65,7 @@ import '../stats/harness_stats.dart';
 import '../terminal/terminal_session.dart';
 import '../terminal/remote_media_download.dart';
 import '../widgets/engine_identity.dart' show allEngines, engineIdentity;
+import 'close_children.dart';
 import 'dial_status.dart';
 import 'kept_screens.dart';
 import 'retarget_refusal.dart';
@@ -8612,6 +8613,95 @@ class AppNotifier extends ChangeNotifier {
     return outcome;
   }
 
+  /// What [agentIds] on [machineId] started and is still live, asked before a close that stops
+  /// them. With [away] the computer also asks each other computer it names; without, they come
+  /// back uncounted, so the warning opens at once. Every ask comes before [agentIds] close, so
+  /// both name them as `closing` too.
+  ///
+  /// Null only for a computer whose CLI is too old for the ask (`UNKNOWN_ACTION`): it has no keep
+  /// either, so its close goes as before. Null too for a guest, whose ask the core's guest policy
+  /// refuses with exactly `GUEST_NOT_ALLOWED`: a guest may close only a harness it started, which
+  /// runs as the guest's own user with no Harness token and so starts no harnesses. Any other
+  /// failure is [ChildrenAnswer.unchecked]: children never close without a warning.
+  Future<ChildrenAnswer?> childrenOf(
+    String machineId,
+    List<String> agentIds, {
+    bool away = false,
+  }) async {
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {
+          'action': 'children',
+          'agentIds': agentIds,
+          'closing': agentIds,
+          if (away) 'away': true,
+        },
+        timeout: _closeChildrenWait,
+      );
+      if (ChildrenAnswer.fromJson(reply) case final answer?) return answer;
+      _closeChildrenAskFailed(null);
+    } catch (error) {
+      if (_closeChildrenAskFailed(error) case 'old' || 'guest') return null;
+    }
+    return const ChildrenAnswer.unchecked();
+  }
+
+  /// Only: keeps what [agentIds] on [machineId] started as the person's when they stop, there and
+  /// on each other computer with some. [keep] false is Close all's, sent first: it drops any keep an
+  /// earlier Only left.
+  Future<KeepOutcome> keepChildren(
+    String machineId,
+    List<String> agentIds, {
+    bool keep = true,
+  }) async {
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {
+          'action': 'keep_children',
+          'agentIds': agentIds,
+          if (!keep) 'keep': false,
+        },
+        timeout: _closeChildrenWait,
+      );
+      final notKept = reply['notKept'];
+      if (notKept is List) {
+        final read = notKept.map(ChildrenComputer.fromJson).toList();
+        if (!read.contains(null)) {
+          return (
+            error: null,
+            notKept: [for (final computer in read) computer!.name],
+          );
+        }
+      }
+      _closeChildrenAskFailed(null);
+    } catch (error) {
+      _closeChildrenAskFailed(error);
+    }
+    return (
+      error: 'Could not keep its harnesses. Nothing was closed.',
+      notKept: const <String>[],
+    );
+  }
+
+  /// The computer answers within 12 s, having asked the others; past this the phone stops waiting.
+  static const _closeChildrenWait = Duration(seconds: 15);
+
+  /// Logs why a close's ask about its children failed, by kind only (no names, no ids), and gives
+  /// the kind. [error] null is an answer that could not be read.
+  String _closeChildrenAskFailed(Object? error) {
+    final kind = switch (error) {
+      WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+      WsRequestFailure(code: 'GUEST_NOT_ALLOWED') => 'guest',
+      WsRequestFailure(code: 'MESSAGES_UNAVAILABLE') => 'unavailable',
+      WsRequestTimeout() => 'timeout',
+      _ => 'error',
+    };
+    appLog.warn('close', 'children ask: $kind');
+    return kind;
+  }
+
   /// Takes a harness off this phone's lists while its computer does not answer, so `agent_delete`
   /// cannot reach it: nothing is stopped there. Its desk tab keeps it, and the computer's own list
   /// brings it back as soon as it answers again (`_replaceAgents`) if it is still there.
@@ -10785,6 +10875,7 @@ class AppNotifier extends ChangeNotifier {
   late final _sharedAgents = SharedAgents(
     max: sharedWindowsMax,
     letGo: (pane) => _detachSession(pane, sendClose: true),
+    onGone: _dropSharedChat,
   );
 
   /// Where [pane]'s window to another account's agent stands: null for the account's own agent,
@@ -10867,7 +10958,18 @@ class AppNotifier extends ChangeNotifier {
       computers: _carryingComputers,
       dial: _sharedWindowDialForTest ?? _dialShared,
       onChanged: () => _sharedWindowChanged(pane, window),
-      onFrame: (type, payload) => pane.session?.handleFrame(type, payload),
+      onFrame: (type, payload) async {
+        if (type != _sharedChatEvents && type != _sharedChatGap) {
+          await pane.session?.handleFrame(type, payload);
+        } else if (identical(_sharedAgents.of(pane), window)) {
+          // The agent's chat, never its terminal's.
+          if (type == _sharedChatEvents) {
+            _ingestSharedChat(pane, payload);
+          } else {
+            _sharedChatGapped(pane, payload);
+          }
+        }
+      },
       onBinary: (frame) => _sharedBinary(pane, frame),
       askTerminal: () => _reopenSharedPane(pane),
       onShareChanged: () => _sharedShareChanged(pane, window),
@@ -10891,8 +10993,14 @@ class AppNotifier extends ChangeNotifier {
         } else {
           _reopenSharedPane(pane);
         }
+        final agentId = pane.agentId;
+        final chat = agentId == null
+            ? null
+            : chatConversations.sharedOf(pane.machineId, agentId);
+        if (chat != null) _followSharedChat(window, chat);
       case SharedWindowStatus.ended:
         terminal?.transportLost(window.endedText!);
+        _dropSharedChat(pane);
       case SharedWindowStatus.connecting ||
           SharedWindowStatus.ownerAway ||
           SharedWindowStatus.noComputer:
@@ -11169,6 +11277,181 @@ class AppNotifier extends ChangeNotifier {
       await terminal.handleBinary(frame);
     }
   }
+
+  // ── a shared agent's chat (#5676) ───────────────────────────────────────────────────────────────
+
+  static const _sharedChatRead = 'observer_chat_read';
+  static const _sharedChatSend = 'observer_chat_send';
+  static const _sharedChatEvents = 'observer_chat_events';
+  static const _sharedChatGap = 'observer_chat_gap';
+
+  /// [pane]'s chat with another account's agent, read and followed through the pane's window and
+  /// never the owner's machine: null unless the window is live, as there is nothing to read it on,
+  /// and the page says what the window says instead. Held in memory only, and only while the
+  /// window is ([_dropSharedChat]).
+  ChatConversation? sharedChat(TerminalPane pane) {
+    final window = _sharedAgents.of(pane);
+    final agentId = pane.agentId;
+    if (window == null ||
+        agentId == null ||
+        window.status != SharedWindowStatus.live) {
+      return null;
+    }
+    final held = chatConversations.sharedOf(pane.machineId, agentId);
+    if (held != null) return held;
+    // Claude Code's or Codex's alone (the page's `_sharedChatEngines`), neither of which streams its text.
+    final chat = chatConversations.openShared(
+      pane.machineId,
+      agentId,
+      (before) => _readSharedChat(window, agentId, before),
+    );
+    // Read as it opens ([ChatConversations.openShared]): on this open.
+    _sharedChatReadOn[chat] = window.opens;
+    return chat;
+  }
+
+  /// The open of its window ([SharedWindow.opens]) each shared chat last read its newest page on.
+  final _sharedChatReadOn = Expando<int>('sharedChatReadOn');
+
+  /// [chat]'s newest page read again as [window] opens again, whatever was read before: each open is a new observer on
+  /// the owner's machine, which follows the chat only from a read of its own and knows only the cursors it handed
+  /// out. A change on the same open (`WRITE_REMOVED`) reads nothing.
+  void _followSharedChat(SharedWindow window, ChatConversation chat) {
+    if (window.status != SharedWindowStatus.live ||
+        _sharedChatReadOn[chat] == window.opens) {
+      return;
+    }
+    _sharedChatReadOn[chat] = window.opens;
+    unawaited(chat.readNewest());
+  }
+
+  /// A page of [agentId]'s chat, asked of its owner through [window]. A carrying computer that
+  /// does not say it passes it ([SharedWindow.chat]) is not asked: the notice names the computer
+  /// to update, the person's own one from before shared chat ([SharedWindow.olderCarrier]) or the
+  /// owner's. One that does answers UNSUPPORTED for an owner's computer from before it. Neither
+  /// changes until the window opens again ([_followSharedChat]).
+  Future<ChatHistoryPage> _readSharedChat(
+    SharedWindow window,
+    String agentId,
+    String? before,
+  ) async {
+    if (!window.chat) {
+      final older = window.olderCarrier;
+      throw ChatUnavailable(
+        computer: older == null
+            ? null
+            : machineStates[older]?.machine.displayName ?? 'your computer',
+      );
+    }
+    final Map<String, dynamic> page;
+    try {
+      page = await window.request(_sharedChatRead, {
+        'agentId': agentId,
+        'before': ?before,
+      });
+    } catch (error) {
+      appLog.info('share', 'chat: read failed (${_sharedChatLogCode(error)})');
+      if (error is WsRequestFailure && error.code == 'UNSUPPORTED') {
+        throw const ChatUnavailable();
+      }
+      rethrow;
+    }
+    final events = page['events'];
+    if (events is! List) {
+      throw const FormatException('$_sharedChatRead: no events');
+    }
+    final older = page['before'];
+    return (
+      events: [
+        for (final event in events)
+          if (event is Map) event.cast<String, dynamic>(),
+      ],
+      hasMore: page['more'] == true,
+      oldestCursor: older is String ? older : null,
+    );
+  }
+
+  /// [text] sent to [pane]'s shared agent through its window, as its chat: null once the owner took
+  /// it, else the flash's words, the terminal's own for a refusal. Taking control first is the
+  /// page's.
+  Future<String?> sendSharedChat(TerminalPane pane, String text) async {
+    try {
+      final window = _sharedAgents.of(pane);
+      final agentId = pane.agentId;
+      if (window == null || agentId == null) {
+        throw StateError('shared window not live');
+      }
+      // As a read ([_readSharedChat]): a carrying computer that does not pass chat is not asked.
+      if (!window.chat) throw const ChatUnavailable();
+      final answer = await window.request(_sharedChatSend, {
+        'agentId': agentId,
+        'content': text.trimRight(),
+      });
+      if (answer['ok'] != true) {
+        throw const FormatException('$_sharedChatSend: no ok');
+      }
+      return null;
+    } catch (error) {
+      appLog.info('share', 'chat: not sent (${_sharedChatLogCode(error)})');
+      return switch (error) {
+        WsRequestFailure(code: 'VIEW_ONLY') => '✗ View only',
+        WsRequestFailure(code: 'NOT_HELD') => '✗ Typing is paused',
+        _ => '✗ not sent',
+      };
+    }
+  }
+
+  /// [pane]'s agent's live chat events from its window, into its chat if open; another agent's
+  /// are dropped.
+  void _ingestSharedChat(TerminalPane pane, Map<String, dynamic> payload) {
+    final agentId = pane.agentId;
+    final events = payload['events'];
+    if (agentId == null || payload['agentId'] != agentId || events is! List) {
+      return;
+    }
+    chatConversations.ingestShared(pane.machineId, agentId, [
+      for (final event in events)
+        if (event is Map) event.cast<String, dynamic>(),
+    ]);
+  }
+
+  /// The guest's computer dropped a page or a push of [pane]'s agent's chat to the window's budget, and says so at most
+  /// once a minute: its rows may miss what was dropped, so the newest page is read again and replaces them as it
+  /// lands. Another agent's gap, or one for a chat not open, reads nothing.
+  void _sharedChatGapped(TerminalPane pane, Map<String, dynamic> payload) {
+    final agentId = pane.agentId;
+    if (agentId == null || payload['agentId'] != agentId) return;
+    final chat = chatConversations.sharedOf(pane.machineId, agentId);
+    if (chat != null) unawaited(chat.readNewest());
+  }
+
+  /// [pane]'s window went or ended: its chat, another account's transcript, is let go of at once.
+  void _dropSharedChat(TerminalPane pane) {
+    final agentId = pane.agentId;
+    if (agentId != null) chatConversations.dropShared(pane.machineId, agentId);
+  }
+
+  /// The shared chat codes the log may keep; another account shapes the rest.
+  static const _sharedChatCodes = {
+    'NOT_ALLOWED',
+    'VIEW_ONLY',
+    'NOT_HELD',
+    'INVALID',
+    'TOO_LARGE',
+    'UNAVAILABLE',
+    'BUSY',
+    'UNSUPPORTED',
+  };
+
+  static String _sharedChatLogCode(Object error) => switch (error) {
+    WsRequestFailure(:final code) when _sharedChatCodes.contains(code) => code,
+    WsRequestTimeout() => 'no answer',
+    // [SharedWindow.request]'s, unless live.
+    StateError() => 'not live',
+    ChatUnavailable() => 'not passed',
+    FormatException() => 'bad answer',
+    _ => 'other',
+  };
 
   /// ⌘; — the pane focused before this one.
   ///

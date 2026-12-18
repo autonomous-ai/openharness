@@ -8,7 +8,7 @@ import { adaptSlashCommand } from './goalCommand.js'
 import type { RegisteredSession } from './registry.js'
 import { errorKind, sid } from './log.js'
 import { isMessageHold, messageHoldText, messageWithheldText, passingHold, type MessageHold } from './messageHolds.js'
-import type { MoveGate } from './hostMove/gate.js'
+import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
 import { enterWithheldReason, TERMINAL_LEASE_REFUSED, type TerminalActionResult } from './terminalTypes.js'
 
 const MAX_QUEUE_ITEMS = 8
@@ -712,11 +712,11 @@ export class SessionInputController {
       gate.enqueue(agentId, async () => {
         removeHeld(state.held, item)
         if (!item.cancelled && this.states.get(sessionId) === state) await this.submitNow(sessionId, content, deliveryId, said)
-      }, () => {
+      }, (why) => {
         removeHeld(state.held, item)
         if (!item.cancelled && this.states.get(sessionId) === state) {
           item.cancelled = true
-          this.rejectHeldMessage(sessionId, deliveryId, said)
+          this.rejectHeldMessage(sessionId, deliveryId, said, why)
         }
       })
       return
@@ -891,6 +891,16 @@ export class SessionInputController {
   /** Whether a caller holds this pane (`acquireControl`): a question being answered, a sequence of keys. */
   controlHeld(sessionId: string): boolean {
     return this.states.get(sessionId)?.controlLocked === true
+  }
+
+  /**
+   * Whether anything that passed the gate is still on its way into [agentId]'s pane: a message being typed, or typed and not
+   * taken yet, whose Enter is pressed again; a cancel's key, or a message one holds; a caller's control. A hold counts only
+   * what comes after it, so a restart into another home asks this before it stops the engine under any of them.
+   */
+  underWay(agentId: string): boolean {
+    return this.statesOf(agentId).some(([, state]) => state.writes !== undefined || state.held.length > 0
+      || state.cancelling > 0 || state.controlLocked || state.awaitingFingerprint !== null)
   }
 
   /** Whether a message typed into this pane awaits the turn that confirms it. */
@@ -1854,7 +1864,7 @@ export class SessionInputController {
     const gate = this.deps.moveGate
     if (agentId && gate?.holding(agentId)) {
       gate.enqueue(agentId, () => this.drainNow(sessionId, state),
-        () => { if (this.states.get(sessionId) === state) this.rejectHeldQueue(sessionId, state) })
+        (why) => { if (this.states.get(sessionId) === state) this.rejectHeldQueue(sessionId, state, why) })
       return
     }
     void this.drainNow(sessionId, state)
@@ -1903,21 +1913,23 @@ export class SessionInputController {
 
   /** A failed move refuses pending messages without deleting an in-flight turn or issuing Ctrl-C. */
   refuse(agentId: string): void {
-    const row = this.controlSession(agentId)
-    for (const key of new Set([agentId, row?.sessionId].filter((id): id is string => !!id))) {
-      const state = this.states.get(key)
-      if (state) this.rejectHeldQueue(key, state)
-    }
+    for (const [key, state] of this.statesOf(agentId)) this.rejectHeldQueue(key, state)
   }
 
-  private rejectHeldQueue(sessionId: string, state: InputState): void {
-    for (const item of state.queue.splice(0)) this.rejectHeldMessage(sessionId, item.deliveryId, item.receipt)
+  /** [agentId]'s states, by what its input was addressed to: its id, its session's, or both. */
+  private statesOf(agentId: string): Array<[string, InputState]> {
+    const sessionId = this.controlSession(agentId)?.sessionId
+    return [...this.states].filter(([id]) => id === agentId || id === sessionId)
   }
 
-  private rejectHeldMessage(sessionId: string, deliveryId?: string, receipt?: MessageReceipt): void {
-    this.delivery(sessionId, deliveryId, 'rejected', 'held')
-    receipt?.('held')
-    if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, 'This harness is held until the daemon restarts.')
+  private rejectHeldQueue(sessionId: string, state: InputState, why: HoldRefusal = 'held'): void {
+    for (const item of state.queue.splice(0)) this.rejectHeldMessage(sessionId, item.deliveryId, item.receipt, why)
+  }
+
+  private rejectHeldMessage(sessionId: string, deliveryId?: string, receipt?: MessageReceipt, why: HoldRefusal = 'held'): void {
+    this.delivery(sessionId, deliveryId, 'rejected', why)
+    receipt?.(why === 'stopped' ? 'runtime_gone' : 'held')
+    if (!deliveryId?.startsWith('team:')) this.deps.onError(sessionId, HOLD_REFUSAL_TEXT[why])
   }
 
   private refuseHeldMessage(sessionId: string, deliveryId?: string, receipt?: MessageReceipt): boolean {

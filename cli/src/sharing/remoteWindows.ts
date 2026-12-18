@@ -14,11 +14,14 @@ import { knownCode } from '../lib/knownLine.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
 import { decodeTerminalLocal, TERMINAL_BINARY_HEADER_BYTES, TERMINAL_LOCAL_HEADER_BYTES,
   TERMINAL_LOCAL_PASTE_FILE_MAX_PAYLOAD_BYTES, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
+import { CHAT_EVENTS, CHAT_GAP, CHAT_PAGE, CHAT_READ, CHAT_SEND_RESULT } from './protocol.js'
 import { SHARE_CODES } from './relay.js'
 
 /** The app asks for a window: `{requestId, machineId, shareId}`. Sealed by every client (`SHARE_REQUEST_TYPES`). */
 export const SHARED_WINDOW_OPEN = 'shared_window_open'
-/** The open's answer: `{requestId, readOnly}`, or `{requestId, error}` with a `RemoteWindowCode`. */
+/** The open's answer: `{requestId, readOnly, chat}`, or `{requestId, error}` with a `RemoteWindowCode`. `chat` says the
+ *  owner serves the shared agent's Chat (#5676): the phone asks it only then, and reads an older computer's answer,
+ *  which has none, as no. */
 const SHARED_WINDOW_OPEN_RESULT = 'shared_window_open_result'
 /** An open window ended: `{code}`. The connection may ask again. */
 const SHARED_WINDOW_CLOSED = 'shared_window_closed'
@@ -32,21 +35,25 @@ const ID_MAX = 128
  *  relay (relay.ts) send. The owner's frames pass the relay as they are, and what goes on leaves by this computer's own
  *  backend link, whose socket acts on some types by name (adapterWs.ts: `turn_started`, `devlog_append`,
  *  `agent_browser_*`, `p2p_*`); the phone reads others as the relay's (`e2e_denied`, `node_status`) or this computer's
- *  (`shared_window_*`). So any other type goes nowhere. */
+ *  (`shared_window_*`, `CHAT_GAP`). So any other type goes nowhere. */
 const heard = (type: unknown): type is string =>
-  typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_'))
+  typeof type === 'string' && (type.startsWith('terminal_') || type.startsWith('observer_')) && type !== CHAT_GAP
 /** The link's per-minute budgets a window's frames are counted in, as adapterWs.ts picks them: output and keyframes,
  *  each one budget for its JSON frames and its bytes alike; syncs, bytes only (the link relays no JSON one); an upload's
- *  progress; and every other JSON frame, each type a budget of its own there, counted here together. */
-type Paced = 'json' | 'output' | 'keyframe' | 'sync' | 'progress'
+ *  progress; and every other JSON frame, each type a budget of its own there, counted here together. And a shared
+ *  agent's Chat, its pages and pushes, and its answers, budgets of the window's own (`PER_MINUTE.chat`). */
+type Paced = 'json' | 'output' | 'keyframe' | 'sync' | 'progress' | 'chat' | 'chat_answer'
 /** The bytes a terminal sends down (terminalStreamManager.ts), each kind in its budget. The link reads each one's kind
  *  too: a browser's would close this computer's agent browser streams, and a kind no terminal sends down is no one's. */
 const OUTPUT_KINDS: ReadonlyMap<TerminalBinaryKind, Paced> = new Map([[TerminalBinaryKind.output, 'output'],
   [TerminalBinaryKind.keyframe, 'keyframe'], [TerminalBinaryKind.sync, 'sync']])
-/** The JSON frames the link counts in the budget of a terminal's bytes (adapterWs.ts: a `terminal_*` frame by its type,
- *  a binary one by its kind's name): counted apart, a window passed on twice its share of each (#5592 security
- *  recheck). */
-const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe']])
+/** The JSON frames counted in a budget other than `json`. Those the link counts in the budget of a terminal's bytes
+ *  (adapterWs.ts: a `terminal_*` frame by its type, a binary one by its kind's name): counted apart, a window passed on
+ *  twice its share of each (#5592 security recheck). And a shared agent's Chat (#5676): the owner's pages and pushes,
+ *  and apart from them the answers to a send or a read, the owner's or the relay's own, apart from the terminal's
+ *  frames, so none darkens another. */
+const JSON_PACED: ReadonlyMap<string, Paced> = new Map([['terminal_output', 'output'], ['terminal_keyframe', 'keyframe'],
+  [CHAT_PAGE, 'chat'], [CHAT_EVENTS, 'chat'], [CHAT_SEND_RESULT, 'chat_answer'], [`${CHAT_READ}_result`, 'chat_answer']])
 /** The owner's answer to one of the app's upload chunks, paced apart (`PROGRESS_BURST`). */
 const UPLOAD_PROGRESS = 'terminal_chunked_upload_progress'
 /** The app's upload chunks, each of which the owner acknowledges with one `terminal_chunked_upload_progress`. */
@@ -122,6 +129,15 @@ const PER_MINUTE: Readonly<Record<Paced, { frames: number; bytes: number }>> = {
   // The link's 600 and 64 MiB of an upload's progress: 9 and 1 MiB, where a real one is ~250 bytes. Paced
   // (`PROGRESS_BURST`), and only for the app's chunks.
   progress: share(600, 64 * MiB),
+  // A shared agent's Chat: one live push a second, and the pages a person scrolls, each up to 256 KiB of events. Not a
+  // share of a link budget: the backend carries `observer_*` frames on its general path (adapterWs.ts), outside the
+  // terminal budgets the shares above keep half of.
+  chat: { frames: 120, bytes: 4 * MiB },
+  // A Chat's answers, which the phone waits on: a few large pages spent the budget above and dropped a send's `ok` for
+  // good. One guest sends a message at a time, by hand, and reads a page as it scrolls: 60 answers a minute, one a
+  // second, are more than a person asks for. The largest a real owner or the relay says, a 128-character request id
+  // and a code, is 345 bytes sealed: 64 KiB holds 60 of them three times over.
+  chat_answer: { frames: 60, bytes: 64 * 1024 },
 }
 /**
  * A window passes on never more than 9 progress frames in any 60 s, the link's minute or its own: 16 windows once
@@ -160,10 +176,11 @@ export interface RemoteWindowsDeps {
   measure(word: RemoteWindowMeasure): void
 }
 
-/** A connection's window: the open's `requestId`, `session` once that is answered, `readOnly` as the relay said it
- *  first, and `ended` the code of a close heard before its acquire came back. */
+/** A connection's window: the open's `requestId`, `session` once that is answered, `readOnly` and `chat` as the relay
+ *  said them first, and `ended` the code of a close heard before its acquire came back. */
 interface RemoteWindow {
-  requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null
+  requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; chat: boolean | null
+  ended: RemoteWindowCode | null
   /** What it passed on since `minuteAt`, each budget's frames and bytes, and whether a drop was said this minute. */
   minuteAt: number; used: Record<Paced, { frames: number; bytes: number }>; capped: boolean
   /** The app's upload the owner may still acknowledge, and whether the owed bound was said, once a window. */
@@ -172,6 +189,8 @@ interface RemoteWindow {
    *  held, and the timer that passes it on when due, set only while one is held. */
   progressAt: number; progressDue: number; held: Record<string, unknown> | null
   timer: ReturnType<typeof setTimeout> | undefined
+  /** The agent whose Chat the phone last read, and the timer that tells it a page or push was dropped (`gap`). */
+  chatAgent: string | null; gapTimer: ReturnType<typeof setTimeout> | undefined
 }
 
 /** An upload on `streamId`: `owed` its chunks the owner has not yet acknowledged, each with one progress, passed on or
@@ -179,7 +198,8 @@ interface RemoteWindow {
 interface OwedUpload { streamId: string; owed: number; at: number }
 
 const unused = (): Record<Paced, { frames: number; bytes: number }> => ({ json: { frames: 0, bytes: 0 },
-  output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 }, progress: { frames: 0, bytes: 0 } })
+  output: { frames: 0, bytes: 0 }, keyframe: { frames: 0, bytes: 0 }, sync: { frames: 0, bytes: 0 }, progress: { frames: 0, bytes: 0 },
+  chat: { frames: 0, bytes: 0 }, chat_answer: { frames: 0, bytes: 0 } })
 
 /** The window's upload, unless the phone has given it up. */
 const liveUpload = (window: RemoteWindow, now: number): OwedUpload | null => {
@@ -222,6 +242,7 @@ export class RemoteShareWindows {
     // The phone's cancel ends its upload, and so does its next begin: a progress held for the one before would reach
     // the next one's on the same stream, which would count those bytes written.
     if (window && (frame.type === UPLOAD_CANCEL || frame.type === UPLOAD_BEGIN)) this.uploadOver(window, payloadOf(frame).streamId, true)
+    if (window && frame.type === CHAT_READ) window.chatAgent = idOf(payloadOf(frame).agentId) ?? window.chatAgent
     await window?.session?.send(frame)
   }
 
@@ -256,7 +277,7 @@ export class RemoteShareWindows {
     this.held.delete(connId)
     this.windows.delete(connId)
     this.linkTook.delete(connId)
-    if (window) letGo(window)
+    if (window) ended(window)
     window?.session?.detach()
   }
 
@@ -266,7 +287,7 @@ export class RemoteShareWindows {
     const windows = [...this.windows]
     this.windows.clear()
     for (const [connId, window] of windows) {
-      letGo(window)
+      ended(window)
       this.linkTook.set(connId, window.session ? null : window.requestId)
       this.deps.measure(window.session ? `remote_window_closed ${LINK_GONE}` : `remote_window_refused ${LINK_GONE}`)
       window.session?.detach()
@@ -296,9 +317,9 @@ export class RemoteShareWindows {
     // or a machine shared with this account. And only over the relay, which the gateway's session reads its asker from.
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
-    const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null, minuteAt: Date.now(),
+    const window: RemoteWindow = { requestId, session: null, readOnly: null, chat: null, ended: null, minuteAt: Date.now(),
       used: unused(), capped: false, upload: null, owedCapped: false, progressAt: Number.NEGATIVE_INFINITY,
-      progressDue: Number.NEGATIVE_INFINITY, held: null, timer: undefined }
+      progressDue: Number.NEGATIVE_INFINITY, held: null, timer: undefined, chatAgent: null, gapTimer: undefined }
     this.windows.set(connId, window)
     const current = () => this.windows.get(connId) === window
     const sink: WindowRelaySink = {
@@ -308,18 +329,22 @@ export class RemoteShareWindows {
         // hand over the owner's welcome and the frames after it at once, before this hears the acquire end, so what
         // follows is the owner's; the app has not heard its window open, and none of it goes on.
         if (!window.session) {
-          if (sent.type === 'connected') window.readOnly ??= payloadOf(sent).readOnly !== false
+          if (sent.type === 'connected') {
+            window.readOnly ??= payloadOf(sent).readOnly !== false
+            window.chat ??= payloadOf(sent).chat === true
+          }
           return false
         }
         const type = sent.type
         if (!heard(type)) return false
         const payload = payloadOf(sent)
         if (type === UPLOAD_PROGRESS) return this.progress(connId, window, payload)
-        const passed = this.passes(window, JSON_PACED.get(type) ?? 'json', () => sealedJsonBytes(type, payload))
+        const paced = JSON_PACED.get(type) ?? 'json'
+        const passed = this.passes(window, paced, () => sealedJsonBytes(type, payload))
         // Whether or not the word passes: the owner said the upload is over.
         const failed = failsUpload(type, payload)
         if (failed || UPLOAD_DONE.has(type)) this.uploadOver(window, payload.streamId, failed)
-        if (!passed) return false
+        if (!passed) { if (paced === 'chat') this.gap(connId, window); return false }
         this.deps.toClient(connId, type, payload)
         return true
       },
@@ -337,7 +362,7 @@ export class RemoteShareWindows {
       // Heard while it opens: its open's answer says it.
       if (!window.session) { window.ended = code; return }
       this.windows.delete(connId)
-      letGo(window)
+      ended(window)
       window.session.detach()
       this.deps.measure(`remote_window_closed ${code}`)
       this.deps.toClient(connId, SHARED_WINDOW_CLOSED, { code })
@@ -355,7 +380,7 @@ export class RemoteShareWindows {
     if (window.ended) { this.windows.delete(connId); session.detach(); refuse(window.ended); return }
     window.session = session
     this.deps.measure('remote_window_opened')
-    this.deps.toClient(connId, SHARED_WINDOW_OPEN_RESULT, { requestId, readOnly: window.readOnly ?? true })
+    this.deps.toClient(connId, SHARED_WINDOW_OPEN_RESULT, { requestId, readOnly: window.readOnly ?? true, chat: window.chat ?? false })
   }
 
   /** The owner's progress of the app's upload: one that answers none of its chunks goes nowhere and spends nothing;
@@ -392,6 +417,20 @@ export class RemoteShareWindows {
     return true
   }
 
+  /**
+   * A page or push of the Chat was dropped for the window's budget: a push carries only what is new, so the phone's Chat
+   * missed it for good. The phone is told, sealed, once its window's minute turns, so the newest page it reads again
+   * passes in a budget whole again, and so once a minute at most. Only a window whose phone read a Chat, of the agent it
+   * read: never a word of the owner's.
+   */
+  private gap(connId: string, window: RemoteWindow): void {
+    if (!window.chatAgent || window.gapTimer) return
+    window.gapTimer = setTimeout(() => {
+      window.gapTimer = undefined
+      this.deps.toClient(connId, CHAT_GAP, { agentId: window.chatAgent })
+    }, window.minuteAt + MINUTE_MS - Date.now())
+  }
+
   /** Whether `window` may pass on one more frame of `paced` this minute, counted if so. A JSON frame's size is measured
    *  only while the budget has room, and one frame refused spends it until the minute turns, so a flood past it, in
    *  frames or in bytes, costs a comparison a frame. The first drop of a minute is said. */
@@ -412,4 +451,12 @@ const letGo = (window: RemoteWindow): void => {
   clearTimeout(window.timer)
   window.timer = undefined
   window.held = null
+}
+
+/** A window that ended lets go of its held progress, and of a gap it would tell. Only then: an upload that failed lets
+ *  its progress go, but its phone must still hear that its Chat missed a page or push. */
+const ended = (window: RemoteWindow): void => {
+  letGo(window)
+  clearTimeout(window.gapTimer)
+  window.gapTimer = undefined
 }

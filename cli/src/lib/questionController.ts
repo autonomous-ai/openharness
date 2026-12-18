@@ -1478,7 +1478,7 @@ export class QuestionWatcher {
   /**
    * The questions an agent queued in one call while its turn goes on (#5520), from its hook (hookServer.ts
    * `onQueuedQuestion`), masked and bounded there. Appended in order, a call taken already not again. Never announced
-   * here: the oldest is, once the pane shows the block (tick), as the PO asked. A hook that lands during a drive only
+   * here: the oldest is, once the pane shows the block (tick). A hook that lands during a drive only
    * appends, since the watcher waits for the drive.
    */
   noteQueuedQuestions(sessionId: string, callId: string, questions: readonly HookQuestion[]): void {

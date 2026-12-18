@@ -35,7 +35,8 @@ import { IdentityReadUnavailable, TRANSCRIPT_REPLACED } from '../engines/kit/ide
 import { windowsShape } from '../engines/kit/transcriptOpen.js'
 import { TRANSCRIPT_BACK } from './transcriptControls.js'
 import { env } from '../config/env.js'
-import { engineHomeSnapshot, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
+import { engineHomeSnapshot, homeHolding, sessionRoots, type EngineHomeSnapshot } from './engineHomes.js'
 import { transcriptRoot as TRANSCRIPT_ROOT, needsHomeCatalog, savedTranscriptEvidence, transcriptEvidence, transcriptRootEvidence } from '../engines/transcriptBindings.js'
 export { engineKeepsTranscriptFile } from '../engines/transcriptBindings.js'
 import { sessionStoreOf } from '../engines/sessionStoreContracts.js'
@@ -80,15 +81,18 @@ export interface LaunchPublicationInput {
   subscriptionModel?: string | null
   runtimes?: readonly TerminalRuntimeRef[]
   primaryRuntimeKey?: string
+  /** The home this publication settles, with the path and `resumeOnly` as they are from then on. */
+  home?: HomeFacts & { resumeOnly: boolean }
 }
 
 export type LaunchPublication = { state: 'not-published' } | { state: 'confirmed'; entry: RegisteredSession | null }
 
 /** A launch published `ready` and the row a hook's registration rebuilds without one are the same launch. Read
- *  apart, the second of two restarts took the engine down and answered AGENT_CHANGED (e2e/races.e2e.ts, 2026-11-17). */
+ *  apart, the second of two restarts took the engine down and answered AGENT_CHANGED (e2e/races.e2e.ts, 2026-11-17).
+ *  So are a row of no grid read back from disk, with no `gridWebSearch`, and the same row rebuilt, which has null. */
 function launchIdentity(row: RegisteredSession | undefined): string {
   return rowFingerprint({ launch: row?.launch?.state === 'ready' ? undefined : row?.launch, launchArgs: row?.launchArgs, grid: row?.grid,
-    gridLaunch: row?.gridLaunch, gridWebSearch: row?.gridWebSearch, subscriptionModel: row?.subscriptionModel, active: row?.active })
+    gridLaunch: row?.gridLaunch, gridWebSearch: row?.gridWebSearch ?? null, subscriptionModel: row?.subscriptionModel, active: row?.active })
 }
 
 /** A durable receipt grants only this installed owner and launch, including after a terminal await. */
@@ -105,9 +109,13 @@ function ownershipIdentity(row: RegisteredSession | undefined): string | undefin
     externalToken: row.externalResume?.token, evidenceRevision: row.evidenceRevision })
 }
 
+/** An agent's home with the transcript there. */
+export interface HomeFacts { home: string | null; transcriptPath: string }
+
+/** `home`: where a launch is on its way to, until the engine is proven there. The row keeps the home it is leaving. */
 export type AgentLaunch =
-  | { state: 'starting'; nativeToken?: string }
-  | { state: 'ready' }
+  | { state: 'starting'; nativeToken?: string; home?: HomeFacts }
+  | { state: 'ready'; home?: HomeFacts }
   | { state: 'failed'; error: string; detail?: string }
   /**
    * Not launched yet because the service its launch asks could not be asked (core/agents/heldLaunches.ts): a
@@ -117,6 +125,9 @@ export type AgentLaunch =
    * again by itself and clients see it starting (`guardHeld`, 2026-11-25).
    */
   | { state: 'held'; service: string; detail: string; nativeToken?: string; startsAgain?: true }
+
+/** The home [row]'s launch is on its way to. */
+export const pendingHome = (row: RegisteredSession | undefined): HomeFacts | undefined => row?.launch && 'home' in row.launch ? row.launch.home : undefined
 
 /** A launch the native guard held, to start again by itself: held, `startsAgain`, a `nativeToken`; any `sessionId`. */
 export function guardHeld(row: Pick<RegisteredSession, 'launch'> | undefined): boolean {
@@ -931,12 +942,23 @@ function normalizedForkedFrom(value: unknown): { forkedFrom: ForkOrigin } | Reco
   }
 }
 
+/** A saved home is an absolute folder, or `null` for the machine's default. */
+function storedHomeFacts(value: unknown): HomeFacts | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { home, transcriptPath } = value as Record<keyof HomeFacts, unknown>
+  if (home !== null && (typeof home !== 'string' || !isAbsolute(home)) || typeof transcriptPath !== 'string' || !isAbsolute(transcriptPath)) return undefined
+  return { home, transcriptPath }
+}
+
 function normalizedLaunch(value: unknown): AgentLaunch | undefined {
   if (!value || typeof value !== 'object') return undefined
   const launch = value as { state?: unknown; error?: unknown; detail?: unknown }
   const token = (value as { nativeToken?: unknown }).nativeToken
   const nativeToken = typeof token === 'string' && /^[a-f0-9-]{36}$/.test(token) ? token : undefined
-  if (launch.state === 'starting' || launch.state === 'ready') return { state: launch.state, ...(launch.state === 'starting' && nativeToken ? { nativeToken } : {}) }
+  if (launch.state === 'starting' || launch.state === 'ready') {
+    const home = storedHomeFacts((value as { home?: unknown }).home)
+    return { state: launch.state, ...(launch.state === 'starting' && nativeToken ? { nativeToken } : {}), ...(home ? { home } : {}) }
+  }
   if (launch.state === 'held') {
     const held = value as { service?: unknown; detail?: unknown }
     if (typeof held.service !== 'string' || !/^[a-z][a-z-]{0,39}$/.test(held.service) || typeof held.detail !== 'string') return undefined
@@ -1189,7 +1211,8 @@ function selectedRuntimeKey(runtimes: readonly TerminalRuntimeRef[], requested: 
 
 function isWithin(root: string, file: string): boolean {
   const rel = relative(root, file)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`/`) && !rel.startsWith(`\\`))
+  // On Windows a file on another drive is answered as an absolute path.
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`/`) && !rel.startsWith(`\\`) && !isAbsolute(rel))
 }
 
 /**
@@ -1212,6 +1235,50 @@ export function inspectTranscriptPath(engine: AgentEngine, filePath: string, cod
   const proof = transcriptEvidence(engine, filePath, codexHome, allowMissing)
   proof.verify()
   return proof.valid
+}
+
+/** The row's field for the home its engine runs in. */
+const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as const : 'claudeHome' as const
+
+/** Whether [row] is in [home], with no other home pending. */
+const isIn = (row: RegisteredSession, home: string | null): boolean => !pendingHome(row) && (row[homeField(row.engine)] ?? null) === home
+
+/** [before], whose home was pending, as a hook of its engine leaves it in [row] once it is settled in [home], the pending
+ *  one unless named: there, with the transcript the hook announced. [before] itself when no such hook has. */
+export function settledAs(before: RegisteredSession, row: RegisteredSession | undefined, home = pendingHome(before)?.home): RegisteredSession {
+  if (!pendingHome(before) || !row || !isIn(row, home!)) return before
+  const { codexHome, claudeHome, transcriptPath, evidenceRevision } = row
+  return { ...before, codexHome, claudeHome, transcriptPath, evidenceRevision, launch: { state: 'ready' } }
+}
+
+/** Throws unless the transcript of [facts] is in their home itself. Claude Code's evidence takes a file in any home known,
+ *  so a named home is asked for its own sessions folder: by the folder, since Codex writes its home's real path and the
+ *  list may name that home through a link. The default's is any home but the named one [row] leaves. */
+function verifyInHome(row: RegisteredSession, { home, transcriptPath }: HomeFacts): void {
+  const proof = transcriptEvidence(row.engine, transcriptPath, home ?? undefined), leaving = row[homeField(row.engine)]
+  const inHome = home === null
+    ? proof.valid && (!leaving || homeHolding(row.engine, transcriptPath, [leaving, null]) !== leaving)
+    : proof.matchingRoots.some(root => nativeFileKey(root.info)
+      === nativeFileKey(proof.files.locate(join(home, sessionStoreOf(row.engine)!.sessions.moved.folder))!.info))
+  if (!inHome) throw new IdentityReadUnavailable('the transcript is not in the home its launch was published with')
+  proof.verify()
+}
+
+/** Which of its two homes a hook proves [row] in while one is pending, as the row spells it: the pending one, asked about
+ *  first, or its own. `undefined`: neither holds the transcript, or not the one Codex [says] it runs in. */
+function homeProven(row: RegisteredSession, pending: HomeFacts, transcriptPath: string, says: string | undefined): string | null | undefined {
+  if (says !== undefined && homeHolding(row.engine, transcriptPath, [says]) === undefined) return undefined
+  return homeHolding(row.engine, transcriptPath, [pending.home, row[homeField(row.engine)] ?? null])
+}
+
+/** [row] with the transcript it knows in whichever of its two homes holds [path], while one is pending: none when neither
+ *  does. [path] itself need not be there. */
+export function rowInHomeOf(row: RegisteredSession | undefined, path: string | undefined): RegisteredSession | undefined {
+  const pending = pendingHome(row)
+  if (!row || !pending || !path) return row
+  const home = homeProven(row, pending, path, undefined)
+  if (home === undefined) return undefined
+  return home === pending.home ? { ...row, transcriptPath: pending.transcriptPath } : row
 }
 
 function checkTranscriptPath(engine: AgentEngine, filePath: string, codexHome: string | undefined, allowMissing: boolean, strict: boolean, snapshot?: EngineHomeSnapshot): boolean {
@@ -1800,12 +1867,15 @@ class Registry {
         if (!candidate.sessionId || !candidate.cwd) candidate.cwd = input.cwd ?? candidate.cwd
         candidate.processIdentity = processIdentity
         candidate.active = true
-        if (candidate.launch) candidate.launch = { state: 'ready' }
+        // A home still pending is settled with its transcript, by the engine's own hook: filled here, the row would keep
+        // the old home's transcript beside the new home.
+        const pending = pendingHome(candidate)
+        if (candidate.launch) candidate.launch = { state: 'ready', ...(pending ? { home: pending } : {}) }
         delete candidate.creationId
         if (input.gateway !== undefined) candidate.gateway = input.gateway
         if (input.grid !== undefined) candidate.grid = input.grid
-        if (input.codexHome && !candidate.codexHome) candidate.codexHome = input.codexHome
-        if (input.claudeHome && !candidate.claudeHome) candidate.claudeHome = input.claudeHome
+        if (input.codexHome && !candidate.codexHome && !pending) candidate.codexHome = input.codexHome
+        if (input.claudeHome && !candidate.claudeHome && !pending) candidate.claudeHome = input.claudeHome
         if (input.hermesHome && !candidate.hermesHome) candidate.hermesHome = input.hermesHome
         const fingerprint = rowFingerprint(persistedRow(candidate))
         if (fingerprint !== rowFingerprint(persistedRow(this.byAgent(agentId)!))) candidate.touchedAt = Date.now()
@@ -2054,22 +2124,25 @@ class Registry {
   /** Readiness, its native process and the launch words are one durable authority change. */
   async confirmLaunch(agentId: string, input: LaunchPublicationInput, authority: RegistryAuthority = {}): Promise<LaunchPublication> {
     this.writer.assertOpen()
-    const selected = this.byAgent(agentId)
+    const selected = structuredClone(this.byAgent(agentId))
     if (!selected || (!isTerminalEngine(selected.engine) && !validProcessIdentity(input.processIdentity))) return { state: 'not-published' }
     // A peer that recorded this same process while this write waited (discovery's pass over the pane: its confirmation,
     // active and ready, or the process and the grid its argv names after a retarget) wrote part of this launch, not
     // another owner's. Read apart, a resume that discovery beat answered RESUME_UNCONFIRMED over its running engine
     // (e2e/eagerOpenCode.e2e.ts, 2026-11-17). Any other process or field still ends the write.
-    const owners = [selected, { ...selected, processIdentity: input.processIdentity }].map(ownershipIdentity)
+    const owners = [selected, { ...selected, processIdentity: input.processIdentity }]
     const grids = input.grid === undefined ? [selected] : [selected, { ...selected, grid: input.grid }]
     const launches = grids.flatMap(row => [row, { ...row, active: true, launch: { state: 'ready' as const } }]).map(launchIdentity)
     const requested = structuredClone(input)
     const expires = Math.min(authority.expires ?? Infinity, performance.now() + REGISTRY_WRITE_DEADLINE_MS)
     const verify = () => {
-      if (authority.current?.() === false || !owners.includes(ownershipIdentity(this.byAgent(agentId)))) {
+      const row = this.byAgent(agentId), to = requested.home
+      // So did the engine's own hook that settled the home this publication names. Settled in another, the engine is there.
+      const as = (owner: RegisteredSession) => to ? settledAs(owner, row, to.home) : owner
+      if (authority.current?.() === false || !owners.some(owner => ownershipIdentity(as(owner)) === ownershipIdentity(row))) {
         throw new RegistryOwnershipChanged('the registry owner changed while its write was being prepared')
       }
-      if (!launches.includes(launchIdentity(this.byAgent(agentId)))) {
+      if (!launches.includes(launchIdentity(row)) || (to && pendingHome(as(selected)) && !pendingHome(row))) {
         throw new RegistryOwnershipChanged('the selected launch changed while its write was being prepared')
       }
     }
@@ -2080,9 +2153,20 @@ class Registry {
         return await this.writer.run(async deadline => {
           verify()
           if (!candidate) {
-            candidate = structuredClone({ ...this.byAgent(agentId)!, processIdentity: requested.processIdentity,
-              active: true, launch: { state: 'ready' as const }, touchedAt: Date.now() })
+            const row = this.byAgent(agentId)!
+            // Discovery can publish a restart's engine first, and knows no home: the engine's own hook settles it.
+            const home = requested.home ? undefined : pendingHome(row)
+            candidate = structuredClone({ ...row, processIdentity: requested.processIdentity,
+              active: true, launch: { state: 'ready' as const, ...(home ? { home } : {}) }, touchedAt: Date.now() })
             delete candidate.creationId
+            if (requested.home) {
+              const { home, transcriptPath, resumeOnly } = requested.home
+              // Settled there already: its conversation and path are the ones its engine announced.
+              if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
+              candidate[homeField(candidate.engine)] = home
+              if (resumeOnly) candidate.resumeOnly = true
+              else delete candidate.resumeOnly
+            }
             if (requested.grid !== undefined) candidate.grid = requested.grid
             if (requested.gateway !== undefined) candidate.gateway = requested.gateway
             if (requested.launchArgs !== undefined) {
@@ -2110,8 +2194,13 @@ class Registry {
               return (live ? rowFingerprint(persistedRow(live)) : undefined) !== pending.before.get(id)
             })) throw new RegistryOwnershipChanged('the unconfirmed launch changed before recovery')
           }
+          // The home is looked at last, beside the write itself: the refresh before it can outlast a lookup's time.
+          const { transcriptPath } = candidate
           const receipt = await this.persist(deadline, true, false, undefined,
-            { agentId, candidate, verify, refresh: authority.refresh, allowTransaction: true })
+            { agentId, candidate, verify: () => {
+              verify()
+              if (requested.home) verifyInHome(this.byAgent(agentId)!, { home: requested.home.home, transcriptPath: transcriptPath! })
+            }, refresh: authority.refresh, allowTransaction: true })
           const committed = this.committedOwner(agentId, receipt)
           return { state: 'confirmed' as const,
             entry: committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null }
@@ -2347,19 +2436,32 @@ class Registry {
               ? copilotTranscriptPath(env.COPILOT_HOME, sessionId)
               : null
       const effectiveTranscriptPath = transcriptPath ?? (sameSession ? existing.transcriptPath : null) ?? derived ?? null
+      // A home still pending is settled by a hook of the engine in the row, with the transcript it announces: what any
+      // other look finds may be the copy in the home it left.
+      const homes = { codexHome: existing?.codexHome ?? null, claudeHome: existing?.claudeHome ?? null }
+      const pending = pendingHome(existing)
+      if (pending) {
+        if (!options.verifiedNativeSource || !validProcessIdentity(input.processIdentity)) return null
+        const home = homeProven(existing!, pending, transcriptPath!, input.codexHome)
+        if (home === undefined) {
+          console.log(`[launch] ${sid(agentId)} home still pending · the hook's transcript is in neither home, or not in the one its engine says`)
+          return null
+        }
+        homes[homeField(engine)] = home
+      }
       // Native evidence is staged before terminal adoption, displacement or any live publication.
       const evidenceUnder = (profile: string | undefined) => effectiveTranscriptPath ? transcriptEvidence(engine, effectiveTranscriptPath,
         profile, !transcriptPath && derived === effectiveTranscriptPath ? 'derived' : false) : undefined
       // A home the hook says of its own environment fills a row that has none, and only once this session's transcript
       // is found under it. A home that does not hold it, or cannot be read, is no evidence: the transcript is taken as
       // it would be without it, and the registration goes on.
-      const reportedHome = processAgent?.codexHome ? null : reportedProfileHome(engine, input.codexHome)
+      const reportedHome = pending || homes.codexHome ? null : reportedProfileHome(engine, input.codexHome)
       let proof: ReturnType<typeof evidenceUnder>
       if (reportedHome) {
         try { proof = evidenceUnder(reportedHome) } catch (error) { if (!(error instanceof IdentityReadUnavailable)) throw error }
       }
       const refusedHome = !!reportedHome && !proof?.valid
-      if (!reportedHome || refusedHome) proof = evidenceUnder(processAgent?.codexHome ?? undefined)
+      if (!reportedHome || refusedHome) proof = evidenceUnder(homes.codexHome ?? undefined)
       if (proof && !proof.valid) {
         proof.verify()
         if (!proof.files.file(effectiveTranscriptPath!, true)) throw new IdentityReadUnavailable('the announced transcript is not yet available')
@@ -2465,10 +2567,10 @@ class Registry {
         cliVersion: input.cliVersion ?? existing?.cliVersion ?? null,
         // Chosen at agent_create, or filled once for a row with none: from the home its hook reports, when
         // this session's transcript is under it (above), or from the rollout its process holds open
-        // (openProcessAgent). Never changed once known — a hook-triggered bind must carry it forward or the
-        // very first SessionStart hook would silently wipe the agent's profile.
-        codexHome: existing?.codexHome ?? (refusedHome ? null : reportedHome),
-        claudeHome: existing?.claudeHome ?? null,
+        // (openProcessAgent). Changed once known by a launch into another home alone — a hook-triggered bind must carry
+        // it forward or the very first SessionStart hook would silently wipe the agent's profile.
+        codexHome: homes.codexHome ?? (refusedHome ? null : reportedHome),
+        claudeHome: homes.claudeHome,
         // The home the gate looked this session up in, or whatever the row already knew. Carried
         // forward like every field here: a bind REBUILDS the row, and a home dropped at the first hook
         // would send the mirror back to the default store (openharness#191).
@@ -2779,10 +2881,12 @@ class Registry {
     console.log(`[launch] ${agentId.slice(0, 8)} ${name(before)} → ${name(after)} · ${where}`)
   }
 
-  setLaunch(agentId: string, launch: AgentLaunch): RegisteredSession | null {
+  /** [home]: where that launch is, for a row that may name another. */
+  setLaunch(agentId: string, launch: AgentLaunch, home?: HomeFacts): RegisteredSession | null {
     this.writer.assertOpen()
     const entry = this.agents.get(agentId)
     if (!entry) return null
+    if (home) { entry[homeField(entry.engine)] = home.home; entry.transcriptPath = home.transcriptPath }
     const before = entry.launch
     entry.launch = normalizedLaunch(launch)
     // A held agent runs no engine yet: it is not active until its launch is.
@@ -2863,7 +2967,18 @@ class Registry {
   }
 
   /** A backend may leave its guarded shell only after this exact native token is durable. */
-  async beginNativeDispatch(agentId: string, nativeToken: string, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+  beginNativeDispatch(agentId: string, nativeToken: string, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+    return this.beginLaunch(agentId, { state: 'starting', nativeToken }, {}, authority)
+  }
+
+  /** Durable before the old engine is stopped: the new launch's token, the pending home, no process, `resumeOnly`. With no
+   *  process, a late hook of the old engine no longer matches the row, and the new engine is found by its pane. */
+  beginHomeRestart(agentId: string, nativeToken: string, home: HomeFacts, authority: RegistryAuthority = {}): Promise<RegisteredSession | null> {
+    return this.beginLaunch(agentId, { state: 'starting', nativeToken, home: structuredClone(home) }, { processIdentity: null, resumeOnly: true }, authority)
+  }
+
+  private async beginLaunch(agentId: string, next: Extract<AgentLaunch, { state: 'starting' }>,
+    fields: Pick<RegisteredSession, 'resumeOnly'> & { processIdentity?: null }, authority: RegistryAuthority): Promise<RegisteredSession | null> {
     this.writer.assertOpen()
     const verifyOwner = this.ownerGuard(agentId, authority.current)
     const before = launchIdentity(this.byAgent(agentId))
@@ -2873,9 +2988,10 @@ class Registry {
         if (launchIdentity(this.byAgent(agentId)) !== before) throw new RegistryOwnershipChanged('the native launch changed before dispatch')
       }
       verify()
-      const row = this.byAgent(agentId), launch = normalizedLaunch({ state: 'starting', nativeToken })
-      if (!row || launch?.state !== 'starting' || launch.nativeToken !== nativeToken) return null
-      const candidate = { ...row, launch, active: true }
+      const row = this.byAgent(agentId), launch = normalizedLaunch(next)
+      // A token or a home that would not be read back is no record.
+      if (!row || launch?.state !== 'starting' || launch.nativeToken !== next.nativeToken || !launch.home !== !next.home) return null
+      const candidate = { ...row, ...fields, launch, active: true }
       const receipt = await this.persist(deadline, true, false, undefined, { agentId, candidate, verify, refresh: authority.refresh, allowTransaction: true })
       const committed = this.committedOwner(agentId, receipt)
       return committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null
@@ -3081,11 +3197,11 @@ class Registry {
 
   /** Fill in the profile a row did not know (its CODEX_HOME, which discovery found from the rollout its process holds
    *  open), for an engine whose sessions follow one (its session store's `sessions.profile`). Never overwrites: the
-   *  profile is chosen once, see `codexHome`. */
+   *  profile is chosen once, see `codexHome`. Not while a home is pending: its hook settles it with its transcript. */
   setCodexHome(agentId: string, codexHome: string): boolean {
     this.writer.assertOpen()
     const session = this.agents.get(agentId)
-    if (!session || !sessionStoreOf(session.engine)?.sessions.profile || session.codexHome) return false
+    if (!session || !sessionStoreOf(session.engine)?.sessions.profile || session.codexHome || pendingHome(session)) return false
     session.codexHome = codexHome
     session.touchedAt = Date.now()
     this.save()

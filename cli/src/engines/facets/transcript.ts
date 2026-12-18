@@ -16,6 +16,8 @@ export interface HistoryAnswer {
   staleCursor?: true
   /** The transcript is past what an engine without pages reads at once: its oldest history is not in it. */
   truncated?: true
+  /** A paged read's page starts inside a turn too long for one page: its cursor names no turn's start. */
+  clipped?: true
 }
 export interface EngineTranscript {
   lastTurnText(session: TranscriptSession): Promise<LastTurnText | null>

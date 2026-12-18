@@ -311,6 +311,13 @@ describe('agentFrame', () => {
       .toMatchObject({ launch: { state: 'failed', error: 'ENGINE_DID_NOT_START', detail: 'See terminal.' } })
   })
 
+  it.each(['starting', 'ready'] as const)('never sends the home a launch is on its way to: %s', async state => {
+    const home = { home: '/homes/b', transcriptPath: '/homes/b/projects/p/s1.jsonl' }
+    const frame = await agentFrame({ ...session(null), launch: { state, home } }, { selectedModel: null, terminalAvailable: true })
+    expect(frame.launch).toEqual({ state })
+    expect(JSON.stringify(frame)).not.toContain('/homes/b')
+  })
+
   // A held row is inactive in the registry (setLaunch); one the guard held starts again by itself, so every client is
   // shown its usual "Starting" (docs/plans/2026-11-25-held-launch-recovery-design.md, section 4).
   const guardHeldLaunch = { state: 'held', service: 'native', detail: 'Starting again.', nativeToken: 'tok-1', startsAgain: true } as const

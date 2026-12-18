@@ -1,9 +1,10 @@
 import { TerminalBinaryKind } from '../lib/terminalBinary.js'
+import { CHAT_SEND } from './protocol.js'
 
 /** The frames that change the owner's terminal: a keystroke, a paste or an upload's chunk (`binary`), an upload's start
- *  and its cancel, a resize, a scroll. */
+ *  and its cancel, a resize, a scroll; and a message sent in a shared agent's Chat, which types into the same agent. */
 const INPUT = new Set(['binary', 'terminal_chunked_upload_begin', 'terminal_chunked_upload_cancel', 'terminal_resize',
-  'terminal_scroll'])
+  'terminal_scroll', CHAT_SEND])
 /** The binary kinds a window sends up, as the owner's own remote panes do: keystrokes, a paste, and an image's or a
  *  file's upload chunks. A write guest pastes and drops files as the owner does (#5035). */
 const INPUT_KINDS = new Set<number>([TerminalBinaryKind.input, TerminalBinaryKind.paste, TerminalBinaryKind.imagePaste,
@@ -35,6 +36,17 @@ export function inputFrame(type: string, payload: Record<string, unknown>): bool
 /** Whether a window may send a binary frame of `kind` up: what the owner's local API takes from a window. */
 export function inputKind(kind: number): boolean {
   return INPUT_KINDS.has(kind)
+}
+
+/** A Chat message's JSON, at most: well under the server's 64 KiB a guest message once sealed and in base64, so a send
+ *  goes in one frame. The guest's computer and the owner's both check it, so a forged one past the relay is refused too. */
+export const CHAT_SEND_MAX_BYTES = 32 * 1024
+
+/** What is wrong with a Chat message's `content`: `INVALID` unless it is a string with something besides whitespace,
+ *  `TOO_LARGE` when its JSON (quotes and escapes included) is over CHAT_SEND_MAX_BYTES in UTF-8, or null when it fits. */
+export function chatContentError(value: unknown): 'INVALID' | 'TOO_LARGE' | null {
+  if (typeof value !== 'string' || !value.trim()) return 'INVALID'
+  return Buffer.byteLength(JSON.stringify(value), 'utf8') > CHAT_SEND_MAX_BYTES ? 'TOO_LARGE' : null
 }
 
 export interface InputPiece { bytes: Buffer; piece: number; pieces: number }

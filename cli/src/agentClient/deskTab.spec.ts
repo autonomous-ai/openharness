@@ -206,13 +206,31 @@ describe('picking the tab', () => {
     expect(await pick(door(null).door, 'x')).toMatchObject({ word: 'TABS_UNREADABLE' })
   })
 
-  it('never reads the desk for a start with no tab and no pane of its own, or on another computer', async () => {
+  it('never reads the desk for a start with no tab and no pane of its own', async () => {
     const d = door([tab(FIRST, 'a', panes(DESK_MAX_PANES, CALLER))])
     expect(await pick(d.door, null, null)).toEqual({ tab: null })
-    expect(await pick(d.door, null, CALLER, false)).toEqual({ tab: null })
+    expect(await pick(d.door, null, null, false)).toEqual({ tab: null })
     expect(d.asked).toEqual([])
-    // A tab named is read wherever the harness runs.
-    expect(await pick(d.door, 'a', CALLER, false)).toMatchObject({ word: 'TAB_FULL' })
+  })
+
+  it('on another computer, picks the first tab with room of those showing the caller', async () => {
+    const tabs = [tab(FIRST, 'a', panes(DESK_MAX_PANES, CALLER)), tab(SECOND, 'b', panes(3, CALLER)), tab('third', 'c', [KID])]
+    const d = door(tabs, [SECOND])
+    expect(await pick(d.door, null, CALLER, false)).toEqual({ tab: tabs[1] })
+    // The caller's own tab: what is shared is not asked.
+    expect(d.asked).toEqual(['tabs'])
+  })
+
+  it('on another computer, refuses when every tab showing the caller is full', async () => {
+    const tabs = [tab(FIRST, 'a', panes(DESK_MAX_PANES, CALLER)), tab(SECOND, 'b', panes(DESK_MAX_PANES, CALLER))]
+    expect(await pick(door(tabs).door, null, CALLER, false)).toEqual({
+      word: 'TAB_FULL', message: '"a" and "b" are full: a tab holds 128 harnesses. Nothing was started.',
+    })
+  })
+
+  it('on another computer, goes on with no tab when no tab shows the caller or the desk cannot be read', async () => {
+    expect(await pick(door([tab(FIRST, 'a', [KID])]).door, null, CALLER, false)).toEqual({ tab: null })
+    expect(await pick(door(null).door, null, CALLER, false)).toEqual({ tab: null })
   })
 })
 

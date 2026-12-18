@@ -134,6 +134,10 @@ describe('the launch contracts, composed', () => {
     expect(launchField('resumeArgs')).toEqual({ claude: ['--resume'], codex: ['resume'] })
   })
 
+  it('declares the variables every run of an engine has for Claude Code alone: its account screen never shows', () => {
+    expect(launchField('runEnvironment')).toEqual({ claude: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } })
+  })
+
   it('hands a harness each engine\'s declared flags as argv', () => {
     expect(harnessAdapters.claude.contextArgs?.('/w/"a"/CONTEXT.md'))
       .toEqual(['--append-system-prompt', 'Read the harness context at "/w/\\"a\\"/CONTEXT.md" before working.'])

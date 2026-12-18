@@ -148,7 +148,7 @@ async function windowOpen(said?: Record<string, unknown>) {
 
 it("the account's phone watches and types through this daemon's Share relay; the core hears none of it", async () => {
   const { socket, into, core, told, shown, phone, owner } = await windowOpen()
-  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } }])
+  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false, chat: false } }])
   // It watches as this account, with the account's own sign-in, on the share the phone named.
   expect(owner.ws.args[0]).toContain(`/api/observer-ws?share=${SHARE}&`)
   expect(owner.ws.args[1]).toEqual(['account-token'])
@@ -179,7 +179,7 @@ it("the owner's frames go up this computer's link only as a terminal's: none it 
   owner.says({ type: 'terminal_closed', payload: { streamId: STREAM } })
   expect(shown(phone, PHONE)).toEqual([])
   expect(told(phone, PHONE)).toEqual([
-    { type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } },
+    { type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false, chat: false } },
     { type: 'terminal_closed', payload: { streamId: STREAM } },
   ])
   await socket.stop()
@@ -188,7 +188,7 @@ it("the owner's frames go up this computer's link only as a terminal's: none it 
 it("a read share: the phone's keystroke and take reach no owner; it is told VIEW_ONLY", async () => {
   permission = 'read'
   const { socket, into, core, told, phone, owner } = await windowOpen()
-  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: true } }])
+  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: true, chat: false } }])
   await dispatchDown(socket, phone.seal('terminal_open', take), PHONE)
   into.enqueueTerminalBinary(PHONE, phone.sealBinary(keys('rm -rf ~\r')))
   await dispatchDown(socket, phone.seal('terminal_open', { ...take, requestId: 'w', takeover: false }), PHONE)
@@ -198,6 +198,35 @@ it("a read share: the phone's keystroke and take reach no owner; it is told VIEW
   expect(told(phone, PHONE).slice(1)).toEqual([{ type: 'terminal_error', payload: { requestId: 't', code: 'VIEW_ONLY' } }])
   expect(core.frame).not.toHaveBeenCalled()
   expect(core.binary).not.toHaveBeenCalled()
+  await socket.stop()
+})
+
+it("the phone's sealed Chat read and send reach its window's owner; a connection with no window reaches no one with them", async () => {
+  const { socket, core, told, phone, owner } = await windowOpen({ input: true, chat: true })
+  // Its open says the owner serves Chat: the phone asks only then.
+  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false, chat: true } }])
+  const read ={ requestId: 'c', agentId: 'x' }, send = { requestId: 's', agentId: 'x', content: 'hi' }
+  await dispatchDown(socket, phone.seal('observer_chat_read', read), PHONE)
+  await dispatchDown(socket, phone.seal('observer_chat_send', send), PHONE)
+  // In the clear, from the phone that holds the window: the relay is not trusted, so it is not even read.
+  await dispatchDown(socket, { type: 'observer_chat_send', payload: { ...send, requestId: 'plain' } }, PHONE)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(owner.heard()).toEqual([['observer_frame', 'observer_chat_read'], ['observer_input', 'observer_chat_send']])
+  const reached = owner.ws.send.mock.calls.length
+  // The owner's answers come back to the phone alone, sealed for it.
+  owner.says({ type: 'observer_chat_send_result', payload: { requestId: 's', ok: true } })
+  expect(told(phone, PHONE).at(-1)).toEqual({ type: 'observer_chat_send_result', payload: { requestId: 's', ok: true } })
+  // An app that asked for no window: its Chat frames, sealed or not, reach neither an owner nor the core, and are not
+  // answered.
+  const other = await pairedClient(socket, OTHER)
+  await dispatchDown(socket, other.seal('observer_chat_read', read), OTHER)
+  await dispatchDown(socket, other.seal('observer_chat_send', send), OTHER)
+  await dispatchDown(socket, { type: 'observer_chat_read', payload: read }, OTHER)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(owner.ws.send).toHaveBeenCalledTimes(reached)
+  expect(told(other, OTHER)).toEqual([])
+  expect(queued(socket, OTHER).filter((frame) => String(frame.type).startsWith('observer_'))).toEqual([])
+  expect(core.frame).not.toHaveBeenCalled()
   await socket.stop()
 })
 
@@ -259,7 +288,7 @@ it("the link going ends the phone's window, never its hold: the core hears it no
   expect(owner.heard()).toEqual([])
   // Its window ended, sealed for it: the phone asks this computer again.
   expect(told(phone, PHONE)).toEqual([
-    { type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } },
+    { type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false, chat: false } },
     { type: 'shared_window_closed', payload: { code: 'SHARE_UNAVAILABLE' } },
   ])
   expect(logged()).toEqual(['[sharing] remote_window_opened', '[sharing] remote_window_closed SHARE_UNAVAILABLE'])
@@ -267,7 +296,7 @@ it("the link going ends the phone's window, never its hold: the core hears it no
   await until(() => dialled.length === 2)
   await ownerWelcomes()
   await until(() => told(phone, PHONE).length === 3)
-  expect(told(phone, PHONE)[2]).toEqual({ type: 'shared_window_open_result', payload: { requestId: 'r2', readOnly: false } })
+  expect(told(phone, PHONE)[2]).toEqual({ type: 'shared_window_open_result', payload: { requestId: 'r2', readOnly: false, chat: false } })
   expect(core.frame).not.toHaveBeenCalled()
   await socket.stop()
 })
@@ -277,7 +306,7 @@ it('a phone whose session goes after the link went is forgotten: it is told noth
   into.linkGone()
   const again = await pairedClient(socket, PHONE)
   linkUp()
-  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false } }])
+  expect(told(phone, PHONE)).toEqual([{ type: 'shared_window_open_result', payload: { requestId: 'r', readOnly: false, chat: false } }])
   await dispatchDown(socket, again.seal('terminal_open', take), PHONE)
   expect(core.frame).toHaveBeenCalledWith(PHONE, { type: 'terminal_open', payload: take }, 'relay', 'web')
   await socket.stop()

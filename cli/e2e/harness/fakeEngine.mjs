@@ -46,7 +46,8 @@
 // hook is told another question), `!permit <command>` asks permission to run a command the way
 // the engine does and runs it only if allowed, `!flood <KiB>` prints that much to the terminal, in
 // numbered lines, the way a build log or a long diff does, `!clear` starts a new conversation in the
-// same pane as Claude Code's `/clear` and Codex's `/new` do, `!compact` compacts the conversation as
+// same pane as Claude Code's `/clear` and Codex's `/new` do, `!resume <session id>` leaves it for another conversation of
+// its home as both CLIs' `/resume` does (with none by that id it says so and stays), `!compact` compacts the conversation as
 // `/compact` does (a real `/compact` (Claude Code) is written exactly as Claude Code writes it, with no turn) (and Claude Code then announces the same session again), `!goalloop <condition>`
 // (Claude Code) works on after its first stop because the /goal hook refused it (`!goalpause <condition>`:
 // refused, and the goal paused with no further output), `!compactmid` compacts in the
@@ -67,10 +68,11 @@
 // before another directive (`!heldstop !permit printf hi`), `!lagwrite` (Claude Code) writes its turn to the transcript
 // only once its Stop has returned, each record with the time it was made, as a transcript the daemon reads after the
 // Stop came (Claude Code's own docs: the transcript may lag behind; a loaded machine reads it late), `!fail`
-// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those), and
+// (Codex) ends the turn in an error, with no Stop (`!fail capacity` and `!fail usage` in Codex's words for those,
+// `!fail nudge` draws the rate-limit nudge before it writes that turn, once the test writes `nudge.release`), and
 // (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
-// account the session goes on with (see `ACCOUNT`), `!bypass` (Claude Code) draws the bypass mode warning (see
+// account the session goes on with (see `accountScreen`), `!bypass` (Claude Code) draws the bypass mode warning (see
 // `bypassWarning`), `!ratelimit` (Codex) ends its turn, then draws 0.178.0's rate-limit nudge (see `rateLimitNudge`),
 // `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
@@ -93,6 +95,8 @@
 // no rollout open, so a test can prove the daemon learned its home from something else (enginehomes.e2e.ts).
 // `firstHookDelayMs` is how long its first SessionStart takes to reach the daemon once the engine is up: the hook
 // command starting on a loaded machine, while the daemon has already found the engine and its conversation.
+// `firstHookGate` holds that hook back, a resume's too, until the test writes `<path>.release` (a minute at most), with the
+// engine up, its composer drawn and its transcript open; `<path>.waiting` is there from then on, with the engine's pid.
 // `lateTranscript` (Claude Code) creates each new conversation's transcript, its startup's, a fork's (not a resume's) and
 // a `!clear`'s, only once the test writes `transcript.<session id>.release` in the root (a minute at most): meanwhile
 // `transcript.<session id>.waiting` is there, its SessionStart names the path that does not exist yet, turns run and
@@ -109,6 +113,13 @@
 // `['Interrupt']`).
 // `trustPrompt` makes it ask whether to trust a folder its own config has no answer for. Codex
 // refuses to resume a conversation it archived, as the real one does.
+//
+// Two files a test writes in a made-up home (CLAUDE_CONFIG_DIR, else ~/.claude; CODEX_HOME) script what it does there,
+// each read as the engine starts. `fake-account.json` (Claude Code), `{"email": "…"}`, names who is signed in: a
+// conversation begun there names that account as its owner, a resumed one keeps the owner it has, and a fork names its
+// source's. A resume or fork of a conversation another account owns draws the account screen first (see
+// `accountScreen`), unless CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG is 1, which changes no owner (2.1.351). `refuse-resume`
+// ends every resume there at once, in both engines. With neither file, nothing of this happens.
 //
 // Ctrl+Z suspends it, as both CLIs do on Unix (Claude Code 2.1.289: "Claude Code has been suspended.
 // Run `fg` to bring Claude Code back."; Codex 0.160: "`ctrl-z` is reserved for suspending the terminal
@@ -164,6 +175,21 @@ const settingsText = (file) => readFileSync(file, 'utf8').replace(/^\uFEFF/, '')
 const within = (root, path) => {
   const rel = relative(resolve(root), resolve(path))
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+/** The screen Claude Code 2.1.347 draws when a session started under one account goes on under another (#5479), in
+ *  CLAUDE_ACCOUNT_PROMPT's words (src/lib/__fixtures__/takeoverScreens.ts). */
+const accountScreen = (started, loggedIn) => ['─'.repeat(60), ' This session belongs to another account', '',
+  ` Started as ${started}`, ` Logged in as ${loggedIn}`, '', ' ❯ Exit Claude Code', '   Change login', `   Copy to ${loggedIn} and continue`,
+  `   Continue, and don't ask again for ${started} → ${loggedIn}`, '', ' enter to confirm · esc to exit']
+
+/** The account a conversation's transcript names as its owner, or null. The record is the fake's own, not in the
+ *  real one's shape. */
+function ownerIn(transcript) {
+  let text
+  try { text = readFileSync(transcript, 'utf8') } catch { return null }
+  const line = text.split('\n').find((row) => row.startsWith('{"type":"fake-owner"'))
+  return line ? JSON.parse(line).account : null
 }
 
 /**
@@ -613,7 +639,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // shell it is launched in, whatever the daemon's own environment says. Unset (or Codex's the same as
   // the daemon's), everything is where it always was.
   const claudeHome = engine === 'claude' && process.env.CLAUDE_CONFIG_DIR ? process.env.CLAUDE_CONFIG_DIR : null
-  const ownCodexHome = engine === 'codex' && process.env.CODEX_HOME && process.env.CODEX_HOME !== config.codexHome ? process.env.CODEX_HOME : null
+  // Codex names its moved home, and so every rollout in it, by its real path (codex-rs `find_codex_home`).
+  const ownCodexHome = engine === 'codex' && process.env.CODEX_HOME && process.env.CODEX_HOME !== config.codexHome ? realpathSync(process.env.CODEX_HOME) : null
   const projectsDir = claudeHome ? join(claudeHome, 'projects') : config.claudeProjectsDir
   const codexHome = ownCodexHome ?? config.codexHome
   // The hooks this engine's settings carry, read once as it starts, where the real CLI reads them:
@@ -654,6 +681,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
       return {}
     }
   })()
+  if (resumed && existsSync(join(dirname(hookSettingsFile), 'refuse-resume'))) {
+    process.stderr.write(`[fake ${engine}] cannot resume ${resumed}: refused in this home\r\n`)
+    process.exit(1)
+  }
   // A conversation Codex archived (its rollout moved to `archived_sessions/`) is not resumed: Codex
   // refuses before its TUI is up (codex-rs app-server thread_processor.rs) until `codex unarchive <id>`
   // moves it back under `sessions/`.
@@ -754,6 +785,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       process.stdout.write('\x1b[H\x1b[2J')
     }
   }
+  const claudeTranscript = (id) => join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
+  // Who is signed in, and who owns the conversation this process goes on in or forks.
+  const accountFile = join(dirname(hookSettingsFile), 'fake-account.json')
+  const signedIn = engine === 'claude' && existsSync(accountFile) ? JSON.parse(readFileSync(accountFile, 'utf8')).email : null
+  const sourceOwner = engine === 'claude' && resumed ? ownerIn(claudeTranscript(resumed)) : null
+  // Before the conversation is opened: no transcript, process record or hook until it is answered. Its first row,
+  // highlighted, is the exit, which Esc is too; the other rows are the person's to choose, and no test chooses one.
+  if (signedIn && sourceOwner && sourceOwner !== signedIn && process.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG !== '1') {
+    process.stdout.write(`\x1b[H\x1b[2J${accountScreen(sourceOwner, signedIn).join('\r\n')}\r\n`)
+    await new Promise((resolve) => {
+      process.stdin.on('data', (chunk) => { if (['\r', '\n', '\x1b', '\x03'].includes(String(chunk))) resolve() })
+    })
+    process.exit(0)
+  }
   // `graphicsQuery`: Claude Code asks the terminal for kitty graphics, an APC string, when it believes it is not inside
   // tmux, as a guest's harness on a shared machine does (its helper starts the engine with `env -i`, so no TMUX). tmux
   // takes any APC string as the pane's title. Later it sets its title as usual (OSC 0, `title`).
@@ -786,11 +831,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A `!clear` created this one already.
     void released(mine.release).then(() => { if (unwritten === mine) createLate() })
   }
-  let transcript = engine === 'claude'
-    ? join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
-    : resumed && !fork && config.rolloutFor?.[resumed]
-      ? config.rolloutFor[resumed]
-      : join(codexHome, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${sessionId}.jsonl`)
+  const conversationFile = (id) => engine === 'claude' ? claudeTranscript(id)
+    : join(codexHome, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${id}.jsonl`)
+  let transcript = engine === 'codex' && resumed && !fork && config.rolloutFor?.[resumed] || conversationFile(sessionId)
   mkdirSync(dirname(transcript), { recursive: true })
   // A fork's conversation is a new one: its transcript is new too.
   if (lateTranscript && (!resumed || fork)) holdTranscript()
@@ -861,6 +904,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
   if (engine === 'codex' && readFileSync(transcript, 'utf8') === '') {
     codex('session_meta', { id: sessionId, cli_version: version, cwd, source: 'cli' })
   }
+  const nameOwner = (account) => { if (account) write({ type: 'fake-owner', account, sessionId }) }
+  if (!resumed) nameOwner(signedIn)
+  else if (fork) nameOwner(sourceOwner)
   // As Claude Code records a name the person gives the conversation.
   if (sessionTitle && sessionTitle !== savedTitle) write({ type: 'custom-title', customTitle: sessionTitle, sessionId })
 
@@ -1238,6 +1284,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let lazyStart = lazySessionStart ? (resumed ? 'resume' : 'startup') : null
   if (!lazySessionStart) {
     if (config.firstHookDelayMs && !resumed) await new Promise((resolve) => setTimeout(resolve, config.firstHookDelayMs))
+    if (config.firstHookGate) {
+      if (!within(config.root, config.firstHookGate)) throw new Error('first hook gate outside its throwaway home')
+      writeFileSync(`${config.firstHookGate}.waiting`, String(process.pid))
+      await released(`${config.firstHookGate}.release`)
+    }
     await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
   }
 
@@ -1321,13 +1372,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // `!elicit` (Claude Code): the MCP server whose tool asks the person for input, and what it asks.
   const ELICIT_SERVER = 'deploy'
   const ELICIT_MESSAGE = 'Deploy to staging?'
-  // `!account` (Claude Code): the dialog 2.1.347 draws when a session started under one Claude account goes on under
-  // another (#5479), in CLAUDE_ACCOUNT_PROMPT's words (src/lib/__fixtures__/takeoverScreens.ts), with a fake address
-  // for each account, so a test can tell whether any of its words left the pane.
+  // `!account` (Claude Code): the account screen drawn in a turn, with a fake address for each account, so a test can
+  // tell whether any of its words left the pane.
   const ACCOUNT_EMAIL = 'dana@example.com'
-  const ACCOUNT = [' This session belongs to another account', '', ` Started as ${ACCOUNT_EMAIL}`, ` Logged in as ${ACCOUNT_EMAIL}`, '',
-    ' ❯ Exit Claude Code', '   Change login', `   Copy to ${ACCOUNT_EMAIL} and continue`,
-    `   Continue, and don't ask again for ${ACCOUNT_EMAIL} → ${ACCOUNT_EMAIL}`, '', ' enter to confirm · esc to exit']
   // A dialog drawn as its capture holds it, colors kept: read from the file as the directive runs, from the last row
   // `first` takes (and `above` rows over it) down, the capture's blank rows under it left out, as they are the pane's.
   // No such row throws: a renamed or redrawn capture fails the test rather than drawing other rows.
@@ -1406,7 +1453,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
           `${mark(2, '›')} 3. No, and tell Codex what to do differently (esc)`, '', '  Press enter to confirm or esc to cancel'])
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
-      : dialog.kind === 'account' ? [rule, ...ACCOUNT]
+      : dialog.kind === 'account' ? accountScreen(ACCOUNT_EMAIL, ACCOUNT_EMAIL)
       : dialog.kind === 'bypass' || dialog.kind === 'ratelimit' ? dialog.lines
       : dialog.kind === 'elicit'
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
@@ -1994,27 +2041,36 @@ export async function run(engine, config = {}, { native = false } = {}) {
       await runHooks('SessionStart', { source: 'compact' })
       return
     }
-    if (prompt === '!clear') {
-      // The old conversation ends (its open turn first), a new id and transcript begin, and the engine
-      // says both through its hooks, as the real CLIs do.
-      if (open) await finish('(interrupted by a new conversation)')
-      await runHooks('SessionEnd', { reason: 'clear' })
+    const other = /^!resume (\S+)$/.exec(prompt)?.[1]
+    if (other && !existsSync(conversationFile(other))) {
+      say(`(no conversation ${other})\r\n`)
+      return
+    }
+    if (prompt === '!clear' || other) {
+      // The old conversation ends (its open turn first), a new id and transcript begin, or another conversation goes
+      // on, and the engine says both through its hooks, as the real CLIs do.
+      if (open) await finish(`(interrupted by ${other ? 'another' : 'a new'} conversation)`)
+      await runHooks('SessionEnd', { reason: other ? 'resume' : 'clear' })
       // The conversation that ended is on disk before the next begins.
       if (unwritten) createLate()
-      sessionId = randomUUID()
-      transcript = engine === 'claude'
-        ? join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
-        : join(codexHome, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${sessionId}.jsonl`)
+      sessionId = other ?? randomUUID()
+      transcript = conversationFile(sessionId)
       mkdirSync(dirname(transcript), { recursive: true })
-      if (lateTranscript) holdTranscript()
-      else writeFileSync(transcript, '')
+      if (!other) {
+        if (lateTranscript) holdTranscript()
+        else writeFileSync(transcript, '')
+      }
       parent = null
       turn = 0
-      if (engine === 'codex') codex('session_meta', { id: sessionId, cli_version: version, cwd, source: 'cli' })
+      if (!other) {
+        if (engine === 'codex') codex('session_meta', { id: sessionId, cli_version: version, cwd, source: 'cli' })
+        nameOwner(signedIn)
+      }
       announceProcess()
-      say('(new conversation)\r\n')
-      if (lazySessionStart) lazyStart = 'clear'
-      else await runHooks('SessionStart', { source: 'clear' })
+      say(other ? `(resumed ${other})\r\n` : '(new conversation)\r\n')
+      const source = other ? 'resume' : 'clear'
+      if (lazySessionStart) lazyStart = source
+      else await runHooks('SessionStart', { source })
       return
     }
     if (config.submissionGate && /^!latestart\b/.test(prompt)) {
@@ -2041,6 +2097,20 @@ export async function run(engine, config = {}, { native = false } = {}) {
       ? { prompt_id: randomUUID(), permission_mode: permissionMode, prompt }
       : { turn_id: `turn-${turn + 1}`, prompt }, promptHeld)
     if (!late) await promptHooks
+    // `!fail nudge` (Codex): the rate-limit nudge drawn before the turn is written, which waits for the test's
+    // `nudge.release`: the daemon reads the dialog before it sees that turn's start, as it can under load (#5682).
+    let nudged
+    if (engine === 'codex' && /^!fail nudge$/.test(prompt.replace(START_HEADER, ''))) {
+      const lines = rateLimitNudge()
+      nudged = new Promise((resolve) => {
+        eraseComposer()
+        dialog = { kind: 'ratelimit', lines, cursor: 0, drawn: 0, resolve }
+        drawDialog()
+      })
+      const release = join(config.root, 'nudge.release')
+      await released(release)
+      rmSync(release, { force: true })
+    }
     turn++
     open = `turn-${turn}`
     sayStatus('busy')
@@ -2391,7 +2461,15 @@ export async function run(engine, config = {}, { native = false } = {}) {
       const { message } = error
       codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error })
       open = null
-      say(`\r\n■ ${message}\r\n\r\n`)
+      if (nudged) {
+        // Written above the nudge, which stays under it until Esc closes it.
+        eraseDialog()
+        process.stdout.write(`\r\n■ ${message}\r\n\r\n`)
+        drawDialog()
+        await nudged
+      } else {
+        say(`\r\n■ ${message}\r\n\r\n`)
+      }
       return
     }
     if (engine === 'claude' && directive?.[1] === 'fail') {

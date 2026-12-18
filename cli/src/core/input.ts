@@ -332,6 +332,8 @@ export function createInput(deps: InputDeps) {
       releaseInput()
     }
   }
+  /** Whether a message, a Device's write or a client's keys are on their way into [agentId]'s pane, or a caller holds it. */
+  const underWay = (agentId: string): boolean => deviceInput.paneHeld(agentId) || input.underWay(agentId)
   // A held delivery is retried by the backend every second; it is the same message, so the receive is
   // logged once per delivery id instead of once per attempt. Bounded: an id that has scrolled out is
   // logged again rather than remembered for the life of the daemon.
@@ -364,7 +366,7 @@ export function createInput(deps: InputDeps) {
     input.submit(target, adapted, deliveryId, receipt)
   }
   const messageRequest = createMessageRequest((id, content, receipt) => submitAgent(id, content, undefined, receipt), deps.typed)
-  return { input, deviceInput, acquireTerminalControl, submitAgent, messageRequest }
+  return { input, deviceInput, acquireTerminalControl, underWay, submitAgent, messageRequest }
 }
 
 /**

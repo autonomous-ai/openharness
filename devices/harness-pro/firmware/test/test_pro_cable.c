@@ -2531,7 +2531,7 @@ static void needs_menu_rows(void)
     free(label41); free(label42); free(long_label);
 }
 
-// The guard's refusal line (`W: frame refused by the guard: <clock|other> · <reason> · <n> B`) since log_clear:
+// The guard's refusal line (`W: frame refused by the guard: <clock|other>, <reason>, <n> B`) since log_clear:
 // the last one, NULL with none.
 static const char *guard_line(void)
 {
@@ -2549,27 +2549,27 @@ static void guard_refusal_names_clock_and_tokens(void)
     CHECK(asprintf(&recents, "{\"t\":\"recents\",\"items\":[%s0]}", zeros) > 0);   // 600 numbers: over 512 tokens
     log_clear();
     feed(recents);
-    CHECK(asprintf(&line, "W: frame refused by the guard: other \u00b7 tokens \u00b7 %zu B", strlen(recents)) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: other, tokens, %zu B", strlen(recents)) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(recents);
 
     const struct { const char *frame, *want; } cases[] = {
-        {"{\"t\":\"clock\",\"v\":%s", "clock \u00b7 depth"},
-        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "other \u00b7 depth"},
-        {"{\"name\":\"Secret Name\",\"t\":\"recents\",\"v\":%s", "other \u00b7 depth"},   // `t` not first: not peeked
-        {"{\"t\":\"recentsX\",\"v\":%s", "other \u00b7 depth"},
-        {"[\"Secret Name\"]%.0s", "other \u00b7 start"},
-        {"{\"t\":\"clock\"%.0s", "clock \u00b7 unfinished"},
-        {"{\"t\":\"clock\"}}%.0s", "clock \u00b7 trailing"},
-        {"{\"t\":\"clock\",\"v\":[}%.0s", "clock \u00b7 bracket"},
-        {"{\"t\":\"clock\",\"v\":\"a\tb\"}%.0s", "clock \u00b7 control"},
+        {"{\"t\":\"clock\",\"v\":%s", "clock, depth"},
+        {"{\"t\":\"agent\",\"id\":\"secret-id\",\"name\":\"Secret Name\",\"v\":%s", "other, depth"},
+        {"{\"name\":\"Secret Name\",\"t\":\"recents\",\"v\":%s", "other, depth"},   // `t` not first: not peeked
+        {"{\"t\":\"recentsX\",\"v\":%s", "other, depth"},
+        {"[\"Secret Name\"]%.0s", "other, start"},
+        {"{\"t\":\"clock\"%.0s", "clock, unfinished"},
+        {"{\"t\":\"clock\"}}%.0s", "clock, trailing"},
+        {"{\"t\":\"clock\",\"v\":[}%.0s", "clock, bracket"},
+        {"{\"t\":\"clock\",\"v\":\"a\tb\"}%.0s", "clock, control"},
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char *frame = NULL;
         CHECK(asprintf(&frame, cases[i].frame, deep) > 0);
         log_clear();
         feed(frame);
-        CHECK(asprintf(&line, "W: frame refused by the guard: %s \u00b7 %zu B", cases[i].want, strlen(frame)) > 0);
+        CHECK(asprintf(&line, "W: frame refused by the guard: %s, %zu B", cases[i].want, strlen(frame)) > 0);
         const char *got = guard_line();
         CHECK(got && !strcmp(got, line));
         CHECK(got && !strstr(got, "ecret") && !strstr(got, "agent") && !strstr(got, "Name"));
@@ -2581,7 +2581,7 @@ static void guard_refusal_names_clock_and_tokens(void)
     memcpy(big, "{\"t\":\"recents\"}", 16);
     log_clear();
     pro_cable_on_frame(CABLE_FRAME_VERSION, CABLE_TYPE_JSON, (const uint8_t *)big, CABLE_JSON_MAX, NULL);
-    CHECK(asprintf(&line, "W: frame refused by the guard: other \u00b7 size \u00b7 %d B", (int)CABLE_JSON_MAX) > 0);
+    CHECK(asprintf(&line, "W: frame refused by the guard: other, size, %d B", (int)CABLE_JSON_MAX) > 0);
     CHECK(guard_line() && !strcmp(guard_line(), line));
     free(line); free(big); free(zeros); free(deep);
 }
@@ -2597,7 +2597,7 @@ static void parse_failure_names_the_type(void)
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         char *line = NULL;
-        CHECK(asprintf(&line, "W: frame did not parse: %s · %zu B", cases[i].type, strlen(cases[i].frame)) > 0);
+        CHECK(asprintf(&line, "W: frame did not parse: %s, %zu B", cases[i].type, strlen(cases[i].frame)) > 0);
         log_clear();
         feed(cases[i].frame);
         CHECK(log_count == 1 && !strcmp(log_ring[0], line) && !strstr(log_ring[0], "ecret"));

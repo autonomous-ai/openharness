@@ -130,6 +130,7 @@ import 'profile_cache.dart';
 import 'terminal_pane.dart';
 import 'device_visit.dart';
 import 'started_children.dart';
+import 'close_children.dart';
 import 'swarm.dart';
 import '../terminal/terminal_binary.dart';
 import '../update/desktop_updater.dart';
@@ -1890,6 +1891,42 @@ class AppNotifier extends ChangeNotifier {
   /// `tab_activity` on the computer [sharedTabs] asks: every harness of a desk
   /// tab with its state and summary.
   late final tabActivity = TabActivityReader(request: sharedTabs.request);
+
+  /// The live harnesses [agentIds] started, counted on [machineId], the
+  /// computer they run on (#5704): its own count and each other computer
+  /// named, or with [away] each of those counted too. Null only when that
+  /// computer's CLI predates the ask or refuses it to a guest
+  /// (`GUEST_NOT_ALLOWED`), so the close goes as today; any other failure is
+  /// `ChildrenAnswer.unchecked()`, and the warning still opens.
+  /// [closing]: every harness the close stops, on any computer.
+  Future<ChildrenAnswer?> childrenOf(
+    String machineId,
+    List<String> agentIds, {
+    required List<String> closing,
+    bool away = false,
+  }) => askChildren(
+    (payload) => _conn(
+      machineId,
+    ).request('agent_messages', payload: payload, timeout: closeChildrenWait),
+    agentIds,
+    closing: closing,
+    away: away,
+  );
+
+  /// Only: keeps the harnesses [agentIds] started, on [machineId] and on each
+  /// other computer with some. [keep] false drops any keep first (Close all,
+  /// D2).
+  Future<KeepOutcome> keepChildren(
+    String machineId,
+    List<String> agentIds, {
+    bool keep = true,
+  }) => askKeepChildren(
+    (payload) => _conn(
+      machineId,
+    ).request('agent_messages', payload: payload, timeout: closeChildrenWait),
+    agentIds,
+    keep: keep,
+  );
 
   /// Natively, this computer switched to a Harness Team account (`harness team
   /// on`): its daemon signs in as the team, which the server never lets act as
@@ -17340,6 +17377,74 @@ class AppNotifier extends ChangeNotifier {
     ];
   }
 
+  /// Whether [source] already runs [engine] with [profile]: a switch to it does nothing.
+  bool _onAgent(Agent source, String engine, String? profile) =>
+      source.engine == engine &&
+      (profile == null ||
+          sameAgentProfile(
+            profile,
+            source.engine == 'claude' ? source.claudeHome : source.codexHome,
+          ));
+
+  /// Why [changeAgent] refuses to switch [source] to [engine], before it looks at a switch
+  /// already under way; null when it may.
+  String? _agentChangeRefusal(String machineId, Agent source, String engine) {
+    if (stateOf(machineId)?.machine.isShared != false) {
+      return 'Shared harnesses are view-only.';
+    }
+    if (stateOf(machineId)?.machine.isSharedMachine == true) {
+      return 'On a computer shared with you, a harness keeps the agent it started with. Start a new one.';
+    }
+    if (!agentSwitchEngines(machineId, source).contains(engine)) {
+      return 'This agent is not supported by the installed harness.';
+    }
+    if (source.dsh == 'autonomous/pair' &&
+        _agentChanges[(machineId, source.id)] == null &&
+        (changeCompanionAgent == null ||
+            canChangeCompanionAgent?.call(machineId, source.id) != true)) {
+      return 'Open this collection in Companions before changing its agent.';
+    }
+    return null;
+  }
+
+  /// Whether a switch that is not under way gives way to a new one to [engine] and [profile].
+  bool _agentChangeDropped(
+    _AgentChange operation,
+    String engine,
+    String? profile,
+  ) =>
+      (!operation.preservingViews &&
+          (!operation.handoffHeld ||
+              operation.engine != engine ||
+              !sameAgentProfile(operation.profile, profile))) ||
+      operation.launchFailed ||
+      (operation.creation._finished && operation.creation.agentId == null);
+
+  /// Whether [changeAgent] with the same words would stop [agentId]'s run, and with it what that
+  /// run started (#5704): false when it already runs that agent, when the switch is refused, and
+  /// when a switch under way takes the words.
+  bool changeAgentStops(
+    String machineId,
+    String agentId,
+    String engine, {
+    String? profile,
+  }) {
+    final source = stateOf(machineId)?.agents
+        .where((a) => a.id == agentId)
+        .firstOrNull;
+    if (source == null ||
+        _onAgent(source, engine, profile) ||
+        _agentChangeRefusal(machineId, source, engine) != null) {
+      return false;
+    }
+    final operation = _agentChanges[(machineId, agentId)];
+    if (operation == null) return true;
+    if (operation.pending != null) return false;
+    return _agentChangeDropped(operation, engine, profile) ||
+        (operation.engine == engine &&
+            sameAgentProfile(operation.profile, profile));
+  }
+
   /// One switch intent owns its creation receipt. Save the old conversation,
   /// then move all views as soon as the replacement terminal can be attached.
   Future<String?> changeAgent(
@@ -17354,35 +17459,11 @@ class AppNotifier extends ChangeNotifier {
     if (source == null) {
       return Future.value('This harness is no longer available.');
     }
-    final currentProfile = source.engine == 'claude'
-        ? source.claudeHome
-        : source.codexHome;
-    if (source.engine == engine &&
-        (profile == null || sameAgentProfile(profile, currentProfile))) {
-      return Future.value();
-    }
-    if (stateOf(machineId)?.machine.isShared != false) {
-      return Future.value('Shared harnesses are view-only.');
-    }
-    if (stateOf(machineId)?.machine.isSharedMachine == true) {
-      return Future.value(
-        'On a computer shared with you, a harness keeps the agent it started with. Start a new one.',
-      );
-    }
-    if (!agentSwitchEngines(machineId, source).contains(engine)) {
-      return Future.value(
-        'This agent is not supported by the installed harness.',
-      );
+    if (_onAgent(source, engine, profile)) return Future.value();
+    if (_agentChangeRefusal(machineId, source, engine) case final refusal?) {
+      return Future.value(refusal);
     }
     final key = (machineId, agentId);
-    if (source.dsh == 'autonomous/pair' &&
-        _agentChanges[key] == null &&
-        (changeCompanionAgent == null ||
-            canChangeCompanionAgent?.call(machineId, agentId) != true)) {
-      return Future.value(
-        'Open this collection in Companions before changing its agent.',
-      );
-    }
     var operation = _agentChanges[key];
     if (operation?.pending case final pending?) {
       return operation!.engine == engine &&
@@ -17390,14 +17471,7 @@ class AppNotifier extends ChangeNotifier {
           ? pending
           : Future.value('The agent is already switching.');
     }
-    if (operation != null &&
-        ((!operation.preservingViews &&
-                (!operation.handoffHeld ||
-                    operation.engine != engine ||
-                    !sameAgentProfile(operation.profile, profile))) ||
-            operation.launchFailed ||
-            (operation.creation._finished &&
-                operation.creation.agentId == null))) {
+    if (operation != null && _agentChangeDropped(operation, engine, profile)) {
       _agentChanges.remove(key);
       operation = null;
     }

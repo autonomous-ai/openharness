@@ -127,6 +127,70 @@
       }
     ]
   },
+  "linux:codex-tool": {
+    "events": [
+      [
+        "dispatch",
+        "create",
+        {
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work",
+          "bypassPermission": false,
+          "permissionMode": "ask",
+          "grid": null,
+          "codexHome": "<root>/CODEX_HOME",
+          "dsh": null,
+          "prompt": "First request",
+          "name": "Fixture",
+          "agent": null,
+          "resumeSessionId": null,
+          "takeOver": null
+        }
+      ]
+    ],
+    "replies": [
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "pending"
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      }
+    ]
+  },
   "linux:model": {
     "events": [
       [
@@ -582,6 +646,70 @@
           "id": "fixture-agent",
           "engine": "codex",
           "cwd": "<root>/codex/work"
+        }
+      }
+    ]
+  },
+  "darwin:codex-tool": {
+    "events": [
+      [
+        "dispatch",
+        "create",
+        {
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work",
+          "bypassPermission": false,
+          "permissionMode": "ask",
+          "grid": null,
+          "codexHome": "<root>/CODEX_HOME",
+          "dsh": null,
+          "prompt": "First request",
+          "name": "Fixture",
+          "agent": null,
+          "resumeSessionId": null,
+          "takeOver": null
+        }
+      ]
+    ],
+    "replies": [
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "pending"
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
+        }
+      },
+      {
+        "creationId": "fixture-creation-codex-tool",
+        "state": "created",
+        "agent": {
+          "id": "fixture-agent",
+          "engine": "codex",
+          "cwd": "<root>/codex-tool/work"
         }
       }
     ]

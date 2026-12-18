@@ -1049,7 +1049,7 @@ export function createBinding({
       const located = await read(async () => observed.engine === 'cursor' || observed.engine === 'grok' || observed.engine === 'agy' || observed.engine === 'copilot'
         ? await ownTranscript(observed.engine, sessionId!, observed.cwd) ?? undefined
         : observed.engine === 'claude' || observed.engine === 'codex'
-          ? await findResumedTranscript(observed.engine, sessionId!, { codexHome: agent.codexHome ?? undefined }) ?? undefined
+          ? await findResumedTranscript(observed.engine, sessionId!, { codexHome: agent.codexHome ?? undefined, claudeHome: agent.claudeHome }) ?? undefined
           : undefined)
       if (!located) return
       transcriptPath = located.value

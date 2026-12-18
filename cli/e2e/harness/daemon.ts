@@ -78,6 +78,8 @@ export interface EngineConfig {
   /** Hold startup before the transcript opens until this disposable path's .release file exists. */
   startupGate?: string
   firstHookDelayMs?: number
+  /** Hold the engine's first SessionStart, a resume's too, until this disposable path's .release file exists. */
+  firstHookGate?: string
   /** Claude Code: create each new conversation's transcript only once `<root>/transcript.<session id>.release` exists
    *  (`transcript.<session id>.waiting` is there meanwhile), its SessionStart first, as on Windows (fakeEngine.mjs). */
   lateTranscript?: boolean
