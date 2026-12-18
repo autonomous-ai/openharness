@@ -53,13 +53,16 @@ int ph_band_count(const pod_nav_t *, const pod_model_t *, int *first);
 // arg N, id the first waiting row.
 void ph_band(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *);
 // Mockup #5643 (a scratch branch, never merged): pod_render's mock: scenes, built with -DPH_MOCKUP, centre the recap's group over
-// the glass less ph_mock.foot, clear of the asks drawn in the foot. Without PH_MOCKUP it is today's layout.
+// the glass less ph_mock.foot, clear of the asks drawn in the foot, and cut the recap's name name_cut px sooner, clear of the asks
+// drawn beside it. Without PH_MOCKUP it is today's layout.
 #ifdef PH_MOCKUP
-typedef struct { int foot; } ph_mock_t;
+typedef struct { int foot, name_cut; } ph_mock_t;
 extern ph_mock_t ph_mock;
 #define PH_MOCK_FOOT ph_mock.foot
+#define PH_MOCK_NAME_CUT ph_mock.name_cut
 #else
 #define PH_MOCK_FOOT 0
+#define PH_MOCK_NAME_CUT 0
 #endif
 // Whether the agent has recap text (a non-empty line).
 bool ph_has_recap(const pod_agent_t *);

@@ -15,109 +15,105 @@ The agent answers in the person's language anyway; the prompts stay English so e
 labels show only under the finger. "Needs me" mirrors the band's "Needs you"; not "Update", which the Pro already says
 for the firmware.
 
-## Round 2
+## Round 3: the orbs' two round buttons, plain
 
-Round 1's three text-pill options (foot pills, chips, an Ask pill) were rejected: ugly, foreign to the UI, buttons
-stuck on. They are gone. Round 2 is icon-first, three ideas, one visual language each across the three screens.
+Diego picked round 2's orbs, with changes
+([#5643](https://github.com/autonomous-ai/openharness/issues/5643#issuecomment-7828352173)): no halo round them, no orange
+behind them, show where they sit on the room, Working and the Recap. Round 2's tray, fan, halos and orb layers are gone from
+the code (they are at `a62b1bcd78`).
 
-### The shared pieces (what each reuses)
+### The button
 
-- **The glyphs** (`test/mock_art.py`): drawn at 8x with Pillow and brought down with LANCZOS, the hand of the app icons
-  and engine logos (`scripts/gen_app_icons.py:98` `icon()`, `scripts/pod_gen_logos.py:67`). Bold, round caps, an SF-style
-  weight; Status a checklist (done, done, open), Needs me a raised hand. A bell would read as Notices; a person with a
-  dot read as two people.
-- **Coverage plus ink at run time**: every map is alpha alone and is filled with a colour when drawn, as `ph_talk.c:41`
-  `spark()` fills the sparkle, so one bake serves every engine's colour.
-- **The engine's colours**: `ph_engine_tint` (`ph_ink.c:41`), `PH_TINT_CLAUDE1/2` (`ph.h:21`), Home's cover gradient.
-- **A pressed disc wears Home's card**: `pod_grad_aa_dither` (`pod_draw.h:38`, as `ph_overview.c:460`), the glyph white.
-- **The dimmed room**: `pod_veil` (`pod_draw.h:49`) toward black, only over the union of what the frame drew.
-- **The halo** breathes like the asking dot (`ph_overview.c:300`, 25-100 % over 1200 ms), at half its pace (2400 ms).
-- **The ripple**: `pod_arc` (`pod_draw.h:31`) as a full ring, as the update screen's (`ph_ota.c:33`).
-- **The thought**: `ph_thought_dots` (`ph_bubble.c:183`) in the bubble's own paint (`ph_bubble.c:18`).
-- **The sent state**: what a voice reply shows once it leaves, the pet posting a letter, `ph_talk_scene(..., sending)`
-  (`ph_talk.c:67`, the SEND scene `ph_talk.c:79`).
-- **The pet**: `ph_room_pet` (`ph_agent.c:24`). Its scenes (`pod_pet.h:8`) are REST, WORK, ASK, RELAX, LISTEN, SEND,
-  WORK_ALT: none looks up, so the fan keeps the pet's own scene.
-- **Greys RGB565 holds exactly**: a warm grey between its steps (`#2C2826` decodes to 41, 40, 33) turns olive on the
-  glass; the discs and tray use `#524D4A`, `#292421`, `#211C18`, `#181410`.
+Two 88 px round buttons (round 2's orb size), each the thought bubble's paint drawn the way its dots are, so it reads as the
+Pro's own dark round surface:
 
-### 1. A quiet tray
+| Part | Colour | Reuses |
+|---|---|---|
+| Edge, 2 px | `#6A625B` | the thought bubble's edge, `ph_bubble.c:18` (`LOOK[PH_THOUGHT].edge`, lifted to 3.5:1 on the room's black for #4900) |
+| Fill | `#2C2826` | `PH_RAISED`, `ph.h:11`: the thought bubble's fill (`ph_bubble.c:18`) and the Needs you card's Clarify pill (`ph_need.c:21`) |
+| Glyph | `#EFE7DE` | `PH_INK`, `ph.h:12`: the thought bubble's ink and Clarify's label |
 
-A press and hold in the room raises a tray from the foot: the room dims to 35 % where it has something, a solid warm
-near-black panel (`#211C18`, top corners 44 px, a hairline of light along its edge) holds two 132 px discs, each a
-bevelled rim round dark glass with a soft halo in the engine's colour. Under the finger the disc wears the engine's
-cover gradient, shrinks 10 px, its halo goes full and its label shows under it. It goes away by itself. Rest: today's
-screen.
+Drawn as `ph_thought_dots` draws a dot (`ph_bubble.c:187`): `ht_pro_rect_aa` in the edge, then the fill 2 px in, then the
+44 px glyph (`test/mock_art.py`, filled with the ink as `ph_talk.c:41` `spark()` fills its coverage). No halo, no gradient, no
+engine colour. The Pro does use an edge on these surfaces (the thought bubble and its dots 2 px, Clarify 2 px in
+`PH_BORDER`); the thought's lighter edge is taken because the buttons sit on the room's black, as the thought does.
 
-- No blur on the Pro. A 93 % veil of the tray's colour read the same as a solid panel and cost twice as much, so the
-  tray is solid; "frosted" is the dimmed room behind it.
-- The swipe up from the foot (y >= 620, `pod_glue.c:632`) already goes Home, so the tray cannot take it: a press and
-  hold opens it (the glue has no long press yet; a tap stays talk).
+### Pressed (no glow)
 
-### 2. Orbs in the room (the pick)
+Status under the finger: the edge turns the ink (`#EFE7DE`, still 2 px), the glyph white, and the button shrinks 4 px (88 to
+84) about its centre. Its label (`ph_sb_22`, the ink) shows where nothing else is: above it in the corners, left of it when
+above is the pet's feet or the other button (under, edge), under it beside the Recap's name (above is the bubble).
 
-Two 88 px orbs rest in the room's lower corners (centres x 100 and 620, y 620), the same place on all three screens:
-dark glass lit from inside in the engine's deep colour and its bright one, light caught at the foot, a cool edge and a
-highlight on top, the glyph in ink. Their halo breathes. A tap: by 90 ms the halo is full, the inside brighter, the
-glyph white and the label above it (a finger comes from below); a ring leaves the edge and fades out over 240 ms; then
-the sent state. The Recap's group centres 70 px higher so its who row stays clear of them.
+### Placements
 
-### 3. A press on the pet
+The swipe up from the foot (`y >= 620`, `pod_glue.c:632`) is checked before any hit on the lift (`pod_glue.c:567`), so a
+button that reaches into it still asks on a tap and still goes Home on a swipe up. The Needs you band is at the top and
+never meets a button.
 
-Holding the pet (the room, the working room) fans the two asks out on an arc above its head (34 degrees either side,
-270 px from its middle) as its thought: each 116 px disc trails the thought bubble's two dots back to the head, and they
-take the bubble's place; the name and status line are drawn dimmed and the band veiled; the pet stays lit. Slide onto
-one (it grows 12 px, wears the cover gradient, its label above) and let go to send. On the Recap the small pet's two
-asks sit beside it in the who row, in the name's place, with no dots (at that scale a dot is as big as its head), and the
-label goes under the disc (the recap's text is above). Rest: today's screen.
+**Room (idle)**
+- **A Lower corners (recommended).** Centres x 104 and 616 (60 px in: the Recap bubble's margin and the Needs you card's
+  left button, `ph_need.c:16`), y 636 (the working status line, `ph_agent.c:21` `STATUS_CY`). 26 px under the pet's feet,
+  40 px over the glass's foot; the room keeps its pet in the middle and nothing moves when the agent starts or stops work.
+- **B A pair under the pet.** Centred on x 360, 24 px apart, y 636. Fits, but 26 px under the feet the pair reads as part
+  of the pet and the pressed label has to go left of it.
+
+**Working**
+- **A Lower corners (recommended).** The same two spots, either side of the status line and on its centre line: one row,
+  Status, "Read... 0:48", Needs me. The line is about 200 px wide; a verb and time up to 420 px stay clear of both.
+- **B The right edge, stacked.** x 616, y 262 and 366 (y 218..410): between the thought bubble's end (y 183) and the pan
+  (its top about y 430, its right end x 570, under the lower button). Fits the demo with 20-35 px to spare, but a taller
+  pet scene or a three-row thought would meet it, and the pair floats.
+
+**Recap**
+- **A Lower corners, the recap raised.** The group centres 70 px higher (`PH_MOCK_FOOT` 140 in `ph_recap.c:163`), clear of
+  the buttons up to 7 rows. **Fit problem:** past 7 rows the group cannot rise (held 40 px from the top), so the small pet
+  meets the Status button.
+- **B Beside the name (recommended).** In the who row, right-aligned to the bubble's right edge (x 660): centres x 504 and
+  616, on the name's centre line (the pet's middle). The name is cut 224 px sooner (`PH_MOCK_NAME_CUT`, `ph_recap.c:205`),
+  so it ends 24 px before Status: "Diego-lead" fits, a long name shows "Diego-lead-m...". It moves with the group, so a
+  short, 8-row and band-pushed Recap all fit; the 8-row group puts it at y 541..629, 561..649 under the band.
+
+**Why A, A, B:** the buttons hold one spot while the agent idles and works, and on the Recap they sit in its signature row,
+the one place that fits every recap length.
 
 ### Frame cost
 
-Host us for the whole frame rasterised in 24-row strips, `-O2 -falign-functions=64` as `test_ph_perf.sh` builds, best
-of 7 (`pod_render time:mock:...`, which now times the asks too). The Pro is about 0.089 ms per host us
-(`ph_perf_baseline.txt`).
+Host us, whole frame in 24-row strips, `-O2 -falign-functions=64` as `test_ph_perf.sh` builds, best of 7
+(`pod_render time:mock:...`). The Pro is about 0.089 ms per host us (`ph_perf_baseline.txt`).
 
-| Screen | Today | 1 Tray open | 2 Orbs at rest | 2 Orbs at 90 ms | 3 Fan open |
-|---|---|---|---|---|---|
-| Room | 91 | 602 | 244 | 238 | 295 |
-| Working | 111 | 731 | 270 | 257 | 308 |
-| Recap | 99 | 700 | 256 | 254 | 773 |
+| Screen | Today | Recommended | Pressed | Other option |
+|---|---|---|---|---|
+| Room | 92 | 142 (corners) | 141 | 143 (under) |
+| Working | 109 | 162 (corners) | 162 | 162 (edge) |
+| Recap | 98 | 156 (beside the name) | 154 | 150 (corners) |
 
-Talk's sending screen (the sent state): 79.
+About 50 host us, 4.5 ms on the Pro, on a full frame; the buttons are still, so nothing redraws them between frames (round
+2's breathing halo cost a re-raster every step). Flash: two 44 px glyph maps, 3.9 KB.
 
-- **Orbs**: about 14 ms more on the Pro for a full frame. Each orb is two runs: its halo (a 208 px map, empty under the
-  orb) and its body, composed once per orb and press into one 88 px image. Between breaths nothing changes; a breath
-  step re-rasters the two halo squares only, about 150 host us (the orbs' whole share), 13 ms on the Pro. At 4-5 steps a second (enough for a
-  2.4 s breath) that is about 6 % of the render core; the room's next wake joins the breath's next step.
-- **Tray**: about 45-55 ms more for the open frame, drawn once per open; most of it is the dimmed room (a veil over the
-  pet's 520 px box). While it is open, a pet step redraws its own damage under the veil.
-- **Fan**: about 18 ms more on the room and working room (they are drawn again in dimmed colours, no veil); 60 ms on the
-  Recap (the veil over its bubble).
-- **Where the cost came from**: a veil over the whole glass took the tray's open frame to 1356 host us and the fan's to
-  1008; drawing the orb as eight layers took it to 366. The union-only veil, the solid tray, the composed body and the
-  hollow halos brought them to the numbers above.
-- **Flash**: the orbs' maps are 94 KB of alpha (two 44 px glyphs, the halo, six 88 px layers); the halo could be worked
-  out at boot instead (it is a radial function), leaving 50 KB. PSRAM: 62 KB for the four composed bodies and 85 KB for
-  the halo's fill in the engine's colour.
+### Fit notes
 
-### What looked tight
-
-- **A Recap over 7 rows** cannot centre higher (it is held 40 px from the top), so its who row meets the left orb; the
-  Recap would show a 7-row window while the orbs show. The pressed label clears the small pet's feet by 10 px.
+- **Recap corners past 7 rows** (above): the reason B is the pick there.
+- **A long Recap name** is cut at 276 px with B, not 500.
 - **Tap to talk**: a tap below the header of a room or Recap talks unless its hit is Back or Notices
-  (`pod_glue.c:346` `talk_target`); the orbs' hits have to join that list.
-- **The swipe up from the foot** (y >= 620) starts on the orbs (y 576..664): the lift checks the edge swipe before any
-  hit, so a swipe up from an orb still goes Home and a tap still asks.
-- **Touch targets**: the orbs are 88 px; their hits can be padded to 120.
-- **Who gets the asks**: the Pro has no "works with directly" mark on an agent today; the daemon would send one.
-- **The fan on the Recap** puts the label on the dimmed recap when above, hence under the disc there.
+  (`pod_glue.c:346` `talk_target`); the buttons' hits have to join that list. Their hits can be padded to 120 px.
+- **Who gets them**: the Pro has no "works with directly" mark on an agent today; the daemon would send one.
+
+## Round 2 (`a62b1bcd78`)
+
+Round 1's text pills were rejected (ugly, foreign to the UI). Round 2 drew three icon-first ideas: a quiet tray (press and
+hold: a smoked tray over the dimmed room, two 132 px discs with a halo), orbs in the room (two 88 px glass orbs in the lower
+corners, lit in the engine's colours, breathing) and a press on the pet (the asks fan out as its thought). Diego took the
+orbs and asked for round 3. The glyphs stay: drawn at 8x and brought down with LANCZOS as the app icons and engine logos
+(`scripts/gen_app_icons.py:98`, `scripts/pod_gen_logos.py:67`); Status a checklist (done, done, open), Needs me a raised
+hand (a bell would read as Notices).
 
 ## Render
 
     python3 test/mock_asks.py <out dir>
 
-pod_render.py runs `test/mock_art.py` (the coverage maps, into `test/out/pod/mock_art.inc`) and builds with
-`-DPH_MOCKUP`; the `mock:<before|tray|orbs|fan>:<room|working|recap>[:open|:press|:tap<ms>|:sent][:need][:long]`
-scenes exist only then. `golden.sh` builds without it, so every golden stays as it was (998 screens match, default
-font and Liberation). The out dir gets `before-*`, `<idea>-<screen>[-open|-press].png`, `strip-orbs-<n>.png`, the
-stress renders under `stress/`, and `sheet-<before|tray|orbs|fan|strip|reference>.png`.
+pod_render.py runs `test/mock_art.py` (the two glyphs, into `test/out/pod/mock_art.inc`) and builds with `-DPH_MOCKUP`; the
+`mock:<before|asks>:<room|working|recap>[:corners|:under|:edge|:name][:press][:need][:long]` scenes exist only then.
+`golden.sh` builds without it, and `PH_MOCK_FOOT` and `PH_MOCK_NAME_CUT` are 0 there, so every golden stays as it was (998
+screens match, default font and Liberation). The out dir gets `before-<screen>.png`, `<screen>-<place>[-pressed].png`, the
+fit renders under `stress/` (the band, a long name and text, both), `sheet-before.png`, `sheet-<room|working|recap>.png`
+(the options) and `sheet-overview.png` (today and the recommended places, rest and pressed).

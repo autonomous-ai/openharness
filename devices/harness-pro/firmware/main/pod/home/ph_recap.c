@@ -202,7 +202,7 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     char name[HT_TEXT_BYTES];   // one line, control characters as spaces, cut with an ellipsis before the right margin
     snprintf(name, sizeof name, "%s", a->name);
     for (char *c = name; *c; c++) if ((unsigned char)*c < 0x20) *c = ' ';
-    const int max_w = NAME_MAX_X - NAME_X;
+    const int max_w = NAME_MAX_X - NAME_X - PH_MOCK_NAME_CUT;
     if (ht_pro_width(&ph_sb_34, name) > max_w) {
         size_t n = strlen(name);
         for (;;) {

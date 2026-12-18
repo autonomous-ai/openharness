@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
-"""Mockup #5643, round 2 (scratch branch, never merged): the leader's two asks on the Pro's agent screens, icon-first.
+"""Mockup #5643, round 3 (scratch branch, never merged): the leader's two asks on the Pro's agent screens, two round buttons.
 
     python3 test/mock_asks.py <out dir>
 
-Renders the mock: scenes of pod_render (built with -DPH_MOCKUP and test/mock_art.py's art by pod_render.py) and writes, into
-<out dir>: before-<screen>.png (today), <idea>-<screen>.png (rest), <idea>-<screen>-open.png and <idea>-<screen>-press.png
-(screens room, working, recap; ideas tray, orbs, fan), strip-orbs-<n>.png (the tap moment of the pick: rest, 90 ms, 200 ms,
-sent), the stress renders under stress/ (the Needs you band, a long name with a two-row activity and a recap past 8 rows),
-and the sheets: sheet-<idea>.png (its frames side by side, scaled down, its name above them), sheet-strip.png,
-sheet-before.png and sheet-reference.png (Home's cover cards and the Needs you card, from golden scenes). No caption is drawn
-inside a frame; each frame's caption sits under it (PIL, as gen_fonts.py).
+Renders the mock: scenes of pod_render (built with -DPH_MOCKUP and test/mock_art.py's glyphs by pod_render.py) and writes, into
+<out dir>: before-<screen>.png (today), <screen>-<place>.png (rest) and <screen>-<place>-pressed.png (Status under the finger) for
+each screen's placement options, the fit renders under stress/ (<screen>-<place>-<need|long|need-long>.png: the Needs you band, a
+long name with a two-row activity and a recap past 8 rows), and the sheets: sheet-before.png, sheet-<screen>.png (its options, a
+row each: rest, pressed, with the band, long) and sheet-overview.png (today, then the recommended placement on the three screens,
+rest and pressed). The frames are scaled down with a title above each; nothing is drawn inside a frame (PIL, as gen_fonts.py).
 """
 import shutil
 import subprocess
@@ -21,17 +20,14 @@ from PIL import Image, ImageDraw, ImageFont
 here = Path(__file__).resolve().parent
 fw = here.parent
 rendered = here / "out" / "pod"
-SCREENS = ("room", "working", "recap")
-IDEAS = {"tray": "1  A quiet tray", "orbs": "2  Orbs in the room", "fan": "3  A press on the pet"}
-NOTES = {"tray": "Press and hold in the room: a smoked tray rises over the dimmed room. Rest: today's screen.",
-         "orbs": "Two orbs rest in the room's lower corners, breathing. One tap asks.",
-         "fan": "Hold the pet: the asks fan out as its thought. Slide onto one, let go. Rest: today's screen."}
-CAPTIONS = {"room": "Room (idle)", "working": "Working", "recap": "Recap"}
-STRIP = (("tap0", "Rest"), ("tap90", "90 ms: pressed"), ("tap200", "200 ms: the ripple out"), ("sent", "Sent: Talk's SEND scene"))
-REFERENCE = (("tabs", "Home: a tab's cover card"), ("tabs:working", "Home: the Working card"), ("need:short", "The Needs you card"),
-             ("need:menu", "Needs you: a menu"))
+SCREENS = {"room": "Room (idle)", "working": "Working", "recap": "Recap"}
+PLACES = {"room": (("corners", "A  Lower corners"), ("under", "B  A pair under the pet")),
+          "working": (("corners", "A  Lower corners, either side of the status line"), ("edge", "B  The right edge, stacked")),
+          "recap": (("corners", "A  Lower corners, the recap raised 70 px"), ("name", "B  Beside the name, the name cut sooner"))}
+BEST = {"room": "corners", "working": "corners", "recap": "name"}
+STRESS = (("need", "Needs you band"), ("long", "Long name and text"))
 INK, MUTED, GROUND = (0xEF, 0xE7, 0xDE), (0x8F, 0x87, 0x90), (0x15, 0x14, 0x13)   # PH_INK, PH_MUTED, PH_HOME_BG
-PANEL, GAP, CORNER, HEAD, CAP = 340, 28, 19, 96, 44   # the glass at 340 px; its corners about 40 px at full size
+PANEL, GAP, CORNER, HEAD, CAP, ROWHEAD = 340, 28, 19, 96, 34, 40   # the glass at 340 px; its corners about 40 px at full size
 
 
 def scenes() -> dict:
@@ -39,18 +35,11 @@ def scenes() -> dict:
     out = {}
     for s in SCREENS:
         out[f"mock:before:{s}"] = f"before-{s}.png"
-        for i in IDEAS:
-            out[f"mock:{i}:{s}"] = f"{i}-{s}.png"
-            out[f"mock:{i}:{s}:press"] = f"{i}-{s}-press.png"
-            main = f"mock:{i}:{s}" + ("" if i == "orbs" else ":open")
-            if i != "orbs":
-                out[main] = f"{i}-{s}-open.png"
+        for p, _ in PLACES[s]:
+            out[f"mock:asks:{s}:{p}"] = f"{s}-{p}.png"
+            out[f"mock:asks:{s}:{p}:press"] = f"{s}-{p}-pressed.png"
             for v in ("need", "long", "need:long"):
-                out[f"{main}:{v}"] = f"stress/{i}-{s}-{v.replace(':', '-')}.png"
-    for n, (state, _) in enumerate(STRIP, 1):
-        out[f"mock:orbs:room:{state}"] = f"strip-orbs-{n}.png"
-    for screen, _ in REFERENCE:
-        out[screen] = f"ref-{screen.replace(':', '-')}.png"
+                out[f"mock:asks:{s}:{p}:{v}"] = f"stress/{s}-{p}-{v.replace(':', '-')}.png"
     return out
 
 
@@ -64,24 +53,26 @@ def panel(path: Path) -> Image.Image:
 
 
 def sheet(dest: Path, title: str, note: str, rows: list) -> None:
-    """rows: [(row label or "", [(caption, png path)])]."""
+    """rows: [(row title or "", [(frame title, png path)])]: a row's title on a line of its own above it, each frame's above the frame."""
     font = str(fw / "fonts" / "Inter-SemiBold.ttf")
-    semi, small = ImageFont.truetype(font, 30), ImageFont.truetype(font, 22)
+    semi, mid, small = ImageFont.truetype(font, 30), ImageFont.truetype(font, 24), ImageFont.truetype(font, 20)
     cols = max(len(r[1]) for r in rows)
     w = GAP + cols * (PANEL + GAP)
-    h = HEAD + len(rows) * (PANEL + CAP + GAP) + GAP // 2
+    h = HEAD + sum((ROWHEAD if label else 0) + CAP + PANEL + GAP for label, _ in rows)
     im = Image.new("RGB", (w, h), GROUND)
     d = ImageDraw.Draw(im)
     d.text((GAP, 18), title, font=semi, fill=INK)
     d.text((GAP, 58), note, font=small, fill=MUTED)
     y = HEAD
     for label, cells in rows:
+        if label:
+            d.text((GAP, y + 6), label, font=mid, fill=INK)
+            y += ROWHEAD
         for k, (caption, path) in enumerate(cells):
             x = GAP + k * (PANEL + GAP)
-            im.paste(panel(path), (x, y))
-            text = f"{caption} · {label}" if label else caption
-            d.text((x + PANEL // 2, y + PANEL + 12), text, font=small, fill=MUTED, anchor="ma")
-        y += PANEL + CAP + GAP
+            d.text((x + 4, y + 4), caption, font=small, fill=MUTED)
+            im.paste(panel(path), (x, y + CAP))
+        y += CAP + PANEL + GAP
     im.save(dest)
 
 
@@ -95,15 +86,18 @@ def main() -> int:
     subprocess.run([sys.executable, str(here / "pod_render.py"), *todo], check=True, stdout=subprocess.DEVNULL)
     for scene, name in todo.items():
         shutil.copyfile(rendered / (scene.replace(":", "-") + ".png"), dest / name)
-    row = lambda fmt: [(CAPTIONS[s], dest / fmt.format(s)) for s in SCREENS]
-    sheet(dest / "sheet-before.png", "Today", "The leader's room, working room and Recap as they are.", [("", row("before-{}.png"))])
-    for i, title in IDEAS.items():
-        first = ("rest", row(f"{i}-{{}}.png")) if i == "orbs" else ("open", row(f"{i}-{{}}-open.png"))
-        sheet(dest / f"sheet-{i}.png", title, NOTES[i], [first, ("pressed", row(f"{i}-{{}}-press.png"))])
-    sheet(dest / "sheet-strip.png", "2  Orbs in the room: the tap", "Rest, the press at 90 ms, the ripple at 200 ms, then the sent state.",
-          [("", [(c, dest / f"strip-orbs-{n}.png") for n, (_, c) in enumerate(STRIP, 1)])])
-    sheet(dest / "sheet-reference.png", "The quality bar", "Home's cover cards and the Needs you card, as they ship.",
-          [("", [(c, dest / f"ref-{s.replace(':', '-')}.png") for s, c in REFERENCE])])
+    today = [(c, dest / f"before-{s}.png") for s, c in SCREENS.items()]
+    sheet(dest / "sheet-before.png", "Today", "The leader's room, working room and Recap as they are.", [("", today)])
+    for s, screen in SCREENS.items():
+        rows = [(name, [("Rest", dest / f"{s}-{p}.png"), ("Pressed", dest / f"{s}-{p}-pressed.png")]
+                 + [(c, dest / "stress" / f"{s}-{p}-{v}.png") for v, c in STRESS]) for p, name in PLACES[s]]
+        sheet(dest / f"sheet-{s}.png", f"{screen}: where the two buttons go",
+              "Each option at rest, pressed (Status under the finger), with the Needs you band, and with a long name and text.", rows)
+    best = lambda suffix: [(f"{c} · {dict(PLACES[s])[BEST[s]][3:].split(',')[0]}", dest / f"{s}-{BEST[s]}{suffix}.png")
+                           for s, c in SCREENS.items()]
+    sheet(dest / "sheet-overview.png", "Status and Needs me: the recommended places",
+          "The thought bubble's paint, no halo, nothing behind. Pressed: the edge in the ink, the glyph white.",
+          [("Today", today), ("At rest", best("")), ("Pressed (Status)", best("-pressed"))])
     print(dest)
     return 0
 
