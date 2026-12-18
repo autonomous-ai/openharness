@@ -314,7 +314,8 @@ Discovery by session id can find the old copy and would bind the row back to the
 
 **Compatibility.** A client sends `home` only to a core that names the feature when it connects: an older core ignores
 the field, and would restart the agent on the old account and report success. After a downgrade Claude Code's account
-screen shows again, as it does today.
+screen shows again, as it does today. An older release does not find a Codex checkpoint saved for an agent that moved,
+so after a downgrade its delete leaves that copy.
 
 **A known limit:** keys typed into a pane from outside Harness (`tmux attach`) are not held, as in a host move.
 

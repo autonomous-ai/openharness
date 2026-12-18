@@ -514,9 +514,9 @@ export function createHomeRestart(deps: HomeRestartDeps): {
 
 - **Files:** `src/lib/sessionCheckpoint.ts`, `sessionCheckpoint.spec.ts`.
 - **Code:** the key is `[agentId, engine, null, sessionId]`, the one a row with no `codexHome` has today. A save that
-  finds none there looks once under the key with the row's home, and removes what it replaced. `deletionFiles` takes
-  every manifest of this agent and session in the folder: one an older release wrote under a home the row has left is
-  found no other way, and a purge must leave none.
+  finds none there looks once under the key with the row's home, and removes what it replaced. For Codex alone, whose key
+  held a home, `deletionFiles` takes every manifest of this agent and session in the folder: one an older release wrote
+  under a home the row has left is found no other way, and a purge must leave none. The minute's size looks by key.
 - **Red:** saved on A, moved to B, saved again: one checkpoint · written by today's release on A, the row now on B: a
   purge leaves no file, and another agent's stays · a Claude Code row's key is today's, byte for byte ·
   `conversationIdentity.ts` still tells two homes apart.
