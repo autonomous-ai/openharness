@@ -243,6 +243,84 @@ describe('following a shared agent live', () => {
     expect(t.pushes('g1')).toEqual([['turn_started', 'done'], ['turn_ended']])
   })
 
+  it('pushes a turn the history held only after its end was told, read again at 1 s and 3 s, and reads no more', async () => {
+    const s1 = turns('c', 2)
+    const t = setup({ s1 })
+    await t.chat.read('g1', 'a1', mark('s1', 'c1'))
+    t.clear()
+    const readsAt = () => [...new Set(t.links.times)]
+
+    // A short turn: its end is told before the transcript holds it (#5676, a 73 ms turn after a `/clear`).
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    expect(t.pushes('g1')).toEqual([['turn_ended']])
+    await vi.advanceTimersByTimeAsync(400)
+    s1.push(turn('c3'))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(t.pushes('g1')).toEqual([['turn_ended'], ['ask c3']])
+    // Its answer lands after that read: the next one takes it.
+    await vi.advanceTimersByTimeAsync(1000)
+    say(s1[2], 'answer c3')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(readsAt()).toEqual([0, 1000, 3000])
+    expect(t.pushes('g1')).toEqual([['turn_ended'], ['ask c3'], ['answer c3']])
+
+    await vi.advanceTimersByTimeAsync(10 * CHAT_READ_EVERY_MS)
+    expect(readsAt()).toEqual([0, 1000, 3000])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('reads again a change whose read found nothing new, until a newer change, which cancels it', async () => {
+    const s1 = turns('c', 2)
+    const t = setup({ s1 })
+    await t.chat.read('g1', 'a1', mark('s1', 'c1'))
+    t.clear()
+    const readsAt = () => [...new Set(t.links.times)]
+
+    // A turn's start told before its prompt is written.
+    t.chat.heard('a1', 'agent_activity', working)
+    await settle()
+    s1.push(turn('c3'))
+    await nextSecond()
+    expect(t.pushes('g1')).toEqual([['turn_started'], ['ask c3']])
+
+    // A question opened, and the turn wrote on before it: found at once, so it is not read again, and the start's
+    // read at 3 s is cancelled.
+    await vi.advanceTimersByTimeAsync(500)
+    say(s1[2], 'which one?')
+    t.chat.heard('a1', 'commander_question', { agentId: 'a1', requestId: 'q1' })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(t.pushes('g1')).toEqual([['turn_started'], ['ask c3'], ['which one?']])
+    await vi.advanceTimersByTimeAsync(10 * CHAT_READ_EVERY_MS)
+    expect(readsAt()).toEqual([0, 1000, 2000])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('reads a turn again for the windows still open, and for none once the last has closed', async () => {
+    const s1 = turns('c', 2)
+    const t = setup({ s1 })
+    await t.chat.read('g1', 'a1', mark('s1', 'c1'))
+    await t.chat.read('g2', 'a1', mark('s1', 'c1'))
+    t.clear()
+
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    t.chat.unfollow('g2')
+    s1.push(turn('c3', 'answer c3'))
+    await nextSecond()
+    expect(t.pushes('g1')).toEqual([['turn_ended'], of('c3')])
+    expect(t.pushes('g2')).toEqual([['turn_ended']])
+
+    // The last window closes before the read at 3 s.
+    const asked = t.links.asked.length
+    t.chat.unfollow('g1')
+    say(s1[2], 'more')
+    await vi.advanceTimersByTimeAsync(10 * CHAT_READ_EVERY_MS)
+    expect(t.links.asked).toHaveLength(asked)
+    expect(t.pushes('g1')).toEqual([['turn_ended'], of('c3')])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('gives each guest only what came after its own join and its own mark', async () => {
     const s1 = [turn('c1', 'answer c1'), turn('c2', 'a', 'b')]
     const t = setup({ s1 })
