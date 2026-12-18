@@ -335,13 +335,17 @@ void main() {
       expect(find.byKey(cancel), findsNothing);
     });
 
-    testWidgets('done: the engine starting, no buttons', (tester) async {
+    testWidgets('done: the engine starting, a still spinner, no buttons', (
+      tester,
+    ) async {
       await show(
         tester,
         progress: const CloneProgress(phase: ClonePhase.done, revision: 1),
       );
       expect(find.text('Starting Claude Code'), findsOneWidget);
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      // #5664 review M11: a tile that is done draws nothing that animates.
+      expect(tester.hasRunningAnimations, isFalse);
       expect(find.byKey(cancel), findsNothing);
       expect(find.byKey(retry), findsNothing);
     });
