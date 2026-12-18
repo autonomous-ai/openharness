@@ -140,7 +140,7 @@ class DeskCloneRef extends DeskTileRef {
     'index': index,
   };
 
-  /// What `clone.remove` names it by.
+  /// What `clone.move` and `clone.remove` name it by.
   Map<String, dynamic> get idJson => {
     'machineId': machineId,
     'creationId': creationId,
@@ -406,10 +406,35 @@ List<Map<String, dynamic>> deskDiff(List<DeskTab> before, List<DeskTab> after) {
         }
       }
     }
-    // A clone placed, or moved: its add carries its place.
-    for (final clone in tab.clones) {
-      if (oldClones[clone.key]?.index != clone.index) {
-        ops.add({'op': 'clone.add', 'tabId': tab.id, ...clone.toJson()});
+    // The clones: the new ones placed, then the kept ones moved, where the
+    // order the desk would show differs. The order, not the number: an agent
+    // that left changes a clone's number and not its place.
+    final placed = [
+      for (final clone in tab.clones)
+        if (!oldClones.containsKey(clone.key)) clone,
+    ];
+    for (final clone in placed) {
+      ops.add({'op': 'clone.add', 'tabId': tab.id, ...clone.toJson()});
+    }
+    final shown = _tiles(tab.panes, [
+      for (final clone in old.clones)
+        if (newClones.containsKey(clone.key)) clone,
+      ...placed,
+    ]);
+    if (!_sameOrder(
+      [for (final tile in shown) tile.key],
+      [for (final tile in tab.tiles) tile.key],
+    )) {
+      for (final clone in tab.clones) {
+        if (oldClones[clone.key] case final was?
+            when was.index != clone.index) {
+          ops.add({
+            'op': 'clone.move',
+            'tabId': tab.id,
+            ...clone.idJson,
+            'index': clone.index,
+          });
+        }
       }
     }
   }
@@ -510,12 +535,17 @@ List<DeskTab> applyDeskOps(List<DeskTab> tabs, List<Map<String, dynamic>> ops) {
         final clone = DeskCloneRef.fromJson(op);
         if (clone == null) break;
         final clones = next[i].clones;
-        final j = clones.indexWhere((c) => c.key == clone.key);
-        if (j >= 0) {
-          clones[j] = clone;
-        } else if (next[i].panes.length + clones.length < deskMaxPanes) {
+        if (clones.any((c) => c.key == clone.key)) break;
+        if (next[i].panes.length + clones.length < deskMaxPanes) {
           clones.add(clone);
         }
+      case 'clone.move':
+        final i = at(op['tabId'] as String);
+        if (i < 0) break;
+        final clones = next[i].clones;
+        final key = deskCloneKey('${op['machineId']}', '${op['creationId']}');
+        final j = clones.indexWhere((c) => c.key == key);
+        if (j >= 0) clones[j] = clones[j].at(op['index'] as int);
       case 'clone.remove':
         final i = at(op['tabId'] as String);
         if (i < 0) break;
