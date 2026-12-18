@@ -1253,6 +1253,17 @@ export function inspectTranscriptPath(engine: AgentEngine, filePath: string, cod
 /** The row's field for the home its engine runs in. */
 const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as const : 'claudeHome' as const
 
+/** Whether [row] is in [home], with no other home pending. */
+const isIn = (row: RegisteredSession, home: string | null): boolean => !pendingHome(row) && (row[homeField(row.engine)] ?? null) === home
+
+/** [before], whose home was pending, as a hook of its engine leaves it in [row] once it is settled in [home]: there, with
+ *  the transcript the hook announced. [before] itself when no such hook has. */
+function settledAs(before: RegisteredSession, row: RegisteredSession | undefined, home: string | null): RegisteredSession {
+  if (!pendingHome(before) || !row || !isIn(row, home)) return before
+  const { codexHome, claudeHome, transcriptPath, evidenceRevision } = row
+  return { ...before, codexHome, claudeHome, transcriptPath, evidenceRevision, launch: { state: 'ready' } }
+}
+
 /** Throws unless the transcript of [facts] is in their home itself. Claude Code's evidence takes a file in any home known,
  *  so a named home is asked for its own sessions folder: by the folder, since Codex writes its home's real path and the
  *  list may name that home through a link. The default's is any home but the named one [row] leaves. */
@@ -2114,22 +2125,25 @@ class Registry {
   /** Readiness, its native process and the launch words are one durable authority change. */
   async confirmLaunch(agentId: string, input: LaunchPublicationInput, authority: RegistryAuthority = {}): Promise<LaunchPublication> {
     this.writer.assertOpen()
-    const selected = this.byAgent(agentId)
+    const selected = structuredClone(this.byAgent(agentId))
     if (!selected || (!isTerminalEngine(selected.engine) && !validProcessIdentity(input.processIdentity))) return { state: 'not-published' }
     // A peer that recorded this same process while this write waited (discovery's pass over the pane: its confirmation,
     // active and ready, or the process and the grid its argv names after a retarget) wrote part of this launch, not
     // another owner's. Read apart, a resume that discovery beat answered RESUME_UNCONFIRMED over its running engine
     // (e2e/eagerOpenCode.e2e.ts, 2026-11-17). Any other process or field still ends the write.
-    const owners = [selected, { ...selected, processIdentity: input.processIdentity }].map(ownershipIdentity)
+    const owners = [selected, { ...selected, processIdentity: input.processIdentity }]
     const grids = input.grid === undefined ? [selected] : [selected, { ...selected, grid: input.grid }]
     const launches = grids.flatMap(row => [row, { ...row, active: true, launch: { state: 'ready' as const } }]).map(launchIdentity)
     const requested = structuredClone(input)
     const expires = Math.min(authority.expires ?? Infinity, performance.now() + REGISTRY_WRITE_DEADLINE_MS)
     const verify = () => {
-      if (authority.current?.() === false || !owners.includes(ownershipIdentity(this.byAgent(agentId)))) {
+      const row = this.byAgent(agentId), to = requested.home
+      // So did the engine's own hook that settled the home this publication names. Settled in another, the engine is there.
+      const as = (owner: RegisteredSession) => to ? settledAs(owner, row, to.home) : owner
+      if (authority.current?.() === false || !owners.some(owner => ownershipIdentity(as(owner)) === ownershipIdentity(row))) {
         throw new RegistryOwnershipChanged('the registry owner changed while its write was being prepared')
       }
-      if (!launches.includes(launchIdentity(this.byAgent(agentId)))) {
+      if (!launches.includes(launchIdentity(row)) || (to && pendingHome(as(selected)) && !pendingHome(row))) {
         throw new RegistryOwnershipChanged('the selected launch changed while its write was being prepared')
       }
     }
@@ -2148,8 +2162,9 @@ class Registry {
             delete candidate.creationId
             if (requested.home) {
               const { home, transcriptPath, conversationHome, resumeOnly } = requested.home
+              // Settled there already: its conversation and path are the ones its engine announced.
+              if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
               candidate[homeField(candidate.engine)] = home
-              candidate.transcriptPath = transcriptPath
               if (conversationHome !== undefined) candidate.claudeConversationHome = conversationHome
               else delete candidate.claudeConversationHome
               if (resumeOnly) candidate.resumeOnly = true
@@ -2183,9 +2198,12 @@ class Registry {
             })) throw new RegistryOwnershipChanged('the unconfirmed launch changed before recovery')
           }
           // The home is looked at last, beside the write itself: the refresh before it can outlast a lookup's time.
+          const { transcriptPath } = candidate
           const receipt = await this.persist(deadline, true, false, undefined,
-            { agentId, candidate, verify: () => { verify(); if (requested.home) verifyInHome(this.byAgent(agentId)!, requested.home) },
-              refresh: authority.refresh, allowTransaction: true })
+            { agentId, candidate, verify: () => {
+              verify()
+              if (requested.home) verifyInHome(this.byAgent(agentId)!, { home: requested.home.home, transcriptPath: transcriptPath! })
+            }, refresh: authority.refresh, allowTransaction: true })
           const committed = this.committedOwner(agentId, receipt)
           return { state: 'confirmed' as const,
             entry: committed && launchIdentity(committed) === launchIdentity(candidate) ? structuredClone(committed) : null }
