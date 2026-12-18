@@ -354,26 +354,32 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
   - **On another computer** (#5693), by each child's latest line in the ledger: that computer is told the stop once,
     `starter_stopped` through the messages service's account relay, which checks the sender is the computer the relay
     says (`fromAsker`). At most 16 computers a stop, those of the newest children, one at a time, each waited for
-    10 seconds and never asked again. A computer found out of reach is skipped by every stop for a minute
-    (`SKIP_AWAY_MS`): a tab of 128 agents closing at once would otherwise wait 10 seconds a stop on a computer that is
-    off. That computer's messages service keeps the stop in `<data>/agent-cleanup-starters.json` (`lib/starterStops.ts`:
-    64 at most, each 24 hours from when it heard it, ids and times only) and closes nothing itself. Its cleanup watches
-    the file and closes by its own ledger and its own record of which harnesses the person joined, only those whose
-    latest line is older than the stop: a line after it is a run the starter began since.
-  - **A computer that was off** heard no stop. Its cleanup asks once, as it first connects to its core and the core
-    says which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness
-    here was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). That
+    10 seconds and never asked again. One request at a time goes to a computer, whatever the stops: the others wait
+    for it, 128 at most (`TELL_QUEUE_MAX`), the oldest dropped first and said in its stop's line. A computer found out
+    of reach is skipped by every stop for a minute (`SKIP_AWAY_MS`), and what waits for it is counted out of reach: a
+    tab of 128 agents closing at once would otherwise wait 10 seconds a stop on a computer that is off. That computer's
+    messages service keeps the stop in `<data>/agent-cleanup-starters.json` (`lib/starterStops.ts`: 64 at most, each
+    24 hours from when it heard it, ids and times only) and closes nothing itself. Its cleanup watches the file and
+    closes by its own ledger and its own record of which harnesses the person joined, only those whose latest line is
+    older than the stop: a line after it is a run the starter began since.
+  - **A computer that was off** heard no stop. Its cleanup asks, as it first connects to its core and the core says
+    which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness here
+    was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). One it did
+    not reach (out of reach, or no answer within 10 seconds) is asked the same again at each of the cleanup's next 5
+    minute looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. That
     computer answers only for agents its own ledger says started harnesses on the asker, and only those whose every row
     is stopped and whose live row its core does not hold (one it is restoring as it starts is held); what it says
     stopped closes as a told stop does.
-  - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 refused UNKNOWN_ACTION` for a stop,
-    `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the start's ask, and each close
-    as any other, `the harness that started it on another computer was closed`.
+  - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 dropped from a full queue; 1 refused
+    UNKNOWN_ACTION` for a stop, `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the
+    start's ask, `[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach` for
+    a look that asked again, and each close as any other, `the harness that started it on another computer was closed`.
   - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
     Claude Code and Codex harnesses close by the idle rule below, the others stay until the person closes them, as no
-    component outside the core hears its relay come back. A harness whose engine is still installing when its starter
-    closes is not closed, on any computer: it starts after the stop. A computer on an older CLI answers
-    `UNKNOWN_ACTION`, logged by its code, and keeps its harnesses as one out of reach does.
+    component outside the core hears its relay come back. A stop dropped because 128 already waited for its computer
+    leaves what it started there the same way. A harness whose engine is still installing when its starter closes is
+    not closed, on any computer: it starts after the stop. A computer on an older CLI answers `UNKNOWN_ACTION`, logged
+    by its code, and keeps its harnesses as one out of reach does.
 - **When idle.** A harness another agent started (`startedBy: agent`, so an agent outside Harness's too) that has sat
   30 minutes (`IDLE_CLOSE_MS`) after its last answer is closed, once its screen says it is idle: never one that works,
   waits for the person or holds a draft (`agent_close` `idle`). Looked at once a minute, by when its conversation last
