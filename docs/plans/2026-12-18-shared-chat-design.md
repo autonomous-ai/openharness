@@ -165,6 +165,27 @@ All three ride the window's existing sealed path, and each hop's allowlist gains
 - **Style:** the phone's own Chat style, as for any agent (Ken: follow the platform). Shared rows look like one's own,
   with no extra label.
 
+### On and for the person's other computers (AGENTS.md 14)
+
+- **Through any of the guest's own computers, wherever the agent lives.** The guest's phone opens a shared agent
+  through whichever of the guest's own computers is on, whichever of the owner's computers the agent lives on: the
+  window names the owner's computer, and the carrying computer's Share relay reaches it.
+- **Preferring one that can pass Chat.** A carrying computer from before shared chat opens the window and says nothing
+  of Chat. While another of the guest's computers is left to try, the phone lets that one go before it carries
+  anything and tries the next. One that says whether it passes Chat, yes or no, speaks for the owner's computer and is
+  kept at once, so when every computer is current nothing more is opened. With every computer older, the last to open
+  carries the window, terminal only; one let go is dialled again, once a round, when none of the rest opens it.
+- **The Desktop** has no Chat for any agent, so a shared agent stays a terminal there, as one's own does.
+- **What cannot work, and why:**
+  - None of the guest's computers on: nothing can carry the window to the owner. Chat and the terminal read `One of
+    your computers must be on`.
+  - The owner's computer off: nothing answers behind the relay. They read `Waiting for the owner to reconnect.`
+  - An older Harness on the owner's computer: it does not serve Chat. Chat reads `Update Harness on the owner's
+    computer`, and the terminal works.
+  - An older Harness on all of the guest's computers that are on: none passes Chat. Chat reads `Update Harness on
+    <computer>`, naming the guest's computer that carries the window by its name in the machine list (`your computer`
+    with none), and the terminal works through it.
+
 ### Measures and logs
 
 - **Counts, by kind alone, on the owner's daemon:** `share_chat_read`, `share_chat_send`, `share_chat_refused`.
@@ -212,7 +233,8 @@ Reviewed revision: this file, 2026-12-18. Reviewer: the leader. Each line: answe
      inside `observer_input`. So the owner adds `chat: true` to its welcome, as `input: true` does today. When it is
      missing, the guest's relay answers both chat requests `UNSUPPORTED` itself and sends nothing, and the phone shows
      "Update Harness on the owner's computer", keeping the terminal (leader, 2026-12-18).
-   - **An older guest's computer** does not pass the new frames, and the phone shows the same line.
+   - **An older guest's computer** does not pass the new frames. The phone goes through another of the guest's
+     computers that does, and with none, names the older one (see "On and for the person's other computers").
    - **An older phone** never asks.
    - **Readers of the new field `mark`:** only `grants.ts` and the owner's read path. A search of `harness-shares.json`
      readers is part of the plan.
