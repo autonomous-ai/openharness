@@ -57,7 +57,10 @@ const MACHINE_REQUESTS = new Set([...SHELL_REQUESTS, 'agent_purge', 'agent_workt
   // Keys pressed in an agent's pane (core/input.ts): the agent and its keys are the owner's, never the relay's to read.
   'agent_keys',
   // The cards between the account's computers (services/devicesNotices.ts): an agent's words, a person's Reply to them.
-  'notice_post', 'notice_answer', 'notice_close', ...ROUTE_COMMAND_TYPES])
+  'notice_post', 'notice_answer', 'notice_close',
+  // A clone followed and cancelled from its pane (services/workspaces.ts): the address a person typed, and which
+  // repository they clone.
+  'project_clone_watch', 'project_clone_cancel', ...ROUTE_COMMAND_TYPES])
 const MACHINE_RESULTS = new Set([...MACHINE_REQUESTS].map(type => `${type}_result`))
 /** The pair brain, machine to machine (daemons/BRAIN.md). A watch carries question text and recaps; the
  * writes (answer, send, stop, start, pause, resume) act on a harness through the owning machine's floor

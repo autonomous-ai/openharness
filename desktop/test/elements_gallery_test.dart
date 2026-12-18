@@ -32,6 +32,7 @@ import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/shared/theme/workspace_bar_style.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/clone_pane.dart';
 import 'package:harness/state/close_children.dart';
 import 'package:harness/state/dial_status.dart';
 import 'package:harness/state/harness_share_status.dart';
@@ -43,6 +44,7 @@ import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
+import 'package:harness/widgets/clone_pane_view.dart';
 import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
@@ -381,7 +383,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 10500);
+  tester.view.physicalSize = const Size(760, 10900);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1309,6 +1311,59 @@ class _Gallery extends StatelessWidget {
                   notifier: connectorsApp,
                   controller: connectors,
                 ),
+              ),
+            ],
+          ),
+          section(
+            'clone-pane',
+            'Clone pane: receiving, with Cancel; waiting its turn; failed, '
+                'with Choose folder and Retry',
+            [
+              // Two to a row: a tile is at least this wide on a desk.
+              Wrap(
+                spacing: 16,
+                runSpacing: 16,
+                children: [
+                  for (final view in [
+                    ClonePaneView(
+                      repository: 'owner/big-repo',
+                      engineLabel: 'Codex',
+                      progress: const CloneProgress(
+                        phase: ClonePhase.receiving,
+                        revision: 4,
+                        percent: 48,
+                        bytes: 1300000000,
+                        secondsLeft: 120,
+                      ),
+                      onCancel: () {},
+                    ),
+                    ClonePaneView(
+                      repository: 'owner/big-repo',
+                      engineLabel: 'Codex',
+                      progress: const CloneProgress(
+                        phase: ClonePhase.waiting,
+                        revision: 1,
+                        ahead: 2,
+                      ),
+                      onCancel: () {},
+                    ),
+                    ClonePaneView(
+                      repository: 'owner/big-repo',
+                      engineLabel: 'Codex',
+                      failure: 'No access to owner/big-repo on Studio.',
+                      onRetry: () {},
+                      onChooseFolder: () {},
+                    ),
+                  ])
+                    SizedBox(
+                      width: 350,
+                      height: 150,
+                      child: ColoredBox(
+                        color: grid.AppPalette.windowBg,
+                        child: view,
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

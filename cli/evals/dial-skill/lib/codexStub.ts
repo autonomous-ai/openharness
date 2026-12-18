@@ -34,10 +34,15 @@ import type { AddressInfo } from 'node:net'
 // Not found: what the server's own answers hold, and so what its listed models or its layers of config change in a run.
 // Only the built-in provider is sent to the workspace's origin (model-provider-info/src/lib.rs:715).
 
+/** One event of a streamed answer, as the Responses API names it. */
+export type StreamEvent = { type: string; [k: string]: unknown }
+
 /** What one request is answered with. `exec` is a shell command by a direct call, `js` a script for code mode's `exec`,
- *  `call` any other function. `hold` answers nothing until `release()`, then gives the script's next step. */
+ *  `call` any other function. `hold` answers nothing until `release()`, then gives the script's next step. `events`
+ *  streams those events alone, in order. */
 export type Step = { text: string } | { exec: string; login?: true; yieldMs?: number } | { js: string }
   | { call: string; args: object } | { status: number; body: object } | { hold: true }
+  | { events: readonly StreamEvent[] }
 
 export interface StubOptions {
   /** One step a request, in order and then `done.`, or a function of the request and the step's number, from 1. */
@@ -222,7 +227,7 @@ function parsed(body: string): Record<string, unknown> | null {
 }
 
 /** The one output item of a step. */
-function itemOf(step: Exclude<Step, { status: number } | { hold: true }>, n: number): object {
+function itemOf(step: Exclude<Step, { status: number } | { hold: true } | { events: unknown }>, n: number): object {
   const call = (name: string, args: object) => ({ type: 'function_call', call_id: `c${n}`, name, arguments: JSON.stringify(args) })
   if ('exec' in step) return call('exec_command', { cmd: step.exec, yield_time_ms: step.yieldMs ?? YIELD_MS, ...(step.login ? { login: true } : {}) })
   if ('js' in step) return { type: 'custom_tool_call', call_id: `c${n}`, name: 'exec', input: step.js }
@@ -246,9 +251,16 @@ export async function startStub(o: StubOptions = {}): Promise<CodexStub> {
     }
     if ('status' in step) return json(res, step.status, step.body, o.headers)
     const response = { id: `r${n}`, ...(o.served ? { model: o.served } : {}) }
-    const send = (event: { type: string; [k: string]: unknown }) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    const send = (event: StreamEvent) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
     const served = o.served ? { 'openai-model': o.served } : {}
     res.writeHead(200, { 'content-type': 'text/event-stream', ...served, ...o.headers })
+    // A real Codex draws what only the server causes (a turn failed on a safety policy, #5653) from the server's own
+    // events alone, so captures need them streamed as given, with none of the stub's around them.
+    if ('events' in step) {
+      for (const event of step.events) send(event)
+      res.end()
+      return
+    }
     send({ type: 'response.created', response })
     send({ type: 'response.output_item.done', item: itemOf(step, n) })
     send({ type: 'response.completed', response: { ...response, usage: USAGE } })

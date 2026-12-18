@@ -10,7 +10,7 @@ import 'package:harness/core/engine_availability.dart';
 import 'package:harness/core/first_task.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
+import 'package:harness/core/github_repository.dart';
 import 'package:harness/shortcuts/app_keymap.dart';
 import 'package:harness/shortcuts/keymap_host.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;

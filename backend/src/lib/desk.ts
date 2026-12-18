@@ -30,6 +30,18 @@ const agentId = z.string().min(1).max(160)
 const name = z.string().trim().min(1).max(DESK_NAME_MAX)
 
 export const deskPaneSchema = z.object({ machineId, agentId }).strict()
+/**
+ * A start from a repository whose agent does not exist yet (#5664): the tile that clones, so every computer and the
+ * phone show it. `index` is its place among the tab's tiles, agents and clones together; `panes` stays agents only, so
+ * no reader of `panes` changes. Only `owner/name`, as GitHub names them (desktop `github_repository.dart`): never the
+ * address, which can carry an SSH alias, and never the task.
+ */
+const creationId = z.string().regex(/^[A-Za-z0-9_-]{16,96}$/)
+const repository = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}$/)
+  .refine((r) => !['.', '..'].includes(r.slice(r.indexOf('/') + 1)))
+const engine = z.string().regex(/^[A-Za-z0-9._-]{1,64}$/)
+const tileIndex = z.number().int().min(0).max(DESK_MAX_PANES)
+export const deskCloneSchema = z.object({ machineId, creationId, repository, engine, index: tileIndex }).strict()
 // A preset's key is the pane count it is for, 2 to the apps' cap, written as JSON writes a number ('10', never '010').
 const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2 && Number(k) <= DESK_MAX_PANES)
 /**
@@ -58,11 +70,13 @@ export const deskTabSchema = z.object({
   nameIsCustom: z.boolean().optional(),
   panes: z.array(deskPaneSchema).max(DESK_MAX_PANES),
   layout: deskLayoutSchema.optional(),
+  clones: z.array(deskCloneSchema).max(DESK_MAX_PANES).optional(),
 }).strict()
 // A tab as stored: a layout that does not parse (a key of a later backend's) is dropped, never the tab and its panes.
 const storedTabSchema = deskTabSchema.extend({ layout: deskLayoutSchema.optional().catch(undefined) })
 
 export type DeskPane = z.infer<typeof deskPaneSchema>
+export type DeskClone = z.infer<typeof deskCloneSchema>
 export type DeskTab = z.infer<typeof deskTabSchema>
 /**
  * A stored tab this backend cannot read whole: a later backend's (more panes, a field it does not know). It is never
@@ -85,6 +99,12 @@ export const deskOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('pane.move'), tabId: id, machineId, agentId, index: z.number().int().min(0) }).strict(),
   // The whole layout at once, replacing what was there: a drag on one computer is the layout everywhere.
   z.object({ op: z.literal('tab.layout'), id, layout: deskLayoutSchema }).strict(),
+  // A clone tile placed (#5664). One the tab has already stays as it is: a move is clone.move.
+  z.object({ op: z.literal('clone.add'), tabId: id, machineId, creationId, repository, engine, index: tileIndex }).strict(),
+  // Moved. A clone that is gone stays gone: a move landing after its agent filled the tile must not bring it back.
+  z.object({ op: z.literal('clone.move'), tabId: id, machineId, creationId, index: tileIndex }).strict(),
+  // It leaves: its agent fills it (with a pane.add in the same write), or it was cancelled, closed or retried.
+  z.object({ op: z.literal('clone.remove'), tabId: id, machineId, creationId }).strict(),
   // First sync from a computer that already had tabs of its own: every tab whose id the desk does
   // not know is appended, as it was, kept as a read keeps it (tabKept). The person closes the extras;
   // nothing of theirs is dropped.
@@ -145,15 +165,29 @@ function layoutKept(layout: DeskLayout, dropped?: DeskDropped): DeskLayout {
 
 const samePane = (a: DeskPane, b: { machineId: string; agentId: string }): boolean =>
   a.machineId === b.machineId && a.agentId === b.agentId
+const sameClone = (a: DeskClone, b: { machineId: string; creationId: string }): boolean =>
+  a.machineId === b.machineId && a.creationId === b.creationId
+/** A tab's tiles, agents and clones together: what DESK_MAX_PANES caps. */
+const tilesOf = (tab: DeskTab): number => tab.panes.length + (tab.clones?.length ?? 0)
+/** The tab with `clones`, or without the key when there are none. */
+function withClones(tab: DeskTab, clones: DeskClone[]): DeskTab {
+  const { clones: _, ...rest } = tab
+  return clones.length ? { ...rest, clones } : rest
+}
 
 /**
  * A tab as the desk keeps it, read, seeded or laid out: every pane once, as pane.add keeps them, and what layoutKept
  * keeps of its layout (none if empty).
  */
-function tabKept({ layout, ...tab }: DeskTab, dropped?: DeskDropped): DeskTab {
+function tabKept({ layout, clones = [], ...tab }: DeskTab, dropped?: DeskDropped): DeskTab {
   const panes = tab.panes.filter((pane, i) => tab.panes.findIndex((p) => samePane(p, pane)) === i)
+  // Each start once, and only as many as the tab has tiles left for its panes.
+  const once = clones.filter((clone, i) => clones.findIndex((c) => sameClone(c, clone)) === i)
+  const room = Math.max(0, DESK_MAX_PANES - panes.length)
+  if (dropped) dropped.panes += Math.max(0, once.length - room)
   const kept = layout && layoutKept(layout, dropped)
-  return kept && Object.keys(kept).length ? { ...tab, panes, layout: kept } : { ...tab, panes }
+  const base = kept && Object.keys(kept).length ? { ...tab, panes, layout: kept } : { ...tab, panes }
+  return withClones(base, once.slice(0, room))
 }
 
 /**
@@ -173,7 +207,7 @@ const clampIndex = (index: number | undefined, length: number): number =>
 export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean }
 export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped): { tabs: StoredTab[]; changed: boolean }
 export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped): { tabs: StoredTab[]; changed: boolean } {
-  const next: StoredTab[] = tabs.map((t) => isUnread(t) ? t : { ...t, panes: [...t.panes] })
+  const next: StoredTab[] = tabs.map((t) => isUnread(t) ? t : withClones({ ...t, panes: [...t.panes] }, [...t.clones ?? []]))
   // An id an UnreadTab holds is taken (create, seed) but names no tab an op may change (UnreadTab).
   const taken = (tabId: string) => next.some((t) => t.id === tabId)
   const at = (tabId: string) => next.findIndex((t) => t.id === tabId && !isUnread(t))
@@ -221,7 +255,7 @@ export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped
       if (i < 0) return { tabs: next, changed: false }
       const panes = tabAt(i).panes
       if (panes.some((p) => samePane(p, op))) return { tabs: next, changed: false }
-      if (panes.length >= DESK_MAX_PANES) {
+      if (tilesOf(tabAt(i)) >= DESK_MAX_PANES) {
         if (dropped) dropped.panes++
         return { tabs: next, changed: false }
       }
@@ -254,6 +288,38 @@ export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped
       const tab = tabKept({ ...tabAt(i), layout: op.layout }, dropped)
       if (JSON.stringify(tabAt(i).layout ?? null) === JSON.stringify(tab.layout ?? null)) return { tabs: next, changed: false }
       next[i] = tab
+      return { tabs: next, changed: true }
+    }
+    case 'clone.add': {
+      const i = at(op.tabId)
+      if (i < 0) return { tabs: next, changed: false }
+      const clones = tabAt(i).clones ?? []
+      if (clones.some((c) => sameClone(c, op))) return { tabs: next, changed: false }
+      if (tilesOf(tabAt(i)) >= DESK_MAX_PANES) {
+        if (dropped) dropped.panes++
+        return { tabs: next, changed: false }
+      }
+      const { op: _, tabId: __, ...clone } = op
+      next[i] = withClones(tabAt(i), [...clones, clone])
+      return { tabs: next, changed: true }
+    }
+    case 'clone.move': {
+      const i = at(op.tabId)
+      if (i < 0) return { tabs: next, changed: false }
+      const clones = tabAt(i).clones ?? []
+      const j = clones.findIndex((c) => sameClone(c, op))
+      if (j < 0 || clones[j].index === op.index) return { tabs: next, changed: false }
+      clones[j] = { ...clones[j], index: op.index }
+      return { tabs: next, changed: true }
+    }
+    case 'clone.remove': {
+      const i = at(op.tabId)
+      if (i < 0) return { tabs: next, changed: false }
+      const clones = tabAt(i).clones ?? []
+      const j = clones.findIndex((c) => sameClone(c, op))
+      if (j < 0) return { tabs: next, changed: false }
+      clones.splice(j, 1)
+      next[i] = withClones(tabAt(i), clones)
       return { tabs: next, changed: true }
     }
     case 'seed': {

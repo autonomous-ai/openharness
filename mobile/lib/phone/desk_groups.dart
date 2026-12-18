@@ -108,6 +108,7 @@ class DeskTabFilter {
     required this.name,
     required this.places,
     required this.coming,
+    this.clones = const [],
   });
 
   final String id;
@@ -122,6 +123,11 @@ class DeskTabFilter {
   /// place in [DeskTab.panes]. The place is the desktop's order, which Find
   /// lists a tab in.
   final Map<String, int> places;
+
+  /// The tab's tiles still cloning for their agent (#5664), each with how
+  /// many of the tab's harnesses come before it ([DeskTab.tiles]): Find draws
+  /// it before the harness at that place.
+  final List<(int, DeskCloneRef)> clones;
 
   /// Whether the tab names no agent at all, as against naming agents this
   /// phone cannot reach right now.
@@ -156,8 +162,23 @@ List<DeskTabFilter> deskTabFilters(AppNotifier notifier) {
         // The desk keeps each pane once (`DeskTab.fromJson`), so each key has one place.
         places: {for (final (i, pane) in tab.panes.indexed) pane.key: i},
         coming: tab.panes.any(notifier.deskPaneComing),
+        clones: _clonePlaces(tab),
       ),
   ];
+}
+
+List<(int, DeskCloneRef)> _clonePlaces(DeskTab tab) {
+  final places = <(int, DeskCloneRef)>[];
+  var harnesses = 0;
+  for (final tile in tab.tiles) {
+    switch (tile) {
+      case DeskPaneRef():
+        harnesses++;
+      case DeskCloneRef():
+        places.add((harnesses, tile));
+    }
+  }
+  return places;
 }
 
 /// What a tab's agents can have in common, strongest claim first when counts tie: what they are,

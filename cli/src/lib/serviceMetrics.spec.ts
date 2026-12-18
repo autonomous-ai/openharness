@@ -15,4 +15,9 @@ describe('SERVICE_METRICS', () => {
     // Gone with Hachi (#5466): no service counts a Hachi name.
     expect([...SERVICE_METRICS].filter(name => name.includes('hachi'))).toEqual([])
   })
+
+  it('a workspaces process may count its clones', () => {
+    // The clone registry counts through core.count from its own process (#5664): a name outside the set is refused.
+    for (const name of ['clone_ok_5m_to_15m', 'clone_failed_host_key', 'clone_started', 'clone_joined']) expect(SERVICE_METRICS.has(name), name).toBe(true)
+  })
 })

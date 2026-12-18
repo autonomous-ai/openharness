@@ -158,6 +158,15 @@ it('keeps a report naming Agent Messages across the account\'s counters, before 
     .toEqual(Object.keys(counters))
 })
 
+// A clone in its own pane (#5664): counted by the workspaces' clone registry. The backend deploys first.
+it('names the clone\'s measures', () => {
+  const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
+  for (const m of ['clone_started', 'clone_ok', 'clone_failed', 'clone_cancelled',
+    'clone_ok_under_1m', 'clone_ok_1m_to_5m', 'clone_ok_5m_to_15m', 'clone_ok_over_15m',
+    ...['access', 'host_key', 'unreachable', 'stalled', 'git_missing', 'exists', 'disk_full', 'busy', 'other'].map(kind => `clone_failed_${kind}`),
+    'clone_via_https', 'clone_via_ssh', 'clone_via_alias', 'clone_waited', 'clone_joined']) expect(metrics.has(m), m).toBe(true)
+})
+
 it('names the browser-from-chat counters', () => {
   const metrics = new Set<string>(PRODUCT_USAGE_METRICS)
   expect(metrics.size).toBe(PRODUCT_USAGE_METRICS.length)

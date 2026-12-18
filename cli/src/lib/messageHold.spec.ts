@@ -391,6 +391,12 @@ describe('what the person is told', () => {
     expect(isMessageHold('verify_open')).toBe(true)
   })
 
+  it('tells the person Codex stopped on a safety check, and where to answer (#5653)', () => {
+    expect(messageHoldText('codex', 'safety_open'))
+      .toBe('Codex stopped on a safety check. Answer it in its terminal, then send the message again.')
+    expect(isMessageHold('safety_open')).toBe(true)
+  })
+
   it('tells a hold from any other refusal', () => {
     for (const hold of holds) expect(isMessageHold(hold)).toBe(true)
     expect(isMessageHold('team_waiting_user')).toBe(false)

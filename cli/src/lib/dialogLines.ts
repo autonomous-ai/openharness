@@ -26,4 +26,6 @@ export const DIALOG_LINES: KnownLines<PersonDialog> = {
   daemon: "Fix Codex's server?",
   sandbox: 'Set up the sandbox?',
   verify: "Verify it's you?",
+  // Codex's safety stops (#5653).
+  safety: 'Review the safety stop?',
 }
