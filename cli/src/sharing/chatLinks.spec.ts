@@ -10,7 +10,8 @@ class FakeLink {
   sent: Array<[string, Payload]> = []
   closed = 0
   private ended = false
-  constructor(readonly daemon: ToolLinkHandlers, private readonly watchAnswer: Payload | null) {}
+  /** How the daemon answers a watch; null: it never does. */
+  constructor(readonly daemon: ToolLinkHandlers, public watchAnswer: Payload | null) {}
   send = vi.fn((type: string, payload: Payload): boolean => {
     if (this.ended) return false
     this.sent.push([type, payload])
@@ -162,6 +163,7 @@ describe("Share's chat links", () => {
       t.connect.mockRejectedValueOnce(new Error('EACCES /private/harness-data'))
       await expect(t.chat.watch('agent-1')).resolves.toBe(false)
       expect(t.measure.mock.calls).toEqual([['tool_link_failed UNKNOWN']])
+      t.chat.stop()
     })
   })
 
@@ -239,9 +241,73 @@ describe("Share's chat links", () => {
       expect(link.closed).toBe(1)
     })
 
-    it('says false for a watch the daemon refused', async () => {
+  })
+
+  describe('a refused watch', () => {
+    const tells = (link: FakeLink) => link.sent.filter(([type]) => type === 'agents_watch').length
+
+    it('says false, is counted by its code alone, and is told again 1 s later, then 2 s, until the daemon takes it', async () => {
+      vi.useFakeTimers()
       const t = setup({ error: 'TOO_MANY', message: 'At most 64 watches at once.' })
-      await expect(t.chat.watch('agent-1')).resolves.toBe(false)
+      const watched = t.chat.watch('agent-1')
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(watched).resolves.toBe(false)
+      const link = t.links[0]
+      expect(t.measure.mock.calls).toEqual([['chat_watch_refused TOO_MANY']])
+      await vi.advanceTimersByTimeAsync(999)
+      expect(tells(link)).toBe(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(tells(link)).toBe(2)
+
+      link.watchAnswer = { ok: true }
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(tells(link)).toBe(3)
+      expect(link.watched()).toEqual(['agent-1'])
+      expect(t.measure).toHaveBeenCalledTimes(2)
+      // Taken: tried no more.
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(tells(link)).toBe(3)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
+    it("is tried six times at most, later each time, then at its line's next change", async () => {
+      vi.useFakeTimers()
+      // A reply that names no code is counted UNKNOWN.
+      const t = setup({})
+      void t.chat.watch('agent-1')
+      await vi.advanceTimersByTimeAsync(0)
+      const link = t.links[0]
+      const sent = [tells(link)]
+      for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000]) {
+        await vi.advanceTimersByTimeAsync(wait)
+        sent.push(tells(link))
+      }
+      expect(sent).toEqual([1, 2, 3, 4, 5, 6, 7])
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(tells(link)).toBe(7)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(t.measure.mock.calls).toEqual(Array(7).fill(['chat_watch_refused UNKNOWN']))
+
+      link.watchAnswer = { ok: true }
+      const two = t.chat.watch('agent-2')
+      await vi.advanceTimersByTimeAsync(0)
+      await expect(two).resolves.toBe(true)
+      expect(link.watched()).toEqual(['agent-1', 'agent-2'])
+    })
+
+    it('counts a watch the daemon did not answer, tries it again, and stops once the line watches no agent', async () => {
+      vi.useFakeTimers()
+      const t = setup(null)
+      void t.chat.watch('agent-1')
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(t.measure.mock.calls).toEqual([['chat_watch_refused UNANSWERED']])
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(tells(t.links[0])).toBe(2)
+
+      await vi.advanceTimersByTimeAsync(20_000)
+      t.chat.unwatch('agent-1')
+      expect(t.links[0].closed).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
     })
   })
 
@@ -321,7 +387,7 @@ describe("Share's chat links", () => {
       expect(t.links[1].watched()).toEqual(['agent-1'])
     })
 
-    it('leaves its agents for the next line when the new one fails to open, trying once', async () => {
+    it('gives its agents to the next line the pool opens when the new one fails to open', async () => {
       const t = setup()
       await t.chat.watch('agent-1')
       t.connect.mockRejectedValueOnce(unreachable())
@@ -336,6 +402,47 @@ describe("Share's chat links", () => {
       expect(t.connect).toHaveBeenCalledTimes(3)
       expect(t.links[1].watched()).toEqual(['agent-1'])
       expect(t.links[1].sent.map(([type]) => type).sort()).toEqual(['agents_watch', 'session_get'])
+    })
+
+    it("watches its agents again a second later when the new line fails to open", async () => {
+      vi.useFakeTimers()
+      const t = setup()
+      const watched = t.chat.watch('agent-1')
+      await vi.advanceTimersByTimeAsync(0)
+      await watched
+      t.connect.mockRejectedValueOnce(unreachable())
+      t.links[0].lose()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(t.connect).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(t.connect).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(t.connect).toHaveBeenCalledTimes(3)
+      expect(t.links[1].watched()).toEqual(['agent-1'])
+    })
+
+    it("tries its agents' new line six times at most, later each time, then at the pool's next use", async () => {
+      vi.useFakeTimers()
+      const t = setup()
+      void t.chat.watch('agent-1')
+      await vi.advanceTimersByTimeAsync(0)
+      for (let n = 0; n < 7; n++) t.connect.mockRejectedValueOnce(unreachable())
+      t.links[0].lose()
+      await vi.advanceTimersByTimeAsync(0)
+      const opens = [t.connect.mock.calls.length]
+      for (const wait of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000]) {
+        await vi.advanceTimersByTimeAsync(wait)
+        opens.push(t.connect.mock.calls.length)
+      }
+      expect(opens).toEqual([2, 3, 4, 5, 6, 7, 8])
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(t.connect).toHaveBeenCalledTimes(8)
+      expect(vi.getTimerCount()).toBe(0)
+
+      void t.chat.request('session_get', {})
+      await vi.advanceTimersByTimeAsync(0)
+      expect(t.links[1].watched()).toEqual(['agent-1'])
+      t.chat.stop()
     })
 
     it('puts every agent left waiting on the next lines, eight a line', async () => {
