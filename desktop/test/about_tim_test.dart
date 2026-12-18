@@ -211,8 +211,9 @@ void main() {
         );
       }
 
-      // The window as it shows the box: the veil, the box on it, its icon and
-      // ×. Words are left out, as in the gallery, since hosts smooth them apart.
+      // The route as it shows the box: the veil, the box on it, its icon and
+      // ×, without the debug build's ribbon, which Windows has not. Words are
+      // left out, as in the gallery, since hosts smooth them apart.
       final previous = goldenFileComparator;
       final comparator = NearlyComparator(
         (previous as LocalFileComparator).basedir.resolve(
@@ -225,10 +226,7 @@ void main() {
         for (final text in find.byType(RichText).evaluate())
           tester.getRect(find.byElementPredicate((e) => e == text)).inflate(2),
       ];
-      await expectLater(
-        find.byType(MaterialApp),
-        matchesGoldenFile('goldens/about-tim-route.png'),
-      );
+      await expectLater(box, matchesGoldenFile('goldens/about-tim-route.png'));
 
       await tester.pumpWidget(const SizedBox());
       app.dispose();
