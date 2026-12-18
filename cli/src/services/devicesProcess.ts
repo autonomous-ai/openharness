@@ -196,6 +196,11 @@ export function runDevicesService(options: DevicesServiceOptions): ServiceProces
     questions: {
       answer: (agentId, requestId, answers) => tell('answer', { agentId, requestId, answers }),
       answerReviewed: async (answer) => (await ask('answerReviewed', { answer })).ok === true,
+      open: async (agentId) => {
+        // A core that predates the query, or has gone, reads as none open.
+        const { open } = await ask('openQuestion', { agentId }).catch((): Record<string, unknown> => ({}))
+        return typeof open === 'string' ? open : null
+      },
     },
     transcripts: unasked.transcripts,
     account: {

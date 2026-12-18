@@ -68,7 +68,7 @@ export function searchCoreApi(
     },
     // Search drives no agent: these are never asked of it.
     turns: { send: () => {}, stop: () => {}, recent: async () => [], asks: async () => [], ...DELIVERIES_OFF },
-    questions: { answer: () => {}, answerReviewed: async () => false },
+    questions: { answer: () => {}, answerReviewed: async () => false, open: async () => null },
     transcripts: { databaseHistory, lastTurn: UNASKED.lastTurn },
 
     // Search holds no credential, runs no model and talks to no window: these are never asked of it.

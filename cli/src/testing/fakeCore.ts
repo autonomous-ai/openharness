@@ -45,7 +45,7 @@ export function fakeCore(over: Overrides = {}): CoreApi {
       deliver: vi.fn(), cancelDelivery: vi.fn(() => false), onDelivery: vi.fn(() => () => {}),
       ...over.turns,
     },
-    questions: { answer: vi.fn(), answerReviewed: vi.fn(async () => false), ...over.questions },
+    questions: { answer: vi.fn(), answerReviewed: vi.fn(async () => false), open: vi.fn(async () => null), ...over.questions },
     transcripts: { databaseHistory: vi.fn(() => undefined), lastTurn: vi.fn(async () => null), ...over.transcripts },
 
     account: {

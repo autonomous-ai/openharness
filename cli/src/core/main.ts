@@ -1095,6 +1095,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       answer: (agentId, requestId, answers) => { void (cloudAgents?.answer({ requestId, answers }) ?? asking.answer({ agentId, requestId, answers })) },
       answerReviewed: async (answer) => (await (cloudAgents?.answer({ requestId: answer.requestId, answers: answer.answers }) ?? questions.answer({ agentId: answer.agentId, requestId: answer.requestId,
         answers: answer.answers, expectedQuestions: answer.questions, selectedLabels: answer.selections, freeTextKeys: answer.freeTextKeys }))).ok,
+      open: async (agentId) => asking.openRequestId(agentId),
     },
   })
   // Each service starts and is called through the host, so one that fails is logged and left off and
