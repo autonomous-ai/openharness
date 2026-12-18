@@ -273,9 +273,9 @@ its own directory and its own setting too (a hand-over to a computer with it off
 computer"), and holds its deliveries until it has read the directory. Only another of the owner's machines hands a
 message over (`deliver`), never a process on this one. The sending computer is the relay's record of who asked
 (`Asker.machine`), never the request's own `machineId`: a request that names another is refused, `That request did
-not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started` and `handed`
-from another computer. A message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`,
-never twice in one tab, and the recipient reads which tab it came from.
+not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started`,
+`starter_stopped` and `handed` from another computer. A message between two tabs is logged under each end's tabs,
+marked `to <tab>` or `from <tab>`, never twice in one tab, and the recipient reads which tab it came from.
 
 An older computer, whose `who` answer carries no account mark, takes a message only inside a tab it shares with the
 sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as

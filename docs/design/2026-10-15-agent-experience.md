@@ -190,7 +190,8 @@ this machine can reach it now: `yes`, `offline`, `older Harness (0.3.x): update 
 - **`ps --machine all`**: every reachable machine, one section each, the block once. A machine that does not answer
   in 3 seconds is listed as `not answering` and skipped.
 - **Clean up across machines**: closing a harness closes the harnesses it started on other machines too, through
-  the same relay `close --machine` uses. Today each machine's cleanup sees only its own.
+  the same relay `close --machine` uses. Since #5693 each such machine is told the stop and closes them by its own
+  record, and one that was off asks once as its cleanup starts.
 - **Older Harness on the other machine**: `new --machine` says so before it starts and names the update
   (`harness update` on `<machine>`), instead of a vague failure.
 - **Fix from #1333**: `ps`/`show --machine` label a harness that machine's own agent started as "started by person";
