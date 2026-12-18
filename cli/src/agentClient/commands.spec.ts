@@ -1829,6 +1829,54 @@ describe('harness delete', () => {
     expect(agent.requests('agent_purge')).toEqual([])
   })
 
+  it('a running harness that started harnesses: asks the person first, as close does (#5704)', async () => {
+    const STARTED = { here: 2, away: [], notAsked: [] }
+    /** The person deletes [name]; [said] is each ask, question and purge, in order. */
+    const deletes = (name: string, argv: string[], over: Partial<ClientDeps> & { reply?: string } = {}) => {
+      const said: string[] = []
+      const { reply, ...rest } = over
+      const { d } = setupDelete()
+      const purge = d.extra.agent_purge
+      d.extra.agent_purge = (payload) => { said.push(`purge ${String(payload.mode)}`); return purge(payload) }
+      const record: Rpc = async (_target, payload) => {
+        said.push(payload.action === 'children' ? 'children' : payload.keep === false ? 'unkeep' : 'keep')
+        return payload.action === 'children' ? STARTED : { notKept: [] }
+      }
+      const terminal = reply === undefined ? {} : { terminal: true, ask: async () => { said.push('question'); return reply } }
+      const h = harness(d, { pane: undefined, record, ...terminal, ...rest })
+      return { said, h, code: deleteCommand([name, ...argv], h.deps) }
+    }
+    const off = deletes(KID, [])
+    expect(await off.code).toBe(EXIT.refused)
+    expect(off.h.err).toEqual(['kid started 2 harnesses here. Add --with-children to close them too, or --only to keep them.'])
+    expect(off.said).toEqual(['children'])
+    const json = deletes(KID, ['--json'])
+    expect(await json.code).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ code: 'CHILDREN_LIVE' })
+    expect(json.said).toEqual(['children'])
+    const only = deletes(KID, [], { reply: 'o' })
+    expect(await only.code).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'question', 'keep', 'purge inspect', 'purge delete'])
+    const all = deletes(KID, ['--with-children'])
+    expect(await all.code).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'unkeep', 'purge inspect', 'purge delete'])
+    const cancel = deletes(KID, [], { reply: 'c' })
+    expect(await cancel.code).toBe(EXIT.ok)
+    expect(cancel.h.out.at(-1)).toBe('Nothing was deleted.')
+    expect(cancel.said).toEqual(['children', 'question'])
+    const both = deletes(KID, ['--only', '--with-children'])
+    expect(await both.code).toBe(EXIT.usage)
+    expect(both.said).toEqual([])
+    // A closed harness runs nothing to close, and an agent's harness started none: neither asks.
+    const closed = deletes('old', [])
+    expect(await closed.code).toBe(EXIT.ok)
+    expect(closed.said).toEqual(['purge inspect', 'purge delete'])
+    started(new Ledger(ledgerPath(dir)), 'lead', KID)
+    const agent = deletes(KID, [], { pane: '%lead' })
+    expect(await agent.code).toBe(EXIT.ok)
+    expect(agent.said).toEqual(['purge inspect', 'purge delete'])
+  })
+
   it('says what was kept and why', async () => {
     const { run } = setupDelete({ deleted: true, kept: [{ what: 'engine-store', reason: KEPT }] })
     expect((await run(['claw'])).out).toEqual(['claw on studio: deleted. Everything Harness kept of it is erased.', KEPT])
@@ -1866,7 +1914,7 @@ describe('harness delete', () => {
 
   it('works on this computer only, one harness at a time, and never a cloud one', async () => {
     const { run, requests } = setupDelete()
-    expect(await run(['--machine', 'office', 'kid'])).toMatchObject({ code: EXIT.usage, err: ['harness delete works on this computer only.', expect.stringContaining('Usage: harness delete <name> [--json]')] })
+    expect(await run(['--machine', 'office', 'kid'])).toMatchObject({ code: EXIT.usage, err: ['harness delete works on this computer only.', expect.stringContaining('Usage: harness delete <name> [--with-children | --only] [--json]')] })
     expect((await run([])).err[0]).toBe('Name the harness to delete.')
     expect((await run(['a', 'b'])).err[0]).toBe('Delete one harness at a time.')
     expect(await run(['devin-1'])).toMatchObject({ code: EXIT.usage, err: ["devin-1 runs in its maker's cloud: delete it there.", expect.any(String)] })
