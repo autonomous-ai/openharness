@@ -1089,6 +1089,32 @@ describe('keeping what the person kept as they closed its starter (#5704)', () =
     expect(lines(t.log)).toEqual(['[agent-cleanup] kept 1 as the person\'s'])
   })
 
+  it('keeps them at the look a blind first try left the close to, reading the file only there (#5693)', async () => {
+    // A core that cannot say as the stop comes, and lists none then, as in the cleanup's own process.
+    let answers = false
+    const sessions = [kid('kid')]
+    const t = setup(sessions, {}, { refresh: async () => answers })
+    vi.mocked(t.core.agents.live).mockImplementation(() => (answers ? [...sessions] : []))
+    t.stopped('lead')
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(touching(keptStartersPath(dir))).toEqual([])
+    // The keep lands after that try: the look's retry reads it.
+    keepStarters(dir, [LEAD], NOW)
+    answers = true
+    t.tick()!()
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(joinedNow()).toEqual({ kid: NOW })
+    expect(lines(t.log)).toEqual(['[agent-cleanup] kept 1 as the person\'s'])
+    expect(readKeptStarters(dir, NOW)).toEqual([])
+    // Done at that look: the next tries it no more.
+    t.tick()!()
+    await settle()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(lines(t.log)).toEqual(['[agent-cleanup] kept 1 as the person\'s'])
+  })
+
   it('still tells the other computers a kept starter stopped', async () => {
     started(NOW - MIN, 'lead', 'far-kid', 'm-b')
     keepStarters(dir, [LEAD], NOW)
