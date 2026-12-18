@@ -78,7 +78,7 @@ const hasTwo = (below: string[], own: RegExp[]) => holdsTwo(below, own)
  *  (its title and description, its rows, its footer): a narrow pane wraps them and the server may send more rows, so
  *  its own lines need not be among the last four, while a plan or reply quoting it is above them. An approval's or a
  *  question's footer is never the upsell's, whatever its question quotes. Each footer is read whole, its last block
- *  joined: a pane under 53 columns wraps the upsell's after `to` or `continue`, and one under 42 an approval's after
+ *  joined: a pane under 53 columns wraps the upsell's after `to` or `continue`, and one under 43 an approval's after
  *  `esc to`, the start of the two alike, so a command quoting one line of the upsell hid an approval (#5653). */
 function isUpsell(lines: string[]): boolean {
   // Counted from the bottom, each block by its last line: the fourth's is the line over the view.
@@ -112,19 +112,31 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
   if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
-  if (anyTwo(SAFETY_RECOURSE_LINES) || recourseShape(below)) return 'safety'
+  const recourse = below.some((_, at) => recourseTitleEnd(below, at) > 0)
+    ? [SAFETY_RECOURSE_START, ...SAFETY_RECOURSE_ROWS] : SAFETY_RECOURSE_ROWS
+  if (anyTwo(recourse) || recourseShape(below)) return 'safety'
   if (anyTwo(MISALIGNMENT_STOPPED_LINES) || anyTwo(MISALIGNMENT_PAUSED_LINES)) return 'safety'
   if (rows(MISALIGNMENT_ROWS)) return 'safety'
   return null
 }
-/** The safety recourse by its shape, as feedback off leaves it with only its title of its own: the title whole (its
- *  start, then the lines it wraps onto), then only numbered rows and their wraps, then its footer, the last line. A
- *  reply quoting the title over another picker has that picker's header between. */
+/** Where the recourse's title ends when it starts at this line: this line and the lines under it, joined, are the
+ *  whole title, as a sentence starting so may wrap after any word of it (#5653); -1 when they are not. */
+function recourseTitleEnd(below: string[], at: number): number {
+  if (!SAFETY_RECOURSE_START.test(below[at] ?? '')) return -1
+  let joined = ''
+  for (let end = at; end < below.length && joined.length < SAFETY_RECOURSE_TITLE.length; end++) {
+    joined = joined ? `${joined} ${below[end].trim()}` : below[end].trim()
+    if (joined === SAFETY_RECOURSE_TITLE) return end + 1
+  }
+  return -1
+}
+/** The safety recourse by its shape, as feedback off leaves it with only its title of its own: the title whole, then
+ *  only numbered rows and their wraps, then its footer, the last line. A reply quoting the title over another picker
+ *  has that picker's header between. */
 function recourseShape(below: string[]): boolean {
-  const title = below.findLastIndex(line => SAFETY_RECOURSE_LINES[0].test(line))
-  if (title < 0 || !PICKER_FOOTER.test(below.at(-1) ?? '')) return false
-  const first = below.findIndex((line, at) => at > title && NUMBERED_ROW.test(line))
-  return first > 0 && below.slice(title, first).map(line => line.trim()).join(' ') === SAFETY_RECOURSE_TITLE
+  if (!PICKER_FOOTER.test(below.at(-1) ?? '')) return false
+  const first = recourseTitleEnd(below, below.findLastIndex(line => SAFETY_RECOURSE_START.test(line)))
+  return first > 0 && NUMBERED_ROW.test(below[first] ?? '')
     && below.slice(first, -1).every(line => NUMBERED_ROW.test(line) || ROW_WRAP.test(line))
 }
 /** The header of Codex's pager over the whole pane, its top row: its transcript (ctrl+t) when it is not
@@ -274,16 +286,13 @@ const ROW_WRAP = /^ {5}\S/
  *  row is a one-session allow or a decline, as a rewrite forks the chat into one Harness does not follow, Daybreak is
  *  a lasting setting, and the findings' override acknowledges a safety finding.
  *  The recourse: its title, which wraps under 76 columns, its first line from the start a 30-column pane fits to the
- *  whole title, each word only after the one before it (under 37 columns `start` wraps), as any other sentence
- *  starting so is a reply's or a question's; and its two rows of its own; the server writes its other rows, any words
- *  at all. */
+ *  whole title, each word only after the one before it (under 37 columns `start` wraps), and it counts only whole, its
+ *  first line and the lines under it, as any other sentence starting so is a reply's or a question's; and its two rows
+ *  of its own; the server writes its other rows, any words at all. */
 const SAFETY_RECOURSE_TITLE = 'You can choose a rewrite to start a new chat with your earlier context:'
-const SAFETY_RECOURSE_LINES = [
-  new RegExp('^\\s*You can choose a rewrite'
-    + '(?: to(?: start(?: a(?: new(?: chat(?: with(?: your(?: earlier(?: context:)?)?)?)?)?)?)?)?)?\\s*$'),
-  row('Enable Daybreak'),
-  row('Give feedback'),
-]
+const SAFETY_RECOURSE_START = new RegExp('^\\s*You can choose a rewrite'
+  + '(?: to(?: start(?: a(?: new(?: chat(?: with(?: your(?: earlier(?: context:)?)?)?)?)?)?)?)?)?\\s*$')
+const SAFETY_RECOURSE_ROWS = [row('Enable Daybreak'), row('Give feedback')]
 /** The misalignment stop, which draws no footer: its title, its body's start (an apostrophe as drawn), and its rows.
  *  Its form with findings is a list of its own, so the titles of the two are no screen. */
 const MISALIGNMENT_BODY = /^\s*We couldn(?:’|')t confirm the agent was\b/
