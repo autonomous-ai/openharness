@@ -272,10 +272,12 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
       context,
       CloseChildrenResult(
         CloseChildren.only,
+        // One line a computer, however many parents' computers name it.
         notKept: [
-          for (final outcome in kept)
-            for (final computer in outcome.notKept)
-              '$computer did not keep them: they close with $_who.',
+          for (final computer in {
+            for (final outcome in kept) ...outcome.notKept,
+          })
+            '$computer did not keep them: they close with $_who.',
         ],
       ),
     );

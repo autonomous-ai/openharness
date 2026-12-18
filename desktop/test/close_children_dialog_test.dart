@@ -454,6 +454,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Only: a computer that did not keep them is said once, however many parents\' computers name it',
+    (tester) async {
+      Map<String, dynamic> linuxBox(_) => {
+        'notKept': [
+          {'machineId': 'm3', 'name': 'Linux box'},
+        ],
+      };
+      final daemon = _Daemon()
+        ..children = ((_) async => _counted(1))
+        ..keep = ((payload) async => linuxBox(payload));
+      final studio = _Daemon()
+        ..children = ((_) async => _counted(1))
+        ..keep = ((payload) async => linuxBox(payload));
+      final app = _app({'m': daemon, 'm2': studio});
+
+      final result = await _warn(tester, app, [
+        ('m', _builder08),
+        ('m2', _agent('s1', 'Scout')),
+      ]);
+      await tester.tap(_button('Only these'));
+      await tester.pumpAndSettle();
+      expect(result()!.notKept, [
+        'Linux box did not keep them: they close with these harnesses.',
+      ]);
+    },
+  );
+
   testWidgets('an automatic name gives way to its title, as everywhere', (
     tester,
   ) async {

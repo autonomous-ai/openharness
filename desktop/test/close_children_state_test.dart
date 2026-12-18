@@ -268,6 +268,13 @@ void main() {
         'It started 2 harnesses here. Counting on Mac Studio…',
       );
       expect(line([macBook(0), studio(null)]), 'Counting on Mac Studio…');
+      // This computer, still counting, is "here"; the others share one "on".
+      const linux = ChildrenComputer(machineId: 'm3', name: 'Linux box');
+      expect(
+        line([macBook(null), studio(null), linux]),
+        'Counting here and on Mac Studio, Linux box…',
+      );
+      expect(line([macBook(null)]), 'Counting here…');
       expect(
         line([macBook(2), studio(64, more: true)]),
         'It started 66+ harnesses: 2 here, 64+ on Mac Studio.',

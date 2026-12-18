@@ -107,20 +107,27 @@ String childrenLine(
   final parts = <(String, String)>[];
   var total = 0;
   var more = false;
-  final counting = <String>[];
+  // The computers still counting, this one as "here".
+  var countingHere = false;
+  final countingOn = <String>[];
   for (final computer in answer.away) {
     final count = computer.count;
     if (count == null) {
-      counting.add(computer.name);
+      if (isHere(computer.machineId)) {
+        countingHere = true;
+      } else {
+        countingOn.add(computer.name);
+      }
     } else if (count > 0) {
       parts.add(('$count${computer.more ? '+' : ''}', where(computer)));
       total += count;
       more |= computer.more;
     }
   }
-  final countingLine = counting.isEmpty
+  final on = countingOn.isEmpty ? null : 'on ${countingOn.join(', ')}';
+  final countingLine = !countingHere && on == null
       ? null
-      : 'Counting on ${counting.join(', ')}…';
+      : 'Counting ${[if (countingHere) 'here', ?on].join(' and ')}…';
   if (parts.isEmpty) {
     if (countingLine != null) return countingLine;
     return answer.notAsked.isEmpty ? 'Its harnesses have closed.' : '';
