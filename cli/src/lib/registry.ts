@@ -1257,10 +1257,10 @@ const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as c
 /** Whether [row] is in [home], with no other home pending. */
 const isIn = (row: RegisteredSession, home: string | null): boolean => !pendingHome(row) && (row[homeField(row.engine)] ?? null) === home
 
-/** [before], whose home was pending, as a hook of its engine leaves it in [row] once it is settled in [home]: there, with
- *  the transcript the hook announced. [before] itself when no such hook has. */
-function settledAs(before: RegisteredSession, row: RegisteredSession | undefined, home: string | null): RegisteredSession {
-  if (!pendingHome(before) || !row || !isIn(row, home)) return before
+/** [before], whose home was pending, as a hook of its engine leaves it in [row] once it is settled in [home], the pending
+ *  one unless named: there, with the transcript the hook announced. [before] itself when no such hook has. */
+export function settledAs(before: RegisteredSession, row: RegisteredSession | undefined, home = pendingHome(before)?.home): RegisteredSession {
+  if (!pendingHome(before) || !row || !isIn(row, home!)) return before
   const { codexHome, claudeHome, transcriptPath, evidenceRevision } = row
   return { ...before, codexHome, claudeHome, transcriptPath, evidenceRevision, launch: { state: 'ready' } }
 }
