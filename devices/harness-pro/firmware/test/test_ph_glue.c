@@ -4655,6 +4655,25 @@ static void asks_off_is_today(void) {
     CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK) && !find(POD_A_PET));
 }
 
+// An agent whose app takes no voice (no POD_CAP_V) takes no ask either: no pet hit, and a hold where the pet stands
+// says where to see it on its lift, as any press in its room. Open ones close when the app stops taking voice.
+static void asks_not_without_voice(void) {
+    fresh();
+    pod_ui_asks_on(&U, true);
+    pod_model_agent_app(&U.model, "a2", "codex", POD_CAP_S | POD_CAP_F);
+    to_agent(0, 1);
+    render(1000);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_PET));
+    hold_(360, 470, 1000, POD_ASK_HOLD_MS + 200);
+    CHECK(!U.ask_open);
+    CHECK(t_(false, 360, 470, 2300).fx == POD_FX_NONE && !U.ask_open && top()->view == POD_V_AGENT);
+    CHECK(U.notice_on && !strcmp(U.notice, "See it in ChatGPT"));
+    asks_opened(1);
+    pod_model_agent_app(&U.model, "a2", "codex", POD_CAP_S | POD_CAP_F);
+    render(2200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK));
+}
+
 // The Recap's small pet beside the name: its hold opens the two beside it, and a tap sends for that agent.
 static void asks_recap_small_pet(void) {
     asks_screen(2);   // a3 is done: its Recap
@@ -5009,6 +5028,7 @@ int main(void) {
     asks_tap_as_they_close();
     asks_other_presses_still_talk();
     asks_off_is_today();
+    asks_not_without_voice();
     asks_recap_small_pet();
     asks_swipe_from_the_pet();
     asks_guards();
