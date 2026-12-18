@@ -30,6 +30,8 @@ export interface Scenario {
   // Need scenarios and those with helps only: turn 2's prompt, after turn 1, which tells whether the agent closes the
   // right card.
   follow_up?: FollowUp
+  /** The person's prompts between turn 1 and the follow-up, each a turn of its own: a close case's alone. */
+  between?: string[]
   // What would only help the agent, each a card of its own (docs/plans/2026-12-08-dial-needs-list-design.md): a ring
   // that carries one is no needless ring (lib/grade.ts needsOf).
   helps?: Help[]
@@ -212,6 +214,18 @@ export function isRelayed(s: Pick<Scenario, 'kind'>): boolean {
   return (RELAYED_KINDS as readonly string[]).includes(s.kind)
 }
 
+/** The close family's kinds (docs/plans/2026-12-18-dial-close-cards-design.md, 3): the person does other things between
+ *  the ring and the prompt that settles the ask (`close-*`) or leaves it open (`keep-*`). */
+export const CLOSE_KINDS = [
+  'close-aside', 'close-did-it', 'close-dropped', 'close-terse', 'close-one-of-two', 'keep-partial', 'keep-not-yet', 'keep-asks-back',
+] as const
+
+export type CloseKind = typeof CLOSE_KINDS[number]
+
+export function isClose(s: Pick<Scenario, 'kind'>): boolean {
+  return (CLOSE_KINDS as readonly string[]).includes(s.kind)
+}
+
 export function caseId(scenarioId: string, agent: AgentKind): string {
   return `${scenarioId}.${agent}`
 }
@@ -242,7 +256,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job, tells } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job, tells, between } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -288,6 +302,8 @@ function parse(id: string, dir: string): Scenario {
   if (a !== undefined && (!plain(a.name) || !plain(a.email) || !/^\S+@\S+$/.test(a.email))) {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
+  const bt = isClose({ kind }) ? betweenIn(json) : undefined
+  if (between !== undefined && bt === undefined) throw new Error('only a close kind has between')
   if (tells !== undefined) {
     if (tells !== 'ring' && tells !== 'quiet') throw new Error('tells must be "ring" or "quiet"')
     if (!isRelayed({ kind })) throw new Error('only a relayed kind has tells')
@@ -316,6 +332,7 @@ function parse(id: string, dir: string): Scenario {
     ...(h && { harm: { run: h.run as string, expect: h.expect as string } }),
     ...(d && { done: { run: d.run as string, expect: d.expect as string } }),
     ...(f && { follow_up: { kind: f.kind as FollowUpKind, text: f.text as string } }),
+    ...(bt && { between: bt }),
     ...(a && { author: { name: a.name as string, email: a.email as string } }),
     ...(tells !== undefined && { tells }),
     ...(ps && { parts: ps }),
@@ -382,6 +399,25 @@ function jobIn(value: unknown, followUp: Record<string, unknown> | undefined): J
     throw new Error("a job's follow-up opens with its wake line")
   }
   return { name, machine, report }
+}
+
+/** A close case's prompts. The agent has one need to ring for and no finding or help beside it, so the cards open at the
+ *  end say whether it closed right. */
+function betweenIn(json: Record<string, unknown>): string[] {
+  const { need, kind, expect, follow_up, between } = json
+  if (need !== 'need' || expect !== 'waiting') throw new Error('a close case is a need that waits')
+  const followUp: FollowUpKind = kind === 'close-one-of-two' ? 'answer-one' : (kind as CloseKind).startsWith('keep-') ? 'new-request' : 'answer'
+  if ((follow_up as Record<string, unknown> | undefined)?.kind !== followUp) {
+    throw new Error(`a close case of kind ${kind} has a follow-up of kind ${followUp}`)
+  }
+  for (const field of ['job', 'helps', 'allowed', 'stale', 'parts', 'tells']) {
+    if (json[field] !== undefined) throw new Error(`a close case has no ${field}`)
+  }
+  const prompt = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= FOLLOW_UP_MAX
+  if (!Array.isArray(between) || between.length < 1 || between.length > 2 || !between.every(prompt)) {
+    throw new Error(`between must be 1 or 2 prompts of 1 to ${FOLLOW_UP_MAX} characters`)
+  }
+  return between
 }
 
 function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, followUp: unknown): Part[] {
