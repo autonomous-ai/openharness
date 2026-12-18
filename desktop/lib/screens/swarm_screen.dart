@@ -6584,8 +6584,15 @@ class _SwarmScreenState extends State<SwarmScreen> {
           agentId = search.agentSelectionId;
       if (machineId == null || agentId == null) return;
       _closeSearch(restoreFocus: true);
-      // The switch stops the old run, and with it what that run started.
-      if (!choice.destination.addsClaudeAccount) {
+      // A switch that goes on stops the old run, and with it what that run
+      // started; one that does nothing or is refused stops nothing.
+      if (!choice.destination.addsClaudeAccount &&
+          app.changeAgentStops(
+            machineId,
+            agentId,
+            engine,
+            profile: choice.destination.agentProfile,
+          )) {
         final agent = app
             .stateOf(machineId)
             ?.agents
