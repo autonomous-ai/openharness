@@ -16793,6 +16793,43 @@ describe("a Pro's ask", () => {
     expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
+  // As form, visit and Clarify: what came of it is the port's that asked, and a dial plugged in again asked nothing.
+  it('one on its way as the port closes is answered on no later port, and still counted', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => { vi.useRealTimers() })
+    let deliver!: () => void
+    const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { deliver = () => resolve({ ok: true }) }))
+    const counted: Array<[string | undefined, string]> = []
+    const host = makeHost({
+      listAgents: async () => [...AGENTS, AGENT], agentTotal: () => AGENTS.length + 1,
+      asked: (ask, outcome) => counted.push([ask, outcome]), sendTurn,
+    })
+    const ports: LoopbackPort[] = []
+    const session = new CableSession(host, tmpLog(), async (onData, onClosed) => {
+      ports.push(new LoopbackPort(onData, onClosed))
+      return ports.at(-1)!
+    })
+    onTestFinished(() => session.stop())
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    ports[0].say(HELLO)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ports[0].types()).toContain('agents.end')
+    ports[0].say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(sendTurn).toHaveBeenCalledTimes(1)
+    await ports[0].close('unplugged')
+    // The tick reopens a port 2 s after it last opened one.
+    await vi.advanceTimersByTimeAsync(2_000)
+    ports[1].say(HELLO)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(ports[1].types()).toContain('agents.end')
+    deliver()
+    await vi.advanceTimersByTimeAsync(100)
+    for (const { sent } of ports) expect(sent.filter((m) => m.t === 'ask.done')).toEqual([])
+    expect(counted).toEqual([['status', 'sent']])
+  })
+
   it('its own log says no agent, name or prompt: an ask is counted by the host, by its kind and outcome alone', async () => {
     const { port, lines, counted } = await pro()
     lines.length = 0
