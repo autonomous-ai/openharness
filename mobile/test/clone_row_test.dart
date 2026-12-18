@@ -266,4 +266,37 @@ void main() {
     await _closeRow(tester, app);
     await _close(tester);
   });
+
+  testWidgets('an agent this phone cannot place ends in its line with Close, '
+      'never a dead row', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    // Made, with nothing of the agent this phone can read.
+    await _answer(tester, conn, {'state': 'created'});
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    expect(
+      find.text('This harness started but is no longer available.'),
+      findsOneWidget,
+    );
+    await _closeRow(tester, app);
+    await _close(tester);
+  });
+
+  testWidgets('a clone back on the desk beside its agent leaves; the agent '
+      'stays once', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    // `b` is the agent the clone made, filled in by a Desktop already.
+    await _answer(tester, conn, {
+      'state': 'created',
+      'agent': {
+        'id': 'b',
+        'name': 'b',
+        'engine': 'claude',
+        'terminal': {'available': true},
+      },
+    });
+    expect(deskApiOf(app).written.map((op) => op['op']), ['clone.remove']);
+    expect(app.deskTabs.single.clones, isEmpty);
+    expect(app.deskTabs.single.panes.map((p) => p.agentId), ['a', 'b']);
+    await _close(tester);
+  });
 }
