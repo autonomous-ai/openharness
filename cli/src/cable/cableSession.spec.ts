@@ -16806,19 +16806,22 @@ describe("a Pro's ask", () => {
     expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
-  // A dial that loops costs a few answers a second: past them, an ask is counted and answered nothing, as needs.text's.
-  it('a burst is answered four a second, and the rest counted refused and answered nothing', async () => {
+  // A dial that loops costs a few answers a second: past them, an ask is answered nothing, as needs.text's. Its refused
+  // count line is written a second at most, as its needs.* asks' lines; each sent one is, as the measure.
+  it('a burst is answered four a second, and its refused counted once a second', async () => {
     const { host, port, counted } = await pro()
     for (let i = 0; i < 20; i++) port.say({ t: 'ask', agentId: 'gone-1', ask: 'status' })
     for (let i = 0; i < 20; i++) await settle()
     expect(answers(port)).toHaveLength(4)
-    expect(counted).toEqual(Array(20).fill(['status', 'refused']))
+    expect(counted).toEqual([['status', 'refused']])
     vi.advanceTimersByTime(1_000)
+    port.say({ t: 'ask', agentId: 'gone-1', ask: 'status' })
     port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
     for (let i = 0; i < 20; i++) await settle()
-    expect(answers(port)).toHaveLength(5)
+    expect(answers(port)).toHaveLength(6)
     expect(answers(port).at(-1)).toEqual({ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: true })
     expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, STATUS, undefined, TELL]])
+    expect(counted).toEqual([['status', 'refused'], ['status', 'refused'], ['status', 'sent']])
   })
 
   // A refused send may have typed: a pane that did not answer and an outside source say the same of words they did type.
@@ -16910,8 +16913,8 @@ describe("a Pro's ask", () => {
     port.say({ t: 'ask', agentId: 'gone-1', ask: 'needs' })
     await vi.waitFor(() => expect(answers(port)).toHaveLength(3))
     port.say({ t: 'ask', agentId: AGENT.id, ask: 'later' })
-    await vi.waitFor(() => expect(counted).toHaveLength(4))
-    expect(counted).toEqual([['status', 'sent'], ['needs', 'refused'], ['needs', 'refused'], [undefined, 'refused']])
+    await vi.waitFor(() => expect(counted).toHaveLength(3))
+    expect(counted).toEqual([['status', 'sent'], ['needs', 'refused'], [undefined, 'refused']])
     for (const line of lines) expect(line).not.toMatch(/agent-7f3c|gone-1|Payroll|Status update|needs me/)
     expect(lines.filter((line) => line.startsWith('cable: ask'))).toEqual([])
   })
