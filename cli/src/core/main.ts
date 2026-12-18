@@ -1120,8 +1120,6 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // worked out only for an agent on a pane whose title or row changed, and for every Codex and omp agent, whose titles
   // live in files (Codex's thread name, omp's session file) that no pane's title tells of (#5674).
   const syncTerminalTitles = (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>): void => {
-    // The folders agents work in: branch names and unused worktrees (services/workspaces.ts), started below.
-    ports.workspaces?.nameBranches()
     // The machine's name now, beside every name it has had: a title that is one of them is refused.
     machineNames.observe()
     for (const session of registry.list()) {
@@ -1130,18 +1128,23 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // Codex's own thread name when it has one; otherwise what the engine put on its terminal.
       const title = engineSessionTitle(session, terminals.titleFor(session, titles))
       if (!title) continue
-      const before = projectDisplayName(session)
+      const before = projectDisplayName(session), titled = session.title
       // Fall back to the agent id: a terminal that became an engine harness (e.g. opencode typed
       // into a New Terminal) has no engine session id — nothing fired a session-start hook — but its
       // pane title is still readable and should still rename the harness.
       const updated = registry.updateTitle(session.sessionId || session.agentId, title, quietTitles.quiet(session.agentId))
       if (!updated) continue
+      // This pass looked at the agent before its title was read: the services that follow agents hear the title now.
+      if (updated.active && updated.title !== titled) agentLife.running(updated)
       const after = projectDisplayName(updated)
       if (after !== before) {
         syncSession(updated)
         announceRename(updated)
       }
     }
+    // The made-up branches of the folders agents work in, named after the titles just read (services/workspaces.ts,
+    // started below): a pass later is 30 s later, and a branch pushed meanwhile keeps the made-up name.
+    ports.workspaces?.nameBranches()
   }
   let appFormWindow: { machineId: string; connId: string } | undefined
   let appVoiceFocus: { machineId: string; agentId: string; connId: string } | undefined
