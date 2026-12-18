@@ -1564,6 +1564,37 @@ describe('owner authority and read-only observation', () => {
           expect(chatMeasures()).toEqual([['share_chat_refused']])
         })
 
+        // The line a message goes on may still be opening as the owner takes the guest's control away: the message is
+        // asked again as it opens, and goes only if the guest may still send.
+        const takenAway: Array<{ name: string; change: (grantId: string) => Promise<unknown>; answer: unknown[] }> = [
+          { name: 'its invitation is removed', answer: [],
+            change: (id) => owner.manage('harness_share_remove', { agentId: 'agent', id }) },
+          { name: 'its invitation is switched to Can view', answer: [answered({ error: 'VIEW_ONLY' })],
+            change: () => owner.manage('harness_share_invite', { agentId: 'agent', emails: ['ken@example.com'], permission: 'read' }) },
+          { name: 'the owner takes control back', answer: [answered({ error: 'NOT_HELD' })],
+            change: async () => { link.daemon.frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } }) } },
+        ]
+        for (const { name, change, answer } of takenAway) {
+          it(`sends no message once ${name} while its line opens`, async () => {
+            await write()
+            const ken = await connect()
+            await take(ken)
+            read(ken)
+            const opens = toolLink.getMockImplementation()!
+            let open!: () => void
+            toolLink.mockImplementationOnce((daemon) => new Promise(resolve => { open = () => resolve(opens(daemon)) }))
+            const sending = input(ken, CHAT_SEND, { requestId: 'send', agentId: 'agent', content: SAID })
+            await vi.advanceTimersByTimeAsync(0)
+            await change(ken.grant.id)
+            read(ken)
+            open()
+            await sending
+            await vi.advanceTimersByTimeAsync(0)
+            expect(read(ken)).toEqual(answer)
+            expect(messages()).toEqual([])
+          })
+        }
+
         // A revoke applies at once, though its turn waits on an earlier change's publish (#5035).
         it('refuses a message once its invitation is being removed, while an earlier change still publishes', async () => {
           const { dana, release } = await danaBehindAPublish()
