@@ -420,11 +420,14 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
     expect(page.error).toBeUndefined()
     expect(holds(page.events, typed.chatPost)).toBe(true)
     expect(holds(page.events, typed.chatPre)).toBe(false)
+    // Nor any word typed before the grant, in steps 1-3.
+    const typedBefore = [typed.owner1, typed.owner2, typed.owner3, typed.phoneRo, typed.phoneRw]
+    expect(typedBefore.filter((w) => holds(page.events, w))).toEqual([])
     await chatLogged('[share] share_chat_read')
-    pass(`8 · page ${took} ms · ${turnsIn(page.events)} turns · more=${page.more} · after the mark only · share_chat_read logged · ${since(t)}`)
+    pass(`8 · page ${took} ms · ${turnsIn(page.events)} turns · more=${page.more} · after the mark only · 0 of ${typedBefore.length} words of steps 1-3 · share_chat_read logged · ${since(t)}`)
   }, 240_000)
 
-  it('9. Chat live: a turn reaches the open window, nothing from before the mark', async () => {
+  it('9. Chat live: a turn reaches the open window, nothing it read before', async () => {
     const t = Date.now()
     const heard = chatWindow.next((f) => f.type === CHAT_EVENTS && holds(f.payload?.events, typed.chatLive), 30_000,
       'observer_chat_events holding the live turn')
@@ -432,8 +435,10 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
     await O.client.turn(agentId, typed.chatLive)
     await heard
     const took = Date.now() - sent
-    expect(pushes(chatWindow).filter((f) => holds(f.payload?.events, typed.chatPre))).toEqual([])
-    pass(`9 · live turn heard ${took} ms after its send · ${pushes(chatWindow).length} pushes · 0 before the mark · ${since(t)}`)
+    // A push repeats nothing the window read: step 8's turn, after the mark and before its join, is in none. What came
+    // before the mark is behind the join too, so only chatLive.spec.ts can show the mark's own filter.
+    expect(pushes(chatWindow).filter((f) => holds(f.payload?.events, typed.chatPost))).toEqual([])
+    pass(`9 · live turn heard ${took} ms after its send · ${pushes(chatWindow).length} pushes · 0 holding the turn it read · ${since(t)}`)
   }, 120_000)
 
   it('10. Chat on Can view: a send is refused and reaches nothing', async () => {
@@ -443,7 +448,10 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
     // owner before this.
     await answered(chatWindow)
     expect(await O.daemon.capture(pane)).not.toContain(typed.chatRo)
-    pass(`10 · send VIEW_ONLY · 0 in pane · ${since(t)}`)
+    // A Can view window's send never leaves the member's computer: its VIEW_ONLY is the relay's (relay.ts), and the
+    // owner, which logs each one it refuses, logged none. The owner's own refusal is owner.spec.ts's.
+    expect(chatLines().filter((line) => line.includes('chat VIEW_ONLY'))).toEqual([])
+    pass(`10 · send VIEW_ONLY from the member's relay, none logged by the owner · 0 in pane · ${since(t)}`)
   }, 120_000)
 
   it('11. Chat on Can control: a send needs control, then lands in the pane and the Chat', async () => {
@@ -468,26 +476,41 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
     pass(`11 · open readOnly=false · send NOT_HELD · takeover · send ok · in pane · page ${turnsIn(page.events)} turns · share_chat_send and chat NOT_HELD logged · ${since(t)}`)
   }, 240_000)
 
-  it('12. Chat on later sessions: a cleared one from its start, a resumed one live only', async () => {
+  it('12. Chat on later sessions: each is live only, a cleared one too', async () => {
     const t = Date.now()
-    // `/clear` starts an empty session, read from its start (sharing/laterSessions.ts).
+    // The turns of the session the grant was marked in: a later session's window neither reads nor is pushed any.
+    const earlier = [typed.chatPre, typed.chatPost, typed.chatLive, typed.chatRw]
+    const pushed = (phone: WindowPhone, words: string[]) =>
+      words.filter((w) => pushes(phone).some((f) => holds(f.payload?.events, w)))
+    // `/clear` starts an empty session, and it too is live only (leader, 2026-12-18): its window reads none of its turns,
+    // before or after one, and hears that turn only live.
     const before = (await ownerRow()).sessionId
     await O.daemon.tmux.run('send-keys', '-t', pane, '!clear', 'Enter')
     const cleared = await until('the owner\'s harness to bind its new conversation', async () => {
       const row = await ownerRow()
       return row.sessionId && row.sessionId !== before && row.status === 'active' ? row : null
     }, 30_000, 250)
-    await O.client.turn(agentId, typed.chatNew)
-    await inHistory(typed.chatNew)
     const fresh = await dial()
     expect(await openWindow(fresh, 60_000)).toMatchObject({ readOnly: false })
     const page = await chatRead(fresh)
     expect(page.error).toBeUndefined()
-    expect(holds(page.events, typed.chatNew)).toBe(true)
-    expect(holds(page.events, typed.chatPre)).toBe(false)
+    expect(turnsIn(page.events)).toBe(0)
+    const heardNew = fresh.next((f) => f.type === CHAT_EVENTS && holds(f.payload?.events, typed.chatNew), 30_000,
+      'observer_chat_events holding the turn after the clear')
+    await O.client.turn(agentId, typed.chatNew)
+    await heardNew
+    await inHistory(typed.chatNew)
+    const after = await chatRead(fresh)
+    expect(after.error).toBeUndefined()
+    expect(turnsIn(after.events)).toBe(0)
+    expect(holds(after.events, typed.chatNew)).toBe(false)
+    expect(earlier.filter((w) => holds(page.events, w) || holds(after.events, w))).toEqual([])
+    expect(pushed(fresh, earlier)).toEqual([])
     fresh.close()
-    // Each path that reopens the session with turns written before: live only from then on (laterSessions.ts). A
-    // restore after a reboot is one too, which this run cannot drive: its daemon stops with the engine's pane alive.
+    // Each path that reopens the session with turns written before: live only from then on (laterSessions.ts), none of
+    // its own turns read or pushed. A restore after a reboot is one too, which this run cannot drive: its daemon stops
+    // with the engine's pane alive.
+    const ownTurns: string[] = [typed.chatNew]
     const reopened: string[] = []
     for (const [path, said] of [['restart', typed.chatResumed], ['stop and resume', typed.chatReopened]] as const) {
       if (path === 'restart') {
@@ -502,20 +525,23 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('a shared harness on the 
         return row.status === 'active' && row.sessionId === cleared.sessionId && row.tmuxPane ? row : null
       }, 60_000, 500)
       pane = back.tmuxPane
+      const past = [...earlier, ...ownTurns]
       const phone = await dial()
       expect(await openWindow(phone, 60_000)).toMatchObject({ readOnly: false })
       const read = await chatRead(phone)
       expect(read.error).toBeUndefined()
-      expect(holds(read.events, typed.chatPre)).toBe(false)
+      expect(turnsIn(read.events)).toBe(0)
+      expect(past.filter((w) => holds(read.events, w))).toEqual([])
       const heard = phone.next((f) => f.type === CHAT_EVENTS && holds(f.payload?.events, said), 30_000,
         `observer_chat_events holding the turn after ${path}`)
       await O.client.turn(agentId, said)
       await heard
-      expect(pushes(phone).filter((f) => holds(f.payload?.events, typed.chatPre))).toEqual([])
+      expect(pushed(phone, past)).toEqual([])
       phone.close()
+      ownTurns.push(said)
       reopened.push(`${path}: page ${turnsIn(read.events)} turns, live heard`)
     }
-    pass(`12 · cleared: page ${turnsIn(page.events)} turns, its own held · ${reopened.join(' · ')} · 0 before the mark · ${since(t)}`)
+    pass(`12 · cleared: pages ${turnsIn(page.events)} and ${turnsIn(after.events)} turns, its turn heard live only · ${reopened.join(' · ')} · 0 earlier turns read or pushed · ${since(t)}`)
   }, 420_000)
 
   it('13. Chat after a revoke: the window ends, and no log holds a word of it', async () => {
