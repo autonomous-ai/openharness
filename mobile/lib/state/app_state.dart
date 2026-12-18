@@ -10777,6 +10777,7 @@ class AppNotifier extends ChangeNotifier {
   late final _sharedAgents = SharedAgents(
     max: sharedWindowsMax,
     letGo: (pane) => _detachSession(pane, sendClose: true),
+    onGone: _dropSharedChat,
   );
 
   /// Where [pane]'s window to another account's agent stands: null for the account's own agent,
@@ -10859,7 +10860,14 @@ class AppNotifier extends ChangeNotifier {
       computers: _carryingComputers,
       dial: _sharedWindowDialForTest ?? _dialShared,
       onChanged: () => _sharedWindowChanged(pane, window),
-      onFrame: (type, payload) => pane.session?.handleFrame(type, payload),
+      onFrame: (type, payload) async {
+        if (type != _sharedChatEvents) {
+          await pane.session?.handleFrame(type, payload);
+        } else if (identical(_sharedAgents.of(pane), window)) {
+          // The agent's chat, never its terminal's.
+          _ingestSharedChat(pane, payload);
+        }
+      },
       onBinary: (frame) => _sharedBinary(pane, frame),
       askTerminal: () => _reopenSharedPane(pane),
       onShareChanged: () => _sharedShareChanged(pane, window),
@@ -10883,8 +10891,15 @@ class AppNotifier extends ChangeNotifier {
         } else {
           _reopenSharedPane(pane);
         }
+        // Its chat's read failed while the window was away: once more, now it can be asked.
+        final agentId = pane.agentId;
+        final chat = agentId == null
+            ? null
+            : chatConversations.sharedOf(pane.machineId, agentId);
+        if (chat?.load == ChatLoad.failed) unawaited(chat!.open());
       case SharedWindowStatus.ended:
         terminal?.transportLost(window.endedText!);
+        _dropSharedChat(pane);
       case SharedWindowStatus.connecting ||
           SharedWindowStatus.ownerAway ||
           SharedWindowStatus.noComputer:
@@ -11161,6 +11176,138 @@ class AppNotifier extends ChangeNotifier {
       await terminal.handleBinary(frame);
     }
   }
+
+  // ── a shared agent's chat (#5676) ───────────────────────────────────────────────────────────────
+
+  static const _sharedChatRead = 'observer_chat_read';
+  static const _sharedChatSend = 'observer_chat_send';
+  static const _sharedChatEvents = 'observer_chat_events';
+
+  /// [pane]'s chat with another account's agent, read and followed through the pane's window and
+  /// never the owner's machine: null with no window, or an ended one. Held in memory only, and
+  /// only while the window is ([_dropSharedChat]).
+  ChatConversation? sharedChat(TerminalPane pane) {
+    final window = _sharedAgents.of(pane);
+    final agentId = pane.agentId;
+    if (window == null ||
+        agentId == null ||
+        window.status == SharedWindowStatus.ended) {
+      return null;
+    }
+    final engine = window.grant.engine;
+    return chatConversations.openShared(
+      pane.machineId,
+      agentId,
+      (before) => _readSharedChat(window, agentId, before),
+      streamsText: engine == 'opencode' || engine == 'kilo',
+    );
+  }
+
+  /// A page of [agentId]'s chat, asked of its owner through [window]. An owner's computer, or a
+  /// carrying one, from before shared chat answers UNSUPPORTED (an older carrying computer
+  /// VIEW_ONLY): asking again does not help.
+  Future<ChatHistoryPage> _readSharedChat(
+    SharedWindow window,
+    String agentId,
+    String? before,
+  ) async {
+    final Map<String, dynamic> page;
+    try {
+      page = await window.request(_sharedChatRead, {
+        'agentId': agentId,
+        'before': ?before,
+      });
+    } catch (error) {
+      appLog.info('share', 'chat: read failed (${_sharedChatLogCode(error)})');
+      if (error is WsRequestFailure &&
+          (error.code == 'UNSUPPORTED' || error.code == 'VIEW_ONLY')) {
+        throw const ChatUnavailable();
+      }
+      rethrow;
+    }
+    final events = page['events'];
+    if (events is! List) {
+      throw const FormatException('$_sharedChatRead: no events');
+    }
+    final older = page['before'];
+    return (
+      events: [
+        for (final event in events)
+          if (event is Map) event.cast<String, dynamic>(),
+      ],
+      hasMore: page['more'] == true,
+      oldestCursor: older is String ? older : null,
+    );
+  }
+
+  /// [text] sent to [pane]'s shared agent through its window, as its chat: null once the owner took
+  /// it, else the flash's words, the terminal's own for a refusal. Taking control first is the
+  /// page's.
+  Future<String?> sendSharedChat(TerminalPane pane, String text) async {
+    try {
+      final window = _sharedAgents.of(pane);
+      final agentId = pane.agentId;
+      if (window == null || agentId == null) {
+        throw StateError('shared window not live');
+      }
+      final answer = await window.request(_sharedChatSend, {
+        'agentId': agentId,
+        'content': text.trimRight(),
+      });
+      if (answer['ok'] != true) {
+        throw const FormatException('$_sharedChatSend: no ok');
+      }
+      return null;
+    } catch (error) {
+      appLog.info('share', 'chat: not sent (${_sharedChatLogCode(error)})');
+      return switch (error) {
+        WsRequestFailure(code: 'VIEW_ONLY') => '✗ View only',
+        WsRequestFailure(code: 'NOT_HELD') => '✗ Typing is paused',
+        _ => '✗ not sent',
+      };
+    }
+  }
+
+  /// [pane]'s agent's live chat events from its window, into its chat if open; another agent's
+  /// are dropped.
+  void _ingestSharedChat(TerminalPane pane, Map<String, dynamic> payload) {
+    final agentId = pane.agentId;
+    final events = payload['events'];
+    if (agentId == null || payload['agentId'] != agentId || events is! List) {
+      return;
+    }
+    chatConversations.ingestShared(pane.machineId, agentId, [
+      for (final event in events)
+        if (event is Map) event.cast<String, dynamic>(),
+    ]);
+  }
+
+  /// [pane]'s window went or ended: its chat, another account's transcript, is let go of at once.
+  void _dropSharedChat(TerminalPane pane) {
+    final agentId = pane.agentId;
+    if (agentId != null) chatConversations.dropShared(pane.machineId, agentId);
+  }
+
+  /// The shared chat codes the log may keep; another account shapes the rest.
+  static const _sharedChatCodes = {
+    'NOT_ALLOWED',
+    'VIEW_ONLY',
+    'NOT_HELD',
+    'INVALID',
+    'TOO_LARGE',
+    'UNAVAILABLE',
+    'BUSY',
+    'UNSUPPORTED',
+  };
+
+  static String _sharedChatLogCode(Object error) => switch (error) {
+    WsRequestFailure(:final code) when _sharedChatCodes.contains(code) => code,
+    WsRequestTimeout() => 'no answer',
+    // [SharedWindow.request]'s, unless live.
+    StateError() => 'not live',
+    FormatException() => 'bad answer',
+    _ => 'other',
+  };
 
   /// ⌘; — the pane focused before this one.
   ///
