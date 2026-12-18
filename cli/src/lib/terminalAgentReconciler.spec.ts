@@ -152,6 +152,25 @@ describe('composite terminal reconciliation', () => {
     } finally { reconciler.stop() }
   })
 
+  it('an engine found in the pane of a row between two processes is that row\'s, on its way to another home too', async () => {
+    const current: RegisteredSession = { ...session([tmux]), sessionId: 'saved-conversation', processIdentity: null, resumeOnly: true,
+      launch: { state: 'starting', nativeToken: 'fixture', home: { home: '/homes/b', transcriptPath: '/homes/b/projects/work/saved-conversation.jsonl' } } }
+    const live = observed([tmux])
+    const onDiscovered = vi.fn(), onObserved = vi.fn()
+    const reconciler = new TerminalAgentReconciler({
+      current: () => [current], backends: [], backendOrder: ['tmux'],
+      onDiscovered, onObserved, onDormant: vi.fn(), onRemoved: vi.fn(),
+      probe: async () => probe([
+        { instanceId: 'tmux:default', result: { state: 'available', roots: [{ runtime: tmux, rootPid: 1, cwd: '/work' }] } },
+      ], [live]),
+    })
+    try {
+      await reconciler.start(60_000)
+      expect(onObserved).toHaveBeenCalledWith(live, current)
+      expect(onDiscovered).not.toHaveBeenCalled()
+    } finally { reconciler.stop() }
+  })
+
   // Before Hermes' gateway was told apart (processTable.ts `hermesGatewayProcess`), the first Hermes harness on Windows
   // recorded the gateway under its pane as its engine. Upgraded, the first pass saw that pane's real Hermes, and
   // discovery took it for another program: `%2002 replaced 5afb24e8`, `5afb24e8 forgotten` (DESKTOP-0TFH0OJ, 2026-11-10).

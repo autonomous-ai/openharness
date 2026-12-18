@@ -16,6 +16,7 @@ import { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { hostMoveDeps, type HostMoveWiring } from './hostMove.js'
 import { MoveGate } from '../../lib/hostMove/gate.js'
+import { createHomeRestart, type HomeAsk, type HomeRestartDeps } from './restartHome.js'
 
 vi.mock('../../lib/engineBin.js', async (real) => ({ ...await real<object>(), enginePathOverride: vi.fn(() => undefined) }))
 vi.mock('../../lib/engineLaunch.js', async (real) => ({
@@ -78,6 +79,7 @@ function setup(row: RegisteredSession | null = agent(), over: Partial<RestartDep
     liveBypassPermission: vi.fn(async () => true),
     paneSwapDeps: vi.fn(() => ({ swap: true })) as never,
     restartHeld: vi.fn(() => null),
+    homeRestart: { run: vi.fn(async () => { throw new Error('no home was asked for') }) },
     ...over,
   }
   return { deps, state, tmuxBackend, restart: createAgentRestarter(deps) }
@@ -924,5 +926,131 @@ describe('restarting an agent', () => {
       expect(run.deps.announceSession).not.toHaveBeenCalled()
       expect(run.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('a restart into another home', () => {
+  beforeEach(() => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'warn').mockImplementation(() => {}) })
+  afterEach(() => { vi.restoreAllMocks(); vi.clearAllMocks() })
+
+  const ask = (over: Partial<HomeAsk> = {}): HomeAsk => ({ home: '/homes/b', sessionId: 's1', transcriptBytes: 12, ...over })
+  const handedTo = (reply: Awaited<ReturnType<RestartDeps['homeRestart']['run']>>) => ({ run: vi.fn<RestartDeps['homeRestart']['run']>(async () => reply) })
+  /** None of today's path: no engine looked at, no launch built, nothing stopped, nothing written. */
+  const expectNothingDone = (run: ReturnType<typeof setup>) => {
+    expect(commandAvailableInInteractiveShell).not.toHaveBeenCalled()
+    expect(run.deps.relaunchOverrides).not.toHaveBeenCalled()
+    expect(run.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()
+    expect(run.tmuxBackend.respawn).not.toHaveBeenCalled()
+    expect(restartAgent).not.toHaveBeenCalled()
+    expect(run.deps.registry.confirmLaunch).not.toHaveBeenCalled()
+  }
+
+  it.each<[string, Awaited<ReturnType<RestartDeps['homeRestart']['run']>>]>([
+    ['what runs there', { ok: true, session: agent({ claudeHome: '/homes/b' }), resumed: true }],
+    ['which home it runs in after a failure', { ok: false, error: 'RESTART_FAILED', detail: 'It runs in the one it was in.', reason: 'old_home' }],
+  ])('hands the agent, its pane and the ask over where today looks at the engine, and answers %s', async (_what, reply) => {
+    const row = agent(), homeRestart = handedTo(reply), native = vi.fn()
+    const run = setup(row, { homeRestart, native })
+    expect(await run.restart('a1', undefined, ask())).toBe(reply)
+    expect(homeRestart.run).toHaveBeenCalledExactlyOnceWith(row, { backend: run.tmuxBackend, runtime }, ask(), expect.any(Function))
+    expect(native).not.toHaveBeenCalled()
+    expectNothingDone(run)
+
+    // Its word that the restart still owns the agent, through every step of the hand-over.
+    const operation = homeRestart.run.mock.calls[0]![3]
+    expect(operation()).toBe(true)
+    vi.mocked(run.deps.terminals.backendFor).mockReturnValueOnce(undefined)
+    expect(operation()).toBe(false)
+    run.state.live = false
+    expect(operation()).toBe(false)
+  })
+
+  it.each<[string, string, () => ReturnType<typeof setup>]>([
+    ['an agent being deleted', 'AGENT_BUSY', () => setup(agent(), { purgeBusy: () => true })],
+    ['one a stopped move may still run beside', 'AGENT_BUSY', () => setup(agent(), { moveHeld: () => true })],
+    ['one that is gone', 'AGENT_NOT_FOUND', () => setup(null)],
+    ['a guest\'s harness', GUEST_HARNESS_REFUSAL.error, () => setup(agent({ guest: 'guest-1' } as Partial<RegisteredSession>))],
+    ['a first launch still starting', 'NATIVE_LAUNCH_HELD', () => setup(agent({ sessionId: '', launch: { state: 'starting', nativeToken: 'original' } }))],
+    ['a pane that cannot restart in place', 'RESTART_UNSUPPORTED_BACKEND', () => setup(agent({ runtimes: [], tmuxPane: undefined } as Partial<RegisteredSession>), { terminals: { backendFor: () => undefined } })],
+    ['one with no engine running', 'NO_ACTIVE_PROCESS', () => setup(agent({ processIdentity: null } as Partial<RegisteredSession>))],
+    ['one that changed', 'AGENT_CHANGED', () => setup(agent(), { sameRestartTarget: () => false })],
+  ])('refuses %s as today, before anything of the home', async (_what, error, make) => {
+    const run = make()
+    expect(await run.restart('a1', undefined, ask())).toMatchObject({ ok: false, error })
+    expect(run.deps.homeRestart.run).not.toHaveBeenCalled()
+    expectNothingDone(run)
+  })
+
+  it('refuses one whose own folder is gone or does not answer', async () => {
+    for (const asked of [vi.mocked(workspaceMissing), vi.mocked(folderNotAnswering)]) {
+      asked.mockReturnValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'gone' } as never)
+      const run = setup()
+      expect(await run.restart('a1', undefined, ask())).toEqual({ ok: false, error: 'CWD_NOT_FOUND', detail: 'gone' })
+      expect(run.deps.homeRestart.run).not.toHaveBeenCalled()
+    }
+  })
+
+  // Its restart is its launch, which would start it in its old home as if that were the answer.
+  it.each<[string, Partial<RegisteredSession>]>([
+    ['with its conversation', { launch: { state: 'held', service: 'native', nativeToken: 'original', detail: 'Starting again.', startsAgain: true } }],
+    ['before its first', { sessionId: '', launch: { state: 'held', service: 'native', nativeToken: 'original', detail: 'Starting again.', startsAgain: true } }],
+    ['with no proof of its first launch', { sessionId: '', launch: { state: 'held', service: 'native', nativeToken: 'original', detail: 'Original request held' } }],
+    ['for a service', { launch: { state: 'held', service: 'models', detail: 'Waiting.' } }],
+  ])('refuses a held agent %s, and does not start it', async (_what, over) => {
+    const run = setup(agent({ processIdentity: undefined, ...over }))
+    expect(await run.restart('a1', undefined, ask())).toEqual({ ok: false, error: 'HOME_UNSUPPORTED', detail: expect.any(String) })
+    expect(run.deps.restartHeld).not.toHaveBeenCalled()
+    expect(run.deps.homeRestart.run).not.toHaveBeenCalled()
+    expectNothingDone(run)
+  })
+
+  it('refuses a terminal, whose shell goes on', async () => {
+    const run = setup(terminal())
+    expect(await run.restart('a1', undefined, ask())).toEqual({ ok: false, error: 'HOME_UNSUPPORTED', detail: expect.any(String) })
+    expectNothingDone(run)
+  })
+
+  it('answers the same ask sent twice from one restart, and any other meanwhile with AGENT_BUSY', async () => {
+    const reply = { ok: true as const, session: agent(), resumed: true }
+    let finish!: () => void
+    const homeRestart = { run: vi.fn<RestartDeps['homeRestart']['run']>(() => new Promise((done) => { finish = () => done(reply) })) }
+    const run = setup(agent(), { homeRestart, restartJobs: new AgentRestartCoordinator() })
+    const first = run.restart('a1', undefined, ask()), again = run.restart('a1', undefined, ask())
+    for (const other of [ask({ home: '/homes/c' }), ask({ home: null }), ask({ transcriptBytes: 13 }), ask({ endBackground: true })]) {
+      expect(await run.restart('a1', undefined, other)).toMatchObject({ ok: false, error: 'AGENT_BUSY' })
+    }
+    expect(await run.restart('a1')).toMatchObject({ ok: false, error: 'AGENT_BUSY' })
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    finish()
+    expect([await first, await again]).toEqual([reply, reply])
+    expect(homeRestart.run).toHaveBeenCalledOnce()
+  })
+
+  // Recorded from the restart as it was before it knew of homes.
+  it('changes nothing of a restart that names none: the same calls in the same order, and no gate and no record', async () => {
+    const launch = { current: () => true } as never, gate = { hold: vi.fn(), touched: vi.fn(), release: vi.fn(), refuseQueued: vi.fn() }, beginHomeRestart = vi.fn()
+    const run = setup(agent(), { moveHeld: vi.fn(() => false), native: vi.fn(async () => ({ ok: true as const, launch })) })
+    const homeRestart = createHomeRestart({ ...run.deps, registry: { ...run.deps.registry, beginHomeRestart }, gate } as unknown as HomeRestartDeps)
+    const restart = createAgentRestarter({ ...run.deps, homeRestart })
+    const calls = async (...args: Parameters<typeof restart>) => {
+      vi.clearAllMocks()
+      expect(await restart(...args)).toMatchObject({ ok: true, resumed: true })
+      const { deps } = run
+      const spies = { run: deps.restartJobs.run, resolve: deps.registry.resolve, purgeBusy: deps.purgeBusy, moveHeld: deps.moveHeld!, restartHeld: deps.restartHeld,
+        sameRestartTarget: deps.sameRestartTarget, folderNotAnswering, workspaceMissing, native: deps.native!, relaunchOverrides: deps.relaunchOverrides, holdRoute: deps.agentReconciler.holdRoute,
+        bypassPermissionFor, downgradedPermission: deps.downgradedPermission, paneSwapDeps: deps.paneSwapDeps, restartAgent, confirmLaunch: deps.registry.confirmLaunch,
+        releaseHold, announceSession: deps.announceSession, refreshGridAssignment: deps.refreshGridAssignment, releaseRoute: deps.agentReconciler.releaseRoute }
+      return Object.entries(spies).flatMap(([name, spy]) => vi.mocked(spy as () => unknown).mock.invocationCallOrder.map((at) => ({ name, at })))
+        .sort((a, b) => a.at - b.at).map(({ name }) => name)
+    }
+    const today = ['resolve', 'run', 'purgeBusy', 'resolve', 'moveHeld', 'resolve', 'restartHeld', 'sameRestartTarget', 'folderNotAnswering',
+      'sameRestartTarget', 'workspaceMissing', 'native', 'sameRestartTarget', 'sameRestartTarget', 'relaunchOverrides', 'sameRestartTarget', 'holdRoute',
+      'bypassPermissionFor', 'downgradedPermission', 'paneSwapDeps', 'restartAgent', 'sameRestartTarget', 'sameRestartTarget', 'confirmLaunch',
+      'sameRestartTarget', 'releaseHold', 'announceSession', 'refreshGridAssignment', 'releaseRoute']
+    expect(await calls('a1')).toEqual(today)
+    expect(vi.mocked(run.deps.restartJobs.run).mock.calls).toEqual([['a1', expect.any(Function), 'restart', undefined]])
+    expect(await calls('a1', ['--chrome'])).toEqual(today)
+    expect(vi.mocked(run.deps.restartJobs.run).mock.calls).toEqual([['a1', expect.any(Function), 'restart', '["--chrome"]']])
+    for (const call of [...Object.values(gate), beginHomeRestart]) expect(call).not.toHaveBeenCalled()
   })
 })

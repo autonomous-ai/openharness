@@ -156,6 +156,25 @@ it.each(['own', 'fork'])('does not mistake an omitted %s conversation for empty 
   noPublication()
 })
 
+// The parent began another conversation and then moved: the one the fork took stayed in the home the parent had, which
+// the fork's row still names. Its link's path is there, or, with no path, what a lookup by its id finds.
+it.each([['the fork\'s', 'left', true], ['the fork\'s', 'left', false], ['the parent\'s', 'right', true], ['neither', 'elsewhere', true]] as const)(
+  'a Codex fork inherits from %s home (%s), by its link\'s path: %s', async (whose, held, linked) => {
+    path = join(root, held, 'sessions', `${ID}.jsonl`); write(path, transcript())
+    const parent = { ...row, sessionId: OTHER, codexHome: join(root, 'right'), transcriptPath: join(root, 'right', 'sessions', `${OTHER}.jsonl`) }
+    write(parent.transcriptPath, transcript(OTHER, 'Another conversation'))
+    row = { ...row, agentId: 'fork', sessionId: '', transcriptPath: null, codexHome: join(root, 'left'),
+      forkedFrom: { agentId: parent.agentId, name: 'Parent', sessionId: ID, ...(linked ? { transcriptPath: path } : {}) } }
+    const ctx = await setup([row, parent])
+    if (whose === 'neither') {
+      await expect(ctx.prepare()).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
+      return noPublication()
+    }
+    const markdown = fs.readFileSync(join(cwd, (await ctx.prepare()).file!), 'utf8')
+    expect(markdown).toContain('Keep the reviewed conversation')
+    expect(markdown).not.toContain('Another conversation')
+  })
+
 it.each(['wrong header', 'incomplete header', 'delegated header', 'unavailable catalog'])('holds an own handoff with %s, without a mirror fallback', async fault => {
   const ctx = await setup()
   if (fault === 'wrong header') write(path, transcript(OTHER))

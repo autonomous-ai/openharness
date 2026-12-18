@@ -51,6 +51,10 @@ class _CloseConnection extends WsConn {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     requests.add(type);
+    // These harnesses started none, so a close asks nothing more (#5704).
+    if (type == 'agent_messages' && payload['action'] == 'children') {
+      return {'here': 0, 'away': <Object>[], 'notAsked': <Object>[]};
+    }
     if (type != 'agent_close') return {};
     closes.add(Map.of(payload));
     final mode = payload['mode'] as String;

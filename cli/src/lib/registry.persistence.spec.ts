@@ -422,3 +422,38 @@ it('retains exit ownership after its write deadline until an active cleanup sett
     expect(settled).toBe(false)
   } finally { release(); await accepted; await exitFlush }
 })
+
+/** The row as a daemon started now reads it back from disk. */
+async function reloaded() {
+  await registry.flush()
+  vi.resetModules()
+  registry = (await import('./registry.js')).registry
+  registry.load()
+  return registry.byAgent(input.agentId)!
+}
+
+it.each(['starting', 'ready'] as const)('keeps a pending home across a restart: %s', async state => {
+  const home = { home: join(directory, 'home-b'), transcriptPath: join(directory, 'home-b', 'projects', 'p', 's.jsonl') }
+  const launch = { state, ...(state === 'starting' ? { nativeToken: plan.id } : {}), home }
+  registry.setLaunch(input.agentId, launch)
+  expect((await reloaded()).launch).toEqual(launch)
+  // The machine's default is a home as any other.
+  registry.setLaunch(input.agentId, { state, home: { home: null, transcriptPath: home.transcriptPath } })
+  expect((await reloaded()).launch).toEqual({ state, home: { home: null, transcriptPath: home.transcriptPath } })
+})
+
+it.each([
+  ['no folder', 'home-b'], ['a relative home', { home: 'home-b' }], ['no home', { home: undefined }], ['a home of another type', { home: 7 }],
+  ['a relative transcript', { transcriptPath: 'projects/p/s.jsonl' }], ['no transcript', { transcriptPath: undefined }],
+])('drops a malformed pending home and keeps the row: %s', async (_case, wrong) => {
+  const good = { home: join(directory, 'home-b'), transcriptPath: join(directory, 'home-b', 'projects', 'p', 's.jsonl') }
+  const saved = { ...rows()[0],
+    launch: { state: 'starting', nativeToken: plan.id, home: typeof wrong === 'string' ? wrong : { ...good, ...wrong } } }
+  const { strictPersistedRow } = await import('./registry.js')
+  const strict = strictPersistedRow(saved)
+  expect(strict).toMatchObject({ agentId: input.agentId, launch: { state: 'starting', nativeToken: plan.id } })
+  expect(strict!.launch).not.toHaveProperty('home')
+  writeFileSync(join(directory, 'registry.json'), JSON.stringify([saved]), { mode: 0o600 })
+  registry.load()
+  expect(registry.byAgent(input.agentId)!.launch).toEqual({ state: 'starting', nativeToken: plan.id })
+})

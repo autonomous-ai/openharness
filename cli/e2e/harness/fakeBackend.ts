@@ -7,6 +7,9 @@
  * - `GET /api/agent-messages`: the account's tabs and who is in each, as the test sets them.
  * - `PATCH /api/agent-messages/tabs/:id`: one tab's old Agent Messages flag turned, as an older window turns it
  *   through its daemon; no daemon reads it now (the account's experiment decides).
+ * - `GET /api/desk` and `POST /api/desk/ops`: the account's desk as the test sets it (`desk`). A write takes `pane.add`
+ *   alone, applied as the real one applies it (backend lib/desk.ts): an unknown tab, a pane already there or a full tab
+ *   changes nothing. Null, both are a 404.
  * - `GET`/`PATCH /api/experimental-settings`: the account's experiments, every one off until turned on, as the test
  *   or a daemon turns them; a change is `desk_changed` to every node, as the real backend publishes it.
  * - `/api/adapter-ws`: each daemon's own socket, as the node of its machine. Frames for it arrive as
@@ -67,6 +70,7 @@ import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 import { decodeTerminalHop, encodeTerminalHop, parseTerminalBinaryEnvelope, TerminalHopDirection } from '../../src/lib/terminalBinary.js'
 import { checkDevAck } from '../../src/lib/e2ee/deviceAck.js'
+import { DESK_MAX_PANES } from '../../src/agentClient/deskTab.js'
 import { applyDevLogEntries, DevLogError, emptyDevLogState, type DevLogEntry, type DevLogHead, type DevLogState } from '../../src/lib/e2ee/deviceLog.js'
 
 /** The account every machine and phone of a fake backend belongs to, as its device key log names it. */
@@ -83,6 +87,14 @@ export interface FakeMachine {
   email?: string
   /** Its E2EE identity, as its account's device key log would name it: what sharing hands the other side. */
   pub?: string
+}
+
+/** One tab of the account's desk, as `GET /api/desk` serves it. */
+export interface FakeDeskTab { id: string; name: string; nameIsCustom?: boolean; panes: Array<{ machineId: string; agentId: string }> }
+type PaneAdd = { op: 'pane.add'; tabId: string; machineId: string; agentId: string }
+const isPaneAdd = (value: unknown): value is PaneAdd => {
+  const op = value as Partial<Record<keyof PaneAdd, unknown>> | null
+  return op?.op === 'pane.add' && typeof op.tabId === 'string' && typeof op.machineId === 'string' && typeof op.agentId === 'string'
 }
 
 /** A whole machine its owner shares (backend `MachineShare`): addresses, and the owner's domain when on. */
@@ -150,6 +162,8 @@ export class FakeBackend {
   readonly seen: string[] = []
   /** What `GET /api/agent-messages` answers: the account's tabs and who is in each; null, a 404. */
   agentMessages: Record<string, unknown> | null = null
+  /** The account's desk: its tabs and the panes in each; null, its routes are a 404. */
+  desk: { revision: number; tabs: FakeDeskTab[] } | null = null
   /** The account's experiments (backend lib/experimentalSettings.ts): off until turned on. `setExperiment` turns one as
    *  another computer would, telling every node. */
   readonly experiments: Record<string, boolean> = {}
@@ -298,6 +312,25 @@ export class FakeBackend {
           if (!tab || typeof enabled !== 'boolean') { res.statusCode = 404; res.end(json({ success: false, error: { code: 'NOT_FOUND' } })); return }
           tab.enabled = enabled
           res.end(json({ success: true, data: { tabId: tab.id, enabled } }))
+        })
+        return
+      }
+      if (backend.desk && req.method === 'GET' && req.url?.split('?')[0] === '/api/desk') {
+        res.end(json({ success: true, data: backend.desk }))
+        return
+      }
+      if (backend.desk && req.method === 'POST' && req.url?.split('?')[0] === '/api/desk/ops') {
+        let raw = ''
+        req.on('data', (chunk) => { raw += chunk })
+        req.on('end', () => {
+          let ops: unknown
+          try { ops = (JSON.parse(raw || '{}') as { ops?: unknown }).ops } catch { ops = null }
+          const desk = backend.desk
+          if (!desk || !Array.isArray(ops) || !ops.every(isPaneAdd)) { res.statusCode = 400; res.end(json({ success: false, error: { code: 'VALIDATION_ERROR' } })); return }
+          let changed = false
+          for (const op of ops) changed = backend.addPane(desk, op) || changed
+          if (changed) desk.revision++
+          res.end(json({ success: true, data: desk }))
         })
         return
       }
@@ -760,6 +793,14 @@ export class FakeBackend {
     if (client) this.relay(() => {
       if (client.ws.readyState === WebSocket.OPEN) client.ws.send(hop.clientFrame)
     })
+  }
+
+  /** One `pane.add`, as the real desk applies it: whether it changed the desk. */
+  private addPane(desk: { tabs: FakeDeskTab[] }, op: PaneAdd): boolean {
+    const panes = desk.tabs.find((tab) => tab.id === op.tabId)?.panes
+    if (!panes || panes.length >= DESK_MAX_PANES || panes.some((pane) => pane.machineId === op.machineId && pane.agentId === op.agentId)) return false
+    panes.push({ machineId: op.machineId, agentId: op.agentId })
+    return true
   }
 
   /** The account's experiments as `GET /api/experimental-settings` answers them. */

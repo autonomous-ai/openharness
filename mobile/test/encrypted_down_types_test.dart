@@ -76,6 +76,10 @@ void main() {
       ...namesIn(frames, 'MACHINE_REQUESTS'),
       ...namesIn(cli('../cli/src/lib/shellProtocol.ts'), 'SHELL_REQUESTS'),
       ...namesIn(relay, 'ROUTE_COMMAND_TYPES'),
+      ...namesIn(
+        cli('../cli/src/messages/wire.ts'),
+        'AGENT_MESSAGES_REQUEST_TYPES',
+      ),
     };
     pairRequests = namesIn(relay, 'PAIR_REQUESTS');
     shareRequests = namesIn(
@@ -88,10 +92,6 @@ void main() {
       ...machineRequests,
       ...namesIn(frames, 'FLEET_REQUESTS'),
       ...shareRequests,
-      ...namesIn(
-        cli('../cli/src/messages/wire.ts'),
-        'AGENT_MESSAGES_REQUEST_TYPES',
-      ),
       ...namesIn(cli('../cli/src/lib/viewerFrames.ts'), 'VIEWER_DOWN_TYPES'),
     };
   });

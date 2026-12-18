@@ -1190,16 +1190,44 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(desk.words).toEqual([])
   })
 
-  it('on another computer: a full tab here refuses nothing, and a tab named gets that computer\'s harness', async () => {
-    const full = door([tab('t-1', 'openharness-01', 128, LEAD)])
+  it('on another computer: opens it in the caller\'s tab, and never names the caller to that computer', async () => {
     const far = ['codex', '--machine', 'mini', '/srv/app']
-    expect(await newCommand(deps(far, makes(), { origin: async () => inPane(), desk: () => full }))).toBe(0)
-    expect(full.read()).toBe(0)
+    const mine = door([tab('t-1', 'openharness-01', 3, LEAD)]), socket = makes()
+    const there = deps(far, socket, { origin: async () => inPane(), desk: () => mine })
+    expect(await newCommand(there)).toBe(0)
+    // That computer's windows never place it too.
+    expect(createOf(socket)).not.toHaveProperty('parentAgentId')
+    expect(mine.adds).toEqual([['t-1', { machineId: 'm1', agentId: 'a9' }]])
+    expect(there.out[1]).toBe('It is in "openharness-01".')
+    // A tab named still wins.
     const desk = door([SOLO])
     const d = deps([...far, '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => desk })
     expect(await newCommand(d)).toBe(0)
     expect(desk.adds).toEqual([['t-solo', { machineId: 'm1', agentId: 'a9' }]])
     expect(d.out[1]).toBe('It is in "Solo".')
+  })
+
+  it('on another computer: refuses a start whose tabs are all full, before anything is asked of that computer', async () => {
+    const desk = door([tab('t-1', 'openharness-01', 128, LEAD)]), socket = makes()
+    const d = deps(['codex', '--machine', 'mini', '/srv/app'], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(5)
+    expect(socket.sent).toEqual([])
+    expect(desk.words).toEqual(['TAB_FULL'])
+    expect(d.err[0]).toBe('"openharness-01" is full: a tab holds 128 harnesses. Nothing was started.')
+  })
+
+  it('on another computer: keeps the caller\'s tab for a harness still installing', async () => {
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
+    let clock = 0
+    const desk = door([tab('t-1', 'openharness-01', 3, LEAD)]), asked: unknown[] = []
+    const socket = new FakeSocket((frame) => frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : null)
+    const origin = { ...inPane(), pending: (machineId: string, creation: Record<string, unknown>) => { asked.push([machineId, creation]); return null } }
+    const d = deps(['codex', '--machine', 'mini', '--name', 'gpu', '/srv/app'], socket,
+      { origin: async () => origin, desk: () => desk, now: () => clock, sleep: async (ms) => { clock += ms } })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.adds).toEqual([])
+    expect(asked).toEqual([['m1', { creationId: createOf(socket)!.creationId, name: 'gpu', engine: 'codex', tabId: 't-1' }]])
+    expect(d.out[0]!.split('\n')[0]).toMatch(/ Your next harness command then puts it in "openharness-01"\.$/)
   })
 
   it('for a person: the tab they name takes the place of ⌘O, and with none the desk is never opened', async () => {

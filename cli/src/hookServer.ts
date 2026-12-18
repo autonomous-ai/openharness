@@ -20,7 +20,7 @@ import { paneReadIdentity } from './core/transcripts/readIdentity.js'
 import { processIdentityKey } from './lib/terminalRuntime.js'
 import { isRecentlyDeleted } from './lib/deletedSessions.js'
 import { startMarkerMs } from './lib/processProof.js'
-import { registry, type RegisterInput, type RegisteredSession } from './lib/registry.js'
+import { registry, rowInHomeOf, type RegisterInput, type RegisteredSession } from './lib/registry.js'
 import { codeOrLength, errorKind, hashOf, sid } from './lib/log.js'
 import { utf8Bytes } from './lib/sqlitePage.js'
 import type { HookQuestion } from './lib/questionController.js'
@@ -415,9 +415,10 @@ function admissionProcessScope(session: RegisteredSession | undefined): string |
   return session.processIdentity ? processIdentityKey(session.engine, session.processIdentity) : session.agentId
 }
 
-/** A failed native correction is incomplete evidence, never the original announcement. */
+/** A failed native correction is incomplete evidence, never the original announcement. With a home pending the row knows a
+ *  file in each of its two homes: the announced path, written or not, says which of them the engine is in. */
 export function knownTranscriptFor(body: RegisterInput, agent: RegisteredSession | undefined): string | undefined {
-  return hooksFor(body.engine ?? 'claude')?.transcriptFor?.(body, agent) ?? body.transcriptPath
+  return hooksFor(body.engine ?? 'claude')?.transcriptFor?.(body, rowInHomeOf(agent, body.transcriptPath)) ?? body.transcriptPath
 }
 
 /** Read source evidence without binding. Unreadable stores never authorize a conversation. */

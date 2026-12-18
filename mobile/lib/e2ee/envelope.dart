@@ -18,6 +18,10 @@ const int e2eVersion = 1;
 const Set<String> encryptedDownTypes = {
   'harness_devices_list',
   'harness_device_settings',
+  // What a closing agent started, and Only's keep (`AppNotifier.childrenOf`, `keepChildren`). The CLI
+  // refuses Agent Messages unsealed (messages/wire.ts): sent in the clear, every close of a harness
+  // would warn that its children could not be checked.
+  'agent_messages',
   'message',
   'question_response',
   'agents_list',

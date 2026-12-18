@@ -361,6 +361,9 @@ class SampleRuntime implements SampleHarnessHost {
         if (harness == null) break;
         _forget(harness);
         return {};
+      // What a closing harness started: a sample harness starts none, so its Stop asks only Stop.
+      case 'agent_messages' when payload['action'] == 'children':
+        return {'here': 0, 'away': <Object>[], 'notAsked': <Object>[]};
       case 'agent_restart':
       case 'agent_resume':
         if (harness == null) break;

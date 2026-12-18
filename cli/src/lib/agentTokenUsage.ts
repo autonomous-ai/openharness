@@ -86,11 +86,17 @@ async function countOpenclaw(state: Checkpoint, target: Target, store: (key: str
 /** The engines whose count is their store's, not a transcript file's. */
 const STORE_COUNTED = ['opencode', 'openclaw']
 
+/** No home and no path in it (the empty places are where they were): a conversation that moves to another home keeps its
+ *  checkpoint, and its copied transcript, another file, is counted from the start. */
 function keyFor(s: Target): string | null {
   if (!s.sessionId || !['claude', 'codex', ...STORE_COUNTED].includes(s.engine)) return null
   if (!STORE_COUNTED.includes(s.engine) && !s.transcriptPath) return null
-  return hash(JSON.stringify([s.engine, s.codexHome ?? '', s.sessionId, s.transcriptPath,
-    s.forkedFrom ? s.registeredAt : null]))
+  return keyIn(s, '', null)
+}
+/** Where a release before that kept it: under the row's home and its transcript's path. */
+const earlierKeyFor = (s: Target): string => keyIn(s, s.codexHome ?? '', s.transcriptPath)
+function keyIn(s: Target, home: string, path: string | null): string {
+  return hash(JSON.stringify([s.engine, home, s.sessionId, path, s.forkedFrom ? s.registeredAt : null]))
 }
 function cacheKeyFor(s: Target): string | null {
   return keyFor(s) ? usageTargetKey(s) : null
@@ -316,10 +322,23 @@ export class AgentTokenUsageCache {
       || JSON.stringify(previous?.output) !== JSON.stringify(output ?? undefined)
       || JSON.stringify(previous?.work) !== JSON.stringify(work ?? undefined)) this.onChanged?.(entry.target)
   }
-  private async load(key: string): Promise<Checkpoint> {
+  private async load(key: string, earlierKey: string): Promise<Checkpoint> {
+    let state = await this.stored(key)
+    if (state === 'missing' && earlierKey !== key) {
+      state = await this.stored(earlierKey)
+      if (typeof state === 'object') {
+        state.key = key
+        // At once, not after the next count: once the row has moved, its earlier name is not known any more. A save that
+        // fails hides no count: the earlier name is asked again at the next refresh.
+        await this.save(key, state).catch(() => {})
+      }
+    }
+    return typeof state === 'object' ? state : empty(key)
+  }
+  private async stored(key: string): Promise<Checkpoint | 'missing' | 'unusable'> {
     try {
       const file = join(this.directory, `${key}.json`)
-      if ((await stat(file)).size > MAX_CACHE_BYTES) return empty(key)
+      if ((await stat(file)).size > MAX_CACHE_BYTES) return 'unusable'
       const raw = JSON.parse(await readFile(file, 'utf8')) as Checkpoint
       const version: number = raw.version
       // v5 kept no per-model counts: replayed once like v3 and v4, so a session's counts by model cover all of it.
@@ -351,8 +370,11 @@ export class AgentTokenUsageCache {
         && object(raw.models) && Object.keys(raw.models).length <= MAX_USAGE_MODELS
         && Object.entries(raw.models).every(([model, buckets]) => usageModelName(model) === model && validBuckets(buckets))
         && (raw.codexModel === null || usageModelName(raw.codexModel) === raw.codexModel)) return raw
-    } catch { /* First run, corrupt cache, or removed cache: rebuild from the trusted transcript. */ }
-    return empty(key)
+    } catch (error) {
+      // First run, corrupt cache, or removed cache: rebuild from the trusted transcript.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'missing'
+    }
+    return 'unusable'
   }
   private async save(key: string, state: Checkpoint): Promise<void> {
     const bytes = JSON.stringify(state)
@@ -367,7 +389,7 @@ export class AgentTokenUsageCache {
       const info = await stat(entry.target.transcriptPath).catch(() => null)
       if (info && entry.fingerprint === `${info.dev}:${info.ino}:${info.size}:${info.mtimeMs}:${info.ctimeMs}`) return true
     }
-    let state = await this.load(key)
+    let state = await this.load(key, earlierKeyFor(entry.target))
     this.publish(entry, state)
     if (entry.target.engine === 'opencode') {
       const read = this.options.readSqlite ?? sqliteReadAll

@@ -148,7 +148,7 @@ export function parseTold(line: string): Told | null {
 const same = (a: LedgerMember, b: LedgerMember): boolean => a.machineId === b.machineId && a.agentId === b.agentId
 
 export class Ledger {
-  private cache: { key: string; rows: Started[]; pending: Pending[]; closed: Closed[]; told: Told[] } | null = null
+  private cache: { key: string; rows: Started[]; latest: Started[] | null; pending: Pending[]; closed: Closed[]; told: Told[] } | null = null
   constructor(readonly path: string, private readonly lockWaitMs = LEDGER_LOCK_WAIT_MS) {}
 
   /** Where the older lines went when the file passed its size. */
@@ -158,7 +158,16 @@ export class Ledger {
    *  only when either changed. */
   all(): Started[] { return this.read().rows }
 
-  private read(): { rows: Started[]; pending: Pending[]; closed: Closed[]; told: Told[] } {
+  /** One line a harness, its latest, oldest first: the same array until either file changes. Its readers take it once
+   *  a pass rather than `parentOf` a harness, as the two files hold about 20,000 lines (#5693). Made at its first ask
+   *  after a read, as most readers never ask: 1.4 ms over 12,000 lines. */
+  latestLines(): readonly Started[] {
+    const read = this.read()
+    return read.latest ??= [...new Map(read.rows.map((row) => [`${row.child.machineId}/${row.child.agentId}`, row])).values()]
+      .sort((a, b) => a.at - b.at)
+  }
+
+  private read(): { rows: Started[]; latest: Started[] | null; pending: Pending[]; closed: Closed[]; told: Told[] } {
     const files = [this.previous, this.path].map((path) => { try { const st = statSync(path); return { path, key: `${st.mtimeMs}:${st.size}` } } catch { return null } })
     const key = files.map((f) => f?.key ?? '-').join('|')
     if (this.cache?.key === key) return this.cache
@@ -179,7 +188,7 @@ export class Ledger {
         if (tell) told.push(tell)
       }
     }
-    this.cache = { key, rows, pending, closed, told }
+    this.cache = { key, rows, latest: null, pending, closed, told }
     return this.cache
   }
 

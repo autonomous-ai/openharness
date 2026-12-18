@@ -4,7 +4,7 @@ import type { Socket } from 'node:net'
 import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { startHookServer, type HookServerHandlers, chooseHookAgent, clientEnvPane, HOOK_QUESTION_BOUNDS, hookFacts, hookFiredAt, knownTranscriptFor } from './hookServer.js'
 import { registry, type RegisteredSession } from './lib/registry.js'
 import { env } from './config/env.js'
@@ -1414,11 +1414,33 @@ describe('knownTranscriptFor', () => {
     } finally { lookup.mockRestore() }
   })
 
+  describe('with a home pending', () => {
+    const homeA = join(root, 'home-a'), homeB = join(root, 'home-b')
+    const fileIn = (home: string, project = 'openharness') => join(home, 'projects', project, `${sessionId}.jsonl`)
+    const moving = (transcriptPath: string, pending: string): RegisteredSession => ({ engine: 'claude', sessionId, claudeHome: homeA, transcriptPath,
+      launch: { state: 'ready', home: { home: homeB, transcriptPath: pending } } }) as RegisteredSession
+    const said = (home: string, of = sessionId) => ({ engine: 'claude' as const, sessionId: of, transcriptPath: fileIn(home, 'openharness-cli') })
+    for (const home of [homeA, homeB]) { mkdirSync(dirname(fileIn(home)), { recursive: true }); writeFileSync(fileIn(home), '{}\n') }
+
+    it.each([['the new home', homeB], ['the home it had', homeA]])('takes the file the row knows in the home the announced one is in: %s', (_what, home) => {
+      expect(knownTranscriptFor(said(home), moving(fileIn(homeA), fileIn(homeB)))).toBe(fileIn(home))
+    })
+
+    it.each<[string, ReturnType<typeof said>, RegisteredSession]>([
+      ['neither home', said(join(root, 'home-c')), moving(fileIn(homeA), fileIn(homeB))],
+      ['another conversation', said(homeB, 'other-conversation'), moving(fileIn(homeA), fileIn(homeB))],
+      ['a known file that is gone, never the other home\'s', said(homeB), moving(fileIn(homeA), fileIn(homeB, 'gone'))],
+    ])('leaves the announcement alone for %s', (_case, body, row) => {
+      expect(knownTranscriptFor(body, row)).toBe(body.transcriptPath)
+    })
+  })
+
   it.each<[string, Parameters<typeof knownTranscriptFor>[0], RegisteredSession | undefined]>([
     ['another conversation', { engine: 'claude', sessionId: 'other-conversation', transcriptPath: announced }, row],
     ['another engine', { engine: 'codex', sessionId, transcriptPath: announced }, row],
     ['a row whose file is not named by the conversation', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, transcriptPath: join(root, 'openharness', 'renamed.jsonl') }],
     ['a row whose file is gone', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, transcriptPath: join(root, 'gone', `${sessionId}.jsonl`) }],
+    ['a row on its way to another home', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, launch: { state: 'ready', home: { home: root, transcriptPath: announced } } }],
     ['no row', { engine: 'claude', sessionId, transcriptPath: announced }, undefined],
     ['no announcement', { engine: 'claude', sessionId }, row],
     ['no conversation id', { engine: 'claude', transcriptPath: announced }, row],

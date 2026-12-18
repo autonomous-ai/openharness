@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
-import { appendFile, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inChild } from '../testing/inChild.js'
 import { notAFile } from '../testing/notAFile.js'
@@ -11,8 +12,8 @@ import type { RegisteredSession } from './registry.js'
 
 // Pass-through, recording what replaced a file and what was opened by name through fs/promises; `sync`: each rename's
 // target and each path opened through node:fs's synchronous calls, which a save that must not block its event loop never
-// makes.
-const disk = vi.hoisted(() => ({ renamed: [] as Array<[string, string]>, opened: [] as string[], sync: [] as string[] }))
+// makes; `looked`: each path asked for with fs/promises' stat, which comes before every read of a saved file.
+const disk = vi.hoisted(() => ({ renamed: [] as Array<[string, string]>, opened: [] as string[], sync: [] as string[], looked: [] as string[] }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
@@ -28,6 +29,7 @@ vi.mock('node:fs/promises', async original => {
       return actual.rename(...args)
     },
     open: (...args: Parameters<typeof actual.open>) => { disk.opened.push(String(args[0])); return actual.open(...args) },
+    stat: ((...args: Parameters<typeof actual.stat>) => { disk.looked.push(String(args[0])); return actual.stat(...args) }) as typeof actual.stat,
   }
 })
 /** The synchronous writes of [file]: onto it, or of its temporary file. */
@@ -518,5 +520,107 @@ describe('token counts by model', () => {
     const usage = await read()
     expect(usage?.totalTokens).toBe(15)
     expect(usage?.models).toEqual({ 'claude-opus-5-5': { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } })
+  })
+})
+
+describe('a conversation that moves to another home', () => {
+  type Row = Pick<RegisteredSession, 'agentId' | 'sessionId' | 'engine' | 'transcriptPath' | 'registeredAt' | 'codexHome' | 'forkedFrom'>
+  const kept = { url: 'https://github.com/acme/app/pull/12', cwd: '/work', at }
+  const fork = { forkedFrom: { agentId: 'parent', name: 'Parent' }, registeredAt: Date.parse(at) - 1000 }
+  let dir: string
+  let cacheDir: string
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'harness-token-home-'))
+    cacheDir = join(dir, 'cache')
+    await mkdir(cacheDir)
+    for (const home of ['a', 'b']) await mkdir(join(dir, home))
+  })
+  afterEach(async () => { await rm(dir, { recursive: true, force: true }) })
+  const row = (engine: 'claude' | 'codex', home: 'a' | 'b'): Row => ({ agentId: 'harness', sessionId: 'conversation', engine,
+    transcriptPath: join(dir, home, 'transcript.jsonl'), registeredAt: 1, ...(engine === 'codex' ? { codexHome: join(dir, home) } : {}) })
+  /** The file a release before this one kept a row's counts in: its home and its transcript's path were part of the name. */
+  const earlierKey = (s: Row) => createHash('sha256').update(JSON.stringify([s.engine, s.codexHome ?? '', s.sessionId, s.transcriptPath,
+    s.forkedFrom ? s.registeredAt : null])).digest('hex')
+  /** One read by a cache that holds nothing in memory, and the checkpoints it looked for. */
+  const readOnce = async (s: Row, from = cacheDir) => {
+    disk.looked = []
+    const cache = new AgentTokenUsageCache(from)
+    try { return { usage: await cache.read(s), looked: disk.looked.filter(path => path.startsWith(from)).map(path => basename(path)) } }
+    finally { cache.dispose() }
+  }
+  /** What that release left of [s]: the counts of its transcript, and a pull request whose receipt the transcript has since lost. */
+  const leaveEarlier = async (s: Row, version = 6) => {
+    const made = join(dir, 'made')
+    await readOnce(s, made)
+    const [name] = await readdir(made)
+    const checkpoint = JSON.parse(await readFile(join(made, name), 'utf8'))
+    await rm(join(made, name))
+    const key = earlierKey(s)
+    await writeFile(join(cacheDir, `${key}.json`), JSON.stringify({ ...checkpoint, version, key, work: { ...checkpoint.work, pullRequests: [kept] } }))
+  }
+
+  it.each([['claude', 6], ['claude', 5], ['codex', 6], ['codex', 5]] as const)(
+    'keeps what an earlier release counted, found under its name once, and counts the copy once (%s, v%i)', async (engine, version) => {
+      const onA = row(engine, 'a'), onB = row(engine, 'b')
+      const [first, next] = engine === 'claude' ? [claude('one') + claude('two'), claude('three')]
+        : [codex(100, 20) + codex(200, 50, [100, 30]), codex(300, 80, [100, 30], '2026-09-22T16:02:00Z')]
+      const [before, after] = engine === 'claude' ? [420, 630] : [250, 380]
+      await writeFile(onA.transcriptPath!, first)
+      await leaveEarlier(onA, version)
+      const found = await readOnce(onA)
+      expect(found.usage).toMatchObject({ totalTokens: before, work: { pullRequests: [kept] } })
+      const again = await readOnce(onA)
+      expect(again.usage).toEqual(found.usage)
+
+      await copyFile(onA.transcriptPath!, onB.transcriptPath!)
+      const moved = await readOnce(onB)
+      const { updatedAt: _found, ...counts } = found.usage!
+      expect(moved.usage).toMatchObject(counts)
+      expect(again.looked).toHaveLength(1)
+      expect(again.looked).not.toContain(`${earlierKey(onA)}.json`)
+      expect(moved.looked).toEqual(again.looked)
+      await appendFile(onB.transcriptPath!, next)
+      expect((await readOnce(onB)).usage).toMatchObject({ totalTokens: after, work: { pullRequests: [kept] } })
+    })
+
+  it('keeps a fork apart from the conversation it left', async () => {
+    const onA = row('codex', 'a'), onB = row('codex', 'b')
+    const inherited = codex(100, 20, undefined, '2026-09-22T15:00:00Z')
+    for (const s of [onA, onB]) await writeFile(s.transcriptPath!, inherited + codex(200, 50, [100, 30]))
+    await leaveEarlier({ ...onA, ...fork })
+    for (const s of [onA, onB]) {
+      const own = (await readOnce({ ...s, ...fork })).usage
+      expect(own).toMatchObject({ totalTokens: 130, work: { pullRequests: [kept] } })
+      const parent = (await readOnce(s)).usage
+      expect(parent?.totalTokens).toBe(250)
+      expect(parent?.work).toBeUndefined()
+    }
+  })
+
+  it('counts the copied file when a row is first read after its move', async () => {
+    const onA = row('codex', 'a'), onB = row('codex', 'b')
+    await writeFile(onA.transcriptPath!, codex(100, 20) + codex(200, 50, [100, 30]))
+    await leaveEarlier(onA)
+    await copyFile(onA.transcriptPath!, onB.transcriptPath!)
+    expect((await readOnce(onB)).usage?.totalTokens).toBe(250)
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('still shows what an earlier release counted when nothing can be saved', async () => {
+    const onA = row('claude', 'a')
+    await writeFile(onA.transcriptPath!, claude('one'))
+    await leaveEarlier(onA)
+    await chmod(cacheDir, 0o500)
+    try { expect((await readOnce(onA)).usage).toMatchObject({ totalTokens: 210, work: { pullRequests: [kept] } }) }
+    finally { await chmod(cacheDir, 0o700) }
+  })
+
+  it('looks once for an engine counted from its own store, whose file keeps its name', async () => {
+    const s: Row = { agentId: 'harness', sessionId: 'conversation', engine: 'opencode', transcriptPath: null, registeredAt: 1 }
+    disk.looked = []
+    const cache = new AgentTokenUsageCache(cacheDir, { readSqlite: async () => ({ ok: true, via: 'builtin', rows: [{
+      tokens_input: 100, tokens_output: 20, tokens_reasoning: 5, tokens_cache_read: 80, tokens_cache_write: 10 }] }) })
+    try { expect((await cache.read(s))?.totalTokens).toBe(215) } finally { cache.dispose() }
+    expect(disk.looked.map(path => basename(path))).toEqual([`${earlierKey(s)}.json`])
+    expect(await readdir(cacheDir)).toEqual([`${earlierKey(s)}.json`])
   })
 })

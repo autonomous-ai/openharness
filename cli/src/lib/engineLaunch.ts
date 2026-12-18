@@ -11,7 +11,7 @@ import { baseNode } from '../harnessd/baseNode.js'
 import { env } from '../config/env.js'
 import { harnessPathText } from '../config/harnessHome.js'
 import { launchContract, launchField } from '../engines/launches.js'
-import { startupFunctions, startupNeedsScript, startupRuns } from '../engines/kit/launchStartup.js'
+import { runEnvPrefix, startupFunctions, startupNeedsScript, startupRuns } from '../engines/kit/launchStartup.js'
 import { screenArgs, screenEnvPrefix, screenPrelude, screenVariables } from '../engines/kit/launchScreen.js'
 import { isTerminalEngine, PROCESS_ENGINES, type AgentEngine } from '../engines/types.js'
 import { isOpencodeV2 } from '../engines/opencode/contract.js'
@@ -677,8 +677,8 @@ export function buildEngineLaunchArgv(
   const interactive = interactiveEngineShell(shell)
     ?? (opts.native || startupNeedsScript(launchContract(engine)) ? { path: posixRunner(), args: ['-c'], label: 'shell' } : null)
   // No shell to run a script in (no SHELL, and the account's own shell is not an absolute path): the screen's
-  // variables still reach the engine, through env.
-  if (!interactive) return [...screenEnvPrefix(launchContract(engine)), ...command]
+  // variables and the run's still reach the engine, through env.
+  if (!interactive) return [...screenEnvPrefix(launchContract(engine)), ...runEnvPrefix(launchContract(engine)), ...command]
   const enginePrelude = engineFallbackPrelude(engine, interactive.path, tmuxBinary)
   // The clear comes FIRST, before the install as well as before the engine. An installer is a child
   // of this shell and inherits what it inherits: `npm` is not going to spend someone's Anthropic key,
@@ -732,10 +732,11 @@ const LAUNCH_ENVIRONMENT: Readonly<Partial<Record<AgentEngine, readonly string[]
  * The variables a launch sets around its engine. Everywhere: the daemon's non-empty values of those its engine names
  * ([LAUNCH_ENVIRONMENT]); a pane's shell does not inherit the daemon's environment, so without them a TUI would open
  * another state folder than the one Harness reads. On Windows also those it cannot put in front of the argv, having no
- * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts) and a native
- * launch's marker, which elsewhere are in the argv. The caller sends them with the pane's env (the pty host's create
- * and respawn env), which the engine inherits, after the launch's own so they win as the prefix did. A screen's
- * cleared variables cannot ride an env; no engine declares any (facets/launch.ts `clearEnvironment`).
+ * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts), the
+ * engine's every run's (facets/launch.ts `runEnvironment`) and a native launch's marker, which elsewhere are in the
+ * argv or its script. The caller sends them with the pane's env (the pty host's create and respawn env), which the
+ * engine inherits, after the launch's own so they win as the prefix did. A screen's cleared variables cannot ride an
+ * env; no engine declares any (facets/launch.ts `clearEnvironment`).
  */
 export function engineLaunchEnv(
   engine: AgentEngine,
@@ -751,7 +752,7 @@ export function engineLaunchEnv(
   // A local run's state is its own folder, over the daemon's; its OPENCLAW_HOME stays the daemon's.
   if (engine === 'openclaw' && native?.openclawLocal) variables.OPENCLAW_STATE_DIR = native.openclawLocal
   if (platform === 'win32') {
-    Object.assign(variables, screenVariables(launchContract(engine)))
+    Object.assign(variables, screenVariables(launchContract(engine)), launchContract(engine)?.runEnvironment)
     // As the prefix wrote it: `${token}`, which a native launch always has (nativeLaunch.ts).
     if (native) variables[NATIVE_LAUNCH_MARKER] = `${native.token}`
   }

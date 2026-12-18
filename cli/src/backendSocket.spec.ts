@@ -4452,6 +4452,30 @@ describe('relay down-frames are default-deny: sealed, or the backend\'s own', ()
     await socket.unregisterLocalClient('local:tool')
   })
 
+  // A Codex home's settings run commands as the owner: only the owner's own app may name one this machine does not list.
+  it('tells the create provider whether an agent_create came from the owner\'s own app, never a device or an agent\'s own CLI', async () => {
+    const { socket, dispatch } = harness()
+    const provider = vi.fn(async (_payload: Record<string, unknown>, _asker: { ownerApp: boolean }, reply: (result: Record<string, unknown>) => void) => reply({}))
+    socket.createProvider = provider
+    const role = vi.spyOn(gatewayOf(socket).e2ee, 'sessionRole')
+    const create = { requestId: 'r', engine: 'codex', codexHome: '/homes/other', ownerApp: true }
+    role.mockReturnValue('web')
+    await dispatch(sealedDown(socket, 'web-1', 'agent_create', create).frame, 'web-1')
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(1))
+    role.mockReturnValue('device')
+    await dispatch(sealedDown(socket, 'device-1', 'agent_create', create).frame, 'device-1')
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(2))
+    const sink = { sendFrame: () => true, sendBinary: () => true }
+    expect(socket.registerLocalClient('local:app', sink)).toBe(true)
+    expect(socket.registerLocalClient('local:tool', sink, { tool: true })).toBe(true)
+    socket.handleLocalFrame('local:app', { type: 'agent_create', payload: create })
+    socket.handleLocalFrame('local:tool', { type: 'agent_create', payload: create })
+    await vi.waitFor(() => expect(provider).toHaveBeenCalledTimes(4))
+    expect(provider.mock.calls.map(([, asker]) => asker.ownerApp)).toEqual([true, false, true, false])
+    await socket.unregisterLocalClient('local:app')
+    await socket.unregisterLocalClient('local:tool')
+  })
+
   it('hands a sealed dsh_install from a paired client to the service that answers it', async () => {
     const { socket, dispatch } = harness()
     const serviceRouter = vi.fn(() => true)

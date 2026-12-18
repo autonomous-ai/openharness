@@ -42,6 +42,9 @@ const GUARDED: Record<string, Reviewed[]> = {
   'core/agents/launches.ts': [],
   'core/agents/lifecycle.ts': [],
   'core/agents/restart.ts': [],
+  'core/agents/restartHome.ts': [
+    ['realpathSync', 'the folder a home names, each home after folderNotAnswering(home)'],
+  ],
   'core/agents/restoreLaunch.ts': [],
   'core/agents/retarget.ts': [],
   'core/main.ts': [

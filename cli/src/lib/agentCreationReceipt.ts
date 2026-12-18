@@ -15,7 +15,8 @@ export type AgentCreationOutcome =
   | { state: 'failed'; error: string; detail?: string; reason?: string; preparedFolder?: string; existingFolder?: string
     /** GitHub refused every way this computer had in to the repository. */
     access?: 'denied' }
-  | { state: 'unconfirmed' }
+  /** `reason: 'none'`: no engine of the agent runs after a restart into another home (core/agents/restartHome.ts). */
+  | { state: 'unconfirmed'; reason?: 'none' }
 
 export type AgentCreationStatus = AgentCreationOutcome
   | { state: 'pending'; held?: CreationHold }

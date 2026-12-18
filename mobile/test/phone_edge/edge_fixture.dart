@@ -168,7 +168,16 @@ class EdgeConn extends WsConn {
     (payloads[type] ??= []).add(payload);
     return respond?.call(type, payload) ??
         answers[type] ??
-        (type == 'terminal_capabilities' ? capabilities : {});
+        switch (type) {
+          'terminal_capabilities' => capabilities,
+          // It started no harnesses, so a close asks as it always has.
+          'agent_messages' when payload['action'] == 'children' => {
+            'here': 0,
+            'away': <Object>[],
+            'notAsked': <Object>[],
+          },
+          _ => {},
+        };
   }
 
   /// What the machine's terminal can do, as `terminal_capabilities` reports it — a current CLI on
