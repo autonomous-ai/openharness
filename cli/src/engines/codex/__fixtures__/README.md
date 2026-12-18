@@ -193,3 +193,14 @@ is assumed, not seen.**
 
 The policy-required variants of the two Windows screens are in their snapshots: their first lines are `Your
 organization requires …`, and one of rows 1 and 2 is dropped.
+
+## From source (#5653)
+
+Two more screens no fake reaches, written as #5623's above: from `codex-rs/tui/src` at `rust-v0.178.0`, quoting the
+vendor's own insta snapshot, laid out on the frame of a capture, plain text with no escapes. **The layout is assumed,
+not seen.**
+
+| File | Source | Strings from | Frame |
+|---|---|---|---|
+| `luna-reserve-upsell-0.178.0-from-source.txt` | `chatwidget/backend_banners.rs` (the Luna Reserve form of the usage upsell), drawn as a picker by `bottom_pane/actionable_banner.rs` | snapshot `chatwidget__tests__luna_reserve_usage_tests__luna_reserve_selector_second_choice` (90 columns), the test's own server copy | `rate-limit-nudge-0.178.0-100x30.txt`, after a turn, the nudge left out. Reaching it needs an account's rate-limit read that carries a `luna_reserve` upsell |
+| `safety-recourse-daybreak-0.178.0-from-source.txt` | `chatwidget/safety_recourse.rs` (the recourse picker, cyber, Daybreak offered) and `app/safety_recourse.rs` | the cyber notice of snapshot `app__tests__safety_buffering__safety_recourse`, less its status line drawn while the turn runs; then snapshot `chatwidget__tests__daybreak_recourse_picker` (80 columns), the test's own suggestions | `rate-limit-nudge-0.178.0-100x30.txt` down to the prompt: the failed turn draws the notice, not a reply. The `Enable Daybreak` row needs an eligible account |
