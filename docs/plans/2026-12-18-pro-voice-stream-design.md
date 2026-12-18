@@ -92,7 +92,8 @@ Today nothing shows while he talks. After the tap that stops, the screen waits a
 
 **Reuse check.** `backend/src/lib/deepgram.ts`, the Wi-Fi PCM path, is not a live client. It buffers the device's streamed PCM and sends one pre-recorded request at `voice_end`. No Deepgram live code exists anywhere in the backend. What we do reuse:
 - `deepgramListen.ts`'s query building: `mip_opt_out`, model and params.
-- The language and model choice from `deepgramWav.ts`: `vi` → nova-2, others → nova-3, one shared function.
+- The language handling from `deepgramWav.ts` (`VOICE_WAV_LANGS`, `pickLang`).
+- **The model is not shared:** the stream uses **nova-3 for every language, vi included** (Diego-lead, 12-18, comment 7830599172, because speed is the point). The pre-recorded path keeps `vi` → nova-2.
 - `wsServer.ts` `createWss` and `server.ts`'s upgrade router.
 - The token-as-subprotocol auth from `deviceWs.ts`.
 - `voiceQuota`.
@@ -193,7 +194,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - Text `{"type":"close"}` on abort.
 
 **Backend → daemon frames** (text JSON):
-- `{"type":"ready","model":"nova-2"}` once Deepgram's socket is open.
+- `{"type":"ready","model":"nova-3"}` once Deepgram's socket is open.
 - `{"type":"partial","text":"…","final":false|true,"start":s,"end":s}` per Deepgram `Results`.
 - `{"type":"done","text":"<all final segments joined>","ms":n}` after the finalize. `ms` is the backend-side finalize time.
 - `{"type":"error","code":"…"}`, then a close. Codes:
@@ -425,10 +426,10 @@ voice-stream {user, model, lang, audioMs, openMs, firstPartialMs, partials, fina
 ## 9. Risks
 
 1. **Vietnamese accuracy, streaming against pre-recorded.**
-   - Today `vi` uses nova-2, because nova-3 returned empty answers on pre-recorded vi.
-   - Deepgram now lists nova-3 vi for streaming too.
-   - The real calls (plan) run the same invented vi clips through both models live, and through pre-recorded, and score word match, as in #5574.
-   - The design keeps one model choice for both paths. If streaming wants a different model, that is a decision for Diego, made with numbers.
+   - Today's pre-recorded `vi` uses nova-2, because nova-3 returned empty answers there.
+   - Live, on 3 invented vi clips, nova-2 showed its first words 2.3–3.4 s after the start; nova-3 did so in about 1.2 s, with the same accuracy (comment 7830585503).
+   - **Decision (Diego-lead, 12-18):** the stream uses nova-3 for vi.
+   - The guard: PR 1's real calls run the same vi clips through nova-3 and nova-2 live and count empty or short finals. If nova-3 empties more, stop and post.
    - The final always falls back to gpt-4o-transcribe when empty.
 2. **The finalize round trip may exceed 500 ms from Vietnam** (backend region, then Deepgram in the US). It is measured first (plan PR 1). If it is too slow, option B (§4) is the faster path, and Diego decides it.
 3. **Cost.** Deepgram's list price for live nova-3 is about 1.8× pre-recorded: about $0.0077 against $0.0043 a minute, with a lower promotional live rate posted. Confirm on our plan. Only the Pro's Talk-screen turns stream. A batch takeover pays the tail twice at most (stream uncharged, batch charged).

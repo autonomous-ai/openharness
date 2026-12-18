@@ -30,17 +30,14 @@ Status: **draft for Diego's sign-off. No code until he approves.**
 - `backend/src/lib/deepgramLive.ts` (new): the live client.
 - `backend/src/lib/voiceStreamWs.ts` (new): the socket handler.
 - `backend/src/lib/deepgramListen.ts`: a `wss` variant of the URL builder, the same params code.
-- `backend/src/lib/deepgramWav.ts`: export the model choice as one function the live path also uses.
 - `backend/src/lib/wsServer.ts`: a `voiceStream` entry in `WS_LIMITS` (16 KB).
 - `backend/src/server.ts`: one route in the upgrade router.
 
 **Tasks:**
 
-1. **Model choice is one function.**
-   - Test: `deepgramModel('vi') === 'nova-2'`, `deepgramModel('en') === 'nova-3'`.
-   - Change: `deepgramWav.ts` uses it. A pure refactor; its existing tests stay green.
+1. **The live model is nova-3 for every language** (Diego-lead 12-18). `deepgramWav.ts` is not touched: pre-recorded `vi` stays nova-2.
 2. **Live URL.**
-   - Test: `deepgramLiveUrl({lang:'vi', sr:16000})` carries `wss://api.deepgram.com/v1/listen`, `model=nova-2`, `language=vi`, `encoding=linear16`, `sample_rate=16000`, `channels=1`, `interim_results=true`, `punctuate=true`, `smart_format=false`, `endpointing=300`, `mip_opt_out=true`.
+   - Test: `deepgramLiveUrl({lang:'vi', sr:16000})` carries `wss://api.deepgram.com/v1/listen`, `model=nova-3`, `language=vi`, `encoding=linear16`, `sample_rate=16000`, `channels=1`, `interim_results=true`, `punctuate=true`, `smart_format=false`, `endpointing=300`, `mip_opt_out=true`.
    - The URL holds no key.
 3. **`deepgramLive` against a fake Deepgram** (a local `ws` server in the test).
    - It sends `Authorization: Token` on the upgrade.
@@ -76,9 +73,10 @@ Status: **draft for Diego's sign-off. No code until he approves.**
 - A script, kept in the scratchpad and never committed, runs `deepgramLive` with the real key.
 - It uses the invented `say` clips from #5574 (`scratchpad/nvcf/`), paced at real time in 32 ms chunks.
 - Calls:
-  - vi short (~3 s) and long (~30 s), nova-2 and nova-3;
+  - vi short (~3 s) and long (~30 s), nova-3, with nova-2 live on the same clips for comparison (a scratch URL override, not product code);
   - en short and long, nova-3.
 - Post per call: model, outcome, `firstPartialMs`, partial count, `finalizeMs`, word match, inserted words. No text.
+- **Count empty or short vi finals, nova-3 against nova-2, on the same clips.** Include the quiet and paused clips from #5574 (`vipause*`, `vi_hum4`, `co_tap`). If nova-3 empties more, stop and post before merge.
 - **Also measure the finalize round trip from the Mac Studio.** If it is over 500 ms here, stop and tell Diego-lead before PR 2 (design §9.2).
 
 **Platforms:** backend only (Linux containers). Deploy by the PM; the route is unused until PR 2.
