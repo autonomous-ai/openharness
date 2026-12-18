@@ -16184,11 +16184,6 @@ class AppNotifier extends ChangeNotifier {
     final follow = _cloneFollows[paneId];
     if (follow == null) return;
     follow.retry(_newCreationId());
-    // The desk's entry takes the new start, at the same place.
-    if (follow.clone.onDesk == CloneOnDesk.held) {
-      follow.clone.onDesk = CloneOnDesk.notYet;
-    }
-    _persistLayout();
   }
 
   /// A clone tile leaving the desk for any reason but its agent (its tab
@@ -16218,6 +16213,8 @@ class AppNotifier extends ChangeNotifier {
       request: (type, payload, timeout) =>
           _conn(pane.machineId)
               .request(type, payload: payload, timeout: timeout),
+      // The desk takes the tile now: an add, or a Retry's change of start.
+      onHeld: _persistLayout,
       onCreated: (answer) {
         _followWaitingClones();
         unawaited(_cloneCreated(pane, answer));
@@ -20479,16 +20476,17 @@ class AppNotifier extends ChangeNotifier {
     return clones;
   }
 
-  /// [pane]'s clone as the desk takes it, or null for a tile that is no
-  /// clone, one the desk did not take ([CloneOnDesk.refused]), or one its
-  /// schema would refuse (an engine it cannot name): that one stays this
-  /// window's, and the rest of the write goes.
+  /// [pane]'s clone as the desk is to have it ([ClonePane.deskCreationId]), or
+  /// null for a tile that is no clone, one its computer has not said it holds,
+  /// one the desk did not take, or one its schema would refuse (an engine it
+  /// cannot name): that one stays this window's, and the rest of the write
+  /// goes.
   static DeskCloneRef? _deskCloneOf(TerminalPane pane, [int index = 0]) {
     final clone = pane.clone;
-    if (clone == null || clone.onDesk == CloneOnDesk.refused) return null;
+    if (clone?.deskCreationId == null) return null;
     return DeskCloneRef.fromJson({
-      'machineId': clone.machineId,
-      'creationId': clone.creationId,
+      'machineId': clone!.machineId,
+      'creationId': clone.deskCreationId,
       'repository': clone.repository,
       'engine': clone.engine,
       'index': index,
@@ -20688,9 +20686,23 @@ class AppNotifier extends ChangeNotifier {
     // away), and the seed is the desk learning the rest.
     _desk.synced = own;
     if (unknown.isNotEmpty) {
+      // A clone tile the desk held left it while this window was away: its
+      // tab goes back without it (#5664).
+      final left = {
+        for (final pane in allPanes)
+          if (pane.clone?.onDesk == CloneOnDesk.held) _deskKeyOf(pane),
+      };
       _desk.pending.add({
         'op': 'seed',
-        'tabs': [for (final t in unknown) t.toJson()],
+        'tabs': [
+          for (final t in unknown)
+            t.copyWith(
+              clones: [
+                for (final clone in t.clones)
+                  if (!left.contains(clone.key)) clone,
+              ],
+            ).toJson(),
+        ],
       });
     }
     _desk.pending.addAll(duringRead);
@@ -20983,8 +20995,10 @@ class AppNotifier extends ChangeNotifier {
     // Read off a document too old to apply too: the desk has held these.
     final held = _cloneKeysOf(doc.tabs);
     for (final pane in allPanes) {
-      if (held.contains(_deskCloneOf(pane)?.key)) {
-        pane.clone!.onDesk = CloneOnDesk.held;
+      if (pane.clone case final clone?
+          when clone.onDesk == CloneOnDesk.ready &&
+              held.contains(_deskKeyOf(pane))) {
+        clone.onDesk = CloneOnDesk.held;
       }
     }
     if (doc.revision < _desk.revision) return;
@@ -20996,6 +21010,14 @@ class AppNotifier extends ChangeNotifier {
     final dropped = _clonesAddedBy([...answered, ..._desk.pending])
       ..removeWhere(kept.contains);
     if (dropped.isNotEmpty) _keepCloneTiles(dropped);
+    // The entry a Retry here is to take over was closed elsewhere: it is not
+    // put back, and the new start is added once its computer holds it.
+    for (final pane in allPanes) {
+      if (pane.clone case final clone?
+          when clone.replaces != null && !kept.contains(_deskKeyOf(pane))) {
+        clone.replaces = null;
+      }
+    }
     final believed = _desk.synced;
     _desk.synced = target;
     _deskReconcile(target, believed: believed, joining: joining);

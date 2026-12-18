@@ -860,7 +860,7 @@ void main() {
       expect(desk.tab(tabId)!.clones, hasLength(1));
       // Asked again, later: the computer may be back.
       await tester.pump(const Duration(seconds: 10));
-      expect(mb.statuses, hasLength(2));
+      expect(mb.watches, hasLength(1));
     });
   }
 

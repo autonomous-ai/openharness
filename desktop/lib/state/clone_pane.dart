@@ -26,11 +26,13 @@ const _wirePhases = {
   'cancelled': ClonePhase.cancelled,
 };
 
-/// Where a clone tile stands with the desk: not said to be there yet, held by
-/// it (so the tile goes when the desk no longer has it), or not taken (a
-/// backend that refuses clone tiles, a tab another computer filled): this
-/// window's own for the run, and not written again.
-enum CloneOnDesk { notYet, held, refused }
+/// Where a clone tile stands with the desk: not written, for its computer has
+/// not said it holds the start (an entry no computer knows would stay on every
+/// screen); to be written, now it has; held by the desk (so the tile goes when
+/// the desk no longer has it); or not taken (a backend that refuses clone
+/// tiles, a tab another computer filled): this window's own for the run, and
+/// not written again.
+enum CloneOnDesk { notYet, ready, held, refused }
 
 /// A tile that stands for a start from a repository before its agent exists:
 /// the tile's own record, so the agent fills the same tile when the clone
@@ -70,6 +72,27 @@ class ClonePane {
   final HarnessPlacement? placement;
   int attempt;
   CloneOnDesk onDesk;
+
+  /// The start a Retry replaced, whose entry keeps this tile's place on the
+  /// desk until the computer holds the new one: the two change in one write.
+  String? replaces;
+
+  /// The start the desk is to have for this tile; null for none.
+  String? get deskCreationId => switch (onDesk) {
+    CloneOnDesk.notYet => replaces,
+    CloneOnDesk.ready || CloneOnDesk.held => creationId,
+    CloneOnDesk.refused => null,
+  };
+
+  /// A new start in the same tile.
+  void retry(String creationId) {
+    if (onDesk != CloneOnDesk.refused) {
+      replaces = deskCreationId;
+      onDesk = CloneOnDesk.notYet;
+    }
+    this.creationId = creationId;
+    attempt += 1;
+  }
 
   String get engine => '${choices['engine'] ?? ''}';
 }

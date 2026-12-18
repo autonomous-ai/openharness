@@ -17,7 +17,8 @@ typedef CloneRequest = Future<Map<String, dynamic>> Function(
 typedef CloneFailure = ({String code, String? detail, bool accessDenied});
 
 /// One clone tile's follow of its start (#5664, the plan's "Desktop's
-/// follow"): the create, then `project_clone_watch` with the last revision,
+/// follow"): the create, with the status beside it until the machine says it
+/// holds the start ([onHeld]), then `project_clone_watch` with the last revision,
 /// then `agent_create_status` once the clone ends. An answer it cannot use is
 /// asked again after [retryAfter], never at once, so a bad answer cannot
 /// loop at network speed. Everything it asks and waits for ends at [dispose].
@@ -27,6 +28,7 @@ class ClonePaneFollow extends ChangeNotifier {
     required this.request,
     required this.onCreated,
     required this.onCancelled,
+    this.onHeld,
     this.retryAfter = const Duration(seconds: 10),
   });
 
@@ -38,6 +40,10 @@ class ClonePaneFollow extends ChangeNotifier {
 
   /// The start ended cancelled, by this tile's Cancel or from anywhere else.
   final VoidCallback onCancelled;
+
+  /// The machine said it holds this start, so its tile may go on the desk
+  /// ([CloneOnDesk.ready]). Not called for one its answer ends.
+  final VoidCallback? onHeld;
   final Duration retryAfter;
 
   /// The last watch answer; null before the first.
@@ -51,6 +57,10 @@ class ClonePaneFollow extends ChangeNotifier {
 
   int? _revision;
   Timer? _timer;
+
+  /// The epoch whose create has not answered: a status asked meanwhile may
+  /// have reached the machine first.
+  int? _creatingIn;
   bool _disposed = false;
 
   /// The clone has ended (or ended over a minute ago and is gone): only the
@@ -83,6 +93,9 @@ class ClonePaneFollow extends ChangeNotifier {
   void start() {
     _started = true;
     unawaited(_create(_epoch));
+    // The create answers only after a few seconds: asked beside it, the tile
+    // is on every screen at once.
+    unawaited(_status(_epoch));
   }
 
   /// Follows a start made elsewhere (another computer, or before the app
@@ -104,9 +117,7 @@ class ClonePaneFollow extends ChangeNotifier {
   /// ([creationId]) with the same choices.
   void retry(String creationId) {
     _end();
-    clone
-      ..creationId = creationId
-      ..attempt += 1;
+    clone.retry(creationId);
     failure = null;
     progress = null;
     supportsCancel = true;
@@ -167,12 +178,18 @@ class ClonePaneFollow extends ChangeNotifier {
   }
 
   Future<void> _create(int epoch) async {
+    _creatingIn = epoch;
     final Map<String, dynamic> answer;
     try {
-      answer = await request('agent_create', {
-        ...clone.choices,
-        'creationId': clone.creationId,
-      }, const Duration(seconds: 20));
+      answer =
+          await request('agent_create', {
+            ...clone.choices,
+            'creationId': clone.creationId,
+          }, const Duration(seconds: 20)).whenComplete(() {
+            if (_creatingIn != epoch) return;
+            _creatingIn = null;
+            _statusAsked = 0;
+          });
     } on WsRequestFailure catch (refused) {
       if (!_current(epoch)) return;
       // Only an internal error leaves the start's outcome unknown; any other
@@ -191,6 +208,15 @@ class ClonePaneFollow extends ChangeNotifier {
     if (_current(epoch)) _settle(epoch, answer);
   }
 
+  /// The machine holds this start.
+  void _held() {
+    if (clone.onDesk != CloneOnDesk.notYet) return;
+    clone
+      ..onDesk = CloneOnDesk.ready
+      ..replaces = null;
+    onHeld?.call();
+  }
+
   /// What a create or a status says: done one way or the other, or still
   /// going.
   void _settle(int epoch, Map<String, dynamic> answer) {
@@ -205,6 +231,7 @@ class ClonePaneFollow extends ChangeNotifier {
         // Failed with no failure said: still a failure, shown with its Retry,
         // never asked again every 10 s forever (#5664 review M7).
         if (failed is! Map || failed['code'] is! String) {
+          _held();
           _fail('CLONE_FAILED', null);
           return;
         }
@@ -214,6 +241,7 @@ class ClonePaneFollow extends ChangeNotifier {
           onCancelled();
           return;
         }
+        _held();
         _fail(
           failed['code'] as String,
           failed['detail'] is String ? failed['detail'] as String : null,
@@ -226,6 +254,7 @@ class ClonePaneFollow extends ChangeNotifier {
       case 'missing':
         _fail('missing', null);
       case 'unavailable':
+        _held();
         _fail('unavailable', _unavailable);
       case 'unconfirmed':
         // The machine's Harness restarted during the start, and never learns
@@ -233,6 +262,7 @@ class ClonePaneFollow extends ChangeNotifier {
         // run on, and is shown until it is over; a cancelled one started
         // nothing.
         _lost = true;
+        _held();
         if (_cloneOver && progress?.phase == ClonePhase.cancelled) {
           _end();
           _settled = true;
@@ -244,6 +274,7 @@ class ClonePaneFollow extends ChangeNotifier {
         }
       default:
         // `pending`: still going.
+        if (answer['state'] == 'pending') _held();
         _follow(epoch);
     }
   }
@@ -254,11 +285,7 @@ class ClonePaneFollow extends ChangeNotifier {
     if (!supportsCancel) {
       _later(epoch, _status);
     } else if (_cloneOver) {
-      final gap = _statusAsked < _statusGaps.length
-          ? _statusGaps[_statusAsked]
-          : retryAfter;
-      _statusAsked++;
-      _later(epoch, _status, after: gap);
+      _statusLater(epoch);
     } else if (later) {
       _later(epoch, _watch);
     } else {
@@ -326,6 +353,7 @@ class ClonePaneFollow extends ChangeNotifier {
   }
 
   Future<void> _status(int epoch) async {
+    final creating = _creatingIn == epoch;
     final Map<String, dynamic> answer;
     try {
       answer = await request('agent_create_status', {
@@ -341,7 +369,23 @@ class ClonePaneFollow extends ChangeNotifier {
       _follow(epoch, later: true);
       return;
     }
+    // Asked before the create was there, so not the machine's last word: asked
+    // again while the create is out. Once that answers, it goes on from there.
+    if (creating && answer['state'] == 'missing') {
+      if (_creatingIn == epoch) _statusLater(epoch);
+      return;
+    }
     _settle(epoch, answer);
+  }
+
+  /// Asks the status again after the next of [_statusGaps], then every
+  /// [retryAfter].
+  void _statusLater(int epoch) {
+    final gap = _statusAsked < _statusGaps.length
+        ? _statusGaps[_statusAsked]
+        : retryAfter;
+    _statusAsked++;
+    _later(epoch, _status, after: gap);
   }
 
   void _later(
@@ -359,7 +403,10 @@ class ClonePaneFollow extends ChangeNotifier {
   /// The machine says the agent was made, but its answer holds none this app
   /// can place (or the machine has left): read as `unavailable`, with its
   /// line and Retry, never a tile left saying Cloning (#5664 review M6).
-  void unusable() => _fail('unavailable', _unavailable);
+  void unusable() {
+    _held();
+    _fail('unavailable', _unavailable);
+  }
 
   static const _unavailable =
       'This harness started but is no longer available.';
