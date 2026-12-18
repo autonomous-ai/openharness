@@ -822,7 +822,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   const runtimeProfiles = createRuntimeProfiles({
     local: new RuntimeProfileState(engine => isolatedRuntime(engine) ? undefined : inline?.runtimeFor(engine), id => registry.resolve(id)),
     handles: isolatedRuntime,
-    resolve: id => registry.resolve(id), transport: runtimeTransport })
+    resolve: id => registry.resolve(id), transport: runtimeTransport, saveVersion: () => registry.saveVersion() })
   const questionControls = createQuestionControls({
     handles: isolatedQuestionControl, inline: engine => inline?.questionControlFor(engine), resolve: id => registry.resolve(id),
     call: (service, method, payload, waitMs) => serviceLinksRef?.call(service, method, payload, waitMs) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),

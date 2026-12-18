@@ -24,6 +24,8 @@ export interface RuntimeSessionDeps {
   resolve(id: string): RegisteredSession | undefined
   transport: RuntimeTransport
   changed?(sessionId: string): void
+  /** An accepted answer changed a row's version: written on the row, it is stored only once a save is asked for. */
+  saveVersion(): void
 }
 export interface RuntimeStage {
   ingest(records: readonly RuntimeRecord[]): Promise<void>
@@ -132,7 +134,10 @@ export function createRuntimeSessions(deps: RuntimeSessionDeps) {
     view.selected = view.sessionId ? answer.selectedModel : null
     view.revision++
     const current = deps.resolve(view.agentId)!
-    current.cliVersion = answer.cliVersion
+    if (current.cliVersion !== answer.cliVersion) {
+      current.cliVersion = answer.cliVersion
+      deps.saveVersion()
+    }
     wake(view.sessionId)
     if (!silent && !suppressed && before !== view.selected && !view.control) notify(view)
   }

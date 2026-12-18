@@ -62,6 +62,8 @@ export class RuntimeProfileState {
   private readonly configReads = new WeakMap<RuntimeState, object>()
   private suppressNotifications = 0
   onChanged: ((sessionId: string) => void) | null = null
+  /** A row's version changed. The engines' readers write it on the row itself, so it is stored only once a save is asked for. */
+  onVersion: (() => void) | null = null
 
   private version(state: RuntimeState): number { return this.versions.get(state) ?? 0 }
   private accepted(state: RuntimeState): void { this.versions.set(state, this.version(state) + 1) }
@@ -131,11 +133,17 @@ export class RuntimeProfileState {
       } }
   }
 
-  private observed(session: RegisteredSession, before: string | null, silent: boolean): boolean {
+  /** What an observation may change of the session, read before it. */
+  private before(session: RegisteredSession): { profile: string | null; version: string | null } {
+    return { profile: this.selectedModel(session), version: session.cliVersion }
+  }
+
+  private observed(session: RegisteredSession, before: { profile: string | null; version: string | null }, silent: boolean): boolean {
     const after = this.selectedModel(session)
+    if (session.cliVersion !== before.version) this.onVersion?.()
     this.wake(session.sessionId)
-    if (!silent && this.suppressNotifications === 0 && before !== after && !this.controls.has(session.sessionId)) this.scheduleChanged(session.sessionId)
-    return before !== after
+    if (!silent && this.suppressNotifications === 0 && before.profile !== after && !this.controls.has(session.sessionId)) this.scheduleChanged(session.sessionId)
+    return before.profile !== after
   }
 
   ingest(session: RegisteredSession, rawLine: string, silent = false): boolean {
@@ -147,7 +155,7 @@ export class RuntimeProfileState {
     if (!raw) return false
     const runtime = this.runtimeFor(session.engine)
     if (!runtime) return false
-    const before = this.selectedModel(session)
+    const before = this.before(session)
     runtime.transcript(this.observe(this.context(session, silent)), raw)
     return this.observed(session, before, silent)
   }
@@ -160,7 +168,7 @@ export class RuntimeProfileState {
     const current = this.currentSession(session)
     if (!current || !evidence.length) return false
     session = current
-    const before = this.selectedModel(session)
+    const before = this.before(session)
     const context = this.observe(this.context(session, silent))
     for (const one of evidence) {
       if (one.workspace !== undefined) {
@@ -183,7 +191,7 @@ export class RuntimeProfileState {
     const current = this.currentSession(session)
     if (!current) return false
     session = current
-    const before = this.selectedModel(session)
+    const before = this.before(session)
     const runtime = this.runtimeFor(session.engine)
     const context = this.observe(this.context(session, silent))
     const text = stripAnsi(paneText)
@@ -216,7 +224,7 @@ export class RuntimeProfileState {
     const runtime = this.runtimeFor(session.engine)
     const reader = runtime ? null : await this.reader(session.engine)
     if (!current() || (!runtime?.configuredEffort && !reader?.config)) return false
-    const before = this.selectedModel(session)
+    const before = this.before(session)
     const context = { ...this.context(session, silent), session: engineCopy(session), state: { ...state }, control: copyControl(control) }
     if (runtime?.configuredEffort) fillConfiguredEffort(context.state, await runtime.configuredEffort(context.session))
     else if (!await reader!.config!(context)) return false
@@ -262,7 +270,11 @@ export class RuntimeProfileState {
     const commitWith = (install: () => boolean): boolean => {
       if (!current() || !install()) return false
       committed = true
-      this.currentSession(session, identity)!.cliVersion = stagedSession.cliVersion
+      const row = this.currentSession(session, identity)!
+      if (row.cliVersion !== stagedSession.cliVersion) {
+        row.cliVersion = stagedSession.cliVersion
+        this.onVersion?.()
+      }
       if (control) Object.assign(control, stagedControl)
       this.states.set(session.sessionId, staged)
       this.wake(session.sessionId)

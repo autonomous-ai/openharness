@@ -3064,6 +3064,9 @@ class Registry {
     return true
   }
 
+  /** Stores a `cliVersion` written on its row by the engine's profile reader (core/engines/runtimeProfiles.ts). */
+  saveVersion(): void { void this.save() }
+
   /** Put a row back in the folder its transcript belongs to (cwdRepair.ts). Any engine, any value:
    *  the caller has already proved the new folder from the transcript. */
   setCwd(agentId: string, cwd: string): boolean {
