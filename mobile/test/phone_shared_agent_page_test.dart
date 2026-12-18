@@ -35,11 +35,15 @@ void main() {
   setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
   tearDown(() => chatViewStore.setShowsChat('om', 'x', false));
 
-  Map<String, Object?> grant({String permission = 'write', String? name}) => {
+  Map<String, Object?> grant({
+    String permission = 'write',
+    String? name,
+    String engine = 'claude',
+  }) => {
     'id': 'grant-x',
     'agentId': 'x',
     'name': name ?? 'Fix x',
-    'engine': 'claude',
+    'engine': engine,
     'expiresAt': '2027-01-15T00:00:00.000Z',
     'permission': permission,
   };
@@ -149,6 +153,7 @@ void main() {
     String permission = 'write',
     bool relayRead = false,
     String? name,
+    String engine = 'claude',
     String owner = 'Ann',
     bool live = true,
     bool watching = false,
@@ -186,7 +191,7 @@ void main() {
     rig.api.onMachines = () async => [remoteMachine('m')];
     rig.api.onShares = () async => [
       annMac(
-        grant(permission: permission, name: name),
+        grant(permission: permission, name: name, engine: engine),
         owner: owner,
       ),
     ];
@@ -573,6 +578,34 @@ void main() {
       await leave(tester);
     },
   );
+
+  // The owner's Share reads only Claude Code's and Codex's turns: another engine's agent has no Chat to show.
+  testWidgets('an engine other than Claude Code and Codex: no Show chat, and '
+      'its terminal though chat was chosen', (tester) async {
+    await chatViewStore.setShowsChat('om', 'x', true);
+    await openShared(tester, engine: 'opencode');
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.byType(TerminalView), findsOneWidget);
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(find.byType(ChatNotice), findsNothing);
+    expect([
+      for (final request in windows.single.requests)
+        if (request.type == 'observer_chat_read') request,
+    ], isEmpty);
+
+    await openSheet(tester);
+    expect(find.text('Show chat'), findsNothing);
+    expect(find.text('Show terminal'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('codex: Show chat', (tester) async {
+    await openShared(tester, engine: 'codex');
+    await openSheet(tester);
+    expect(find.text('Show chat'), findsOneWidget);
+    await leave(tester);
+  });
 
   testWidgets('write: a composer with no Stop, chip, + or mic, the agent at '
       'work or not', (tester) async {
