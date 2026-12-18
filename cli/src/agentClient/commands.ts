@@ -2228,7 +2228,12 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   if (first && !hasChildren(first)) return []
   let choice = flags.has('--with-children') ? 'a' : flags.has('--only') ? 'o' : null
   if (!choice) {
-    const lines = first ? await countedLines(asked, first, { machineId: t.machineId, name: t.machine }, o.where.machineId) : null
+    const answer = first ? await counted(asked, first) : null
+    // Each other computer counted none live: they closed since the first count, so the close goes on as before.
+    if (answer && !answer.here && !answer.notAsked.length && answer.away.every((c) => c.count === 0 && !c.more)) return []
+    const lines = answer
+      ? [childrenLine(answer, { machineId: t.machineId, name: t.machine }, o.where.machineId), ...answer.notAsked.map(notAnsweredLine)].filter(Boolean)
+      : null
     if (!s.terminal || flags.has('--json')) {
       throw lines ? new AgentClientError('CHILDREN_LIVE', [...lines, CHILDREN_FLAGS].join(' ').replace(/^It started/, `${name} started`))
         : new AgentClientError('CHILDREN_UNCHECKED', `Could not check what ${name} started. ${CHILDREN_FLAGS}`)
@@ -2248,16 +2253,14 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   return kept.notKept
 }
 
-/** The count line, once each other computer is counted, and a line for each that did not answer. */
-async function countedLines(asked: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>, first: ChildrenAnswer,
-  parents: Computer, self: string): Promise<string[]> {
+/** [first], once each other computer is counted; each that did not answer is not asked. */
+async function counted(asked: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>, first: ChildrenAnswer): Promise<ChildrenAnswer> {
   let answer: ChildrenAnswer | null = first
   if (first.away.length) {
     try { answer = childrenAnswerOf(await asked({ action: 'children', away: true })) } catch { answer = null }
   }
   // A count that failed leaves each computer still counting not answered.
-  answer ??= { here: first.here, away: [], notAsked: [...first.notAsked, ...first.away.map(({ machineId, name }) => ({ machineId, name }))] }
-  return [childrenLine(answer, parents, self), ...answer.notAsked.map(notAnsweredLine)].filter(Boolean)
+  return answer ?? { here: first.here, away: [], notAsked: [...first.notAsked, ...first.away.map(({ machineId, name }) => ({ machineId, name }))] }
 }
 
 // ── delete ─────────────────────────────────────────────────────────────────────────────────────────
