@@ -815,6 +815,65 @@ void main() {
     });
   });
 
+  for (final (backend, takesClones) in [('the desk read meanwhile', true)]) {
+    testWidgets('a clone cancelled while its add is out, $backend: an agent '
+        'and a name queued behind it are sent, each once', (tester) async {
+      final desk = _BoundedDesk()..takesClones = takesClones;
+      final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+      await _sync(tester, app);
+      final tabId = app.activeSwarmId;
+      final before = desk.batches.length;
+      final gate = desk.writeGate = Completer<void>();
+      unawaited(
+        app.createAgent(
+          'm',
+          engine: 'codex',
+          folder: '',
+          projectFolder: ProjectFolderRequest.remote(
+            GitHubRepository.parse('owner/big-repo')!,
+          ),
+          swarmId: tabId,
+        ),
+      );
+      await tester.pump();
+      expect(desk.batches.skip(before).single.single['op'], 'clone.add');
+
+      // Behind it: an agent joins, the clone is cancelled, the tab is named.
+      await app.assignAgentToPane(null, 'm', 'a7', swarmId: tabId);
+      app.machineStates['m']!.nodeOnline = null;
+      unawaited(app.requestClosePane(_cloneTile(app, tabId)!.id));
+      await tester.pump();
+      machine.clones.single.$2.complete({
+        'state': 'failed',
+        'failure': {'code': 'CLONE_CANCELLED'},
+      });
+      await tester.pump();
+      app.renameSwarm(tabId, 'Mine');
+      await tester.pump();
+      expect(_order(app, tabId), ['a0', 'a7']);
+      await app.deskFetchForTest();
+      desk.writeGate = null;
+      gate.complete();
+      await tester.pump();
+      for (var round = 0; round < 3; round++) {
+        await _sync(tester, app);
+      }
+
+      expect(_order(app, tabId), ['a0', 'a7']);
+      expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0', 'a7']);
+      expect(desk.tab(tabId)!.clones, isEmpty);
+      expect(desk.tab(tabId)!.name, 'Mine');
+      expect(
+        [
+          for (final op in desk.batches.skip(before).expand((ops) => ops))
+            if (op['op'] == 'pane.add' || op['op'] == 'tab.rename') op['op'],
+        ],
+        ['pane.add', 'tab.rename'],
+      );
+      await _quit(tester, [(app, machine)]);
+    });
+  }
+
   List<Object?> cloneOps(DeskApi desk, {int from = 0}) => [
     for (final op in desk.batches.skip(from).expand((ops) => ops))
       if ('${op['op']}'.startsWith('clone.')) op['op'],
