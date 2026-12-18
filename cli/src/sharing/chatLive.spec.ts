@@ -600,6 +600,38 @@ describe('following a shared agent live', () => {
     expect(t.links.most).toBe(4)
   })
 
+  it('refuses at once a read past 32 waiting for a read slot, so a flood grows nothing', async () => {
+    const ids = [...Array(37).keys()].map((n) => n + 1)
+    const sessions = Object.fromEntries(ids.map((n) => [`s${n}`, turns(`c${n}-`, 1)]))
+    const t = setup(sessions, Object.fromEntries(ids.map((n) => [`a${n}`, `s${n}`])))
+    t.links.hold()
+    const pages = ids.slice(0, 36).map((n) => t.chat.read(`g${n}`, `a${n}`, mark(`s${n}`, null)))
+    await settle()
+    expect(t.links.outstanding).toBe(CHAT_READS_AT_ONCE)
+    let refused: unknown
+    void t.chat.read('g37', 'a37', mark('s37', null)).catch((error: unknown) => { refused = error })
+    await settle()
+    expect(refused).toBeInstanceOf(ChatUnavailable)
+    t.links.release()
+    expect((await Promise.all(pages)).map(contents)).toEqual(ids.slice(0, 36).map((n) => of(`c${n}-1`)))
+    expect(t.links.asked).toHaveLength(36)
+  })
+
+  it("refuses at once a guest's read past 32 waiting their turn at one agent", async () => {
+    const t = setup({ s1: turns('c', 1) })
+    t.links.hold()
+    // One read runs, and 32 wait their turn behind it.
+    const reads = [...Array(33).keys()].map((n) => t.chat.read(`g${n + 1}`, 'a1', mark('s1', null)))
+    await settle()
+    let refused: unknown
+    void t.chat.read('g34', 'a1', mark('s1', null)).catch((error: unknown) => { refused = error })
+    await settle()
+    expect(refused).toBeInstanceOf(ChatUnavailable)
+    t.links.release()
+    expect((await Promise.all(reads)).map(contents)).toEqual(Array(33).fill(of('c1')))
+    expect(t.links.asked).toHaveLength(33)
+  })
+
   it("counts a page's wait for a read slot in its deadline", async () => {
     const sessions = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`s${n}`, turns(`c${n}-`, 1)]))
     const t = setup(sessions, Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`a${n}`, `s${n}`])))
