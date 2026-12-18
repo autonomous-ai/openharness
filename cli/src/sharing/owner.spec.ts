@@ -1415,18 +1415,21 @@ describe('owner authority and read-only observation', () => {
         })
 
         // A grant removed and given again has another expiry: its mark is not one this window's grant took.
+        // Its new mark may lie before where the window's Chat began: the window, which met no turn under the old grant,
+        // never takes it. (A window whose own grant took its mark goes on under a grant given afresh at that very mark, as
+        // any window does: no turn came between.)
         it('lets the window go once its grant is given afresh, whatever its new mark', async () => {
           const ken = await readWithNoSession()
           expect(await chatRead(ken)).toEqual([EMPTY])
-          await starts('c1')
-          read(ken)
           store.revoke(ken.grant.id, 'machine', 'agent')
           vi.setSystemTime(Date.now() + 1000)
           const again = store.invite({ ...ken.grant, expiresAt: new Date(Date.now() + 86400_000).toISOString() })
+          add('c1')
           store.marked(again.id, again.expiresAt, { sessionId: 's', cursor: 'c1' })
           await starts('c2')
           expect(read(ken)).toEqual([])
           expect(openLines()).toEqual([])
+          expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
         })
       })
 

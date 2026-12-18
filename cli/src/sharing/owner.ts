@@ -155,7 +155,15 @@ export class HarnessShareOwner {
     this.chat = chatLinks && new ShareChat({ links: chatLinks, now: this.now,
       sessionOf: (agentId) => this.sessionOf(agentId),
       laterShown: (agentId) => { const agent = deps.resolveAgent(agentId); return !!agent && laterSessionShown(agent) },
-      push: (connId, agentId, events) => this.pushChat(connId, agentId, events) })
+      push: (connId, agentId, events) => this.pushChat(connId, agentId, events),
+      // Where a window's Chat began under a mark that found no session, saved as its grant's mark so the guest's next
+      // windows begin there too: only on the grant the window reads under (its expiry then: one removed and given again
+      // has another, and a mark of its own), while it still found none (grants.ts `sessionMarked`). The window goes on
+      // under it (`chatGoesOn`).
+      saveSessionMark: (_agentId, mark, connId) => {
+        const observer = this.observers.get(connId)
+        if (observer?.chatUnder) this.deps.grants.sessionMarked(observer.grant.id, observer.chatUnder.expiresAt, mark)
+      } })
     let ticks = 0
     this.timer = setInterval(() => {
       for (const [id, observer] of this.observers) {
