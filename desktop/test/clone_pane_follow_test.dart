@@ -1,0 +1,338 @@
+// The Desktop's follow of one clone tile (#5664, the plan's wire contract):
+// the create, the watch with its last revision, the status at the end, and
+// the 10 s back-off that keeps a bad answer from looping at network speed.
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/clone_pane.dart';
+import 'package:harness/state/clone_pane_follow.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+typedef _Asked = ({
+  String type,
+  Map<String, dynamic> payload,
+  Duration timeout,
+  Completer<Map<String, dynamic>> answer,
+});
+
+/// A machine that answers only when the test says.
+class _Machine {
+  final asked = <_Asked>[];
+
+  Future<Map<String, dynamic>> request(
+    String type,
+    Map<String, dynamic> payload,
+    Duration timeout,
+  ) {
+    final answer = Completer<Map<String, dynamic>>();
+    asked.add((type: type, payload: payload, timeout: timeout, answer: answer));
+    return answer.future;
+  }
+
+  _Asked get last => asked.last;
+  List<String> get types => [for (final a in asked) a.type];
+}
+
+WsRequestFailure _refused(String code) =>
+    WsRequestFailure(responseType: 'x_result', code: code);
+
+ClonePane _clone() => ClonePane(
+  machineId: 'm',
+  creationId: 'creation-1',
+  repository: 'owner/big-repo',
+  repositoryUrl: 'https://github.com/owner/big-repo.git',
+  choices: const {
+    'engine': 'codex',
+    'projectSource': 'remote',
+    'repositoryUrl': 'https://github.com/owner/big-repo.git',
+  },
+);
+
+Map<String, dynamic> _watch(int revision, String? phase, {int? percent}) => {
+  'revision': revision,
+  'clone': phase == null
+      ? null
+      : {'repository': 'owner/big-repo', 'phase': phase, 'percent': ?percent},
+};
+
+void main() {
+  late _Machine machine;
+  late List<Map<String, dynamic>> created;
+
+  ClonePaneFollow follow() {
+    machine = _Machine();
+    created = [];
+    return ClonePaneFollow(
+      clone: _clone(),
+      request: machine.request,
+      onCreated: created.add,
+    );
+  }
+
+  test('sends the create with its choices and creation id', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      expect(machine.last.type, 'agent_create');
+      expect(machine.last.payload, {
+        'engine': 'codex',
+        'projectSource': 'remote',
+        'repositoryUrl': 'https://github.com/owner/big-repo.git',
+        'creationId': 'creation-1',
+      });
+      f.dispose();
+    });
+  });
+
+  test('watches with the last revision and repaints on each answer', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      var paints = 0;
+      f.addListener(() => paints++);
+      async.flushMicrotasks();
+      machine.last.answer.complete({
+        'creationId': 'creation-1',
+        'state': 'pending',
+      });
+      async.flushMicrotasks();
+      expect(machine.last.type, 'project_clone_watch');
+      expect(machine.last.payload, {
+        'repositoryUrl': 'https://github.com/owner/big-repo.git',
+      });
+      expect(machine.last.timeout, const Duration(seconds: 30));
+
+      machine.last.answer.complete(_watch(4, 'receiving', percent: 10));
+      async.flushMicrotasks();
+      expect(f.progress?.percent, 10);
+      expect(paints, 1);
+      expect(machine.last.payload['after'], 4);
+
+      machine.last.answer.complete(_watch(5, 'receiving', percent: 48));
+      async.flushMicrotasks();
+      expect(f.progress?.percent, 48);
+      expect(paints, 2);
+      expect(machine.last.payload['after'], 5);
+
+      // Held 20 s with nothing new: the same revision, no repaint.
+      machine.last.answer.complete(_watch(5, 'receiving', percent: 48));
+      async.flushMicrotasks();
+      expect(paints, 2);
+      expect(machine.last.type, 'project_clone_watch');
+      f.dispose();
+    });
+  });
+
+  test('an older CLI: no numbers, no Cancel, status every 10 s', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.completeError(_refused('UNSUPPORTED'));
+      async.flushMicrotasks();
+      expect(f.supportsCancel, isFalse);
+      final before = machine.asked.length;
+      async.elapse(const Duration(seconds: 9));
+      expect(machine.asked.length, before);
+      async.elapse(const Duration(seconds: 1));
+      expect(machine.last.type, 'agent_create_status');
+      expect(machine.last.payload, {'creationId': 'creation-1'});
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 10));
+      expect(machine.types.where((t) => t == 'agent_create_status').length, 2);
+      expect(machine.types.where((t) => t == 'project_clone_watch').length, 1);
+      f.dispose();
+    });
+  });
+
+  test('a guest\'s start is followed by its status alone', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.completeError(_refused('OWNER_REQUIRED'));
+      async.flushMicrotasks();
+      expect(f.supportsCancel, isFalse);
+      f.dispose();
+    });
+  });
+
+  for (final (name, bad) in <(String, Object)>[
+    ('a malformed answer', <String, dynamic>{'clone': null}),
+    ('TOO_MANY_WATCHES', _refused('TOO_MANY_WATCHES')),
+    ('SERVICE_UNAVAILABLE', _refused('SERVICE_UNAVAILABLE')),
+    ('a timeout', TimeoutException('watch')),
+  ]) {
+    test('$name waits 10 s before the next watch', () {
+      fakeAsync((async) {
+        final f = follow()..start();
+        async.flushMicrotasks();
+        machine.last.answer.complete({'state': 'pending'});
+        async.flushMicrotasks();
+        machine.last.answer.complete(_watch(2, 'receiving', percent: 30));
+        async.flushMicrotasks();
+        if (bad is Map<String, dynamic>) {
+          machine.last.answer.complete(bad);
+        } else {
+          machine.last.answer.completeError(bad);
+        }
+        async.flushMicrotasks();
+        final before = machine.asked.length;
+        async.elapse(const Duration(seconds: 9));
+        expect(machine.asked.length, before, reason: 'nothing within 9 s');
+        // The last numbers stay.
+        expect(f.progress?.percent, 30);
+        async.elapse(const Duration(seconds: 1));
+        expect(machine.asked.length, before + 1);
+        expect(machine.last.type, 'project_clone_watch');
+        expect(machine.last.payload['after'], 2);
+        f.dispose();
+      });
+    });
+  }
+
+  for (final end in ['done', 'failed', 'cancelled', null]) {
+    test('the end (${end ?? 'clone: null'}) asks agent_create_status once', () {
+      fakeAsync((async) {
+        final f = follow()..start();
+        async.flushMicrotasks();
+        machine.last.answer.complete({'state': 'pending'});
+        async.flushMicrotasks();
+        machine.last.answer.complete(_watch(7, end));
+        async.flushMicrotasks();
+        expect(machine.last.type, 'agent_create_status');
+        expect(
+          machine.types.where((t) => t == 'agent_create_status').length,
+          1,
+        );
+        f.dispose();
+      });
+    });
+  }
+
+  test('pending goes back to watching', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(3, 'done'));
+      async.flushMicrotasks();
+      machine.last.answer.complete({
+        'creationId': 'creation-1',
+        'state': 'pending',
+      });
+      async.flushMicrotasks();
+      expect(machine.last.type, 'project_clone_watch');
+      expect(machine.last.payload['after'], 3);
+      f.dispose();
+    });
+  });
+
+  test('created hands the answer over and ends the follow', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(3, 'done'));
+      async.flushMicrotasks();
+      final answer = {
+        'creationId': 'creation-1',
+        'state': 'created',
+        'agent': {'id': 'a1', 'engine': 'codex'},
+      };
+      machine.last.answer.complete(answer);
+      async.flushMicrotasks();
+      expect(created, [answer]);
+      final before = machine.asked.length;
+      async.elapse(const Duration(minutes: 1));
+      expect(machine.asked.length, before);
+      f.dispose();
+    });
+  });
+
+  test('a failure keeps its code, its words and a refusal of access', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({
+        'creationId': 'creation-1',
+        'state': 'failed',
+        'failure': {
+          'code': 'CLONE_FAILED',
+          'detail': 'Could not access this repository.',
+          'access': 'denied',
+        },
+      });
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'CLONE_FAILED');
+      expect(f.failure?.detail, 'Could not access this repository.');
+      expect(f.failure?.accessDenied, isTrue);
+      expect(machine.asked, hasLength(1));
+      f.dispose();
+    });
+  });
+
+  test('a create refused before any receipt is that failure', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.completeError(_refused('INVALID_REPOSITORY'));
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'INVALID_REPOSITORY');
+      f.dispose();
+    });
+  });
+
+  test('a status the machine has no record of says so', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(0, null));
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'missing'});
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'missing');
+      f.dispose();
+    });
+  });
+
+  test('dispose ends every timer and request', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.last.answer.complete({'revision': 'x'});
+      async.flushMicrotasks();
+      expect(async.pendingTimers, isNotEmpty);
+      f.dispose();
+      expect(async.pendingTimers, isEmpty);
+      final before = machine.asked.length;
+      async.elapse(const Duration(minutes: 1));
+      expect(machine.asked.length, before);
+    });
+  });
+
+  test('an answer after dispose changes nothing', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      final create = machine.last.answer;
+      f.dispose();
+      create.complete({
+        'state': 'created',
+        'agent': {'id': 'a1'},
+      });
+      async.flushMicrotasks();
+      expect(created, isEmpty);
+      expect(machine.asked, hasLength(1));
+    });
+  });
+}

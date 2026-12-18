@@ -31,16 +31,35 @@ class _SlowCloneMachine extends WsConn {
   /// The creates that clone, each held until the clone ends.
   final clones = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
 
+  /// The watches and status checks of those clones, each held until answered.
+  final watches = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
+  final statuses = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
+
+  /// Every request, in order.
+  final asked = <(String, Map<String, dynamic>)>[];
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    asked.add((type, Map.of(payload)));
     if (type == 'agent_create' && payload['projectSource'] == 'remote') {
       final clone = Completer<Map<String, dynamic>>();
       clones.add((Map.of(payload), clone));
       return clone.future;
+    }
+    // A clone moves only when the test says: each watch is held.
+    if (type == 'project_clone_watch') {
+      final watch = Completer<Map<String, dynamic>>();
+      watches.add((Map.of(payload), watch));
+      return watch.future;
+    }
+    if (type == 'agent_create_status') {
+      final status = Completer<Map<String, dynamic>>();
+      statuses.add((Map.of(payload), status));
+      return status.future;
     }
     return switch (type) {
       'engines_probe' => Future.value({'engines': []}),
@@ -59,6 +78,9 @@ class _SlowCloneMachine extends WsConn {
         'state': 'failed',
         'failure': {'code': 'CLONE_FAILED'},
       });
+    }
+    for (final (_, held) in [...watches, ...statuses]) {
+      if (!held.isCompleted) held.completeError(TimeoutException('ended'));
     }
   }
 }
@@ -122,4 +144,86 @@ void main() {
       expect(machine.clones.single.$2.isCompleted, isFalse);
     },
   );
+
+  testWidgets("this computer's repository start goes to its daemon, which "
+      'clones', (tester) async {
+    final machine = _SlowCloneMachine();
+    final app = createApp(
+      connectionForTest: (_) => machine,
+      // Nothing is cloned by the app: its own preparation never runs.
+      prepareFolder: (request) =>
+          fail('the app prepared ${request.payload} itself'),
+    );
+    app.machineStates['m']!.localOnly = true;
+    await mount(tester, app);
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    await _startFromRepository(tester);
+
+    final create = machine.clones.single.$1;
+    expect(create['projectSource'], 'remote');
+    expect(create['repositoryUrl'], 'https://github.com/owner/big-repo.git');
+    expect(create.containsKey('cwd'), isFalse);
+    expect(find.byKey(const ValueKey('create-agent-submit')), findsNothing);
+    expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
+  });
+
+  testWidgets('the agent fills the same tile', (tester) async {
+    final machine = _SlowCloneMachine();
+    final app = createApp(connectionForTest: (_) => machine);
+    await mount(tester, app);
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    await _startFromRepository(tester);
+    final tile = app.panes.singleWhere((pane) => pane.clone != null);
+    expect(tile.agentId, isNull);
+
+    final (payload, clone) = machine.clones.single;
+    clone.complete({
+      'creationId': payload['creationId'],
+      'state': 'created',
+      'agent': {
+        'id': 'big',
+        'name': 'big-repo',
+        'engine': 'codex',
+        'terminalAvailable': true,
+      },
+    });
+    await tester.pump();
+    await tester.pump();
+
+    final filled = app.panes.singleWhere((pane) => pane.id == tile.id);
+    expect(identical(filled, tile), isTrue);
+    expect(filled.agentId, 'big');
+    expect(filled.clone, isNull);
+    expect(find.textContaining('Cloning owner/big-repo'), findsNothing);
+    expect(app.stateOf('m')!.agents.any((agent) => agent.id == 'big'), isTrue);
+  });
+}
+
+/// New Harness from a GitHub repository, as a person picks it, then Start.
+Future<void> _startFromRepository(WidgetTester tester) async {
+  await chord(tester, LogicalKeyboardKey.keyN);
+  await tester.pumpAndSettle();
+  final git = find.byKey(const Key('new-agent-project-git'));
+  await tester.ensureVisible(git);
+  await tester.tap(git);
+  await tester.pumpAndSettle();
+  await tester.enterText(
+    find.byKey(const Key('new-agent-git-url')),
+    'owner/big-repo',
+  );
+  await tester.testTextInput.receiveAction(TextInputAction.done);
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
 }
