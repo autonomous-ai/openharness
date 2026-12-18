@@ -57,6 +57,12 @@ it('validates the envelope, cursor fields and last-turn text without accepting l
   expect(new EngineReadError('ENGINE_BUSY').retryable).toBe(true)
 })
 
+it('passes on a page cut inside a turn as one, and nothing else in that key', () => {
+  const page = { timestamp: '2026-10-07T00:00:00Z', events: [], hasMore: true, oldestCursor: 'mid-turn' }
+  expect(checkedHistory({ ...page, clipped: true })).toEqual({ answer: { ...page, clipped: true }, dropped: 0 })
+  for (const clipped of [false, 'yes', 1, null]) expect(checkedHistory({ ...page, clipped })).toBeNull()
+})
+
 it('a refused transcript is an answer of its own, never retried, and ends a stream in one frame', () => {
   expect(READER_ERRORS).toContain('ENGINE_TRANSCRIPT_REFUSED')
   expect(new EngineReadError('ENGINE_TRANSCRIPT_REFUSED').retryable).toBe(false)
