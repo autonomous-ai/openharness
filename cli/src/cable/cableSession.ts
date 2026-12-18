@@ -518,6 +518,10 @@ const ASK_PROMPTS = {
 export type AskKind = keyof typeof ASK_PROMPTS
 /** An agent is asked by this dial at most once in this long, so a double tap types its prompt once. */
 const ASK_REPEAT_MS = 5_000
+/** How long an ask's words are held on their way at most: past every send's own bounds, the longest the Herdr app's 85 s
+ *  (hcClient.ts HC_SEND_MS and its read), so only words that never answer meet it, as a login shell's binary lookup can
+ *  (tmuxOnPath.ts probe, for Zellij and kitty). Then the ask is answered not done and its agent taken again. */
+const ASK_SEND_MAX_MS = 120_000
 /** An ask's agentId, in bytes, as a request's id: a longer one is malformed, not an agent, and is answered nothing. The Pro
  *  holds an agent id in 47 B (ID_MAX, devices/harness-pro/firmware/main/cable/cable_types.h): 64 leaves it room and bounds
  *  what is compared with the list. */
@@ -3185,10 +3189,10 @@ export class CableSession {
   /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
    *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken, held as long as its words are on
-   *  their way (a pane can hold them well past it): a double tap types it once. Words refused or thrown keep it too: a pane
-   *  that did not answer and an outside source refuse words they may have typed. Refused past ASKS_PER_SECOND, before that
-   *  welcome, from a dial not told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it is answered nothing, as
-   *  the dial asked nothing this session reads. A port closed while it is on its way is answered nothing either, as form
+   *  their way (a pane can hold them well past it), ASK_SEND_MAX_MS at most: a double tap types it once. Words refused or
+   *  thrown keep it too: a pane that did not answer and an outside source refuse words they may have typed. Refused past
+   *  ASKS_PER_SECOND, before that welcome, from a dial not told, of another shape, or with an agentId past
+   *  ASK_AGENT_ID_MAX, it is answered nothing, as the dial asked nothing this session reads. A port closed while it is on its way is answered nothing either, as form
    *  and Clarify are: a dial plugged in again asked nothing. Each is counted by the host with no id: never the agent, its
    *  name or the words. */
   private async ask(msg: Message): Promise<void> {
@@ -3205,10 +3209,13 @@ export class CableSession {
     let ok = false
     if (this.lastRing.some((a) => a.id === agentId) && !this.askedAt.has(agentId)) {
       this.askedAt.set(agentId, Infinity)
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        const sent = await this.host.sendTurn(agentId, ASK_PROMPTS[kind], undefined, this.tell)
-        ok = !sent || sent.ok
-      } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) }
+        const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), ASK_SEND_MAX_MS) })
+        const sent = await Promise.race([this.host.sendTurn(agentId, ASK_PROMPTS[kind], undefined, this.tell), late])
+        if (sent === 'late') this.log('cable: ask → late')
+        else ok = !sent || sent.ok
+      } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) } finally { clearTimeout(timer) }
       this.askedAt.set(agentId, now)
     }
     this.countAsk(kind, ok ? 'sent' : 'refused')
