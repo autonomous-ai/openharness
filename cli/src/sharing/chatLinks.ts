@@ -16,6 +16,16 @@ type Conn = Pick<ShareToolLink, 'send' | 'close'>
 export const CHAT_WATCH_PER_LINK = 8
 /** As long as the agent verbs wait on the daemon (agentClient/daemon.ts `DEFAULT_TIMEOUT_MS`). */
 export const CHAT_REQUEST_TIMEOUT_MS = 20_000
+/** A watch the daemon refused or did not answer, and agents whose new line did not open, are tried again 1 s later,
+ *  then twice as long each time up to 30 s, this many times: about a minute, as long as a daemon takes to restart.
+ *  After that they wait for their line's next change, or the pool's next use. */
+export const CHAT_WATCH_RETRIES = 6
+const retryIn = (tries: number) => Math.min(1000 * 2 ** tries, 30_000)
+/** The daemon's code for a refusal is a fixed word; anything else is UNKNOWN, so none of its words reach the log. */
+const codeOf = (error: unknown) => typeof error === 'string' && /^[A-Z_]{1,32}$/.test(error) ? error : 'UNKNOWN'
+
+/** Share's measures, and Chat's own: a watch refused, by its code alone. */
+export type ChatMeasure = ShareMeasure | `chat_watch_refused ${string}`
 
 /** The daemon cannot be asked now: the guest is told its Chat is unavailable. Its words never name the data folder. */
 export class ChatUnavailable extends Error {}
@@ -28,7 +38,7 @@ export interface ChatRequests {
 export interface ChatLinksDeps {
   connect(handlers: ToolLinkHandlers): Promise<Conn>
   heard(agentId: string, type: string, payload: Payload): void
-  measure(name: ShareMeasure): void
+  measure(name: ChatMeasure): void
 }
 
 /** What a watch is told that moves a Chat (core/toolWatches.ts): names and states only, never what the agent wrote. A
@@ -45,14 +55,20 @@ interface Link {
   opened: Promise<Conn | null>
   /** A watch to be sent: the changes made before it goes are sent together, in one set. */
   telling: Promise<boolean> | null
+  /** Its watches refused since the daemon last took one, and the next try. */
+  tries: number
+  retry: ReturnType<typeof setTimeout> | undefined
 }
 
 interface Pending { link: Link; resolve(payload: Payload): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> }
 
 export class ChatLinks implements ChatRequests {
   private links: Link[] = []
-  /** Agents watched whose line was lost and whose new line did not open: they go on the pool's next use. */
+  /** Agents watched whose line was lost and whose new line did not open: they go at their next try (`rehome`), or on
+   *  the pool's next use before it. */
   private readonly homeless = new Set<string>()
+  private homeTries = 0
+  private rehoming: ReturnType<typeof setTimeout> | undefined
   private readonly pending = new Map<string, Pending>()
   private ids = 0
   private stopped = false
@@ -98,9 +114,10 @@ export class ChatLinks implements ChatRequests {
 
   stop(): void {
     this.stopped = true
-    for (const link of this.links) { link.conn?.close(); link.conn = null }
+    for (const link of this.links) { link.conn?.close(); link.conn = null; clearTimeout(link.retry) }
     this.links = []
     this.homeless.clear()
+    clearTimeout(this.rehoming)
     for (const requestId of [...this.pending.keys()]) this.settle(requestId)!.reject(new ChatUnavailable('Share stopped.'))
   }
 
@@ -122,16 +139,25 @@ export class ChatLinks implements ChatRequests {
     return this.links.find((link) => link.conn) ?? this.links[0] ?? this.open()
   }
 
-  /** Agents left without a line are watched again at the pool's next use, as new ones are: on a line with room, else on
-   *  new lines, eight a line. Waiting only for a new line would strand them behind a line that stays open, and leave
-   *  past eight of them behind when every line was lost at once. */
+  /** Agents left without a line are watched again at their next try or the pool's next use, as new ones are: on a line
+   *  with room, else on new lines, eight a line. Waiting only for a new line would strand them behind a line that stays
+   *  open, and leave past eight of them behind when every line was lost at once. */
   private adopt(): void {
+    clearTimeout(this.rehoming)
+    this.rehoming = undefined
     for (const agentId of this.homeless) void this.tell(this.place(agentId))
     this.homeless.clear()
   }
 
+  /** Agents left without a line are tried again later each time, while the daemon may be restarting: one timer for
+   *  them all. */
+  private rehome(): void {
+    if (this.stopped || this.rehoming || !this.homeless.size || this.homeTries >= CHAT_WATCH_RETRIES) return
+    this.rehoming = setTimeout(() => this.adopt(), retryIn(this.homeTries++))
+  }
+
   private open(): Link {
-    const link: Link = { agents: new Set(), waiting: new Set(), conn: null, telling: null,
+    const link: Link = { agents: new Set(), waiting: new Set(), conn: null, telling: null, tries: 0, retry: undefined,
       opened: this.deps.connect({
         frame: (type, payload) => this.frame(link, type, payload),
         // Chat opens no terminal stream, so the daemon sends this line no bytes.
@@ -140,6 +166,8 @@ export class ChatLinks implements ChatRequests {
       }).then((conn) => {
         if (this.stopped) { conn.close(); return null }
         link.conn = conn
+        // The daemon is back: agents left without a line get their tries afresh.
+        this.homeTries = 0
         this.idle(link)
         return conn
       }, (error: unknown) => {
@@ -147,6 +175,7 @@ export class ChatLinks implements ChatRequests {
         this.deps.measure(`tool_link_failed ${error instanceof AgentClientError ? error.code : 'UNKNOWN'}`)
         this.drop(link)
         for (const agentId of link.agents) this.homeless.add(agentId)
+        this.rehome()
         return null
       }) }
     this.links.push(link)
@@ -158,8 +187,27 @@ export class ChatLinks implements ChatRequests {
     return link.telling ??= link.opened.then(() => {
       link.telling = null
       if (!link.conn) return false
-      return this.ask(link, 'agents_watch', { agentIds: [...link.agents] }).then((reply) => reply.ok === true, () => false)
+      return this.ask(link, 'agents_watch', { agentIds: [...link.agents] }).then(
+        (reply) => reply.ok === true ? this.taken(link) : this.refused(link, codeOf(reply.error)),
+        () => this.refused(link, 'UNANSWERED'))
     })
+  }
+
+  private taken(link: Link): true {
+    link.tries = 0
+    return true
+  }
+
+  /** A watch the daemon refused or did not answer, on a line still Share's: counted by its code alone, and the line's
+   *  whole set told again later. A lost line's agents go on a new line instead (`lost`). */
+  private refused(link: Link, code: string): false {
+    if (!this.links.includes(link)) return false
+    this.deps.measure(`chat_watch_refused ${code}`)
+    if (link.tries < CHAT_WATCH_RETRIES) {
+      clearTimeout(link.retry)
+      link.retry = setTimeout(() => { void this.tell(link) }, retryIn(link.tries++))
+    }
+    return false
   }
 
   private ask(link: Link, type: string, payload: Payload, within = CHAT_REQUEST_TIMEOUT_MS): Promise<Payload> {
@@ -208,7 +256,7 @@ export class ChatLinks implements ChatRequests {
   }
 
   /** The daemon ended the line (it restarted): what waited on it fails, and its agents are watched again on one new
-   *  line at once. If that fails too they wait for the pool's next use, rather than retrying against a daemon down. */
+   *  line at once. If that fails too they are tried again later each time (`rehome`), as the daemon may be restarting. */
   private lost(link: Link): void {
     this.deps.measure('tool_link_lost')
     link.conn = null
@@ -220,5 +268,8 @@ export class ChatLinks implements ChatRequests {
     void this.tell(again)
   }
 
-  private drop(link: Link): void { this.links = this.links.filter((other) => other !== link) }
+  private drop(link: Link): void {
+    clearTimeout(link.retry)
+    this.links = this.links.filter((other) => other !== link)
+  }
 }

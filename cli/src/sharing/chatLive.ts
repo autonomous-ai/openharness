@@ -236,6 +236,7 @@ export class ShareChat {
       agent = { observers: new Set(), at: null, started: false, ended: false, restarted: false, timer: undefined,
         lastRead: -Infinity, reading: false, again: false, lined: 0, queue: Promise.resolve() }
       this.agents.set(agentId, agent)
+      // A watch the daemon refuses is tried again by the links while the agent stays watched (chatLinks.ts `refused`).
       void this.deps.links.watch(agentId)
     }
     return agent
