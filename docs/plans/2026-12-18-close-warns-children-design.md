@@ -31,7 +31,9 @@ picks: close them all, close only the parent, or cancel. #5693's PR merges only 
 - **Every device the same** (AGENTS.md 14), each in its own style: a dialog on the Desktop, a sheet on the phone, a
   question on a terminal. No terminal: `harness close` takes `--with-children` or `--only`, and refuses by name when
   neither is given. An agent never meets this: it may close only what it started, and what an agent started cannot
-  start harnesses (`SPAWN_LIMITS.depth`), so no flag or MCP field is added for it (AGENTS.md 2, no dead code).
+  start harnesses (`SPAWN_LIMITS.depth`), so no flag or MCP field is added for it (AGENTS.md 2, no dead code). Nor
+  does a program (the leader, 2026-12-18): its close and `harness ensure`'s close what its harness started with it,
+  as before.
 - A Flutter click-through test for each choice on both apps, and a CLI test of each path.
 
 ## Not goals
@@ -72,6 +74,11 @@ happens.
 On the computer the parent runs on (A), from the person's own windows (the owner, here or over the relay) or the CLI
 here. The messages service:
 - takes up to 128 parents in one request (a tab closed at once), so one close is one request;
+- takes `closing`, the harnesses the same close closes, at most 128 (the leader, 2026-12-18): the tab's or the pane's
+  on the Desktop, the parent alone on the phone and the CLI, none from an older client. A child in it is counted
+  nowhere, here or on another computer: the person chose to close it already. Its ledger line is left out before any
+  other computer is asked, so `children_live` needs no `closing` of its own, and an older computer counts none of
+  them either;
 - reads its ledger once (`latestLines`): the parents' children, each by its latest line, at most 128;
 - here: the live ones (`core.agents.live()`), less those the person typed into (the cleanup's `agent-cleanup.json`,
   read-only);
@@ -146,15 +153,18 @@ the Desktop, the choice stands for Stop's confirmation, and Delete's follows the
 ### The CLI
 
 `harness close <name>` (and `--machine`):
-- reads the counts with `children` (here or on that computer);
+- reads the counts with `children` (here or on that computer), the harness alone as `closing`;
 - none: closes as today; `UNKNOWN_ACTION` (that computer's CLI is too old): closes as today too;
 - the ask fails or times out: as with children, with `Could not check what it started.` in place of the counts;
 - the person on a terminal (stdin and stdout TTY): asks `Close all, only <name>, or cancel? [a/o/c]`; `c` or anything
   else closes nothing, exit 0;
-- no terminal (a script, a program by its token): `--with-children` or `--only` (`--only` sends `keep_children` first,
-  and closes nothing when the keep fails on the parent's computer); neither: refused, exit 5, with the counts
-  (`CHILDREN_LIVE`) or the line that they could not be checked (`CHILDREN_UNCHECKED`), and both flags. A program's
-  harness can start none (the same depth rule), so programs are not affected in practice.
+- no terminal (a script): `--with-children` or `--only` (`--only` sends `keep_children` first, and closes nothing
+  when the keep fails on the parent's computer); neither: refused, exit 5, with the counts (`CHILDREN_LIVE`) or the
+  line that they could not be checked (`CHILDREN_UNCHECKED`), and both flags;
+- a program, by its token (`--program-token-file`): its harness can start harnesses (depth 0, started by no agent),
+  and its close asks nothing, as before: they close with it, and the cleanup logs them by count. No `children` ask, no
+  `CHILDREN_LIVE` or `CHILDREN_UNCHECKED`; `--with-children` or `--only` with its token is a usage error, as they are
+  the person's choices. `harness ensure`'s closes ask nothing either, and it takes neither flag.
 
 ### Logs and measures
 
@@ -164,9 +174,9 @@ service logs each `keep_children` it takes as `only` or `all`. No usage counts i
 
 ## Tests
 
-- **Specs:** the two actions (bounds, remote-only, `fromAsker`, the joined exclusion, a computer that does not answer);
-  the kept file and the cleanup's watch; `closeCommand` (no children, TTY each answer, no TTY each flag and the
-  refusal, an agent, `--machine`, a failed ask, an older computer).
+- **Specs:** the two actions (bounds, remote-only, `fromAsker`, the joined exclusion, `closing`, a computer that does
+  not answer); the kept file and the cleanup's watch; `closeCommand` (no children, TTY each answer, no TTY each flag
+  and the refusal, an agent, a program, `--machine`, a failed ask, an older computer).
 - **Flutter, both apps:** a click-through for each choice (Close all, Only, Cancel), for no children (no warning) and
   for a failed ask (the warning with no count), against a fake daemon.
 - **Two-computer end to end** (cli/e2e, two daemons, fake Claude Code): "Only" keeps a child on B running after its

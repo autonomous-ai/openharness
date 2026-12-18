@@ -278,9 +278,11 @@ not come from the computer it names.`; the same holds for a file's chunks, keys,
 `keep_children { from }` are refused from a pane here too (`REMOTE_ONLY`). Closing an agent that started harnesses
 (#5704) adds two requests for the person's own CLI, windows and phone, taken as every request is from whatever may
 control this computer: any process on it counts, an agent's pane here among them, and a device, an observer or a guest
-is refused (`OWNER_REQUIRED`): `children`, how many live harnesses the agents started here and on each other computer, and `keep_children`, Only's
-keep or, with `keep: false`, Close all's drop. A message between two tabs is logged under each end's tabs, marked
-`to <tab>` or `from <tab>`, never twice in one tab, and the recipient reads which tab it came from.
+is refused (`OWNER_REQUIRED`): `children`, how many live harnesses the agents started here and on each other computer,
+less those the same close closes (`closing`, 128 at most: a tab's on the Desktop, the agent alone on the phone and the
+CLI), which no computer is asked about, and `keep_children`, Only's keep or, with `keep: false`, Close all's drop. A
+message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`, never twice in one tab,
+and the recipient reads which tab it came from.
 
 An older computer, whose `who` answer carries no account mark, takes a message only inside a tab it shares with the
 sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as
