@@ -4510,16 +4510,21 @@ static bool hold_(int x, int y, uint32_t t, uint32_t ms) {
     }
     return any;
 }
-// asks_screen, then the hold on the pet from 1000 to 2000 and the lift at 2100: the two open. Returns the lift's time.
-static uint32_t asks_opened(int idx) {
-    asks_screen(idx);
+// The hold on the pet of the screen drawn, from t to t + POD_ASK_HOLD_MS, and the lift 100 ms on: the two open, drawn.
+// Returns the lift's time.
+static uint32_t asks_hold_here(uint32_t t) {
     const pod_hit_t *pet = find(POD_A_PET);
     CHECK(pet);
     const int x = mid_x(pet), y = mid_y(pet);
-    hold_(x, y, 1000, POD_ASK_HOLD_MS);
-    CHECK(t_(false, x, y, 2100).fx == POD_FX_NONE && U.ask_open);
-    render(2100);
-    return 2100;
+    hold_(x, y, t, POD_ASK_HOLD_MS);
+    CHECK(t_(false, x, y, t + POD_ASK_HOLD_MS + 100).fx == POD_FX_NONE && U.ask_open);
+    render(t + POD_ASK_HOLD_MS + 100);
+    return t + POD_ASK_HOLD_MS + 100;
+}
+// asks_screen, then the hold on the pet from 1000 to 2000 and the lift at 2100: the two open. Returns the lift's time.
+static uint32_t asks_opened(int idx) {
+    asks_screen(idx);
+    return asks_hold_here(1000);
 }
 
 // A still finger on the pet for 1 s opens the two, records nothing and ends there; after the lift they stay open, drawn as
@@ -4601,6 +4606,64 @@ static void asks_tap_elsewhere_closes(void) {
     CHECK(U.frame.asks == POD_ASKS_ON && find(POD_A_PET) && !find(POD_A_ASK));
     pod_out_t o = tap_(620, 560, t + 600);
     CHECK(o.fx == POD_FX_VOICE_BEGIN && !strcmp(o.agent, "a2"));
+}
+
+// What else a contact there would do it does not while they are open: it only closes them. A tap on the header opens no
+// app, a swipe up from the bottom zone goes not Home, a tap on the Needs you band opens no card, one on the toast no
+// Notices. The same contact once they are closed does each.
+static void asks_elsewhere_only_closes(void) {
+    uint32_t t = asks_opened(1);
+    CHECK(tap_(360, 20, t + 400).fx == POD_FX_NONE);   // the header
+    CHECK(!U.ask_open && U.asks_closed == 1 && U.nav.depth == 3 && top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    render(t + 500);
+    CHECK(tap_(360, 20, t + 600).fx == POD_FX_AGENT_OPEN);
+    t = asks_opened(1);
+    swipe(360, 700, 360, 560, t + 400);   // up from the bottom zone
+    CHECK(!U.ask_open && U.asks_closed == 1 && U.nav.depth == 3 && top()->view == POD_V_AGENT && sc_events == 0);
+    render(t + 500);
+    swipe(360, 700, 360, 560, t + 600);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS);
+    needs_fresh();   // a4's row waits in the band
+    pod_ui_asks_on(&U, true);
+    to_agent(0, 1);
+    const ht_need_t c4 = need_("c4", "a4", HT_NEED_CARD, HT_NEED_VOICE, false);
+    feed(1, &c4, 1000);
+    render(1000);
+    t = asks_hold_here(1000);
+    const pod_hit_t *band = find(POD_A_NEED_BAND);
+    CHECK(band);
+    const int bx = mid_x(band), by = mid_y(band);
+    CHECK(tap_(bx, by, t + 400).fx == POD_FX_NONE);
+    CHECK(!U.ask_open && U.asks_closed == 1 && !pod_ui_card_up(&U) && top()->view == POD_V_AGENT);
+    render(t + 500);
+    CHECK(tap_(bx, by, t + 600).fx == POD_FX_NONE && pod_ui_card_up(&U));
+    asks_screen(1);   // a1's toast over a2's room
+    pod_ui_notify(&U, "a1", POD_TIER_ALERT, true, 1000);
+    render(1000);
+    t = asks_hold_here(1000);
+    const pod_hit_t *toast = find(POD_A_BANNER);
+    CHECK(toast && U.frame.banner);
+    const int tx = mid_x(toast), ty = mid_y(toast);
+    CHECK(tap_(tx, ty, t + 400).fx == POD_FX_NONE);
+    CHECK(!U.ask_open && U.asks_closed == 1 && U.nav.depth == 3 && top()->view == POD_V_AGENT);
+    render(t + 500);
+    CHECK(tap_(tx, ty, t + 600).fx == POD_FX_NONE && top()->view == POD_V_INBOX);
+}
+
+// The link drops while the ask's sending screen waits for its answer: Home, the ask forgotten, and no "Not sent" when
+// its answer time runs out, nor for an answer of the last link.
+static void asks_link_drop_forgets(void) {
+    const uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK && pod_ui_ask_sending(&U));
+    const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
+    pod_ui_link(&U, false);
+    CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_talking(&U) && !U.ask_out[0]);
+    pod_ui_clock_tick(&U, due);
+    CHECK(!U.notice_on && U.asks_failed == 0);
+    pod_ui_link(&U, true);
+    pod_ui_ask_done(&U, "a2", "status", false, due + 100);
+    CHECK(!U.notice_on && U.asks_failed == 0 && top()->view == POD_V_TABS);
 }
 
 // Five seconds with no finger on the glass close the two, and the clock wakes for it.
@@ -4731,6 +4794,10 @@ static void asks_guards(void) {
     pod_model_question(&U.model, "a2", "Proceed?");
     render(2200);
     CHECK(!U.ask_open && !find(POD_A_ASK) && !find(POD_A_PET));
+    asks_opened(1);   // a2's machine goes offline: they close, and its pet takes no hold
+    ((pod_agent_t *)pod_model_find(&U.model, "a2"))->state = POD_OFFLINE;
+    render(2200);
+    CHECK(!U.ask_open && U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK) && !find(POD_A_PET));
     asks_opened(1);   // a Needs you card takes the screen
     pod_ui_needs_on(&U, true, true, false, 2200);
     ht_need_t card = need_("c9", "a1", HT_NEED_CARD, HT_NEED_VOICE, true);
@@ -5028,6 +5095,8 @@ int main(void) {
     asks_tap_sends();
     asks_slide_off_sends_nothing();
     asks_tap_elsewhere_closes();
+    asks_elsewhere_only_closes();
+    asks_link_drop_forgets();
     asks_close_after_five_seconds();
     asks_tap_as_they_close();
     asks_other_presses_still_talk();
