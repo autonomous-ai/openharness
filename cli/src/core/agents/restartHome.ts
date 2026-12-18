@@ -407,14 +407,14 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       const record = await step('record', (live) => registry.beginHomeRestart(agentId, native.token!, into.facts, { current: () => live() && undisturbed() }))
       if (!record.done || !record.value) {
         await takeBack()
-        return refusal ?? failed('The restart could not be saved. Nothing was stopped.')
+        return refusal ?? failed('The restart could not be saved. Nothing was stopped.', 'old_home')
       }
       recorded = record.value
 
       const first = tryIn(into), notStopped = await first.stop()
       if (notStopped && !stopping) {
         await takeBack()
-        return refusal ?? refuse(notStopped.error ?? 'RESTART_FAILED', notStopped.detail)
+        return refusal ?? (notStopped.error ? refuse(notStopped.error, notStopped.detail) : failed(notStopped.detail, 'old_home'))
       }
       if (notStopped) {
         const old = await step('look', () => checkPidRuntime(session))
