@@ -57,8 +57,12 @@ export function runAgentCleanupService(options: AgentCleanupServiceOptions): Ser
   // A stop, which the core holds for this service while its process is down (harnessd/services.ts `hears`).
   const follow = followLink({ running: false })
   const cleanup = (options.create ?? createAgentCleanup)(agentCleanupCoreApi(options.dataDir, () => agents, ask, follow), {
-    // A core that cannot say leaves none: nothing is closed on a list that may be stale.
-    refresh: async () => { agents = agentsIn(await ask('live', {}).catch(() => null)) ?? [] },
+    // A core that cannot say leaves none: nothing is closed on a list that may be stale, and no stop is told.
+    refresh: async () => {
+      const listed = agentsIn(await ask('live', {}).catch(() => null))
+      agents = listed ?? []
+      return listed !== null
+    },
   })
   // What the deleted Swarm left in the data folder goes as this process starts (until 2027-01-14). It never rejects: each
   // name's failure is its own, said in the log.
