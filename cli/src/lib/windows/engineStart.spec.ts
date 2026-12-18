@@ -144,6 +144,16 @@ describe('the shell a Windows engine\'s pane becomes', () => {
     expect(windowsPaneLaunch('codex', { cwd: '/work' })).toEqual(process.platform === 'win32' ? expect.objectContaining({ cwd: '/work', afterExit: windowsAfterExit('codex') }) : {})
   })
 
+  // The engine's pane has a moved conversation's variable in its environment there, which the shell after it starts from.
+  it('gives the shell after a moved conversation the person\'s own value of its variable, or an empty one', () => {
+    const native = { clearEnvironment: [], movedConversation: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } }
+    const shellEnv = (environment: NodeJS.ProcessEnv, launch: typeof native | { clearEnvironment: string[] } = native) =>
+      windowsPaneLaunch('claude', { native: launch, environment, gridBinary: 'grid', nodeRuntime: '' }, 'win32').afterExit?.env
+    expect(shellEnv({})).toEqual({ HARNESS_ENGINE_COMMAND: 'claude', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '' })
+    expect(shellEnv({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' })).toEqual({ HARNESS_ENGINE_COMMAND: 'claude', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' })
+    expect(shellEnv({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '0' }, { clearEnvironment: [] })).toEqual({ HARNESS_ENGINE_COMMAND: 'claude' })
+  })
+
   it('tells a held pane by the argv it made, not by what an argv says', () => {
     expect(isWindowsHeldPane(windowsHeldPaneArgv('why', 't'))).toBe(true)
     // A first message that names it, or a copy of the held argv, is no held pane.

@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { constants, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 // Not the faked setTimeout: a case on the fake clock waits for a process in real time.
 import { setTimeout as delay } from 'node:timers/promises'
 import { env } from '../config/env.js'
@@ -62,6 +62,7 @@ import { MIN_OPEN_FILES, RAISE_OPEN_FILES_SH } from './openFiles.js'
 import { browserPrelude } from './browserShim.js'
 import { DSH_SESSION_ENV, harnessEnvToClear } from '../dsh/launch.js'
 import { launchScriptOf } from '../testing/launchScript.js'
+import { shellSingleQuote } from './shellQuote.js'
 
 // A write that stops part way, as on a full disk.
 const disk = vi.hoisted(() => ({ full: false }))
@@ -797,14 +798,54 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
       current: () => true, prepareHooks: async () => true, permission: async () => 'supported' }
     const moved: NativeLaunch = { ...own, movedConversation: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } }
 
-    it.runIf(process.platform !== 'win32')('has its variable exported once by the launch script, after the home, and nothing else changes', () => {
+    const engine = '"$harness_engine_bin" "$@"'
+
+    it.runIf(process.platform !== 'win32')('has its variable on the engine\'s own run alone, and nothing else of the script changes', () => {
       const script = (native: NativeLaunch): string => launchScriptOf(buildEngineLaunchArgv('claude', { native, resumeSessionId: 'abc' }, '/bin/zsh'))
-      const home = "export CLAUDE_CONFIG_DIR='/homes/b'\n", line = "export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG='1'\n"
-      expect(script(moved).split(line)).toHaveLength(2)
-      expect(script(moved)).toContain(home + line)
-      // A launch without the mark is the same bytes without that line: it neither sets nor clears the person's own.
-      expect(script(own)).toBe(script(moved).replace(line, ''))
+      const marked = `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG='1' ${engine}`
+      expect(script(moved).split(marked)).toHaveLength(2)
+      // The guard's held pane, the exit and the shell after it are an unmarked launch's, to the byte.
+      expect(script(own)).toBe(script(moved).replace(marked, engine))
       expect(script(own)).not.toContain('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG')
+    })
+
+    describe.runIf(process.platform !== 'win32').each(['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash'].filter(existsSync))('in %s', (real) => {
+      const folder = mkdtempSync(join(tmpdir(), 'harness-moved-'))
+      afterAll(() => rmSync(folder, { recursive: true, force: true }))
+      const says = (who: string): string => `printf '${who}=[%s]\\n' "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"\n`
+      const binary = join(folder, 'engine')
+      writeExecutable(binary, `#!/bin/sh\n${says('engine')}exit 3\n`)
+      // The person's shell: the real one for the launch, and once the engine has left, one that says what it was given.
+      const shell = join(folder, basename(real))
+      writeExecutable(shell, `#!/bin/sh\ncase "$*" in *harness-engine*) exec ${real} "$@";; esac\n${says('shell')}`)
+      const launched = (native: NativeLaunch, command: string): string[] => {
+        const argv = buildEngineLaunchArgv('claude', { native }, shell, undefined, undefined, NO_TMUX)
+        return [...argv.slice(0, argv.indexOf('harness-engine') + 1), command]
+      }
+      const environment = (value?: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, HOME: folder, ZDOTDIR: folder, TERM: 'xterm',
+        ...(value === undefined ? {} : { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: value }) })
+      // A pane: the hand-off to a shell needs a terminal on stdin.
+      const inPane = (native: NativeLaunch, value?: string): string[] => {
+        const argv = launched(native, binary), command = argv.map((arg) => shellSingleQuote(arg)).join(' ')
+        const out = execFileSync('script', process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-qec', command, '/dev/null'],
+          { encoding: 'utf8', env: environment(value), stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 })
+        return out.match(/(?:engine|shell)=\[\w*\]/g) ?? []
+      }
+
+      it('the shell after the engine does not have it', () => {
+        expect(inPane(moved)).toEqual(['engine=[1]', 'shell=[unset]'])
+        expect(inPane(own)).toEqual(['engine=[unset]', 'shell=[unset]'])
+      })
+
+      it('the shell after the engine has the person\'s own value again', () => {
+        expect(inPane(moved, '0')).toEqual(['engine=[1]', 'shell=[0]'])
+        expect(inPane(own, '0')).toEqual(['engine=[0]', 'shell=[0]'])
+      })
+
+      it('an engine that is not there still ends the pane with 127', () => {
+        const argv = launched(moved, join(folder, 'not-here'))
+        expect(spawnSync(argv[0], argv.slice(1), { env: environment(), stdio: 'ignore' }).status).toBe(127)
+      })
     })
 
     it('has it in the pane\'s environment on Windows, where no script exports it', () => {
