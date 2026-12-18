@@ -46,7 +46,8 @@
 // hook is told another question), `!permit <command>` asks permission to run a command the way
 // the engine does and runs it only if allowed, `!flood <KiB>` prints that much to the terminal, in
 // numbered lines, the way a build log or a long diff does, `!clear` starts a new conversation in the
-// same pane as Claude Code's `/clear` and Codex's `/new` do, `!compact` compacts the conversation as
+// same pane as Claude Code's `/clear` and Codex's `/new` do, `!resume <session id>` leaves it for another conversation of
+// its home as both CLIs' `/resume` does (with none by that id it says so and stays), `!compact` compacts the conversation as
 // `/compact` does (a real `/compact` (Claude Code) is written exactly as Claude Code writes it, with no turn) (and Claude Code then announces the same session again), `!goalloop <condition>`
 // (Claude Code) works on after its first stop because the /goal hook refused it (`!goalpause <condition>`:
 // refused, and the goal paused with no further output), `!compactmid` compacts in the
@@ -637,7 +638,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // shell it is launched in, whatever the daemon's own environment says. Unset (or Codex's the same as
   // the daemon's), everything is where it always was.
   const claudeHome = engine === 'claude' && process.env.CLAUDE_CONFIG_DIR ? process.env.CLAUDE_CONFIG_DIR : null
-  const ownCodexHome = engine === 'codex' && process.env.CODEX_HOME && process.env.CODEX_HOME !== config.codexHome ? process.env.CODEX_HOME : null
+  // Codex names its moved home, and so every rollout in it, by its real path (codex-rs `find_codex_home`).
+  const ownCodexHome = engine === 'codex' && process.env.CODEX_HOME && process.env.CODEX_HOME !== config.codexHome ? realpathSync(process.env.CODEX_HOME) : null
   const projectsDir = claudeHome ? join(claudeHome, 'projects') : config.claudeProjectsDir
   const codexHome = ownCodexHome ?? config.codexHome
   // The hooks this engine's settings carry, read once as it starts, where the real CLI reads them:
@@ -828,11 +830,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     // A `!clear` created this one already.
     void released(mine.release).then(() => { if (unwritten === mine) createLate() })
   }
-  let transcript = engine === 'claude'
-    ? claudeTranscript(sessionId)
-    : resumed && !fork && config.rolloutFor?.[resumed]
-      ? config.rolloutFor[resumed]
-      : join(codexHome, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${sessionId}.jsonl`)
+  const conversationFile = (id) => engine === 'claude' ? claudeTranscript(id)
+    : join(codexHome, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${id}.jsonl`)
+  let transcript = engine === 'codex' && resumed && !fork && config.rolloutFor?.[resumed] || conversationFile(sessionId)
   mkdirSync(dirname(transcript), { recursive: true })
   // A fork's conversation is a new one: its transcript is new too.
   if (lateTranscript && (!resumed || fork)) holdTranscript()
@@ -2040,28 +2040,36 @@ export async function run(engine, config = {}, { native = false } = {}) {
       await runHooks('SessionStart', { source: 'compact' })
       return
     }
-    if (prompt === '!clear') {
-      // The old conversation ends (its open turn first), a new id and transcript begin, and the engine
-      // says both through its hooks, as the real CLIs do.
-      if (open) await finish('(interrupted by a new conversation)')
-      await runHooks('SessionEnd', { reason: 'clear' })
+    const other = /^!resume (\S+)$/.exec(prompt)?.[1]
+    if (other && !existsSync(conversationFile(other))) {
+      say(`(no conversation ${other})\r\n`)
+      return
+    }
+    if (prompt === '!clear' || other) {
+      // The old conversation ends (its open turn first), a new id and transcript begin, or another conversation goes
+      // on, and the engine says both through its hooks, as the real CLIs do.
+      if (open) await finish(`(interrupted by ${other ? 'another' : 'a new'} conversation)`)
+      await runHooks('SessionEnd', { reason: other ? 'resume' : 'clear' })
       // The conversation that ended is on disk before the next begins.
       if (unwritten) createLate()
-      sessionId = randomUUID()
-      transcript = engine === 'claude'
-        ? claudeTranscript(sessionId)
-        : join(codexHome, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${sessionId}.jsonl`)
+      sessionId = other ?? randomUUID()
+      transcript = conversationFile(sessionId)
       mkdirSync(dirname(transcript), { recursive: true })
-      if (lateTranscript) holdTranscript()
-      else writeFileSync(transcript, '')
+      if (!other) {
+        if (lateTranscript) holdTranscript()
+        else writeFileSync(transcript, '')
+      }
       parent = null
       turn = 0
-      if (engine === 'codex') codex('session_meta', { id: sessionId, cli_version: version, cwd, source: 'cli' })
-      nameOwner(signedIn)
+      if (!other) {
+        if (engine === 'codex') codex('session_meta', { id: sessionId, cli_version: version, cwd, source: 'cli' })
+        nameOwner(signedIn)
+      }
       announceProcess()
-      say('(new conversation)\r\n')
-      if (lazySessionStart) lazyStart = 'clear'
-      else await runHooks('SessionStart', { source: 'clear' })
+      say(other ? `(resumed ${other})\r\n` : '(new conversation)\r\n')
+      const source = other ? 'resume' : 'clear'
+      if (lazySessionStart) lazyStart = source
+      else await runHooks('SessionStart', { source })
       return
     }
     if (config.submissionGate && /^!latestart\b/.test(prompt)) {
