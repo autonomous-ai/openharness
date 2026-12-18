@@ -22,8 +22,11 @@
  *   `BACKGROUND_CLOSE_MS` after its last answer, when it is closed whatever runs. An agent often leaves a server or a
  *   watcher running on purpose and a stale Hermes entry never ends, so without a ceiling it would stay open for ever.
  * - **Never the person's.** Neither touches a harness the person typed or pasted into from a window or the phone: it is
- *   theirs from then on, and kept so in `<data>/agent-cleanup.json` across restarts. A harness the person started is
- *   never one this may close: the core refuses (`CoreApi.agents.closeStarted`).
+ *   theirs from then on, and kept so in `<data>/agent-cleanup.json` across restarts. Nor one whose starter the person
+ *   kept as they closed it ("Only", #5704): the messages service writes that starter in `<data>/agent-cleanup-kept.json`
+ *   (lib/keptStarters.ts) before the close, and each try of a cascade reads it, not a watch that could come late; what
+ *   the try would have closed becomes theirs the same way. A harness the person started is never one this may close:
+ *   the core refuses (`CoreApi.agents.closeStarted`).
  *
  * A close keeps the conversation, as `harness close` does: the person can resume it, and `harness show` still reads its
  * answer. One that had not started a conversation has none to keep, and its line says so. One line in the log for each
@@ -36,6 +39,7 @@ import { env } from '../config/env.js'
 import type { AgentCleanupPort, CoreApi, CorePorts } from '../core/api.js'
 import { backgroundSaid } from '../lib/backgroundSaid.js'
 import type { AgentCloseResult } from '../lib/closeAgentService.js'
+import { forgetKeptStarters, readKeptStarters, type KeptStarter } from '../lib/keptStarters.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { atomicWriteFile } from '../lib/secureState.js'
@@ -141,6 +145,8 @@ function unanswered(reaches: readonly Reach[]): string {
 
 /** What one try of a starter's close closes: null when the core could not say which harnesses live. */
 type Pick = () => Promise<RegisteredSession[] | null>
+/** Whether the person kept [s] by [entry] as they closed its starter (#5704). */
+type KeptBy = (s: RegisteredSession, entry: KeptStarter) => boolean
 
 /** One run of a harness's process: a resume, a restore or a restart is another. */
 const incarnation = (s: RegisteredSession): string => `${s.agentId}|${s.processIdentity?.pid ?? ''}|${s.processIdentity?.startMarker ?? ''}`
@@ -180,7 +186,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   /** The closes of starters' harnesses whose last try the core could not say which harnesses live at, with that try and
    *  what was left open (null: no try could say yet): the next look tries again, with no timer of its own. Each goes at
    *  that look. */
-  let kept: Array<{ why: string; starters: number; pick: Pick; attempt: number; left: RegisteredSession[] | null }> = []
+  let kept: Array<{ why: string; starters: number; pick: Pick; keptBy: KeptBy; attempt: number; left: RegisteredSession[] | null }> = []
   /** The ledger those stops share, read again only when a file changed: each read is both files whole, up to 4 MB and
    *  13 ms, so a tab of 128 agents closing at once read apart held this process 1.7 s. Let go after the last. */
   let cascadeLedger: Ledger | null = null
@@ -215,6 +221,44 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       log(`[agent-cleanup] could not keep which harnesses the person joined: ${errorKind(error)}`)
     }
   }
+  /** [agentId] is the person's from now: neither a cascade nor the idle rule closes it. False: it was already. */
+  const markJoined = (agentId: string): boolean => {
+    if (joined.has(agentId)) return false
+    joined.set(agentId, now())
+    for (const oldest of joined.keys()) {
+      if (joined.size <= JOINED_MAX) break
+      joined.delete(oldest)
+    }
+    return true
+  }
+  /** Of [picked], those whose starter the person kept as they closed it ([keptBy] an entry) become theirs, and the
+   *  entries used are forgotten: each keeps once (#5704). The rest, to close; null when the file cannot be read now:
+   *  read as none, it would close what the person kept, so nothing closes. */
+  const keepKept = (picked: readonly RegisteredSession[], keptBy: KeptBy): RegisteredSession[] | null => {
+    const kept = readKeptStarters(core.dataDir, now())
+    if (!kept) return null
+    const rest: RegisteredSession[] = []
+    const used = new Set<KeptStarter>()
+    for (const s of picked) {
+      const by = kept.filter((entry) => keptBy(s, entry))
+      if (!by.length) {
+        rest.push(s)
+        continue
+      }
+      for (const entry of by) used.add(entry)
+      markJoined(s.agentId)
+    }
+    if (!used.size) return rest
+    save()
+    log(`[agent-cleanup] kept ${picked.length - rest.length} as the person's`)
+    try {
+      forgetKeptStarters(core.dataDir, [...used], now())
+    } catch (error) {
+      // Kept all the same: an entry left lapses within 24 hours, and until then only keeps what its starter started.
+      log(`[agent-cleanup] could not forget which harnesses the person kept: ${errorKind(error)}`)
+    }
+    return rest
+  }
 
   /** Closes [s] as the core lets this, whatever background commands it runs once [pastCeiling]; a close done is said. */
   const close = async (s: RegisteredSession, mode: 'idle' | 'now', why: string, pastCeiling = false): Promise<AgentCloseResult> => {
@@ -245,17 +289,19 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     }
   }
   /** Closes now what [starters] stopped starters started, as [pick] gives it at each try from try [first], of it only
-   *  what is still left open ([open], null until a try could say) once a try left some: each that would not close is
-   *  tried again a moment later, and said once the tries are spent. A try at which the core could not say which
-   *  harnesses live, the first too, keeps the close for the next look (`kept`), or counts what stayed open in one line if
-   *  it was the last: a minute gives the core time to come back, and one left open goes on working for no one. */
-  const closeTrying = async (why: string, starters: number, pick: Pick, first = 1, open: RegisteredSession[] | null = null): Promise<void> => {
+   *  what is still left open ([open], null until a try could say) once a try left some, but those [keptBy] says the
+   *  person kept: each that would not close, or all when the kept file could not be read, is tried again a moment later,
+   *  and said once the tries are spent. A try at which the core could not say which harnesses live, the first too, keeps
+   *  the close for the next look (`kept`), or counts what stayed open in one line if it was the last: a minute gives the
+   *  core time to come back, and one left open goes on working for no one. */
+  const closeTrying = async (why: string, starters: number, pick: Pick, keptBy: KeptBy, first = 1,
+    open: RegisteredSession[] | null = null): Promise<void> => {
     let left = open
     for (let attempt = first; ; attempt++) {
       const picked = await pick()
       if (!picked) {
         if (attempt < CASCADE_TRIES) {
-          kept.push({ why, starters, pick, attempt, left })
+          kept.push({ why, starters, pick, keptBy, attempt, left })
           return
         }
         // No harness is known when no try could say: its stopped starters are counted.
@@ -266,15 +312,20 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       // A retry is of those the last try left open: not one the person resumed since its close.
       const still = left
       const orphans = still ? picked.filter((s) => still.some((l) => l.agentId === s.agentId)) : picked
+      if (!orphans.length) return
+      // Read at each try: a keep written just before the close may land between two (#5704).
+      const closing = keepKept(orphans, keptBy)
       const refused: Array<[RegisteredSession, AgentCloseResult]> = []
       // One at a time: each close saves a screen and stops a process, and a starter may have several.
-      for (const s of orphans) {
+      for (const s of closing ?? []) {
         const result = await close(s, 'now', why)
         if (!result.closed) refused.push([s, result])
       }
-      left = refused.map(([s]) => s)
+      // A kept file that could not be read closed none: each is tried again.
+      left = closing ? refused.map(([s]) => s) : orphans
       if (!left.length || stopped) return
       if (attempt >= CASCADE_TRIES) {
+        if (!closing) log('[agent-cleanup] could not read which harnesses the person kept; closed none')
         for (const [s, result] of refused) failed(s, why, result)
         return
       }
@@ -290,7 +341,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     const parents = new Set([parentId])
     const latest = latestByChild(ledger)
     return live.filter((s) => !joined.has(s.agentId) && startedByOneOf(s, parents, latest))
-  })
+  },
+  // Kept by its agent id alone: this process does not know its computer's id, and one id names one agent (#5704).
+  (_s, entry) => entry.agentId === parentId)
 
   /** Tells each other computer [parentId] started harnesses on that it stopped, by each child's latest line, which names
    *  its starter. That computer closes them by its own record, as only it knows which of them the person typed into
@@ -374,7 +427,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
         // A line after the stop is a run its starter began since. Both times are the starter's computer's clock.
         return !!line && line.at < (stoppedAt.get(starterKey(line.by)) ?? 0)
       })
-    })
+    },
+    // Kept by the starter its latest line names, as that computer's `keep_children { from }` wrote it here (#5704).
+    (s, entry) => starterKey(latest.get(s.agentId)!.by) === starterKey(entry))
   }
   /** One read of the starters file: the stops not handled yet close what their starters started here. */
   const pass = async (): Promise<void> => {
@@ -443,7 +498,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       // Before the ask again, so what its close keeps waits for the next look.
       const due = kept
       kept = []
-      for (const { why, starters, pick, attempt, left } of due) await closeTrying(why, starters, pick, attempt + 1, left)
+      for (const { why, starters, pick, keptBy, attempt, left } of due) await closeTrying(why, starters, pick, keptBy, attempt + 1, left)
       await askAgain()
     } finally {
       looking = false
@@ -481,14 +536,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       const s = core.agents.resolve(id)
       // The person's own harness has nothing to keep; one not known here is the core's word (it sends only these).
       if (s && s.startedBy !== 'agent') return
-      const agentId = s?.agentId ?? id
-      if (joined.has(agentId)) return
-      joined.set(agentId, now())
-      for (const oldest of joined.keys()) {
-        if (joined.size <= JOINED_MAX) break
-        joined.delete(oldest)
-      }
-      save()
+      if (markJoined(s?.agentId ?? id)) save()
     },
     forgetTold: async (agentId) => {
       try {
