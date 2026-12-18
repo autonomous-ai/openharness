@@ -655,6 +655,16 @@ describe('the project clone of a large repository', () => {
     expect(await readFile(argv, 'utf8')).toMatch(/^-c core\.longpaths=true clone /)
     await rm(argv)
     await cloneRepository('https://github.com/owner/repo', join(root, 'b'), process.env, { git, platform: 'darwin' })
-    expect(await readFile(argv, 'utf8')).toMatch(/^clone /)
+    expect(await readFile(argv, 'utf8')).toMatch(/^clone --progress /)
   }, 20_000)
+
+  // `git -c … clone` sets it for that one command: the agent's own `git status` in the project then could not read its
+  // long files on Windows ("Filename too long"). Git keeps the setting on any platform, so it is read back here.
+  it('long paths stay on in the project, for every git that runs there later', async () => {
+    const origin = await originWithBranches(root)
+    await cloneRepository(`file://${origin}`, join(root, 'windows'), isolatedGit, { platform: 'win32' })
+    expect(gitIn(join(root, 'windows'), 'config', '--local', '--default', 'unset', 'core.longpaths')).toBe('true')
+    await cloneRepository(`file://${origin}`, join(root, 'mac'), isolatedGit, { platform: 'darwin' })
+    expect(gitIn(join(root, 'mac'), 'config', '--local', '--default', 'unset', 'core.longpaths')).toBe('unset')
+  }, 60_000)
 })

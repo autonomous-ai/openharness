@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,4 +58,48 @@ describe('Cancel, for real', () => {
     expect((await readdir(root)).filter(name => name.startsWith('.harness-clone-'))).toEqual([])
     expect(await readdir(root)).not.toContain('repo')
   }, 40_000)
+})
+
+/**
+ * What a large repository meets in the projects folder, on the real git and file system (Windows above all): a path over
+ * Windows' 260 characters. GitHub is a bare repository of the test's own (`insteadOf`), and git may speak `file` alone:
+ * nothing reaches the network.
+ */
+describe('A clone into place, for real', () => {
+  let root: string, env: NodeJS.ProcessEnv
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'harness-clone-place-'))
+    const config = join(root, 'gitconfig')
+    // Git for Windows reads `file://C:/…`, as its own tests name a local repository.
+    await writeFile(config, `[user]\n\tname = t\n\temail = t@example.com\n[url "file://${join(root, 'github').replace(/\\/g, '/')}/"]\n\tinsteadOf = https://github.com/\n`)
+    // Nothing of this machine's own configuration: a core.longpaths of its own would hide one the clone lacks.
+    env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' }
+  })
+  afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+  /** `https://github.com/o/repo` holding [path] alone, written straight into git's objects: no file of that path is ever
+   *  on disk here, where Windows could refuse it. */
+  function repositoryWith(path: string, content: string): void {
+    const bare = join(root, 'github', 'o', 'repo.git')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', bare], { env })
+    const git = (args: string[], input = '') => execFileSync('git', ['-C', bare, ...args], { env, input, encoding: 'utf8' }).trim()
+    for (const key of ['uploadpack.allowFilter', 'uploadpack.allowAnySHA1InWant']) git(['config', key, 'true'])
+    git(['update-index', '--add', '--cacheinfo', `100644,${git(['hash-object', '-w', '--stdin'], content)},${path}`])
+    git(['update-ref', 'refs/heads/main', git(['commit-tree', git(['write-tree']), '-m', 'first'])])
+  }
+  const stagings = async () => (await readdir(root)).filter(name => name.startsWith('.harness-clone-'))
+
+  it('a path over 260 characters is cloned, moved into place, and read by git afterwards', async () => {
+    const path = ['a'.repeat(150), 'b'.repeat(150), 'deep.txt']
+    repositoryWith(path.join('/'), 'deep\n')
+    const destination = join(root, 'repo')
+    expect(join(destination, ...path).length).toBeGreaterThan(260)
+    await expect(cloneRun({ destination, repository: 'o/repo', url: 'https://github.com/o/repo' }, () => {}, { env }).done)
+      .resolves.toMatchObject({ cwd: destination })
+    expect(await readFile(join(destination, ...path), 'utf8')).toBe('deep\n')
+    expect(await stagings()).toEqual([])
+    // The agent's and the person's own git, later: the file is there and unchanged, never deleted or "Filename too long".
+    const { status, stdout, stderr } = spawnSync('git', ['-C', destination, 'status', '--porcelain'], { env, encoding: 'utf8' })
+    expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' })
+  }, 60_000)
 })
