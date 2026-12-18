@@ -3103,7 +3103,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** Each agent's card on the dials: one question an agent, as a card here (notices.ts faces). */
   const remoteFaces = new Map<string, RemoteCard>()
   const remoteId = (card: RemoteCard): string => `${SHOWN_ONLY_PREFIX}${card.row}`
-  const remoteWait = ({ row }: RemoteCard | RemoteRow): string => `remote:${row}`
+  /** The key its ring is counted under: its own row's, but a quota stop's is its agent's, as one stop there is one need
+   *  (Decision 8). Named by the agent's id on its own computer, which is the same wherever its rows hang here. */
+  const remoteWait = ({ row, kind, agent }: RemoteCard | RemoteRow): string => kind === 'quota' ? `remote:quota:${agent.id}` : `remote:${row}`
   const machineName = (machineId: string): string => machines.find(machineId)?.name || 'that computer'
   /** That agent's newest card, none while its question from there is open. */
   const remoteFace = (agentId: string): RemoteCard | undefined =>
@@ -3192,37 +3194,43 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** The rows a Reply is on its way for: one answer a card at a time, from whichever dial, as a card's here. */
   const remoteSending = new Set<string>()
-  /** A Reply on that card, pinned as a card here is. Its computer quotes its line and sends the words, so only its row and
-   *  agent are read here; its engine is unread, as no Clarify is offered. */
-  const remotePin = (row: string, agentId: string): PinAnswer => {
-    const card = remote.card(row)
-    if (!card || card.agentId !== agentId) return { ok: false, why: 'gone' }
-    if (remoteSending.has(row)) return { ok: false, why: 'sending' }
-    return { ok: true, pin: { id: row, agentId, engine: card.agent.engine ?? 'claude', session: '', line: card.line, at: card.at } }
+  /** The card or row of that id goes from the dials here, as the person's. */
+  const remoteDone = (row: string): void => {
+    if (!remote.done(row)) remote.remoteRowDone(row)
   }
-  /** The words of a Reply go to the card's computer, which sends them as its own dial's Reply and says how it went. Sent or
-   *  held, the card goes here as a local Reply's does; not sent, it stays, to try again. Never thrown into the dial. */
+  /** A Reply on that card, or on a row with one, a quota stop's (#5683), pinned as a card here is. Its computer quotes a
+   *  card's line and sends the words, so only its row and agent are read here; its engine is unread, as no Clarify is
+   *  offered. */
+  const remotePin = (row: string, agentId: string): PinAnswer => {
+    const held = remoteHeld(row)
+    if (!held || held.agentId !== agentId || ('act' in held && held.act !== 'v')) return { ok: false, why: 'gone' }
+    if (remoteSending.has(row)) return { ok: false, why: 'sending' }
+    return { ok: true, pin: { id: row, agentId, engine: held.agent.engine ?? 'claude', session: '', line: held.line, at: held.at } }
+  }
+  /** The words of a Reply go to the computer of that card or row, which sends them as its own dial's Reply and says how it
+   *  went. Sent or held, it goes here as a local Reply's does; not sent, it stays, to try again. Never thrown into the
+   *  dial. */
   const remoteReply = async (pin: ReplyPin, words: string): Promise<SendOutcome> => {
-    const card = remote.card(pin.id)
-    if (!card) return { ok: false, message: 'Answered elsewhere.' }
+    const held = remoteHeld(pin.id)
+    if (!held) return { ok: false, message: 'Answered elsewhere.' }
     if (remoteSending.has(pin.id)) return { ok: false, message: 'Still sending.' }
     remoteSending.add(pin.id)
-    rung((rings) => rings.acted(card.agentId))
+    rung((rings) => rings.acted(held.agentId))
     try {
-      const told = parseNoticeAnswerOutcome(await noticeAsk(card.machineId, 'notice_answer', { id: card.id, reply: words }, NOTICE_POST_WAIT_MS))
+      const told = parseNoticeAnswerOutcome(await noticeAsk(held.machineId, 'notice_answer', { id: held.id, reply: words }, NOTICE_POST_WAIT_MS))
       if (told?.outcome === 'sent' || told?.outcome === 'held') {
-        part.call('dial', () => remote.done(card.row))
+        part.call('dial', () => remoteDone(held.row))
         return told.outcome === 'held' ? { ok: true, queued: true } : { ok: true }
       }
       // Its computer holds it no more: it goes here too, never to be tried again.
       if (told?.outcome === 'closed') {
-        part.call('dial', () => remote.done(card.row))
+        part.call('dial', () => remoteDone(held.row))
         return { ok: false, message: 'Answered elsewhere.' }
       }
       return { ok: false, message: told?.message ?? 'Not sent. Try again.' }
     } catch (error) {
       log(`[device] notice · answer · failed · ${errorKind(error)}`)
-      return { ok: false, message: `Not sent: ${machineName(card.machineId)} did not answer.` }
+      return { ok: false, message: `Not sent: ${machineName(held.machineId)} did not answer.` }
     } finally {
       remoteSending.delete(pin.id)
     }
@@ -3233,7 +3241,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const held = remoteHeld(row)
     if (!held) return false
     rung((rings) => rings.acted(held.agentId))
-    if (!remote.done(row)) remote.remoteRowDone(row)
+    remoteDone(row)
     void noticeAsk(held.machineId, 'notice_answer', { id: held.id, close: true }, NOTICE_POST_WAIT_MS)
       .catch((error: unknown) => log(`[device] notice · close · failed · ${errorKind(error)}`))
     return true
@@ -4662,11 +4670,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     log(`[device] quota · ${engine} · ${stop.kind} · ${said}`)
     // Its turn's one ring, from where the agent runs, so the order of this and its turn's card cannot change it, and the
     // person with it as at its error's ring (failedRing): an outside agent's rule, else its tile on the window in front. A
-    // quiet row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4).
-    if (said === 'rang') {
+    // quiet row rings nothing but names the kind of a ring that turn's error made (the ring counts, decided question 4), and
+    // so does one that rings only on a dial elsewhere, whose computer counts that ring (#5683, Decision 8).
+    if (said === 'rang' && dialOn) {
       const entry = rowEntries.get(agentId)
       rung((rings) => rings.failedRang(agentId, ring, 'quota', entry ? outsidePresent(entry) : alreadyOnScreen(agentId)))
-    } else if (said === 'quiet') rung((rings) => rings.failedKind(agentId, 'quota'))
+    } else if (said !== 'same') rung((rings) => rings.failedKind(agentId, 'quota'))
     if (said === 'same') return line
     // Its turn's card was told the dials already, within QUOTA_TURN_MS, or none of its turn was or is to come (no turn under
     // way: a report past its window, or of a turn the dials never heard): the row takes its place (one entry and one ring

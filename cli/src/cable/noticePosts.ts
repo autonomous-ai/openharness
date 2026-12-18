@@ -6,7 +6,7 @@
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
 import { codeOrLength } from '../lib/log.js'
-import { DIALOG_ROW_ID, STOPPED_ROW_ID, type NeedRow } from './needs.js'
+import { DIALOG_ROW_ID, QUOTA_ROW_ID, STOPPED_ROW_ID, type NeedRow } from './needs.js'
 import {
   NOTICE_CARDS_MAX, parseNoticePostAnswer, parseRowCard, type NoticePostAnswer, type NoticePostCard, type NoticeRowCard,
   type NoticeSync, type NoticeSyncAnswer, type RowKind,
@@ -338,6 +338,7 @@ function rowOutcome(answer: NoticePostAnswer | string, id: string): string {
  *  added as its parity test passes (#5683). */
 export function rowKindOf({ id }: NeedRow): RowKind | undefined {
   if (STOPPED_ROW_ID.test(id)) return 'stopped'
+  if (QUOTA_ROW_ID.test(id)) return 'quota'
   return DIALOG_ROW_ID.test(id) ? 'dialog' : undefined
 }
 
