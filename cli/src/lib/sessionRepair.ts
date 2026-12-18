@@ -22,7 +22,7 @@ import { identityBytes, identityEntries, identityFile, identityHead, identityLin
 import { sessionIdentityMetaOf } from '../engines/sessionFiles.js'
 import { exactTranscript, exactWorkspaces } from '../engines/kit/exactTranscript.js'
 import { readSessionHeader } from '../engines/kit/sessionIdentity.js'
-import { sessionStoreContracts, sessionStoreOf } from '../engines/sessionStoreContracts.js'
+import { sessionStoreContracts, sessionStoreOf, type SessionStoreEngine } from '../engines/sessionStoreContracts.js'
 import type { AgentEngine } from '../engines/types.js'
 import { HERMES_HOMES, HERMES_HISTORY_ID_RE, HERMES_SOURCE, hermesCreatedSourceSql, hermesIdSql, hermesSourceSql, hermesTextSql } from '../engines/hermes/contract.js'
 import { readStorePool } from '../engines/kit/storePool.js'
@@ -36,7 +36,7 @@ import { utf8Bytes } from './sqlitePage.js'
 import { sqliteReadAll, type SqliteParam } from './sqliteRead.js'
 import { sqlitePreflightMessage } from './sqliteAvailability.js'
 import { startMarkerMs } from './processProof.js'
-import { nativeSessionRoots } from './engineHomes.js'
+import { homeHolding, movedHomes, nativeSessionRoots, sessionClaudeHome, sessionCodexHome } from './engineHomes.js'
 import { nativeOpenFileSession, type NativeConversationOptions } from './nativeConversation.js'
 import type { ProcessIdentity } from './terminalTypes.js'
 import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
@@ -640,13 +640,13 @@ async function agySession(pid: number): Promise<RepairedSession | null> {
  * of a session this machine never wrote (or one that was deleted) binds nothing.
  *
  * `claudeHome`, the Claude Code home its row names, is searched alone: a conversation that went on in another home
- * leaves its copy, under the same id, in the one it left. `null` (no home named) is every known home, as is none, and
- * a copy in two of them is unavailable, never a guess.
+ * leaves its copy, under the same id, in the one it left. For a row that names none, `transcriptPath` is the file it
+ * knew (`ownTranscriptRoots`). With neither it is every known home, and a copy in two is unavailable, never a guess.
  */
 export async function findResumedTranscript(
   engine: AgentEngine,
   sessionId: string,
-  opts?: { codexHome?: string; cwd?: string; claudeHome?: string | null },
+  opts?: { codexHome?: string; cwd?: string; claudeHome?: string | null; transcriptPath?: string | null },
 ): Promise<string | null> {
   if (engine === 'pi') {
     // Pi allocates an ID before its first reply creates the file. Look up that
@@ -679,11 +679,27 @@ export async function findResumedTranscript(
   // Only the default folders were looked in, so a resume typed into a pane for a conversation in a moved home
   // found no file and never bound, though the registry would have taken it.
   const roots = repairRoots(engine, opts?.codexHome)
-  const found = await transcriptUnder(engine, sessionId, roots)
+  const [own, then] = opts?.transcriptPath && !opts.codexHome ? ownTranscriptRoots(engine, opts.transcriptPath, roots) : [roots, []]
+  const found = await transcriptUnder(engine, sessionId, own) ?? await transcriptUnder(engine, sessionId, then)
   if (repairRoots(engine, opts?.codexHome).join('\0') !== roots.join('\0')) {
     throw new IdentityReadUnavailable('the known session homes changed during exact lookup')
   }
   return found
+}
+
+/**
+ * Where the conversation of a row that names no home is looked for, once the file it knew at [path] is gone: the home
+ * that held it, and only then the home a launch that names none runs in now, for a person who moved their engine's whole
+ * folder. A resume of this row opens no other home, so a copy in one is what the conversation left there when it moved.
+ * All of [roots] at once for a path in no known home.
+ */
+function ownTranscriptRoots(engine: AgentEngine, path: string, roots: string[]): [own: string[], then: string[]] {
+  const home = homeHolding(engine, path, [...movedHomes(engine), null])
+  if (home === undefined) return [roots, []]
+  const { folder } = sessionStoreContracts[engine as SessionStoreEngine].sessions.moved
+  const own = home === null ? roots[0]! : join(home, folder)
+  const launch = join(engine === 'claude' ? sessionClaudeHome({}) : sessionCodexHome({}), folder)
+  return [[own], roots.filter(root => root === launch && root !== own)]
 }
 
 /** The one file of conversation `sessionId` in these sessions folders, found as the engine's store declares. */

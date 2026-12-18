@@ -36,7 +36,7 @@ export async function captureResumeIdentity(session: RegisteredSession, platform
       const path = verifiedPath(session.sessionId, session.transcriptPath)
       if (path) return path === session.transcriptPath ? session : { ...session, transcriptPath: path }
     }
-    const transcriptPath = await findResumedTranscript(session.engine, session.sessionId, options)
+    const transcriptPath = await findResumedTranscript(session.engine, session.sessionId, { ...options, transcriptPath: session.transcriptPath ?? undefined })
     const path = transcriptPath && verifiedPath(session.sessionId, transcriptPath)
     if (path) return { ...session, transcriptPath: path }
     if (session.engine === 'pi' && !session.transcriptPath) return session
