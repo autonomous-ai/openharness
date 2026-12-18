@@ -547,7 +547,7 @@ this computer included. The rest of the app is used while it clones.
   it and opens New Harness on Existing folder, with the same machine and agent.
 - A restart brings the tile back where it was and asks the machine how its start
   went; a start the machine no longer knows reads `This start is no longer on
-  Studio.` with Retry. Tiles are within the desk's 20 per tab.
+  Studio.` with Retry. Tiles are within the desk's 128 per tab.
 
 ## Phone
 

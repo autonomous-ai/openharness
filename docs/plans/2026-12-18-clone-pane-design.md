@@ -278,7 +278,7 @@ In the same PR:
 | Diagnostic kept | 8 KB of stderr per clone (unchanged); probe stdout ≤ 64 KB, discarded |
 | Ended clone kept for watchers | 60 s |
 | Cancel | kill, then `close` waited ≤ 10 s, then the staging removed |
-| Clone tiles | within the desk's 20 panes per tab (`deskMaxPanes`) |
+| Clone tiles | within the desk's 128 panes per tab (`deskMaxPanes`) |
 
 - Hot paths: none. No terminal I/O, connection or rendering path changes. The bar repaints only on a new answer (≤ 1/s).
 - An idle daemon does no work: no timer runs with no clone. A running clone keeps today's one pack look every 5 s.
