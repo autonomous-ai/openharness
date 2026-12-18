@@ -20477,6 +20477,12 @@ class AppNotifier extends ChangeNotifier {
     });
   }
 
+  /// [pane]'s key among its tab's desk tiles ([DeskTab.tiles]), or null for
+  /// one the desk does not hold (a viewer, an empty tile).
+  static String? _deskKeyOf(TerminalPane pane) => pane.agentId == null
+      ? _deskCloneOf(pane)?.key
+      : '${pane.machineId}\u0000${pane.agentId}';
+
   /// The tab's layout as the desk holds it: the chosen presets and the
   /// arrangements the window keeps (`paneSizes`), tiles as fractions. Both
   /// are for up to [deskMaxArrangedTiles] panes only, which a desk from
@@ -20730,12 +20736,29 @@ class AppNotifier extends ChangeNotifier {
             nameIsCustom: tab.nameIsCustom,
             panes: panes,
             layout: synced?.layout,
-            clones: tab.clones,
+            clones: _clonesAmong(tab, panes),
           ),
         );
       }
     }
     return projection;
+  }
+
+  /// [tab]'s clones, each at its place among [panes], the agents of the tab
+  /// that are written, and the clones.
+  static List<DeskCloneRef> _clonesAmong(DeskTab tab, List<DeskPaneRef> panes) {
+    final written = panes.toSet();
+    var place = 0;
+    final clones = <DeskCloneRef>[];
+    for (final tile in tab.tiles) {
+      switch (tile) {
+        case DeskPaneRef():
+          if (written.contains(tile)) place++;
+        case DeskCloneRef():
+          clones.add(tile.at(place++));
+      }
+    }
+    return clones;
   }
 
   Future<void> _deskFlush() async {
@@ -21000,10 +21023,9 @@ class AppNotifier extends ChangeNotifier {
               when !wantedClones.contains(clone.key))
             pane,
       ];
-      String keyOf(TerminalPane p) => '${p.machineId}\u0000${p.agentId}';
-      for (var i = 0; i < tab.panes.length; i++) {
-        final ref = tab.panes[i];
-        if (swarm.panes.any((p) => keyOf(p) == ref.key)) continue;
+      final tiles = tab.tiles;
+      for (final ref in tab.panes) {
+        if (swarm.panes.any((p) => _deskKeyOf(p) == ref.key)) continue;
         // The agent fills its clone tile in place: same tile, same place.
         final filling = existingPanes.containsKey(ref.key)
             ? null
@@ -21031,15 +21053,16 @@ class AppNotifier extends ChangeNotifier {
         // Another account's harness the desk carries is a Share pane at once,
         // not an "Open here" tile until the next inventory (seam 2).
         _bindShared(pane);
-        // After the agent pane the desk lists before it, whatever else (a
-        // viewer, an empty tile) sits between; at the end when it is first.
-        final after = i == 0
-            ? -1
-            : swarm.panes.indexWhere((p) => keyOf(p) == tab.panes[i - 1].key);
-        swarm.panes.insert(
-          after < 0 && i > 0 ? swarm.panes.length : after + 1,
-          pane,
-        );
+        // After the tile the desk lists before it (an agent, or a clone this
+        // window shows), whatever else (a viewer, an empty tile) sits between;
+        // in front when it is first.
+        var after = -1;
+        for (final tile in tiles) {
+          if (tile.key == ref.key) break;
+          final at = swarm.panes.indexWhere((p) => _deskKeyOf(p) == tile.key);
+          if (at >= 0) after = at;
+        }
+        swarm.panes.insert(after + 1, pane);
         swarm.focusedPaneId ??= pane.id;
       }
       _placeDeskClones(swarm, tab, leaving);
@@ -21047,31 +21070,36 @@ class AppNotifier extends ChangeNotifier {
         swarm.remove(pane);
         released.add(pane);
       }
-      // Order among the agent panes: the desk's, but only where the desk's own
-      // order moved since this window last agreed with it. The panes keep
-      // their slots (so their sizes) and everything that is not an agent pane
-      // stays exactly where it was; a pin follows its pane, as it does on a
-      // local drag.
+      // Order among the desk's tiles, agents and clones: the desk's, but only
+      // where the desk's own order moved since this window last agreed with
+      // it. The panes keep their slots (so their sizes) and everything that is
+      // not a desk tile stays exactly where it was; a pin follows its pane, as
+      // it does on a local drag. A clone followed only in part (its place kept
+      // as this window had it) was written back, and the window that moved it
+      // wrote it again, without end (#5664).
+      final byKey = {for (final p in swarm.panes) ?_deskKeyOf(p): p};
       final wantedOrder = [
-        for (final ref in tab.panes)
-          if (swarm.panes.any((p) => keyOf(p) == ref.key)) ref.key,
+        for (final ref in tiles)
+          if (byKey.containsKey(ref.key)) ref.key,
       ];
-      final known = believedById[tab.id]?.panes.map((p) => p.key).toSet();
-      final knownOrder = known == null
+      final knownTiles = believedById[tab.id]?.tiles;
+      final known = knownTiles?.map((t) => t.key).toSet();
+      final knownOrder = knownTiles == null
           ? null
           : [
-              for (final ref in believedById[tab.id]!.panes)
+              for (final ref in knownTiles)
                 if (wantedOrder.contains(ref.key)) ref.key,
             ];
       final moved =
           knownOrder == null ||
           !_sameKeys(knownOrder, wantedOrder.where(known!.contains).toList());
       if (moved) {
+        // Not the slot of an agent the desk no longer has, kept here while its
+        // close is pending.
         final slots = <int>[];
         for (var i = 0; i < swarm.panes.length; i++) {
-          if (swarm.panes[i].agentId != null) slots.add(i);
+          if (wantedOrder.contains(_deskKeyOf(swarm.panes[i]))) slots.add(i);
         }
-        final byKey = {for (final p in swarm.panes) keyOf(p): p};
         final inOrder = [for (final k in wantedOrder) byKey[k]!];
         if (slots.length == inOrder.length) {
           final pinnedAt = <TerminalPane, int>{};
@@ -21219,8 +21247,9 @@ class AppNotifier extends ChangeNotifier {
       for (final pane in swarm.panes)
         if (_deskCloneOf(pane) case final clone?) clone.key,
     };
-    for (final ref in tab.clones) {
-      if (held.contains(ref.key)) continue;
+    final tiles = tab.tiles;
+    for (final (index, ref) in tiles.indexed) {
+      if (ref is! DeskCloneRef || held.contains(ref.key)) continue;
       final retried = leaving
           .where(
             (p) =>
@@ -21249,19 +21278,10 @@ class AppNotifier extends ChangeNotifier {
           },
         ),
       );
-      // Before the desk tile now at its place, or at the end.
-      var place = 0;
-      var at = swarm.panes.length;
-      for (var i = 0; i < swarm.panes.length; i++) {
-        final other = swarm.panes[i];
-        if (other.agentId == null && other.clone == null) continue;
-        if (place == ref.index) {
-          at = i;
-          break;
-        }
-        place++;
-      }
-      swarm.panes.insert(at, pane);
+      // Before the first tile the desk lists after it, or at the end.
+      final after = {for (final tile in tiles.skip(index + 1)) tile.key};
+      final at = swarm.panes.indexWhere((p) => after.contains(_deskKeyOf(p)));
+      swarm.panes.insert(at < 0 ? swarm.panes.length : at, pane);
       swarm.focusedPaneId ??= pane.id;
       _followClone(pane, resume: true);
     }
