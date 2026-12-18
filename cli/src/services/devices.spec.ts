@@ -33034,6 +33034,26 @@ describe('the cards between computers of one account', () => {
     expect(fleetCalls('readList')).toHaveLength(1)
   })
 
+  it('takes a dial host\'s word that its dial is out after its sync, though the list was just read (#5597)', async () => {
+    const { listener, requests, core } = await home([])
+    const { machines } = seen.fleet!.deps
+    // The fleet's own read (fleet.ts readList): none, as the list is under 45 s old.
+    seen.fleet!.answers.readList = () => { void machines.refresh({ maxAgeMs: 45_000 }) }
+    const asked = hostsTake(() => ({ ok: true, answer: { taken: [], limited: [], dial: false } }))
+    vi.mocked(core.account.machines).mockClear()
+    // Studio's dial was pulled as its sync came; then a late copy of that sync comes. Each time its answer to the next
+    // notice says so, and nothing is posted to it after.
+    for (const sent of [1, 2]) {
+      await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)
+      seen.fleet!.calls.length = 0
+      expect(await listener.notice(ASK)).toEqual({ result: 'no dial', missed: ['Studio'] })
+      expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]])
+      expect(listener.notice(ASK)).toEqual({ result: 'no dial' })
+      expect(posts(asked)).toHaveLength(sent)
+    }
+    expect(core.account.machines).not.toHaveBeenCalled()
+  })
+
   it('holds the send-only lane again each time the devices connect to the core (#5597, the real check)', async () => {
     // The real B: its devices read Studio's dial in machines.json at their start and held the lane 5 ms before they were
     // connected to the core, whose token the lane reads: TOKEN_UNAVAILABLE, and nothing held it again.

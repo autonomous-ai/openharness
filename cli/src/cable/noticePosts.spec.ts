@@ -25,12 +25,14 @@ interface Ask {
 function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[] = []) {
   const asks: Ask[] = []
   const logs: string[] = []
+  const noDial: string[] = []
   const state = { hosts }
   const posts = new NoticePosts({
     hosts: () => state.hosts,
     ask: (machineId, type, payload, timeoutMs) => new Promise((resolve, reject) => {
       asks.push({ machineId, type, payload, timeoutMs, answer: resolve, fail: reject })
     }),
+    noDial: (machineId) => noDial.push(machineId),
     open: () => open,
     self: () => SELF,
     now: () => Date.now(),
@@ -50,7 +52,7 @@ function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[]
     void posts.post(c).then((result) => { seen.result = result })
     return seen
   }
-  return { posts, asks, logs, state, to, closes, post }
+  return { posts, asks, logs, noDial, state, to, closes, post }
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0)
@@ -103,12 +105,17 @@ describe('NoticePosts', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('says the list is stale when a host answers it has no dial', async () => {
-    const t = setup()
+  it('names each host that answers it has no dial, one heard after another took the card too', async () => {
+    const t = setup([A, C, D])
     const seen = t.post()
     t.to(A.machineId)[0].answer({ taken: [], limited: [], dial: false })
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect(seen.result).toEqual({ taken: false, limited: false, missed: ['Studio', 'Laptop'], stale: true })
+    t.to(C.machineId)[0].answer(took(ID))
+    await flush()
+    expect(seen.result).toMatchObject({ taken: true, missed: ['Studio', 'Desk'] })
+    expect(t.noDial).toEqual([A.machineId])
+    t.to(D.machineId)[0].answer({ taken: [], limited: [], dial: false })
+    await flush()
+    expect(t.noDial).toEqual([A.machineId, D.machineId])
   })
 
   it('closes a card at a host that takes it after a no dial', async () => {

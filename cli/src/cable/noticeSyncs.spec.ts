@@ -264,9 +264,10 @@ describe('NoticeSyncs', () => {
     h.syncs.attached()
     h.asks[0].answer(answer)
     await settled()
-    // Unplugged and in again, twice, inside B's minute: B is asked nothing before it is over.
+    // Unplugged and in again, twice, and B come online, inside B's minute: B is asked nothing before it is over.
     h.at(10_000)
     h.syncs.attached()
+    h.syncs.online(B)
     h.syncs.attached()
     h.at(59_999)
     h.syncs.alive(B)

@@ -733,6 +733,23 @@ describe('a turn, delivered and said so', () => {
     expect(local.sendTurn).toHaveBeenCalledTimes(1)
   })
 
+  // What a replug inside another computer's minute waits for (noticeSyncs.ts): its next answer. The dial's tick, once a
+  // second, reads the list; a computer with no agents is asked again as any other.
+  it('asks a ready computer with no agents for its list again every 5 s of the dial\'s ticks (#5597)', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      const { link, fleet } = laneOf()
+      const at: number[] = []
+      link.rpc.mockImplementation(async () => { at.push(Date.now() - 1_000_000); return { agents: [] } })
+      const router = new FleetRouter(localOf(), fleet)
+      for (let second = 0; second <= 20; second++) {
+        await router.listAgentsFlat()
+        await vi.advanceTimersByTimeAsync(1_000)
+      }
+      expect(at).toEqual([0, 5_000, 10_000, 15_000, 20_000])
+    } finally { vi.useRealTimers() }
+  })
+
   it('times each local agent by its transcript, else its last hook, and skips one with neither', async () => {
     vi.mocked(transcriptActivityAt).mockImplementation(async (path) => (path === '/t' ? 500 : null))
     const at = (agentId: string, over: object) => ({ ...session(agentId, 1, 'claude'), ...over }) as unknown as RegisteredSession
