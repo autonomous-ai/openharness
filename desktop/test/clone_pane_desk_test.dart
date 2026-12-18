@@ -2,6 +2,8 @@
 // Desktop of the person's shows it in that tab and follows it, Cancel works
 // from any of them, and the agent fills the same tile everywhere. Only the
 // Desktop that pressed Start brings it to front.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/state/app_state.dart';
@@ -13,6 +15,19 @@ import 'support/desk_api.dart';
 import 'support/slow_clone_machine.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
+
+/// A desk that answers no write past [most], so a window that writes without
+/// end fails its test rather than hanging it.
+class _BoundedDesk extends DeskApi {
+  static const most = 50;
+
+  @override
+  Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) {
+    if (batches.length < most) return super.deskOps(ops);
+    batches.add(ops);
+    return Completer<Map<String, dynamic>?>().future;
+  }
+}
 
 /// One of the person's Desktops on [desk], with its own fake of machine `m`.
 Future<(AppNotifier, SlowCloneMachine)> _desktop(
@@ -99,6 +114,18 @@ void _move(AppNotifier app, String tile, int by) {
   app.focusPane(app.panes[_order(app, app.activeSwarmId).indexOf(tile)].id);
   app.movePaneBy(by);
 }
+
+/// What a machine answers for a start whose agent is made.
+Map<String, dynamic> _created(Object? creationId) => {
+  'creationId': creationId,
+  'state': 'created',
+  'agent': {
+    'id': 'big',
+    'name': 'big-repo',
+    'engine': 'codex',
+    'terminalAvailable': true,
+  },
+};
 
 String _creationId(int n) =>
     'c${n.toString().padLeft(4, '0')}'.padRight(32, 'x');
@@ -384,4 +411,76 @@ void main() {
       expect(desk.batches, hasLength(settled), reason: 'settled for good');
     });
   }
+
+  testWidgets('a clone back on the desk after its agent filled the tile (a '
+      'write sent again, its first answer lost): the tab keeps the agent '
+      'once, and the desk is left alone', (tester) async {
+    final desk = _BoundedDesk();
+    final (:a, :b, :ma, mb: _, :tabId) = await _cloningOnTwo(tester, desk);
+    final entry = desk.tab(tabId)!.clones.single;
+    ma.clones.single.$2.complete(_created(entry.creationId));
+    await tester.pump();
+    await _sync(tester, a);
+    expect(_order(a, tabId), ['a0', 'big']);
+
+    await desk.deskOps([
+      {'op': 'clone.add', 'tabId': tabId, ...entry.toJson()},
+    ]);
+    await _sync(tester, a);
+    expect(_order(a, tabId), ['a0', 'clone', 'big']);
+    ma.statuses.last.$2.complete(_created(entry.creationId));
+    for (var round = 0; round < 3; round++) {
+      await _sync(tester, a);
+      await _sync(tester, b);
+    }
+    expect(_order(a, tabId), ['a0', 'big']);
+    expect(_order(b, tabId), ['a0', 'big']);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    expect(
+      ma.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+      isEmpty,
+    );
+    final settled = desk.batches.length;
+    await _sync(tester, a);
+    await _sync(tester, b);
+    expect(desk.batches, hasLength(settled));
+  });
+
+  testWidgets('A and B hear the agent is made at once: one pane each, at the '
+      "tile's place, and one on the desk", (tester) async {
+    final desk = DeskApi();
+    final (:a, :b, :ma, :mb, :tabId) = await _cloningOnTwo(tester, desk);
+    final tileA = _cloneTile(a, tabId)!, tileB = _cloneTile(b, tabId)!;
+    final id = desk.tab(tabId)!.clones.single.creationId;
+    final before = desk.batches.length;
+    // Neither write lands before both have heard.
+    final gate = desk.writeGate = Completer<void>();
+    ma.clones.single.$2.complete(_created(id));
+    mb.statuses.single.$2.complete(_created(id));
+    await tester.pump();
+    await tester.pump();
+    expect(tileA.agentId, 'big');
+    expect(tileB.agentId, 'big');
+    expect(desk.batches.length - before, 2, reason: 'both writes are out');
+    desk.writeGate = null;
+    gate.complete();
+    for (var round = 0; round < 3; round++) {
+      await _sync(tester, a);
+      await _sync(tester, b);
+    }
+    for (final (app, tile) in [(a, tileA), (b, tileB)]) {
+      expect(_order(app, tabId), ['a0', 'big']);
+      expect(app.swarms.firstWhere((t) => t.id == tabId).panes[1], same(tile));
+    }
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0', 'big']);
+    expect(
+      [
+        for (final op in desk.batches.skip(before).expand((ops) => ops))
+          if (op['op'] != 'tab.layout') op['op'],
+      ],
+      ['clone.remove', 'pane.add', 'clone.remove', 'pane.add'],
+      reason: 'the same fill twice, nothing after',
+    );
+  });
 }
