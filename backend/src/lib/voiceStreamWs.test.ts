@@ -510,7 +510,108 @@ describe('metering', () => {
     expect(done.text).toBe(WORDS)
     expect(rows()).toEqual({ 0: 'released 10000' })
     expect(m.record).not.toHaveBeenCalled()
-    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'quota_race' })])
+    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'quota_race', unpaidMs: 64 })])
+  })
+
+  /** Holds slice 0's reserve until the returned function is called. */
+  function holdFirstSlice(): () => void {
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => { open = resolve })
+    const reserve = m.reserve.getMockImplementation()!
+    m.reserve.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[2]).endsWith('-0')) await gate
+      return reserve(...args)
+    })
+    return open
+  }
+
+  it('a slice still being reserved when the daemon closes is released, never left pending', async () => {
+    const open = holdFirstSlice()
+    const daemon = await ready()
+    await speak(daemon, pcm(32))
+    daemon.text({ type: 'close' })
+    await daemon.ended()
+    open()
+    await settled()
+    expect(rows()).toEqual({ 0: 'released 10000' })
+  })
+
+  it('a slice still being reserved at done is settled with the rest', async () => {
+    const open = holdFirstSlice()
+    const daemon = await ready()
+    await speak(daemon, pcm(64))
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: WORDS, isFinal: true, fromFinalize: true })
+    await daemon.frame('done')
+    open()
+    await settled()
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 64' })
+  })
+
+  async function burst(): Promise<Daemon> {
+    const open = holdFirstSlice()
+    const daemon = await ready()
+    // 30 s while slice 0's reserve waits: slices 1 and 2 queue behind it, and the done ends the stream before them.
+    await speakMs(daemon, 30_000)
+    daemon.text({ type: 'finalize' })
+    await fake.until(() => fake.texts().length === 1)
+    fake.results({ text: WORDS, isFinal: true, fromFinalize: true })
+    await daemon.frame('done')
+    open()
+    await settled()
+    return daemon
+  }
+
+  it('reserves at the end the whole slices a burst got ahead of, one by one', async () => {
+    await burst()
+    expect(rows()).toEqual({ 0: 'committed 10000', 1: 'committed 10000', 2: 'committed 10000' })
+    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0 })])
+  })
+
+  it('a slice the day refuses at the end loses only what is past it, logged as quota_race with unpaidMs', async () => {
+    bucket.limitMs = 25_000
+    await burst()
+    expect(rows()).toEqual({ 0: 'committed 10000', 1: 'committed 10000' })
+    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'quota_race', unpaidMs: 10_000 })])
+    expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), expect.arrayContaining([['voice_dial_audio_s', 20]]))
+  })
+
+  it('a release that fails keeps every commit, and counts only what was committed', async () => {
+    m.release.mockRejectedValue(new Error('mongo down'))
+    const daemon = await ready()
+    await speakMs(daemon, 10_032)
+    await vi.waitFor(() => expect(Object.keys(rows())).toHaveLength(2))
+    await finalized(daemon, WORDS)
+    expect(rows()).toEqual({ 0: 'committed 10000', 1: 'pending 10000', r: 'committed 32' })
+    expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), expect.arrayContaining([['voice_dial_audio_s', 11]]))
+    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 0 })])
+    expect(m.error).toHaveBeenCalledWith('voice-stream: quota release failed', expect.objectContaining({ user: 'ken' }))
+  })
+
+  it('a commit that fails is not counted as paid', async () => {
+    m.commit.mockRejectedValue(new Error('mongo down'))
+    const daemon = await ready()
+    await speak(daemon, pcm(64))
+    await finalized(daemon, WORDS)
+    expect(m.record).not.toHaveBeenCalled()
+    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done', unpaidMs: 64 })])
+  })
+
+  it('a quota step that throws still ends the stream, settled once', async () => {
+    const reserve = m.reserve.getMockImplementation()!
+    m.reserve.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[2]).endsWith('-1')) throw new Error('mongo down')
+      return reserve(...args)
+    })
+    m.error.mockImplementationOnce(() => { throw new Error('log sink down') })
+    const daemon = await ready()
+    await speakMs(daemon, 10_500)
+    expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'VOICE_QUOTA_UNAVAILABLE' })
+    await daemon.ended()
+    await settled()
+    expect(rows()).toEqual({ 0: 'released 10000' })
+    expect(streamLines()).toHaveLength(1)
   })
 })
 
@@ -527,7 +628,7 @@ describe('the log', () => {
     await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
     const [line] = streamLines()
     expect(Object.keys(line).sort()).toEqual(['audioMs', 'chars', 'finalizeMs', 'firstPartialMs', 'lang', 'model', 'openMs',
-      'outcome', 'partials', 'user'])
+      'outcome', 'partials', 'unpaidMs', 'user'])
     expect(line).toMatchObject({ user: 'ken', model: 'nova-3', lang: 'en', audioMs: 64, partials: 2, chars: WORDS.length,
       outcome: 'done' })
     for (const field of ['openMs', 'firstPartialMs', 'finalizeMs']) expect(line[field]).toEqual(expect.any(Number))

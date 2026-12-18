@@ -17,8 +17,9 @@
  * quota's transaction, so streams running at once see each other and stop at the limit. The slices stay pending until
  * the stream ends, then it is settled once: a whole `done`, empty or not, pays all its audio; any other end pays the
  * audio up to the end of the last word Deepgram confirmed, as those words reached the daemon, whose fallback posts
- * only the audio after them (design §5.4). Slices inside that are committed, the rest released, and the slice it ends
- * in becomes its exact rest. No transcript reaches a log.
+ * only the audio after them (design §5.4). Held slices inside that are committed, the rest released; whole slices it
+ * covers that the stream ended before holding are reserved then, one by one, and the slice it ends in becomes its exact
+ * rest. What the day refuses at the end goes unpaid, logged as `unpaidMs`. No transcript reaches a log.
  */
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -143,9 +144,9 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
 
     const send = (frame: object) => guardedSendJson(ws, frame, 'must', { kind: 'voice-stream' })
     // The one line a stream, once it is settled: numbers, its outcome and its code. Never the text.
-    const logLine = (outcome: Outcome, code?: StreamCode) => logger.info('voice-stream', {
+    const logLine = (outcome: Outcome, code: StreamCode | undefined, unpaidMs: number) => logger.info('voice-stream', {
       user: userId, model: DEEPGRAM_LIVE_MODEL, lang, audioMs: Math.round(audioMs()), openMs,
-      firstPartialMs, partials, finalizeMs, chars, outcome, ...(code ? { code } : {}),
+      firstPartialMs, partials, finalizeMs, chars, outcome, unpaidMs, ...(code ? { code } : {}),
     })
     /** Ends the stream's work and settles what it pays, once whichever way it ends. False when it had already ended. */
     const stop = (outcome: Outcome, code?: StreamCode, whole?: LiveDone): boolean => {
@@ -154,8 +155,11 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
       clearTimeout(idle)
       live?.close()
       const chargedMs = whole ? audioMs() : Math.min(confirmedMs, audioMs())
-      quotaWork = quotaWork.then(() => settle(chargedMs, whole?.ms ?? 0))
-        .then((raced) => logLine(raced ? 'quota_race' : outcome, code))
+      // Settled whatever the steps before it did: a step that threw never skips the settle or its line.
+      quotaWork = quotaWork
+        .catch((err) => logger.error('voice-stream: quota step failed', { user: userId, error: errMsg(err) }))
+        .then(() => settle(chargedMs, whole?.ms ?? 0))
+        .then(({ raced, unpaidMs }) => logLine(raced ? 'quota_race' : outcome, code, unpaidMs))
       return true
     }
     const fail = (code: StreamCode, outcome: Outcome = 'error', extra: object = {}) => {
@@ -192,42 +196,52 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
             fail('DAILY_VOICE_LIMIT_REACHED', 'error', { resetAt: err.snapshot.resetAt })
             return
           }
-          logger.error('voice-stream: daily voice quota unavailable', { user: userId, error: errMsg(err) })
+          // Ended first, so a log that throws cannot keep the stream going.
           fail('VOICE_QUOTA_UNAVAILABLE')
+          logger.error('voice-stream: daily voice quota unavailable', { user: userId, error: errMsg(err) })
         }
       })
     }
 
+    /** One quota step on its own: a failure is logged and stops no other step. */
+    async function step(what: string, run: () => Promise<unknown>): Promise<boolean> {
+      try { await run(); return true } catch (err) {
+        logger.error(`voice-stream: quota ${what} failed`, { user: userId, error: errMsg(err) })
+        return false
+      }
+    }
+
     /**
-     * Pays [chargedMs]: the held slices inside it committed, the others released, and what the committed ones do not
-     * cover reserved and committed exactly. True when the day refused that rest (two streams raced past the limit):
-     * it goes unpaid, less than one slice.
+     * Pays [chargedMs]. Commits first, each on its own, so a failed release cannot leave a paid slice pending: held slices
+     * inside it are committed, then the others released. Then what it covers beyond them: the whole slices the stream
+     * ended before holding, one by one, then the exact rest. The day refusing one of these (two streams raced past the
+     * limit) leaves the rest unpaid; `raced` says so and `unpaidMs` says how much, a failed commit counted in it too.
      */
-    async function settle(chargedMs: number, transcribeMs: number): Promise<boolean> {
-      const kept = Math.min(held, Math.floor(chargedMs / STREAM_SLICE_MS))
-      const restMs = chargedMs - kept * STREAM_SLICE_MS
-      let paidMs = kept * STREAM_SLICE_MS
+    async function settle(chargedMs: number, transcribeMs: number): Promise<{ raced: boolean; unpaidMs: number }> {
+      const wholeSlices = Math.floor(chargedMs / STREAM_SLICE_MS)
+      let paidMs = 0
       let raced = false
-      try {
-        for (let n = kept; n < held; n++) await voiceQuotaService.release(sliceId(n))
-        for (let n = 0; n < kept; n++) await voiceQuotaService.commit(sliceId(n))
-        if (restMs > 0) {
-          try {
-            const rest = await voiceQuotaService.reserveForUser(userId, autonomousEnv, sliceId('r'), restMs)
-            usedMsBefore ??= rest.usedMsBefore
-            await voiceQuotaService.commit(sliceId('r'))
-            paidMs = chargedMs
-          } catch (err) {
-            if (!(err instanceof VoiceQuotaExceededError)) throw err
-            raced = true
-          }
+      for (let n = 0; n < Math.min(held, wholeSlices); n++) {
+        if (await step('commit', () => voiceQuotaService.commit(sliceId(n)))) paidMs += STREAM_SLICE_MS
+      }
+      for (let n = wholeSlices; n < held; n++) await step('release', () => voiceQuotaService.release(sliceId(n)))
+      const owed: Array<[number | 'r', number]> = []
+      for (let n = held; n < wholeSlices; n++) owed.push([n, STREAM_SLICE_MS])
+      const restMs = chargedMs - wholeSlices * STREAM_SLICE_MS
+      if (restMs > 0) owed.push(['r', restMs])
+      for (const [n, ms] of owed) {
+        try {
+          const reservation = await voiceQuotaService.reserveForUser(userId, autonomousEnv, sliceId(n), ms)
+          usedMsBefore ??= reservation.usedMsBefore
+        } catch (err) {
+          if (err instanceof VoiceQuotaExceededError) raced = true
+          else logger.error('voice-stream: quota reserve failed', { user: userId, error: errMsg(err) })
+          break
         }
-      } catch (err) {
-        // What is left pending, the cleanup worker hands back: logged, never silent.
-        logger.error('voice-stream: quota settle failed', { user: userId, error: errMsg(err) })
+        if (await step('commit', () => voiceQuotaService.commit(sliceId(n)))) paidMs += ms
       }
       if (paidMs > 0) void recordVoiceUsage(userId, new Date(), voiceIncrements('dial', usedMsBefore ?? 0, paidMs, transcribeMs))
-      return raced
+      return { raced, unpaidMs: Math.round(chargedMs - paidMs) }
     }
 
     live = openDeepgramLive({ apiKey: apiKey!, lang, sr, url: opts.deepgramUrl?.({ lang, sr }) }, {
