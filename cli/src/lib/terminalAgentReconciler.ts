@@ -201,8 +201,9 @@ function passFailed(error: unknown): void {
 export class TerminalAgentReconciler {
   /** Consecutive scans that missed an agent's pane, and whether the first of them found its server ended: a pane does
    *  not outlive its server, so one missed then ended with it, whatever a new server says by the next scan (#5407).
-   *  One first missed while its server ran was closed, whatever happens to the server after. */
-  private readonly misses = new Map<string, { count: number; serverGone: boolean }>()
+   *  One first missed while its server ran was closed, whatever happens to the server after. [kept]: the misses were
+   *  confirmed and `onRemoved` kept the row; they are counted again from none, until the pane is seen or the row goes. */
+  private readonly misses = new Map<string, { count: number; serverGone: boolean; kept: boolean }>()
   /** The server each backend instance last answered from, where it says (`TerminalInventoryResult.server`). */
   private readonly servers = new Map<string, string>()
   /** Consecutive scans that found no engine for an agent, counted against the process identity they
@@ -470,8 +471,8 @@ export class TerminalAgentReconciler {
     return listings.flatMap((listing) => listing.state === 'available' ? listing.roots : [])
   }
 
-  /** One pass. True when the next should come soon: it counted a miss short of [MISS_LIMIT], which the next confirms,
-   *  or an agent's callback answered `soon`. */
+  /** One pass. True when the next should come soon: it counted a miss short of [MISS_LIMIT], which the next confirms
+   *  (but of an agent `onRemoved` kept), or an agent's callback answered `soon`. */
   private async reconcileOnce(): Promise<boolean> {
     let soon = false
     const hints = new Map(this.hints)
@@ -555,6 +556,10 @@ export class TerminalAgentReconciler {
       // One attempt a pass: storage that refused this pass's first batch is asked again by the next.
       if (!this.refused) this.deps.saveUnsaved?.()
       const before = this.deps.current()
+      if (this.misses.size) {
+        const rows = new Set(before.map((row) => row.agentId))
+        for (const key of this.misses.keys()) if (!rows.has(key.slice(0, key.indexOf('\u0000')))) this.misses.delete(key)
+      }
       const observedByProcess = new Map(probe.agents.map((agent) => [
         processIdentityKey(agent.engine, agent.processIdentity),
         agent,
@@ -638,10 +643,13 @@ export class TerminalAgentReconciler {
           }
           if (!probedAs.get(current.agentId)?.placements.has(placement)) continue
           const prior = this.misses.get(missKey)
-          const miss = { count: (prior?.count ?? 0) + 1, serverGone: prior ? prior.serverGone : serverEnded.has(target.instanceId) }
+          const miss = { count: (prior?.count ?? 0) + 1, kept: !!prior?.kept,
+            serverGone: prior?.count ? prior.serverGone : serverEnded.has(target.instanceId) }
           if (miss.count < MISS_LIMIT) {
             this.misses.set(missKey, miss)
-            soon = true
+            // A kept agent's pane is known to be gone, and stays so: two whose panes went one pass apart had a pass come
+            // every 5 s for good (#5674).
+            if (!miss.kept) soon = true
             continue
           }
           this.misses.delete(missKey)
@@ -702,6 +710,12 @@ export class TerminalAgentReconciler {
             await this.deps.onRemoved(current, removedWithServer
               ? TERMINAL_SERVER_GONE
               : `terminal runtime absent after ${MISS_LIMIT} confirmed scans`)
+            // A held launch's row, or one restore never got to, is kept: told of again, at the pace of the passes that come.
+            if (this.deps.current().some((row) => row.agentId === current.agentId)) {
+              for (const runtime of current.runtimes) {
+                this.misses.set(`${current.agentId}\u0000${terminalPlacementKey(runtime)}`, { count: 0, serverGone: false, kept: true })
+              }
+            }
           } else {
             const answer = await this.deps.onObserved({
               engine: current.engine,
