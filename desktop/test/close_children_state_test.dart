@@ -169,7 +169,8 @@ void main() {
     ]);
   });
 
-  test('keepChildren names the computers that did not keep them, and a failure is its error', () async {
+  test('keepChildren names the computers that did not keep them, and a failure is its error, logged by kind', () async {
+    final log = _captureLog();
     connection.reply = (_) async => {
       'notKept': [
         {'machineId': 'm3', 'name': 'Linux box'},
@@ -209,6 +210,16 @@ void main() {
       async.elapse(const Duration(seconds: 15));
       expect(timedOut!.error, 'timeout');
     });
+
+    // Only's keep and Close all's drop alike, as the phone logs them.
+    connection.reply = (_) => _refuse('MESSAGES_UNAVAILABLE');
+    await app.keepChildren('m', ['lead'], keep: false);
+    expect(_closeWarnings(log), [
+      'children ask: unavailable',
+      'children ask: error',
+      'children ask: timeout',
+      'children ask: unavailable',
+    ]);
   });
 
   test(

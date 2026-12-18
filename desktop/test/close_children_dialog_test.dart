@@ -402,7 +402,7 @@ void main() {
           for (final e in log.entries)
             if (e.category == 'close' && e.level == AppLogLevel.warn) e.message,
         ],
-        ['children drop: unavailable'],
+        ['children ask: unavailable'],
       );
     },
   );
