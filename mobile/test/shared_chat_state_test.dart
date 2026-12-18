@@ -206,24 +206,6 @@ void main() {
     });
   });
 
-  test('an OpenCode or Kilo grant streams its text', () {
-    fakeAsync((async) {
-      final rig = phone(
-        async,
-        grants: [
-          grant('x', engine: 'opencode'),
-          grant('y', engine: 'kilo'),
-        ],
-      );
-      expect(rig.app.sharedChat(openShared(rig, async))!.streamsText, isTrue);
-      expect(
-        rig.app.sharedChat(openShared(rig, async, agentId: 'y'))!.streamsText,
-        isTrue,
-      );
-      rig.app.dispose();
-    });
-  });
-
   test('live events: into the agent\'s chat, never its terminal, never another agent\'s', () {
     fakeAsync((async) {
       final rig = phone(async, grants: [grant('x'), grant('y')]);

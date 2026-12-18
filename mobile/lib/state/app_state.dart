@@ -11201,12 +11201,11 @@ class AppNotifier extends ChangeNotifier {
     }
     final held = chatConversations.sharedOf(pane.machineId, agentId);
     if (held != null) return held;
-    final engine = window.grant.engine;
+    // Claude Code's or Codex's alone (the page's `_sharedChatEngines`), neither of which streams its text.
     final chat = chatConversations.openShared(
       pane.machineId,
       agentId,
       (before) => _readSharedChat(window, agentId, before),
-      streamsText: engine == 'opencode' || engine == 'kilo',
     );
     // Read as it opens ([ChatConversations.openShared]): on this open.
     _sharedChatReadOn[chat] = window.opens;

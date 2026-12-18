@@ -439,13 +439,12 @@ class ChatConversations {
   ChatConversation openShared(
     String machineId,
     String agentId,
-    ChatHistoryReader read, {
-    bool streamsText = false,
-  }) {
+    ChatHistoryReader read,
+  ) {
     final key = _key(machineId, agentId, '');
     final held = _shared[key];
     if (held != null) return held;
-    final conversation = ChatConversation(read: read, streamsText: streamsText);
+    final conversation = ChatConversation(read: read);
     _shared[key] = conversation;
     unawaited(conversation.open());
     return conversation;
