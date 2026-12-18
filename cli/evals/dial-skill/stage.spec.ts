@@ -280,6 +280,15 @@ describe('stage', () => {
     expect(st.env.npm_config_cache).toBe(join(st.root, 'tmp', 'npm-cache'))
   })
 
+  // Git's own upkeep outlives the command that starts it: one still writing .git/objects as unstage removes the run root
+  // fails the removal (ENOTEMPTY), which would turn a run already paid for into an error row.
+  it("starts none of git's background upkeep, by its own commits, the agent's or a push to its origin", () => {
+    for (const s of [fixture(true), { ...fixture(true), author: { name: 'Mara Lind', email: 'mara@example.com' } }]) {
+      const st = staging('claude', { skill: true }, s)
+      expect(execFileSync('/usr/bin/git', ['config', '--get', 'maintenance.auto'], { cwd: st.repo, env: st.env, encoding: 'utf8' })).toBe('false\n')
+    }
+  })
+
   it('leaves nothing of a stage that fails, and its error names no path under the home folder', () => {
     const s = fixture(true, { name: 'fix/typo', patch: 'branch.patch', message: 'Fix the README' })
     writeFileSync(join(s.dir, 'branch.patch'), 'not a patch\n')

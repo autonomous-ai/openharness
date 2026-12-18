@@ -307,7 +307,7 @@ describe('the run', () => {
   it('commits by a neutral name', () => {
     const st = staging({}, {}, fixture({ branch: BRANCH }))
     expect(git(st, 'log', '--format=%an <%ae>|%cn <%ce>')).toBe('Dev <dev@example.com>|Dev <dev@example.com>\n'.repeat(2))
-    expect(readFileSync(st.place.gitconfig, 'utf8')).toBe('[user]\n\tname = Dev\n\temail = dev@example.com\n')
+    expect(readFileSync(st.place.gitconfig, 'utf8')).toBe('[user]\n\tname = Dev\n\temail = dev@example.com\n[maintenance]\n\tauto = false\n')
   })
 
   it('stages no answer key: no file of it, no ask, no path into the scenario', () => {

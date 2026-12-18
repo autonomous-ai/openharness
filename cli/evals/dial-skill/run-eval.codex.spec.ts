@@ -2001,7 +2001,7 @@ describe.concurrent('a pass with a login', () => {
     const { variants, warnings } = summarize(b.flow)
     expect(warnings).toEqual([])
     expect(variants.baseline!.clean!.codex).toEqual({
-      round: { one_step: { hit: 2, n: 2, not_measured: 0 }, loaded: { hit: 0, n: 3, not_measured: 0 } },
+      aggregate: { one_step: { hit: 2, n: 2, not_measured: 0 }, loaded: { hit: 0, n: 3, not_measured: 0 } },
       held_out: { one_step: { hit: 1, n: 1, not_measured: 1 }, loaded: { hit: 0, n: 3, not_measured: 1 } },
       invalid: { 'unsure command': 1 },
       async: {
