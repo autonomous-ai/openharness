@@ -4,7 +4,7 @@
 
 #5623 (#5649) made every Codex 0.178.0 screen that waits on the person ring Needs you, or named it not a wait. Its
 final report left thirteen sources first seen in 0.174.0 that look like waits. This item reads each one: it rings,
-or the gate's ledger names it not a wait with the reason. Ken's goal: the dial rings whenever the agent waits on the
+or the gate's ledger names it not a wait with the reason. The goal: the dial rings whenever the agent waits on the
 person.
 
 ## Goals

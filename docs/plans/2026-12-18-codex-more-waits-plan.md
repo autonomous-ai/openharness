@@ -59,7 +59,8 @@ before any task. The model followed: [#5623's plan](2026-12-17-codex-waiting-scr
 - **Copy.** `docs/naming-system.md`. Vendor names intact (Codex, Daybreak, Luna Reserve). Comments say why, citing
   the vendor file at `rust-v0.178.0`.
 - **Hot path.** `screen.inspect` runs on every poll: Tasks 5 and 7 record its median (3 interleaved runs) on
-  `codex-0.178.0-idle-100x30.txt`, `-draft-100x30.txt`, `-approval-100x30.txt` and `rate-limit-nudge-0.178.0-100x30.txt`,
+  `codex-0.178.0-idle-100x30.txt`, `-draft-100x30.txt`, `-approval-100x30.txt` and
+  `rate-limit-nudge-0.178.0-100x30.txt`,
   before and after, in the commit message.
 - **Commits.** Every commit ends with the `Harness-Agent` trailer the builder's brief names. Never push.
 
@@ -153,9 +154,11 @@ Parallel: 1, 2 and 3 start at once; 4 and 5 run side by side; then 6 and 7; then
 
 ```ts
 it('streams the raw events it is told, in order and nothing else, then takes the next step (#5653)', async () => {
-  const failed = { type: 'response.failed', response: { id: 'r1', error: { code: 'cyber_policy', message: 'flagged' } } }
+  const failed = { type: 'response.failed', response: { id: 'r1',
+    error: { code: 'cyber_policy', message: 'flagged' } } }
   const given = [{ type: 'response.created', response: { id: 'r1' } },
-    { type: 'response.metadata', metadata: { openai_chatgpt_moderation_metadata: { safety_block: { schema_version: 1, domain: 'cyber', status: 'loading' } } } },
+    { type: 'response.metadata', metadata: { openai_chatgpt_moderation_metadata: {
+      safety_block: { schema_version: 1, domain: 'cyber', status: 'loading' } } } },
     failed]
   const stub = await stubOf({ headers: { 'x-codex-primary-used-percent': '5' }, script: [{ events: given }] })
   const answer = await ask(stub)
@@ -232,7 +235,8 @@ redaction spec.
 - [ ] **Step 1: Write both files** from the vendor at `rust-v0.178.0` (`<scratch>/codex-src/codex`, commit
   `1009efd55b938f3e7c7e04d2ca19e4e54b2d389d`), each on the frame of `rate-limit-nudge-0.178.0-100x30.txt` down to its
   last turn, the nudge left out:
-  - the upsell: the picker of snapshot `chatwidget/tests/snapshots/…luna_reserve_usage_tests__luna_reserve_selector_second_choice.snap`;
+  - the upsell: the picker of snapshot
+    `chatwidget/tests/snapshots/…luna_reserve_usage_tests__luna_reserve_selector_second_choice.snap`;
   - the recourse: the cyber cell of `app/tests/snapshots/…safety_buffering__safety_recourse.snap` after the turn, then
     the picker of `chatwidget/snapshots/…daybreak_recourse_picker.snap`.
 - [ ] **Step 2: README**, a section `## From source (#5653)` after #5623's, in its table's shape (`File | Source |
@@ -503,7 +507,8 @@ commit.
     `Review findings` is not read (person-opened); a recourse cut to one own line reads nothing; the disabled
     composer holds a message (`prompt_hidden`);
   - **Not a wait** rows, each with the reason of Task 9's entry: `chatwidget/luna_reserve_model.rs`;
-    `chatwidget/permission_discovery.rs` (and `permission_discovery.rs`, drawing nothing); `bottom_pane/actionable_banner.rs`
+    `chatwidget/permission_discovery.rs` (and `permission_discovery.rs`, drawing nothing);
+    `bottom_pane/actionable_banner.rs`
     inline over a live composer; the Luna Reserve and usage-limit upsell (`chatwidget/backend_banners.rs`);
     `onboarding/welcome.rs`; `onboarding/gateway.rs`; `startup_draft.rs`; `app/backend_selection.rs`.
 - [ ] **Step 2: Check** every fixture named exists (`ls`), each reading matches Tasks 5-7's specs, and the redaction
@@ -531,7 +536,7 @@ commit.
 - **Captures:** Task 4 on the Mac Studio, fakes only (Global Constraints).
 - **Codex hook trust:** not run: no Codex raise, no plugin hook change.
 - **Platforms** for the PR: CLI readers on macOS, Linux and Windows (the same pane text); captures from macOS;
-  Desktop, one map entry on every platform; backend, names only. No check needs Ken.
+  Desktop, one map entry on every platform; backend, names only. No check needs the person.
 
 ## For the final report (builder)
 
