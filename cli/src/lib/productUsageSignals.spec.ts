@@ -303,6 +303,11 @@ it('hands a created launch\'s starting agent on for its start, or says its start
   expect(JSON.stringify(emit.mock.calls)).not.toContain('PRIVATE_CANARY')
 })
 
+// A clone's own refusals (#5664), answered by the workspaces' clone registry, not a literal core/agents names.
+it('names the clone\'s own refusals', () => {
+  for (const code of ['CLONE_CANCELLED', 'CLONE_UNREACHABLE', 'CLONE_BUSY', 'CLONE_DISK_FULL']) expect(launchErrorCode(code)).toBe(code.toLowerCase())
+})
+
 it('keeps every refusal core/agents can answer named: in a fixed kind, or in the code list', () => {
   // A code missing from both reads as `unlisted` and says nothing again (production counters, 2026-10-16).
   const root = fileURLToPath(new URL('../core/agents/', import.meta.url))

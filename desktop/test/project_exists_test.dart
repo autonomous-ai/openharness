@@ -230,7 +230,9 @@ void main() {
     draft.setQuery('owner/payments');
     draft.accept();
     expect(draft.project.repository?.name, 'payments');
-    expect(await draft.create(), NewHarnessOutcome.failed);
+    // The clone's own tile says what refused it; the box has closed.
+    expect(await draft.create(), NewHarnessOutcome.created);
+    await pumpEventQueue();
     expect(machines['office']!.creates.single['repositoryUrl'], isNotNull);
     expect(draft.existingFolder, isNull);
   });

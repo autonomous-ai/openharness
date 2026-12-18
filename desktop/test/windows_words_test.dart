@@ -9,7 +9,6 @@ const _sayMacBehindACheck = {
   'lib/browser/browser_panel.dart',
   'lib/core/browser_label.dart',
   'lib/core/process_responsibility.dart',
-  'lib/core/repository_clone.dart',
   'lib/models/model_search_catalog.dart',
   'lib/notify/system_notifications.dart',
   'lib/settings/sections/terminal_section.dart',

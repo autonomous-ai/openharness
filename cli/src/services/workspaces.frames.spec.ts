@@ -8,7 +8,7 @@ vi.mock('../lib/agentProject.js', () => ({ agentProject: reads.project }))
 vi.mock('../scm/scmProjects.js', () => ({ describeScmProject: reads.describe, renameScmProject: reads.rename, forgetScmProject: vi.fn() }))
 vi.mock('../lib/sessionGitContext.js', async original => ({ ...await original<object>(), sessionGitContext: reads.context }))
 vi.mock('../lib/sessionGitHistory.js', () => ({ sessionGitHistory: { get: reads.get, observe: reads.observe } }))
-vi.mock('../lib/gitProjectFolder.js', () => ({ gitFolderAnswer: vi.fn() }))
+vi.mock('../lib/gitProjectFolder.js', async original => ({ ...await original<object>(), gitFolderAnswer: vi.fn() }))
 vi.mock('../lib/worktreeDeletion.js', () => ({ worktreeAnswers: () => ({}) }))
 
 const row = (over: Partial<AgentView> = {}): AgentView => ({ agentId: 'a', sessionId: 's', engine: 'claude', cwd: '/fixture/repo', active: true, registeredAt: 1, frameEpoch: 'core:1', ...over }) as AgentView

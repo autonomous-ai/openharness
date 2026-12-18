@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/git_worktree.dart';
-import 'package:harness/core/repository_clone.dart';
+import 'package:harness/core/project_folder.dart';
 
 class _DiscardInput implements StreamConsumer<List<int>> {
   @override
@@ -236,7 +236,7 @@ void main() {
           startProcess: _commands(fail: 'worktree add'),
         ),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             contains('Could not create the worktree at'),
@@ -268,7 +268,7 @@ void main() {
             ),
           ),
           throwsA(
-            isA<RepositoryCloneException>().having(
+            isA<ProjectFolderException>().having(
               (error) => error.message,
               'message',
               'Not enough disk space to create the worktree. Free space on this machine, then retry.',
@@ -296,7 +296,7 @@ void main() {
           branchRef: ref,
           startProcess: _commands(fail: failure),
         ),
-        throwsA(isA<RepositoryCloneException>()),
+        throwsA(isA<ProjectFolderException>()),
       );
     }
     await expectLater(
@@ -306,7 +306,7 @@ void main() {
         worktree: true,
         startProcess: _commands(prefix: 'sub/'),
       ),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
     await expectLater(
       prepareGitProject(
@@ -315,7 +315,7 @@ void main() {
         worktree: false,
         startProcess: _commands(),
       ),
-      throwsA(isA<RepositoryCloneException>()),
+      throwsA(isA<ProjectFolderException>()),
     );
   });
 }

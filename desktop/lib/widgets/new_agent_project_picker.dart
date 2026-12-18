@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/models.dart';
 import '../core/project_folder.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_choice_picker.dart';
 import '../shared/widgets/app_dialog.dart';
@@ -26,6 +26,7 @@ class NewAgentProjectPicker extends StatefulWidget {
     this.terminal = false,
     this.initialFolder,
     this.initialProject,
+    this.chooseFolder = false,
     this.locked = false,
     this.terminalStyle = false,
   });
@@ -33,6 +34,9 @@ class NewAgentProjectPicker extends StatefulWidget {
   final String machineId;
   final String? initialFolder;
   final ProjectFolderRequest? initialProject;
+
+  /// Existing folder is the choice, though no folder is chosen yet.
+  final bool chooseFolder;
   final FocusNode focusNode;
   final Size tileSize;
   final bool locked;
@@ -61,7 +65,7 @@ typedef _ProjectChoice = ({
 class _NewAgentProjectPickerState extends State<NewAgentProjectPicker> {
   late _ProjectSource _source = widget.initialProject?.repository != null
       ? _ProjectSource.git
-      : widget.initialFolder == null
+      : widget.initialFolder == null && !widget.chooseFolder
       ? _ProjectSource.newProject
       : _ProjectSource.local;
   late String? _folder = widget.initialFolder;
@@ -102,7 +106,9 @@ class _NewAgentProjectPickerState extends State<NewAgentProjectPicker> {
     if (!mounted || widget.locked || _chosen) {
       return;
     }
-    if (widget.initialFolder != null || widget.initialProject != null) {
+    if (widget.initialFolder != null ||
+        widget.initialProject != null ||
+        widget.chooseFolder) {
       // A handed-off choice is just as explicit as one made in these tiles.
       // Keep it in this dialog's per-machine history before switching away.
       _rememberChoice();

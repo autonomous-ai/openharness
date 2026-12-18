@@ -22,6 +22,7 @@ class FindRow extends StatelessWidget {
     required this.title,
     this.detail,
     this.detailColor,
+    this.detailLines = 1,
     this.branch,
     this.tail,
     this.state,
@@ -51,6 +52,10 @@ class FindRow extends StatelessWidget {
   /// Line 2: `machine:folder`, or a quoted question.
   final String? detail;
   final Color? detailColor;
+
+  /// The most lines [detail] takes. One, but for a failure, whose end says what to do: that row's
+  /// words start at its top, so line 1 stays where it is however many there are.
+  final int detailLines;
 
   /// After [detail], behind the branch icon — see [ttyBranchMark].
   final String? branch;
@@ -133,8 +138,11 @@ class FindRow extends StatelessWidget {
               onTap!();
             }
           : null,
-      child: ColoredBox(
+      child: Container(
         color: selected ? ttyRaised(tty) : Colors.transparent,
+        constraints: detailLines > 1
+            ? BoxConstraints(minHeight: minHeight)
+            : null,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             Tty.origin,
@@ -239,8 +247,8 @@ class FindRow extends StatelessWidget {
                         TextSpan(text: ' · $tail', style: _base(tty)),
                     ],
                   ),
-                  maxLines: 1,
-                  softWrap: false,
+                  maxLines: detailLines,
+                  softWrap: detailLines > 1,
                   overflow: TextOverflow.ellipsis,
                 ),
               ],
@@ -292,6 +300,7 @@ class FindRow extends StatelessWidget {
     }
 
     final one = line(TtySize.row);
+    if (detailLines > 1) return _pad + one / 2;
     final two = said != null || (detail?.isNotEmpty ?? false)
         ? _gap + line(TtySize.meta)
         : 0.0;

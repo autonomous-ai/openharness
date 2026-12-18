@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../terminal/terminal_session.dart';
 import '../core/models.dart' show SharedHarness;
+import 'clone_pane.dart';
 
 /// What a tile shows.
 ///
@@ -38,7 +39,12 @@ class TerminalPane {
     this.viewerError,
     this.ownerAgentId,
     this.finderRoot,
+    this.clone,
   }) : assert(
+         clone == null || (kind == PaneKind.terminal && agentId == null),
+         'a clone tile is a terminal tile whose agent does not exist yet',
+       ),
+       assert(
          (kind != PaneKind.web && kind != PaneKind.browser) ||
              (agentId == null && ownerAgentId != null),
          'a web or Browser tile belongs to an agent through ownerAgentId, '
@@ -93,7 +99,13 @@ class TerminalPane {
 
   String machineId;
 
-  /// Null means the tile is about the MACHINE, not an agent on it.
+  /// A start from a repository whose agent does not exist yet (#5664): the
+  /// tile shows the clone, and the agent fills this same tile once it starts.
+  /// Never "about the machine", though its [agentId] is null.
+  ClonePane? clone;
+
+  /// Null means the tile is about the MACHINE, not an agent on it, unless the
+  /// tile is a [clone].
   ///
   /// A machine that needs linking cannot list its agents — that is what needing
   /// a link means — so there is no agent to put in a tile, and without this the

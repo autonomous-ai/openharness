@@ -150,6 +150,9 @@ export const LAUNCH_ERROR_CODES = [
   'invalid_launch_model', 'launch_model_unsupported',
   // A new project's folder (lib/projectFolder.ts) and the launch's durable receipt (lib/agentCreationReceipt.ts).
   'project_exists', 'invalid_repository', 'clone_failed', 'clone_timeout', 'git_unavailable', 'project_preparation_failed',
+  // A clone's own refusals, from the workspaces' clone registry (lib/projectClones.ts, #5664): cancelled, GitHub not
+  // reached, too many clones at once, the disk full.
+  'clone_cancelled', 'clone_unreachable', 'clone_busy', 'clone_disk_full',
   'git_project_unavailable', 'branch_exists', 'invalid_branch', 'branch_switch_failed', 'branch_in_use', 'worktree_failed',
   'creation_conflict', 'creation_storage_failed', 'launch_authority_changed', 'internal',
   // The engine itself: preparing it (engines/nativeLaunch.ts) and its start (core/agents/newPane.ts).
@@ -258,6 +261,16 @@ export const PRODUCT_USAGE_AGENT_KEYS_METRICS = ['agent_keys_sent',
 export const AGENT_MESSAGES_REFUSALS = ['unknown', 'ambiguous', 'other_account', 'not_yours', 'too_old'] as const
 export const PRODUCT_USAGE_AGENT_MESSAGES_METRICS = ['agent_messages_sent_across_tabs', 'agent_messages_show_by_name',
   'agent_keys_sent_across_tabs', ...AGENT_MESSAGES_REFUSALS.map(reason => `agent_messages_refused_${reason}` as const)] as const
+/** A repository cloned in its own pane (docs/plans/2026-12-18-clone-pane-design.md, Measures), counted by the workspaces'
+ * clone registry (lib/projectClones.ts): each clone's start, end and how long a finished one took, a failure by its kind,
+ * the way in that answered, and whether it queued or shared another start's clone. Never a URL, repository, alias, path
+ * or git's words. */
+export const CLONE_FAILURE_KINDS = ['access', 'host_key', 'unreachable', 'stalled', 'git_missing', 'exists', 'disk_full',
+  'busy', 'other'] as const
+export const PRODUCT_USAGE_CLONE_METRICS = ['clone_started', 'clone_ok', 'clone_failed', 'clone_cancelled',
+  'clone_ok_under_1m', 'clone_ok_1m_to_5m', 'clone_ok_5m_to_15m', 'clone_ok_over_15m',
+  ...CLONE_FAILURE_KINDS.map(kind => `clone_failed_${kind}` as const),
+  'clone_via_https', 'clone_via_ssh', 'clone_via_alias', 'clone_waited', 'clone_joined'] as const
 /** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
  * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
 export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
@@ -303,6 +316,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_AGENT_KEYS_METRICS,
   ...PRODUCT_USAGE_AGENT_MESSAGES_METRICS,
   ...PRODUCT_USAGE_LAYOUT_METRICS,
+  ...PRODUCT_USAGE_CLONE_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',

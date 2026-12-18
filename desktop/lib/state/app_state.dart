@@ -95,7 +95,7 @@ import '../core/git_worktree.dart';
 import '../core/project_history.dart';
 import '../core/task_history.dart';
 import '../core/project_preview.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../core/retry.dart';
 import '../core/process_responsibility.dart';
 import '../autonomous_device/autonomous_device_cli.dart';
@@ -127,6 +127,8 @@ import 'desk_sync.dart';
 import 'machine_profile.dart';
 import 'pane_layout_store.dart';
 import 'profile_cache.dart';
+import 'clone_pane.dart';
+import 'clone_pane_follow.dart';
 import 'terminal_pane.dart';
 import 'device_visit.dart';
 import 'started_children.dart';
@@ -376,12 +378,13 @@ class AgentCreationAttempt {
   final bool background;
   String? _agentId;
   String? get agentId => _agentId;
+
+  /// The form, with what it does once the agent exists. A start from a
+  /// repository answers before that: its clone tile takes this along (null
+  /// here from then on) and runs it. For any other start the form runs it.
+  NewHarnessStart? form;
   String? _outcome;
   String? _preparedFolder;
-
-  /// The SSH alias this attempt's own clone went through, until its harness
-  /// starts and the person is told.
-  String? _clonedVia;
   ProjectFolderRequest? _projectFolder;
 
   /// The worktree this computer made for this attempt, set only where it is
@@ -3408,7 +3411,9 @@ class AppNotifier extends ChangeNotifier {
       );
     }
     for (final pane in removed.panes) {
-      if (!allPanes.contains(pane)) await _detachSession(pane, sendClose: true);
+      if (allPanes.contains(pane)) continue;
+      _stopLeavingClone(pane);
+      await _detachSession(pane, sendClose: true);
     }
   }
 
@@ -3455,6 +3460,18 @@ class AppNotifier extends ChangeNotifier {
     final pane = tab.panes.where((p) => p.id == paneId).firstOrNull;
     if (pane == null) return Future.value();
     if (tab.isCompanions || tab.isDevices) return requestCloseSwarm(tab.id);
+    // A clone tile's × is its Cancel, with no confirmation: hidden, the
+    // clone would start an agent nobody sees. One with nothing left to stop
+    // (failed, its agent made and waiting for the desk, or a machine that
+    // cannot cancel) just closes, as does one whose machine is off or never
+    // answers: it may never come back.
+    if (pane.clone != null) {
+      final follow = _cloneFollows[paneId];
+      if (follow != null && follow.stoppable && !_cloneMachineOffline(pane)) {
+        return _cancelClone(pane, follow);
+      }
+      return closePane(paneId, swarmId: tab.id);
+    }
     // A Finder and its chat are one group: closing the Finder closes the chat,
     // which takes the Finder with it, exactly as the chat's own Close does.
     if (pane.isFinder && pane.ownerAgentId != null) {
@@ -15203,24 +15220,7 @@ class AppNotifier extends ChangeNotifier {
   Future<String> prepareLocalProjectFolder(
     ProjectFolderRequest request, {
     String label = 'harness',
-  }) async {
-    String? via;
-    final folder = await request.prepareLocal(
-      label: label,
-      onClonedVia: (alias) => via = alias,
-    );
-    if (via case final alias?) rememberClonedVia(folder, alias);
-    return folder;
-  }
-
-  @visibleForTesting
-  void rememberClonedVia(String folder, String alias) =>
-      _clonedViaFolders[folder] = alias;
-
-  /// A folder this computer's own clone reached through an SSH alias, until
-  /// its creation takes it. Kept by folder, it outlived a creation that failed,
-  /// and a later start in that folder announced a clone it never made.
-  final _clonedViaFolders = <String, String>{};
+  }) => request.prepareLocal(label: label);
 
   /// The alias a machine's own clone went through (cli launches.ts
   /// `clonedVia`), when it names a safe one.
@@ -15532,6 +15532,10 @@ class AppNotifier extends ChangeNotifier {
     'PROJECT_EXISTS' ||
     'CLONE_FAILED' ||
     'CLONE_TIMEOUT' ||
+    'CLONE_CANCELLED' ||
+    'CLONE_UNREACHABLE' ||
+    'CLONE_BUSY' ||
+    'CLONE_DISK_FULL' ||
     'GIT_PROJECT_UNAVAILABLE' ||
     'INVALID_BRANCH' ||
     'BRANCH_SWITCH_FAILED' ||
@@ -15769,21 +15773,20 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     var launchChoices = choices;
+    // A repository is cloned by the machine's own daemon, this computer's
+    // included, while its tile shows the clone (#5664).
+    final repositoryUrl = choices['repositoryUrl'];
     if (!creation.awaitingConfirmation &&
         choices['projectSource'] != null &&
+        repositoryUrl == null &&
         machine.isLocalMachine) {
       try {
-        final repository = choices['repositoryUrl'];
         final projectName = choices['projectName'];
         final project =
             creation._projectFolder ??
-            (repository is String
-                ? ProjectFolderRequest.remote(
-                    GitHubRepository.parse(repository)!,
-                  )
-                : ProjectFolderRequest.newProject(
-                    name: projectName is String ? projectName : null,
-                  ));
+            ProjectFolderRequest.newProject(
+              name: projectName is String ? projectName : null,
+            );
         final dshId = choices['dsh'];
         final preparedBefore = creation._preparedFolder;
         creation._preparedFolder ??= await prepareLocalProjectFolder(
@@ -15797,11 +15800,6 @@ class AppNotifier extends ChangeNotifier {
                     engineIdentity(dshId).label)
               : engineIdentity(choices['engine'] as String?).label,
         );
-        if (preparedBefore == null) {
-          creation._clonedVia = _clonedViaFolders.remove(
-            creation._preparedFolder,
-          );
-        }
         if (preparedBefore == null && project.createsWorktree) {
           creation._worktreeMadeHere = (
             folder: creation._preparedFolder!,
@@ -15817,7 +15815,7 @@ class AppNotifier extends ChangeNotifier {
           return creation._complete(_projectExistsMessage(folder, machineName));
         }
         return creation._complete(error.message);
-      } on RepositoryCloneException catch (error) {
+      } on ProjectFolderException catch (error) {
         return creation._complete(error.message);
       } catch (_) {
         return creation._complete(
@@ -15878,6 +15876,16 @@ class AppNotifier extends ChangeNotifier {
         }
       }
     }
+    // Start closes the form at once: the tile follows the clone and the
+    // start, however long the clone takes (#5664).
+    if (!creation.awaitingConfirmation &&
+        !creation.background &&
+        choices['projectSource'] == 'remote' &&
+        repositoryUrl is String) {
+      return creation._complete(
+        _openClonePane(creation, targetId, launchChoices, repositoryUrl),
+      );
+    }
     final operation = creation.awaitingConfirmation
         ? 'agent_create_status'
         : 'agent_create';
@@ -15922,6 +15930,10 @@ class AppNotifier extends ChangeNotifier {
         'INVALID_PROJECT_SOURCE',
         'INVALID_REPOSITORY',
         'PROJECT_EXISTS',
+        'CLONE_CANCELLED',
+        'CLONE_UNREACHABLE',
+        'CLONE_BUSY',
+        'CLONE_DISK_FULL',
         'CWD_NOT_FOUND',
         'INVALID_CWD',
         'INVALID_ENGINE',
@@ -16096,8 +16108,7 @@ class AppNotifier extends ChangeNotifier {
     creation._complete(null);
     if (_disposed || machineStates[machineId] != machine) return null;
     creation._agentId = agent.id;
-    _announceClonedVia(creation._clonedVia ?? _clonedViaOf(result));
-    creation._clonedVia = null;
+    _announceClonedVia(_clonedViaOf(result));
     if (choices['prompt'] case final String prompt
         when prompt.trim().isNotEmpty) {
       _firstMessages[(machineId, agent.id)] = prompt;
@@ -16144,6 +16155,330 @@ class AppNotifier extends ChangeNotifier {
       intent: AttachIntent.person,
     );
     return null;
+  }
+
+  /// The follow of each clone tile, by the tile's id (#5664).
+  final _cloneFollows = <int, ClonePaneFollow>{};
+
+  /// What [paneId]'s clone tile shows, while it has one.
+  ClonePaneFollow? cloneFollow(int paneId) => _cloneFollows[paneId];
+
+  /// Places the tile that stands for [creation] where its pane would go, and
+  /// starts following its clone. Null once placed; otherwise why not.
+  String? _openClonePane(
+    AgentCreationAttempt creation,
+    String targetId,
+    Map<String, dynamic> choices,
+    String repositoryUrl,
+  ) {
+    final split = creation._split;
+    final placement = creation._placement;
+    final refused = _creationPlacementError(
+      targetId,
+      split,
+      placement: placement,
+    );
+    if (refused != null) return refused;
+    if (placement == HarnessPlacement.newTab) {
+      newSwarm();
+      targetId = activeSwarmId;
+    }
+    final target = swarms.firstWhere((tab) => tab.id == targetId);
+    final pane = TerminalPane(
+      id: _nextPaneId++,
+      machineId: creation._machineId!,
+      clone: ClonePane(
+        machineId: creation._machineId!,
+        creationId: creation._id,
+        repository:
+            GitHubRepository.parse(repositoryUrl)?.slug ?? repositoryUrl,
+        repositoryUrl: repositoryUrl,
+        choices: choices,
+        split: split,
+        placement: placement,
+        startedHere: true,
+        form: creation.form,
+      ),
+    );
+    creation.form = null;
+    final insertion = split == null
+        ? target.panes.length
+        : split.paneIds.indexOf(split.paneId) + 1;
+    target.panes.insert(insertion.clamp(0, target.panes.length), pane);
+    _reflowForNewTile(
+      target,
+      insertion,
+      split: split,
+      autoTile: placement != null,
+    );
+    target.focusedPaneId = pane.id;
+    target.zoomedPaneId = null;
+    if (target == activeSwarm) {
+      selectedMachineId = pane.machineId;
+      if (split != null) _paneFocusRequest++;
+    }
+    _persistLayout();
+    if (target == activeSwarm) _announceAppFocus();
+    _followClone(pane);
+    notifyListeners();
+    return null;
+  }
+
+  /// Retry on a failed clone tile this window started: a new start with the
+  /// same choices, in the same tile.
+  void retryClonePane(int paneId) {
+    final follow = _cloneFollows[paneId];
+    if (follow == null) return;
+    follow.retry(_newCreationId());
+  }
+
+  /// New Harness, opened from [paneId]'s failed clone tile, started [made] in
+  /// the same tab: that takes the tile's place, its viewers with it, and the
+  /// tile goes.
+  Future<void> replaceClonePane(
+    int paneId,
+    TerminalPane? made,
+    String swarmId,
+  ) {
+    final tab = swarms.where((tab) => tab.id == swarmId).firstOrNull;
+    final tile = tab?.panes.where((pane) => pane.id == paneId).firstOrNull;
+    if (tab != null && tile != null && made != null) {
+      final moving = [
+        for (final pane in tab.panes)
+          if (pane == made ||
+              made.agentId != null &&
+                  pane.viewsAgent(made.machineId, made.agentId))
+            pane,
+      ];
+      tab.panes.removeWhere(moving.contains);
+      tab.panes.insertAll(tab.panes.indexOf(tile), moving);
+    }
+    return closePane(paneId, swarmId: swarmId);
+  }
+
+  bool _cloneMachineOffline(TerminalPane pane) =>
+      machineStates[pane.machineId]?.isOffline ?? false;
+
+  Future<void> _cancelClone(TerminalPane pane, ClonePaneFollow follow) async {
+    if (await follow.cancel(offline: () => _cloneMachineOffline(pane))) return;
+    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+    if (tab != null) await closePane(pane.id, swarmId: tab.id);
+  }
+
+  /// A clone tile leaving the desk for any reason but its agent (its tab
+  /// closed, another agent dropped on it, Close pane) stops its clone, as its
+  /// × does: hidden, the clone would start an agent nobody sees (decision 2;
+  /// #5664 review M4). Sent, not waited for: the tile is gone. Sign-out and
+  /// quitting keep the clone, whose tile a restart brings back.
+  void _stopLeavingClone(TerminalPane pane) {
+    final follow = _cloneFollows.remove(pane.id);
+    if (follow == null) return;
+    if (pane.clone != null && follow.stoppable) unawaited(follow.cancel());
+    follow.dispose();
+    _followWaitingClones();
+  }
+
+  /// This window's starts whose tile went another way before their machine
+  /// answered here: the desk filled it (another Desktop or the phone heard
+  /// first) or took it away. Each is followed on, with no tile, for what
+  /// follows the start ([NewHarnessStart.run]).
+  final _startsOffTile = <ClonePaneFollow>{};
+
+  /// [pane]'s tile needs its follow no more. One that [ClonePane.awaitsAgent]
+  /// asks its machine on: the desk does not say which start an
+  /// agent came from, and another's would be handed the person's files.
+  void _leaveCloneFollow(TerminalPane pane) {
+    final follow = _cloneFollows.remove(pane.id);
+    if (follow == null) return;
+    if (!follow.clone.awaitsAgent || !follow.following) {
+      follow.dispose();
+      return;
+    }
+    _startsOffTile.add(follow);
+    follow.resume();
+  }
+
+  /// Ends the follows with no tile: [machineId]'s, or every one.
+  void _endStartsOffTile([String? machineId]) {
+    _startsOffTile.removeWhere((follow) {
+      if (machineId != null && follow.clone.machineId != machineId) {
+        return false;
+      }
+      follow.dispose();
+      return true;
+    });
+  }
+
+  /// Does what follows [clone]'s start, once, now [agent] exists.
+  void _runStarted(ClonePane clone, Agent agent) {
+    if (!clone.startedHere) return;
+    final problem = clone.form?.run(agent.id, agent.project?.cwd);
+    if (problem == null) return;
+    _lastError = 'Chat started. $problem';
+    _lastErrorRetryable = false;
+    notifyListeners();
+  }
+
+  /// The most clone tiles one window follows at once: 3 running and 16
+  /// waiting is the most one machine takes. A tile past it shows its line
+  /// with no numbers, and its Cancel still works, until one ends.
+  static const cloneFollowsMax = 19;
+
+  /// Follows [pane]'s start: this window's own Start sends it ([resume]
+  /// false), always; one made elsewhere (another computer, or before a
+  /// restart) is asked about, within [cloneFollowsMax].
+  void _followClone(TerminalPane pane, {bool resume = false}) {
+    final clone = pane.clone!;
+    late final ClonePaneFollow follow;
+    follow = ClonePaneFollow(
+      clone: clone,
+      request: (type, payload, timeout) =>
+          _conn(pane.machineId)
+              .request(type, payload: payload, timeout: timeout),
+      // The desk takes the tile now: an add, or a Retry's change of start.
+      onHeld: _persistLayout,
+      onCreated: (answer) {
+        _startsOffTile.remove(follow);
+        _followWaitingClones();
+        unawaited(_cloneCreated(pane, clone, answer));
+      },
+      onCancelled: () {
+        // Its tile may hold another start's agent by now.
+        if (_startsOffTile.remove(follow)) return;
+        _followWaitingClones();
+        final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+        if (tab == null) return;
+        // Pressed here, the last tile closes its tab. Cancelled anywhere else
+        // only the tile goes: this window may not have read the agents that
+        // joined the tab since, and would take them off every computer.
+        final pressed = _cloneFollows[pane.id]?.cancelling ?? false;
+        unawaited(closePane(pane.id, swarmId: tab.id, keepTab: !pressed));
+      },
+    );
+    // A failure ends its follow too: the next tile waiting is followed.
+    follow.addListener(() {
+      if (follow.failure == null) return;
+      _startsOffTile.remove(follow);
+      _followWaitingClones();
+    });
+    _leaveCloneFollow(pane);
+    _cloneFollows[pane.id] = follow;
+    if (!resume) {
+      follow.start();
+    } else {
+      _followWaitingClones();
+    }
+  }
+
+  /// Starts following the tiles that wait, in tab order, while fewer than
+  /// [cloneFollowsMax] are followed.
+  void _followWaitingClones() {
+    if (_disposed) return;
+    var following = _cloneFollows.values.where((f) => f.following).length;
+    for (final pane in allPanes) {
+      if (following >= cloneFollowsMax) return;
+      final follow = _cloneFollows[pane.id];
+      if (follow == null || !follow.waiting) continue;
+      follow.resume();
+      following++;
+    }
+  }
+
+  /// How long a fill waits for the desk it reads first.
+  static const _fillReadWait = Duration(seconds: 5);
+
+  /// The agent a clone tile's start made goes into that same tile: same id,
+  /// same place, nothing reshuffled. What any start does with its agent
+  /// happens here too, whether or not [pane] still waits for [clone].
+  Future<void> _cloneCreated(
+    TerminalPane pane,
+    ClonePane clone,
+    Map<String, dynamic> answer,
+  ) async {
+    if (_disposed) return;
+    final machine = machineStates[clone.machineId];
+    final raw = answer['agent'];
+    Agent? read;
+    try {
+      if (raw is Map) read = Agent.fromJson(Map<String, dynamic>.from(raw));
+    } catch (_) {}
+    final agent = read;
+    // The follow stays until the agent is placed: with none to place, the
+    // tile shows why, with Retry (#5664 review M6).
+    if (machine == null || agent == null) {
+      if (identical(pane.clone, clone)) _cloneFollows[pane.id]?.unusable();
+      return;
+    }
+    if (clone.choices['prompt'] case final String prompt
+        when prompt.trim().isNotEmpty) {
+      _firstMessages[(clone.machineId, agent.id)] = prompt;
+    }
+    _upsertAgent(machine, agent);
+    // What a start does for the window that made it; a tile from the desk
+    // (another computer's start) only takes the agent.
+    if (clone.startedHere) {
+      _announceClonedVia(_clonedViaOf(answer));
+      final folder = agent.project?.cwd;
+      if (!isInternalLaunchHarness(
+            agent.dsh ?? clone.choices['dsh'] as String?,
+          ) &&
+          folder != null &&
+          folder.isNotEmpty) {
+        unawaited(
+          projectHistory.select(clone.machineId, folder, launched: true),
+        );
+      }
+      harnessStats.onAgentSpawned();
+    }
+    // Another screen may have filled the tile already, and the person moved
+    // or closed the agent since: this window, asleep meanwhile, would put it
+    // back. So the desk is read first, where it holds the tile. One that does
+    // not answer holds up no agent.
+    if (identical(pane.clone, clone) && clone.onDesk == CloneOnDesk.held) {
+      await _deskFetch().timeout(_fillReadWait, onTimeout: () {});
+    }
+    if (_disposed) return;
+    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+    // Gone, filled by that read, or another start's by now (a Retry).
+    if (tab == null || !identical(pane.clone, clone)) {
+      _runStarted(clone, agent);
+      notifyListeners();
+      return;
+    }
+    _cloneFollows.remove(pane.id)?.dispose();
+    // The tab shows the agent already: the clone came back to the desk after
+    // another screen filled it (its add sent again, the first answer lost).
+    // Only the clone goes: a tab holding one agent twice has two orders, and
+    // writes both without end (#5664).
+    final there = tab.panes
+        .where((p) => p.machineId == clone.machineId && p.agentId == agent.id)
+        .firstOrNull;
+    if (there != null) {
+      if (tab.focusedPaneId == pane.id) tab.focusedPaneId = there.id;
+      await closePane(pane.id, swarmId: tab.id, keepTab: true);
+      _runStarted(clone, agent);
+      return;
+    }
+    final firstAgent = tab.panes.every((p) => p.agentId == null);
+    pane
+      ..clone = null
+      ..agentId = agent.id;
+    if (firstAgent &&
+        !tab.nameIsCustom &&
+        !tab.isCompanions &&
+        !tab.isDevices) {
+      tab.titleMachineId = clone.machineId;
+      tab.titleAgentId = agent.id;
+      tab.name = Swarm.titleFor(agent);
+    }
+    if (tab.focusedPaneId == pane.id) machine.activeAgentId = agent.id;
+    _persistLayout();
+    _syncViewerPane(machine, agent);
+    _runStarted(clone, agent);
+    notifyListeners();
+    if (tab == activeSwarm) {
+      await _attachSession(pane, intent: AttachIntent.person);
+    }
   }
 
   _MachineEdit? _pendingMachineEdit(String machineId) {
@@ -16239,6 +16574,7 @@ class AppNotifier extends ChangeNotifier {
           }
           closing.add(_detachSession(pane, sendClose: true));
         }
+        _endStartsOffTile(machineId);
         _clearMachineActivity(edit.machine);
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
@@ -18921,6 +19257,7 @@ class AppNotifier extends ChangeNotifier {
           (pane) =>
               pane.machineId == machineId &&
               pane.agentId == null &&
+              pane.clone == null &&
               !pane.isWeb,
         )
         .firstOrNull;
@@ -18931,7 +19268,10 @@ class AppNotifier extends ChangeNotifier {
     }
 
     final target = focusedPane;
-    if (target != null && target.agentId == null && !target.isWeb) {
+    if (target != null &&
+        target.agentId == null &&
+        target.clone == null &&
+        !target.isWeb) {
       target.machineId = machineId;
       focusPane(target.id);
       notifyListeners();
@@ -19175,6 +19515,35 @@ class AppNotifier extends ChangeNotifier {
     return false;
   }
 
+  /// The tab's layout once a new tile is at [insertion]: a split keeps the
+  /// sizes it was asked for, and an automatic placement reflows the tab.
+  void _reflowForNewTile(
+    Swarm target,
+    int insertion, {
+    PaneSplitRequest? split,
+    bool autoTile = false,
+  }) {
+    final count = target.panes.length;
+    if (autoTile && split == null) {
+      // A new pane reflows the whole tab. Old manual splits and remembered
+      // sizes for this count must not silently override automatic placement.
+      target.forgetPreset(count);
+      target.paneSizes.removeWhere((key, _) => key.startsWith('$count:'));
+      target.arranged = null;
+      target.arrangedKey = null;
+    }
+    if (split != null) {
+      target.pinnedSlots.updateAll(
+        (_, slot) => slot >= insertion ? slot + 1 : slot,
+      );
+      final key = '$count:manual';
+      final after = _balancedIfAsked(split.after, target.arrangedMinimum);
+      target.savePaneSizes(key, after);
+      target.arranged = after;
+      target.arrangedKey = key;
+    }
+  }
+
   Future<void> assignAgentToPane(
     int? paneId,
     String machineId,
@@ -19323,31 +19692,12 @@ class AppNotifier extends ChangeNotifier {
         pendingLayout.tiles.length == targetPanes.length) {
       target.savePaneSizes('${targetPanes.length}:manual', pendingLayout);
     }
-    if (autoTile && split == null) {
-      // A new pane reflows the whole tab. Old manual splits and remembered
-      // sizes for this count must not silently override automatic placement.
-      target.forgetPreset(targetPanes.length);
-      target.paneSizes.removeWhere(
-        (key, _) => key.startsWith('${targetPanes.length}:'),
-      );
-      target.arranged = null;
-      target.arrangedKey = null;
-    }
+    _reflowForNewTile(target, insertion, split: split, autoTile: autoTile);
     if (beside != null) {
       // Pins stay with their panes, wherever the new tile moved them.
       target.pinnedSlots.updateAll(
         (id, _) => targetPanes.indexWhere((p) => p.id == id),
       );
-    }
-    if (split != null) {
-      target.pinnedSlots.updateAll(
-        (_, slot) => slot >= insertion ? slot + 1 : slot,
-      );
-      final key = '${targetPanes.length}:manual';
-      final after = _balancedIfAsked(split.after, target.arrangedMinimum);
-      target.savePaneSizes(key, after);
-      target.arranged = after;
-      target.arrangedKey = key;
     }
     if (firstAgent &&
         !target.nameIsCustom &&
@@ -19361,6 +19711,7 @@ class AppNotifier extends ChangeNotifier {
       target.name = Swarm.titleFor(agent);
     }
     if (replaced != null && !allPanes.contains(replaced)) {
+      _stopLeavingClone(replaced);
       // Release just the desktop stream. The CLI agent process keeps running.
       unawaited(_detachSession(replaced, sendClose: true));
     }
@@ -19525,6 +19876,10 @@ class AppNotifier extends ChangeNotifier {
     TerminalPane pane, {
     required bool sendClose,
   }) async {
+    if (_cloneFollows.remove(pane.id) case final follow?) {
+      follow.dispose();
+      _followWaitingClones();
+    }
     final terminal = pane.session;
     pane.session = null;
     if (terminal == null) return;
@@ -20140,10 +20495,13 @@ class AppNotifier extends ChangeNotifier {
     return true;
   }
 
+  /// Takes the tile off. The last one closes its tab too, unless [keepTab]:
+  /// nobody pressed anything here.
   Future<void> closePane(
     int paneId, {
     bool persist = true,
     String? swarmId,
+    bool keepTab = false,
   }) async {
     final tab = swarmId == null
         ? activeSwarm
@@ -20179,7 +20537,8 @@ class AppNotifier extends ChangeNotifier {
     }
     bool closesWithPane(TerminalPane candidate) =>
         candidate == pane || candidate.viewsAgent(pane.machineId, pane.agentId);
-    if (tab.kind == 'harness' &&
+    if (!keepTab &&
+        tab.kind == 'harness' &&
         tab.panes.every(closesWithPane) &&
         !_activeAgentCreations.any((attempt) => attempt._targetId == tab.id)) {
       // The final pane closes its tab, including any viewer it owns. Use the
@@ -20225,11 +20584,15 @@ class AppNotifier extends ChangeNotifier {
     selectedMachineId = focusedPane?.machineId;
     if (wasFocused) _announceAppFocus();
     notifyListeners();
-    if (!allPanes.contains(pane)) await _detachSession(pane, sendClose: true);
+    if (!allPanes.contains(pane)) {
+      _stopLeavingClone(pane);
+      await _detachSession(pane, sendClose: true);
+    }
   }
 
   Future<void> _closeAllPanes({bool persist = true}) async {
     final open = allPanes.toList();
+    _endStartsOffTile();
     for (final swarm in swarms) {
       swarm.panes.clear();
       swarm.focusedPaneId = null;
@@ -20280,8 +20643,50 @@ class AppNotifier extends ChangeNotifier {
                 DeskPaneRef(machineId: pane.machineId, agentId: pane.agentId!),
           ],
           layout: _deskLayoutOf(swarm),
+          clones: _deskClonesOf(swarm),
         ),
   ];
+
+  /// The tab's clone tiles as the desk holds them, each at its place among
+  /// the tab's agents and clones (#5664).
+  static List<DeskCloneRef> _deskClonesOf(Swarm swarm) {
+    final clones = <DeskCloneRef>[];
+    var place = 0;
+    for (final pane in swarm.panes) {
+      if (_deskCloneOf(pane, place) case final clone?) {
+        clones.add(clone);
+        place++;
+      } else if (pane.agentId != null) {
+        place++;
+      }
+    }
+    return clones;
+  }
+
+  /// [pane]'s clone as the desk is to have it ([ClonePane.deskCreationId]), or
+  /// null for a tile that is no clone, one its computer has not said it holds,
+  /// one the desk did not take, or one its schema would refuse (an engine it
+  /// cannot name): that one stays this window's, and the rest of the write
+  /// goes.
+  static DeskCloneRef? _deskCloneOf(TerminalPane pane, [int index = 0]) {
+    final clone = pane.clone;
+    if (clone?.deskCreationId == null) return null;
+    return DeskCloneRef.fromJson({
+      'machineId': clone!.machineId,
+      'creationId': clone.deskCreationId,
+      'repository': clone.repository,
+      'engine': clone.engine,
+      // Past the cap (tiles the desk has not taken yet stand before it) is
+      // the end: an index its schema refuses would take the tile off the desk.
+      'index': min(index, deskMaxPanes),
+    });
+  }
+
+  /// [pane]'s key among its tab's desk tiles ([DeskTab.tiles]), or null for
+  /// one the desk does not hold (a viewer, an empty tile).
+  static String? _deskKeyOf(TerminalPane pane) => pane.agentId == null
+      ? _deskCloneOf(pane)?.key
+      : '${pane.machineId}\u0000${pane.agentId}';
 
   /// The tab's layout as the desk holds it: the chosen presets and the
   /// arrangements the window keeps (`paneSizes`), tiles as fractions. Both
@@ -20470,9 +20875,25 @@ class AppNotifier extends ChangeNotifier {
     // away), and the seed is the desk learning the rest.
     _desk.synced = own;
     if (unknown.isNotEmpty) {
+      // A clone tile the desk held left it while this window was away: its
+      // tab goes back without it (#5664).
+      final left = {
+        for (final pane in allPanes)
+          if (pane.clone?.onDesk == CloneOnDesk.held) _deskKeyOf(pane),
+      };
       _desk.pending.add({
         'op': 'seed',
-        'tabs': [for (final t in unknown) t.toJson()],
+        'tabs': [
+          for (final t in unknown)
+            t
+                .copyWith(
+                  clones: [
+                    for (final clone in t.clones)
+                      if (!left.contains(clone.key)) clone,
+                  ],
+                )
+                .toJson(),
+        ],
       });
     }
     _desk.pending.addAll(duringRead);
@@ -20536,11 +20957,29 @@ class AppNotifier extends ChangeNotifier {
             nameIsCustom: tab.nameIsCustom,
             panes: panes,
             layout: synced?.layout,
+            clones: _clonesAmong(tab, panes),
           ),
         );
       }
     }
     return projection;
+  }
+
+  /// [tab]'s clones, each at its place among [panes], the agents of the tab
+  /// that are written, and the clones.
+  static List<DeskCloneRef> _clonesAmong(DeskTab tab, List<DeskPaneRef> panes) {
+    final written = panes.toSet();
+    var place = 0;
+    final clones = <DeskCloneRef>[];
+    for (final tile in tab.tiles) {
+      switch (tile) {
+        case DeskPaneRef():
+          if (written.contains(tile)) place++;
+        case DeskCloneRef():
+          clones.add(tile.at(place++));
+      }
+    }
+    return clones;
   }
 
   Future<void> _deskFlush() async {
@@ -20597,7 +21036,7 @@ class AppNotifier extends ChangeNotifier {
     _deskRetry = null;
     // Acknowledged (or, on null, refused for good — the daemon lost its
     // session): these ops are no longer pending either way.
-    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
+    _deskSent(batch);
     final doc = DeskDoc.fromJson(raw);
     if (doc == null) {
       appLog.info(
@@ -20608,8 +21047,98 @@ class AppNotifier extends ChangeNotifier {
       _desk.pending.clear();
       return;
     }
-    _deskApply(doc);
+    _deskApply(doc, answered: batch);
     if (_desk.pending.isNotEmpty) unawaited(_deskFlush());
+  }
+
+  static Set<String> _cloneKeysOf(List<DeskTab> tabs) => {
+    for (final tab in tabs)
+      for (final clone in tab.clones) clone.key,
+  };
+
+  /// The clones [ops] put in a tab and do not take off it again.
+  static Set<String> _clonesAddedBy(Iterable<Map<String, dynamic>> ops) {
+    final added = <(Object?, String)>{};
+    for (final op in ops) {
+      final at = (
+        op['tabId'],
+        deskCloneKey('${op['machineId']}', '${op['creationId']}'),
+      );
+      if (op['op'] == 'clone.add') added.add(at);
+      if (op['op'] == 'clone.remove') added.remove(at);
+    }
+    return {for (final (_, clone) in added) clone};
+  }
+
+  /// [batch] leaves the queue: those ops themselves, not as many from its
+  /// front, for a read during the write may have taken some of them out
+  /// ([_keepCloneTiles]), and what queued behind them is not sent yet.
+  void _deskSent(List<Map<String, dynamic>> batch) {
+    final sent = Set<Map<String, dynamic>>.identity()..addAll(batch);
+    _desk.pending.removeWhere(sent.contains);
+  }
+
+  /// The clone tiles [clones] (by key) are ones the desk did not take: each
+  /// stays this window's for the run, for its clone runs on and its Cancel
+  /// must too (#5664). Out of the queue and of what the desk is believed to
+  /// hold, so nothing of them is written again.
+  void _keepCloneTiles(Set<String> clones) {
+    for (final pane in allPanes) {
+      if (clones.contains(_deskCloneOf(pane)?.key)) {
+        pane.clone!.onDesk = CloneOnDesk.refused;
+      }
+    }
+    _desk.pending.removeWhere(
+      (op) =>
+          (op['op'] == 'clone.add' || op['op'] == 'clone.move') &&
+          clones.contains(
+            deskCloneKey('${op['machineId']}', '${op['creationId']}'),
+          ),
+    );
+    _desk.synced = [
+      for (final tab in _desk.synced)
+        tab.copyWith(
+          clones: [
+            for (final clone in tab.clones)
+              if (!clones.contains(clone.key)) clone,
+          ],
+        ),
+    ];
+  }
+
+  /// The clones [ops] name to be placed: added, or in a seeded tab.
+  static Set<String> _clonesPlacedBy(Iterable<Map<String, dynamic>> ops) => {
+    for (final op in ops)
+      for (final clone in [
+        if (op['op'] == 'clone.add') op,
+        if (op['op'] == 'seed')
+          for (final tab in op['tabs'] as List)
+            ...?(tab as Map)['clones'] as List?,
+      ])
+        deskCloneKey('${clone['machineId']}', '${clone['creationId']}'),
+  };
+
+  /// Every clone op leaves the queue, a removal or a move too (one alone would
+  /// have the rest refused again), and the clones of a seeded tab. The tiles
+  /// they were to place stay this window's ([_keepCloneTiles]).
+  void _deskQueueWithoutClones() {
+    _keepCloneTiles(_clonesPlacedBy(_desk.pending));
+    final rest = [
+      for (final op in _desk.pending)
+        if (op['op'] == 'seed')
+          {
+            ...op,
+            'tabs': [
+              for (final tab in op['tabs'] as List)
+                {...tab as Map<String, dynamic>}..remove('clones'),
+            ],
+          }
+        else if (!'${op['op']}'.startsWith('clone.'))
+          op,
+    ];
+    _desk.pending
+      ..clear()
+      ..addAll(rest);
   }
 
   /// [batch], refused for good with [status], leaves the queue. The desk is
@@ -20619,7 +21148,6 @@ class AppNotifier extends ChangeNotifier {
     List<Map<String, dynamic>> batch,
     int status,
   ) async {
-    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
     _desk.failures = 0;
     _deskRetry?.cancel();
     _deskRetry = null;
@@ -20629,12 +21157,6 @@ class AppNotifier extends ChangeNotifier {
       'desk',
       'write refused ($status, ${batch.length} ops), dropped',
     );
-    if (_desk.rememberRefused(batch)) {
-      appLog.warn(
-        'desk',
-        'refused ops full ($deskRefusedMemory), oldest forgotten',
-      );
-    }
     // Once a minute at most: a burst of refusals is one thing to know. A clock
     // set back since counts as the minute gone, or the line would stay quiet
     // for as long as it went back.
@@ -20645,6 +21167,20 @@ class AppNotifier extends ChangeNotifier {
         now.difference(said) >= const Duration(minutes: 1)) {
       _deskRefusalSaid = now;
       _deskWriteRefusals.add(null);
+    }
+    // A backend without clone tiles refuses the whole write for one: the
+    // rest, which may be the tile's own new tab, goes again without any.
+    if (_clonesPlacedBy(batch).isNotEmpty) {
+      _deskQueueWithoutClones();
+      await _deskFlush();
+      return;
+    }
+    _deskSent(batch);
+    if (_desk.rememberRefused(batch)) {
+      appLog.warn(
+        'desk',
+        'refused ops full ($deskRefusedMemory), oldest forgotten',
+      );
     }
     // A refused seed's tabs stay on screen as this window's own for the
     // session (the PM, issue comment 7545630939): tracked, the read would
@@ -20690,10 +21226,42 @@ class AppNotifier extends ChangeNotifier {
 
   /// Reconcile `swarms` to [doc], with this window's unacknowledged ops laid
   /// over it. Ignores a document older than one already applied.
-  void _deskApply(DeskDoc doc, {bool joining = false}) {
-    if (doc.revision < _desk.revision) return;
+  /// [answered] are the ops this window wrote that [doc] answers.
+  void _deskApply(
+    DeskDoc doc, {
+    bool joining = false,
+    List<Map<String, dynamic>> answered = const [],
+  }) {
+    // Read off a document too old to apply too: the desk has held these. One
+    // a read said it did not take (the tab was full then) is held once its add
+    // landed after all; off an old document it may have left again since.
+    final old = doc.revision < _desk.revision;
+    final held = _cloneKeysOf(doc.tabs);
+    for (final pane in allPanes) {
+      if (pane.clone case final clone?
+          when (clone.onDesk == CloneOnDesk.ready ||
+                  clone.onDesk == CloneOnDesk.refused && !old) &&
+              held.contains(deskCloneKey(clone.machineId, clone.creationId))) {
+        clone.onDesk = CloneOnDesk.held;
+      }
+    }
+    if (old) return;
     _desk.revision = doc.revision;
     final target = applyDeskOps(doc.tabs, _desk.pending);
+    // Added by this window, and still not there: the tab is full (another
+    // computer filled it), and an add past its cap is dropped, answered 200.
+    final kept = _cloneKeysOf(target);
+    final dropped = _clonesAddedBy([...answered, ..._desk.pending])
+      ..removeWhere(kept.contains);
+    if (dropped.isNotEmpty) _keepCloneTiles(dropped);
+    // The entry a Retry here is to take over was closed elsewhere: it is not
+    // put back, and the new start is added once its computer holds it.
+    for (final pane in allPanes) {
+      if (pane.clone case final clone?
+          when clone.replaces != null && !kept.contains(_deskKeyOf(pane))) {
+        clone.replaces = null;
+      }
+    }
     final believed = _desk.synced;
     _desk.synced = target;
     _deskReconcile(target, believed: believed, joining: joining);
@@ -20795,10 +21363,47 @@ class AppNotifier extends ChangeNotifier {
           }
         }
       }
-      String keyOf(TerminalPane p) => '${p.machineId}\u0000${p.agentId}';
-      for (var i = 0; i < tab.panes.length; i++) {
-        final ref = tab.panes[i];
-        if (swarm.panes.any((p) => keyOf(p) == ref.key)) continue;
+      // Clone tiles the desk held and no longer has (#5664): filled by an
+      // agent of their machine arriving now, retried as a clone of the same
+      // repository arriving now, or gone (cancelled, closed elsewhere). One it
+      // never held is this window's still.
+      final wantedClones = {for (final c in tab.clones) c.key};
+      final leaving = [
+        for (final pane in swarm.panes)
+          if (_deskCloneOf(pane) case final clone?
+              when pane.clone!.onDesk == CloneOnDesk.held &&
+                  !wantedClones.contains(clone.key))
+            pane,
+      ];
+      final tiles = tab.tiles;
+      // Walked once, with the last tile placed, never searched for again for
+      // each agent: a full desk (24 tabs of 128) took half a second to join.
+      final shown = <String, TerminalPane>{};
+      for (final pane in swarm.panes) {
+        if (_deskKeyOf(pane) case final key?) shown[key] ??= pane;
+      }
+      TerminalPane? last;
+      for (final ref in tiles) {
+        if (shown[ref.key] case final pane?) {
+          last = pane;
+          continue;
+        }
+        if (ref is! DeskPaneRef) continue;
+        // The agent fills its clone tile in place: same tile, same place.
+        final filling = existingPanes.containsKey(ref.key)
+            ? null
+            : leaving.where((p) => p.machineId == ref.machineId).firstOrNull;
+        if (filling != null) {
+          leaving.remove(filling);
+          _leaveCloneFollow(filling);
+          filling
+            ..clone = null
+            ..agentId = ref.agentId;
+          _bindShared(filling);
+          existingPanes[ref.key] = filling;
+          last = filling;
+          continue;
+        }
         // One TerminalPane per (machine, agent) across tabs — the same rule the
         // restore keeps — so a second tab showing an agent reuses its stream.
         final pane = existingPanes.putIfAbsent(
@@ -20812,42 +21417,51 @@ class AppNotifier extends ChangeNotifier {
         // Another account's harness the desk carries is a Share pane at once,
         // not an "Open here" tile until the next inventory (seam 2).
         _bindShared(pane);
-        // After the agent pane the desk lists before it, whatever else (a
-        // viewer, an empty tile) sits between; at the end when it is first.
-        final after = i == 0
-            ? -1
-            : swarm.panes.indexWhere((p) => keyOf(p) == tab.panes[i - 1].key);
+        // After the tile the desk lists before it (an agent, or a clone this
+        // window shows), whatever else (a viewer, an empty tile) sits between;
+        // in front when it is first.
         swarm.panes.insert(
-          after < 0 && i > 0 ? swarm.panes.length : after + 1,
+          last == null ? 0 : swarm.panes.indexOf(last) + 1,
           pane,
         );
+        last = pane;
         swarm.focusedPaneId ??= pane.id;
       }
-      // Order among the agent panes: the desk's, but only where the desk's own
-      // order moved since this window last agreed with it. The panes keep
-      // their slots (so their sizes) and everything that is not an agent pane
-      // stays exactly where it was; a pin follows its pane, as it does on a
-      // local drag.
+      _placeDeskClones(swarm, tab, leaving);
+      for (final pane in leaving) {
+        swarm.remove(pane);
+        released.add(pane);
+      }
+      // Order among the desk's tiles, agents and clones: the desk's, but only
+      // where the desk's own order moved since this window last agreed with
+      // it. The panes keep their slots (so their sizes) and everything that is
+      // not a desk tile stays exactly where it was; a pin follows its pane, as
+      // it does on a local drag. A clone followed only in part (its place kept
+      // as this window had it) was written back, and the window that moved it
+      // wrote it again, without end (#5664).
+      final byKey = {for (final p in swarm.panes) ?_deskKeyOf(p): p};
       final wantedOrder = [
-        for (final ref in tab.panes)
-          if (swarm.panes.any((p) => keyOf(p) == ref.key)) ref.key,
+        for (final ref in tiles)
+          if (byKey.containsKey(ref.key)) ref.key,
       ];
-      final known = believedById[tab.id]?.panes.map((p) => p.key).toSet();
-      final knownOrder = known == null
+      final knownTiles = believedById[tab.id]?.tiles;
+      final known = knownTiles?.map((t) => t.key).toSet();
+      final knownOrder = knownTiles == null
           ? null
           : [
-              for (final ref in believedById[tab.id]!.panes)
+              for (final ref in knownTiles)
                 if (wantedOrder.contains(ref.key)) ref.key,
             ];
       final moved =
           knownOrder == null ||
           !_sameKeys(knownOrder, wantedOrder.where(known!.contains).toList());
       if (moved) {
+        // Not the slot of an agent the desk no longer has, kept here while its
+        // close is pending.
         final slots = <int>[];
         for (var i = 0; i < swarm.panes.length; i++) {
-          if (swarm.panes[i].agentId != null) slots.add(i);
+          if (wantedOrder.contains(_deskKeyOf(swarm.panes[i]))) slots.add(i);
         }
-        final byKey = {for (final p in swarm.panes) keyOf(p): p};
         final inOrder = [for (final k in wantedOrder) byKey[k]!];
         if (slots.length == inOrder.length) {
           final pinnedAt = <TerminalPane, int>{};
@@ -20958,10 +21572,19 @@ class AppNotifier extends ChangeNotifier {
     // Streams nobody shows any more.
     for (final pane in released.toSet()) {
       if (!allPanes.contains(pane)) {
+        // A clone tile the desk never held, in a tab closed elsewhere: no
+        // other window knew of it, so this one stops its clone.
+        if (pane.clone case final clone?
+            when clone.onDesk != CloneOnDesk.held) {
+          _stopLeavingClone(pane);
+        }
+        _leaveCloneFollow(pane);
         unawaited(_detachSession(pane, sendClose: true));
       }
     }
     _settlePins();
+    // A clone tile filled here ended its follow: the next waiting one goes.
+    _followWaitingClones();
     final after = _deskProjection();
     if (deskDiff(before, after).isNotEmpty) {
       appLog.debug(
@@ -20981,6 +21604,59 @@ class AppNotifier extends ChangeNotifier {
     _announceAppFocus();
     notifyListeners();
     _placeSharedPanesSoon();
+  }
+
+  /// A start made elsewhere, as the desk tells it: no task, no model. [form]
+  /// is what this window still holds of the start it retried.
+  static ClonePane _cloneFromDesk(DeskCloneRef ref, {NewHarnessStart? form}) =>
+      ClonePane(
+        machineId: ref.machineId,
+        creationId: ref.creationId,
+        repository: ref.repository,
+        repositoryUrl: ref.repository,
+        choices: {'engine': ref.engine},
+        onDesk: CloneOnDesk.held,
+        form: form,
+      );
+
+  /// The clones [tab] holds that [swarm] lacks, each in its place among the
+  /// tab's agents and clones, followed as a start made elsewhere. A clone
+  /// of [leaving]'s machine and repository is a Retry of it: that tile takes
+  /// the new start. None takes focus: only the window that pressed Start
+  /// brings its tile to front.
+  void _placeDeskClones(Swarm swarm, DeskTab tab, List<TerminalPane> leaving) {
+    final held = {
+      for (final pane in swarm.panes)
+        if (_deskCloneOf(pane) case final clone?) clone.key,
+    };
+    final tiles = tab.tiles;
+    for (final (index, ref) in tiles.indexed) {
+      if (ref is! DeskCloneRef || held.contains(ref.key)) continue;
+      final retried = leaving
+          .where(
+            (p) =>
+                p.machineId == ref.machineId &&
+                p.clone!.repository == ref.repository,
+          )
+          .firstOrNull;
+      if (retried != null) {
+        leaving.remove(retried);
+        retried.clone = _cloneFromDesk(ref, form: retried.clone!.form);
+        _followClone(retried, resume: true);
+        continue;
+      }
+      final pane = TerminalPane(
+        id: _nextPaneId++,
+        machineId: ref.machineId,
+        clone: _cloneFromDesk(ref),
+      );
+      // Before the first tile the desk lists after it, or at the end.
+      final after = {for (final tile in tiles.skip(index + 1)) tile.key};
+      final at = swarm.panes.indexWhere((p) => after.contains(_deskKeyOf(p)));
+      swarm.panes.insert(at < 0 ? swarm.panes.length : at, pane);
+      swarm.focusedPaneId ??= pane.id;
+      _followClone(pane, resume: true);
+    }
   }
 
   void _ensureProfileFocus() {
@@ -22867,6 +23543,11 @@ class AppNotifier extends ChangeNotifier {
       cli.waitingNote.removeListener(_loginWaitingChanged);
     }
     paneLanding.dispose();
+    for (final follow in _cloneFollows.values) {
+      follow.dispose();
+    }
+    _cloneFollows.clear();
+    _endStartsOffTile();
     _closeOwnerMemories();
     _agentDownloadsTick?.cancel();
     agentPrefetch?.close();

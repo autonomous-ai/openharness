@@ -52,6 +52,10 @@ const Set<String> encryptedDownTypes = {
   'agent_read_file',
   'fs_list_dir',
   'project_preview',
+  // A clone followed and cancelled (CLI services/workspaces.ts): the address a person typed and the
+  // repository it clones. A `MACHINE_REQUESTS` type in the CLI, listed before the phone sends it.
+  'project_clone_watch',
+  'project_clone_cancel',
   // The branches of a folder on that machine, for the New Harness form
   // (`AppNotifier.readGitProject`).
   //

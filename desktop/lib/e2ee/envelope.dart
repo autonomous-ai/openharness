@@ -87,6 +87,10 @@ const Set<String> encryptedDownTypes = {
   'agent_browser_close',
   'fs_list_dir',
   'project_preview',
+  // A clone followed and cancelled from its pane (`state/clone_pane_follow.dart`): the address a
+  // person typed and the repository it clones. A `MACHINE_REQUESTS` type in the CLI.
+  'project_clone_watch',
+  'project_clone_cancel',
   'git_project_info',
   // The harness's branch and pull-request history is a machine RPC too (applicationFrames.ts
   // `MACHINE_REQUESTS`): unsealed, the machine answers E2EE_REQUIRED.

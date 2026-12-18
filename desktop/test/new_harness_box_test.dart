@@ -11,7 +11,6 @@ import 'package:harness/core/models.dart';
 import 'package:harness/core/dsh_catalog.dart';
 import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -179,7 +178,7 @@ void main() {
     await expectLater(
       request.prepareLocal(projectHome: root.path),
       throwsA(
-        isA<RepositoryCloneException>().having(
+        isA<ProjectFolderException>().having(
           (error) => error.message,
           'message',
           contains('already exists'),
