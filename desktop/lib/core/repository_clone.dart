@@ -6,16 +6,10 @@ import 'package:path/path.dart' as p;
 
 import 'github_repository.dart';
 import 'program_path.dart';
+import 'project_folder.dart';
 import 'ssh_hosts.dart';
 
 export 'github_repository.dart';
-
-class RepositoryCloneException implements Exception {
-  const RepositoryCloneException(this.message);
-  final String message;
-  @override
-  String toString() => message;
-}
 
 typedef GitCloneProcess = Future<Process> Function(
   List<String> arguments,
@@ -138,7 +132,7 @@ class RepositoryClone {
     _started = true;
     try {
       if (!p.isAbsolute(parent) || !await Directory(parent).exists()) {
-        throw const RepositoryCloneException(
+        throw const ProjectFolderException(
           'Choose an existing destination folder.',
         );
       }
@@ -150,7 +144,7 @@ class RepositoryClone {
         // (cli/src/lib/projectFolder.ts). Refusing it failed the start for
         // asking twice; PROJECT_EXISTS was 4 of 7 failed starts on Oct 18.
         if (await _holds(destination, repository)) return destination;
-        throw RepositoryCloneException(
+        throw ProjectFolderException(
           '“${repository.name}” already exists here. Choose another destination, or open that folder.',
         );
       }
@@ -158,12 +152,12 @@ class RepositoryClone {
         final host = await _sshHosts.resolveHost(alias);
         // No answer is not "another host": ssh timed out, or is missing.
         if (host == null) {
-          throw RepositoryCloneException(
+          throw ProjectFolderException(
             'Could not read $alias from ssh on this computer. Check that ssh works, then retry.',
           );
         }
         if (!isGitHubHost(host)) {
-          throw RepositoryCloneException(
+          throw ProjectFolderException(
             '$alias isn\'t a GitHub host on this computer.',
           );
         }
@@ -174,18 +168,18 @@ class RepositoryClone {
         // Another start cloned the same repository meanwhile: that one is
         // kept and this staging goes (below).
         if (await _holds(destination, repository)) return destination;
-        throw RepositoryCloneException(
+        throw ProjectFolderException(
           '“${repository.name}” was created while cloning. Choose another destination.',
         );
       }
       await Directory(checkout).rename(destination);
       return destination;
     } on ProcessException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Git could not start. Install Git on this computer, then retry.',
       );
     } on FileSystemException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not write to this destination. Choose a folder you can edit.',
       );
     } finally {
@@ -239,7 +233,7 @@ class RepositoryClone {
     // What the person can act on: a computer that may have access once it
     // trusts the key has not been refused.
     if (_hostKeyUntrusted) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         "This computer doesn't trust GitHub's SSH host key. Check it by connecting once with ssh -T git@github.com, then retry.",
       );
     }
@@ -250,7 +244,7 @@ class RepositoryClone {
   /// null when this way in is closed, by GitHub's refusal or an untrusted host
   /// key ([_hostKeyUntrusted]). Any other failure ends the clone.
   Future<String?> _cloneOnce(String url, String parent) async {
-    if (_cancelled) throw const RepositoryCloneException('Clone cancelled.');
+    if (_cancelled) throw const ProjectFolderException('Clone cancelled.');
     final staging = await Directory(parent).createTemp('.harness-clone-');
     _stagings.add(staging);
     final checkout = p.join(staging.path, 'checkout');
@@ -289,9 +283,9 @@ class RepositoryClone {
       final code = await process.exitCode;
       await output;
       await errors;
-      if (_cancelled) throw const RepositoryCloneException('Clone cancelled.');
+      if (_cancelled) throw const ProjectFolderException('Clone cancelled.');
       if (timedOut) {
-        throw const RepositoryCloneException(
+        throw const ProjectFolderException(
           'Cloning took too long. Check the connection and retry.',
         );
       }
@@ -313,7 +307,7 @@ class RepositoryClone {
       ).hasMatch(diagnostic)) {
         return null;
       }
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not clone the repository. Check the URL and connection, then retry.',
       );
     } finally {
@@ -324,7 +318,7 @@ class RepositoryClone {
 
 /// Every way this computer has to GitHub was refused: the repository is
 /// private to accounts it is not signed in as, or does not exist.
-class RepositoryAccessDenied extends RepositoryCloneException {
+class RepositoryAccessDenied extends ProjectFolderException {
   RepositoryAccessDenied(GitHubRepository repository)
     : super(
         'No access to ${repository.slug} on '

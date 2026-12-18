@@ -6,7 +6,7 @@ import 'package:harness/core/first_task.dart';
 import 'package:harness/core/git_worktree.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/project_folder.dart';
-import 'package:harness/core/repository_clone.dart';
+import 'package:harness/core/github_repository.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/project_folder.dart';
 import 'package:harness/core/repository_clone.dart';
 import 'package:harness/core/ssh_hosts.dart';
 import 'package:path/path.dart' as p;
@@ -90,7 +91,7 @@ void main() {
     await expectLater(
       clone.run(GitHubRepository.parse('owner/project')!, root.path),
       throwsA(
-        isA<RepositoryCloneException>().having(
+        isA<ProjectFolderException>().having(
           (e) => e.message,
           'message',
           contains('already exists'),
@@ -207,7 +208,7 @@ void main() {
       await expectLater(
         clone.run(GitHubRepository.parse('owner/project')!, root.path),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             contains('already exists'),
@@ -231,7 +232,7 @@ void main() {
       await expectLater(
         clone.run(GitHubRepository.parse('owner/project')!, root.path),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             isNot(contains('missing-secret-source')),
@@ -260,7 +261,7 @@ void main() {
       final expectation = expectLater(
         result,
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             'Clone cancelled.',
@@ -384,7 +385,7 @@ void main() {
       await expectLater(
         clone.run(GitHubRepository.parse('owner/project')!, parent.path),
         throwsA(
-          isA<RepositoryCloneException>()
+          isA<ProjectFolderException>()
               .having(
                 (e) => e,
                 'not a refusal',
@@ -408,7 +409,7 @@ void main() {
           parent.path,
         ),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             'Could not read gh-work from ssh on this computer. Check that ssh works, then retry.',
@@ -458,7 +459,7 @@ void main() {
           parent.path,
         ),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (e) => e.message,
             'message',
             'gitlab-work isn\'t a GitHub host on this computer.',
@@ -545,7 +546,7 @@ void main() {
         RepositoryClone(program: program)
             .run(GitHubRepository.parse('owner/project')!, parent.path),
         throwsA(
-          isA<RepositoryCloneException>().having(
+          isA<ProjectFolderException>().having(
             (error) => error.message,
             'message',
             'Git could not start. Install Git on this computer, then retry.',

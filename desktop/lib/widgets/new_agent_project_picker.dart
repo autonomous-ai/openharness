@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/models.dart';
 import '../core/project_folder.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_choice_picker.dart';
 import '../shared/widgets/app_dialog.dart';

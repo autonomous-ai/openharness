@@ -95,7 +95,7 @@ import '../core/git_worktree.dart';
 import '../core/project_history.dart';
 import '../core/task_history.dart';
 import '../core/project_preview.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../core/retry.dart';
 import '../core/process_responsibility.dart';
 import '../autonomous_device/autonomous_device_cli.dart';
@@ -15797,7 +15797,7 @@ class AppNotifier extends ChangeNotifier {
           return creation._complete(_projectExistsMessage(folder, machineName));
         }
         return creation._complete(error.message);
-      } on RepositoryCloneException catch (error) {
+      } on ProjectFolderException catch (error) {
         return creation._complete(error.message);
       } catch (_) {
         return creation._complete(

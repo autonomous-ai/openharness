@@ -8,11 +8,19 @@ import 'package:path/path.dart' as p;
 import 'repository_clone.dart';
 import 'git_worktree.dart';
 
+/// Why a project folder could not be prepared, in words for the person.
+class ProjectFolderException implements Exception {
+  const ProjectFolderException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
 /// A new project's name the person typed whose folder is already there. Its
 /// name is never quietly changed, so it is refused like the machine's
 /// `PROJECT_EXISTS`, with [folder] when what is there is a folder to start in
 /// — offered as "Use the existing folder", used only once they choose it.
-class ProjectExistsException extends RepositoryCloneException {
+class ProjectExistsException extends ProjectFolderException {
   const ProjectExistsException(super.message, {this.folder});
   final String? folder;
 }
@@ -217,7 +225,7 @@ class ProjectFolderRequest {
   }) async {
     final home = maybeHomeDir();
     if (projectHome == null && (home == null || !p.isAbsolute(home))) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not find your home folder. Browse for a folder.',
       );
     }
@@ -290,11 +298,11 @@ class ProjectFolderRequest {
         }
       }
     } on FileSystemException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a project folder. Browse for a folder you can edit.',
       );
     } on ProcessException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a project folder. Browse for a folder you can edit.',
       );
     }

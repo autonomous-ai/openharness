@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/desktop_window.dart';
+import '../core/project_folder.dart';
 import '../core/repository_clone.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/widgets/app_dialog.dart';
@@ -104,7 +105,7 @@ class _CloneRepositoryDialogState extends State<CloneRepositoryDialog> {
     String? result;
     try {
       result = await clone.run(repository, parent);
-    } on RepositoryCloneException catch (error) {
+    } on ProjectFolderException catch (error) {
       if (mounted && !_closing) setState(() => _error = error.message);
     } catch (_) {
       if (mounted && !_closing) {

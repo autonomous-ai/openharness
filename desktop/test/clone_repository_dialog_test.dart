@@ -4,6 +4,7 @@ import 'package:file_selector_platform_interface/file_selector_platform_interfac
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/project_folder.dart';
 import 'package:harness/core/repository_clone.dart';
 import 'package:harness/shared/widgets/app_dialog.dart';
 import 'package:harness/widgets/clone_repository_dialog.dart';
@@ -143,7 +144,7 @@ void main() {
     await _openClone(tester, clone: clone, onResult: (_) {}, textScale: 2);
     const message =
         'Could not access this repository. Check the URL and your GitHub access on this computer.';
-    clone.pending.completeError(const RepositoryCloneException(message));
+    clone.pending.completeError(const ProjectFolderException(message));
     await tester.pumpAndSettle();
     expect(find.text(message).hitTestable(), findsOneWidget);
     expect(
@@ -191,7 +192,7 @@ void main() {
     expect(find.text('Cancelling…'), findsOneWidget);
     expect(results, isEmpty);
     clone.pending.completeError(
-      const RepositoryCloneException('Clone cancelled.'),
+      const ProjectFolderException('Clone cancelled.'),
     );
     await tester.pumpAndSettle();
     expect(results, [null]);
@@ -235,7 +236,7 @@ void main() {
       expect(tester.widget<TextField>(input).readOnly, isTrue);
       expect(tester.widget<FilledButton>(submit).onPressed, isNull);
       clone.pending.completeError(
-        const RepositoryCloneException('Please check your GitHub access.'),
+        const ProjectFolderException('Please check your GitHub access.'),
       );
       await tester.pumpAndSettle();
       expect(tester.widget<TextField>(input).controller!.text, 'owner/project');
