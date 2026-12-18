@@ -477,7 +477,9 @@ export class CommanderMirror {
           st.commands.clear()
           st.startedAt = options?.replay ? null : Date.now()
           this.turnStats.take(sessionId)
-          this.emit(sessionId, { kind: 'turn_started' }) // local-only: the devices drop the last turn's stats
+          // Local-only: the devices drop the last turn's stats and close the rows it ends. A replay's start is history read
+          // at an attach, no turn starting now: only a device streaming this computer is told it, as before (#5681).
+          if (!options?.replay || this.streams()) this.emit(sessionId, { kind: 'turn_started' })
           // Drop the previous turn's finished rows, KEEP the ones still running. Two reasons, both
           // measured: cursor's tool-start HOOK beats its transcript-derived turn_started by ~60ms, so a
           // blanket reset deleted the sub-agent that had just been announced (two Tasks collapsed into
