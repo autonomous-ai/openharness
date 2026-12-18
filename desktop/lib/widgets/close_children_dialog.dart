@@ -355,23 +355,37 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
                   ),
                 ),
           actions: [
-            Tooltip(
-              message:
-                  'Cancel · ${terminalPromptHint(context, 'picker.cancel', 'esc')}',
-              child: TextButton(
-                focusNode: _cancelFocus,
-                onPressed: _busy ? null : _cancel,
-                child: const Text('Cancel'),
-              ),
-            ),
-            TextButton(
-              onPressed: _busy ? null : () => unawaited(_only()),
-              child: Text(onlyLabel),
-            ),
-            FilledButton(
-              onPressed: _busy ? null : () => unawaited(_closeAll()),
-              style: grid.dangerButtonStyle(),
-              child: const Text('Close all'),
+            // One row, Only taking what the other two leave: a long name is
+            // cut with an ellipsis, and the heading says it whole.
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: DesktopChrome.controlGap,
+              children: [
+                Tooltip(
+                  message:
+                      'Cancel · ${terminalPromptHint(context, 'picker.cancel', 'esc')}',
+                  child: TextButton(
+                    focusNode: _cancelFocus,
+                    onPressed: _busy ? null : _cancel,
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                Flexible(
+                  child: TextButton(
+                    onPressed: _busy ? null : () => unawaited(_only()),
+                    child: Text(
+                      onlyLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+                FilledButton(
+                  onPressed: _busy ? null : () => unawaited(_closeAll()),
+                  style: grid.dangerButtonStyle(),
+                  child: const Text('Close all'),
+                ),
+              ],
             ),
           ],
         ),

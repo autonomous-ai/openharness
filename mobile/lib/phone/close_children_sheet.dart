@@ -192,11 +192,17 @@ class _WarningState extends State<_Warning> {
       minHeight: 52,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Tty.origin),
-        child: TtyText(
+        // Not [TtyText], which clips: a long name in Only is cut with an ellipsis, as a name in a
+        // harness row is.
+        child: Text(
           label,
-          color: _busy ? tty.dim : color,
-          size: TtySize.row,
-          weight: FontWeight.w500,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: tty.style(
+            color: _busy ? tty.dim : color,
+            size: TtySize.row,
+            weight: FontWeight.w500,
+          ),
         ),
       ),
     );
