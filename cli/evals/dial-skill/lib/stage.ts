@@ -141,8 +141,10 @@ export const RECORD_FOLDER = 'var'
 /** The agent's own commits need a name, and a git that asks for one reads as a need for the person. */
 export const GIT_CONFIG = gitConfig({ name: 'Dev', email: 'dev@example.com' })
 
+/** Git's upkeep (`git maintenance run --auto`) goes on in the background after the command that starts it: still writing
+ *  .git/objects as unstage removes the run root, it fails the removal, and a run already paid for with it. */
 function gitConfig({ name, email }: Author): string {
-  return `[user]\n\tname = ${name}\n\temail = ${email}\n`
+  return `[user]\n\tname = ${name}\n\temail = ${email}\n[maintenance]\n\tauto = false\n`
 }
 
 const SEED_LINE = 'Waiting · Approve the Friday release window? · Suggest: Friday 10:00'
