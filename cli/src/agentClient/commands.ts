@@ -2244,7 +2244,7 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   if (!choice) {
     const asking = s.terminal && !flags.has('--json')
     // Each other computer may take seconds to answer: the person sees what is being waited on.
-    if (asking && first?.away.length) s.out(countingLine(first.away))
+    if (asking && first?.away.length) s.out(countingLine(first.away, o.where.machineId))
     const answer = first ? await counted(count, first) : null
     // Each other computer counted none live: they closed since the first count, so the close goes on as before.
     if (answer && !answer.here && !answer.notAsked.length && answer.away.every((c) => c.count === 0 && !c.more)) return []

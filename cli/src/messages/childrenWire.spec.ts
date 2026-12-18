@@ -38,11 +38,13 @@ describe('the answer to children, as the clients read it (#5704)', () => {
   it('says what is still counted, 64+, and that all have closed', () => {
     expect(childrenLine({ here: 2, away: [studio(null)], notAsked: [] }, MACBOOK, 'm1')).toBe('It started 2 harnesses here. Counting on Mac Studio…')
     expect(childrenLine({ here: 0, away: [studio(null)], notAsked: [] }, MACBOOK, 'm1')).toBe('Counting on Mac Studio…')
-    // Each computer by its name after one "on", the person's own too.
+    // Each other computer by its name after one "on"; the person's own as "here", as its count says it.
     expect(childrenLine({ here: 2, away: [studio(null), { machineId: 'm3', name: 'Mac mini', count: null }], notAsked: [] }, MACBOOK, 'm1'))
       .toBe('It started 2 harnesses here. Counting on Mac Studio, Mac mini…')
     expect(childrenLine({ here: 2, away: [studio(null), { machineId: 'm3', name: 'Mac mini', count: null }], notAsked: [] }, MACBOOK, 'm3'))
-      .toBe('It started 2 harnesses on MacBook. Counting on Mac Studio, Mac mini…')
+      .toBe('It started 2 harnesses on MacBook. Counting here and on Mac Studio…')
+    expect(childrenLine({ here: 2, away: [studio(null)], notAsked: [] }, MACBOOK, 'm2')).toBe('It started 2 harnesses on MacBook. Counting here…')
+    expect(childrenLine({ here: 2, away: [studio(null)], notAsked: [] }, MACBOOK, null)).toBe('It started 2 harnesses on MacBook. Counting on Mac Studio…')
     expect(childrenLine({ here: 2, away: [studio(64, true)], notAsked: [] }, MACBOOK, 'm1')).toBe('It started 66+ harnesses: 2 here, 64+ on Mac Studio.')
     expect(childrenLine({ here: 0, away: [studio(0)], notAsked: [] }, MACBOOK, 'm1')).toBe('Its harnesses have closed.')
     // None counted and a computer that did not answer: not closed, as that computer's line says.

@@ -72,15 +72,17 @@ export function childrenLine(answer: ChildrenAnswer, parents: Computer, self: st
     : counted.length === 1 ? `It started ${harnesses} ${where(counted[0])}.`
       : `It started ${harnesses}: ${counted.map((c) => `${c.count}${c.more ? '+' : ''} ${where(c)}`).join(', ')}.`
   const counting = answer.away.filter((c) => c.count === null)
-  if (counting.length) return [started, countingLine(counting)].filter(Boolean).join(' ')
+  if (counting.length) return [started, countingLine(counting, self)].filter(Boolean).join(' ')
   // None counted while a computer did not answer: its harnesses may still run, as its own line says.
   return started || (answer.notAsked.length ? '' : 'Its harnesses have closed.')
 }
 
-/** Said while [computers] are counted. Names only, after one "on" (never "on A, on B", never "Counting here"): the apps
- *  say it the same on every device. */
-export function countingLine(computers: readonly Computer[]): string {
-  return `Counting on ${computers.map((c) => c.name).join(', ')}…`
+/** Said while [computers] are counted: [self], the computer the person is at, as "here", as its count says it, and the
+ *  others by name after one "on" (never "on A, on B"): "Counting here and on A, B…", as the Desktop says it. */
+export function countingLine(computers: readonly Computer[], self: string | null): string {
+  const on = computers.filter((c) => c.machineId !== self).map((c) => c.name)
+  const here = computers.length > on.length
+  return `Counting ${[...(here ? ['here'] : []), ...(on.length ? [`on ${on.join(', ')}`] : [])].join(' and ')}…`
 }
 
 export function notAnsweredLine(computer: Computer): string {

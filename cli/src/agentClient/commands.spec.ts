@@ -1610,6 +1610,12 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
     out = () => p.h.out
     expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
     expect(atCount).toEqual(['Counting on Mac Studio, Mac mini…'])
+    // This computer, holding harnesses another computer's agent started (`--machine`), is "here", as its count says it.
+    const mine = person({ children: { ...COUNTING, away: [{ machineId: 'm', name: 'studio', count: null }, ...COUNTING.away] }, away }, { reply: 'c' })
+    out = () => mine.h.out
+    atCount.length = 0
+    expect(await closeCommand(['Builder08'], mine.h.deps)).toBe(EXIT.ok)
+    expect(atCount).toEqual(['Counting here and on Mac Studio…'])
   })
 
   it('closes as before when the second count finds none live, and asks nothing', async () => {
