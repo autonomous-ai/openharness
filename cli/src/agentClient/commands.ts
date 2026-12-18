@@ -336,25 +336,48 @@ export function askedOf(row: Pending, status: Record<string, unknown>): Asked | 
   return { row, state: 'failed', detail: detail.slice(0, 500) }
 }
 
+/** A harness asked for and made since. */
+interface Made { row: Pending; agent: Frame }
+
+const startedOf = ({ row, agent }: Made): Started => ({ at: row.at, by: row.by, depth: row.depth,
+  child: { machineId: row.creation.machineId, agentId: agent.id, name: agent.name || row.creation.name, creationId: row.creation.creationId } })
+
+/** Another's start, as a verb of this caller's records it. One asked for in a tab names no creation, so its line stays
+ *  pending and the tab is left to who asked (#5656): only it can be told when the harness is not there, and no other
+ *  agent's verb waits on the desk. */
+function startedOfAnother(made: Made): Started {
+  const { child: { creationId, ...child }, ...started } = startedOf(made)
+  return { ...started, child: made.row.creation.tabId ? child : { ...child, creationId } }
+}
+
+/**
+ * Puts each of the caller's harnesses asked for in a tab there (#5656), and tells the caller of one that is not there,
+ * beside the answer, which can be JSON. Before it is recorded (`recordMade`): its line stays pending until then, so a
+ * verb cut off between the two is finished by the next, and adding it twice is once.
+ */
+async function putInTabs(s: Setup, where: Where, ledger: Ledger, made: readonly Made[]): Promise<void> {
+  const asked = made.flatMap((each) => {
+    const { child, by } = startedOf(each), { tabId } = each.row.creation
+    if (!tabId || ledger.parentOf(child)?.child.creationId) return []
+    return [{ called: child.name || 'The harness', put: { tabId, pane: { machineId: child.machineId, agentId: child.agentId }, caller: by } }]
+  })
+  if (!asked.length) return
+  const added = await place(s.desk(where), asked.map(({ put }) => put))
+  added.forEach((each, i) => {
+    if (each.state !== 'added') s.err(placedLine(each, asked[i].called, each.tab ? tabWord(each.tab) : 'its tab'))
+  })
+}
+
 /**
  * Records a harness asked for and made since as started by who asked (`Started`, with its creation), here and, for one
  * on another machine, there too, as `harness new` does (`created`): there its limits and depth start from it.
- *
- * One asked for in a tab is put there first (#5656): its line stays pending until it is recorded, so a verb cut off
- * between the two is finished by the next, and adding it twice is once. [mine]: the caller asked for it, and is told when
- * it is not there, beside the answer, which can be JSON.
  */
-async function recordMade(s: Setup, where: Where, ledger: Ledger, row: Pending, agent: Frame, mine: boolean): Promise<void> {
-  const started: Started = { at: row.at, by: row.by, depth: row.depth,
-    child: { machineId: row.creation.machineId, agentId: agent.id, name: agent.name || row.creation.name, creationId: row.creation.creationId } }
-  if (ledger.parentOf(started.child)) return
-  if (row.creation.tabId) {
-    const added = await place(s.desk(where), row.creation.tabId, { machineId: started.child.machineId, agentId: agent.id })
-    if (mine && added.state !== 'added') s.err(placedLine(added, started.child.name || 'The harness', added.tab ? tabWord(added.tab) : 'its tab'))
-  }
+async function recordMade(s: Setup, where: Where, ledger: Ledger, made: Made): Promise<void> {
+  const started = startedOf(made)
+  if (ledger.parentOf(started.child)?.child.creationId) return
   ledger.record(started)
-  if (row.creation.machineId !== where.machineId) {
-    await s.record({ port: where.port, dataDir: where.dataDir, machineId: row.creation.machineId }, { action: 'started', row: started }, 10_000).catch(() => {})
+  if (started.child.machineId !== where.machineId) {
+    await s.record({ port: where.port, dataDir: where.dataDir, machineId: started.child.machineId }, { action: 'started', row: started }, 10_000).catch(() => {})
   }
 }
 
@@ -365,7 +388,7 @@ async function recordMade(s: Setup, where: Where, ledger: Ledger, row: Pending, 
  * follows. A machine that cannot be asked keeps its line as starting: a second harness by that name is the risk here.
  */
 async function askAfter(s: Setup, where: Where, daemon: Daemon, ledger: Ledger, caller: Caller | null): Promise<Asked[]> {
-  const asked: Asked[] = []
+  const asked: Asked[] = [], made: Made[] = []
   const mine = (row: Pending) => !!caller && row.by.machineId === caller.machineId && row.by.agentId === caller.agentId
   for (const row of ledger.pendingOf(null, s.now())) {
     const here = row.creation.machineId === where.machineId
@@ -375,11 +398,20 @@ async function askAfter(s: Setup, where: Where, daemon: Daemon, ledger: Ledger, 
       line ??= await s.open(where, row.creation.machineId)
       const status = await line.request('agent_create_status', { creationId: row.creation.creationId }, 8_000)
       const agent = (status.agent ?? {}) as Frame
-      if (status.state === 'created' && typeof agent.id === 'string' && agent.id) { await recordMade(s, where, ledger, row, agent, mine(row)); continue }
+      if (status.state === 'created' && typeof agent.id === 'string' && agent.id) {
+        if (mine(row)) made.push({ row, agent })
+        else ledger.record(startedOfAnother({ row, agent }))
+        continue
+      }
       const now = mine(row) ? askedOf(row, status) : null
       if (now) asked.push(now)
     } catch { if (mine(row)) asked.push({ row, state: 'starting', detail: '' }) }
     finally { if (!here) line?.close() }
+  }
+  // Together, so however many started meanwhile, the verb waits on the desk once.
+  await putInTabs(s, where, ledger, made)
+  for (const each of made) {
+    try { await recordMade(s, where, ledger, each) } catch { asked.push({ row: each.row, state: 'starting', detail: '' }) }
   }
   return asked
 }
@@ -1614,7 +1646,9 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           const status = await line.request('agent_create_status', { creationId: a.row.creation.creationId }, 8_000)
           const frame = (status.agent ?? {}) as Frame
           if (status.state === 'created' && typeof frame.id === 'string' && frame.id) {
-            await recordMade(s, o.where, o.ledger, a.row, frame, true)
+            const made = { row: a.row, agent: frame }
+            await putInTabs(s, o.where, o.ledger, [made])
+            await recordMade(s, o.where, o.ledger, made)
             targets.push({ daemon: line, frame: { ...frame, name: frame.name || a.row.creation.name }, machineId: a.row.creation.machineId,
               machine: here ? o.machine : away?.label ?? a.row.creation.machineId.slice(0, 8), yours: true, remote: !here })
             following.splice(following.indexOf(a), 1)

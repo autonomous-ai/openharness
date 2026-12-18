@@ -232,9 +232,12 @@ export class Ledger {
   }
 
   /** Appends [row] unless [row.child] already has its line: a harness asked for and started later is recorded by
-   *  whichever of the agent's verbs sees it made first, and two at once would each count it toward the limits. */
+   *  whichever of the agent's verbs sees it made first, and two at once would each count it toward the limits. A line
+   *  that names no creation is completed by one that does: its start was still pending (`pendingOf`), as its tab was left
+   *  to who asked for it (agentClient/commands.ts `startedOfAnother`, #5656). */
   record(row: Started): void {
-    if (!this.parentOf(row.child)) this.append(row)
+    const kept = this.parentOf(row.child)
+    if (!kept || (row.child.creationId && !kept.child.creationId)) this.append(row)
   }
 
   /** The line that says who started [m], or null when the person did. */

@@ -1,6 +1,6 @@
 /**
  * The tab of the account's desk a harness opens in (#5656): whether the caller's own is full, which one `--tab` names,
- * and the one `pane.add` that puts a harness there. A tab's panes are the one count on the harnesses an agent starts
+ * and the one write that puts a harness there. A tab's panes are the one count on the harnesses an agent starts
  * (docs/plans/2026-12-18-spawn-cap-design.md).
  *
  * The desk is the backend's (backend/src/lib/desk.ts), read and written through this computer's daemon as the apps do.
@@ -24,12 +24,15 @@ const SHARES_MS = 5_000
 const LOG_MS = 2_000
 
 export interface DeskTab { id: string; name: string; named: boolean; panes: LedgerMember[] }
-export interface Added { state: 'added' | 'full' | 'gone' | 'failed'; tab: DeskTab | null }
+export interface Added { state: 'added' | 'full' | 'gone' | 'shared' | 'failed'; tab: DeskTab | null }
+/** A harness to put in a tab. [caller]: who asked for it, when it is a harness; the person or a program is in no tab. */
+export interface Put { tabId: string; pane: LedgerMember; caller: LedgerMember | null }
 export interface DeskDoor {
   /** Null when the desk cannot be read within 3 s. */
   tabs(): Promise<DeskTab[] | null>
-  /** One `pane.add`, asked twice at most, 3 s each: adding twice is once. */
-  add(tabId: string, pane: LedgerMember): Promise<Added>
+  /** The desk after one write that adds every pane, or null when that is not known. Asked twice at most, 3 s each:
+   *  adding twice is once. */
+  add(puts: readonly Put[]): Promise<DeskTab[] | null>
   /** The desk tabs shared with another account; null when that cannot be known. */
   shared(): Promise<ReadonlySet<string> | null>
   /** Never rejects, 2 s at most: a start does not depend on its log line. */
@@ -94,14 +97,10 @@ export function deskDoor(where: Where, deps: { fetch?: typeof globalThis.fetch; 
   })
   return {
     tabs: () => desk('/api/desk'),
-    async add(tabId, pane) {
-      const ops = [{ op: 'pane.add', tabId, machineId: pane.machineId, agentId: pane.agentId }]
+    async add(puts) {
+      const ops = puts.map(({ tabId, pane }) => ({ op: 'pane.add', tabId, machineId: pane.machineId, agentId: pane.agentId }))
       // The answer can be lost after the write landed: asked again, the pane is there.
-      const tabs = await desk('/api/desk/ops', ops) ?? await desk('/api/desk/ops', ops)
-      if (!tabs) return { state: 'failed', tab: null }
-      const tab = tabs.find((each) => each.id === tabId)
-      if (!tab) return { state: 'gone', tab: null }
-      return { state: shows(tab, pane) ? 'added' : 'full', tab }
+      return await desk('/api/desk/ops', ops) ?? await desk('/api/desk/ops', ops)
     },
     async shared() {
       if (messagesKeptOff(where.dataDir)) return new Set()
@@ -185,10 +184,30 @@ export async function pickTab(door: DeskDoor, ask: { asked: string | null; calle
   return { tab }
 }
 
-/** Adds [pane] to the tab, and logs whether it is there. */
-export async function place(door: DeskDoor, tabId: string, pane: LedgerMember): Promise<Added> {
-  const added = await door.add(tabId, pane)
-  await door.log(added.state === 'added' ? 'PANE_ADDED' : 'PANE_NOT_ADDED')
+/**
+ * Puts each harness in its tab, in one write however many, and logs whether they are there. `pickTab` looked at the tab
+ * before the start, up to half an hour ago for one whose engine was installed first, and the backend keeps no harness
+ * out of a shared tab: so what is shared is asked again here, and one whose caller is not in the tab stays out of it.
+ */
+export async function place(door: DeskDoor, puts: readonly Put[]): Promise<Added[]> {
+  const shared = await door.shared()
+  const mayBeShared = (put: Put): boolean => !shared || shared.has(put.tabId)
+  const before = puts.some((put) => put.caller && mayBeShared(put)) ? await door.tabs() : null
+  const kept = puts.map((put): Added | null => {
+    if (!mayBeShared(put)) return null
+    const tab = before?.find((each) => each.id === put.tabId) ?? null
+    return tab && put.caller && shows(tab, put.caller) ? null : { state: shared ? 'shared' : 'failed', tab }
+  })
+  const going = puts.filter((_, i) => !kept[i])
+  const after = going.length ? await door.add(going) : null
+  const added = puts.map((put, i): Added => {
+    if (kept[i]) return kept[i]
+    if (!after) return { state: 'failed', tab: null }
+    const tab = after.find((each) => each.id === put.tabId)
+    return tab ? { state: shows(tab, put.pane) ? 'added' : 'full', tab } : { state: 'gone', tab: null }
+  })
+  const words = new Set(added.map(({ state }): StartWord => state === 'added' ? 'PANE_ADDED' : 'PANE_NOT_ADDED'))
+  await Promise.all([...words].map((word) => door.log(word)))
   return added
 }
 
@@ -198,6 +217,7 @@ export function placedLine(added: Added, called: string, tab: string): string {
     case 'added': return `The person sees it in ${tab}.`
     case 'full': return `${called} runs, but ${tab} filled meanwhile. It is in ⌘O.`
     case 'gone': return `${called} runs, but ${tab} was closed meanwhile. It is in ⌘O.`
+    case 'shared': return `${called} runs, but ${tab} is shared with another account. It is in ⌘O.`
     case 'failed': return `${called} runs, but Harness could not put it in ${tab}. It is in ⌘O.`
   }
 }

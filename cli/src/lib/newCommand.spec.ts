@@ -1208,10 +1208,10 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(await newCommand(d)).toBe(0)
     expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
     expect(d.out).toEqual(['Created gpu on this computer in /work/repo.', 'The person sees it in "Solo".'])
-    const json = deps(['codex', '--tab', 'Solo', '--json'], makes(), { desk: () => door([SOLO], { added: 'gone' }) })
+    const json = deps(['codex', '--tab', 'Solo', '--json'], makes(), { desk: () => door([SOLO], { filled: true }) })
     expect(await newCommand(json)).toBe(0)
     expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' },
-      effect: 'gpu runs, but "Solo" was closed meanwhile. It is in ⌘O.' })
+      effect: 'gpu runs, but "Solo" filled meanwhile. It is in ⌘O.' })
     const opened = () => { throw new Error('not reached') }
     expect(await newCommand(deps(['codex'], makes(), { origin: async () => null, desk: opened }))).toBe(0)
     // An agent outside Harness has no pane, so no tab of its own to be full.

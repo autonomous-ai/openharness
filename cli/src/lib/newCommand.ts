@@ -823,7 +823,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       let seen: string | null = null
       if (desk && picked.tab) {
         const id = typeof agent.id === 'string' ? agent.id : ''
-        const added = id ? await place(desk, picked.tab.id, { machineId, agentId: id }) : null
+        const [added] = id ? await place(desk, [{ tabId: picked.tab.id, pane: { machineId, agentId: id }, caller }]) : [null]
         // No id to add it by: it runs, in no tab.
         if (!added) await desk.log('PANE_NOT_ADDED')
         seen = placedLine(added ?? { state: 'failed', tab: null }, String(agent.name ?? agent.id ?? 'The harness'), tabWord(picked.tab))
