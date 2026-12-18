@@ -26,6 +26,10 @@
  *   (`fromAsker`): kept for the cleanup, which closes the harnesses here it started (lib/starterStops.ts, #5693).
  * - `starters_live`: from the owner's other machines, which of this machine's agents that started harnesses there have
  *   stopped: asked once as that machine's cleanup starts, and answered only for those agents (#5693).
+ * - `children`: from the person's own CLI, window or phone (closeChildren.ts `personsOwn`), before a close, how many live
+ *   harnesses the agents to close started here and on each other computer, which it asks with `children_live` (#5704).
+ * - `children_live`: from the owner's other machines (`fromAsker`), which of the harnesses here it asks about that
+ *   machine's agents started and are still live, never the person's own (closeChildren.ts, #5704).
  * - `start_outcome`: from `harness new` on this machine, how it went with its tab, as one word for the log (startLog.ts).
  * - `shares` and `share_*`: tabs shared with other accounts (sharedTabs.ts), from the owner's windows, only while it is
  *   awake; `tab_pub`, this machine's key for a shared tab's roster, from the owner's other machines; `tab_pin`, a
@@ -88,6 +92,10 @@ import { carries, checkHandedOver, cleanText, fitsRequest, RateCounter, statusCo
 import { Ledger, ledgerPath, parseStarted } from '../agentClient/ledger.js'
 import { openDaemon } from '../agentClient/daemon.js'
 import { addStarterStop, STARTER_ID, starterStopOf } from '../lib/starterStops.js'
+import { localCredentialHeaders } from '../lib/localCredential.js'
+import { daemonFetch } from '../lib/localTransport.js'
+import { type Computer, MACHINES_WAIT_MS } from './childrenWire.js'
+import { createCloseChildren } from './closeChildren.js'
 import { watchSettingFile } from './settingWatch.js'
 import { isStartWord, startLogLine } from './startLog.js'
 import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from './tabActivity.js'
@@ -134,6 +142,10 @@ export interface MessagesOptions {
   /** This computer's agents as its own local API lists them, stopped included: `agents_list { includeStopped: true }`
    *  through `openDaemon(at(self()))`, within 5 s; null when it cannot. A test's own. */
   ownAgents?: () => Promise<Array<{ id: string; status: string }> | null>
+  /** The account's machines, each by its name, else its host's name: `GET /api/machines` from this computer's own local
+   *  API, within MACHINES_WAIT_MS; null when it cannot. For the names a close's warning gives (closeChildren.ts). A
+   *  test's own. */
+  machines?: () => Promise<Computer[] | null>
 
   now?: () => number
 }
@@ -306,6 +318,24 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       daemon.close()
     }
   })
+  // The core lends a service no read of the account's machines (core/api.ts MESSAGES_BACKEND_ROUTES), and a route for
+  // one feature would grow it: its own local API lists them to its owner's tool, as `harness autonomous-device` reads them.
+  const machines = options.machines ?? (async () => {
+    const { port, dataDir } = at(self())
+    try {
+      const response = await daemonFetch(dataDir, port)(`http://127.0.0.1:${port}/api/machines`, {
+        headers: { 'x-adapter-local': '1', ...localCredentialHeaders(dataDir) }, signal: AbortSignal.timeout(MACHINES_WAIT_MS) })
+      if (!response.ok) return null
+      const body = await response.json() as { data?: { machines?: unknown }; machines?: unknown }
+      const rows = body.data?.machines ?? body.machines
+      if (!Array.isArray(rows)) return null
+      // The account's own: a machine shared with it is no computer its agents start harnesses on.
+      return rows.flatMap((row: Record<string, unknown>) => typeof row?.machineId === 'string' && !row.isShared
+        ? [{ machineId: row.machineId, name: shownPart(row.name || row.hostname) }] : [])
+    } catch {
+      return null
+    }
+  })
   const stateDir = options.stateDir ?? join(core.dataDir, 'agent-messages')
   const store = new MessageStore(stateDir)
   /** Files sent with a message (send-file design): this machine's harnesses' in the spool until every other machine
@@ -339,6 +369,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   // finding agents messaging each other with no tab turned on). The one use beyond that is `harness tell` (tell.ts):
   // one way, from the starter, behind a switch of its own the person turns on.
   const lineage = new Ledger(options.ledgerFile ?? ledgerPath(core.dataDir))
+  // The cleanup's data folder, where it keeps the harnesses the person typed into: one folder for both, as one daemon's.
+  const closeChildren = createCloseChildren({ self, dataDir: core.dataDir, ledger: lineage, live: () => core.agents.live(), now,
+    log: (line) => console.log(line), ask: (machineId, payload, timeoutMs) => rpc(at(machineId), payload, timeoutMs), machines, fromAsker })
   const inbox = new PaneInbox(options.inboxRoot ?? env.HARNESS_AGENT_MESSAGES_DIR)
   /** Other machines' names for their agents, with when they were asked; a branch only for a harness in a shared tab. */
   const who = new Map<string, Told>()
@@ -3212,7 +3245,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
         // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
         const fromHere = ['send', 'keys', 'resolve', 'start_outcome'].includes(String(payload.action))
-        if (['send', 'keys', 'resolve', 'start_outcome', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'starter_stopped', 'starters_live', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        if (['send', 'keys', 'resolve', 'start_outcome', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'starter_stopped', 'starters_live', 'children_live', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -3236,6 +3269,9 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'started': return started(payload, asker)
           case 'starter_stopped': return starterStopped(payload, asker)
           case 'starters_live': return startersLive(payload, asker)
+          // Before a close, from the person's own CLI, window or phone; and its ask of another computer (closeChildren.ts).
+          case 'children': return closeChildren.children(payload, asker)
+          case 'children_live': return closeChildren.childrenLive(payload, asker)
           // How a `harness new` here went with its tab, for this daemon's log: a word of its list, or nothing (startLog.ts).
           case 'start_outcome':
             if (!isStartWord(payload.word)) return unknownAction()
