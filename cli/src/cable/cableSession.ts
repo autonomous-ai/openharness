@@ -275,6 +275,9 @@ const NEEDS_TEXT_PER_SECOND = 4
  *  once, as their second ends (needsIgnore), so a dial that loops is sent at most five needs frames a second for them.
  *  A dial's Sends on a usage-limit menu's row are taken as many, apart (needsPick, #5326). */
 const NEEDS_IGNORE_PER_SECOND = 4
+/** A Pro's asks (#5643), taken a second: past them one is counted refused and answered nothing, so a dial that loops is
+ *  sent at most four ask.done frames a second. A malformed one counts too. */
+const ASKS_PER_SECOND = 4
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -507,6 +510,29 @@ export function glassLine(state: 'wake' | 'sleep', tail: string): string {
   return `${state === 'sleep' ? 'lock' : 'unlock'} ${state} · ${tail}`
 }
 
+/** What a Pro's held pet asks its agent (#5643), each typed to it as the person's own words go: Status and Needs me. Kept
+ *  here, not on the Pro, so the words change without an OTA. */
+const ASK_PROMPTS = {
+  status: "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble.",
+  needs: 'What needs me right now? List only what waits on me (a decision, an answer, a review, a sign-in, a step on a device), most urgent first, a line each with the one thing you need from me. If nothing does, say so in one line.',
+} as const
+export type AskKind = keyof typeof ASK_PROMPTS
+/** An agent is asked by this dial at most once in this long, so a double tap types its prompt once. */
+const ASK_REPEAT_MS = 5_000
+/** How long an ask's words are held on their way at most: past every send's own bounds, the longest the Herdr app's 85 s
+ *  (hcClient.ts HC_SEND_MS and its read), so only words that never answer meet it, as a login shell's binary lookup can
+ *  (tmuxOnPath.ts probe, for Zellij and kitty). Then the ask is answered not done and its agent taken again. */
+const ASK_SEND_MAX_MS = 120_000
+/** An ask's agentId, in bytes, as a request's id: a longer one is malformed, not an agent, and is answered nothing. The Pro
+ *  holds an agent id in 47 B (ID_MAX, devices/harness-pro/firmware/main/cable/cable_types.h): 64 leaves it room and bounds
+ *  what is compared with the list. */
+const ASK_AGENT_ID_MAX = 64
+
+/** An ask's count line: its kind, none for a frame that names neither, and what came of it. Never its agent. */
+export function askLine(ask: AskKind | undefined, outcome: 'sent' | 'refused'): string {
+  return `cable: ask${ask ? ` ${ask}` : ''} · ${outcome}`
+}
+
 /**
  * Everything the session needs from the rest of the daemon. An interface rather than a direct import so
  * the protocol can be tested against a fake — the alternative is a suite that needs tmux, a microphone
@@ -730,6 +756,9 @@ export interface CableHost {
   glassState?(): 'wake' | 'sleep' | undefined
   /** This dial was sent the last glass state as its session started: counted by the fleet with no dial's id. */
   glassReplayed?(state: 'wake' | 'sleep'): void
+  /** A Pro's ask was typed to its agent or refused (a refused one told a second at most): counted by the fleet with no
+   *  dial's id (askLine). */
+  asked?(ask: AskKind | undefined, outcome: 'sent' | 'refused'): void
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
    * never said anything at all. Told once, so whoever owns discovery can stop offering the port — a
@@ -1011,10 +1040,12 @@ export class CableSession {
   private readonly needsIgnoreAsks: number[] = []
   /** The same for the `needs.pick` presses (#5326). */
   private readonly needsPickAsks: number[] = []
+  /** The same for a Pro's `ask` (#5643). */
+  private readonly asks: number[] = []
   /** The answer owed to the `needs.ignore` presses refused as too fast: the dial's rows, once, as their second ends. */
   private ignoresOwed: ReturnType<typeof setTimeout> | undefined
-  /** When each log line of those asks was last written, by performance.now(): a dial that loops writes a line a second.
-   *  Their words are fixed, so it holds a few lines at most. */
+  /** When each log line of those asks, and each of a Pro's refused ask count lines, was last written, by performance.now():
+   *  a dial that loops writes a line a second. Their words are fixed, so it holds a few lines at most. */
   private readonly asksLogged = new Map<string, number>()
   /** Each press of Clarify's answer and the agent it reached, by its request, oldest first: one sent again gets the answer
    *  and presses nothing. Kept past the port, as an answer lost with it is why a dial would ask again. */
@@ -1050,6 +1081,11 @@ export class CableSession {
   /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn streams to the backend, and its words are sent as they come
    *  (`voice.partial`). Taken only with `hello.board` `pro`, so a Max build that says it by mistake keeps its segments. */
   private voiceStreamOn = false
+  /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
+  private asksOn = false
+  /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
+   *  way: a repeat is dropped. */
+  private readonly askedAt = new Map<string, number>()
   private resyncAt = 0
   /** The agent of each `summary` sent with a seq, the last SUMMARY_SEQS of them: a resync naming a lost range restores
    *  those agents' history (resync). Restarted with `seq`. */
@@ -1090,6 +1126,7 @@ export class CableSession {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
     this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = this.wakeOn = this.glassOn = false
     this.voiceStreamOn = false
+    this.asksOn = false
     this.clockAt = -Infinity
     this.seqOn = false
     this.seq = 0
@@ -1910,8 +1947,10 @@ export class CableSession {
             'voice.draft',
             'agents.refresh',
             ...(this.playerCapable && this.host.playerLibrary ? ['player.library'] : []),
-            // Only a P4 board numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
-            ...(this.seqOn ? ['resync'] : []),
+            // Only a P4 board numbers its frames and asks for `resync`, and only a Pro offers its held pet's Status and
+            // Needs me when told `ask`, so one on an older daemon never sends an ask nobody reads (#5643). A round dial's
+            // list stays as it was, and the Max reads `ask` as nothing.
+            ...(this.seqOn ? ['resync', 'ask'] : []),
             ...(this.host.form ? ['form'] : []),
             ...(this.host.selectPassage ? ['selection'] : []),
             ...(this.host.visit ? ['visit'] : []),
@@ -1933,6 +1972,7 @@ export class CableSession {
           ],
         })
         this.welcomed.settle(true)
+        this.asksOn = this.seqOn
         // Log a dial that is new OR that came back running something else. The version half of that test
         // is not decoration: a dial reboots into its new image after an update and greets with the SAME
         // mac, so keying the line on the mac alone suppresses the one line anybody wants after an OTA —
@@ -2486,6 +2526,9 @@ export class CableSession {
         return
       case 'needs.pick':
         await this.needsPick(msg.id, msg.key)
+        return
+      case 'ask':
+        await this.ask(msg)
         return
       case 'voice.begin': {
         this.voiceAnswer = undefined
@@ -3170,6 +3213,42 @@ export class CableSession {
     await this.rowsFirst()
   }
 
+  /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
+   *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
+   *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken, held as long as its words are on
+   *  their way (a pane can hold them well past it), ASK_SEND_MAX_MS at most: a double tap types it once. Words refused or
+   *  thrown keep it too: a pane that did not answer and an outside source refuse words they may have typed. Refused past
+   *  ASKS_PER_SECOND, before that welcome, from a dial not told, of another shape, or with an agentId past
+   *  ASK_AGENT_ID_MAX, it is answered nothing, as the dial asked nothing this session reads. A port closed while it is on its way is answered nothing either, as form
+   *  and Clarify are: a dial plugged in again asked nothing. Each is counted by the host with no id: never the agent, its
+   *  name or the words. */
+  private async ask(msg: Message): Promise<void> {
+    const { agentId, ask } = msg
+    const kind = ask === 'status' || ask === 'needs' ? ask : undefined
+    const now = performance.now()
+    if (!this.paced(this.asks, ASKS_PER_SECOND, now) || !kind || typeof agentId !== 'string'
+      || Buffer.byteLength(agentId) > ASK_AGENT_ID_MAX || Object.keys(msg).length !== 3 || !this.asksOn) {
+      this.countAsk(kind, 'refused')
+      return
+    }
+    for (const [id, at] of this.askedAt) if (now - at >= ASK_REPEAT_MS) this.askedAt.delete(id)
+    const link = this.link
+    let ok = false
+    if (this.lastRing.some((a) => a.id === agentId) && !this.askedAt.has(agentId)) {
+      this.askedAt.set(agentId, Infinity)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const late = new Promise<'late'>((resolve) => { timer = setTimeout(() => resolve('late'), ASK_SEND_MAX_MS) })
+        const sent = await Promise.race([this.host.sendTurn(agentId, ASK_PROMPTS[kind], undefined, this.tell), late])
+        if (sent === 'late') this.log('cable: ask → late')
+        else ok = !sent || sent.ok
+      } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) } finally { clearTimeout(timer) }
+      this.askedAt.set(agentId, now)
+    }
+    this.countAsk(kind, ok ? 'sent' : 'refused')
+    if (this.link === link) await this.send({ t: 'ask.done', agentId, ask: kind, ok })
+  }
+
   /** The presses refused as too fast at [now], by [asks], are answered once, with the dial's rows, when their second ends
    *  and a press is taken again: each answered at once let a dial that loops have the daemon build and queue a frame of up
    *  to 7,936 B for every press, some 2,000 a second (review of #5179). One timer at most, and none while no press is
@@ -3200,9 +3279,21 @@ export class CableSession {
 
   /** A line about a dial's asks, at most once a second each: a dial that loops writes no more. */
   private logAsk(line: string, now: number): void {
-    if (now - (this.asksLogged.get(line) ?? -Infinity) < 1_000) return
+    if (this.seldom(line, now)) this.log(line)
+  }
+
+  /** A Pro's ask told to the host to count: each sent, as the measure, which ASKS_PER_SECOND bounds; a refused one at most
+   *  once a second, as logAsk's lines, so a dial that loops writes no more. */
+  private countAsk(kind: AskKind | undefined, outcome: 'sent' | 'refused'): void {
+    if (outcome === 'refused' && !this.seldom(askLine(kind, outcome), performance.now())) return
+    this.host.asked?.(kind, outcome)
+  }
+
+  /** Whether [line] was last written a second or more before [now]: it is taken as written at [now]. */
+  private seldom(line: string, now: number): boolean {
+    if (now - (this.asksLogged.get(line) ?? -Infinity) < 1_000) return false
     this.asksLogged.set(line, now)
-    this.log(line)
+    return true
   }
 
   /** What came of it is the log's alone: Clarify was sent. */
