@@ -36,8 +36,9 @@ and writes the one log line. The core changes two numbers in `core/toolWatches.t
 2. A 200 that is no desk (a proxy's page, no `tabs`) is an unreadable desk, not an account with no tabs. Task 3.
 3. The answer to `pane.add` is lost but the write landed: asked again, it is in the tab, and the caller is told so. Task 3.
 4. A tab's name from another account with terminal controls in it cannot redraw the caller's terminal. Task 3.
-5. `harness new` is cut off after the create and before the pane write: the caller's next command still puts it in its tab.
-   Tasks 4 (the order) and 5.
+5. A harness that started while its engine installed is put in its tab by the caller's next command, cut off or not. Task 5.
+   In `harness new` itself the start is recorded first, then the pane added: cut off between, the harness is still its
+   starter's and may start none itself (builder's ruling at Task 4).
 
 ## Where the code differs from the spec
 
@@ -307,8 +308,8 @@ it('holds the number the backend holds', () => {
   - `opens it in the tab named, in any case`: `--tab SOLO`: exit 0; the `agent_create` payload has `startedBy: 'agent'` and no
     `parentAgentId`; `adds` is `[['t-solo', { machineId: 'm2', agentId: 'a9' }]]`; the effect line is
     `The person sees it in "Solo".` and not `beside you`; `words` is `['PANE_ADDED']`. `--json` has it as `effect`.
-  - `adds the pane before it records the start`: `add` pushes `'add'` and `created` pushes `'created'` to one list, which is
-    `['add', 'created']`: a call cut off between them leaves the pending line to finish it (Task 5).
+  - `records the start before it adds the pane`: `add` pushes `'add'` and `created` pushes `'created'` to one list, which is
+    `['created', 'add']`.
   - `says when the tab filled meanwhile`: `add` answers `full`: exit 0, `gpu runs, but "Solo" filled meanwhile. It is in ⌘O.`,
     `words` is `['PANE_NOT_ADDED']`.
   - `refuses a tab unknown, doubled, shared or unreadable`: exits 2, 2, 5 and 1; each sends no `agent_create` and logs its word.
@@ -328,12 +329,12 @@ it('holds the number the backend holds', () => {
   - Right after `await origin?.check()`: `pickTab` with caller `{ machineId: deps.localMachineId, agentId: origin.parentAgentId }`
     or null. A refusal is logged, then thrown: `TAB_FULL` as `AgentClientError('SPAWN_LIMIT', message, 'TAB_FULL')`, `TAB_SHARED`
     as `AgentClientError('TAB_SHARED', message, 'TAB_SHARED')`, unknown and doubled as `NewUsageError`, unreadable as `Error`.
-  - `parent` is null with `--tab`. After the create is `created`, `place`, then `origin.created`. `placedLine` replaces the
+  - `parent` is null with `--tab`. After the create is `created`, `origin.created`, then `place`. `placedLine` replaces the
     origin's `effect`. An agent the machine gave no id is `failed`.
   - In the text branch of the catch, print `formatNext(refusalNext(env, refused))` after the message when it is not null.
   - `NEW_USAGE`: `  --tab <name>   open it in that tab of yours, by its name or the start of its id`
   - MCP `tab`: `The tab to open it in, by its name or the start of its id. Left out: beside you.` Its argv goes after `--model`.
-  - `cli.ts`: `desk: () => deskDoor(whereFor(sendPane(process.env)))`, the daemon the agent verbs use.
+  - `cli.ts`: `deskDoor({ ...whereFor(undefined), port: daemonPort() })`, the daemon `harness new` starts on.
 - [ ] **Step 4:** the same command, `npx vitest run src/agentClient` and `npm run typecheck`. Expected: PASS.
 - [ ] **Step 5: Commit** `harness new: refused by a full tab, and --tab opens it in another (#5656)`.
 
