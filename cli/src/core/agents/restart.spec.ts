@@ -727,6 +727,19 @@ describe('restarting an agent', () => {
       expect(restartAgent).not.toHaveBeenCalled()
     })
 
+    // An agent already inactive when the restart began keeps the same receipt when discovery keeps it for a second look:
+    // only the mark says its pane ended with its server meanwhile, and a pane of its id is a new server's (#5708).
+    it('and stops, touching no pane of its id, when its pane ends with its server while the engine is looked for', async () => {
+      const run = setup(agent({ active: false } as Partial<RegisteredSession>))
+      let ended = false
+      run.deps.agentReconciler.endedWithServer = vi.fn(() => ended)
+      vi.mocked(commandAvailableInInteractiveShell).mockImplementationOnce(async () => { ended = true; return true })
+      expect(await run.restart('a1')).toEqual(changed)
+      expect(restartAgent).not.toHaveBeenCalled()
+      expect(run.tmuxBackend.holdOpen).not.toHaveBeenCalled()
+      expect(run.tmuxBackend.respawn).not.toHaveBeenCalled()
+    })
+
     it('for an engine with no process to replace, or a launch it cannot honour', async () => {
       expect(await setup(agent({ processIdentity: undefined } as Partial<RegisteredSession>)).restart('a1')).toEqual({ ok: false, error: 'NO_ACTIVE_PROCESS' })
       const refused = setup(agent(), { relaunchOverrides: vi.fn(async () => ({ ok: false, error: 'API_UNAVAILABLE', detail: 'removed' })) as never })
