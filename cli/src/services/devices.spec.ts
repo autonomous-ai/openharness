@@ -33883,6 +33883,19 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(await countsOf(p.b, 'dial_stopped_')).toEqual({ dial_stopped_claude_pane: 1 })
     })
 
+    // Its ring is the dial host's to count, though the lane makes it new here (Decision 8).
+    it('a dialog is counted by its row and its ring on A alone', async () => {
+      const p = await pair()
+      await vi.advanceTimersByTimeAsync(5_000)
+      p.b.started.port.card({ type: 'commander_question', agentId: agentOf(p.b, 1), payload: { requestId: 'd_1', questions: [], dialog: 'trust' } })
+      await settle()
+      expect(said(p.b, '[device] dialog')).toEqual(['[device] dialog · trust · rang'])
+      expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ dial_remote_row_dialog_shown: 1, dial_remote_row_dialog_rang: 1 })
+      expect(await countsOf(p.a, 'dial_ring_')).toMatchObject({ dial_ring_wait_remote: 1 })
+      expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_dialog: 1 })
+      expect([await countsOf(p.b, 'dial_needs_dialog_'), await countsOf(p.b, 'dial_ring_')]).toEqual([{}, {}])
+    })
+
     it('a row cleared by the person, or while its tile is in front, did not clear on its own', async () => {
       const p = await pair()
       stopTurn(p.b)

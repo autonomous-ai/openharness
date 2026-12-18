@@ -344,7 +344,8 @@ const ORCA_TITLES_MS = 30_000
 export const ORCA_CAME_MS = 10_000
 
 // The agents outside a pane: how often their processes are checked, the turns no hook moves are looked at, and, while a dial
-// is attached, the open sessions are scanned (docs/specs/2026-11-13-device-without-the-app.md, "ObservedSource").
+// is there for their rows (rowsDial), the open sessions are scanned
+// (docs/specs/2026-11-13-device-without-the-app.md, "ObservedSource").
 const OBSERVED_TICK_MS = 30_000
 const TURN_CHECK_MS = 3_000
 const OPEN_SCAN_MS = 60_000
@@ -634,6 +635,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   /** Whether a dial is attached: the fleet tells `watching` for the first and the last alone. */
   let dialOn = false
+  /** Whether a dial is there for this computer's rows, attached here or held a lane for (holdLane): their rings need one, and
+   *  the reads that find them run while it is (readOutside). */
+  let rowsDial = false
   // The lane's hello says 1 while one is (#5597): the backend reads the count only as above 0, and `watching` is told for
   // the first dial and the last alone, so it is exact for all it drives.
   const fleet: Fleet | null = part.start('fleet', () => startFleet(core, { machines, desk: () => desk, refresh, dials: () => (dialOn ? 1 : 0) }).fleet, FLEET_FALLBACKS)
@@ -1200,10 +1204,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const orca = new Set(orcaCodexHomes().map(({ home }) => home))
     return trustedHomes().map((trusted) => (orca.has(trusted.home) ? { ...trusted, orca: true } : trusted))
   }
-  /** The process list the open scan's last look read while a dial is attached, which the dialog look takes: kept no
-   *  longer than the dial, for it holds every process's command line (#5624). */
+  /** The process list the open scan's last look read while a dial is there for this computer's rows, which the dialog look
+   *  takes: kept no longer than that dial, for it holds every process's command line (#5624). */
   let scanList: Promise<readonly RunningProcess[]> | null = null
-  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => { if (dialOn) scanList = list }) : null
+  const scan = env.HARNESS_DEVICE_OBSERVED ? openScan(orcaHomes, log, (list) => { if (rowsDial) scanList = list }) : null
   const observed = scan ? observedSource(core.dataDir, apps.platform, log, orcaHomes, scan, {
     adapters,
     // A session the Claude app's wake still waits for is its mod's too: its copy is listed at its SessionStart, before its
@@ -1273,15 +1277,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  added since is found by this scan. */
   const scanOpen = async (source: ObservedSource): Promise<void> => {
     if (await orcaHomes.refresh()) skillPass()
-    // The dial went, or the devices began to stop, while Orca was read (up to its 5 s): the scan is an attached dial's alone.
-    if (stopped || !dialOn) return
+    // The dial or its lane went, or the devices began to stop, while the homes were read (up to 5 s).
+    if (stopped || !rowsDial) return
     await source.scanOpen()
-    // The dialog look reads the process list this scan read (#5624), for a dial still attached. Not waited for: the dial's
+    // The dialog look reads the process list this scan read (#5624), for a dial still there. Not waited for: the dial's
     // greeting waits for the attach's scan, and a look's reads take up to LOOK_MS.
-    if (dialogs && dialOn && !stopped) void partEnd('dialogs', () => dialogs.look())
+    if (dialogs && rowsDial && !stopped) void partEnd('dialogs', () => dialogs.look())
   }
   /** herdr's agents, hook or no hook, listed and followed over herdr's own socket (docs/specs/2026-11-16-device-herdr.md).
-   *  It runs only while a dial is attached, as the open scan does, behind the observed agents' switch, on every platform:
+   *  It runs only while the open scan does (readOutside), behind the observed agents' switch, on every platform:
    *  on Windows over herdr's named pipe (herdrClient.ts). */
   const herdr = observed ? new HerdrSource({
     client: herdrClient,
@@ -1984,9 +1988,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
   }
   /** A Claude Code or Codex at a startup dialog in the person's own tmux, WezTerm, kitty or herdr, which no hook told of
-   *  (#5624, docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md): read after each open scan while a dial is
-   *  attached, behind the observed agents' switch, where the scan learns terminals (macOS and Linux). Its row rings as a
-   *  Harness pane's dialog does, and a tap on it opens the pane through the look (`kept`, #5545's route). */
+   *  (#5624, docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md): read after each open scan (readOutside), behind
+   *  the observed agents' switch, where the scan learns terminals (macOS and Linux). Its row rings as a Harness pane's
+   *  dialog does, and a tap on it opens the pane through the look (`kept`, #5545's route). */
   const dialogs: DialogLook | null = scan && observed && herdr && scanLearnsApps(apps.platform) ? new DialogLook({
     // The open scan's own list: the look runs no `ps` listing of its own.
     processes: deps.dialogs?.processes ?? (() => scanList),
@@ -2871,7 +2875,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (now === lastRows) return undefined
     lastRows = now
     const { seq, post, close, all } = rowsOut.changed(rows)
-    if (close.length > 0) posts.rowsClosed(close)
+    if (close.length > 0) void posts.rowsClosed(close)
     if (post.length === 0 && !all) return undefined
     everyRowAsked = all
     return posts.postRows(post, all).then(({ untaken, applied, lost }) => {
@@ -3051,21 +3055,28 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     remote.back(machineId)
     syncs.online(machineId)
   }))
-  /** Whether a dial is there for this computer's rows, attached here or held a lane for: their rings need one. */
-  let rowsDial = false
   /** The send-only lane is held while the account has a dial elsewhere and none is attached here, and never once the
    *  devices stop (fleet.ts laneForSend). This computer's rows ring by a dial held a lane for as by one attached here, and
    *  are posted while the account has one elsewhere (#5683). */
   const holdLane = (): void => {
     const away = !stopped && hosts().length > 0
     const lane = away && !dialOn
-    fleet?.laneForSend(lane)
     const on = dialOn || lane
-    if (on !== rowsDial) needs.attached(on)
-    rowsDial = on
-    if (away === posting) return
-    posting = away
-    if (!away) return rowsOut.end()
+    if (on !== rowsDial) {
+      rowsDial = on
+      needs.attached(on)
+      readOutside()
+    }
+    if (posting && !away) {
+      posting = false
+      // The dialog look's rows went with the lane. It is let go once their closes are answered, as its end would take them.
+      const { close } = rowsOut.changed(needRows())
+      rowsOut.end()
+      if (close.length > 0) return void posts.rowsClosed(close).then(() => part.call('dial', holdLane))
+    }
+    fleet?.laneForSend(lane)
+    if (posting || !away) return
+    posting = true
     rowsOut.begin(monotonic())
     lastRows = ''
     needsChanged()
@@ -4342,7 +4353,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // ── the pane focused in herdr ──────────────────────────────────────────────────────────────────────
   //
-  // herdr tells the pane that takes its focus on a subscription the herdr source holds while a dial is attached
+  // herdr tells the pane that takes its focus on a subscription the herdr source holds, followed while a dial is attached
   // (docs/plans/2026-11-24-dial-tmux-pane-focus-follow-design.md, "herdr: the `pane.focused` event"), so its follow needs
   // no poll. herdr has one focus a server, and its event names no client: the app settled in front and its tab say whether
   // the person is looking at it. Each line is an outcome, never the pane, the tab or the agent.
@@ -4464,15 +4475,45 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     cmuxFocuses.clear()
   }
 
-  /** The scan, the reminders, herdr's and Herdr Core's sockets, opencode's service, the Claude app's store, the ChatGPT
-   *  app's metadata and Orca's chats, for an attached dial alone. */
-  let attached: ReturnType<typeof setInterval>[] = []
+  /** The reminders of what waits, for an attached dial alone. */
+  let reminding: ReturnType<typeof setInterval> | undefined
   /** A part's work run as `part.call` runs it, and its end, which a throw or a rejection only ends: what waits on it never
    *  fails. */
   const partEnd = (name: string, run: () => unknown): Promise<unknown> => {
     let work: unknown
     part.call(name, () => (work = run()))
     return Promise.resolve(work).catch(() => {})
+  }
+  /** The open scan, one timer whoever it runs for. */
+  let scanning: ReturnType<typeof setInterval> | undefined
+  /** Ends once herdr's first list and the scans asked so far have landed: a dial's greeting waits for it (dialAttached). */
+  let outsideRead: Promise<void> = Promise.resolve()
+  /** What finds this computer's agents outside a pane that no hook tells of: the open scan, at once and every OPEN_SCAN_MS,
+   *  the dialog look after each, and herdr's source. Run while a dial is there for their rows, one attached here or one
+   *  elsewhere the send-only lane is held for, so it shows the rows it would had they run beside it
+   *  (docs/plans/2026-12-18-remote-needs-rows-design.md, On B 2; the leader's option 2). Nothing else a dial starts runs
+   *  for the lane: the rest is an attached dial's alone (dialAttached). */
+  const readOutside = (): void => {
+    clearInterval(scanning)
+    if (!observed || !herdr) return
+    if (!rowsDial) {
+      // Every dialog row closes, and a look under way rings nothing more (#5624). The scan's process list goes with it.
+      scanList = null
+      if (dialogs) part.call('dialogs', () => dialogs.clear())
+      part.call('herdr', () => herdr.stop())
+      return
+    }
+    // Only with herdr installed, read at each start and each dial's attach, as a tap needs it (herdr.ts): with none, no
+    // folder is watched (~/.config, or the home folder, recursive on macOS) for a socket that never comes. herdr's zip on
+    // Windows puts it on no PATH, and its folder appears only when it first runs, which may be after the dial came (the VM
+    // notes, Final head §6): there the source always runs, its watch on %APPDATA% itself until herdr's folder is there
+    // (never recursive), and a tap runs the herdr that wrote the marker (herdrClient.ts binary).
+    const herdrRead = partEnd('herdr', () => apps.platform === 'win32' || apps.onPath('herdr') !== null ? herdr.start() : herdr.stop())
+    // Agents already running are listed now, idle until their next hook event.
+    const scanned = partEnd('observed', () => scanOpen(observed))
+    scanning = every(OPEN_SCAN_MS, () => scanOpen(observed))
+    // With what it waits for already: the lane may have asked herdr a moment before the dial came.
+    outsideRead = Promise.all([outsideRead, herdrRead, scanned]).then(() => {})
   }
   /** Its promise ends once the sources it started (herdr's, Herdr Core's, cmux's, opencode's, the Claude app's and the
    *  ChatGPT app's) have read once, and its first open scan has landed with the herdr shells that scan asks: the dial's
@@ -4481,22 +4522,20 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  stopped, ends at once. Orca's chats are not waited on: their read runs `orca`, which may take ORCA_CHAT_TIMEOUT_MS,
    *  and its rows come to the dials with the change it tells. */
   const dialAttached = (on: boolean): Promise<void> => {
+    const reading = rowsDial
     dialOn = on
     fleet?.dialsChanged()
     holdLane()
+    // A dial that comes under the lane finds the agents started since its last scan too, and a herdr installed since.
+    if (on && reading) readOutside()
     // The core tells a dial that comes what is still asked: none that just came, with the lane held before it too (needs.ts
     // PANE_SETTLE_MS).
     if (on) needs.attached(true)
-    for (const timer of attached) clearInterval(timer)
-    attached = []
+    clearInterval(reminding)
     // The first dial coming, or the last going, can turn the gate (heldOnTab) when it says appFilter: what waits is asked,
     // or closed, again. Closed as the last goes, an older dial that comes next is not asked it. A second dial coming or
     // going does not reach here: the fleet tells `watching` for the first and the last alone.
     if (!on) part.call('dial', showWaits)
-    // The last dial going closes every dialog row, and a look under way rings nothing more (#5624): the stop detaches too.
-    // The scan's process list goes with it.
-    if (!on) scanList = null
-    if (!on && dialogs) part.call('dialogs', () => dialogs.clear())
     // Its questions were in its RAM: each notice still pending is asked again, or held if restored, under its id,
     // whatever source is on.
     // The last one going ends no card (Ken, 2026-12-07): the person's cards wait for the next dial. A Harness agent's
@@ -4512,13 +4551,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // With no dial, WezTerm's and kitty's focus is read no more: the devices' stop detaches too.
     part.call('pane', on ? checkPaneFocus : dropPaneFocus)
     if (!observed || !herdr || !opencode || !claudeAppSource || !codexAppSource || !orcaChats) return Promise.resolve()
-    // Only with herdr installed, read at each attach, as a tap needs it (herdr.ts): with none, no folder is watched
-    // (~/.config, or the home folder, recursive on macOS) for a socket that never comes. herdr's zip on Windows puts it on
-    // no PATH, and its folder appears only when it first runs, which may be after the dial came (the VM notes, Final head
-    // §6): there the source always runs, its watch on %APPDATA% itself until herdr's folder is there (never recursive),
-    // and a tap runs the herdr that wrote the marker (herdrClient.ts binary).
-    const herdrInstalled = () => apps.platform === 'win32' || apps.onPath('herdr') !== null
-    const herdrRead = partEnd('herdr', () => on && herdrInstalled() ? herdr.start() : herdr.stop())
     // Only with Herdr installed, read at each attach as herdr's is: with none, no folder is watched for hc's socket.
     const hcRead = hcSource ? partEnd('herdr-app', () => on && herdrApp.binary() ? hcSource.start() : hcSource.stop()) : undefined
     // Only with cmux installed, read at each attach as Herdr's is: with none, no folder is watched for its stores, and a
@@ -4548,7 +4580,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       chatsAsked = new Set()
       return on ? readChats(orcaChats) : orcaChats.stop()
     })
-    const reads = Promise.all([herdrRead, hcRead, cmuxListed, opencodeRead, claudeRead, codexRead]).then(() => {})
+    const reads = Promise.all([hcRead, cmuxListed, opencodeRead, claudeRead, codexRead]).then(() => {})
     if (!on) {
       // The next attach checks Orca's ring afresh, and a read under way lands on nothing.
       orcaRing = { again: false }
@@ -4560,8 +4592,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       herdrFocuses.clear()
       return reads
     }
-    // Agents already running when the dial came are listed now, idle until their next hook event.
-    const scanned = partEnd('observed', () => scanOpen(observed))
     part.call('orca', () => orcaMembers(observed))
     part.call('rex', () => rexMembers(observed))
     // A dial plugged in while Orca is already in front: a front told again starts no settle, so none would come until the
@@ -4574,13 +4604,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     part.call('dial', () => { for (const [agentId, question] of shown) ask(agentId, question) })
     part.call('dial', showWaits)
     part.call('dial', remind)
-    attached = [
-      every(OPEN_SCAN_MS, () => scanOpen(observed)),
-      // A person can take minutes to come to an agent that waits on them.
-      every(REMIND_MS, remind),
-    ]
+    // A person can take minutes to come to an agent that waits on them.
+    reminding = every(REMIND_MS, remind)
     // After both herdr's list and the scan: each place of herdr's that starts asks is made by then (placeInHerdr).
-    return Promise.all([reads, scanned]).then(herdrAsked)
+    return Promise.all([reads, outsideRead]).then(herdrAsked)
   }
 
   // ── the mod's polls ────────────────────────────────────────────────────────────────────────────────

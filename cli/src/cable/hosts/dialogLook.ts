@@ -28,7 +28,8 @@ export type DialogHostId = 'tmux' | 'wezterm' | 'kitty'
 export interface HerdrCandidate { agentId: string; engine: 'claude' | 'codex'; pane: string; working: boolean }
 
 export interface DialogLookDeps {
-  /** The process list the open scan's last look read while a dial is attached (devices.ts openScan): with none, no look. */
+  /** The process list the open scan's last look read while a dial is there for its rows (devices.ts openScan): with none,
+   *  no look. */
   processes(): Promise<readonly RunningProcess[]> | null
   /** Every process a listed agent holds: hooked or found by the scan (ObservedSource.listedPids), or Harness's own. */
   listed(): ReadonlySet<number>
@@ -74,7 +75,7 @@ const HOSTS: readonly DialogHostId[] = ['tmux', 'wezterm', 'kitty']
 
 type Engine = 'claude' | 'codex'
 /** Why a row closed: two reads with no dialog, its process gone, a list holding it (or its pane Harness's own), the
- *  last dial gone, or herdr saying its agent works, its dialog answered. */
+ *  last dial gone, here and elsewhere, or herdr saying its agent works, its dialog answered. */
 type Closed = 'read' | 'exit' | 'listed' | 'dial' | 'working'
 
 interface BaseRecord {
@@ -157,9 +158,9 @@ export class DialogLook implements HostSource {
     }
   }
 
-  /** The last dial went or the devices stop: every row closes and every record goes; a look under way rings nothing
-   *  more, and the next look starts anew. The processes never read stay known, each while it runs: what made a process's
-   *  terminal does not change, and the next dial's first look walks none of them again. */
+  /** The last dial went, here and elsewhere, or the devices stop: every row closes and every record goes; a look under way
+   *  rings nothing more, and the next look starts anew. The processes never read stay known, each while it runs: what made
+   *  a process's terminal does not change, and the next dial's first look walks none of them again. */
   clear(): void {
     this.epoch++
     this.running = undefined

@@ -195,7 +195,7 @@ export class NoticePosts {
           if (held[k].gone) late.push(id)
           else held[k].takers.add(machineId)
         })
-        if (late.length > 0) this.close(machineId, late, this.logger('close', 'row'))
+        if (late.length > 0) void this.close(machineId, late, this.logger('close', 'row'))
       })))
       .then(() => {
         rows.forEach(({ id }, k) => this.prune(id, held[k], this.rows))
@@ -205,8 +205,9 @@ export class NoticePosts {
   }
 
   /** Those rows went here: one close to every host the list names now and every host that took one of them. This
-   *  computer may have started again since it posted them, so the takes it heard are not all the hosts that hold them. */
-  rowsClosed(ids: readonly string[]): void {
+   *  computer may have started again since it posted them, so the takes it heard are not all the hosts that hold them. It
+   *  resolves once each host answered or failed. */
+  rowsClosed(ids: readonly string[]): Promise<void> {
     const at = new Set(this.hosts().map(({ machineId }) => machineId))
     for (const id of ids) {
       const held = this.rows.get(id)
@@ -217,7 +218,7 @@ export class NoticePosts {
       this.prune(id, held, this.rows)
     }
     const log = this.logger('close', 'row')
-    for (const machineId of at) this.close(machineId, ids, log)
+    return Promise.all([...at].map((machineId) => this.close(machineId, ids, log))).then(() => {})
   }
 
   /** When a host last took a card: a dial elsewhere answered then (the second look). */
@@ -281,7 +282,7 @@ export class NoticePosts {
         held.asks -= 1
         if (answer?.taken.includes(card.id)) {
           this.lastTake = this.deps.now()
-          if (held.gone) this.close(machineId, [card.id], this.logger('close'))
+          if (held.gone) void this.close(machineId, [card.id], this.logger('close'))
           else held.takers.add(machineId)
         }
         this.prune(card.id, held)
@@ -301,11 +302,11 @@ export class NoticePosts {
       this.prune(id, held)
     }
     const log = this.logger('close')
-    for (const machineId of at) this.close(machineId, [id], log)
+    for (const machineId of at) void this.close(machineId, [id], log)
   }
 
-  private close(machineId: string, ids: readonly string[], log: (kind: string) => void): void {
-    void this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids: [...ids] }, NOTICE_POST_WAIT_MS)
+  private close(machineId: string, ids: readonly string[], log: (kind: string) => void): Promise<unknown> {
+    return this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids: [...ids] }, NOTICE_POST_WAIT_MS)
       .catch((error: unknown) => log(failure(codeOrLength(error instanceof Error ? error.message : ''))))
   }
 
