@@ -275,21 +275,39 @@ void main() {
     // once already (four, then nine when ⌘1–⌘9 became the way to reach a tile),
     // and a test that hardcodes it fails for the change rather than for a bug.
     final app = _notifier();
-    final ids = [for (var i = 0; i <= AppNotifier.maxPanes; i++) 'a$i'];
+    final ids = [for (var i = 0; i <= deskMaxPanes; i++) 'a$i'];
     _machine(app, 'm1', ids);
 
     for (final id in ids) {
       await app.assignAgentToPane(null, 'm1', id);
     }
-    expect(app.panes.length, AppNotifier.maxPanes);
+    expect(app.panes.length, deskMaxPanes);
     expect(app.canAddPane, isFalse);
     // The ones that fit are the ones asked for FIRST — the last request is
     // refused, rather than evicting a tile the user is looking at.
-    expect(
-      app.panes.map((pane) => pane.agentId),
-      ids.take(AppNotifier.maxPanes),
-    );
+    expect(app.panes.map((pane) => pane.agentId), ids.take(deskMaxPanes));
     app.dispose();
+  });
+
+  test('a saved tab of 129 panes restores 128', () async {
+    final storage = _MemoryStore();
+    final app = _notifier(layout: PaneLayoutStore(storage: storage));
+    for (var i = 0; i <= deskMaxPanes; i++) {
+      app.panes.add(
+        TerminalPane(id: 1000 + i, machineId: 'm1', agentId: 'a$i'),
+      );
+    }
+    app.persistLayoutForTest();
+    // Let the fire-and-forget write land.
+    await Future<void>.delayed(Duration.zero);
+    app.dispose();
+
+    final again = _notifier(layout: PaneLayoutStore(storage: storage));
+    addTearDown(again.dispose);
+    await again.restorePaneLayoutForTest();
+
+    expect(again.panes, hasLength(deskMaxPanes));
+    expect(again.panes.last.agentId, 'a${deskMaxPanes - 1}');
   });
 
   test('closing a tile hands focus to a neighbour, not to nothing', () async {

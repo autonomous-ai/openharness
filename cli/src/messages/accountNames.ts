@@ -59,7 +59,7 @@ const common = (a: string, b: string): number => {
 
 /** How much of its id each of `group` carries: NAME_ID_CHARS, or up to the shortest start of its id no other of the
  *  group shares. Ids are sorted, so that is one more than the longest start a neighbour shares: the directory holds up
- *  to 24 tabs of 64 panes, and comparing every pair of one name would be 1,536² reads. */
+ *  to 24 tabs of 128 panes, and comparing every pair of one name would be 3,072² reads. */
 function idLengths<G extends { id: string }>(group: readonly G[]): Map<G, number> {
   const ids = group.map((g) => g.id.toLowerCase())
   const order = ids.map((_, i) => i).sort((a, b) => (ids[a] < ids[b] ? -1 : ids[a] > ids[b] ? 1 : 0))

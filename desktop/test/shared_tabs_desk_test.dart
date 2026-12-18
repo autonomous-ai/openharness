@@ -702,7 +702,7 @@ void main() {
       expect(store.values['shared_tabs.placed.alice'], isNotNull);
     });
 
-    test('a member tab takes the desk\'s 20; the 21st waits, unrecorded, and is placed when room frees', () async {
+    test('a member tab takes the desk\'s cap; the next waits, unrecorded, and is placed when room frees', () async {
       final desk = _Desk();
       final store = MemoryStore();
       const last = deskMaxPanes + 1;
@@ -724,13 +724,13 @@ void main() {
       );
       await app.deskStartForTest();
       await _settle();
-      expect(desk.tab(_deskTab)!.panes, hasLength(20));
+      expect(desk.tab(_deskTab)!.panes, hasLength(deskMaxPanes));
       expect(
         desk.tab(_deskTab)!.panes.map((p) => p.key),
         isNot(contains(_key('ma', 'a$last'))),
       );
       final placed = jsonDecode(store.values[_placedKey]!)[_tab] as List;
-      expect(placed, hasLength(20));
+      expect(placed, hasLength(deskMaxPanes));
       expect(placed, isNot(contains(_key('ma', 'a$last'))));
 
       // a1 leaves the roster and its pane leaves the desk (another window).
@@ -754,7 +754,7 @@ void main() {
       await app.sharedTabs.refresh();
       await app.deskFetchForTest();
       await _settle();
-      expect(desk.tab(_deskTab)!.panes, hasLength(20));
+      expect(desk.tab(_deskTab)!.panes, hasLength(deskMaxPanes));
       expect(
         desk.tab(_deskTab)!.panes.map((p) => p.key),
         contains(_key('ma', 'a$last')),

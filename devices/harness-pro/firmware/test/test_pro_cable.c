@@ -45,7 +45,8 @@ static int checks;
 
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
-       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP };
+       EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP,
+       EV_ASK };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -166,6 +167,11 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 {
     ev_t *e = add(EV_CLARIFY, id); put(e->a, request); put(e->b, message); e->n1 = ok;
 }
+// The pet's asks (#5643): asks_on outside evs[] as needs_on, which every welcome calls too; ask.done in evs[].
+static int asks_on_calls, asks_on_at;
+static bool asks_on_on;
+void pro_app_asks_on(bool on) { asks_on_calls++; asks_on_on = on; asks_on_at = nev; }
+void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ev_t *e = add(EV_ASK, agent); put(e->a, ask); e->n1 = ok; }
 void pro_app_wall(uint32_t epoch_s, int offset_min)
 {
     ev_t *e = add(EV_WALL, NULL); e->n1 = epoch_s; e->n2 = offset_min;
@@ -3045,6 +3051,89 @@ static void a_transfer_drops_the_range(void)
     end_session();
 }
 
+// ---- the pet's two asks (#5643) ----
+#define ASK_WELCOME "{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"ask\"]}"
+
+// `ask` is a welcome name of its own; with the fourteen a Pro gets it makes fifteen, under the 16 the parser reads.
+static void features_ask(void)
+{
+    CHECK(features_of("{\"features\":[\"ask\"]}") == CABLE_FEATURE_ASK);
+    CHECK(features_of("{\"features\":[\"Ask\",\"asks\",\"ask \",\"ask.done\"]}") == 0);
+    CHECK(features_of("{\"features\":[\"voice.draft\",\"agents.refresh\",\"player.library\",\"resync\",\"form\",\"selection\","
+                      "\"visit\",\"question.review\",\"apps.switch\",\"question.tier\",\"needs\",\"needsText\",\"needsIgnore\","
+                      "\"settings\",\"ask\"]}") ==
+          (CABLE_FEATURE_PLAYER_LIBRARY | CABLE_FEATURE_RESYNC | CABLE_FEATURE_APPS_SWITCH | CABLE_FEATURE_QUESTION_TIER |
+           CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT | CABLE_FEATURE_NEEDS_IGNORE | CABLE_FEATURE_ASK));
+}
+
+// Every welcome says whether it takes `ask`, a keepalive one too, before the link of a first one: an older daemon's turns
+// the pet's hold off.
+static void welcome_asks_on(void)
+{
+    end_session();
+    reset();
+    asks_on_calls = 0;
+    asks_on_at = -1;
+    feed(ASK_WELCOME);
+    CHECK(asks_on_calls == 1 && asks_on_on && asks_on_at == 0);
+    CHECK(nev == 1 && evs[0].kind == EV_LINK);
+    feed("{\"t\":\"welcome\",\"machine\":{\"id\":\"m1\",\"name\":\"Mac\"},\"features\":[\"needs\"]}");
+    CHECK(asks_on_calls == 2 && !asks_on_on && nev == 1);
+    feed(ASK_WELCOME);
+    CHECK(asks_on_calls == 3 && asks_on_on);
+}
+
+// The `ask` frame: exactly {t, agentId, ask}, "status" or "needs", for an agent id of 1..47 B; only in a session whose welcome
+// names `ask`, else nothing goes.
+static void sends_ask(void)
+{
+    feed(ASK_WELCOME);
+    reset();
+    CHECK(pro_cable_ask("a1", "status") && nsent == 1);
+    CHECK(!strcmp(sent[0], "{\"t\":\"ask\",\"agentId\":\"a1\",\"ask\":\"status\"}"));
+    CHECK(pro_cable_ask("a1", "needs") && nsent == 2 && !strcmp(sent[1], "{\"t\":\"ask\",\"agentId\":\"a1\",\"ask\":\"needs\"}"));
+    char *id47 = repeat("i", 47), *id48 = repeat("i", 48);
+    CHECK(pro_cable_ask(id47, "status") && nsent == 3);
+    CHECK(!pro_cable_ask(id48, "status") && !pro_cable_ask(NULL, "status") && !pro_cable_ask("", "status"));
+    CHECK(!pro_cable_ask("a1", NULL) && !pro_cable_ask("a1", "") && !pro_cable_ask("a1", "Status") &&
+          !pro_cable_ask("a1", "later"));
+    CHECK(nsent == 3);
+    welcome();   // a daemon that does not take it
+    reset();
+    CHECK(!pro_cable_ask("a1", "status") && nsent == 0);
+    feed(ASK_WELCOME);
+    end_session();
+    CHECK(!pro_cable_ask("a1", "status") && nsent == 0);
+    free(id47);
+    free(id48);
+}
+
+// `ask.done` {agentId, ask, ok}: whole, to pro_app; with a field missing, mistyped or out of its bounds, dropped as bad.
+static void ask_done_in(void)
+{
+    feed(ASK_WELCOME);
+    reset();
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"needs\",\"ok\":false}");
+    CHECK(nev == 2 && evs[0].kind == EV_ASK && !strcmp(evs[0].id, "a1") && !strcmp(evs[0].a, "status") && evs[0].n1 == 1);
+    CHECK(evs[1].kind == EV_ASK && !strcmp(evs[1].id, "a1") && !strcmp(evs[1].a, "needs") && evs[1].n1 == 0);
+    char *id48 = repeat("i", 48);
+    uint32_t bad0, bad1, unknown;
+    pro_cable_counters(&bad0, &unknown);
+    reset();
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\"}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"status\",\"ok\":\"yes\"}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ask\":\"later\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"a1\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agentId\":\"\",\"ask\":\"status\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"ask\":\"status\",\"ok\":true}");
+    feed("{\"t\":\"ask.done\",\"agent\":\"a1\",\"ask\":\"status\",\"ok\":true}");   // not its key
+    feedf("{\"t\":\"ask.done\",\"agentId\":\"%s\",\"ask\":\"status\",\"ok\":true}", id48);
+    pro_cable_counters(&bad1, &unknown);
+    CHECK(nev == 0 && bad1 == bad0 + 8);
+    free(id48);
+}
+
 int main(void)
 {
     pro_cable_start();   // the lock and the machine table; no tasks run on the host
@@ -3129,6 +3218,10 @@ int main(void)
     sleep_in();
     needs_text_in();
     clarify_result_in();
+    features_ask();
+    welcome_asks_on();
+    sends_ask();
+    ask_done_in();
     toast_in();
     sends_needs();
     a_gap_names_its_lost_frames();

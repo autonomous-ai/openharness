@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { transcribe } from './deepgram.js'
 import { transcribeWavWithDeepgram } from './deepgramWav.js'
+import { deepgramLiveUrl } from './deepgramListen.js'
 
 vi.mock('../config/env.js', () => ({ env: { DEEPGRAM_API_KEY: 'dg-key' } }))
 
@@ -38,5 +39,16 @@ describe('every Deepgram request', () => {
       model: 'nova-3', language: 'fr', punctuate: 'true', smart_format: 'false',
       encoding: 'linear16', sample_rate: '8000', channels: '1', mip_opt_out: 'true',
     })
+  })
+
+  // #5666: the live stream is nova-3 in every language, vi included, where the pre-recorded WAV above stays nova-2.
+  it('opts the live stream out of model improvement, with nova-3 in vi and no key in its URL', () => {
+    const url = deepgramLiveUrl({ lang: 'vi', sr: 16000 })
+    expect(url).toMatch(/^wss:\/\/api\.deepgram\.com\/v1\/listen\?/)
+    expect(query(url)).toEqual({
+      model: 'nova-3', language: 'vi', encoding: 'linear16', sample_rate: '16000', channels: '1',
+      interim_results: 'true', punctuate: 'true', smart_format: 'false', endpointing: '300', mip_opt_out: 'true',
+    })
+    expect(url).not.toContain('dg-key')
   })
 })

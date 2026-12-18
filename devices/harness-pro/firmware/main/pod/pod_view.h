@@ -14,10 +14,14 @@
 // A hit names what it opens: arg is the index at draw time, id the agent or tab (empty for the buttons). The list can reorder
 // before the tap lands, so the glue resolves the id, not the index.
 typedef struct { int16_t x, y, w, h; pod_action_t action; int16_t arg; char id[ID_MAX]; } pod_hit_t;
+// The two asks on the agent's own screens (#5643), as the glue holds them: off (today's frame), on (the pet's POD_A_PET
+// hit: its hold opens them), open, or open with Status or Needs me under the finger.
+typedef enum { POD_ASKS_OFF, POD_ASKS_ON, POD_ASKS_OPEN, POD_ASKS_STATUS, POD_ASKS_NEEDS } pod_asks_t;
 // banner: set by the glue before pod_render when it will add the notice toast after it (the Update screen clears it).
 typedef struct { ht_scene_t *scene; pod_hit_t hits[32]; uint8_t hit_count;
                  bool banner;
                  int mic_level;   // 0..4, pro_rec_level(): set by the app layer before rendering; the Pets voice wave reads it
+                 pod_asks_t asks;   // set by the glue before pod_render; the Agent and Recap screens draw it
                } pod_out_frame_t;
 
 // Layout, in px on the 720 x 720 glass. POD_TRANSPORT_Y: the notice pill sits above it.

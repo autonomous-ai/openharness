@@ -32,6 +32,7 @@ code = r'''
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +114,8 @@ const char *esp_err_to_name(esp_err_t code) { (void)code; return "?"; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 // What pro_app said last of a wake (#5473): the "glass: lit in" line, as the Pro logs it.
 static char LIT_LINE[96], LOAD_LINE[200];
+// The asks' lines (#5643), in order, the level's "W: " included.
+static struct { int n; char line[8][64]; } LOGS;
 void host_esp_logi(const char *tag, const char *fmt, ...)
 {
     (void)tag;
@@ -123,6 +126,7 @@ void host_esp_logi(const char *tag, const char *fmt, ...)
     va_end(args);
     if (!strncmp(line, "glass: lit in ", 14)) snprintf(LIT_LINE, sizeof LIT_LINE, "%s", line);
     if (!strncmp(line, "load ", 5)) snprintf(LOAD_LINE, sizeof LOAD_LINE, "%s", line);
+    if (strstr(line, "ask") && LOGS.n < 8) snprintf(LOGS.line[LOGS.n++], sizeof LOGS.line[0], "%s", line);
 }
 // The render task is kept, not run: render_runs() turns its loop a given number of times on the test's clock.
 static TaskFunction_t RENDER_TASK;
@@ -246,6 +250,15 @@ bool pro_cable_clarify(const char *id, const char *request) {
     snprintf(CL.request, sizeof CL.request, "%s", request);
     if (CL.answer) pro_app_clarify_result(id, request, true, NULL);
     return !CL.fail;
+}
+// The pet's asks sent (#5643), in order; `fail`: the next does not go.
+static struct { int n; bool fail; char agent[ID_MAX], ask[8]; } AK;
+bool pro_cable_ask(const char *agent, const char *ask) {
+    CHECK(LOCK_DEPTH == 0);
+    AK.n++;
+    snprintf(AK.agent, sizeof AK.agent, "%s", agent);
+    snprintf(AK.ask, sizeof AK.ask, "%s", ask);
+    return !AK.fail;
 }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
@@ -391,6 +404,8 @@ static void setup(void) {
     memset(&R, 0, sizeof R);
     memset(&SC, 0, sizeof SC);
     memset(&IG, 0, sizeof IG);
+    memset(&AK, 0, sizeof AK);
+    memset(&LOGS, 0, sizeof LOGS);
     LIB.n = 0; LIB.ok = true; LIB.supported = true;
     pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Bravo", "codex", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0}};
     pod_ui_roster(&U, rows, 3);
@@ -4356,6 +4371,217 @@ static bool not_sent(void) {
     U.notice_on = false;
     return shown;
 }
+
+// ---- the pet's two asks (#5643), through the finger task, the app and the cable ---------------------------------------
+// A still finger on (x, y), read every 16 ms as the touch task reads a held one, for `ms`, then lifted where it is.
+static void hold_still(int x, int y, uint32_t ms) {
+    bool c = false;
+    CHECK(contact(true, x, y, &c).fx == POD_FX_NONE);
+    const uint32_t from = now;
+    while (now - from < ms) CHECK(contact(true, x, y, &c).fx == POD_FX_NONE && R.begins == 0);
+    contact(false, x, y, &c);
+    render();
+}
+// A 1 s hold on the pet the glass shows: the two open, and nothing records.
+static void hold_pet(void) {
+    render();
+    const pod_hit_t *pet = hit(POD_A_PET, 0);
+    CHECK(pet);
+    hold_still(pet->x + pet->w / 2, pet->y + pet->h / 2, POD_ASK_HOLD_MS);
+    CHECK(U.ask_open && hit(POD_A_ASK, 0) && hit(POD_A_ASK, 1) && !hit(POD_A_PET, 0));
+    CHECK(R.begins == 0 && !V.open && top() == POD_V_AGENT);
+}
+// The welcome's `ask` and a1's room (a1 works), then the hold on its pet.
+static void asks_open_on_a1(void) {
+    to_agent(0);
+    pro_app_asks_on(true);
+    CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    hold_pet();
+    CHECK(AK.n == 0);
+}
+
+// The hold opens the two and records nothing; a tap on Status sends `ask` for a1 through the cable, after the lock, and
+// Talk's sending screen shows; Needs me sends "needs".
+static void ask_hold_then_tap_sends(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && !strcmp(AK.agent, "a1") && !strcmp(AK.ask, "status") && R.begins == 0 && !V.open);
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.ask_open && !U.notice_on);
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && !strcmp(AK.agent, "a1") && !strcmp(AK.ask, "needs") && top() == POD_V_TALK && U.nav.sending);
+}
+
+// Without `ask` in the welcome (an older daemon) the pet draws no hit, and a 1 s hold on it then its lift talks, as before.
+static void asks_off_hold_talks(void) {
+    to_agent(0);
+    render();
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    bool c = false;
+    contact(true, 380, 420, &c);
+    const uint32_t from = now;
+    while (now - from < POD_ASK_HOLD_MS) contact(true, 380, 420, &c);
+    expect(contact(false, 380, 420, &c), POD_FX_VOICE_BEGIN, "a1");
+    CHECK(top() == POD_V_TALK && !U.ask_open && AK.n == 0);
+    // A welcome that drops `ask` closes the two that are open.
+    asks_open_on_a1();
+    pro_app_asks_on(false);
+    render();
+    CHECK(!U.ask_open && !hit(POD_A_ASK, 0) && !hit(POD_A_PET, 0));
+}
+
+// The daemon refuses the ask (`ask.done` ok false): the sending screen goes and "Not sent" says so. One that did not go
+// out says the same, and so does one with no answer within POD_ASK_ANSWER_MS. ok: the sending screen stays until the
+// agent's turn begins.
+static void ask_refused_says_not_sent(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && top() == POD_V_TALK);
+    pro_app_ask_done("a1", "status", false);   // another ask's answer: nothing
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    pro_app_ask_done("a1", "needs", false);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    asks_open_on_a1();
+    AK.fail = true;
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    AK.fail = false;
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    now += POD_ASK_ANSWER_MS - 20;
+    pro_app_tick();
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    now += 20;
+    pro_app_tick();
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    asks_open_on_a1();
+    tap(POD_A_ASK, 0);
+    pro_app_ask_done("a1", "status", true);
+    now += POD_ASK_ANSWER_MS;
+    pro_app_tick();
+    render();
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+}
+
+// The glass going dark closes the two; a tap elsewhere closes them and does nothing more; five seconds untouched close
+// them. Each close with no ask sent counts on the glass line beside the asks sent by kind.
+static void asks_close_and_count(void) {
+    asks_open_on_a1();
+    CHECK(pro_app_sleep(PRO_SLEEP_BUTTON) && !U.ask_open);
+    pro_app_wake(PRO_WAKE_BUTTON);
+    hold_pet();
+    bool c = false;
+    contact(true, 640, 600, &c);
+    CHECK(contact(false, 640, 600, &c).fx == POD_FX_NONE && !U.ask_open && top() == POD_V_AGENT && R.begins == 0);
+    hold_pet();
+    now += POD_ASK_IDLE_MS;
+    pro_app_tick();
+    CHECK(!U.ask_open && pro_app_test_take_dirty());
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    pro_app_ask_done("a1", "status", true);   // one ask at a time: the next hold waits for this answer
+    pod_ui_talk_over(&U, now);
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(m.asks_status == 1 && m.asks_needs == 1 && m.asks_closed == 3);
+}
+
+// The glass line counts an ask as sent once the cable took it, by kind, and each that failed: the daemon's ok false, a
+// send the link refused, no answer within POD_ASK_ANSWER_MS. Each failure logs one warning that names no agent; an
+// answer to another ask, a late one, or an ok is none.
+static void asks_count_failures(void) {
+    asks_open_on_a1();
+    AK.fail = true;
+    tap(POD_A_ASK, 0);   // the link refused it
+    AK.fail = false;
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    pro_app_ask_done("a1", "status", false);   // another ask's
+    pro_app_ask_done("a1", "needs", false);    // the daemon refused it
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    now += POD_ASK_ANSWER_MS;
+    pro_app_tick();   // no answer
+    pro_app_ask_done("a1", "status", false);   // too late
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    pro_app_ask_done("a1", "needs", true);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(AK.n == 4 && m.asks_status == 1 && m.asks_needs == 2 && m.asks_failed == 3 && m.asks_closed == 0);
+    CHECK(LOGS.n == 3 && !strcmp(LOGS.line[0], "W: ask: failed (not sent)") && !strcmp(LOGS.line[1], "W: ask: failed (refused)") &&
+          !strcmp(LOGS.line[2], "W: ask: failed (no answer)"));
+}
+
+// The link going down while an ask waits for its answer counts it as failed, with its own warning and no id, once;
+// a drop with no ask out counts none.
+static void asks_link_drop_counts(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
+    pro_app_link(false, NULL);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && m.asks_failed == 1 && m.asks_needs == 1);
+    CHECK(LOGS.n == 1 && !strcmp(LOGS.line[0], "W: ask: failed (link)"));
+    pro_app_link(true, "mac");
+    pro_app_link(false, NULL);
+    pro_app_field_measures(&m);
+    CHECK(m.asks_failed == 1 && LOGS.n == 1);
+}
+
+// No ask while a voice is out: a sent voice whose screen went (POD_SENT_WAIT_MS) still waits for its result, and the pet
+// takes no hold until that comes, so the voice's result is never over an ask's screen. Its result, an error too, offers
+// the hold again.
+static void no_ask_while_a_voice_waits(void) {
+    to_agent(0);   // a1 works
+    pro_app_asks_on(true);
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+    now += POD_SENT_WAIT_MS;   // no turn: the voice screen goes, its result still to come
+    render();
+    CHECK(top() == POD_V_AGENT && V.open && V.waiting);
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed");
+    render();
+    CHECK(LOCK_DEPTH == 0 && !V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Voice failed"));
+    CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
+}
+
+// The hold follows every refusal of the voice gate (block_reason), the app's own as the glue's: none on a terminal pane
+// nor on an agent whose computer is to be linked, where a tap records nothing and says why.
+static void asks_follow_the_voice_gate(void) {
+    setup();
+    cable_machine_t m[1];
+    memset(m, 0, sizeof m);
+    snprintf(m[0].id, sizeof m[0].id, "m-link"); snprintf(m[0].name, sizeof m[0].name, "Pc"); snprintf(m[0].state, sizeof m[0].state, "needs-link");
+    pro_app_machines(m, 1, "m-link");
+    static pro_agent_row_t rows[3];
+    rows[0] = (pro_agent_row_t){"a1", "Alpha", "claude", "m-ok", "Mac", NULL, 0};
+    rows[1] = (pro_agent_row_t){"a2", "Bravo", "terminal", "m-ok", "Mac", NULL, 0};
+    rows[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-link", "Pc", NULL, 0};
+    pro_app_agents(rows, 3, false, true);
+    pro_app_asks_on(true);
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1") && hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    expect(swipe_next(), POD_FX_AGENT_OPEN, "a2");
+    CHECK(!strcmp(cur(), "a2") && !strcmp(pro_app_voice_block_reason("a2"), "Choose an agent pane."));
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    nav_act(POD_A_TABS);
+    tap(POD_A_OPEN_TAB, 1);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(!strcmp(cur(), "a3") && !strcmp(pro_app_voice_block_reason("a3"), "Link this computer in Harness."));
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+}
+
 static void actions_not_sent_say_so(void) {
     setup();
     now += 5000;
@@ -4493,6 +4719,23 @@ static void render_runs(int passes) {
     if (!setjmp(RENDER_OUT)) RENDER_TASK(NULL);
 }
 
+// A dark glass builds no scene (#5473): a cable update while dark only marks it, and the first lit pass builds it once.
+static void dark_builds_no_scene(void) {
+    static ht_scene_t scene;
+    setup();
+    pro_app_take_scene(&scene);   // whatever setup left
+    pro_app_host_sleep();
+    CHECK(pro_app_asleep());
+    pro_app_take_scene(&scene);   // the sleep's own change, if any
+    pro_app_turn("a1", "started", "Working", 0);
+    pro_app_turn("a1", "activity", "Editing", 0);
+    CHECK(!pro_app_take_scene(&scene));   // dark: nothing built
+    CHECK(!pro_app_take_scene(&scene));
+    pro_app_wake(PRO_WAKE_TOUCH);
+    CHECK(pro_app_take_scene(&scene));    // lit: the changes are built, once
+    CHECK(!pro_app_take_scene(&scene) && LOCK_DEPTH == 0);
+}
+
 // A wake is timed from the call that lights a dark glass to the first frame out after it, once, with what woke it (#5473).
 static void wake_time_logged(void) {
     pro_app_start();
@@ -4617,7 +4860,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
         {"card_drag_never_fires_a_button", card_drag_never_fires_a_button},
         {"needs_text_keeps_its_ellipsis", needs_text_keeps_its_ellipsis},
-        {"field_measures", field_measures}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once}, {"wake_time_logged", wake_time_logged}, {"load_line_by_glass", load_line_by_glass},
+        {"field_measures", field_measures}, {"dark_builds_no_scene", dark_builds_no_scene}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once}, {"wake_time_logged", wake_time_logged}, {"load_line_by_glass", load_line_by_glass},
         {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
         {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
         {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
@@ -4671,6 +4914,11 @@ int main(int argc, char **argv) {
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_lands_on_pets_home", boot_lands_on_pets_home},
         {"actions_not_sent_say_so", actions_not_sent_say_so},
+        {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
+        {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
+        {"no_ask_while_a_voice_waits", no_ask_while_a_voice_waits},
+        {"asks_follow_the_voice_gate", asks_follow_the_voice_gate},
+        {"asks_link_drop_counts", asks_link_drop_counts}, {"asks_count_failures", asks_count_failures},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first

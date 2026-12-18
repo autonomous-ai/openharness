@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/state/swarm_search.dart';
@@ -271,7 +272,8 @@ void main() {
   test(
     'removed group members and oversized groups cannot create a partial tab',
     () async {
-      final app = createApp();
+      // The machine's group is one more than a tab holds.
+      final app = createApp(agents: deskMaxPanes + 1);
       addTearDown(app.dispose);
       final machine = app.machineStates['m']!;
       final oversized = SwarmSearchCatalog()
