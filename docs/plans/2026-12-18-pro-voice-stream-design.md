@@ -198,7 +198,6 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - `{"type":"partial","text":"…","final":false|true,"start":s,"end":s}` per Deepgram `Results`.
 - `{"type":"done","text":"<all final segments joined>","ms":n}` after the finalize. `ms` is the backend-side finalize time.
 - `{"type":"error","code":"…"}`, then a close. Codes:
-  - `RATE_LIMITED`
   - `DAILY_VOICE_LIMIT_REACHED` (with `resetAt`)
   - `VOICE_QUOTA_UNAVAILABLE`
   - `UPSTREAM_FAILED`
@@ -212,6 +211,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - A 10 s pre-auth handshake (the router's).
 - No audio for 15 s closes the stream: `TOO_LONG` / idle.
 - The per-account rate limit is shared with `/api/voice/stt`: the same Redis limiter name, so 10 turns a minute counts both.
+  - It is refused as HTTP 429 before the upgrade, not as a frame. The daemon treats a 429 handshake as rate-limited: no batch fallback, since that post would be refused too.
   - There is no separate open-stream cap per account. The rate limit and the quota already bound it, and an in-process count would not hold across pods.
 
 **Backpressure:**
@@ -296,7 +296,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - When it shows: while he speaks.
 - What happens: batch path at once, from the last confirmed offset, with later chunks fed to it as they come. The confirmed words stay white; the rest turn grey.
 
-**`DAILY_VOICE_LIMIT_REACHED` / `RATE_LIMITED`**
+**`DAILY_VOICE_LIMIT_REACHED`, or a 429 handshake (rate limit)**
 - When it shows: at open or mid-turn.
 - What happens: no batch path, because it would be refused the same way. `voice.error` with today's quota words at `voice.end`. The recording itself is not cut short, as today.
 
@@ -333,22 +333,35 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 **No double send:** the agent gets text only from `answerVoice()`, once, as today. Partials are display-only and never reach the agent.
 
 **No double charge:**
-- The backend charges a stream only on a whole `done` (§5.5).
+- The backend charges the whole audio on a whole `done`, and otherwise only up to the last confirmed word (§5.5).
 - The backend's finalize deadline (2 s) is shorter than the daemon's (2.5 s), so a whole `done` always lands before the daemon gives up.
 - A daemon that gives up closes first and ignores what follows.
-- A batch takeover is charged by the batch route for the audio it posts, as today. The confirmed seconds before it go uncharged.
+- A batch takeover posts only the audio after the last confirmed word, and the batch route charges that, as today. So each second is charged once.
 
 ### 5.5 Metering (backend)
 
-The quota API reserves a known duration up front. A stream does not know its length, so:
+The quota API reserves a known duration up front. A stream does not know its length, so it reserves as it goes.
 
-1. **At open,** a new `snapshotForUser` returns the remaining milliseconds of the account's bucket. Today only `snapshotForMachine` exists; the new function reads the same bucket `reserveForUser` charges. If none remain, refuse with `DAILY_VOICE_LIMIT_REACHED`.
-2. **During the stream,** count the audio received. Past the remaining milliseconds, `error DAILY_VOICE_LIMIT_REACHED` and close. The daemon then sends `voice.error` with today's words.
-3. **On a whole `done`, empty or not** (today's route charges empty answers too), charge the exact duration:
-   - `reserveForUser(userId, env, 'stream-'+streamId, durationMs)`, then `commit`. It is idempotent per `streamId`.
-   - Then `recordVoiceUsage` with the dial surface, so the existing `voice_dial_*` counters stay continuous. `transcribe_ms` here is the finalize time.
-4. **Any other end** (an `error`, a `close` before `done`, a partial `done`): no charge, the same as today's refund when the transcriber fails.
-5. **If the reserve at `done` is refused** (two streams raced past the limit; `reserveInBucket` refuses rather than overruns): the text is still delivered, the stream is not charged, and the backend logs `outcome: "quota_race"`. The loss is bounded by one stream, because step 2 stops each stream at the snapshot.
+1. **Before the upgrade,** `snapshotForUser` (new) reads the account bucket `reserveForUser` charges. A spent account is refused with `DAILY_VOICE_LIMIT_REACHED` and never opens Deepgram.
+2. **10 s slices as the audio arrives.**
+   - When the received audio enters slice n, the backend reserves `stream-<id>-<n>` for 10 s.
+   - The slice stays pending.
+   - Each reserve runs in the quota's own transaction, so two streams of one account see each other and stop at the real limit.
+   - A refusal gives `DAILY_VOICE_LIMIT_REACHED`; a quota service error gives `VOICE_QUOTA_UNAVAILABLE`. Either way the stream ends.
+3. **What is charged at the end:**
+   - **A whole `done`:** all the audio received, to the millisecond.
+   - **Any other end** (the client's `close`, a dropped socket, idle, `TOO_LONG`, a quota stop, an upstream failure, a partial `done`): the audio up to the end of the last confirmed segment Deepgram returned (0 if none).
+   - **Why:** confirmed text was handed to the client, so it is paid for. The daemon's fallback posts only the audio after that point (§5.4), so no second gets charged twice. A client cannot take the text and leave unpaid (review of PR 1).
+4. **Settled once, after `done`/close goes out:**
+   - Slices wholly inside the charged amount are committed.
+   - Slices wholly beyond it are released.
+   - The slice across it is released, and an exact remainder is reserved and committed.
+   - If that last reserve is refused (the account hit its limit in the meantime), it is logged as `quota_race` and the loss is under 10 s.
+   - Then `recordVoiceUsage` with the dial surface, once, so the `voice_dial_*` counters stay continuous.
+   - Pending slices left by a crash auto-release after 20 min, as today.
+5. **Accepted edges:**
+   - An account with under 10 s left cannot start a stream, because its first slice is refused. Today's batch path still takes such a clip if it fits.
+   - A backend crash before settling leaves the slices to the 20-minute auto-release, and that stream goes uncharged.
 
 ### 5.6 Which turns stream
 
