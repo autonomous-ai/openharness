@@ -12,6 +12,7 @@ import 'package:harness_mobile/phone/terminal_action_column.dart';
 import 'package:harness_mobile/phone/terminal_input_dock.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
@@ -646,7 +647,52 @@ void main() {
     );
     await tester.pump();
     expect(find.text('✗ View only'), findsOneWidget);
+    // In the chat's own style, not the terminal's line.
+    expect(
+      tester.widget<Text>(find.text('✗ View only')).style?.color,
+      AppPalette.dangerFill,
+    );
     expect(composerField(tester).controller!.text, 'again');
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('✗ View only'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets("one's own chat: a message that did not go flashes no line over "
+      'it', (tester) async {
+    // Pat's own `a` on `m`, beside the shared one, as chat; its terminal never answers the take.
+    await openShared(tester, live: false);
+    await chatViewStore.setShowsChat('m', 'a', true);
+    addTearDown(() => chatViewStore.setShowsChat('m', 'a', false));
+    unawaited(rig.app.selectAgent('m', 'a'));
+    await tester.pump();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalPage(
+          notifier: rig.app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: voice,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'ship it',
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    // The take waits 6 s for the terminal, then gives up.
+    for (var i = 0; i < 62; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(composerField(tester).controller!.text, 'ship it');
+    expect(find.text('✗ not sent'), findsNothing);
     await leave(tester);
   });
 
