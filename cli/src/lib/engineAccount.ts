@@ -109,7 +109,7 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
       bytes += chunk.length
       if (bytes > MAX_OUTPUT_BYTES) { drop(); return }
       kept.push(chunk)
-      if (engine === 'claude' && loggedInOf(output()) !== null) settle({ code: null, stdout: output() })
+      if (engine === 'claude' && claudeStatusOf(output())) settle({ code: null, stdout: output() })
     }
     // Together, as a chunk can end inside a character.
     const output = () => Buffer.concat(kept).toString()
@@ -132,24 +132,45 @@ async function runEngineStatus(engine: 'claude' | 'codex', args: readonly string
   })
 }
 
-/** What Claude Code's [output] says of its sign-in: null when it is not the whole of its JSON, or does not say. */
-function loggedInOf(output: string): boolean | null {
+/** What Claude Code says of its sign-in. Each is null when it does not say. */
+export interface ClaudeStatus {
+  loggedIn: boolean
+  authMethod: string | null
+  email: string | null
+  orgId: string | null
+  orgName: string | null
+  storedLoginOrganizationUuid: string | null
+  subscriptionType: string | null
+}
+
+/** Claude Code's [output], by the fields named above alone: null when it is not the whole of its JSON, or does not say
+ *  whether it is signed in. */
+function claudeStatusOf(output: string): ClaudeStatus | null {
   try {
-    const { loggedIn } = JSON.parse(output) as { loggedIn?: unknown }
-    return typeof loggedIn === 'boolean' ? loggedIn : null
+    const said = JSON.parse(output) as Record<string, unknown>
+    if (typeof said.loggedIn !== 'boolean') return null
+    const text = (name: keyof ClaudeStatus) => typeof said[name] === 'string' && said[name] ? said[name] : null
+    return {
+      loggedIn: said.loggedIn, authMethod: text('authMethod'), email: text('email'), orgId: text('orgId'), orgName: text('orgName'),
+      storedLoginOrganizationUuid: text('storedLoginOrganizationUuid'), subscriptionType: text('subscriptionType'),
+    }
   } catch {
     return null
   }
 }
 
-/** What Claude Code or Codex itself says of its sign-in under [env]: true, false, or null when it cannot say. */
-async function cliSignedIn(engine: 'claude' | 'codex', env: NodeJS.ProcessEnv, { start, run = (...ask) => runEngineStatus(...ask, start) }: EngineAccountDeps): Promise<boolean | null> {
-  if (engine === 'codex') {
-    const status = await run('codex', ['login', 'status'], env)
-    return status ? status.code === 0 : null
-  }
-  const status = await run('claude', ['auth', 'status', '--json'], env)
-  return loggedInOf(status?.stdout ?? '')
+type StatusDeps = Pick<EngineAccountDeps, 'run' | 'start'>
+
+/** What Claude Code itself says of its sign-in under [env], or null when it cannot say. Never to be logged: it names the
+ *  account. */
+export async function claudeStatus(env: NodeJS.ProcessEnv, { start, run = (...ask) => runEngineStatus(...ask, start) }: StatusDeps = {}): Promise<ClaudeStatus | null> {
+  return claudeStatusOf((await run('claude', ['auth', 'status', '--json'], env))?.stdout ?? '')
+}
+
+/** Whether Codex itself says it is signed in under [env], or null when it cannot say. */
+export async function codexSignedIn(env: NodeJS.ProcessEnv, { start, run = (...ask) => runEngineStatus(...ask, start) }: StatusDeps = {}): Promise<boolean | null> {
+  const status = await run('codex', ['login', 'status'], env)
+  return status ? status.code === 0 : null
 }
 
 /** The newest mtime among `dir`'s subfolders (one level), or null. Stat'ed together: a heavy
@@ -175,7 +196,16 @@ async function newestDay(sessions: string): Promise<number | null> {
   return mtime(dir)
 }
 
-const CLAUDE_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']
+/** What signs Claude Code in by itself, with no login saved. */
+const CLAUDE_SIGN_IN_ENV = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX']
+
+/**
+ * What takes Claude Code off the subscription it is signed in to: a key, a token, another address or another service, in
+ * its environment or in the `env` of its settings.json. Another address is no sign-in, and for the services after it
+ * Claude Code is asked, so `engineAccount` takes none of them for one.
+ */
+export const CLAUDE_ENV = [...CLAUDE_SIGN_IN_ENV, 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD',
+  'CLAUDE_CODE_USE_FOUNDRY', 'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_GATEWAY']
 
 /**
  * Whether an API saved here (Models ▸ APIs) sends its key as `Authorization: Bearer`, by the store's own checked read
@@ -207,16 +237,16 @@ export async function engineAccount(engine: AgentEngine, deps: EngineAccountDeps
   if (engine === 'claude') {
     const dir = env.CLAUDE_CONFIG_DIR || join(home, '.claude')
     const lastUsedAt = deps.lastUsed === false ? null : await newestChild(join(dir, 'projects'))
-    if (CLAUDE_ENV.some(name => Boolean(env[name]))) return { signedIn: true, lastUsedAt }
+    if (CLAUDE_SIGN_IN_ENV.some(name => Boolean(env[name]))) return { signedIn: true, lastUsedAt }
     if (savedApi) return { signedIn: true, lastUsedAt }
     if (typeof (await readJson(join(dir, 'settings.json')))?.apiKeyHelper === 'string') return { signedIn: true, lastUsedAt }
-    return { signedIn: await cliSignedIn('claude', env, deps), lastUsedAt }
+    return { signedIn: (await claudeStatus(env, deps))?.loggedIn ?? null, lastUsedAt }
   }
   if (engine === 'codex') {
     const dir = env.CODEX_HOME || join(home, '.codex')
     const lastUsedAt = deps.lastUsed === false ? null : await newestDay(join(dir, 'sessions'))
     if (env.OPENAI_API_KEY) return { signedIn: true, lastUsedAt }
-    return { signedIn: await cliSignedIn('codex', env, deps), lastUsedAt }
+    return { signedIn: await codexSignedIn(env, deps), lastUsedAt }
   }
   return { signedIn: null, lastUsedAt: null }
 }
