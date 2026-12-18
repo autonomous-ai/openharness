@@ -213,11 +213,14 @@ describe('the grant\'s mark', () => {
     expect(daemon.asked.at(-1)).toEqual({ type: 'session_get', sessionId: 's1', limit: 1 })
   })
 
-  it('is the session\'s start for a cursor out of bounds, and a page of that session is then empty', async () => {
-    const daemon = new FakeDaemon({ s1: [turn('c1', 'old'), turn('x'.repeat(300), 'running')] })
-    const taken = await markOf(daemon, 's1')
-    expect(taken).toEqual({ sessionId: 's1', cursor: null })
-    expect(await chatPage(daemon, { sessionId: 's1', mark: taken, laterShown: false })).toEqual({ events: [], more: false })
+  it('is none while the newest turn has no cursor, never the session\'s start, and is taken once it has one', async () => {
+    // Taken as the session's start, a mark would show the guest every turn before the grant once cursors come.
+    const s1 = [turn('c1', 'old'), turn('x'.repeat(300), 'running')]
+    const daemon = new FakeDaemon({ s1, s2: [turn(null, 'no cursor')] })
+    expect(await markOf(daemon, 's1')).toBeNull()
+    expect(await markOf(daemon, 's2')).toBeNull()
+    s1.push(turn('c3', 'answer c3'))
+    expect(await markOf(daemon, 's1')).toEqual({ sessionId: 's1', cursor: 'c3' })
   })
 
   it('is taken at a turn with nothing to show yet, not at the session\'s start', async () => {
