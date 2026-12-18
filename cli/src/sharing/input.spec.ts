@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { TerminalBinaryKind } from '../lib/terminalBinary.js'
-import { inputFrame, inputKind, inputPiece } from './input.js'
+import { chatContentError, CHAT_SEND_MAX_BYTES, inputFrame, inputKind, inputPiece } from './input.js'
+import { CHAT_READ, CHAT_SEND } from './protocol.js'
 
 describe('input frames', () => {
   it('tells input frames from the rest', () => {
@@ -38,6 +39,29 @@ describe('input frames', () => {
     }
     for (const kind of [0, TerminalBinaryKind.output, TerminalBinaryKind.keyframe, TerminalBinaryKind.sync, TerminalBinaryKind.browser, 9]) {
       expect(inputKind(kind), `kind ${kind}`).toBe(false)
+    }
+  })
+
+  // A guest's send in a shared agent's Chat types into the owner's agent: input, which only a write grant may send. Its
+  // read is not.
+  it('classifies the chat send as input and the chat read as not', () => {
+    expect(inputFrame(CHAT_SEND, {})).toBe(true)
+    expect(inputFrame(CHAT_READ, {})).toBe(false)
+  })
+
+  // A send's content is a non-blank string whose JSON is at most 32 KiB in UTF-8, quotes included.
+  it('bounds a chat send content', () => {
+    expect(CHAT_SEND_MAX_BYTES).toBe(32 * 1024)
+    expect(chatContentError('x'.repeat(32 * 1024 - 2))).toBeNull()
+    expect(chatContentError('x'.repeat(32 * 1024 - 1))).toBe('TOO_LARGE')
+    // UTF-8 bytes, not characters: 'é' is 2 bytes, so 16,383 of them and the quotes are 32,768 bytes, one more is over.
+    expect(chatContentError('é'.repeat(16 * 1024 - 1))).toBeNull()
+    expect(chatContentError('é'.repeat(16 * 1024))).toBe('TOO_LARGE')
+    // JSON escapes count: a newline is 2 bytes in JSON.
+    expect(chatContentError('a' + '\n'.repeat(16 * 1024))).toBe('TOO_LARGE')
+    expect(chatContentError('hi')).toBeNull()
+    for (const value of ['', '  \n', '\t', 5, null, undefined, {}, ['x']]) {
+      expect(chatContentError(value), JSON.stringify(value) ?? String(value)).toBe('INVALID')
     }
   })
 })
