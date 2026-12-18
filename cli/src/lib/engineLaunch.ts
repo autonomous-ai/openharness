@@ -686,7 +686,7 @@ export function buildEngineLaunchArgv(
   // of this launch is that the agent's environment is the one the user asked for.
   // Then the grid's PATH entry at the FRONT (its dir holds only `grid`), and — for a DSH agent — Harness's
   // Node at the END, only when the shell found none. The two never meet: one prepends, one appends.
-  const nativeEnv = Object.entries(opts.native?.environment ?? {}).map(([key, value]) => `export ${key}=${shellSingleQuote(value)}\n`).join('')
+  const nativeEnv = Object.entries({ ...opts.native?.environment, ...opts.native?.movedConversation }).map(([key, value]) => `export ${key}=${shellSingleQuote(value)}\n`).join('')
   // The screen's variables come after the rc files and the native ones, so neither a profile nor an adopted
   // environment chooses the other screen (facets/launch.ts `ScreenContract`). The shell the pane falls back to keeps
   // them, so an engine typed there afterwards runs on the same screen.
@@ -732,14 +732,15 @@ const LAUNCH_ENVIRONMENT: Readonly<Partial<Record<AgentEngine, readonly string[]
  * The variables a launch sets around its engine. Everywhere: the daemon's non-empty values of those its engine names
  * ([LAUNCH_ENVIRONMENT]); a pane's shell does not inherit the daemon's environment, so without them a TUI would open
  * another state folder than the one Harness reads. On Windows also those it cannot put in front of the argv, having no
- * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts) and a native
- * launch's marker, which elsewhere are in the argv. The caller sends them with the pane's env (the pty host's create
- * and respawn env), which the engine inherits, after the launch's own so they win as the prefix did. A screen's
- * cleared variables cannot ride an env; no engine declares any (facets/launch.ts `clearEnvironment`).
+ * `/usr/bin/env` (`buildEngineLaunchArgv` leaves it out there): the screen's (engines/kit/launchScreen.ts), a native
+ * launch's marker and moved conversation's, which elsewhere are in the argv or its script. The caller sends them with
+ * the pane's env (the pty host's create and respawn env), which the engine inherits, after the launch's own so they
+ * win as the prefix did. A screen's cleared variables cannot ride an env; no engine declares any (facets/launch.ts
+ * `clearEnvironment`).
  */
 export function engineLaunchEnv(
   engine: AgentEngine,
-  native?: Pick<NativeLaunch, 'token' | 'openclawLocal'>,
+  native?: Pick<NativeLaunch, 'token' | 'openclawLocal' | 'movedConversation'>,
   platform: NodeJS.Platform = process.platform,
   daemon: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> | undefined {
@@ -751,7 +752,7 @@ export function engineLaunchEnv(
   // A local run's state is its own folder, over the daemon's; its OPENCLAW_HOME stays the daemon's.
   if (engine === 'openclaw' && native?.openclawLocal) variables.OPENCLAW_STATE_DIR = native.openclawLocal
   if (platform === 'win32') {
-    Object.assign(variables, screenVariables(launchContract(engine)))
+    Object.assign(variables, screenVariables(launchContract(engine)), native?.movedConversation)
     // As the prefix wrote it: `${token}`, which a native launch always has (nativeLaunch.ts).
     if (native) variables[NATIVE_LAUNCH_MARKER] = `${native.token}`
   }

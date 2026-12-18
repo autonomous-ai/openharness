@@ -30,6 +30,8 @@ export interface NativeLaunchSource extends PermissionLaunchChoice {
   /** `hermesHome` is one Harness worked out, never exported (registry.ts RegisteredSession.hermesHomeDerived). */
   hermesHomeDerived?: true
   claudeHome?: string | null
+  /** The home the conversation belongs to, when it runs in another (registry.ts RegisteredSession). `null` is a mark too. */
+  claudeConversationHome?: string | null
   /** An OpenClaw run's own `--local` state folder, an absolute path; ignored by every other engine. */
   openclawLocal?: string | null
 }
@@ -42,6 +44,9 @@ export interface NativeLaunch {
   /** Set again after the pane's rc files, before the exact prepared executable. */
   readonly environment: Readonly<Record<string, string>>
   readonly clearEnvironment?: readonly string[]
+  /** The engine's variables for a conversation moved to another home (facets/launch.ts). Not in `environment`, which
+   *  holds absolute paths only and stays with the pane after the launch. Absent for every other launch. */
+  readonly movedConversation?: Readonly<Record<string, string>>
   readonly proofs: readonly HookPreparationProof[]
   /**
    * Windows: what the engine's declared startup puts first in its argv (Codex's `--no-daemon` when its help lists it),
@@ -177,6 +182,7 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
   const selected: Record<string, string> = Object.fromEntries(Object.entries(captured.environment).filter((entry): entry is [string, string] => entry[1] !== undefined))
   if (source.codexHome) selected.CODEX_HOME = source.codexHome
   if (source.claudeHome) selected.CLAUDE_CONFIG_DIR = source.claudeHome
+  const movedConversation = source.claudeConversationHome !== undefined ? launchContract(engine)?.movedConversation : undefined
   if (source.hermesHome && !source.hermesHomeDerived) selected.HERMES_HOME = source.hermesHome
   const openclawLocal = engine === 'openclaw' && source.openclawLocal ? source.openclawLocal : undefined
   if (openclawLocal) selected.OPENCLAW_STATE_DIR = openclawLocal
@@ -245,7 +251,7 @@ export async function inspectNativeLaunch(engine: AgentEngine, source: NativeLau
   let failed: string | null = null
   const launch: NativeLaunch = {
     token: randomUUID(), executable, opencodeMajor, current, ready: () => prepared && current(), ...(startupArgs ? { startupArgs } : {}),
-    ...(openclawLocal ? { openclawLocal } : {}),
+    ...(openclawLocal ? { openclawLocal } : {}), ...(movedConversation ? { movedConversation } : {}),
     get environment() { return selectedEnvironment },
     get proofs() { return [...dependencies, ...proofs] },
     retain(proof) {
