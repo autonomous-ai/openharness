@@ -11,7 +11,7 @@ import { Ledger, ledgerPath, type Told } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
 import { MessageError } from '../messages/model.js'
 import { messagesRpc, NotSentError, refusalOf } from '../messages/rpc.js'
-import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_AGAIN_LOOKS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, type AgentCleanupDeps } from './agentCleanup.js'
+import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_AGAIN_LOOKS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, TELL_QUEUE_MAX, type AgentCleanupDeps } from './agentCleanup.js'
 import { processLockIdentity } from '../lib/processLiveness.js'
 import { addStarterStop, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 
@@ -347,6 +347,63 @@ describe('telling the other computers a starter stopped (#5693)', () => {
       '[agent-cleanup] told 0 other computers; 1 refused UNKNOWN_ACTION',
       '[agent-cleanup] told 0 other computers; 1 refused UNKNOWN_ACTION',
     ])
+  })
+
+  it('tells a computer one stop at a time across stops, 128 waiting at most, the oldest dropped (#5693)', async () => {
+    // A tab of 130 agents closing at once, each with a harness on m-b.
+    for (let i = 0; i < 130; i++) started(NOW - MIN, `lead${i}`, 'm-b', `k${i}`)
+    let asking = 0
+    let most = 0
+    let open!: () => void
+    const gate = new Promise<void>((done) => { open = done })
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => {
+      most = Math.max(most, ++asking)
+      await gate
+      asking--
+      return { heard: true }
+    })
+    const t = setup([], {}, { ask })
+    for (let i = 0; i < 130; i++) t.stopped(`lead${i}`)
+    await settle()
+    // One in flight, 129 behind it: the oldest waiting is dropped, and its stop says so.
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(lines(t.log)).toEqual(['[agent-cleanup] told 0 other computers; 1 dropped from a full queue'])
+    open()
+    await settle()
+    expect(most).toBe(1)
+    expect(ask.mock.calls.map(([, payload]) => (payload.from as { agentId: string }).agentId))
+      .toEqual(['lead0', ...Array.from({ length: 128 }, (_, n) => `lead${n + 2}`)])
+    expect(lines(t.log).slice(1)).toEqual(Array(129).fill('[agent-cleanup] told 1 other computer'))
+    expect(TELL_QUEUE_MAX).toBe(128)
+  })
+
+  it('drops what waits for a computer found out of reach, and queues nothing for it within the minute (#5693)', async () => {
+    for (let i = 0; i < 5; i++) started(NOW - MIN, `lead${i}`, 'm-b', `k${i}`)
+    const answers: Array<(heard: boolean) => void> = []
+    const ask = vi.fn((_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number) => new Promise<Record<string, unknown>>((answered, failed) => {
+      answers.push((heard) => (heard ? answered({ heard: true }) : failed(new NotSentError('MACHINE_UNAVAILABLE'))))
+    }))
+    const t = setup([], {}, { ask })
+    for (let i = 0; i < 3; i++) t.stopped(`lead${i}`)
+    await settle()
+    expect(ask).toHaveBeenCalledTimes(1)
+    answers[0]!(false)
+    await settle()
+    // Its harnesses get the restart check: the two waiting are counted out of reach, never asked.
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(lines(t.log)).toEqual(Array(3).fill('[agent-cleanup] told 0 other computers; 1 out of reach'))
+    t.advance(SKIP_AWAY_MS - 1)
+    t.stopped('lead3')
+    await settle()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(lines(t.log).at(-1)).toBe('[agent-cleanup] told 0 other computers; 1 out of reach')
+    t.advance(1)
+    t.stopped('lead4')
+    await settle()
+    answers[1]!(true)
+    await settle()
+    expect(ask).toHaveBeenCalledTimes(2)
+    expect(lines(t.log).at(-1)).toBe('[agent-cleanup] told 1 other computer')
   })
 
   it('logs a computer of another account by its refusal, and nothing else', async () => {
