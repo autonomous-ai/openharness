@@ -369,4 +369,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('Change agent to its current agent: no warning', (tester) async {
+    daemon.children = (_, _) async => _counted(2);
+    app.adoptSessionForTest(terminal('a0', []));
+    await mount(tester, app);
+    await tester.tap(find.byKey(const ValueKey('pane-agent-control')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('swarm-search-input')),
+      '& codex',
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    // Nothing switches, so nothing it started closes: nothing to ask.
+    expect(find.text('Close Work a0?'), findsNothing);
+    expect(daemon.steps, isEmpty);
+    expect(running('a0'), isTrue);
+    await tester.pumpWidget(const SizedBox());
+  });
 }
