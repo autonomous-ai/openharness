@@ -16,7 +16,8 @@ agent.
   one choice on the dial, phone or Desktop.
 - With "Switch accounts automatically" on (off by default), it does so without a tap.
 - Settings ▸ Agents ▸ Accounts shows each engine's accounts per machine, their usage, sign-in and order. The status bar
-  changes the account this machine uses for new agents.
+  and ⌘K ▸ Models change the account this machine uses for new agents; from a pane's model chip, that pane's.
+- An agent reads the quota and switches itself or another agent, with no question to the person.
 - An account at its limit is picked by none of the person's linked machines until it resets.
 - macOS, Linux and Windows.
 
@@ -24,7 +25,7 @@ agent.
 
 - Engines other than Claude Code and Codex, API keys, and cloud agents.
 - Moving an agent outside a Harness pane: it rings only, naming the account with room.
-- Moving running agents when the person picks an account by hand.
+- Moving running agents when the person picks the account for new ones. A pane moves when its own is picked.
 - A setting for usage reads or for how agents restart. Pausing an account: it is not in the approved menu; the person
   drags it last or removes it.
 - Carrying a conversation to another engine beyond today's change-agent handoff.
@@ -60,6 +61,11 @@ agent.
   be a record for this feature.
 - **Leader:** account folders Harness makes may take the person's settings, skills and custom agents. The person's own
   folders are not touched.
+- **Ken's decisions, 2026-12-18:** agents check quota and switch, for themselves or another agent, with no confirmation
+  (issuecomment-7834142359). The person's own switch is in ⌘K ▸ Models, not in a pane's menu (issuecomment-7834210593),
+  so a hand pick from a pane's chip now moves that pane.
+- **PM, on the agents' part:** the owner only, a guest and another account each refused by a test; labels only; the same
+  path and bounds as a tap, and no loop of switches; a core review if any of it lands in the core.
 - **The real check:** Ken has two Claude accounts, so Claude Code gets one. There is no second Codex account yet: Codex
   ships with a named failure if the server refuses, never a silent fresh chat, and is checked once there is one.
 
@@ -217,6 +223,7 @@ One at a time on a machine. For an agent:
    alone, since a restart ends them: it shows the choice, with `2 background commands will stop`.
 3. **Check the destination again:** still signed in, still the next account, and its usage read afresh shows room. If
    not, choose again, before anything is copied or closed. With no answer to that reading in 5 s, its last one decides.
+   An account picked by name is never replaced: the switch ends there and says why.
 4. **Copy the session's files** into the new folder, each written beside its place and renamed into it. The old process
    only reads by then, so nothing is closed yet.
    - Claude Code: the transcript, its `subagents` and `tool-results`, `tasks/<id>` and `file-history/<id>`;
@@ -235,7 +242,7 @@ One at a time on a machine. For an agent:
    limit, when the core says it is ready and its session id is the same. If the person's own message is already queued
    for it, that message carries the work on and this one is not sent: either way the engine sends the prompt the limit
    cut off with it. If it is not known whether it was taken, it is not sent again, and the row says so.
-7. The pane shows `Switched from <A> (limit) to <B> · same conversation`.
+7. The pane shows `Switched from <A> (limit) to <B> · same conversation`, without `(limit)` when there was none.
 
 A daemon that restarts midway reads the switch's saved step: before step 5 it is dropped, after it the agent's own row
 says which home it is on, and the message is sent only if it was never handed to the core.
@@ -310,10 +317,61 @@ One more account-wide experiment, `switch_accounts`, off unless true. With it on
 - an agent that hits a limit switches without a tap, when there is an account to go to;
 - the other agents on that account, on every machine, move too: idle ones at once, one after another, busy ones when
   they go idle. They resume silently; only an agent that hit the limit gets the message;
-- a hand switch or pick waiting on that machine always goes first, and an automatic one that has not reached step 5 is
-  dropped;
+- a hand switch or pick waiting on that machine always goes first, then an agent's ask, and an automatic one that has
+  not reached step 5 is dropped;
 - when an agent's destination also hits its limit, that is a new stop. An account cooling down is never picked again, so
   a chain ends at the last account.
+
+### Agents check quota and switch
+
+Agents see the quota and move themselves, or another agent, with no question to the person (Ken's decision,
+issuecomment-7834142359). Two commands, the same two as MCP tools:
+
+- `harness accounts` lists each engine's accounts on this computer and the linked ones that answer: the label, percent
+  used, the reset, whether it is signed in, and which one the caller runs on.
+- `harness switch [<name>] --account <label>` moves an agent on its own machine. With no name, the caller itself.
+
+**It is the same switch.** Idle only, unsent text blocks it, never a fresh chat, back on failure, the same line in the
+pane. An agent's ask comes after the person's and before the automatic setting's; the person's later tap or pick wins.
+The destination must be signed in with a subscription and have room by a fresh reading, else the command says why and
+nothing happens. No other account takes its place. Background commands are never ended: it is refused.
+
+**An agent that is working,** as a caller always is, moves when its turn ends. The caller is told at once, and after the
+switch gets the continue message once. If the switch didn't happen, it gets one line saying so, so it is never left
+standing. Another agent gets the message only if it stood at its limit. The wait is 30 minutes at most; the pane shows
+it, with `Cancel`.
+
+**Labels, never an email.** A tool sees `System default`, the person's own name for an account, or `Account 2`: a number
+given as the account is added, never used again. A name with an `@` in it counts as none. Two accounts with one label on
+one machine are refused until the person renames one. Nothing personal is in what the commands take, print, refuse with
+or log.
+
+**No rounds.** An agent may move one agent once in 10 minutes, unless that agent is at its limit. An account at its
+limit is never a destination, so a chain ends at the last one.
+
+**Who.** The person's own agents, inside Harness or out, and the person at a terminal. A guest, a shared tab and another
+account are refused, and a guest's harness can't be moved.
+
+**The guide.** Harness's help for agents, its MCP tools and its skill say in a few lines: read the quota before heavy
+work, move an agent at its limit, never back and forth.
+
+### ⌘K ▸ Models
+
+The person's own switch is in the Models list, not a menu on the pane (Ken's decision, issuecomment-7834210593).
+
+```
+Subscriptions                              pane: Builder12 · Claude Code
+● Personal        · Anthropic    71% left · resets 3:45 pm
+  Work            · Anthropic    93% left · resets Mon 9:00 am  [Switch this pane]
+  Team            · OpenAI       Limited · resets 6:10 pm
+```
+
+- **From a pane's model chip,** picking an account moves that pane's agent, by the same switch. The list is of the
+  pane's machine. A working agent moves when its turn ends.
+- **From ⌘K alone,** it sets the account for new agents on this computer, as the status bar does. No pane changes.
+- `●` is the pane's account, or the one in use. An account at its limit can't take a pane.
+- A pane on a local, shared or API model goes back to its own account first, as today.
+- It takes the place of `&`'s rows for the same engine's other accounts, which start a new conversation.
 
 ### Claude Code's account screen
 
@@ -361,6 +419,7 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
   it, and `Add account` with its menu (`Sign in`, `Use a folder…`).
 - **An added account's row:** name, `This device`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
+- An account with no name of the person's also says `Account 2`, which is what agents call it.
 - **⋯:** `Rename`, `Sign in again`, and `Remove…` in red, with a confirm.
 - **Remove** takes the account out of Harness. For a folder Harness made, it first signs out with the engine's own
   logout. Conversations stay on disk. It is refused while an agent runs on the account.
@@ -439,9 +498,9 @@ Windows or Linux.
 
 ### Measures
 
-By kind only, with no account and no id: switches by engine and by tap or automatic, by outcome (`done`, `went_back`,
-`refused`, `server_refused`, `no_account`), and "every account at its limit" by engine. The backend takes the names
-first.
+By kind only, with no account and no id: switches by engine and by tap, agent or automatic, by outcome (`done`,
+`went_back`, `refused`, `server_refused`, `no_account`), and "every account at its limit" by engine. The backend takes
+the names first.
 
 ## Parts
 
@@ -453,8 +512,10 @@ One pull request each, in this order:
    the choice, the switch, cooldowns and their exchange. Nothing offers a switch yet.
 3. **Devices:** the dial's choice, the pane stops taken from the service, the counters (backend first). The real Claude
    Code check it waited for has passed.
-4. **Desktop and phone:** the screen, the switcher, the choice, the pane's line.
+4. **Desktop and phone:** the screen, the switcher, the choice, the pane's line, and ⌘K ▸ Models on the Desktop.
 5. **Automatic:** the setting, off by default with its warning, and the moves it makes.
+6. **Agents:** `harness accounts`, `harness switch`, their MCP tools and the guide. After part 2 and part 3's counter
+   names, beside part 4. Two lines in a core file let agents run them without asking, so it gets a core review.
 
 ## Cases
 
@@ -503,6 +564,19 @@ Each is a test that fails first, in the part that owns it.
 | One conversation open in two panes | Not switched; the row says so |
 | Outside a Harness pane | Rings, names the account with room |
 | Subagents and teams | Same models asked for after the switch |
+| A hand pick for a pane, its agent idle | Moves with no message, same conversation |
+| A hand pick or an agent's ask, the agent working | Moves at the turn's end; 30 minutes at most, then the row says so |
+| The account picked by name is signed out or at its limit | Refused with the reason; no other account is taken |
+| The person taps or picks while an agent's ask waits | The person's wins; the ask is gone |
+| An agent switches itself | Answered at once; moved at the turn's end; one continue message |
+| Its own switch doesn't happen | One line tells it, unless the person has unsent text there |
+| Agents move one agent back and forth, or each other | One switch of an agent in 10 minutes, unless it is at its limit |
+| A page or a message talks an agent into a switch | The same bounds: a person's own agent, on a person's own account |
+| Two accounts with one label | Refused, with what to rename |
+| An email given as the label | Refused, and not repeated |
+| A guest, a shared tab, another account, or a guest's harness | Refused |
+| `harness switch` with no name, outside a pane | Refused; `harness accounts` works |
+| A machine that doesn't answer | One line says so; the others are listed |
 
 ## Design (docs/feature-design-rules.md)
 
@@ -512,23 +586,27 @@ Reviewed revision: ______  Reviewer: ______
 
 | Record | Created | Updated | Ends | Lost or purged | Again under the same key |
 |---|---|---|---|---|---|
-| Account (this machine's file) | Added or linked | Name, order, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder, new name and place |
+| Account (this machine's file) | Added or linked | Name, order, in use | Removed: a mark here, as today's list finds Harness's folders by itself | Folder gone: shown as missing, then removed by hand | Linked again: same folder, new name, place and number |
+| Account's number (with the account; the next one beside it) | As the account is added | Never | With the account; never given again | With the file: numbered again in the list's order | A new number |
 | Cooldown (this machine's file, 64 at most) | A stop here, a spent reading, or another machine's | The later `until` wins; set aside here by a hand pick | At `until`, or a reading with room | Dropped past 31 days or over 64, earliest end first | A new stop makes a new one |
 | Choice (memory) | A stop that counts | Its destination, as readings change | Answered, reset, or a message sent | The daemon restarts: rebuilt from the saved stop if its reset is ahead | One per agent |
-| Switch (this machine's file, one per agent) | A tap or automatic | Its step | Done or back on the old account | Older than a day: dropped at start | One at a time |
+| Switch (this machine's file, one per agent) | A tap, an agent's ask or automatic | Its step | Done, back on the old account, cancelled, or 30 minutes of waiting | Older than a day: dropped at start | One at a time; the person's goes first |
+| An agent's last move by an agent (memory) | Its restart | At the next one | After 10 minutes | The daemon restarts: gone, so one more is allowed | One per agent |
 | Handled stop (with the switch file) | Handled | Never | Its reset passes | With its agent | Same stop, same key |
 | Record of the setup copied into a folder Harness made (hashes only) | With the folder | At each copy | With `Remove…` | Lost: files already there count as the account's own | Made again at the next copy |
 | Copied session | Step 4 | By the engine | By the engine's own clean-up | Stays after the agent is deleted, as any session does | Replaced when it is the beginning of the newer one |
 
 **2. Concurrency.** The service is the one writer of its files, written beside and renamed. One queue per machine for
-switches; a pick jumps it. The core's restart holds its own per-agent lock and refuses a changed agent. Two machines
-never write one record: each keeps its own cooldowns, and the later `until` wins. The old process and the new one never
-run together: the core ends the first before it starts the second.
+switches; a pick jumps it, and one waiting for a turn's end holds no place in it. The core's restart holds its own
+per-agent lock and refuses a changed agent. Two machines never write one record: each keeps its own cooldowns, and the
+later `until` wins. The old process and the new one never run together: the core ends the first before it starts the
+second.
 
-**3. Read cost.** `accounts_list`: at most 32 accounts per engine, under 20 KB. The agent's frame says that something
-changed, and an app then reads the list. `usage_read` names Claude Code's account from the key the service saved, so a
-reading starts no process. A stop reads the last 256 KB of one transcript. `claude auth status` runs when the screen
-opens, after a sign-in and before a switch; the answer stands for 60 seconds. No timer polls.
+**3. Read cost.** `harness accounts` asks 32 machines at most, 5 s each, and starts no usage reading. `accounts_list`:
+at most 32 accounts per engine, under 20 KB. The agent's frame says that something changed, and an app then reads the
+list. `usage_read` names Claude Code's account from the key the service saved, so a reading starts no process. A stop
+reads the last 256 KB of one transcript. `claude auth status` runs when the screen opens, after a sign-in and before a
+switch; the answer stands for 60 seconds. No timer polls.
 
 **4. Scale.** 10x is 30 accounts, 30 machines and 200 agents. A cooldown is one small request per linked machine, at
 most 16 (`ACCOUNT_MACHINES_MAX`). Two hundred idle agents move one after another, which takes minutes; a progress count
@@ -539,6 +617,7 @@ target under 2 s for 100 MB.
 - An older CLI answers `accounts_*` with `UNSUPPORTED`: the Desktop and phone show no accounts for that machine, and
   today's usage.
 - An older Desktop or phone never asks: the agent rings as today.
+- An older CLI on another machine: `harness accounts` says to update it, and ⌘K ▸ Models keeps today's rows for it.
 - An older machine answers the cooldown request `UNSUPPORTED`: logged by code, and skipped.
 - An older core never gets a restart with a home ([the core's part](#the-cores-part)).
 - Readers of an agent's home treat it as fixed: part 1 takes each one.
@@ -551,10 +630,14 @@ back release shows Claude Code's account screen again. The backend change is one
 missing.
 
 **7. Audience.** Accounts, names, emails and organizations go only to the owner's own clients and dials, sealed on the
-relay. A guest and a shared tab never get them: `accounts_*` is owner only. An agent could: any process of the person on
-that computer, an agent's shell too, counts as the owner to the local API, and could also ask for a switch. No `harness`
-command prints accounts. A shared pane's line says `Switched accounts`, with no names. Logs hold kinds, codes and
-counts. The backend sees one boolean and counts.
+relay. A guest, a shared tab and another account never get them: `accounts_*` is the account's own only, a stricter rule
+than control of the machine. Harness's commands and MCP tools give an agent labels, percent, resets and states, and no
+email, organization, id, key or folder. An agent could still ask the local API itself: any process of the person on that
+computer, an agent's shell too, counts as the owner there. A page or message that talks an agent into a switch can do no
+more than move one of the person's agents to another of their accounts with room, once in 10 minutes, with a line in the
+pane. A guest with `Can control` who types into the owner's agent can have it run these, as any command today. A shared
+pane's line says `Switched accounts`, with no names. Logs hold kinds, codes and counts. The backend sees one boolean and
+counts.
 
 **8. Identity.** Each agent runs under the login of the folder it is launched on, on its own machine. Never another
 machine's, never a guest's: a guest's harness is refused. When the login is missing, the switch stops and says so.
@@ -597,3 +680,9 @@ here.
     order, name and account in use.
 16. `harness new` uses the account in use, from an agent's shell too.
 17. On older Pro firmware and on round dials, the dial shows the limit and the choice is made on the phone or computer.
+18. ⌘K ▸ Models says percent left, as Ken's decision has it. The status bar, its menu and the Accounts screen say
+    percent used (call 6).
+19. An agent moves one agent once in 10 minutes, and waits 30 minutes at most for a turn to end.
+20. `&` no longer lists the same engine's other accounts: one way to change account, and it keeps the conversation.
+21. An agent's tools say `Account 2` for an account with no name, and the Accounts screen shows that number.
+22. The phone has no switch of a pane by hand. It switches at a limit, and sets the account for new agents.
