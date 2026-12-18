@@ -1032,6 +1032,24 @@ describe('a turn start reaches this computer\'s devices whoever streams it (#568
     expect(frames[0].payload).toEqual({ kind: 'turn_started' })
     expect(frames.map((f) => f.payload.kind)).toEqual(expect.arrayContaining(['turn_started', 'tool', 'tool_end', 'processing']))
   })
+
+  // A replay is history read at an attach (a core restart, an update, a re-attach): its start is no turn starting now,
+  // and must not close a row its agent left open. Sent only to a device that streams this computer, as before.
+  it.each<[string, Pick<CommanderMirrorOpts, 'hasDevice' | 'active'>, CommanderFrame['payload'][]]>([
+    ['no device attached', { hasDevice: () => false }, []],
+    ['a device attached that streams another computer', { hasDevice: () => true, active: () => false }, []],
+    ['a device that streams this computer', { hasDevice: () => true, active: () => true }, [{ kind: 'turn_started' }]],
+  ])('a replayed start with %s is sent as before', (_, opts, expected) => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: (f) => frames.push(f), sendWeb: () => {}, summarize: async () => null,
+      dataDir: mkdtempSync(join(tmpdir(), 'adapter-commander-')), ...opts })
+    const starts = () => frames.filter((f) => f.payload.kind === 'turn_started').map((f) => f.payload)
+    mirror.ingest([turn[0]], 's', { replay: true })
+    expect(starts()).toEqual(expected)
+    // The live start after it is sent, marked as its device sees it.
+    mirror.ingest([turn[0]], 's')
+    expect(starts()).toHaveLength(expected.length + 1)
+  })
 })
 
 it('isLocalOnly marks only the shell result card', () => {
