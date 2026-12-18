@@ -277,8 +277,9 @@ On the Pro (`app/pod_glue.c`, `pod_ui_asks_on`):
   two: on the agent's room, resting or working, fanned above the pet as its thought; on its Recap, beside the small pet
   in its name's place. That contact records nothing and does nothing more. A quick tap on the pet talks, as a tap
   anywhere in the room; a press anywhere else records as ever; a swipe or a drag that starts on the pet swipes or
-  scrolls as ever. No hold on an agent that asks (its question waits on the person) or whose machine is offline, nor
-  while the update, a Needs you card, Talk or the rest screen is up, nor with the link down.
+  scrolls as ever. No hold on an agent that asks (its question waits on the person), whose machine is offline or whose
+  app takes no voice (its tap says where to see it), nor while the update, a Needs you card, Talk or the rest screen is
+  up, nor with the link down, nor while the last ask waits for its answer (one at a time).
 - **Open.** They stay open after the lift. A tap on one sends its `ask` for the agent on the glass, the button pressed
   while the finger is on it; a finger that slides off it before the lift sends nothing, and they stay open. A tap
   anywhere else closes them and does nothing more; so do 5 s with no finger on the glass (`POD_ASK_IDLE_MS`), another
