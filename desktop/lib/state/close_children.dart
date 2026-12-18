@@ -194,11 +194,13 @@ Future<ChildrenAnswer?> askChildren(
 }
 
 /// `keep_children` on the parents' computer; [keep] false drops any keep (D2).
+/// Each failure logs its kind, Only's keep and Close all's drop alike.
 Future<KeepOutcome> askKeepChildren(
   ChildrenRequest request,
   List<String> agentIds, {
   required bool keep,
 }) async {
+  String kind;
   try {
     final answer = await request({
       'action': 'keep_children',
@@ -214,8 +216,10 @@ Future<KeepOutcome> askKeepChildren(
         return KeepOutcome(notKept: [for (final c in names) c!.name]);
       }
     }
-    return const KeepOutcome(error: 'error');
+    kind = 'error';
   } catch (error) {
-    return KeepOutcome(error: childrenFailureKind(error));
+    kind = childrenFailureKind(error);
   }
+  appLog.warn('close', 'children ask: $kind');
+  return KeepOutcome(error: kind);
 }

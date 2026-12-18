@@ -240,15 +240,10 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
       _busy = true;
       _error = null;
     });
-    final dropped = await Future.wait([
+    await Future.wait([
       for (final machineId in _answers.keys)
         _app.keepChildren(machineId, _idsOn(machineId), keep: false),
     ]);
-    for (final outcome in dropped) {
-      if (outcome.error case final kind?) {
-        appLog.warn('close', 'children drop: $kind');
-      }
-    }
     if (!mounted) return;
     Navigator.pop(context, const CloseChildrenResult(CloseChildren.all));
   }
