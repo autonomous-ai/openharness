@@ -217,7 +217,8 @@ describe('small files, four at once', () => {
         rename: async (a, b) => { await rename(a, b); order.push(`${name} is there`) },
       },
     }))
-    const read = readSettings(join(dir, 'a')).then(() => order.push('read'))
+    writeFileSync(join(dir, 'settings.json'), '{}')
+    const read = readSettings(join(dir, 'settings.json')).then(() => order.push('read'))
     await Promise.all([...asked, read])
     expect(order.slice(4, 6)).toEqual(['large opens', 'large is there'])
     expect(order.slice(0, 4).sort()).toEqual(['a is there', 'a opens', 'b is there', 'b opens'])
