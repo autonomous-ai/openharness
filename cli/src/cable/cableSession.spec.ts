@@ -16821,20 +16821,31 @@ describe("a Pro's ask", () => {
     expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, STATUS, undefined, TELL]])
   })
 
-  // Words refused reached no one, so a tap again is taken; words thrown on their way may have, so it is not.
-  it.each<[string, () => Promise<SendOutcome>, boolean]>([
-    ['refused is typed', async () => ({ ok: false, message: 'Payroll secrets did not answer.' }), true],
-    ['thrown is not', async () => { throw new Error('gone') }, false],
-  ])('a second at once after words %s', async (_, first, typed) => {
+  // A refused send may have typed: a pane that did not answer and an outside source say the same of words they did type.
+  // So it holds the agent's 5 s as one typed does, and a refused tap waits at most that long.
+  // Drained, never waited for: vi.waitFor moves a faked clock at each poll.
+  it.each<[string, () => Promise<SendOutcome>]>([
+    ['refused', async () => ({ ok: false, message: 'Payroll secrets did not answer.' })],
+    ['thrown', async () => { throw new Error('gone') }],
+  ])('a second within 5 s after words %s is dropped, and after 5 s is typed', async (_, first) => {
     let calls = 0
     const sendTurn = vi.fn(async (): Promise<SendOutcome> => (calls++ === 0 ? first() : { ok: true }))
     const { port } = await pro({ sendTurn })
+    const answered = async (n: number) => {
+      for (let i = 0; i < 50 && answers(port).length < n; i++) await settle()
+      expect(answers(port)).toHaveLength(n)
+    }
     port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
-    await vi.waitFor(() => expect(answers(port)).toHaveLength(1))
+    await answered(1)
+    vi.advanceTimersByTime(4_999)
     port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
-    await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
-    expect(answers(port).map(({ ok }) => ok)).toEqual([false, typed])
-    expect(sendTurn).toHaveBeenCalledTimes(typed ? 2 : 1)
+    await answered(2)
+    expect(sendTurn).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(1)
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await answered(3)
+    expect(answers(port).map(({ ok }) => ok)).toEqual([false, false, true])
+    expect(sendTurn).toHaveBeenCalledTimes(2)
   })
 
   // A pane can hold the words well past 5 s: a tap in that time would type the prompt twice.
