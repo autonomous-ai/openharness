@@ -17,7 +17,8 @@ agent.
 - With "Switch accounts automatically" on (off by default), it does so without a tap.
 - Settings ▸ Agents ▸ Accounts shows each engine's accounts per machine, their usage, sign-in and order. The status bar
   and ⌘K ▸ Models change the account this machine uses for new agents; from a pane's model chip, that pane's.
-- An agent reads the quota and switches itself or another agent, with no question to the person.
+- An agent runs the whole account workflow itself, with no question to the person: it sees the quota and who runs where,
+  starts agents on an account, switches, and hears of limits and switches as they happen.
 - An account at its limit is picked by none of the person's linked machines until it resets.
 - macOS, Linux and Windows.
 
@@ -64,6 +65,8 @@ agent.
 - **Ken's decisions, 2026-12-18:** agents check quota and switch, for themselves or another agent, with no confirmation
   (issuecomment-7834142359). The person's own switch is in ⌘K ▸ Models, not in a pane's menu (issuecomment-7834210593),
   so a hand pick from a pane's chip now moves that pane.
+- **Ken's decision, 2026-12-18 (issuecomment-7835362364):** the tools give an agent everything it needs to decide, act
+  and follow, so a person can build workflows for their agents.
 - **PM, on the agents' part:** the owner only, a guest and another account each refused by a test; labels only; the same
   path and bounds as a tap, and no loop of switches; a core review if any of it lands in the core.
 - **The real check:** Ken has two Claude accounts, so Claude Code gets one. There is no second Codex account yet: Codex
@@ -324,12 +327,17 @@ One more account-wide experiment, `switch_accounts`, off unless true. With it on
 
 ### Agents check quota and switch
 
-Agents see the quota and move themselves, or another agent, with no question to the person (Ken's decision,
-issuecomment-7834142359). Two commands, the same two as MCP tools:
+Agents see the quota, move themselves or another agent, and hear what happens to the ones they work with, with no
+question to the person (Ken's decisions, issuecomment-7834142359 and 7835362364). All but `watch` are MCP tools too:
 
-- `harness accounts` lists each engine's accounts on this computer and the linked ones that answer: the label, percent
-  used, the reset, whether it is signed in, and which one the caller runs on.
-- `harness switch [<name>] --account <label>` moves an agent on its own machine. With no name, the caller itself.
+| To | Command | What it gives |
+|---|---|---|
+| Decide | `harness accounts` | On this computer and the linked ones that answer, each account's label and engine, the 5-hour and the weekly percent used with their resets, `Limited until`, whether it is signed in, and the agents on it |
+| | `harness accounts --next <engine>` | The account an automatic switch would pick now, by the same function, for the caller or the agent named; with no room anywhere, the first reset |
+| | `harness ps`, `harness show` | Each agent's account, and its limit |
+| Act | `harness switch [<name>] --account <label>` | Moves an agent on its own machine, or the caller. It answers how it ended: switched, already there, refused and why, or went back |
+| | `harness new … --account <label>` | A new agent on that account |
+| Follow | `harness wait`, `harness watch` | When an agent hits a limit, which one and its reset; when it was switched, from and to, by a tap, an agent or automatically; when a switch failed |
 
 **It is the same switch.** Idle only, unsent text blocks it, never a fresh chat, back on failure, the same line in the
 pane. An agent's ask comes after the person's and before the automatic setting's; the person's later tap or pick wins.
@@ -339,7 +347,15 @@ nothing happens. No other account takes its place. Background commands are never
 **An agent that is working,** as a caller always is, moves when its turn ends. The caller is told at once, and after the
 switch gets the continue message once. If the switch didn't happen, it gets one line saying so, so it is never left
 standing. Another agent gets the message only if it stood at its limit. The wait is 30 minutes at most; the pane shows
-it, with `Cancel`.
+it, with `Cancel`. Who asked for another agent hears how it ended from `harness wait`, the one command that waits long.
+
+**Following.** An agent that stopped at a limit has not finished. `harness wait` then ends with the code for "needs the
+person" and says the limit, its reset and the account with room. When a switch is on its way it goes on, to the end of
+the work. `watch` prints a line for each limit and switch. They hear them at once: the service holds their question
+until there is something to say. Each event is told once, also after a restart or a lost connection.
+
+**Nothing is reserved.** `--next` moves nothing and keeps no place: two agents that ask get the same answer, and the
+switch checks again.
 
 **Labels, never an email.** A tool sees `System default`, the person's own name for an account, or `Account 2`: a number
 given as the account is added, never used again. A name with an `@` in it counts as none. Two accounts with one label on
@@ -356,8 +372,9 @@ account are refused, and a guest's harness can't be moved.
 --help` and `docs/cli.md` say that a lab may see moving at a limit as avoiding it, and lock an account. Each switch
 shows its line in the pane.
 
-**The guide.** Harness's help for agents, its MCP tools and its skill say in a few lines: read the quota before heavy
-work, move an agent at its limit, never back and forth.
+**The guide** has four scenarios: before heavy work, an agent at its limit, several agents over several accounts, and
+every account spent. It is in `harness accounts --help` and in Harness's skill, and the agents' help points to it, so no
+agent's prompt grows. The tools' answers name the next step.
 
 ### ⌘K ▸ Models
 
@@ -518,8 +535,9 @@ One pull request each, in this order:
    Code check it waited for has passed.
 4. **Desktop and phone:** the screen, the switcher, the choice, the pane's line, and ⌘K ▸ Models on the Desktop.
 5. **Automatic:** the setting, off by default with its warning, and the moves it makes.
-6. **Agents:** `harness accounts`, `harness switch`, their MCP tools and the guide. After part 2 and part 3's counter
-   names, beside part 4. Two lines in a core file let agents run them without asking, so it gets a core review.
+6. **Agents:** `harness accounts`, `harness switch`, what `ps`, `show`, `wait`, `watch` and `new` gain, the MCP tools
+   and the guide. After part 2 and part 3's counter names, beside part 4. Two lines in a core file let agents run them
+   without asking, so it gets a core review.
 
 ## Cases
 
@@ -581,6 +599,16 @@ Each is a test that fails first, in the part that owns it.
 | A guest, a shared tab, another account, or a guest's harness | Refused |
 | `harness switch` with no name, outside a pane | Refused; `harness accounts` works |
 | A machine that doesn't answer | One line says so; the others are listed |
+| An agent waited on stops at a limit | `wait` ends as "needs the person", with the limit and its reset; never as done |
+| It stood there before the wait or watch began | The same, at once |
+| A limit, then at once an automatic switch | `wait` goes on to the end of the work; `watch` says both |
+| That switch goes back | Both say so; then as any agent at a limit |
+| The reset passes, and the agent has not gone on | Still not done: the line says the limit has reset |
+| The service restarts, or the line to another machine drops | No event lost, none told twice |
+| The accounts service slow or down, or an older machine | `ps`, `show`, `wait` and `watch` as today, without the account |
+| A machine on part 2's release, which answers with emails | Read as an older machine; nothing of its answer is shown |
+| No account has room | `--next` gives the first reset; the agent waits for it or tells the person |
+| A new agent asked for on an account that is signed out or at its limit | Refused; it doesn't start on another |
 
 ## Design (docs/feature-design-rules.md)
 
@@ -596,6 +624,7 @@ Reviewed revision: ______  Reviewer: ______
 | Choice (memory) | A stop that counts | Its destination, as readings change | Answered, reset, or a message sent | The daemon restarts: rebuilt from the saved stop if its reset is ahead | One per agent |
 | Switch (this machine's file, one per agent) | A tap, an agent's ask or automatic | Its step | Done, back on the old account, cancelled, or 30 minutes of waiting | Older than a day: dropped at start | One at a time; the person's goes first |
 | An agent's last move by an agent (memory) | Its restart | At the next one | After 10 minutes | The daemon restarts: gone, so one more is allowed | One per agent |
+| Event: a limit or a switch's end (with the switch file, 64 at most) | With the stop or the switch's end | Never | After a day | Over 64: the oldest; the file lost: what it held is not told | Same stop or switch, one event |
 | Handled stop (with the switch file) | Handled | Never | Its reset passes | With its agent | Same stop, same key |
 | Record of the setup copied into a folder Harness made (hashes only) | With the folder | At each copy | With `Remove…` | Lost: files already there count as the account's own | Made again at the next copy |
 | Copied session | Step 4 | By the engine | By the engine's own clean-up | Stays after the agent is deleted, as any session does | Replaced when it is the beginning of the newer one |
@@ -610,7 +639,9 @@ second.
 at most 32 accounts per engine, under 20 KB. The agent's frame says that something changed, and an app then reads the
 list. `usage_read` names Claude Code's account from the key the service saved, so a reading starts no process. A stop
 reads the last 256 KB of one transcript. `claude auth status` runs when the screen opens, after a sign-in and before a
-switch; the answer stands for 60 seconds. No timer polls.
+switch; the answer stands for 60 seconds. No timer polls. `harness ps` asks each machine one thing more, from memory,
+and goes on without it after 2 s. `wait` and `watch` hold one question a machine, asked again every 25 s, as the core
+gives a service 30 s to answer; 64 at once.
 
 **4. Scale.** 10x is 30 accounts, 30 machines and 200 agents. A cooldown is one small request per linked machine, at
 most 16 (`ACCOUNT_MACHINES_MAX`). Two hundred idle agents move one after another, which takes minutes; a progress count
@@ -622,6 +653,8 @@ target under 2 s for 100 MB.
   today's usage.
 - An older Desktop or phone never asks: the agent rings as today.
 - An older CLI on another machine: `harness accounts` says to update it, and ⌘K ▸ Models keeps today's rows for it.
+- What `ps`, `show`, `wait` and `watch` print today stays; fields, lines and events are added. One answer changes: a
+  Codex agent that stopped at a limit read as done.
 - An older machine answers the cooldown request `UNSUPPORTED`: logged by code, and skipped.
 - An older core never gets a restart with a home ([the core's part](#the-cores-part)).
 - Readers of an agent's home treat it as fixed: part 1 takes each one.
@@ -690,3 +723,7 @@ here.
 20. `&` no longer lists the same engine's other accounts: one way to change account, and it keeps the conversation.
 21. An agent's tools say `Account 2` for an account with no name, and the Accounts screen shows that number.
 22. The phone has no switch of a pane by hand. It switches at a limit, and sets the account for new agents.
+23. An agent that stopped at a limit ends `harness wait` with exit 3, "needs the person", as Claude Code's limit menu
+    does today, though another agent may move it.
+24. `harness switch` to the account an agent is on already is a success, so a workflow can run it twice.
+25. `harness new` takes `--account`: an agent just started can't be moved, as it is at work.

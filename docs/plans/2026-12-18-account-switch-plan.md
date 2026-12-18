@@ -31,7 +31,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   a reading shows room for 60 minutes; an identity stands 60 s; the last 256 KB of a transcript; 3 copies at most; a
   switch record over 1 day old is dropped at start; a dial label is at most 41 bytes; a sign-in lasts 15 minutes; an
   engine's logout is waited for 30 s; a switch waits 30 minutes at most for a turn to end; an agent moves one agent once
-  in 10 minutes (6.2).
+  in 10 minutes (6.2); 64 events, none over a day, and 64 asks held at once, 25 s each (6.10).
 - **One way to sign in:** `engine_sign_in` (`lib/engineSignIn.ts`), the phone's. Its page, redirect, code and `state` go
   in no log, count or error. Without an account it does exactly what it does today.
 - **In the edge host.** `accounts` shares one process, heap and event loop with usage, Agent Messages, the shell
@@ -155,11 +155,12 @@ New, under `src/accounts/`: `types.ts` the shapes · `files.ts` one file, in pie
 cooldowns and the next account, pure · `choices.ts` what each agent is offered · `copy.ts`, `claudeFiles.ts`,
 `codexFiles.ts` the session's files · `setup.ts`, `claudeSetup.ts`, `codexSetup.ts` the person's setup · `coreDoor.ts`
 the core · `switcher.ts` the switch · `exchange.ts` cooldowns between machines · `folders.ts` make, link, sign out,
-remove · `automatic.ts` (part 5) · `labels.ts` what a tool calls an account (part 6). The verbs: `accounts.ts` and
-`switch.ts` in `src/agentClient/`. The service: `src/services/accounts.ts`, and `src/services/accountsProcess.ts`, its
-runner in the edge host: each service there has one, with its own link to the core. Signing in stays where it is, in
-`src/lib/engineSignIn.ts` and `src/services/engineProbe.ts`. Desktop: `desktop/lib/accounts/`,
-`desktop/lib/settings/sections/accounts/`. Phone: `mobile/lib/accounts/`.
+remove · `automatic.ts` (part 5) · `labels.ts` what a tool calls an account, `events.ts` what happened to an agent (part
+6). The verbs: `accounts.ts`, `switch.ts`, `agentAccounts.ts` and `accountEvents.ts` in `src/agentClient/`. The service:
+`src/services/accounts.ts`, and `src/services/accountsProcess.ts`, its runner in the edge host: each service there has
+one, with its own link to the core. Signing in stays where it is, in `src/lib/engineSignIn.ts` and
+`src/services/engineProbe.ts`. Desktop: `desktop/lib/accounts/`, `desktop/lib/settings/sections/accounts/`. Phone:
+`mobile/lib/accounts/`.
 
 ---
 
@@ -559,6 +560,11 @@ export function createSwitcher(deps: SwitchDeps): {
   ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean
     self?: boolean }): { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
   cancel(agentId: string): boolean              // one still waiting
+  /** The account a switch from [from] would take now. `ask` uses it whenever `to` was not picked by name, and so does
+   *  `harness accounts --next` (6.3). Identity and usage are asked fresh, again while the one picked is spent. It
+   *  queues and keeps nothing. */
+  next(engine: AccountEngine, from: { key: string | null; model: string | null }):
+    Promise<ReturnType<typeof nextAccount>>
   dropAutomatic(): void                         // those not yet at 'restarting'
   turnEnded(row: AgentView, error: boolean): void   // the first turn after a switch
   state(agentId: string): AccountState | null
@@ -579,7 +585,8 @@ export function createSwitcher(deps: SwitchDeps): {
   - order: `closeLimitMenu`, `settled`, identity and usage asked fresh, setup, copy, restart with that copy's `bytes`,
     then `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
   - `draft` and `commands` (by `mayEnd: false`): nothing copied, nothing restarted, the choice stays with its `why`;
-  - the destination signed out meanwhile: the next one is taken; none left: `no_account`;
+  - the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before answers the
+    account `ask` then takes, in each of these cases, and leaves no record;
   - **the destination at its limit by its fresh usage reading** (five-hour, weekly, or the week of the agent's model),
     its last reading having shown room: nothing is copied there, it cools down to that reading's reset, and the next one
     is taken; none left: `no_account`, the second line, nothing closed · another model's week does not stop it · no
@@ -792,7 +799,7 @@ export function createChoices(deps: ChoiceDeps): {
 
 | Request | Takes | Answers |
 |---|---|---|
-| `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's |
+| `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
@@ -1369,13 +1376,20 @@ turned off (`kModelSheetEnabled`). So the phone switches an agent at its limit (
 
 ## Part 6: agents check quota and switch
 
-Two verbs, the same two as MCP tools, and the few lines that tell an agent when to use them. Its own pull request, after
-part 2, and after 3.1 is deployed. It may run beside part 4. The switch is 2.13's: an agent's ask is one more `by`.
+What an agent needs to decide, act and follow by itself (Ken, issuecomment-7835362364): two new verbs, the same two as
+MCP tools, what `ps`, `show`, `wait`, `watch` and `new` gain, and the guide. Its own pull request, after part 2, and
+after 3.1 is deployed. It may run beside part 4, but takes 4.8 with it, which 6.13 builds on. The switch is 2.13's: an
+agent's ask is one more `by`.
 
 - **In the core: two lines,** the two tools in `HARNESS_AGENT_TOOLS` (6.5), so that Claude Code and Codex run them
-  without asking. It gets a core review. Nothing else of part 6 is in a core file or loads in the core's process.
+  without asking. It gets a core review. Nothing else of part 6 is in a core file or loads in the core's process: what
+  `agents_watch` tells a tool (`core/toolWatches.ts`) stays as it is, and no frame gains a label.
+- **One request:** every verb asks the service `accounts_list { labels: true, … }`, on the agent's own machine. No new
+  request name, so nothing is added to the core's list or the seal.
 - **Values:** an agent may move one agent once in 10 minutes, unless that agent is at its limit; an ask is answered
-  within 25 s; a wait for a turn's end lasts 30 minutes at most (2.13).
+  within 25 s; a wait for a turn's end lasts 30 minutes at most (2.13); `ps` and `show` give the labels 2 s.
+- **Today's output stays.** Every field and line below is added beside what is there. One answer changes, as it was
+  wrong: an agent that stopped at a limit is no longer `idle` to `wait` or `done` to `watch` (6.12).
 - **Labels, never anything else.** What the tools take, print, refuse with and log is a label: `System default`, the
   person's own name for the account, or `Account <n>`. Never an email, an organization, an id, a key or a folder.
 - **Lines, exact.** `<name>` is the agent's, `<B>` and `<A>` are labels, `<machine>` is the computer's name.
@@ -1383,10 +1397,10 @@ part 2, and after 3.1 is deployed. It may run beside part 4. The switch is 2.13'
   | When | Line | Code, exit |
   |---|---|---|
   | The caller itself | `Switches to <B> when this turn ends, in the same conversation. Then you are told to go on.` | 0 |
-  | Another agent, working | `<name> switches to <B> when its turn ends, within 30 minutes.` | 0 |
+  | Another agent, working | `<name> switches to <B> when its turn ends, within 30 minutes. To hear how it ended: harness wait <name>` | 0 |
   | Done | `<name> is on <B> now, same conversation.` | 0 |
-  | Not over after 25 s | `<name> is still switching to <B>. Run this again to see how it ended.` | 0 |
-  | Already there | `<name> is already on <B>.` | `ALREADY_ON`, 5 |
+  | Not over after 25 s | `<name> is still switching to <B>. To hear how it ended: harness wait <name>` | 0 |
+  | Already there | `<name> is already on <B>.` | 0 |
   | No such label | `No Claude Code account has that name on <machine>. Run: harness accounts` | `UNKNOWN_ACCOUNT`, 1 |
   | An `@` in `--account` | `Use the account's label, never its email. Run: harness accounts` | `UNKNOWN_ACCOUNT`, 1 |
   | Two with that label | `Two Claude Code accounts have that name on <machine>. Ask the person to rename one: Settings ▸ Agents ▸ Accounts.` | `SAME_LABEL`, 5 |
@@ -1417,24 +1431,41 @@ part 2, and after 3.1 is deployed. It may run beside part 4. The switch is 2.13'
 export function labelOf(account: Account): string            // 'System default' | name | `Account ${number}`
 /** Case and outer spaces don't matter. */
 export function byLabel(accounts: readonly Account[], label: string): Account | 'none' | 'several'
-/** The only shape a tool is given. `usage`: the fullest window that counts for every model. */
+/** A window's last reading. Null: none, or its reset has passed. */
+export interface LabelledWindow { usedPercent: number; resetsAt: number | null }
+/** The only shape a tool is given. `limited`: at its limit or cooling down, which are one thing here. */
 export interface LabelledAccount {
   label: string; state: 'ready' | 'limited' | 'signed_out' | 'no_subscription' | 'missing' | 'unknown'
-  usage: { usedPercent: number; window: '5h' | 'week'; resetsAt: number | null; at: number } | null
+  fiveHour: LabelledWindow | null; week: LabelledWindow | null; readAt: number | null
+  limited: { by: '5h' | 'week'; until: number } | null           // both spent: the later
+  limitedModels: { model: string; until: number }[]              // only agents on that model
+  /** Names, as `harness ps` has them: 20 at most, and how many more. No guest's. */
+  agents: string[]; moreAgents: number
   newAgents: boolean; yours: boolean
 }
-// accounts_list { labels: true, agentId? } answers { engines: [{ engine, accounts: LabelledAccount[] }] }
+// accounts_list { labels: true, agentId? } answers { labels: true, engines: [{ engine, accounts: LabelledAccount[] }] }
+// accounts_list { labels: true, next: engine, agentId? } answers
+//   { labels: true, after: label | null, next: LabelledAccount | null, firstReset: { label, until } | null }
 ```
 
-- **Code:** the service builds that answer field by field, never by taking fields off the apps' one. `agentId` is the
-  caller's, for `yours`. It starts no process and reads no usage afresh: the switch itself does that.
+- **Code:** the service builds that answer field by field, never by taking fields off the apps' one. `labels: true` in
+  the answer tells a client that it is this shape: a CLI from part 2 doesn't know the field and answers the apps' list,
+  with emails, which every verb then treats as an older machine's and drops unread. `agentId` is the caller's, for
+  `yours`. The list starts no process and reads no usage afresh: the switch itself does that.
+- **`next`** is `createSwitcher().next` (2.13), so the order, the rules and the fresh reading are the switch's own. Here
+  `agentId` is the agent to move: its account is left out and its model counts. With none, no account is left out. It
+  is answered within 25 s, by the last readings when the fresh ones take longer.
 - **Red** (`labelOf is not a function`): no name is `Account 3`; `a@example.invalid`, and `Mine (a@example.invalid)`,
   are `Account 3` too; System default keeps its label whatever it was named · ` work ` finds `Work`; two, one of them
-  `WORK`, are `several`; a person's own `Account 3` beside the unnamed third is `several` · the fullest of the two
-  windows is the one shown, with its own reset; a reading with its reset past is `null`, never 0% · a model's week alone
-  is not `limited` · **with emails, organizations, plans, folders, ids and keys planted in every account, the answer's
-  text holds none of them**, for 32 accounts · a guest: `OWNER_REQUIRED` · another account, on a verified machine share:
-  `OWNER_REQUIRED`, its own test.
+  `WORK`, are `several`; a person's own `Account 3` beside the unnamed third is `several` · both windows are there, each
+  with its own reset; one whose reset is past is `null`, never 0%, and the other stays · a 5-hour stop, a weekly one,
+  and a cooldown heard from another machine are `limited` with their `by` and `until`; both spent: the weekly · a
+  model's week alone is not `limited`, and is in `limitedModels` · the agents of each account by name, 21 as 20 and 1
+  more, a guest's and one on an API key in none · `next` equals what a switch from the same start takes, over the
+  candidates of 2.7's and 2.13's tests, and nothing in the store changed; all spent: null, with the first reset · **with
+  emails, organizations, plans, folders, ids and keys planted in every account, the answer's text holds none of them**,
+  for 32 accounts · a guest: `OWNER_REQUIRED` · another account, on a verified machine share: `OWNER_REQUIRED`, its own
+  test.
 - **Depends on:** 2.2, 2.7, 2.16. **Effort:** high (security).
 
 ### Task 6.2: The switch an agent asks for
@@ -1442,8 +1473,8 @@ export interface LabelledAccount {
 - **Files:** `src/accounts/switcher.ts`, `switcher.spec.ts`; `src/services/accounts.ts`, `accounts.spec.ts`.
 - **Consumes:** `createSwitcher().check` and `ask` (2.13), `byLabel` (6.1).
 - **Produces:** `accounts_switch { agentId, label, by: 'agent' | 'tap', self?: true }` answers `{ state: 'waiting' |
-  'moving' | 'done', account: label }` or `{ error: <code of the table>, account?: label, from?: label, resetsAt?,
-  commands?, minutes? }`.
+  'moving' | 'done' | 'already', account: label, from?: label }` or `{ error: <code of the table>, account?: label,
+  from?: label, resetsAt?, commands?, minutes? }`.
 - **Code:**
   - The label is looked up here, on the agent's own machine, so no client needs an id. `by: 'tap'` is a person at a
     terminal; `by` decides the order and the count, and allows nothing.
@@ -1451,7 +1482,7 @@ export interface LabelledAccount {
     and `mayEnd: false`.
   - A working agent, and `self` always: `waiting` at once. Else the answer is held until the switch ends, 25 s at most,
     under the 30 s the core gives a service (`core/serviceLinks.ts`); the verb waits 30 s. The same ask again joins the
-    one under way.
+    one under way. Nothing here waits longer: `harness wait` is the one long wait, and says how a switch ended (6.12).
   - `self`: after it, the continue message goes once, as after a limit. If it did not happen and the engine was not left
     with unsent text, the table's last line goes instead, once: an agent that ended its turn to be moved is never left
     standing. Either counts as the record's one `said`.
@@ -1461,8 +1492,8 @@ export interface LabelledAccount {
     An agent whose account is cooling down is not held by it, and a cooling account is never a destination, so at
     limits a chain ends at the last account. A person's tap or pick is never held.
 - **Red**, with 2.13's fake door:
-  - idle, with room: `done`, `by: 'agent'`, and the same calls in the same order as a tap's; at its limit: one message;
-    not at a limit: none;
+  - already on that account: `already`, nothing queued · idle, with room: `done`, `by: 'agent'`, and the same calls in
+    the same order as a tap's; at its limit: one message; not at a limit: none;
   - working: `waiting`, nothing copied; its turn ends: switched; it ends on its limit: switched, and the message sent;
   - `self`: `waiting`, then at the turn's end switched and one message · the destination spent by then: not switched,
     `Still on Personal: Work is at its limit. Go on.` once · unsent text by then: no message at all, the pane's line
@@ -1487,35 +1518,59 @@ export interface LabelledAccount {
 - **Consumes:** `opened`, `machineOf`, `openDaemon`, and the way of `psMachines` (`agentClient/commands.ts`): 5 s a
   machine, 32 at most, one that does not answer listed with why; `ownedMachines` (`cli.ts`), which leaves out a machine
   someone else shares.
-- **Produces:** `ACCOUNTS_USAGE`, `accountsCommand(argv, deps): Promise<number>`.
+- **Produces:** `ACCOUNTS_USAGE`, `accountsCommand(argv, deps): Promise<number>`. The second half of the help is the
+  guide (6.6).
 
 ```
 Usage: harness accounts [--machine <name>] [--json]
+       harness accounts --next <claude|codex> [--for <name>] [--machine <name>] [--json]
 
-The Claude Code and Codex accounts on your machines, by the person's own labels: how much of the limit is used, and
-when it resets. "you" marks the one you run on.
+The Claude Code and Codex accounts on your machines, by the person's own labels: how much of the 5-hour and the weekly
+limit is used, when each resets, and which harnesses run on each.
+--next: the account an automatic switch would pick now, for the harness --for names, else for you. It moves nothing and
+keeps no place. With none that has room it says the first reset, and exits 1.
 ```
 
 ```
 Mac Studio (this machine)
   Claude Code
-    System default   100% used   Limited, resets 3:45 pm   you
-    Work             7% used     resets Mon 9:00 am        new agents
+    System default   5h 100% used, resets 3:45 pm · week 61% used, resets Mon 9:00 am · Limited until 3:45 pm
+      you, reviewer
+    Work             5h 7% used, resets 5:10 pm · week 12% used, resets Thu 8:00 am · new agents
+      api-tests
     Account 3        signed out
   Codex
-    System default   41% used    resets 6:10 pm            new agents
+    System default   5h 41% used, resets 6:10 pm · week 30% used, resets Fri 1:00 pm · new agents
 MacBook Pro: unreachable. It did not answer in 5 s.
+Next: harness switch reviewer --account Work  (it stands at its 5-hour limit)
 ```
 
-- **Code:** `--json`: `{ you, machines: [{ machine, current, state, detail?, engines }] }`, `engines` as the service
-  answers it. A reading over 10 minutes old adds its age, `(40 min ago)`; none is `usage unknown`. It asks the list of
-  machines of the backend, so signed out, or with the backend away, it lists this computer alone and says
-  `Other machines: sign in to Harness to see them.` It works from a plain terminal, where nothing is `you`.
-- **Red** (`accountsCommand is not a function`): the text and the JSON of the sketch · an older machine: `<machine>:
-  update Harness to see its accounts.` · `--machine` asks that one alone; a shared machine's name is an unknown machine
-  · signed out of Harness: this computer, exit 0 · a machine's answer with an email in a field this release does not
-  know: printed by neither form.
-- **Depends on:** 6.1. **Effort:** high.
+```
+Next after System default: Work · 5h 7% used, resets 5:10 pm · week 12% used, resets Thu 8:00 am
+No Claude Code account has room on Mac Studio. First reset: Work, 3:45 pm, in 2 h 5 min.
+No other Claude Code account on Mac Studio. Ask the person to add one: Settings ▸ Agents ▸ Accounts.
+```
+
+- **Code:**
+  - `--json`: `{ you, machines: [{ machine, current, state, detail?, engines }], next }`, `engines` as the service
+    answers it, with times as ISO. `state` `limited` is said as `Limited until`, a model's as `Opus limited until`. A
+    reading over 10 minutes old adds its age, `(40 min ago)`; with none, `usage unknown`.
+  - `--next`: one machine, the agent's own, this one when none is named. `--for` names an agent as `harness show` does;
+    with none it is the caller, when it runs on that engine there; else no account is left out. `--json`: `{ machine,
+    engine, after, next, firstReset: { account, resetsAt, inSeconds } | null }`, `next` null with `code:
+    'NONE_HAS_ROOM'`, exit 1.
+  - `Next:`, for an agent alone: a harness standing at its limit (6.10) and the account it could go to; when no account
+    of its engine has room, `tell the person: every Claude Code account is at its limit, first reset 3:45 pm`.
+  - It asks the list of machines of the backend, so signed out, or with the backend away, it lists this computer alone
+    and says `Other machines: sign in to Harness to see them.` It works from a plain terminal, where nothing is `you`.
+- **Red** (`accountsCommand is not a function`): the text and the JSON of the sketch · an older machine, also one that
+  answers without `labels: true` and with emails: `<machine>: update Harness to see its accounts.`, and nothing of its
+  answer is printed · `--machine` asks that one alone; a shared machine's name is an unknown machine · signed out of
+  Harness: this computer, exit 0 · `--next claude` from a pane on System default: that one is left out; `--for` an agent
+  on Opus: an account whose Opus week is spent is not it; from a plain terminal: none left out; `--for` a Codex agent
+  with `claude`: the usage, exit 2 · none has room: the first reset and its seconds, exit 1 · `--next` twice: the same
+  answer, and no request but the list's.
+- **Depends on:** 6.1, 6.10. **Effort:** high.
 
 ### Task 6.4: `harness switch`
 
@@ -1535,14 +1590,16 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
 
 - **Code:** no name, or the caller's own, is `self`. `by` is `agent` when a caller is found, in a pane or outside, else
   `tap`. An agent on another machine is asked of that machine, and goes to an account there. The line it prints is the
-  table's, from the answer's code; `--json` is the answer with the agent's name, and `code` as other verbs give it.
-  An `@` in `--account` is refused before anything is sent, and no line repeats what was typed.
-- **Red** (`switchCommand is not a function`): each line of the table from its code, with its exit · no name in a pane:
-  `self` and `by: 'agent'`; the caller's own name: the same · no name in a plain terminal, for an agent outside Harness
-  and for a pane whose agent is gone: `NOT_IN_PANE`, nothing sent · a name in a plain terminal: `by: 'tap'` · a name on
-  another machine goes there, and nothing here · a name two harnesses have: today's `AMBIGUOUS` · `--account
-  b@example.invalid`, also in a JSON error: the address is in no output and no request · no `--account`: the usage,
-  exit 2.
+  table's, from the answer's code; `--json` is `{ agent, result, from, account, code?, detail? }`, `result` one of
+  `switched`, `already_there`, `went_back`, `refused`, and `waiting` or `switching` when it isn't over: then `next` is
+  `harness wait <name>`. Of itself it is always `waiting`: how it ended reaches it as its next message (6.2). An `@` in
+  `--account` is refused before anything is sent, and no line repeats what was typed.
+- **Red** (`switchCommand is not a function`): each line of the table from its code, with its exit and its `result` · a
+  part 2 machine, whatever it answers to a label: `UNSUPPORTED` · no name in a pane: `self` and `by: 'agent'`; the
+  caller's own name: the same · no name in a plain terminal, for an agent outside Harness and for a pane whose agent is
+  gone: `NOT_IN_PANE`, nothing sent · a name in a plain terminal: `by: 'tap'` · a name on another machine goes there,
+  and nothing here · a name two harnesses have: today's `AMBIGUOUS` · `--account b@example.invalid`, also in a JSON
+  error: the address is in no output and no request · no `--account`: the usage, exit 2.
 - **Depends on:** 6.2. **Effort:** high.
 
 ### Task 6.5: The two MCP tools, with no question asked
@@ -1556,12 +1613,15 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
 
 | Tool | Description | Takes |
 |---|---|---|
-| `harness_accounts` | `The person's Claude Code and Codex accounts on each machine, by label: how much of the limit is used, when it resets, and which one you run on. Check it before heavy work, and before you start several harnesses.` | `machine?` |
-| `harness_switch` | `Move an agent to another of the person's accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. Leave name out for yourself: it happens when this turn ends, then you are told to go on. Never switch back and forth. A refusal is final.` | `account`, `name?`, `machine?` |
+| `harness_accounts` | `The person's Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account an automatic switch would pick, for the harness in for, else for you; with none that has room, the first reset.` | `next?` (`claude`, `codex`), `for?`, `machine?` |
+| `harness_switch` | `Move an agent to another of the person's accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. Never switch back and forth. A refusal is final.` | `account`, `name?`, `machine?` |
 
 - **Code:** `harness_accounts` is `readOnlyHint: true`. `harness_switch` is `destructiveHint: false, idempotentHint:
-  true, openWorldHint: false`, without which Codex asks or refuses. Both run the verbs, as every tool does. A deny or
-  ask rule of the person's own still wins, and other engines keep their own asking, as for every verb.
+  true, openWorldHint: false`, without which Codex asks or refuses. Both run the verbs, as every tool does.
+  `harness_list`, `harness_read` and `harness_wait` run theirs, so 6.11 and 6.12 reach them by themselves; in their
+  descriptions, `harness_list` adds `its account`, and `harness_wait` adds `A harness that stopped at a usage limit ends
+  the wait, unless it is being switched.` `harness_start` gains `account` (6.13). A deny or ask rule of the person's own
+  still wins, and other engines keep their own asking, as for every verb.
 - **Red:** the list of tools and their words · `runs` equals `HARNESS_AGENT_TOOLS`, and Codex asks for neither · the
   golden differs by the two verbs and two tools in each engine's rules and in nothing else · a person's own `deny` of
   `harness switch` stays.
@@ -1580,7 +1640,20 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
 ```
         harness accounts [--machine <name>] [--json]   the quota of each account: read it before heavy work
         harness switch [<name>] --account <label> [--machine <name>] [--json]
-An agent at its limit, or you before work your account has no room for: harness switch. Never back and forth.
+Before heavy work, at a limit, for several agents, or with every account spent: harness accounts --help
+```
+
+  - **The guide itself, once:** the end of `harness accounts --help`, which an agent reads when it needs it, so no
+    prompt grows. An agent that has only the MCP tools gets the same steps as the `Next:` of 6.3 and 6.12.
+
+```
+Before heavy work:    harness accounts. Yours has no room: harness switch --account <label>, then end your turn.
+An agent at a limit:  harness wait and harness watch say so. harness accounts --next claude --for <name>, then
+                      harness switch <name> --account <label>. Never back and forth.
+Several agents:       start each on an account with room, the one with the fewest harnesses first:
+                      harness new claude --account <label> --name <name> <project> -- <task>
+Every account spent:  harness accounts --next claude says the first reset. Tell the person, or come back then: switch
+                      the agent to that account, or, if it is on it already, harness tell <name> -- go on
 ```
 
   - `INSTRUCTIONS` are 1,962 characters as served, and grow no longer: the end is what a client would cut. Three edits,
@@ -1589,12 +1662,12 @@ An agent at its limit, or you before work your account has no room for: harness 
     (harness_accounts); harness_switch moves one at its limit.` `(a review, a second opinion from Codex)` goes, and
     so does `: those are the person's`.
   - `SKILL.md`: the two verbs in its block; `accounts`, `switch` and the two tools in its lists of what runs without
-    asking and of the MCP tools; and under the verbs: `Before heavy work, run harness accounts. Move an agent at its
-    limit, or yourself before work your account has no room for, with harness switch. Never back and forth.`
-- **Red:** the help names both verbs and is 40 lines at most · `INSTRUCTIONS` name both tools in their first 1,400
+    asking and of the MCP tools; and a section `Accounts and limits` with the guide's four lines, word for word.
+- **Red:** the help names both verbs and is 40 lines at most · `harness accounts --help` has the four, each command in
+  it with options its verb takes, and `SKILL.md` has the same four · `INSTRUCTIONS` name both tools in their first 1,400
   characters and are 1,962 at most · `agents-site.spec.ts` and `listings.spec.ts`: each page and the skill teach both
   verbs, with options they take, and the manifest lists the served tools in order · no copy says `email`.
-- **Depends on:** 6.5. **Effort:** medium.
+- **Depends on:** 6.5, 6.12, 6.13. **Effort:** medium.
 
 ### Task 6.7: End to end, two agents and two accounts
 
@@ -1608,29 +1681,199 @@ An agent at its limit, or you before work your account has no room for: harness 
     `TOO_SOON`;
   - the person taps another account meanwhile: theirs;
   - unsent text typed between the ask and the turn's end: nothing closed, nothing lost;
-  - `startFleet`: an agent here moves one there, to an account there; a machine that is off is a line, and exit 0;
+  - **the workflow, by one agent with these tools alone:** it starts two harnesses with `--account`, one on each
+    account; `ps` and `accounts` name both; the first hits its limit under `harness wait`, which ends with exit 3 and
+    the reset; `--next` names the account; `switch` answers `switched`; `wait` then ends 0 with the answer. The last
+    account spent too: `--next` exits 1 with the first reset;
+  - the same limit with the automatic setting on (in the later of parts 5 and 6): `wait` does not end at the limit, and
+    `watch` prints `limit`, `switched` by `auto`, then `working`;
+  - the edge host killed while `watch` runs, and a switch meanwhile: each event once;
+  - `startFleet`: an agent here moves one there, to an account there, and `wait --machine` hears its limit and its
+    switch; a machine that is off is a line, and exit 0;
   - a guest's window asks `accounts_list` and `accounts_switch`: `OWNER_REQUIRED` each, and `harness accounts` on the
     guest's own computer does not list the shared machine;
   - another account's computer, with nothing shared: it does not reach this machine, and its `harness accounts` and
     `harness switch --machine` don't know it;
   - with made-up emails and organizations at `example.invalid` in every fake login: **every stdout, stderr, JSON, MCP
     answer and daemon log of the run holds none of them, and no account id, key or folder.**
-- **Depends on:** 6.5, 2.18, part 1. **Effort:** high.
+- **Depends on:** 6.5, 6.11, 6.12, 6.13, 2.18, part 1. **Effort:** high.
 
 ### Task 6.8: End to end on Windows
 
 - **Files:** `e2e/accountSwitchWindows.e2e.ts`; `src/commandHost.spec.ts`.
 - **Tests:** through `harness.exe`, in a pane and in a plain console: `accounts`, `switch` of another agent and of
-  itself, a label with a space; no console window shows · in `commandHost.spec.ts`: both verbs start only the installed
-  host, as `harness send` does there.
+  itself, a label with a space; `wait` that ends at a limit, where the service runs in the core's process; no console
+  window shows · in `commandHost.spec.ts`: both verbs start only the installed host, as `harness send` does there.
 - **Depends on:** 6.7, 2.21. **Effort:** high.
 
 ### Task 6.9: Docs (one commit)
 
 - **Files:** `docs/cli.md` (both verbs under "Automation": what they print, the refusals, the 10 and 30 minutes, that
-  nothing asks first, and that the labs may treat moving at a limit as avoiding it), `cli/AGENTS.md` (what stops a
-  round of switches), `docs/product-measurement.md` (how to read `agent` beside `tap` and `auto`).
+  nothing asks first, and that the labs may treat moving at a limit as avoiding it; the fields, events and exit codes
+  that `ps`, `show`, `wait`, `watch` and `new` gain, under each), `cli/AGENTS.md` (what stops a round of switches),
+  `docs/product-measurement.md` (how to read `agent` beside `tap` and `auto`).
 - **Depends on:** 6.6. **Effort:** medium.
+
+### Task 6.10: What each agent runs on, and what happened to it
+
+- **Files:** `src/accounts/events.ts`, `events.spec.ts`; `src/accounts/watch.ts`, `store.ts` and their specs;
+  `src/services/accounts.ts`, `accounts.spec.ts`.
+- **Consumes:** `labelOf` (6.1), `stopIn` (2.5), `createSwitcher().state` (2.13), `nextAccount` (2.7).
+- **Produces:**
+
+```ts
+/** `other`: credits, spend, team or an API key's: a limit no switch answers. */
+export interface LabelledLimit { window: '5h' | 'week' | 'model' | 'other'; model?: string; resetsAt: number | null }
+/** `account` null: on none (an API key, a local or API model, another engine). */
+export interface LabelledAgent {
+  id: string; account: string | null
+  /** Its last turn ended on this limit, on the account it is on, and no turn began since. `next`: an account with room
+   *  by the last readings. Also after the reset: it has still not gone on. */
+  limit?: LabelledLimit & { next: string | null }
+  /** A switch on its way, of any `by`, until its message is taken. */
+  switching?: { to: string; by: SwitchBy }
+  /** How its last switch ended, until its next turn begins. */
+  lastSwitch?: AccountEvent
+}
+export interface AccountEvent {
+  seq: number; agentId: string; at: number; kind: 'limit' | 'switched' | 'not_switched'
+  account: string; limit?: LabelledLimit; from?: string; to?: string; by?: SwitchBy; why?: SwitchWhy
+}
+// accounts_list { labels: true, agents: 'all' | string[], after?: seq } answers
+//   { labels: true, cursor: seq, agents: LabelledAgent[], events: AccountEvent[] }
+```
+
+- **Code:**
+  - **Pushed, by an ask that is held.** Without `after` it answers at once. With it, it answers as soon as an event of
+    those agents comes after `after`, or after 25 s with none, and the client asks again with the new `cursor`. The
+    event is there the moment it happens; what repeats every 25 s is one small request, because the core gives a
+    service no longer. It works the same for another machine, to which `agents_watch` pushes nothing. 64 are held at
+    once; one more is answered at once, with `held: false`, and its client looks again as it does today. A connection
+    that closes ends its own (`closed`).
+  - **An event is saved** in `accounts-state.json`, in the same write that keeps the stop or ends the switch, with the
+    accounts' ids; the labels are put in as it is answered. 64 at most, none over a day. `seq` is saved too, so a
+    restarted host goes on from it. An `after` higher than it has (the file was lost) is answered with all there is.
+  - **`limit` is not the choice** (2.23), which a `Wait` or the reset clears. `watch.ts` keeps each row's last
+    `FoundStop` with the account it was on. For agents named by id, it first reads what their transcripts have gained:
+    an agent seen idle a moment after its turn is never answered without its limit.
+  - A stop and what follows it are one step: the answer that first shows a `limit` already has `switching`, when the
+    automatic setting moves that agent.
+  - `all` is for `ps`: from memory alone, no file, process or reading. A guest's harness is in neither.
+- **Red** (`createEvents is not a function`): a stop: one `limit`, with its window and reset; the same stop read again,
+  after a restart too, none; one over a day old, none · a switch that ended `done`: one `switched` with both labels and
+  its `by`, each of the three; `went_back`, `refused` and `server_refused`: one `not_switched` with its `why` · held:
+  answered at the event, not before; two asks, both; 25 s: no events and the same cursor; the connection closed: no
+  promise and no timer left · an ask with the last cursor after the host restarted: what came in between, once · the
+  65th event drops the first · a credits stop and an API key's: `other`, `next` null · the person's message, or a turn
+  that begins: `limit` is gone; the reset passing: it stays · switched with a message: `switching` until the message is
+  taken · a transcript that grew since the last read, asked by id: read first · 200 agents as `all`: under 20 KB, and no
+  file opened · a guest, and another account on a verified machine share, each `OWNER_REQUIRED`, one test each · with
+  emails, organizations, ids, keys and folders planted: none in any answer or log line.
+- **Depends on:** 6.1, 2.6, 2.13, 2.23. **Effort:** xhigh (concurrency, security).
+
+### Task 6.11: `ps` and `show` say the account
+
+- **Files:** `src/agentClient/agentAccounts.ts`, `agentAccounts.spec.ts`; `src/agentClient/commands.ts` (`psCommand`,
+  `psMachines`, `showCommand`, `formatRows`), `model.ts` (`Row`), `commands.spec.ts`.
+- **Produces:** `agentAccounts(daemon: Pick<Daemon, 'request'>, agents: 'all' | string[]): Promise<Map<string,
+  LabelledAgent> | null>`: null after 2 s, on any error, and for an answer without `labels: true`. In `--json`, on each
+  harness of `ps` and on `show`:
+
+| Field | When |
+|---|---|
+| `account: "Work"` | It runs on that account. `null`: on none. Left out: not known (an older machine, the service slow or down) |
+| `limit: { window, model?, resetsAt, next }` | It stands at a limit |
+| `switching: { to, by }` | A switch is on its way |
+
+- **Code:** `agent` is the engine already (`Claude Code`), so there is no second field for it. Text: `ps` has a column
+  `ACCOUNT` after `ACTIVE`, only when a row of it runs on another account than System default, so a person with one
+  account sees today's table; `show` has `account: Work` under its first line, and `limit: 5-hour limit, resets 3:45
+  pm`.
+- **Cost:** one request more for each machine asked, on the line that is open, beside the ones for what each harness is
+  about: 32 more with `ps --machines` on 32 machines. Nothing waits for it past 2 s, inside the 5 s a machine has.
+- **Red** (`agentAccounts is not a function`): the fields and the column; a machine with System default alone: today's
+  text, byte for byte · the service never answers: `ps` ends within 2 s more than the rest, exit 0, no `account` field ·
+  `UNSUPPORTED`, `SERVICE_UNAVAILABLE`, and a part 2 answer with emails: the same, and no email printed · `ps
+  --machines` over 32 fakes: one such request each · a harness on a local model: `null` · the tools `harness_list` and
+  `harness_read` print the same.
+- **Depends on:** 6.10. **Effort:** high.
+
+### Task 6.12: `wait` and `watch` say a limit and a switch
+
+- **Files:** `src/agentClient/accountEvents.ts`, `accountEvents.spec.ts`; `src/agentClient/commands.ts` (`waitCommand`,
+  `follower`, `watchCommand`, `watchMine`, `printWatch`), `readUsage.ts`, `commands.spec.ts`.
+- **Produces:** `followAccounts(daemon, agentIds, heard): { now(id): LabelledAgent | null; fresh(id): Promise<…>;
+  close(): void }`, one held ask a machine's line, which wakes the verb's sleep as a push does (`pushedBy`).
+
+**`watch`: three events beside today's**, each once, with the time it happened:
+
+| `event` | Text | `--json`, beside `at`, `name`, `id`, `agent`, `state` |
+|---|---|---|
+| `limit` | `14:02:11Z bob: limit: 5-hour limit on Personal, resets 3:45 pm` | `account`, `limit: { window, model?, resetsAt, next }` |
+| `switched` | `14:02:40Z bob: switched: Personal to Work, by an agent` (`by a tap`, `automatically`) | `from`, `to`, `by: tap, agent, auto` |
+| `not_switched` | `14:02:40Z bob: not switched: Work did not start, still on Personal` | `from`, `to`, `by`, `why` |
+
+**`wait`: how a harness that stopped at a limit ends it:**
+
+| It stands | `wait` |
+|---|---|
+| At a limit, no switch on its way | Ends for it: `state: "needs-input"`, `limit`, exit **3**. Text: `bob: needs the person · at its 5-hour limit on Personal, resets 3:45 pm`, and `Next: harness switch bob --account Work`; with no account to go to, `Next: tell the person: every Claude Code account is at its limit, first reset 3:45 pm` |
+| At a limit whose reset has passed | The same, with `its 5-hour limit on Personal has reset, and it has not gone on` |
+| A switch on its way, by anyone | Goes on, whatever its screen shows, until the switch has ended and its message is taken |
+| Switched | Goes on to the end of the turn the message starts. A silent move of an idle harness: idle, exit 0 |
+| Not switched | At its limit: as the first line. Else as any harness: working, or idle and exit 0 |
+
+- **Code:**
+  - Each harness in `wait --json` also has `account`, and `accountEvents`, those that came while it waited. In text each
+    is a line under the harness's own, in `watch`'s words. A switch that ended just before is `lastSwitch`, not an
+    event.
+  - Exit 3 and `needs-input` are what Claude Code's limit menu gives today. Codex draws no menu, so a limit read as
+    `idle`, exit 0, and `done`: that answer was wrong, and it is the one thing that changes. In `watch`, `needs_person`
+    follows `limit`, so a program that knows only today's events still hears that it stopped; with a switch on its way
+    it doesn't, and `working` comes after `switched`.
+  - Before either says idle or done, it asks that harness's standing afresh (`fresh`), with 2 s: no answer, and it says
+    what it says today.
+  - It can't hang: a wait for a switch is bounded by the switch's own 30 minutes, and by `--timeout`, 30 minutes when
+    left out. The MCP tool's time is its own, as today.
+  - The service away, or an older machine: today's `wait` and `watch`, with nothing said of it. It asks again at each of
+    its looks, from the last cursor.
+- **Red** (`followAccounts is not a function`), each for a harness here and for one on another machine:
+  - Codex stops at its 5-hour limit: `wait` exits 3 with the window and reset, never 0, though its screen is idle twice;
+    Claude Code with its menu: 3, once; a credits limit: 3, `other`, no account to go to · `--any` with another still
+    working: ends;
+  - it stood at the limit before `wait` or `watch` began: the same end; `watch` says `limit` first;
+  - a limit and at once an automatic switch: `wait` goes on and ends with the new turn's answer, exit 0, with both
+    events; `watch`: `limit`, `switched`, `working`, `done`, no `needs_person`;
+  - the same, and it went back: `not_switched`, then 3;
+  - between the switch and its message the harness is idle on the old turn: no end, no `done`;
+  - a switch that waits for a long turn: `wait` hears its end; the switch's 30 minutes pass: `not_switched`, `busy`, and
+    `wait` goes on with the turn;
+  - the edge host restarts, and the line to the other machine drops, with an event meanwhile: said once; nothing said
+    twice over 10 held asks;
+  - an older machine, and the service down: output and exit of today's specs, byte for byte, and every spec of `wait`
+    and `watch` there is passes with no line of it changed;
+  - a wait of 30 quiet minutes on the fake clock: at most 75 such asks a machine, and no list more than today.
+- **Depends on:** 6.10. **Effort:** xhigh (concurrency).
+
+### Task 6.13: `harness new --account <label>`
+
+What "spread agents across accounts" needs: without it every new harness starts on the account in use, and one that was
+just started can't be moved, as it is at work on its first turn.
+
+- **Files:** `src/lib/newCommand.ts`, `newCommand.spec.ts`; `src/agentClient/accountInUse.ts`, `accountInUse.spec.ts`;
+  `src/services/accounts.ts`, `accounts.spec.ts`; `src/agentClient/mcp.ts` (`harness_start` takes `account`),
+  `mcp.spec.ts`.
+- **Produces:** `--account <label>`; `accountInUse(daemon, engine, label?)`; `accounts_list { labels: true, engine,
+  start: label }` answers `{ labels: true, claudeHome? , codexHome? }` (neither: System default) or `UNKNOWN_ACCOUNT`,
+  `SAME_LABEL`, `SIGNED_OUT`, `NO_ROOM`.
+- **Code:** the folder goes from the machine's service into that machine's own `agent_create`, as the account in use
+  does (4.8), and is in no output. A label the person asked for is never replaced by another account: refused, in the
+  table's words, and nothing starts. It opens no more starts than today: the same limits and settings.
+- **Red:** the create carries the account's folder; System default's carries none, also with another account in use ·
+  each refusal, with no create sent and no folder in the line · an `@` in it: refused unsent, not repeated · with
+  `--machine`, the label is that machine's · an engine with no accounts: `NO_ACCOUNTS` · an older machine: `UNSUPPORTED`
+  and nothing starts, never on another account · with a profile flag beside it: the usage, exit 2.
+- **Depends on:** 4.8, 6.1. **Effort:** high.
 
 ---
 
@@ -1642,14 +1885,15 @@ An agent at its limit, or you before work your account has no room for: harness 
 | 3 | 3.1, 3.3 | 3.1 → 3.2 → 3.4 → 3.5 → 3.6 |
 | 4 | 4.1, 4.8, 4.9, 4.14 | 4.1 → 4.5 → 4.7 → 4.18 → 4.12 (five; 4.14 → 4.15 → 4.16 → 4.4 → 4.12 as long) |
 | 5 | 5.1 | 5.1 → 5.2 → 5.3 → 5.4 → 5.6 |
-| 6 | 6.1 (beside part 4) | 6.1 → 6.2 → 6.4 → 6.5 → 6.7 → 6.8 (six); 6.3 beside 6.2, 6.6 beside 6.7 |
+| 6 | 6.1, 4.8 (beside part 4); then 6.2, 6.10 and 6.13, one after another in the service's file; then 6.3, 6.4, 6.11, 6.12 | 6.1 → 6.2 → 6.4 → 6.5 → 6.7 → 6.8 (six; 6.1 → 6.10 → 6.3 → 6.5 → 6.6 → 6.9 as long) |
 
-`src/services/accounts.ts` is one task's at a time (2.16, 3.2, 3.4, 3.5, 5.3, 5.4, 6.1, 6.2), which their dependencies
-order within a part; parts 5 and 6 are not built at once. `switcher.ts` is 2.13's, then 6.2's. `app_state.dart` is
+`src/services/accounts.ts` is one task's at a time (2.16, 3.2, 3.4, 3.5, 5.3, 5.4, 6.1, 6.2, 6.10, 6.13), which their
+dependencies order within a part, and part 6's in this order; parts 5 and 6 are not built at once.
+`agentClient/commands.ts` is 6.4's, then 6.11's, then 6.12's. `switcher.ts` is 2.13's, then 6.2's. `app_state.dart` is
 4.1's, then 4.7's; `accounts_controller.dart` is 4.1's, then 4.4's, then 4.18's; `swarm_search.dart` is 4.5's, 4.7's,
-then 4.18's. `engineSignIn.ts` is 2.26's,
-then 2.25's, then 2.27's, and `store.ts` is 2.2's, then 2.25's. `stateWrites.guard.spec.ts` gains a line in 2.2 and in
-2.10, and `transcriptOpen.guard.spec.ts` in 2.6 and in 2.24, merged by hand.
+then 4.18's. `engineSignIn.ts` is 2.26's, then 2.25's, then 2.27's, and `store.ts` is 2.2's, then 2.25's.
+`stateWrites.guard.spec.ts` gains a line in 2.2 and in 2.10, and `transcriptOpen.guard.spec.ts` in 2.6 and in 2.24,
+merged by hand.
 
 ## Verification
 
@@ -1685,7 +1929,7 @@ down an email, a code or a page.
 **Before part 6's pull request leaves draft, once,** with the two Claude accounts of the first check: in a Claude Code
 pane and in a Codex pane, they ask the agent how much quota is left. Each runs `harness accounts` with no question
 asked, and answers in labels. Then they ask the Claude one to switch itself to the other account: its turn ends, the
-pane says so, and it goes on.
+pane says so, and it goes on. Last, they ask it to start two harnesses, one on each account, and to wait for both.
 
 ### Local gates
 
@@ -1774,14 +2018,22 @@ list again on each final diff.
 | A guest, another account, a guest's harness | 2.16, 6.1, 6.2, 6.7 |
 | A caller outside a pane | 6.3, 6.4, 6.7 |
 | An agent on another machine; a machine that does not answer | 6.3, 6.4, 6.7 |
+| A harness waited on stops at a limit; it stood there before | 6.10, 6.12, 6.7 |
+| A limit, then at once an automatic switch; one that went back | 6.10, 6.12, 6.7 |
+| An event while the host or a line was down | 6.10, 6.12, 6.7 |
+| `ps` and `show` with the accounts service slow, down or older | 6.11 |
+| A machine whose CLI answers a tool with emails | 6.1, 6.3, 6.11 |
+| The next account; none has room | 2.13, 6.1, 6.3 |
+| New harnesses on different accounts | 6.13, 6.7 |
 
 | Design line | Where |
 |---|---|
 | 1. Growth: account and its number, cooldown, switch, handled stop | 2.2 |
-| 1. Growth: the time an agent's ask last moved an agent | 6.2 |
+| 1. Growth: the time an agent's ask last moved an agent; an event | 6.2; 6.10 |
 | 1. Growth: choice; copied session; record of the setup | 2.23; 2.8, 2.24; 2.10 |
 | 2. One writer, one queue, a pick jumps it, the later `until` wins | 2.2 (and 2.24, 2.10), 2.13, 2.14; the per-agent lock and one engine at a time are part 1's |
 | 3. 32 accounts and 20 KB; 256 KB of one transcript; 60 s; no polling; a reading that starts no process | 2.15, 2.16; 2.6; 2.3; 2.6, 2.16; 2.4 |
+| 3. One more request a machine for `ps`; 64 held asks of 25 s | 6.11; 6.10, 6.12 |
 | 4. Scale: one small request a machine; one after another with a count; size and time of the copy, and what it costs the edge host | 2.14; 5.3, 5.5; 2.8, 2.20 |
 | 5. Older CLI; older apps; older machine; older core; the seal | 4.1, 4.9, and never an account to one that would ignore it 2.25; 2.16; 2.14; 2.12; 2.17. Readers of a home: part 1 |
 | 6. Backend first; the profile files unchanged; the setting off when missing | 3.1, 5.1; 2.2; 5.1 |
@@ -1792,7 +2044,7 @@ list again on each final diff.
 | The pieces: a service in the edge host | 2.16, 2.20 |
 | The account new agents use | 2.2, 4.7, 4.8, 4.9, 5.4 |
 | The accounts screen; the status bar; ⌘K ▸ Models | 4.3, 4.4, 4.11; 4.5; 4.18 |
-| Agents check quota and switch: the tools; who asks first; the guide | 6.3, 6.4, 6.5; 6.2; 6.6 |
+| Agents run their accounts: the tools; who asks first; the guide | 6.3, 6.4, 6.5, 6.11, 6.12, 6.13; 6.2; 6.6 |
 | Signing in: the folder; the login in it; the catcher and what it sends; the panel | 2.15; 2.25, 2.28; 4.14, 4.15; 4.16, 4.4, 4.12 |
 | Signing in, not caught: a pasted code; a one-time code and its page's guard | 2.28, 4.15; 2.27, 2.29, 4.15 |
 | Signing in: one at a time, 15 minutes, `Cancel`; first-run screens; a Codex account signed out first; an account there already | 2.26, 4.15; 2.25; 4.4; 2.16, 4.3 |
