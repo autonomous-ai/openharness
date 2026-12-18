@@ -430,6 +430,18 @@ describe('a settings file', () => {
     expect(await readSettings(settings()) === text).toBe(true)
   })
 
+  it('is its text without the mark some Windows editors put before it', async () => {
+    writeFileSync(settings(), '\uFEFF{"a":1}')
+    expect(await readSettings(settings())).toBe('{"a":1}')
+  })
+
+  it('is refused when it is not UTF-8, rather than read as other characters', async () => {
+    writeFileSync(settings(), Buffer.from('{"a":"caf\u00e9"}', 'latin1'))
+    await expect(readSettings(settings())).rejects.toMatchObject({ code: 'ERR_ENCODING_INVALID_ENCODED_DATA' })
+    writeFileSync(settings(), Buffer.from('\uFEFF{"a":1}', 'utf16le'))
+    await expect(readSettings(settings())).rejects.toMatchObject({ code: 'ERR_ENCODING_INVALID_ENCODED_DATA' })
+  })
+
   it('is refused by name past 8 MB, and when it is not there', async () => {
     writeFileSync(settings(), 'x'.repeat(8 * MiB + 1))
     await expect(readSettings(settings())).rejects.toMatchObject({ code: 'FILE_TOO_LARGE' })
