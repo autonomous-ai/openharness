@@ -1,7 +1,7 @@
 import type { IncomingMessage } from 'http'
 import type { Duplex } from 'stream'
 import { WebSocket, type RawData } from 'ws'
-import { createWss, upgradeStatusText, WS_LIMITS } from './wsServer.js'
+import { accessTokenFromProtocol, createWss, upgradeStatusText, WS_LIMITS } from './wsServer.js'
 import { randomUUID } from 'crypto'
 import { attachHubClient, trackSocketLiveness, DEVICE_IDLE_DEADLINE_MS, type HubClient } from './hub.js'
 import {
@@ -30,6 +30,7 @@ import * as registry from './registry.js'
 import { nodeRequest } from './nodeRpc.js'
 import type { Frame } from './tunnel.js'
 import { transcribe, MAX_PCM, normalizeLang } from './stt.js'
+import { clampSampleRate } from './deepgramListen.js'
 import { reserveVoice, releaseVoice } from './voiceBudget.js'
 import { prisma } from './prisma.js'
 import { computerDeviceId, deviceService } from '../services/index.js'
@@ -101,11 +102,6 @@ const VOICE_CHUNK_IDLE_TIMEOUT_MS = 10_000
 // (Karpathy-style), so the upload window spans the whole recording (device auto-stops at 10 min; 12 min here
 // gives margin for the final chunks + voice_end). Ask-mode is short and self-limits well under this.
 const VOICE_UPLOAD_MAX_MS = 12 * 60_000
-
-function clampSr(sr: unknown): number {
-  const n = parseInt(String(sr ?? 16000), 10) || 16000
-  return Math.min(48000, Math.max(8000, n))
-}
 
 function safeSend(ws: WebSocket, obj: unknown): void {
   guardedSendJson(ws, obj, 'must', { kind: 'device' })
@@ -433,12 +429,6 @@ export function handleDeviceUpgrade(req: IncomingMessage, socket: Duplex, head: 
  *  without this, one account could hold any number of sockets, each a commander on every one of its machines. */
 const sendLanes = new Map<string, number>()
 
-/** Device authentication is SSO-only: accept precisely the first WS subprotocol, never x-api-key. */
-function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
-  const raw = req.headers['sec-websocket-protocol']
-  const first = (Array.isArray(raw) ? raw[0] : raw)?.split(',')[0]?.trim()
-  return first || undefined
-}
 
 
 function relay(device: WebSocket, opts: RelayOpts): void {
@@ -1056,7 +1046,7 @@ function relay(device: WebSocket, opts: RelayOpts): void {
     voiceRoute = voiceMode === 'turn' && msg.route === true   // Overview voice → router picks the agent
     voiceUploadId = typeof msg.uploadId === 'string' && msg.uploadId ? msg.uploadId : randomUUID()
     voiceMachineId = activeMachineId
-    voiceSr = clampSr(msg.sr)
+    voiceSr = clampSampleRate(msg.sr)
     // Was a two-way en/vi clamp, which silently rewrote every other language the device offered to 'vi'.
     // normalizeLang gates on the SAME list Deepgram enforces; firmware older than the picker sends no
     // `lang` at all and lands on the default.
