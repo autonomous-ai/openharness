@@ -189,6 +189,15 @@ describe('a grant\'s chat mark', () => {
     expect(store.unmarked('machine')).toEqual([])
   })
 
+  // Share's 30 s pass marks the session such a grant's agent meets, so its guest's windows go on under it (owner.ts).
+  it('lists a live grant whose mark found no session among those to mark, until its mark names one', () => {
+    const f = fixture(), grant = f.store.invite(f.input), NONE = { sessionId: null, cursor: null }
+    f.store.marked(grant.id, grant.expiresAt, NONE)
+    expect(f.store.unmarked('machine')).toEqual([{ ...grant, mark: NONE }])
+    f.store.sessionMarked(grant.id, grant.expiresAt, MARK)
+    expect(f.store.unmarked('machine')).toEqual([])
+  })
+
   // What the release before marks does with one: zod strips a key its schema does not name, so the file stays readable.
   it('loads a record with a key it does not know', () => {
     const f = fixture(), grant = f.store.invite(f.input)

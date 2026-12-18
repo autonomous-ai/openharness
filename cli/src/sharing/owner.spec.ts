@@ -1289,7 +1289,7 @@ describe('owner authority and read-only observation', () => {
         expect(words(page.payload.events)).toEqual(of('c2'))
       })
 
-      describe('a mark that found no session, marked by another window', () => {
+      describe('a mark that found no session, marked meanwhile', () => {
         /** A grant given while the agent had no session, and a window that read it once the agent bound an empty one. */
         async function readWithNoSession() {
           agents.get('agent')!.sessionId = ''
@@ -1305,7 +1305,18 @@ describe('owner authority and read-only observation', () => {
         }
         const pushed = (cursor: string) => ({ type: CHAT_EVENTS, payload: { agentId: 'agent', events: [STARTED, ...turn(cursor).events] } })
 
-        it('goes on pushing the window that read first', async () => {
+        it('is marked on Share\'s 30 s clock at the session its agent met, with no read, and the window goes on', async () => {
+          const ken = await readWithNoSession()
+          expect(await chatRead(ken)).toEqual([EMPTY])
+          await starts('c1')
+          read(ken)
+          await vi.advanceTimersByTimeAsync(30_000)
+          expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+          await starts('c2')
+          expect(read(ken)).toEqual([pushed('c2')])
+        })
+
+        it('goes on pushing the window that read first, once another window marks it', async () => {
           const ken = await readWithNoSession()
           expect(await chatRead(ken)).toEqual([EMPTY])
           await starts('c1')
@@ -1318,7 +1329,7 @@ describe('owner authority and read-only observation', () => {
           expect(read(again)).toEqual([pushed('c2')])
         })
 
-        it('answers a read under way as it is marked', async () => {
+        it('answers a read under way as another window marks it', async () => {
           const ken = await readWithNoSession()
           held = []
           await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
