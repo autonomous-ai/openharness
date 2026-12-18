@@ -1480,3 +1480,111 @@ describe('a pass applies only what changed', () => {
     } finally { reconciler.stop() }
   })
 })
+
+// A pass reads each pane's title from its own listing (`TerminalRootObservation.title`) and tells which panes' titles are
+// worth working out again: a title read every 5 s for every agent cost 64 ms a minute at 128 idle harnesses, most of it a
+// copy of the environment per Codex row (#5674).
+describe('the titles a pass tells', () => {
+  type Deps = ConstructorParameters<typeof TerminalAgentReconciler>[0]
+  const pane = (n: number): TerminalRuntimeRef => ({ backend: 'tmux', paneId: `%${n}` })
+  const route = (n: number) => terminalRouteKey(pane(n))
+  /** Two agents, each in its own pane, and the titles their panes show now: undefined for none, null for a pane the
+   *  listing does not have. */
+  function titled(over: Partial<Deps> = {}) {
+    const rows = [0, 1].map((n): RegisteredSession => ({ ...session([pane(n)]),
+      agentId: `agent-${n}`, sessionId: `session-${n}`, processIdentity: { ...identity, pid: 1000 + n } }))
+    const titles: Array<string | null | undefined> = ['Fix the login test', 'Write the docs']
+    let processTableAvailable = true
+    const scan = vi.fn(async () => ({
+      ...probe([{ instanceId: 'tmux:default', result: { state: 'available', roots: rows.flatMap((_, n) => titles[n] === null ? [] : [{
+        runtime: pane(n), rootPid: 1000 + n, cwd: '/work', ...(titles[n] ? { title: titles[n] } : {}),
+      }]) } }], rows.map((row, n) => ({ ...observed([pane(n)]), processIdentity: { ...identity, pid: 1000 + n } }))),
+      processTableAvailable,
+    }))
+    const onTitles = vi.fn((_titles: ReadonlyMap<string, string>, _changed: ReadonlySet<string>): void | Promise<void> => {})
+    const reconciler = new TerminalAgentReconciler({
+      current: () => rows, backends: [], backendOrder: ['tmux'], probe: scan, onDiscovered: vi.fn(), onObserved: vi.fn(),
+      onUnchanged: () => true, onDormant: vi.fn(), onRemoved: vi.fn(), onTitles, ...over,
+    } as Deps)
+    return { rows, titles, scan, onTitles, reconciler, table: (available: boolean) => { processTableAvailable = available } }
+  }
+  const told = (onTitles: ReturnType<typeof titled>['onTitles']) => {
+    const [titles, changed] = onTitles.mock.lastCall!
+    return { titles: Object.fromEntries(titles), changed: [...changed].sort() }
+  }
+
+  it('a pass where no raw title changed works out no title', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    expect(run.onTitles).toHaveBeenCalledOnce()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the login test', [route(1)]: 'Write the docs' }, changed: [route(0), route(1)] })
+    await run.reconciler.trigger()
+    expect(run.onTitles).toHaveBeenCalledTimes(2)
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the login test', [route(1)]: 'Write the docs' }, changed: [] })
+  })
+
+  it('a title that changed, or a pane given to another agent or session, is told as changed', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    run.titles[0] = 'Fix the logout test'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(0)])
+    // A title the engine took off is a change too.
+    run.titles[1] = undefined
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the logout test' }, changed: [route(1)] })
+    // `/clear`: another session in the same pane, whose title is still the one before.
+    run.titles[1] = 'Write the docs'
+    await run.reconciler.trigger()
+    run.rows[0]!.sessionId = 'session-2'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(0)])
+    // The pane given to another agent.
+    run.rows[1]!.agentId = 'agent-2'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(1)])
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([])
+  })
+
+  it('tells none from a pass that did not look, and the next that looks tells what changed since the last told', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    run.titles[0] = 'Fix the logout test'
+    run.table(false)
+    await run.reconciler.trigger()
+    expect(run.onTitles).toHaveBeenCalledOnce()
+    run.table(true)
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(0)])
+  })
+
+  it('a telling that failed is told again: the next pass has the same panes changed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const run = titled()
+      run.onTitles.mockRejectedValueOnce(Object.assign(new Error('/Users/someone/.codex/session_index.jsonl'), { code: 'EACCES' }))
+      expect(await run.reconciler.trigger()).toBe(true)
+      expect(run.reconciler.passes).toBe(1)
+      // By its kind alone: the message may quote a path.
+      expect(error).toHaveBeenCalledExactlyOnceWith('[terminal-title] sync failed · EACCES')
+      await run.reconciler.trigger()
+      expect(told(run.onTitles).changed).toEqual([route(0), route(1)])
+      await run.reconciler.trigger()
+      expect(told(run.onTitles).changed).toEqual([])
+    } finally { error.mockRestore() }
+  })
+
+  // What a pass tells is kept only for the panes it listed: a pane gone and back (its server restarted, its id reused)
+  // is told as changed.
+  it('forgets a pane gone from the listing: back, it is told as changed', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    run.titles[1] = null
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the login test' }, changed: [] })
+    run.titles[1] = 'Write the docs'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(1)])
+  })
+})

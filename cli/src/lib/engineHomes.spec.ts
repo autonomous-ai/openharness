@@ -312,4 +312,31 @@ describe('the home an engine launched now uses', () => {
     expect(launchCodexHome(null)).toBe(hostHome('/profile-codex'))
     expect(launchClaudeConfigDir()).toBe(hostHome('/profile-claude'))
   })
+
+  // Every Codex row's thread name asks for its home at each discovery pass. A copy of both environments for each was most
+  // of the title sync's cost at 128 idle harnesses (#5674): the home is one variable, read alone.
+  it('launchCodexHome copies no environment: with a profile it reads none, without one only CODEX_HOME', () => {
+    const asked: string[] = []
+    const watched = (values: NodeJS.ProcessEnv): NodeJS.ProcessEnv => new Proxy(values, {
+      ownKeys: () => { throw new Error('the environment was copied') },
+      get: (target, key) => { asked.push(String(key)); return Reflect.get(target, key) },
+      has: (target, key) => { asked.push(String(key)); return Reflect.has(target, key) },
+      getOwnPropertyDescriptor: (target, key) => { asked.push(String(key)); return Reflect.getOwnPropertyDescriptor(target, key) },
+    })
+    const daemon = process.env
+    shell.env = watched({ CODEX_HOME: hostHome('/profile-codex') })
+    process.env = watched({ ...daemon, CODEX_HOME: hostHome('/daemon-codex') })
+    let homes: string[]
+    let askedWithProfile: string[]
+    try {
+      homes = [launchCodexHome(hostHome('/profiles/work'))]
+      askedWithProfile = asked.splice(0)
+      homes.push(launchCodexHome(null))
+      shell.env = watched({})
+      homes.push(launchCodexHome(null))
+    } finally { process.env = daemon }
+    expect(homes).toEqual([hostHome('/profiles/work'), hostHome('/profile-codex'), hostHome('/daemon-codex')])
+    expect(askedWithProfile).toEqual([])
+    expect(new Set(asked)).toEqual(new Set(['CODEX_HOME']))
+  })
 })

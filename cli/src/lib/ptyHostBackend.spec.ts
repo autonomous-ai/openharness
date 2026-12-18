@@ -375,6 +375,25 @@ describe('PtyHostBackend inventory and titles', () => {
     })
   })
 
+  // The host lists each pane's title in its inventory: discovery's one call reads them, with no `titles` call beside it
+  // (#5674). Cleaned as tmux's are, so a name reads the same on Windows as on a Mac.
+  it('inventory carries each root\'s title', async () => {
+    const row = (pane: string, title: string) => ({ pane, rootPid: 11, cwd: '/w', title, dead: false, owner: 'me', label: null })
+    const { backend, calls } = await ready({
+      inventory: { state: 'ok', value: { panes: [row('%1', '✳ Fix the login test'), row('%2', ''), row('%3', 'Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA')] } },
+    })
+    calls.length = 0
+    expect(await backend.inventory()).toEqual({
+      state: 'available',
+      roots: [
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%1' }, rootPid: 11, cwd: '/w', title: 'Fix the login test' },
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%2' }, rootPid: 11, cwd: '/w' },
+        { runtime: { backend: 'ptyhost', instance: 'p1', paneId: '%3' }, rootPid: 11, cwd: '/w' },
+      ],
+    })
+    expect(calls).toEqual([{ op: 'inventory' }])
+  })
+
   it('keys titles by route', async () => {
     const { backend } = await ready({ titles: { state: 'ok', value: { titles: { '%1': 'one' } } } })
     const titles = await backend.titles()
