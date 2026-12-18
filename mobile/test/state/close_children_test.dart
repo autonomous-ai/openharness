@@ -39,7 +39,8 @@ void main() {
     'count': count,
   };
 
-  test('reads the counts, and names every computer', () async {
+  test('reads the counts, and names every computer; the ask names the '
+      'harness it closes', () async {
     final app = await rig();
     final conn = app.conn('m');
     conn.answers['agent_messages'] = (_) => {
@@ -54,6 +55,7 @@ void main() {
       {
         'action': 'children',
         'agentIds': ['lead'],
+        'closing': ['lead'],
         'away': true,
       },
     ]);

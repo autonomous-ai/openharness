@@ -115,6 +115,7 @@ void main() {
         {
           'action': 'children',
           'agentIds': ['lead'],
+          'closing': ['lead'],
         },
       ]);
       expect(find.text('Close Builder08?'), findsNothing);
@@ -336,10 +337,12 @@ void main() {
       {
         'action': 'children',
         'agentIds': ['lead'],
+        'closing': ['lead'],
       },
       {
         'action': 'children',
         'agentIds': ['lead'],
+        'closing': ['lead'],
         'away': true,
       },
     ]);
