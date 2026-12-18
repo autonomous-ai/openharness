@@ -14,8 +14,8 @@
  *   A's dial syncs B again, both ends logging it (#5597, the real check);
  * - on the real backend (harness/realBackend.ts, only with HARNESS_E2E_SERVICES_DIR), two computers that trust each other
  *   by the account's own device key log: ✕ on A's dial clears B's card everywhere and B's agent is told nothing, `notify`
- *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, also back inside A's
- *   minute for a sync. A Reply is the fake backend's alone.
+ *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, at once inside A's
+ *   minute for a sync too. A Reply is the fake backend's alone.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -492,7 +492,8 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       let plugged = Date.now()
       dial = await desk.plug(SERIAL, 'e2:e0:00:00:00:01', NEEDS_DIAL.capabilities)
       await until('A\'s sync of B once the dial is back', () => synced() > before || null, 60_000, 100)
-      console.log(`[notifyAcrossMachines] A's dial back after a minute: B told in ${Date.now() - plugged} ms`)
+      const toldAt = Date.now()
+      console.log(`[notifyAcrossMachines] A's dial back after a minute: B told in ${toldAt - plugged} ms`)
       const again = await notify(B.daemon, plain.caller, plain.cwd, [AGAIN])
       expect(again, again.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
       const back = await needsRow(dial, (each) => each.text === AGAIN, 'B\'s card on the dial again')
@@ -505,7 +506,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       expect(anyRowRang(dial, 0)).toHaveLength(1)
 
       // Out and in again inside A's minute for B, while B read its list, as it does when a machine is renamed: A tells B
-      // once the minute is over.
+      // at once, with no wait for the minute.
       await desk.unplug(SERIAL)
       await untilUnplugged(A.client, SERIAL)
       await backendSays(A.machineId, false)
@@ -517,8 +518,9 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       before = synced()
       plugged = Date.now()
       dial = await desk.plug(SERIAL, 'e2:e0:00:00:00:01', NEEDS_DIAL.capabilities)
-      await until('A\'s sync of B once its minute is over', () => synced() > before || null, 90_000, 200)
-      console.log(`[notifyAcrossMachines] A's dial back inside the minute: B told in ${Date.now() - plugged} ms`)
+      await until('A\'s sync of B inside its minute', () => synced() > before || null, 90_000, 200)
+      console.log(`[notifyAcrossMachines] A's dial back inside the minute: B told in ${Date.now() - plugged} ms, ${Date.now() - toldAt} ms after the last`)
+      expect(Date.now() - toldAt).toBeLessThan(30_000)
       const sooner = await notify(B.daemon, plain.caller, plain.cwd, [LINE])
       expect(sooner, sooner.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
       await needsRow(dial, (each) => each.text === LINE, 'B\'s card on the dial back inside the minute')
