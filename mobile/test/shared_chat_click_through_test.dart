@@ -260,4 +260,105 @@ void main() {
       await phone.shutDown(tester);
     },
   );
+
+  // One Harness, every computer (AGENTS.md 14): Pat reaches Ann's agent through whichever of his own
+  // computers is on, and its Chat through one that can pass it. Pat Mac is listed first.
+  const twoComputers = {'m': 'Pat Mac', 'm2': 'Pat Studio'};
+
+  /// `Show chat` tapped where nothing is asked: the notice, once the sheet is gone.
+  Future<void> showUnavailableChat(WidgetTester tester) async {
+    await openSheet(tester);
+    await tester.tap(find.text('Show chat'));
+    await frames(tester);
+  }
+
+  for (final older in ['m', 'm2']) {
+    testWidgets('two of the person\'s computers, $older from before shared '
+        'chat: Chat goes through the other, whichever comes first', (
+      tester,
+    ) async {
+      await phone.launch(tester, computers: twoComputers);
+      await phone.openShared(
+        tester,
+        'Fix login',
+        chat: older == 'm' ? null : true,
+      );
+      if (older == 'm') {
+        // Let go before it carries anything, for the other, which may pass Chat.
+        expect(phone.dial.dialled, ['m', 'm2']);
+        expect(phone.windows.first.closed, isTrue);
+        await phone.carried(tester);
+      }
+      // One that passes Chat is kept at once: no other is opened.
+      expect(phone.dial.dialled, older == 'm' ? ['m', 'm2'] : ['m']);
+      await phone.ownerAnswers(tester);
+
+      await showChat(tester);
+      expect(find.text('fix the build'), findsOneWidget);
+      expect(find.text('Done.'), findsOneWidget);
+      expect(find.byType(ChatComposer), findsOneWidget);
+      await phone.shutDown(tester);
+    });
+  }
+
+  testWidgets('every one of the person\'s computers from before shared chat: '
+      'the last to open carries the terminal, and Chat names it', (
+    tester,
+  ) async {
+    await phone.launch(tester, computers: twoComputers);
+    await phone.openShared(tester, 'Fix login', chat: null);
+    expect(phone.dial.dialled, ['m', 'm2']);
+    await phone.carried(tester, chat: null);
+    expect(phone.dial.dialled, ['m', 'm2']);
+    await phone.ownerAnswers(tester);
+    expect(find.byType(TerminalView), findsWidgets);
+
+    await showUnavailableChat(tester);
+    expect(find.text('Update Harness on Pat Studio'), findsOneWidget);
+    expect(asked(phone.windows.last, 'observer_chat_read'), isEmpty);
+    expect(find.text('Retry'), findsNothing);
+    expect(find.byType(ChatComposer), findsNothing);
+
+    // Gone from the machine list while it carries the window, which opens again there: no name to
+    // give it.
+    phone.backend.routes['/api/machines'] = () async => {
+      'machines': [
+        {
+          'machineId': 'm',
+          'authMode': 'remote',
+          'name': 'Pat Mac',
+          'status': 'online',
+        },
+      ],
+    };
+    unawaited(phone.rig.app.refreshMachines());
+    await flush(tester);
+    phone.windows.last.lose();
+    await tester.pump();
+    await phone.carried(tester, chat: null);
+    await frames(tester);
+    expect(phone.dial.dialled, ['m', 'm2']);
+    expect(find.text('Update Harness on your computer'), findsOneWidget);
+
+    // The terminal is still there to show.
+    await phone.ownerAnswers(tester);
+    await openSheet(tester);
+    expect(find.text('Show terminal'), findsOneWidget);
+    await phone.shutDown(tester);
+  });
+
+  testWidgets('a computer that passes Chat for an owner\'s computer that '
+      'cannot: Chat says to update the owner\'s', (tester) async {
+    await phone.launch(tester, computers: twoComputers);
+    await phone.openShared(tester, 'Fix login', chat: false);
+    // It speaks for the owner: no other is opened.
+    expect(phone.dial.dialled, ['m']);
+    await phone.ownerAnswers(tester);
+
+    await showUnavailableChat(tester);
+    expect(find.text("Update Harness on the owner's computer"), findsOneWidget);
+    expect(asked(phone.windows.last, 'observer_chat_read'), isEmpty);
+    expect(find.byType(ChatComposer), findsNothing);
+    await phone.shutDown(tester);
+  });
 }

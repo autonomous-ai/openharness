@@ -172,13 +172,10 @@ class ScriptedConn extends WsConn {
   );
 
   /// The carrying computer opened the share; [readOnly] is its relay's word, and [chat] whether it
-  /// passes a shared agent's chat: one from before that says nothing of it.
-  void answer({required bool readOnly, bool chat = true}) =>
-      _waiting.answer.complete({
-        'requestId': 'r',
-        'readOnly': readOnly,
-        if (chat) 'chat': true,
-      });
+  /// passes a shared agent's chat (false: the owner's computer does not), null for a carrying
+  /// computer from before shared chat, which says nothing of it.
+  void answer({required bool readOnly, bool? chat = true}) => _waiting.answer
+      .complete({'requestId': 'r', 'readOnly': readOnly, 'chat': ?chat});
 
   /// The carrying computer refused the open with [code].
   void refuse(String code) => _waiting.answer.completeError(

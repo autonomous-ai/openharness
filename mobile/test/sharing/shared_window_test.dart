@@ -287,6 +287,120 @@ void main() {
     });
   });
 
+  // A computer from before shared chat opens the share and says nothing of Chat: its terminal works,
+  // and only another of the account's computers can pass the agent's Chat (AGENTS.md 14).
+  group('a computer from before shared chat', () {
+    /// [machineId] up, and the share open there: by default from a computer from before shared
+    /// chat, else [chat] as [ScriptedConn.answer] says it.
+    void opens(FakeAsync async, String machineId, {bool? chat}) {
+      dial[machineId].up();
+      dial[machineId].answer(readOnly: false, chat: chat);
+      async.flushMicrotasks();
+    }
+
+    /// A window over [own], its first computer one from before shared chat: open there, and let go.
+    SharedWindow passedOver(
+      FakeAsync async, {
+      List<String> own = const ['m1', 'm2', 'm3'],
+    }) {
+      final shared = window(own: own);
+      unawaited(shared.open());
+      async.flushMicrotasks();
+      opens(async, own[0]);
+      expect(dial.dialled, [own[0], own[1]]);
+      return shared;
+    }
+
+    test('is let go while another is left, before it carries anything; one '
+        'that speaks for the owner is kept, passing Chat or not', () {
+      for (final passes in [true, false]) {
+        fakeAsync((async) {
+          final shared = passedOver(async);
+          expect(shared.status, SharedWindowStatus.connecting);
+          expect(changes, 0);
+          expect(dial['m1'].closed, isTrue);
+
+          opens(async, 'm2', chat: passes);
+          expect(
+            (shared.status, shared.chat, shared.readOnly),
+            (SharedWindowStatus.live, passes, false),
+          );
+          expect(dial.dialled, ['m1', 'm2']);
+        });
+      }
+    });
+
+    test(
+      'every one of them: the last to open carries it, typing, with no Chat',
+      () {
+        fakeAsync((async) {
+          final shared = passedOver(async, own: ['m1', 'm2']);
+          opens(async, 'm2');
+          expect(
+            (shared.status, shared.chat, shared.readOnly),
+            (SharedWindowStatus.live, false, false),
+          );
+          expect(dial.dialled, ['m1', 'm2']);
+          expect(dial['m2'].closed, isFalse);
+        });
+      },
+    );
+
+    test('let go, and none of the rest opens it: carried by it again', () {
+      fakeAsync((async) {
+        final shared = passedOver(async);
+        dial['m2'].up();
+        dial['m2'].refuse('NOT_ALLOWED');
+        async.flushMicrotasks();
+        dial['m3'].refuseLink();
+        async.flushMicrotasks();
+        expect(dial.dialled, ['m1', 'm2', 'm3', 'm1']);
+        opens(async, 'm1');
+        expect(
+          (shared.status, shared.chat, shared.readOnly),
+          (SharedWindowStatus.live, false, false),
+        );
+      });
+    });
+
+    test('carried again once a round: should it not open, none is left', () {
+      fakeAsync((async) {
+        final shared = passedOver(async, own: ['m1', 'm2']);
+        dial['m2'].refuseLink();
+        async.flushMicrotasks();
+        expect(dial.dialled, ['m1', 'm2', 'm1']);
+        dial['m1'].refuseLink();
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.noComputer);
+        async.elapse(const Duration(hours: 1));
+        expect(dial.dialled, ['m1', 'm2', 'm1']);
+      });
+    });
+
+    test('one gone from the list meanwhile is not dialled again', () {
+      fakeAsync((async) {
+        final shared = passedOver(async, own: ['m1', 'm2']);
+        computers = ['m2'];
+        dial['m2'].refuseLink();
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.noComputer);
+        expect(dial.dialled, ['m1', 'm2']);
+      });
+    });
+
+    test('carrying it, keeps it through a lost connection', () {
+      fakeAsync((async) {
+        final shared = passedOver(async, own: ['m1', 'm2']);
+        opens(async, 'm2');
+        dial['m2'].lose();
+        opens(async, 'm2');
+        expect(shared.status, SharedWindowStatus.live);
+        expect(dial['m2'].payloadsOf(sharedWindowOpen), hasLength(2));
+        expect(dial.dialled, ['m1', 'm2']);
+      });
+    });
+  });
+
   // The carrying computer's relay waits 15 s for the owner's machine once it has read the list of
   // shares (cli/src/sharing/relay.ts), so an owner already away is answered after that: the answer
   // is the computer's, and says the owner is away, not that this computer cannot carry it.

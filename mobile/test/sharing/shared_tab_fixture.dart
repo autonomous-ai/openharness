@@ -158,12 +158,14 @@ class SharedTabPhone {
   /// Every connection a window dialled, in order.
   late List<shared.ScriptedConn> windows;
 
-  /// Pat's phone launched over [storage] (by default, last on `Notes`), signed in, `m` up, the
-  /// desk read, and the shell on screen. The shares answer when [sharesAnswer] does.
+  /// Pat's phone launched over [storage] (by default, last on `Notes`), signed in, his
+  /// [computers] up (id → name, in the machine list's order; `m` runs `Notes`), the desk read, and
+  /// the shell on screen. The shares answer when [sharesAnswer] does.
   Future<void> launch(
     WidgetTester tester, {
     MemoryKeyValueStore? storage,
     Future<Object> Function()? sharesAnswer,
+    Map<String, String> computers = const {'m': 'Pat Mac'},
   }) async {
     tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3;
@@ -206,12 +208,13 @@ class SharedTabPhone {
       },
       '/api/machines': () async => {
         'machines': [
-          {
-            'machineId': 'm',
-            'authMode': 'remote',
-            'name': 'Pat Mac',
-            'status': 'online',
-          },
+          for (final MapEntry(key: machineId, value: name) in computers.entries)
+            {
+              'machineId': machineId,
+              'authMode': 'remote',
+              'name': name,
+              'status': 'online',
+            },
         ],
       },
       '/api/harness-shares': sharesAnswer ?? () async => shares(),
@@ -228,9 +231,16 @@ class SharedTabPhone {
       'agents': [agentJson('a', name: 'Notes')],
     };
     own['terminal_capabilities'] = (_) => capabilities();
+    for (final machineId in computers.keys.where((id) => id != 'm')) {
+      final answers = rig.conn(machineId).answers;
+      answers['agents_list'] = (_) => {'agents': const <Object>[]};
+      answers['terminal_capabilities'] = (_) => capabilities();
+    }
     unawaited(rig.app.bootstrap());
     await flush(tester);
-    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    for (final machineId in computers.keys) {
+      rig.app.connectionStatusForTest(machineId, ConnectionStatus.connected);
+    }
     await flush(tester);
     unawaited(rig.app.deskSyncForTest());
     await flush(tester);
@@ -286,12 +296,17 @@ class SharedTabPhone {
     await tester.pump(const Duration(milliseconds: 50));
   }
 
-  /// The account's own computer `m` carrying the window it was dialled for: up, and the share open
-  /// there, [relayRead] its relay's word.
-  Future<void> carried(WidgetTester tester, {bool relayRead = false}) async {
+  /// The account's own computer the window last dialled (`m` first) carrying it: up, and the share
+  /// open there, [relayRead] its relay's word and [chat] its word on Chat
+  /// ([shared.ScriptedConn.answer]).
+  Future<void> carried(
+    WidgetTester tester, {
+    bool relayRead = false,
+    bool? chat = true,
+  }) async {
     windows.last.up();
     await tester.pump();
-    windows.last.answer(readOnly: relayRead);
+    windows.last.answer(readOnly: relayRead, chat: chat);
     await tester.pump(const Duration(milliseconds: 100));
   }
 
@@ -300,12 +315,13 @@ class SharedTabPhone {
     WidgetTester tester,
     String name, {
     bool relayRead = false,
+    bool? chat = true,
   }) async {
     await openFind(tester);
     await tester.tap(chip('Launch'));
     await tester.pump();
     await openFrom(tester, name);
-    await carried(tester, relayRead: relayRead);
+    await carried(tester, relayRead: relayRead, chat: chat);
   }
 }
 

@@ -90,13 +90,13 @@ void main() {
   }
 
   /// A person opens [agentId]: its window's computer comes up and opens the share, [chat] whether
-  /// it passes the agent's chat.
+  /// it passes the agent's chat, null for a computer from before shared chat.
   TerminalPane openShared(
     ViewerRig rig,
     FakeAsync async, {
     String agentId = 'x',
     bool readOnly = false,
-    bool chat = true,
+    bool? chat = true,
   }) {
     unawaited(rig.app.selectAgent('om', agentId));
     async.flushMicrotasks();
@@ -396,7 +396,7 @@ void main() {
       'unavailable at once, nothing sent, until one that does carries it', () {
     fakeAsync((async) {
       final rig = phone(async, grants: [grant('x')]);
-      final pane = openShared(rig, async, chat: false);
+      final pane = openShared(rig, async, chat: null);
       final window = windows.single;
       final chat = rig.app.sharedChat(pane)!;
       async.flushMicrotasks();
