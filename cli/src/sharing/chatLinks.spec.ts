@@ -513,7 +513,7 @@ describe("Share's chat links", () => {
   describe('post', () => {
     it('sends a message with nothing to wait for, and closes a line kept for nothing else', async () => {
       const t = setup()
-      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'run the tests' })).resolves.toBe(true)
+      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'run the tests' })).resolves.toBe('sent')
       expect(t.links[0].sent).toEqual([['message', { agentId: 'agent-1', content: 'run the tests' }]])
       expect(t.links[0].closed).toBe(1)
     })
@@ -521,16 +521,42 @@ describe("Share's chat links", () => {
     it('goes on a line already open, and keeps it', async () => {
       const t = setup()
       await t.chat.watch('agent-1')
-      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe(true)
+      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe('sent')
       expect(t.connect).toHaveBeenCalledTimes(1)
       expect(t.links[0].sent.at(-1)).toEqual(['message', { agentId: 'agent-1', content: 'hi' }])
       expect(t.links[0].closed).toBe(0)
     })
 
-    it('says false when no line opens', async () => {
+    it('says unavailable when no line opens, or the line cannot take it', async () => {
       const t = setup()
       t.connect.mockRejectedValueOnce(unreachable())
-      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe(false)
+      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe('unavailable')
+
+      await t.chat.watch('agent-1')
+      t.links[0].send.mockReturnValueOnce(false)
+      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe('unavailable')
+    })
+
+    it('sends nothing once its sender may no longer send, asked as the line opens, and says so', async () => {
+      const t = setup()
+      const open = holdConnect(t)
+      let may = true
+      const posted = t.chat.post('message', { agentId: 'agent-1', content: 'hi' }, () => may)
+      // A revoke lands while the line opens.
+      may = false
+      open()
+      await expect(posted).resolves.toBe('withdrawn')
+      expect(t.links[0].sent).toEqual([])
+      expect(t.links[0].closed).toBe(1)
+
+      // Asked on a line already open too, and only then: a sender that may send by then sends.
+      await t.chat.watch('agent-1')
+      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' }, () => false)).resolves.toBe('withdrawn')
+      expect(t.links[1].sent.map(([type]) => type)).toEqual(['agents_watch'])
+      may = false
+      const late = t.chat.post('message', { agentId: 'agent-1', content: 'hi' }, () => may)
+      may = true
+      await expect(late).resolves.toBe('sent')
     })
   })
 
@@ -551,7 +577,7 @@ describe("Share's chat links", () => {
 
       await expect(t.chat.request('session_get', {})).rejects.toBeInstanceOf(ChatUnavailable)
       await expect(t.chat.watch('agent-2')).resolves.toBe(false)
-      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe(false)
+      await expect(t.chat.post('message', { agentId: 'agent-1', content: 'hi' })).resolves.toBe('unavailable')
       expect(t.connect).toHaveBeenCalledTimes(1)
     })
 

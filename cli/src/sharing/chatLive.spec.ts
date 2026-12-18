@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CHAT_PAGE_MAX_BYTES, type ChatEvent, type ChatPage } from './chat.js'
 import { CHAT_HANDED_MAX, CHAT_PUSH_TURNS, CHAT_READS_AT_ONCE, CHAT_READ_EVERY_MS, ShareChat } from './chatLive.js'
-import { ChatUnavailable } from './chatLinks.js'
+import { ChatUnavailable, type Posted } from './chatLinks.js'
 import type { ChatMark } from './grants.js'
 
 type Payload = Record<string, unknown>
@@ -22,7 +22,7 @@ class FakeLinks {
   watched: string[] = []
   unwatched: string[] = []
   posted: Array<[string, Payload]> = []
-  postAnswer = true
+  postAnswer: Posted = 'sent'
   stopped = false
   failing = false
   outstanding = 0
@@ -47,7 +47,12 @@ class FakeLinks {
     const newest = turns[end - 1]
     return { events: [...newest.events], hasMore: end > 1, oldestCursor: newest.cursor }
   }
-  async post(type: string, payload: Payload): Promise<boolean> { this.posted.push([type, payload]); return this.postAnswer }
+  /** A post's line opens at once, and asks [still] as the real one does. */
+  async post(type: string, payload: Payload, still?: () => boolean): Promise<Posted> {
+    if (still && !still()) return 'withdrawn'
+    this.posted.push([type, payload])
+    return this.postAnswer
+  }
   async watch(agentId: string): Promise<boolean> { this.watched.push(agentId); return true }
   unwatch(agentId: string): void { this.unwatched.push(agentId) }
   stop(): void { this.stopped = true }
@@ -693,12 +698,15 @@ describe('following a shared agent live', () => {
     expect(t.links.within.at(-1)).toBeUndefined()
   })
 
-  it('sends a message to the agent and says whether it went', async () => {
+  it('sends a message to the agent and says what became of it', async () => {
     const t = setup({ s1: [] })
-    expect(await t.chat.send('a1', 'hello')).toBe(true)
-    t.links.postAnswer = false
-    expect(await t.chat.send('a1', 'again')).toBe(false)
+    expect(await t.chat.send('a1', 'hello')).toBe('sent')
+    t.links.postAnswer = 'unavailable'
+    expect(await t.chat.send('a1', 'again')).toBe('unavailable')
     expect(t.links.posted).toEqual([['message', { agentId: 'a1', content: 'hello' }], ['message', { agentId: 'a1', content: 'again' }]])
+    // The guest may no longer send by the time its line opens.
+    expect(await t.chat.send('a1', 'late', () => false)).toBe('withdrawn')
+    expect(t.links.posted).toHaveLength(2)
   })
 
   it('stops every timer and line, and reads nothing after', async () => {
