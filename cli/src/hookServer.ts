@@ -20,7 +20,7 @@ import { paneReadIdentity } from './core/transcripts/readIdentity.js'
 import { processIdentityKey } from './lib/terminalRuntime.js'
 import { isRecentlyDeleted } from './lib/deletedSessions.js'
 import { startMarkerMs } from './lib/processProof.js'
-import { registry, type RegisterInput, type RegisteredSession } from './lib/registry.js'
+import { pendingHome, registry, type RegisterInput, type RegisteredSession } from './lib/registry.js'
 import { codeOrLength, errorKind, hashOf, sid } from './lib/log.js'
 import { utf8Bytes } from './lib/sqlitePage.js'
 import type { HookQuestion } from './lib/questionController.js'
@@ -415,8 +415,10 @@ function admissionProcessScope(session: RegisteredSession | undefined): string |
   return session.processIdentity ? processIdentityKey(session.engine, session.processIdentity) : session.agentId
 }
 
-/** A failed native correction is incomplete evidence, never the original announcement. */
+/** A failed native correction is incomplete evidence, never the original announcement. With a home pending there is none:
+ *  the transcript the row knows is in the home it is leaving, and would settle it there. */
 export function knownTranscriptFor(body: RegisterInput, agent: RegisteredSession | undefined): string | undefined {
+  if (pendingHome(agent)) return body.transcriptPath
   return hooksFor(body.engine ?? 'claude')?.transcriptFor?.(body, agent) ?? body.transcriptPath
 }
 

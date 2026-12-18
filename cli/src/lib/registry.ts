@@ -133,7 +133,7 @@ export function homeFacts(row: RegisteredSession, to: string | null, transcriptP
 }
 
 /** The home [row]'s launch is on its way to. */
-const pendingHome = (row: RegisteredSession | undefined): HomeFacts | undefined => row?.launch && 'home' in row.launch ? row.launch.home : undefined
+export const pendingHome = (row: RegisteredSession | undefined): HomeFacts | undefined => row?.launch && 'home' in row.launch ? row.launch.home : undefined
 
 /** A launch the native guard held, to start again by itself: held, `startsAgain`, a `nativeToken`; any `sessionId`. */
 export function guardHeld(row: Pick<RegisteredSession, 'launch'> | undefined): boolean {
