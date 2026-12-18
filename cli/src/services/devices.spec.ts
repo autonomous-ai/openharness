@@ -13222,6 +13222,35 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             }, ['turnError', 'turnDone', 'summary'])
           })
 
+        // A turn over without an ordinary end card: one held for sub-agents ends on a done flagged `subagent` once the
+        // wait for them times out (lib/commander.ts emit), and a deleted agent's has no end, while a resumed agent
+        // keeps its id. The agent is stopped after either, so the next dialog is of a turn whose start may come late.
+        it.each([
+          ['its turn\'s end held for sub-agents timed out',
+            { type: 'commander_event', agentId: 'h1', payload: { kind: 'done', text: 'done', subagent: true } }],
+          ['it was deleted mid-turn and resumed', { type: 'agent_deleted', payload: { agentId: 'h1' } }],
+        ])('a dialog asked after %s keeps its row through its failed turn\'s late start', async (_, over) => {
+          const { port } = devices({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await plugged([NEEDS], async () => {
+            for (const frame of [turnStarted(), processing(), over]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            port.card({ type: 'commander_question', agentId: 'h1',
+              payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } })
+            await vi.advanceTimersByTimeAsync(0)
+            const [{ id }] = rows()
+            for (const frame of [failed('Something went wrong.'), turnStarted(), DONE]) port.card(frame)
+            await vi.advanceTimersByTimeAsync(5_000)
+            expect(rows().map((row) => row.id)).toEqual([id])
+            // Its close lost, it outlives that one turn alone.
+            port.card(turnStarted())
+            port.card(processing())
+            await vi.advanceTimersByTimeAsync(0)
+            expect(rows()).toEqual([])
+          }, ['turnError', 'turnDone', 'summary'])
+        })
+
         // Bounded: a kept row whose close was lost goes at the next start that fails ahead too, unless said again.
         it.each([
           ['goes at the next start, that turn failed ahead too', false, 0],
