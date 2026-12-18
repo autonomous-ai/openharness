@@ -1224,45 +1224,50 @@ class _Gallery extends StatelessWidget {
             'Clone pane: receiving, with Cancel; waiting its turn; failed, '
                 'with Choose folder and Retry',
             [
-              Row(
+              // Two to a row: a tile is at least this wide on a desk.
+              Wrap(
+                spacing: 16,
+                runSpacing: 16,
                 children: [
-                  for (final (index, view) in const [
+                  for (final view in [
                     ClonePaneView(
                       repository: 'owner/big-repo',
                       engineLabel: 'Codex',
-                      progress: CloneProgress(
+                      progress: const CloneProgress(
                         phase: ClonePhase.receiving,
                         revision: 4,
                         percent: 48,
                         bytes: 1300000000,
                         secondsLeft: 120,
                       ),
+                      onCancel: () {},
                     ),
                     ClonePaneView(
                       repository: 'owner/big-repo',
                       engineLabel: 'Codex',
-                      progress: CloneProgress(
+                      progress: const CloneProgress(
                         phase: ClonePhase.waiting,
                         revision: 1,
                         ahead: 2,
                       ),
+                      onCancel: () {},
                     ),
                     ClonePaneView(
                       repository: 'owner/big-repo',
                       engineLabel: 'Codex',
                       failure: 'No access to owner/big-repo on Studio.',
+                      onRetry: () {},
+                      onChooseFolder: () {},
                     ),
-                  ].indexed) ...[
-                    if (index > 0) gap(),
+                  ])
                     SizedBox(
-                      width: 228,
-                      height: 170,
+                      width: 350,
+                      height: 150,
                       child: ColoredBox(
                         color: grid.AppPalette.windowBg,
                         child: view,
                       ),
                     ),
-                  ],
                 ],
               ),
             ],

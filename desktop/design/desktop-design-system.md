@@ -312,7 +312,7 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox` and `connections-card`. Words are left out of the
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card` and `clone-pane`. Words are left out of the
 comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -518,6 +518,36 @@ has none of it: its guests only view.
 The gallery draws Permission at `Can view`, then at `Can control` with its
 notice, then People with a `Can control` row, its History open on three
 spans, and a removed row.
+
+## Clone pane
+
+A start from a GitHub repository (`ClonePaneView`, `widgets/clone_pane_view.dart`;
+gallery `clone-pane`; #5664) gets its tile at once: Start closes New Harness and
+the box, and the tile stands where the agent will be, with the repository's
+name (`big-repo`) and the machine in its header. Every machine clones its own,
+this computer included. The rest of the app is used while it clones.
+
+- One line in body type, centered, at most 320 points wide: `Cloning
+  owner/big-repo`; `Waiting to clone owner/big-repo` while other clones run
+  first; `Starting Claude Code` once the clone is done.
+- Under it, the bar (determinate from the machine's percent while receiving and
+  resolving, else indeterminate; nothing while waiting, a still spinner once
+  done) and one line in metadata type with tabular figures: `48% · 1.3 GB · 2m
+  left`, `Resolving · 92%`, `Checking out · 1.4 GB`, `2 ahead` or `Next`. Bytes
+  in decimal GB and MB; time left in whole minutes, `1h 5m left` past an hour.
+  The bar moves only on a new answer, at most once a second.
+- **Cancel** (neutral) while it clones; the tile's × is the same Cancel, with no
+  confirmation. The tile goes once the machine says the start ended, from here or
+  from anywhere else. A machine whose Harness is older shows no numbers and no
+  Cancel; its × just closes the tile.
+- Failed: the failure line in place of the line above, two short sentences at
+  most (`No access to owner/big-repo on Studio.`, `Could not reach GitHub from
+  Studio. Check the connection, then retry.`), then **Choose folder** (neutral)
+  and **Retry** (blue). Retry starts again in the same tile; Choose folder closes
+  it and opens New Harness on Existing folder, with the same machine and agent.
+- A restart brings the tile back where it was and asks the machine how its start
+  went; a start the machine no longer knows reads `This start is no longer on
+  Studio.` with Retry. Tiles are within the desk's 20 per tab.
 
 ## Phone
 
