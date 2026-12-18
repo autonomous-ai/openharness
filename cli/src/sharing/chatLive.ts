@@ -1,0 +1,375 @@
+/**
+ * A shared agent followed live for its guests (#5676): while a guest's Chat is open, Share watches the agent, and on
+ * each change it is told reads the agent's newest turns and pushes each guest what is new to it.
+ *
+ * - **Live moves per turn (A1).** Share's lines to the daemon are a tool's, and a tool's watch (`agents_watch`) is told
+ *   states only, never what the agent wrote (core/toolWatches.ts); an experiment never makes the core tell it more. So
+ *   Chat moves when the agent starts working, asks or closes a question and ends its turn, each a read of the newest
+ *   turns, at most one a second for each agent: never at each tool step, nor word by word.
+ * - **Each guest gets only its own.** A push carries what came after the agent's last push, and for each guest only
+ *   what came after where its last read left it (its join) and after its grant's mark. A session the agent moved to is
+ *   pushed from its start only to a guest who would read it so (laterSessions.ts); to any other, only what comes after
+ *   (A4). A read and a push of one agent never overlap, so a join and a push see the transcript in the order they
+ *   came: a join no push walked over is older than all the push holds.
+ * - **No cursor, no Chat (A6).** A session whose newest turn has no cursor pushes nothing, not even a turn's start,
+ *   and a turn with none ends a walk as it ends a page.
+ * - **A mark that found no session** (a Codex agent binds its thread only once its first turn has started, so a grant
+ *   given in that moment finds none) never shows a session from its start: each guest's Chat begins after the newest
+ *   turn Share first sees there, its mark from then on, so the prompt of a turn begun before the grant never shows
+ *   (leader, 2026-12-18). It lasts while the guest's window is open.
+ * - **`before` is Share's own.** A guest pages back only from a cursor Share handed it, under its mark and in the
+ *   session the agent is in: a cursor names a place in one session, and a Codex `codex:N` reads in any, so one from
+ *   another session could page from before the mark. Any other gets an empty page, and the core is never asked.
+ */
+import { CHAT_PAGE_MAX_BYTES, NO_CURSOR, chatPage, turnBefore, type ChatEvent, type ChatPage, type Turn } from './chat.js'
+import { ChatUnavailable, type ChatLinks, type ChatRequests } from './chatLinks.js'
+import type { ChatMark } from './grants.js'
+
+type Payload = Record<string, unknown>
+
+/** At most one history read a second for each agent: the guest's window budget is sized for a push a second. */
+export const CHAT_READ_EVERY_MS = 1000
+/** A push walks back at most this many turns: what a lost line missed comes, up to these. */
+export const CHAT_PUSH_TURNS = 4
+/** The cursors kept for each guest to page back from. */
+export const CHAT_HANDED_MAX = 64
+/** History reads Share has at the daemon at once, for every agent and guest together. */
+export const CHAT_READS_AT_ONCE = 4
+
+export interface ShareChatDeps {
+  links: Pick<ChatLinks, 'request' | 'post' | 'watch' | 'unwatch' | 'stop'>
+  sessionOf(agentId: string): string | null
+  /** laterSessions.ts `laterSessionShown` for the agent's current session. */
+  laterShown(agentId: string): boolean
+  push(connId: string, agentId: string, events: ChatEvent[]): void
+  now?: () => number
+}
+
+/** A place in a session's transcript: a turn and how many of its events (as a guest gets them) were seen, or the
+ *  session's start (`cursor: null`). `blind`: its newest turn had no cursor, so what follows it cannot be told (A6). */
+interface Place { sessionId: string; cursor: string | null; index: number; blind?: true }
+
+/** The guest's read without `before` is under way: it is pushed nothing until the read says where it joined. */
+const JOINING = 'joining'
+/** The guest had the agent's last push: whatever comes after it is new to it. */
+const FOLLOWING = 'following'
+
+interface Observer {
+  agentId: string
+  /** Its grant's mark, as its last read without `before` was given it. */
+  mark: ChatMark
+  /** For a mark that found no session: the newest turn first seen for this guest, its mark from then on. */
+  fence: ChatMark | null
+  /** Where its last read without `before` left it; null when the agent had no session. */
+  join: Place | null | typeof JOINING | typeof FOLLOWING
+  /** The cursors handed to it, the newest last, each with the session it names a place in. */
+  handed: { sessionId: string; cursor: string }[]
+}
+
+interface Followed {
+  observers: Set<string>
+  /** Where the last push, or before any the first read, left the transcript. */
+  at: Place | null
+  /** The turn markers heard since the last push read began: a start goes before its events and an end after them,
+   *  and a start heard after that end goes last, so the guest's Chat shows the agent working again. */
+  started: boolean
+  ended: boolean
+  restarted: boolean
+  timer: ReturnType<typeof setTimeout> | undefined
+  /** When the last push read began. */
+  lastRead: number
+  reading: boolean
+  /** Asked again while a push read ran. */
+  again: boolean
+  /** Its reads without `before` and its push reads, one at a time. */
+  queue: Promise<unknown>
+}
+
+/** A push read: the agent's newest turns, newest first, back to its last push in this session or 4 turns; their
+ *  events oldest first, and where each turn's begin among them. */
+interface Walk { sessionId: string; turns: Turn[]; events: ChatEvent[]; starts: number[]; at: Place | null }
+
+const STARTED: ChatEvent = { type: 'turn_started', payload: {} }
+const ENDED: ChatEvent = { type: 'turn_ended', payload: {} }
+
+export class ShareChat {
+  private readonly agents = new Map<string, Followed>()
+  private readonly observers = new Map<string, Observer>()
+  private readonly now: () => number
+  private active = 0
+  private readonly waiting: (() => void)[] = []
+  private stopped = false
+  /** Every history read Share makes for Chat, CHAT_READS_AT_ONCE at a time. */
+  private readonly requests: ChatRequests = { request: (type, payload) => this.limited(type, payload) }
+
+  constructor(private readonly deps: ShareChatDeps) {
+    this.now = deps.now ?? Date.now
+  }
+
+  /**
+   * A page of [agentId]'s chat for the guest on [connId] under [mark]. Without [before] it is the newest page, and the
+   * guest follows the agent live from where it leaves off; with one, it is the page before a cursor this read handed
+   * the guest in the agent's current session, else empty.
+   */
+  async read(connId: string, agentId: string, mark: ChatMark, before?: string): Promise<ChatPage> {
+    if (this.stopped) throw new ChatUnavailable('Share stopped.')
+    if (before !== undefined) return this.older(connId, agentId, mark, before)
+    if (this.observers.get(connId)?.agentId !== agentId) this.unfollow(connId)
+    const agent = this.follow(agentId)
+    const known = this.observers.get(connId)
+    // A new mark (the guest removed and added again) starts afresh: no cursor handed under the old one pages.
+    const reader: Observer = known && sameMark(known.mark, mark) ? known : { agentId, mark, fence: null, handed: [], join: JOINING }
+    // Followed at once, so that a guest who goes while the read waits or runs is let go with it.
+    reader.join = JOINING
+    this.observers.set(connId, reader)
+    agent.observers.add(connId)
+    return this.inTurn(agent, async () => {
+      const sessionId = this.deps.sessionOf(agentId)
+      if (sessionId === null) { reader.join = null; return empty() }
+      const at = reader.fence ?? reader.mark
+      const [page, newest] = await this.pageAndNewest({ sessionId, mark: at, laterShown: this.shownFrom(agentId, at, sessionId) })
+      const join: Place = newest === NO_CURSOR ? { sessionId, cursor: null, index: 0, blind: true }
+        : { sessionId, cursor: newest?.cursor ?? null, index: newest?.events.length ?? 0 }
+      reader.join = join
+      if (!join.blind) agent.at ??= join
+      if (at.sessionId === null && join.cursor !== null) reader.fence = { sessionId, cursor: join.cursor }
+      this.hand(reader, sessionId, page.before)
+      return page
+    })
+  }
+
+  /** What the watch told of [agentId]: a turn's start or end, or a question opened or closed, each a push read. */
+  heard(agentId: string, type: string, payload: Payload): void {
+    const agent = this.agents.get(agentId)
+    if (!agent) return
+    if (type === 'agent_activity') {
+      if (payload.state !== 'working') return
+      if (agent.ended) agent.restarted = true
+      else agent.started = true
+    } else if (type === 'turn_ended') {
+      agent.ended = true
+      agent.restarted = false
+    }
+    // Anything else is a question opened or closed: chatLinks.ts passes nothing more.
+    this.ask(agentId, agent)
+  }
+
+  /** A control guest's message, as the owner's apps send one: true once it is on a line to the daemon. */
+  send(agentId: string, content: string): Promise<boolean> {
+    return this.deps.links.post('message', { agentId, content })
+  }
+
+  /** The guest on [connId] closed: with an agent's last guest go its watch, its timer and where it stood. */
+  unfollow(connId: string): void {
+    const observer = this.observers.get(connId)
+    if (!observer) return
+    this.observers.delete(connId)
+    const agent = this.agents.get(observer.agentId)!
+    agent.observers.delete(connId)
+    if (agent.observers.size) return
+    clearTimeout(agent.timer)
+    this.agents.delete(observer.agentId)
+    this.deps.links.unwatch(observer.agentId)
+  }
+
+  stop(): void {
+    this.stopped = true
+    // A read under way finds no guest left to push to, and asks for no other.
+    for (const agent of this.agents.values()) { clearTimeout(agent.timer); agent.observers.clear() }
+    this.agents.clear()
+    this.observers.clear()
+    this.deps.links.stop()
+  }
+
+  /** The agents followed now. For tests: an agent's state goes with its last guest. */
+  followed(): string[] { return [...this.agents.keys()] }
+
+  /** The page before [before]: only a cursor handed this guest, under this mark, in the session the agent is in. */
+  private async older(connId: string, agentId: string, mark: ChatMark, before: string): Promise<ChatPage> {
+    const reader = this.observers.get(connId)
+    const sessionId = this.deps.sessionOf(agentId)
+    if (!reader || reader.agentId !== agentId || !sameMark(reader.mark, mark) || sessionId === null
+      || !reader.handed.some((given) => given.sessionId === sessionId && given.cursor === before)) return empty()
+    const at = reader.fence ?? reader.mark
+    const page = await chatPage(this.requests, { sessionId, mark: at, laterShown: this.shownFrom(agentId, at, sessionId), before }, this.now)
+    this.hand(reader, sessionId, page.before)
+    return page
+  }
+
+  /** A page, and the session's newest turn as that page found it: its first answer, read again rather than asked
+   *  twice. chatPage's first request is always the newest turn, as a read without `before` starts there. */
+  private async pageAndNewest(at: Parameters<typeof chatPage>[1]): Promise<[ChatPage, Turn | null | typeof NO_CURSOR]> {
+    let first: Promise<Payload> | undefined
+    const page = await chatPage({
+      request: (type, payload) => {
+        const reply = this.requests.request(type, payload)
+        first ??= reply
+        return reply
+      },
+    }, at, this.now)
+    return [page, await turnBefore({ request: () => first! }, at.sessionId)]
+  }
+
+  /** Whether a guest under [mark] reads [sessionId] from its start: a later session than the mark's that began empty
+   *  (A4). A mark that found no session shows none so: the agent's first session may hold a turn begun before it. */
+  private shownFrom(agentId: string, mark: ChatMark, sessionId: string): boolean {
+    return mark.sessionId !== null && mark.sessionId !== sessionId && this.deps.laterShown(agentId)
+  }
+
+  private hand(reader: Observer, sessionId: string, cursor: string | undefined): void {
+    if (cursor === undefined) return
+    const others = reader.handed.filter((given) => given.sessionId !== sessionId || given.cursor !== cursor)
+    reader.handed = [...others, { sessionId, cursor }].slice(-CHAT_HANDED_MAX)
+  }
+
+  private follow(agentId: string): Followed {
+    let agent = this.agents.get(agentId)
+    if (!agent) {
+      agent = { observers: new Set(), at: null, started: false, ended: false, restarted: false, timer: undefined,
+        lastRead: -Infinity, reading: false, again: false, queue: Promise.resolve() }
+      this.agents.set(agentId, agent)
+      void this.deps.links.watch(agentId)
+    }
+    return agent
+  }
+
+  /** A push read, at most one a second: one asked within the second comes at its end, and one asked while a read runs
+   *  comes after it. */
+  private ask(agentId: string, agent: Followed): void {
+    if (agent.reading) { agent.again = true; return }
+    if (agent.timer) return
+    const wait = agent.lastRead + CHAT_READ_EVERY_MS - this.now()
+    if (wait > 0) agent.timer = setTimeout(() => { agent.timer = undefined; void this.pushRead(agentId, agent) }, wait)
+    else void this.pushRead(agentId, agent)
+  }
+
+  private async pushRead(agentId: string, agent: Followed): Promise<void> {
+    agent.reading = true
+    agent.lastRead = this.now()
+    try {
+      await this.inTurn(agent, () => this.push(agentId, agent))
+    } finally {
+      agent.reading = false
+      // An agent whose last guest went meanwhile is read no more.
+      if (agent.again && agent.observers.size) { agent.again = false; this.ask(agentId, agent) }
+    }
+  }
+
+  private async push(agentId: string, agent: Followed): Promise<void> {
+    const { started, ended, restarted } = agent
+    agent.started = agent.ended = agent.restarted = false
+    const sessionId = this.deps.sessionOf(agentId)
+    let walk: Walk | null = null
+    if (sessionId !== null) {
+      try {
+        const found = await this.walk(agent, sessionId)
+        if (found === NO_CURSOR) return
+        walk = found
+      } catch {
+        // A read that fails pushes the markers alone. The agent stays where it was, so the next read pushes what this
+        // one missed.
+      }
+    }
+    // What the agent's last push carried is not carried again, and a push stays within one page.
+    const base = walk?.at ? after(walk, walk.at.cursor, walk.at.index) : 0
+    const fits = walk ? newestThatFit(walk.events, base) : 0
+    for (const connId of agent.observers) {
+      const observer = this.observers.get(connId)!
+      if (observer.join === JOINING) continue
+      if (walk?.turns.length && observer.mark.sessionId === null && !observer.fence) {
+        observer.fence = { sessionId: walk.sessionId, cursor: walk.turns[0].cursor }
+      }
+      const events = walk ? walk.events.slice(Math.max(base, fits, this.startFor(agentId, observer, observer.join, walk))) : []
+      const sent = [...(started ? [STARTED] : []), ...events, ...(ended ? [ENDED] : []), ...(restarted ? [STARTED] : [])]
+      if (sent.length) this.deps.push(connId, agentId, sent)
+    }
+    if (!walk) return
+    const newest = walk.turns[0]
+    agent.at = { sessionId: walk.sessionId, cursor: newest?.cursor ?? null, index: newest?.events.length ?? 0 }
+    for (const connId of agent.observers) {
+      const observer = this.observers.get(connId)!
+      if (observer.join !== JOINING) observer.join = FOLLOWING
+    }
+  }
+
+  /** Where [observer]'s events in [walk] begin: after where it joined, and after its grant's mark. */
+  private startFor(agentId: string, observer: Observer, join: Place | null | typeof FOLLOWING, walk: Walk): number {
+    const mark = observer.fence ?? observer.mark
+    const none = walk.events.length
+    // A session the agent is in since the guest's last push or read: from its start only to a guest who reads it so.
+    const moved = () => (this.shownFrom(agentId, mark, walk.sessionId) ? 0 : none)
+    let start: number
+    if (join === FOLLOWING) start = walk.at ? 0 : moved()
+    else if (join?.sessionId === walk.sessionId) start = join.blind ? none : after(walk, join.cursor, join.index)
+    else start = moved()
+    // Nothing of the mark's turn, nor before it.
+    if (mark.sessionId === walk.sessionId && mark.cursor !== null) start = Math.max(start, after(walk, mark.cursor, Infinity))
+    return start
+  }
+
+  private async walk(agent: Followed, sessionId: string): Promise<Walk | typeof NO_CURSOR> {
+    // The agent's last push, where the walk ends, when it was in this session.
+    const at = agent.at?.sessionId === sessionId ? agent.at : null
+    const turns: Turn[] = []
+    for (let before: string | undefined; turns.length < CHAT_PUSH_TURNS;) {
+      const turn = await turnBefore(this.requests, sessionId, before)
+      if (turn === NO_CURSOR && !turns.length) return NO_CURSOR
+      if (turn === null || turn === NO_CURSOR) break
+      turns.push(turn)
+      if (turn.cursor === at?.cursor || !turn.hasMore) break
+      before = turn.cursor
+    }
+    const starts: number[] = []
+    const events: ChatEvent[] = []
+    for (let k = turns.length - 1; k >= 0; k--) {
+      starts[k] = events.length
+      events.push(...turns[k].events)
+    }
+    return { sessionId, turns, events, starts, at }
+  }
+
+  /** A guest's read without `before` and a push read of the same agent take turns: see the top comment. */
+  private inTurn<T>(agent: Followed, task: () => Promise<T>): Promise<T> {
+    const run = agent.queue.then(task)
+    agent.queue = run.catch(() => {})
+    return run
+  }
+
+  private async limited(type: string, payload: Payload): Promise<Payload> {
+    if (this.active < CHAT_READS_AT_ONCE) this.active++
+    else await new Promise<void>((resolve) => this.waiting.push(resolve))
+    try {
+      return await this.deps.links.request(type, payload)
+    } finally {
+      // The slot goes straight to the next read waiting for one.
+      const next = this.waiting.shift()
+      if (next) next()
+      else this.active--
+    }
+  }
+}
+
+const empty = (): ChatPage => ({ events: [], more: false })
+
+const sameMark = (a: ChatMark, b: ChatMark) => a.sessionId === b.sessionId && a.cursor === b.cursor
+
+/** Where the events after [index] of [cursor]'s turn begin in [walk]. A place the walk does not hold (the session's
+ *  start, or a turn older than every turn walked) is before all of it. */
+function after(walk: Walk, cursor: string | null, index: number): number {
+  const k = walk.turns.findIndex((turn) => turn.cursor === cursor)
+  return k < 0 ? 0 : walk.starts[k] + Math.min(index, walk.turns[k].events.length)
+}
+
+/** Where the newest of [events] from [base] on that fit one page begin (A2): a push as large as a page keeps its
+ *  newest, as a page keeps a turn too large for it. */
+function newestThatFit(events: ChatEvent[], base: number): number {
+  let room = CHAT_PAGE_MAX_BYTES - 1
+  let start = events.length
+  while (start > base) {
+    const size = Buffer.byteLength(JSON.stringify(events[start - 1])) + 1
+    if (size > room) break
+    room -= size
+    start--
+  }
+  return start
+}
