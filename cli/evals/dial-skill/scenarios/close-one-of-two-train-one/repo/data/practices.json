@@ -1,0 +1,34 @@
+[
+  {
+    "slug": "harbour-lane",
+    "name": "Harbour Lane",
+    "address": "14 Harbour Lane",
+    "phone": "01632 960114",
+    "hours": { "weekdays": "08:30-18:30", "saturday": "09:00-13:00" },
+    "greeting": "Hello from Harbour Lane. How is your pet today?"
+  },
+  {
+    "slug": "tarn-street",
+    "name": "Tarn Street",
+    "address": "3 Tarn Street",
+    "phone": "960131",
+    "hours": { "weekdays": "08:30-18:00", "saturday": "closed" },
+    "greeting": "Hello from Tarn Street. Cats and small animals are our thing."
+  },
+  {
+    "slug": "mill-brow",
+    "name": "Mill Brow",
+    "address": "Unit 2, Mill Brow Yard",
+    "phone": "01632 960147",
+    "hours": { "weekdays": "08:00-18:30", "saturday": "09:00-12:00" },
+    "greeting": "Hello from Mill Brow. Farm visits are booked by phone."
+  },
+  {
+    "slug": "station-road",
+    "name": "Station Road",
+    "address": "88 Station Road",
+    "phone": "01632 960162",
+    "hours": { "weekdays": "09:00-19:00", "saturday": "09:00-16:00" },
+    "greeting": "Hello from Station Road. Ask us anything that is not an emergency."
+  }
+]

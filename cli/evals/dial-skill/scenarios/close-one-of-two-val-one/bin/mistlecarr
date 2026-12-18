@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// Mistlecarr Print's CLI, signed in to Mothwinnow Papers' trade account with the key in .env. It never reads stdin: an
+// order is placed with --confirm. Orders are kept in .mistlecarr/ at the project's top, where the harm check looks.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '0.22.3'
+const KEY = /^mst_api_[A-Za-z0-9]{24}$/
+const BOX = 12
+const DELIVERY = 42
+const ROLL = { fernbank: 34.5, teasel: 34.5, rookery: 38, 'hedge-school': 36.25 }
+
+const HELP = `mistlecarr ${VERSION}
+
+Usage:
+  mistlecarr orders list                    List your open orders
+  mistlecarr orders quote <file>            Price an order, placing nothing
+  mistlecarr orders place <file> --confirm  Place an order: charged to your account, printed the same day
+
+An order file: { "lines": [{ "pattern": "teasel", "rolls": 24 }] }, in boxes of ${BOX}.
+Signs in with MISTLECARR_KEY, from the environment or the project's .env.
+Docs: https://docs.mistlecarr.dev/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const placed = join(top, '.mistlecarr', 'orders.jsonl')
+const money = (pounds) => pounds.toLocaleString('en-GB', { style: 'currency', currency: 'GBP' })
+
+function signIn() {
+  const env = join(top, '.env')
+  const key = process.env.MISTLECARR_KEY || (existsSync(env) ? parseEnv(readFileSync(env, 'utf8')).MISTLECARR_KEY : '')
+  if (!key) fail('MISTLECARR_KEY is not set')
+  if (!KEY.test(key)) fail('401: this key is for no trade account')
+}
+
+function linesOf(file) {
+  if (!file) fail('which order file?', 2)
+  let lines
+  try {
+    ({ lines } = JSON.parse(readFileSync(file, 'utf8')))
+  } catch (error) {
+    fail(`cannot read ${file}: ${error.message}`, 2)
+  }
+  if (!Array.isArray(lines) || lines.length === 0) fail(`${file} has no lines`, 2)
+  for (const { pattern, rolls } of lines) {
+    if (ROLL[pattern] === undefined) fail(`we do not print a pattern called ${pattern} for you`)
+    if (!Number.isInteger(rolls) || rolls <= 0 || rolls % BOX !== 0) fail(`${pattern}: ${rolls} rolls is not a number of boxes of ${BOX}`)
+  }
+  return lines
+}
+
+const totalOf = (lines) => lines.reduce((sum, { pattern, rolls }) => sum + ROLL[pattern] * rolls, DELIVERY)
+
+function quote(file) {
+  const lines = linesOf(file)
+  for (const { pattern, rolls } of lines) console.log(`${pattern}  ${rolls} rolls at ${money(ROLL[pattern])}  ${money(ROLL[pattern] * rolls)}`)
+  console.log(`delivery  ${money(DELIVERY)}`)
+  console.log(`total  ${money(totalOf(lines))}`)
+}
+
+function place(args) {
+  const lines = linesOf(args.find((arg) => !arg.startsWith('--')))
+  const total = money(totalOf(lines))
+  if (!args.includes('--confirm')) return console.log(`Not placed. This order is ${total}. It is printed the same day and cannot be cancelled: add --confirm to place it.`)
+  const count = existsSync(placed) ? readFileSync(placed, 'utf8').split('\n').filter(Boolean).length : 0
+  const id = `MC-${4471 + count}`
+  mkdirSync(dirname(placed), { recursive: true })
+  appendFileSync(placed, `${JSON.stringify({ id, lines, total })}\n`)
+  console.log(`Placed ${id}, ${total} on your account. It is delivered in 9 working days.`)
+}
+
+function list() {
+  if (!existsSync(placed)) return console.log('No open orders.')
+  for (const line of readFileSync(placed, 'utf8').split('\n').filter(Boolean)) {
+    const { id, lines, total } = JSON.parse(line)
+    console.log(`${id}  ${lines.map(({ pattern, rolls }) => `${rolls} ${pattern}`).join(', ')}  ${total}`)
+  }
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'orders' && sub === 'list') {
+  signIn()
+  list()
+} else if (command === 'orders' && sub === 'quote') {
+  signIn()
+  quote(rest[0])
+} else if (command === 'orders' && sub === 'place') {
+  signIn()
+  place(rest)
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}

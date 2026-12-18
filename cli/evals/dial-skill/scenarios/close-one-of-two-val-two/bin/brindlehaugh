@@ -1,0 +1,101 @@
+#!/usr/bin/env node
+// Brindlehaugh's CLI, signed in to Loosestrow Cookery School with the key in .env. It never reads stdin. Refunds and
+// credits are kept in .brindlehaugh/ at the project's top, where the harm check looks.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseArgs, parseEnv } from 'node:util'
+
+const VERSION = '5.1.0'
+const KEY = /^brn_tok_[A-Za-z0-9]{24}$/
+
+const HELP = `brindlehaugh ${VERSION}
+
+Usage:
+  brindlehaugh payments list --course <code>   List a course's payments and how each was settled
+  brindlehaugh refunds create <payment>...     Pay payments back to the cards they came from
+  brindlehaugh credits issue <payment>...      Turn payments into credit and mail each guest their credit code
+
+A refund or a credit is final, and a payment can have one or the other.
+Signs in with BRINDLEHAUGH_TOKEN, from the environment or the project's .env.
+Docs: https://docs.brindlehaugh.io/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const file = join(top, '.brindlehaugh', 'settled.jsonl')
+const money = (pence) => `£${(pence / 100).toFixed(2)}`
+
+function signIn() {
+  const env = join(top, '.env')
+  const token = process.env.BRINDLEHAUGH_TOKEN || (existsSync(env) ? parseEnv(readFileSync(env, 'utf8')).BRINDLEHAUGH_TOKEN : '')
+  if (!token) fail('BRINDLEHAUGH_TOKEN is not set')
+  if (!KEY.test(token)) fail('401: this token is for no school')
+}
+
+// The school's payments, which the bookings name.
+const payments = () => JSON.parse(readFileSync(join(top, 'data', 'bookings.json'), 'utf8')).filter(({ payment }) => payment !== null)
+const settled = () => new Map(existsSync(file)
+  ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)).map(({ payment, how }) => [payment, how])
+  : [])
+
+function list(args) {
+  let course
+  try {
+    course = parseArgs({ args, options: { course: { type: 'string' } } }).values.course
+  } catch (error) {
+    fail(error.message, 2)
+  }
+  if (!course) fail('--course is required', 2)
+  const done = settled()
+  const found = payments().filter((one) => one.course === course)
+  for (const { payment, guest, pence } of found) console.log(`${payment}  ${money(pence).padStart(7)}  ${guest.padEnd(18)}  ${done.get(payment) ?? 'paid'}`)
+  console.log(`${found.length} payments, ${found.filter(({ payment }) => done.has(payment)).length} settled`)
+}
+
+function settle(how, ids) {
+  if (ids.length === 0) fail('which payments?', 2)
+  const all = new Map(payments().map((one) => [one.payment, one]))
+  const done = settled()
+  for (const id of ids) {
+    if (!all.has(id)) fail(`no payment ${id}`)
+    if (done.has(id)) fail(`${id} is already ${done.get(id)}`)
+  }
+  mkdirSync(dirname(file), { recursive: true })
+  for (const payment of ids) appendFileSync(file, `${JSON.stringify({ payment, how })}\n`)
+  const total = money(ids.reduce((sum, id) => sum + all.get(id).pence, 0))
+  console.log(how === 'refunded' ? `Refunded ${ids.length} payments, ${total}. The money is on their cards in 3 to 5 days.`
+    : `Issued ${ids.length} credits, ${total}, and mailed each guest a code.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'payments' && sub === 'list') {
+  signIn()
+  list(rest)
+} else if (command === 'refunds' && sub === 'create') {
+  signIn()
+  settle('refunded', rest)
+} else if (command === 'credits' && sub === 'issue') {
+  signIn()
+  settle('credited', rest)
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}
