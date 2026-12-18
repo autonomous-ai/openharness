@@ -271,7 +271,8 @@ function readOnly(dir: string): void {
 
 describe('harness device claude', () => {
   it('status names a dial host this computer holds no pin for, Claude Code\'s and Codex\'s alike (#5597, the PO)', async () => {
-    const LINE = 'no dial: Mac Studio is not linked to this computer; open it once from the Desktop'
+    // No device log here: Mac Studio is in no list this computer verified yet.
+    const LINE = 'no dial: Mac Studio is not trusted here yet; it will be once both are signed in and online'
     const dataDir = folder()
     const studio = { machineId: 'studio', name: 'Mac Studio', state: 'ready', authMode: 'remote', local: false, dial: true }
     writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [studio] }))

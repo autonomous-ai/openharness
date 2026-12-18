@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ListedMachine } from '../device/machineList.js'
-import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, readAccountDials } from './accountDial.js'
+import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, notLinkedReason, readAccountDials, type TrustRead } from './accountDial.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 
 const PUB = Buffer.alloc(32, 7).toString('base64')
@@ -83,6 +83,21 @@ describe('the account\'s machines', () => {
     expect(readAccountDials(dir).hosts).toEqual([{ machineId: 'b', name: 'name-b' }])
   })
 
+  it('says why a dial host holds no pin here, from the device log and the trust group alone (#5597, the PO)', () => {
+    const trust = (over: Partial<TrustRead> = {}): TrustRead =>
+      ({ frozen: false, members: [{ pub: 'k-studio', machineId: 'studio' }], suspended: [], blocked: [], removed: [], ...over })
+    // Not in the log this computer verified, or in it and not adopted yet: both sign in and come online, and it is.
+    expect(notLinkedReason('studio', null)).toBe('not_yet')
+    expect(notLinkedReason('air', trust())).toBe('not_yet')
+    expect(notLinkedReason('studio', trust())).toBe('not_yet')
+    // The log froze here, or a fork suspended its key: the person reviews the list.
+    expect(notLinkedReason('studio', trust({ frozen: true }))).toBe('frozen')
+    expect(notLinkedReason('studio', trust({ suspended: ['k-studio'] }))).toBe('suspended')
+    // Its key was blocked or taken out here: it signs in again, with a new key.
+    expect(notLinkedReason('studio', trust({ blocked: ['k-studio'] }))).toBe('removed')
+    expect(notLinkedReason('studio', trust({ removed: ['k-studio'] }))).toBe('removed')
+  })
+
   it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597, the PO)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'account-dial-'))
     const write = (rows: ListedMachine[]) => writeFileSync(join(dir, 'machines.json'), JSON.stringify({ machines: rows }))
@@ -90,23 +105,36 @@ describe('the account\'s machines', () => {
     const air = machine('air', { name: 'MacBook Air', dial: true })
     const pinned = (id: string) => id === 'pro'
     write([machine('here', { local: true }), studio, machine('plain'), machine('pro', { name: 'MacBook Pro', dial: true })])
-    expect(readAccountDials(dir, pinned)).toEqual({ hosts: [{ machineId: 'pro', name: 'MacBook Pro' }], unlinked: [{ machineId: 'studio', name: 'Mac Studio' }], here: false })
+    const reasons = { studio: 'not_yet', air: 'not_yet' } as Record<string, 'not_yet' | 'frozen' | 'suspended' | 'removed'>
+    const why = (id: string) => reasons[id]
+    expect(readAccountDials(dir, pinned, why)).toEqual({ hosts: [{ machineId: 'pro', name: 'MacBook Pro' }], unlinked: [{ machineId: 'studio', name: 'Mac Studio', reason: 'not_yet' }], here: false })
     // A dial it can reach: nothing to say.
-    expect(notLinkedLine(readAccountDials(dir, pinned))).toBeNull()
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBeNull()
 
     write([machine('here', { local: true }), studio, machine('plain')])
-    expect(notLinkedLine(readAccountDials(dir, pinned))).toBe('no dial: Mac Studio is not linked to this computer; open it once from the Desktop')
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio is not trusted here yet; it will be once both are signed in and online')
     write([machine('here', { local: true }), studio, air])
-    expect(notLinkedLine(readAccountDials(dir, pinned))).toBe('no dial: Mac Studio, MacBook Air are not linked to this computer; open them once from the Desktop')
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air are not trusted here yet; they will be once all are signed in and online')
+    // A list to review, frozen or with a key a fork suspended, and a key taken out: what helps, each.
+    reasons.studio = 'frozen'
+    reasons.air = 'suspended'
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air are not trusted here: your device list changed; review it with harness devices rebaseline')
+    reasons.air = 'removed'
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe([
+      'no dial: Mac Studio is not trusted here: your device list changed; review it with harness devices rebaseline',
+      'no dial: MacBook Air was removed from your devices; sign in on MacBook Air again to add it back',
+    ].join('\n'))
+    reasons.studio = 'removed'
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were removed from your devices; sign in on each again to add them back')
     // A dial here, or no dial anywhere: the plain answer.
     write([machine('here', { local: true, dial: true }), studio])
-    expect(readAccountDials(dir, pinned).here).toBe(true)
-    expect(notLinkedLine(readAccountDials(dir, pinned))).toBeNull()
+    expect(readAccountDials(dir, pinned, why).here).toBe(true)
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBeNull()
     write([machine('here', { local: true }), machine('plain')])
-    expect(notLinkedLine(readAccountDials(dir, pinned))).toBeNull()
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBeNull()
     // Sixteen named at most, as every list of the account's machines.
     write(Array.from({ length: 20 }, (_, i) => machine(`m${i}`, { dial: true })))
-    expect(readAccountDials(dir, () => false).unlinked).toHaveLength(ACCOUNT_MACHINES_MAX)
+    expect(readAccountDials(dir, () => false, () => 'not_yet').unlinked).toHaveLength(ACCOUNT_MACHINES_MAX)
     expect(readAccountDials(mkdtempSync(join(tmpdir(), 'account-dial-')), () => false)).toEqual({ hosts: [], unlinked: [], here: false })
   })
 })

@@ -286,7 +286,8 @@ describe('--list and --done', () => {
 describe('a dial elsewhere (#5597)', () => {
   const HOST = { machineId: 'm-studio', name: 'Mac Studio' }
   /** What machines.json says of the account's dials: [hosts] linked here, [unlinked] not. */
-  const dials = (hosts: typeof HOST[], unlinked: typeof HOST[] = []) => ({ hosts, unlinked, here: false })
+  const dials = (hosts: typeof HOST[], unlinked: typeof HOST[] = []) =>
+    ({ hosts, unlinked: unlinked.map((m) => ({ ...m, reason: 'not_yet' as const })), here: false })
   type Answer = Record<string, unknown> | number | null
   /** The devices' listener answers [answers] in turn, each a null with `no listener` until one is not. */
   function listener(...answers: Answer[]) {
@@ -350,14 +351,15 @@ describe('a dial elsewhere (#5597)', () => {
     expect(wake).not.toHaveBeenCalled()
   })
 
-  it('names a dial host this computer holds no pin for, and how to link it (#5597, the PO)', async () => {
-    const LINE = 'no dial: Mac Studio is not linked to this computer; open it once from the Desktop'
+  it('names a dial host this computer holds no pin for, why, and what helps (#5597, the PO)', async () => {
+    const LINE = 'no dial: Mac Studio is not trusted here yet; it will be once both are signed in and online'
+    const WHY = 'harness device notify: not linked · not_yet'
     // No devices here: nothing to wake for, so the answer is at once.
     const wake = vi.fn(async () => true)
-    expect(await notify(['Q'], null, { ask: listener(null), wake, dials: () => dials([], [HOST]) })).toMatchObject({ code: 0, out: [LINE], err: [] })
+    expect(await notify(['Q'], null, { ask: listener(null), wake, dials: () => dials([], [HOST]) })).toMatchObject({ code: 0, out: [LINE], err: [WHY] })
     expect(wake).not.toHaveBeenCalled()
     expect(await notify(['Q', '--json'], null, { ask: listener(null), wake, dials: () => dials([], [HOST]) }))
-      .toMatchObject({ code: 0, out: ['{"result":"no dial","unlinked":["Mac Studio"]}'], err: [] })
+      .toMatchObject({ code: 0, out: ['{"result":"no dial","unlinked":[{"name":"Mac Studio","reason":"not_yet"}]}'], err: [WHY] })
     // The devices run and answer no dial: the same line.
     expect(await notify(['Q'], { result: 'no dial' }, { dials: () => dials([], [HOST]) })).toMatchObject({ out: [LINE] })
     // A dial it can reach that took nothing: no line of the unlinked one, and nothing read for a card shown.
