@@ -331,7 +331,7 @@ export class EngineSignInLine extends KnownLine<EngineSignInLineKind> {
 }
 
 interface Job {
-  id: string; engine: SignInEngine; login: EngineLogin; output: string; result: Json; timer: NodeJS.Timeout
+  id: string; engine: SignInEngine; home: string | undefined; login: EngineLogin; output: string; result: Json; timer: NodeJS.Timeout
   codeUrl: string | null; codeAt: number
   /** Its printed page is Claude's opaque one ([OPAQUE_CLAUDE_PAGE]): sent only once BROWSER's page passed. */
   opaque: boolean
@@ -354,6 +354,8 @@ const CANCELLED: Json = { ok: true, state: 'cancelled' }
 const awake = (then: () => void, ms: number): AwakeTimeout => awakeTimeout(then, ms, { tickMs: 1_000 })
 /** One that a signal ended has no exit code. `over` alone is not enough: it waits for the output's end. */
 const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCode === null && child.signalCode === null
+/** One ended here is so before its process is gone. A login that could not start has none. */
+const hasProcess = ({ login: { child } }: Job): boolean => child.pid !== undefined && child.exitCode === null && child.signalCode === null
 /** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 /** It stays so however its process ends, unless that says it is signed in: its browser finished it all the same. */
@@ -366,6 +368,8 @@ export class EngineSignIns {
   private job: Job | null = null
   /** Those replaced and not ended, by their operation ids. */
   private readonly beside = new Map<string, Job>()
+  /** Every one whose process may still be there, those ended here too. */
+  private readonly processes = new Set<Job>()
   constructor(
     private readonly start: (engine: SignInEngine, at?: LoginAt) => EngineLogin = (engine, at) => startEngineLogin(engine, undefined, at),
     private readonly replay: (url: string) => Promise<number> = loopbackGet,
@@ -388,7 +392,8 @@ export class EngineSignIns {
    *
    *  For an added account, {operationId, account, start?, device?, …}, with no engine: [account] is the folder its id
    *  stands for now, and only `start: true` starts a sign-in, with `device: true` Codex's by its one-time code. Its `page`
-   *  says `opened` when the login opened it here itself, and `userCode`, the code to enter there. */
+   *  says `opened` when the login opened it here itself, and `userCode`, the code to enter there. {account, cancel: true}
+   *  alone, for one about to be signed out, ends every sign-in into that folder ([endAll]). */
   async read(input: Json, account?: { engine: SignInEngine; home: string }): Promise<Json> {
     // Refused as an older Harness refuses it, which knows no account; and beside an engine, which that one would sign out.
     if (input.account !== undefined && (!account || input.engine !== undefined)) return { error: 'INVALID_REQUEST' }
@@ -410,6 +415,7 @@ export class EngineSignIns {
       try { this.firstRun(engine, folderEnvironment(engine, home)) } catch { return { error: 'FIRST_RUN_UNRECORDED', detail: 'Could not finish the setup on this computer.' } }
       return { ok: true, state: 'done' }
     }
+    if (home !== undefined && input.cancel === true && input.operationId === undefined) return this.endAll(engine, home)
     if (typeof input.operationId !== 'string' || !OPERATION_ID.test(input.operationId)) return { error: 'INVALID_REQUEST' }
     // An account's is found by its own requests alone, and no other's: a redirect or a code goes to no other login. No
     // operation id has a space.
@@ -492,6 +498,18 @@ export class EngineSignIns {
     return job.result
   }
 
+  /** Ends every sign-in into [home] at once, a Claude Code in its 60 s or being taken too: that folder is signed out next,
+   *  and one left running would sign it in again. So it answers only once their processes are gone. */
+  private async endAll(engine: SignInEngine, home: string): Promise<Json> {
+    await Promise.all([...this.processes].filter((job) => job.engine === engine && job.home === home && hasProcess(job)).map((job) => {
+      const gone = new Promise<void>((resolve) => { job.login.child.once('exit', () => resolve()) })
+      if (!job.over) job.result = CANCELLED
+      this.end(job)
+      return gone
+    }))
+    return CANCELLED
+  }
+
   /** Ends [job], which is then no longer beside. */
   private end(job: Job): void {
     clearTimeout(job.timer)
@@ -534,7 +552,7 @@ export class EngineSignIns {
       this.end(job)
       job.result = { error: 'SIGN_IN_EXPIRED', detail: 'The sign-in took too long. Try again.' }
     }
-    const job: Job = { id, engine, login, output: '', codeUrl: null, codeAt: 0, opaque: false, result: { ok: true, state: 'starting' }, over: false,
+    const job: Job = { id, engine, home: at?.home, login, output: '', codeUrl: null, codeAt: 0, opaque: false, result: { ok: true, state: 'starting' }, over: false,
       timer: setTimeout(() => {
         if (beingTaken(job)) job.rest = awake(expire, BESIDE_MS)
         else expire()
@@ -543,7 +561,9 @@ export class EngineSignIns {
         job.renews = null
         if ((this.beside.has(id) || cancelled(job)) && !beingTaken(job)) this.end(job)
       }, RENEWS_MS) }
+    this.processes.add(job)
     const ended = (): void => {
+      if (!hasProcess(job)) this.processes.delete(job)
       job.over = true
       clearTimeout(job.timer)
       job.renews?.cancel()
