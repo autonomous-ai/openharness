@@ -122,6 +122,21 @@ typedef struct {
     bool ota, ota_restarting;
     int ota_pct;
     char ota_from[24], ota_to[24];
+    // The two asks (#5643, see pod_ui_asks_on): the welcome lists `ask`. ask_pet: this contact began on the pet's hit, so
+    // its hold may open them. ask_open: they are open over the screen they opened on (ask_depth, ask_view, ask_agent).
+    // ask_press: this contact began on one of them, ask_kind (0 Status, 1 Needs me), pressed while the finger is on it
+    // (ask_on_it). ask_out: the agent ("" none) and the ask (ask_out_kind) that went out at ask_out_ms, until its answer
+    // or POD_ASK_ANSWER_MS. The counts, since boot: the asks the cable took, by kind (pod_ui_ask_went); those that failed
+    // (ok false, a send the link refused, no answer, the link going down); and the times they closed with none sent.
+    // voice_out: a voice is open, recording or waiting for its result (pod_ui_voice_out).
+    bool asks_on, ask_pet, ask_open, ask_press, ask_on_it, voice_out;
+    // The app's voice gate (pro_app's block_reason): why a voice to this agent would be refused, NULL if it would not.
+    // The hold is offered only where it passes, so it follows every refusal of a tap's. NULL: no gate past the glue's.
+    const char *(*voice_refusal)(const char *agent_id);
+    uint8_t ask_kind, ask_out_kind, ask_depth;
+    pod_view_t ask_view;
+    char ask_agent[ID_MAX], ask_out[ID_MAX];
+    uint32_t ask_out_ms, asks_status, asks_needs, asks_failed, asks_closed;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -133,7 +148,8 @@ void pod_ui_render(pod_ui_t *, ht_scene_t *scene, uint32_t now_ms);
 // ---- feeds. Each runs pod_nav_sync and returns its effect (usually none) for the caller to perform. ------
 // Down: any room (an agent, Talk, Notices) closes for Home, which shows the first screen until the link is back, a
 // contact on the glass ends, and so do the toast and the notice pill. Needs you forgets its rows and whole texts and its
-// card closes, a Reply or a Clarify with it, as the round dial's session_down does.
+// card closes, a Reply or a Clarify with it, as the round dial's session_down does. An ask out is forgotten and counted
+// as failed.
 pod_out_t pod_ui_link(pod_ui_t *, bool up);
 // The first screen's line (pro_app_link_hint): no nav sync, as nothing but that line changes.
 void pod_ui_link_hint(pod_ui_t *, pod_link_hint_t hint);
@@ -287,6 +303,39 @@ bool pod_ui_take_changed(pod_ui_t *);
 void pod_ui_scroll_sink(pod_ui_t *, ht_scroll_emit_t emit, void *ctx, bool reversed);
 pod_out_t pod_ui_touch(pod_ui_t *, bool down, int x, int y, uint32_t now_ms, bool *changed);
 pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open recording does not depend on it and stays
+
+// ---- the two asks (#5643): Status and Needs me, a hold on the pet away ------------------------------------------
+// Whether the welcome lists `ask` (pro_app, at every welcome). On: the agent's own screens draw the pet's hit (its room
+// while it rests or works, its Recap's small pet; not while an ask waits for its answer, nor for an agent whose app
+// takes no voice), and a contact that begins on it and stays within POD_TAP_SLOP for POD_ASK_HOLD_MS opens the two,
+// records nothing and ends there; a tap on the pet talks as anywhere in the room. They stay open after the lift. A tap
+// on one sends it (POD_FX_ASK, the agent and "status" or "needs"), its button pressed while the finger is on it, and
+// Talk's sending screen shows (pod_nav_ask_sent); a finger that slides off sends nothing. A tap elsewhere, which does
+// nothing more, or POD_ASK_IDLE_MS with no finger on the glass, closes them; so do a change of their screen (its agent,
+// its view, the agent asking or offline, its app taking no voice, the voice gate refusing it), a card, the update, the
+// rest screen, the link and a welcome without `ask`. Off: none of it, and a hold on the pet is a press like any other.
+#define POD_ASK_HOLD_MS 1000
+#define POD_ASK_IDLE_MS 5000
+// The daemon answers every ask it takes (`ask.done`); one with no answer this long after it went (a frame lost, a daemon
+// that dropped it) is not sent, as a refusal (pod_ui_ask_done, ok false), at the clock's tick.
+#define POD_ASK_ANSWER_MS 10000
+void pod_ui_asks_on(pod_ui_t *, bool on);
+// The glass went dark: the two close. True when they were open.
+bool pod_ui_asks_close(pod_ui_t *);
+// The answer to the ask that went out (`ask.done`; its send that did not go, or no answer within POD_ASK_ANSWER_MS:
+// ok false). Another agent's or another ask's, or one after the first, is not this one's and does nothing. ok: the
+// agent shows Working until its turn speaks (pod_ui_sent), as a voice the daemon took. Not ok: the ask's own sending
+// screen, while it is up, goes back to the screen it came from and says "Not sent" (pod_ui_unsend); with none, "Not
+// sent" shows, unless a voice's screen is up (Talk, a card's Reply), which it would read as.
+pod_out_t pod_ui_ask_done(pod_ui_t *, const char *agent, const char *ask, bool ok, uint32_t now_ms);
+// The ask's frame went on the cable (pro_app, after the tap's lock): counted as sent, by kind ("status", "needs").
+void pod_ui_ask_went(pod_ui_t *, const char *ask);
+// Talk's sending screen is up for an ask, not a voice: the ask's failure ends it (pod_ui_ask_done).
+bool pod_ui_ask_sending(const pod_ui_t *);
+// Whether a voice is open (pro_app, under the lock, at every entry's end): recording, or sent and waiting for its result,
+// its screen gone or not. No hold while one is (one at a time, as the asks): a voice's result or its 65 s wait's notice
+// is never over an ask's screen. True when it changed (the pet's hit comes or goes).
+bool pod_ui_voice_out(pod_ui_t *, bool out);
 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 bool pod_ui_talking(const pod_ui_t *);

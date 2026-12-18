@@ -43,7 +43,9 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
  agent:fw:xmas agent:ota:xmas agent:be:xmas agent:cli:xmas agent:site:xmas agent:fw:ask:xmas agent:be:offline:xmas recap:desk:xmas recap:docs:xmas
  talk:fw:xmas talk:fw:send:xmas talk:be:xmas talk:be:send:xmas tabs:working:xmas tabs:working:codex:xmas inbox:xmas
- agent:web:xmas talk:web:xmas agent:fw:builder agent:fw:builder:xmas)
+ agent:web:xmas talk:web:xmas agent:fw:builder agent:fw:builder:xmas
+ agent:site agent:site:asks agent:site:asks:press agent:fw:asks agent:fw:asks:press recap:desk:asks recap:desk:asks:press
+ agent:site:asks:need agent:site:asks:xmas)
 for s in "${screens[@]}"; do
     for now in 0 600 1234 2500 5000; do
         "$out/pod_render" "$s" "$out/r.ppm" "$now" >/dev/null

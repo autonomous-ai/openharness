@@ -48,6 +48,7 @@ typedef struct {
     pod_view_t talk_prev;  // AGENT or RECAP: the screen TALK was opened from (talk_over goes back to it)
     bool sending;          // TALK after the stop tap: the voice screen shows SEND until the agent's real turn begins (or POD_SENT_WAIT_MS)
     bool sent_seen;        // the model has marked sent_agent's optimistic Working (pod_model_sent) since the stop tap
+    bool asked;            // that SEND is the pet's ask (pod_nav_ask_sent), not a voice's stop tap: a voice's result never ends it
     char seen_agent[ID_MAX];   // the open agent as pod_nav_flip_recaps last saw it (empty: none), and whether it was
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
     bool home_tabs;            // Home's level 2, Harness's tabs (false, the zeroed nav, is level 1: pod_home_apps). Set by the Harness
@@ -89,18 +90,22 @@ typedef enum {
     POD_A_NEED_SEND,    // the menu row's Send: needs.pick of the choice picked
     POD_A_RECAP_TEXT,   // hit only: the Recap bubble when its text has more than 8 rows; arg the scroll end in px. The glue
                         // scrolls the frame with it, pod_nav_act ignores it.
-    POD_A_NEED_BAND     // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
+    POD_A_NEED_BAND,    // hit only: the `Needs you · N` band; arg N, id the first waiting row. The glue opens the card at
                         // that row, pod_nav_act ignores it.
+    // Hits only (#5643), the glue's; pod_nav_act ignores them. PET: the pet on the agent's own screens while the asks are
+    // on (its hold opens them, its tap talks as anywhere in the room). ASK: one of the two open asks, arg 0 Status, 1 Needs me.
+    POD_A_PET, POD_A_ASK
 } pod_action_t;
 
 typedef enum { POD_FX_NONE, POD_FX_VOICE_BEGIN, POD_FX_VOICE_END, POD_FX_VOICE_ABORT, POD_FX_AGENT_OPEN,
                POD_FX_APP_PICK,  // app.pick: agent holds the app id
                POD_FX_CLARIFY,   // clarify: agent and row name the card
                POD_FX_NEEDS_IGNORE,  // needs.ignore: row names the row; agent is empty, the send names none
-               POD_FX_NEEDS_PICK     // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
+               POD_FX_NEEDS_PICK,    // needs.pick: row names the row, agent holds the choice's key (ht_need_keys)
+               POD_FX_ASK            // ask (#5643): agent names the agent, row the ask ("status" or "needs")
 } pod_effect_t;
-// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row; empty for every
-// other effect. swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every
+// row: AGENT_OPEN's row id, VOICE_BEGIN's replyId, CLARIFY's, NEEDS_IGNORE's and NEEDS_PICK's row, ASK's ask; empty for
+// every other effect. swipe: the AGENT_OPEN a sideways swipe emits, so the cable can tell it from a tap; false for every
 // other effect.
 typedef struct { pod_effect_t fx; char agent[ID_MAX]; char row[16]; bool swipe; } pod_out_t;
 
@@ -121,6 +126,9 @@ void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
 void pod_nav_talk_over(pod_nav_t *);
 // The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
 void pod_nav_unsend(pod_nav_t *);
+// An ask went out from the agent's screen (#5643): Talk's sending screen over it, the SEND a voice's stop tap leaves,
+// released as that one is (pod_nav_flip_recaps) and undone by pod_nav_unsend. Nothing unless the top is Agent or Recap.
+void pod_nav_ask_sent(pod_nav_t *, uint32_t now_ms);
 // The list the top frame's agents come from (a TAB frame or an agent view): the tab in pane order, skipping
 // unknown slots, or the Recent list. An agent open from the Recent list stays in it (at the end if it has fallen
 // off the newest 8), so watching an agent finish never throws the user out of it. An agent open in a tab that

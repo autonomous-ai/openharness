@@ -12,7 +12,9 @@
 //   picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers leave),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the rest due
-//   over fw with the rows waiting: rest:need|need:aside (the first waiting card in the clock's place, #5553). The demo is the
+//   over fw with the rows waiting: rest:need|need:aside (the first waiting card in the clock's place, #5553), and the pet's two asks
+//   (#5643) open on a room or a recap as the glue draws them: <agent|recap>:<id>:asks, :asks:press with Status under the finger
+//   (agent:site resting, agent:fw working, recap:desk). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 //   The holiday look (#5141): any screen with ":xmas" at its end is drawn in season (the glue switches it by the wall clock; this
 //   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
@@ -580,6 +582,7 @@ int main(int argc, char **argv)
     // web and cur work), the wall at 10:42 UTC on Wed 9 Dec; nosync: before the clock frame; 0: nobody working.
     // rest:need, rest:need:aside: a Needs you card in its place (rest_need_screen).
     bool rest = false;
+    pod_asks_t asks = POD_ASKS_OFF;   // <agent|recap>:<id>:asks[:press], the glue's frame.asks
     if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
     if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
     const char *screen = argv[1];
@@ -677,6 +680,8 @@ int main(int argc, char **argv)
         if (suffix && !strcmp(suffix, "long:mid")) N.stack[N.depth - 1].scroll = 115;   // px, mid-way: both fades
         if (suffix && (!strcmp(suffix, "long:end") || !strcmp(suffix, "scroll"))) N.stack[N.depth - 1].scroll = INT16_MAX;   // the view clamps to the end
         if (suffix && !strcmp(suffix, "notice")) notice = true;
+        if (suffix && !strcmp(suffix, "asks")) asks = POD_ASKS_OPEN;
+        if (suffix && !strcmp(suffix, "asks:press")) asks = POD_ASKS_STATUS;
         if (suffix && (!strcmp(suffix, "updated") || !strcmp(suffix, "failed"))) {   // agent:<id>:updated|failed, the OTA pills
             notice = true;
             notice_bad = !strcmp(suffix, "failed");
@@ -706,6 +711,7 @@ int main(int argc, char **argv)
     if (strstr(screen, "linkdown")) pod_model_link(&M, false);   // e.g. tabs:linkdown
     F.banner = banner;
     F.mic_level = strstr(screen, "quiet") ? 0 : 3;
+    F.asks = asks;
     if (rest) {
         ph_view_rest(&F, &M, now);
     } else if (ota_pct != -1) {
