@@ -41,11 +41,12 @@ person's computers it runs on. The tab is the account's desk, which every window
 in front stays its own, so nothing here mirrors one computer on another. What still differs, and why:
 
 - **A computer that is off or out of reach when the agent closes.** Its harnesses close when it comes back (its
-  daemon starts again), once the starter's computer answers its ask: made as its cleanup starts and, when that computer
-  is not reached, again at each of its next 5 minute looks. A computer that only lost its connection for a while, and
-  did not restart, keeps them: a Claude Code or Codex harness until its idle rule closes it, 30 minutes after its last
-  answer; any other engine's until the person closes it, as the idle rule reads no time for those (`agentCleanup.ts`,
-  `last === null`). The starter's log says it was out of reach.
+  daemon starts again), once the starter's computer answers its ask: made as its cleanup starts and at its next minute
+  look, for the harnesses its core restored after, and, when that computer is not reached, again at each of its next 5
+  minute looks. A computer that only lost its connection for a while, and did not restart, keeps them: a Claude Code or
+  Codex harness until its idle rule closes it, 30 minutes after its last answer; any other engine's until the person
+  closes it, as the idle rule reads no time for those (`agentCleanup.ts`, `last === null`). The starter's log says it
+  was out of reach.
 - **More than 128 stops waiting for one computer at once.** A computer is told one stop at a time; past 128 waiting,
   the oldest is dropped, and its line in the starter's log says so. Its harnesses there are left to the idle rule, as on
   a computer that lost its connection.
@@ -66,7 +67,7 @@ in front stays its own, so nothing here mirrors one computer on another. What st
    into on B: that record is B's cleanup's (`agent-cleanup.json`). It would close the person's harness. Ruled out.
 3. **B asks A, on each of its minute looks, whether each remote starter still runs.** No new push, and it covers a
    computer that was off. But it is polling, a request across computers every minute while any such harness lives
-   (AGENTS.md 4: push, not poll). Used once only, when B comes back (below).
+   (AGENTS.md 4: push, not poll). Used only as B comes back, at two looks (below).
 
 ## Design
 
@@ -114,8 +115,9 @@ a starter the person resumed, and the harnesses it started since, from being clo
 restart of B's cleanup within the 24 hours). Read again, the file closes nothing new: a close that arrives twice closes
 once.
 
-**When B comes back.** As B's cleanup starts, it looks once at its live harnesses whose starter is on another computer,
-and asks each of those computers once, through the same relay, whether those starters still run:
+**When B comes back.** As B's cleanup starts, it looks at its live harnesses from before this run of the cleanup whose
+starter is on another computer, and asks each of those computers, through the same relay, whether those starters still
+run:
 
 ```
 { action: 'starters_live', agentIds: [<up to 64>] }   →   { stopped: [{ agentId, at: <A's time now> }] }
@@ -125,9 +127,13 @@ On A, `starters_live` is remote-only and answers only for the ids A's own ledger
 asking computer (B can ask about nothing else). An id is `stopped` only when A's core keeps its row and it is not live
 (a harness closed with its conversation kept, which is what a stop leaves). An id A does not know, or a core still
 restoring its agents at start, says nothing: unknown is never closed. A stopped starter is handled as if it had been
-told, with the answer's time. A that does not answer: nothing is closed then. One ask per computer, 10 s, once per start
-of the cleanup, made at its first connection to the core where the core can say which harnesses live; a computer it did
-not reach is asked again at the cleanup's next minute looks (Bounds).
+told, with the answer's time. A that does not answer: nothing is closed then. One ask per computer, 10 s, each starter
+once per start of the cleanup. It looks twice: at its first connection to the core where the core can say which
+harnesses live, and again at its next minute look, for the harnesses the core restored after. B's cleanup can reach its
+core before the core has loaded its harnesses, and then finds none (#5711, linux-e2e 2026-12-18). A harness started
+since this run began is not asked about: B was up to hear its starter's stop. Nor one that comes live after the second
+look: the person or an agent resumed it, and it is theirs to read. A computer it did not reach is asked again at the
+cleanup's next minute looks (Bounds).
 
 Only at a start, not when B's relay connection comes back without a restart (the leader, 2026-12-18): that event is
 the core's alone (`core/main.ts`, the backend socket's status), and a core signal only this would use breaks the core
@@ -143,12 +149,13 @@ above and listed under Found.
   so a tab of 128 stopping at once does not wait 10 s per stop on a computer that is off: what waits for it is dropped
   and counted out of reach, and no stop is queued for it within that minute. Its harnesses get the restart check.
 - B: the file keeps at most 64 starters, each for 24 hours from when B heard it, the first heard dropped first.
-  `starters_live` takes at most 64 ids. At start, at most 16 computers asked, one at a time, 10 s each. One not reached
-  (out of reach, or no answer within the 10 s) is asked the same ids again at each of the cleanup's next 5 minute looks
-  until it answers, then no more; one that refused is not asked again. No new timer: the minute look carries it, with
-  one log line for each look that asked anyone, by kind. A close by a stop or an answer at whose try B's core could not
-  say which harnesses live, the first too, is tried at the next minute look within its `CASCADE_TRIES`, as a local
-  starter's is, and not read or asked again for it; what stayed open once they are spent so is counted in one line.
+  `starters_live` takes at most 64 ids. At start, over both looks, at most 16 computers asked, 64 starters each, one at
+  a time, 10 s each. One not reached (out of reach, or no answer within the 10 s) is asked the same ids again at each
+  of the cleanup's next 5 minute looks until it answers, then no more; one that refused is not asked again. No new
+  timer: the minute look carries it, with one log line for each look that asked anyone, by kind. A close by a stop or
+  an answer at whose try B's core could not say which harnesses live, the first too, is tried at the next minute look
+  within its `CASCADE_TRIES`, as a local starter's is, and not read or asked again for it; what stayed open once they
+  are spent so is counted in one line.
 
 ### Data (feature design rules)
 

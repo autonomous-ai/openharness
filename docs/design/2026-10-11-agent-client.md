@@ -367,10 +367,13 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     closes by its own ledger and its own record of which harnesses the person joined, only those whose latest line is
     older than the stop: a line after it is a run the starter began since.
   - **A computer that was off** heard no stop. Its cleanup asks, as it first connects to its core and the core says
-    which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness here
-    was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). One it did
-    not reach (out of reach, or no answer within 10 seconds) is asked the same again at each of the cleanup's next 5
-    minute looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. An
+    which harnesses live (`onCoreReady`, at the next connection or look when it could not), and again at its next
+    minute look for the harnesses the core restored after (it can reach its core before the core has loaded them,
+    #5711): each computer a live harness here from before this run was started from, 16 at most over both, is asked
+    which of those starters, 64 at most, stopped (`starters_live`), each starter once. A harness started since, or one
+    that comes live after the second look (resumed by the person or an agent), is not asked about. One it did not
+    reach (out of reach, or no answer within 10 seconds) is asked the same again at each of the cleanup's next 5 minute
+    looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. An
     answer the core could not then say which harnesses live to close by is not asked again: its close is kept for the
     next looks as any close is. That computer answers only for agents its own ledger says started harnesses on the
     asker, and only those whose every row is stopped and whose live row its core does not hold (one it is restoring as
