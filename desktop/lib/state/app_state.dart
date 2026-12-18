@@ -1905,11 +1905,9 @@ class AppNotifier extends ChangeNotifier {
     required List<String> closing,
     bool away = false,
   }) => askChildren(
-    (payload) => _conn(machineId).request(
-      'agent_messages',
-      payload: payload,
-      timeout: closeChildrenWait,
-    ),
+    (payload) => _conn(
+      machineId,
+    ).request('agent_messages', payload: payload, timeout: closeChildrenWait),
     agentIds,
     closing: closing,
     away: away,
@@ -1923,11 +1921,9 @@ class AppNotifier extends ChangeNotifier {
     List<String> agentIds, {
     bool keep = true,
   }) => askKeepChildren(
-    (payload) => _conn(machineId).request(
-      'agent_messages',
-      payload: payload,
-      timeout: closeChildrenWait,
-    ),
+    (payload) => _conn(
+      machineId,
+    ).request('agent_messages', payload: payload, timeout: closeChildrenWait),
     agentIds,
     keep: keep,
   );

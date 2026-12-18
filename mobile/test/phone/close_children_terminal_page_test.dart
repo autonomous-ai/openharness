@@ -193,9 +193,7 @@ void main() {
     await close(tester, app);
   });
 
-  testWidgets('Change agent on a stopped harness asks nothing', (
-    tester,
-  ) async {
+  testWidgets('Change agent on a stopped harness asks nothing', (tester) async {
     final conn = machine();
     final (app, _) = await open(tester, conn, builder(stopped: true));
     await menu(tester);
