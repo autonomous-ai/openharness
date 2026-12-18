@@ -6,8 +6,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/github_repository.dart';
+import 'package:harness/core/project_folder.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart';
+import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/terminal_pane.dart';
 
 import 'clone_pane_test.dart' show startFromRepository;
@@ -21,8 +24,15 @@ import 'swarm_state_test.dart' show MemoryStore, createApp;
 class _BoundedDesk extends DeskApi {
   static const most = 50;
 
+  /// A backend from before clone tiles: it refuses a write with any clone op
+  /// (400), whole.
+  bool takesClones = true;
+
   @override
   Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) {
+    if (!takesClones && ops.any((op) => '${op['op']}'.startsWith('clone.'))) {
+      refusals.add(400);
+    }
     if (batches.length < most) return super.deskOps(ops);
     batches.add(ops);
     return Completer<Map<String, dynamic>?>().future;
@@ -482,5 +492,152 @@ void main() {
       ['clone.remove', 'pane.add', 'clone.remove', 'pane.add'],
       reason: 'the same fill twice, nothing after',
     );
+  });
+
+  /// One Desktop, signed in to [desk], that just pressed Start for a
+  /// repository in its tab.
+  Future<(AppNotifier, SlowCloneMachine, String)> startedOn(
+    WidgetTester tester,
+    DeskApi desk, {
+    void Function(String tabId)? beforeStart,
+  }) async {
+    final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+    await _sync(tester, app);
+    final tabId = app.activeSwarmId;
+    beforeStart?.call(tabId);
+    await mount(tester, app);
+    await startFromRepository(tester);
+    return (app, machine, tabId);
+  }
+
+  group('the desk does not take the tile', () {
+    for (final (why, refuse) in [
+      (
+        'a backend that refuses it (400)',
+        (_BoundedDesk desk, String tabId) => desk.takesClones = false,
+      ),
+      (
+        'a tab another computer just filled, answered 200',
+        (_BoundedDesk desk, String tabId) => desk.doc = DeskDoc(
+          revision: desk.doc.revision + 1,
+          tabs: [
+            for (final tab in desk.doc.tabs)
+              tab.id != tabId
+                  ? tab
+                  : tab.copyWith(
+                      panes: [
+                        ...tab.panes,
+                        for (var i = 1; i < deskMaxPanes; i++)
+                          DeskPaneRef(machineId: 'm', agentId: 'other$i'),
+                      ],
+                    ),
+          ],
+        ),
+      ),
+    ]) {
+      testWidgets("$why: it stays this window's, its Cancel works, and it is "
+          'not written again', (tester) async {
+        final desk = _BoundedDesk();
+        final (app, machine, tabId) = await startedOn(
+          tester,
+          desk,
+          beforeStart: (tabId) => refuse(desk, tabId),
+        );
+        await tester.pumpWidget(const SizedBox());
+        for (var round = 0; round < 3; round++) {
+          await _sync(tester, app);
+        }
+        final tile = _cloneTile(app, tabId);
+        expect(tile, isNotNull, reason: 'its clone is running');
+        expect(desk.tab(tabId)!.clones, isEmpty);
+        expect(
+          [
+            for (final op in desk.batches.expand((ops) => ops))
+              if ('${op['op']}'.startsWith('clone.')) op['op'],
+          ],
+          ['clone.add'],
+          reason: 'asked once, never again',
+        );
+        expect(
+          machine.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+          isEmpty,
+        );
+
+        // The person moves it, then presses its ×: the clone stops and the
+        // tile goes, with nothing of it on the desk.
+        final writes = desk.batches.length;
+        app.focusPane(tile!.id);
+        app.movePaneBy(-1);
+        await _sync(tester, app);
+        await app.requestClosePane(tile.id);
+        await tester.pump();
+        expect(
+          machine.asked
+              .where((asked) => asked.$1 == 'project_clone_cancel')
+              .length,
+          1,
+        );
+        machine.statuses.last.$2.complete({
+          'creationId': tile.clone!.creationId,
+          'state': 'cancelled',
+        });
+        await _sync(tester, app);
+        expect(_cloneTile(app, tabId), isNull);
+        expect(desk.batches, hasLength(writes));
+      });
+    }
+
+    testWidgets('its agent fills it all the same, and goes on the desk', (
+      tester,
+    ) async {
+      final desk = _BoundedDesk()..takesClones = false;
+      final (app, machine, tabId) = await startedOn(tester, desk);
+      await tester.pumpWidget(const SizedBox());
+      await _sync(tester, app);
+      final tile = _cloneTile(app, tabId);
+      expect(tile, isNotNull);
+      final (create, created) = machine.clones.single;
+      created.complete(_created(create['creationId']));
+      await tester.pump();
+      await _sync(tester, app);
+      expect(tile!.agentId, 'big');
+      expect(_order(app, tabId), ['a0', 'big']);
+      expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0', 'big']);
+    });
+
+    testWidgets('a start in a new tab keeps its tab: the rest of the refused '
+        'write goes without the tile', (tester) async {
+      final desk = _BoundedDesk()..takesClones = false;
+      final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _sync(tester, app);
+      final refused = await app.createAgent(
+        'm',
+        engine: 'codex',
+        folder: '',
+        projectFolder: ProjectFolderRequest.remote(
+          GitHubRepository.parse('owner/big-repo')!,
+        ),
+        swarmId: app.activeSwarmId,
+        placement: HarnessPlacement.newTab,
+      );
+      expect(refused, isNull);
+      final tabId = app.activeSwarmId;
+      for (var round = 0; round < 3; round++) {
+        await _sync(tester, app);
+      }
+      expect(app.activeSwarmId, tabId);
+      expect(_cloneTile(app, tabId), isNotNull);
+      expect(desk.tab(tabId), isNotNull, reason: 'the tab is on the desk');
+    });
   });
 }
