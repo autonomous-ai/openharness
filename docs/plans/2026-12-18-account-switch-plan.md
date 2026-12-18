@@ -597,14 +597,15 @@ export function dropParts(files: SessionFiles): Promise<void>
   are `plugins/installed_plugins.json` and `plugins/known_marketplaces.json`. Harness's own connections are left to the
   restart (N10): the person's `.claude.json` has them too, told by their command, Harness's `mcp-shim.mjs`, or their
   bridge address.
-- **Red:** skill, agent, command and `CLAUDE.md` arrive, executable bit kept · changed in System default: arrives at the
+- **Red:** skill, agent, command, rule, output style, `CLAUDE.md` and `keybindings.json` arrive, executable bit kept · changed in System default: arrives at the
   next call · changed or deleted in the account: left · nothing changed: the next call opens no file but the records · a
   linked skill folder arrives as files; a loop and a dead link are skipped · plugin records name the new folder ·
   settings merge by key, `enabledMcpjsonServers`, `disabledMcpjsonServers` and `enableAllProjectMcpServers` with them,
   so that no project asks again; `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`,
   `otelHeadersHelper`, `forceLogin*`, `env` names of `CLAUDE_ENV` or with KEY, TOKEN, SECRET or PASSWORD, Harness's
   hooks and its permission rules are not there · `.claude.json` gains the person's MCP servers by name, none of
-  Harness's connections, and no other key of that file · a file that was there before the first copy is left · a folder
+  Harness's connections, and no other key of that file; one that holds a key comes whole, into a folder Harness made
+  alone, and no value of it is in a log line, an error or the answer · a file that was there before the first copy is left · a folder
   the person made is not opened · past 10,000 files or 200 MB it stops, and a settings file over 8 MB is left out: the
   log says so by count.
 - **Depends on:** 2.1, 2.24. **Effort:** xhigh (security, data).

@@ -425,12 +425,15 @@ account folder would bring the agent back without them, and its subagents on oth
 
 - **A folder Harness made** (by `Add account`) takes them from System default: when it is made, and again before a
   switch into it, if they changed.
-  - `skills`, `agents`, `commands` and `CLAUDE.md` are copied file by file. A file that account changed or deleted
-    itself is left as it is. `plugins` is copied too, with the paths inside its records pointed at the new folder.
+  - `skills`, `agents`, `commands`, `rules`, `output-styles`, `CLAUDE.md` and `keybindings.json` are copied file by
+    file. A file that account changed or deleted itself is left as it is. `plugins` is copied too, with the paths inside its records pointed at the new folder.
   - Settings are merged by key, and what that account changed itself is kept. Keys, tokens, sign-in helpers, and
     Harness's own hooks and permission rules, which it installs per folder, are left out.
   - MCP servers: those of Harness's connections, as a create adds them today. The person's own, from `.claude.json`, are
-    merged by name; nothing else of that file is kept, logged or used.
+    merged by name, whole, also one that holds a key: it is the same person on the same computer, and without its servers
+    an agent would lose its tools at a switch. They go only into a folder Harness made, whose `.claude.json` is the
+    person's alone to read (0600). No value of a server's `env` or headers is in a log line, an error or an answer to
+    an app. Nothing else of that file is kept, logged or used.
 - **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
   about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
   Harness answers no such question for the person, and never writes to the project.
