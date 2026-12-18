@@ -76,6 +76,12 @@ describe('the tab a harness opens in', () => {
     expect(Number(/^export const DESK_MAX_PANES = (\d+)$/m.exec(source)?.[1])).toBe(DESK_MAX_PANES)
   })
 
+  it('is as many as one wait follows in the core', () => {
+    // Read, not imported: the core's specs and what they load stay the core's own (#5656).
+    const source = readFileSync(new URL('../core/toolWatches.ts', import.meta.url), 'utf8')
+    expect(Number(/^export const TOOL_WATCH_MAX_AGENTS = (\d+)$/m.exec(source)?.[1])).toBe(DESK_MAX_PANES)
+  })
+
   it('finds a tab by name in any case', () => {
     const mine = tab(FIRST, 'openharness-01'), viet = tab(SECOND, 'Việt'.normalize('NFC')), unnamed = tab('app', 'New Tab', [], false)
     const tabs = [mine, viet, unnamed]
