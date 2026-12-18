@@ -39,18 +39,14 @@ const codex = (fields: Partial<RegisteredSession>) => row({
   ...fields,
 })
 
-describe('laterSessionShown: a session that began empty is shown from its start', () => {
+describe('laterSessionShown: every later session is live-only', () => {
   it.each([
+    // A session that began empty is live-only too: the row cannot tell it from a resume whose SessionStart was lost.
     ['Claude Code /clear: SessionStart `clear` binds a new, empty session', claude({ source: 'clear', earlierSessionIds: ['s1'] })],
+    // A /resume into an older conversation whose SessionStart never landed keeps the `clear` of the session before it.
+    ['Claude Code on a session the row never had, still saying the `clear` of the session it moved off', claude({ sessionId: 's0', source: 'clear', earlierSessionIds: ['s1', 's2'] })],
     ["Codex: a fresh agent's first thread, bound by its SessionStart `startup`", codex({ sessionId: 't1', source: 'startup' })],
     ['Codex /clear on a thread the agent never bound: SessionStart `clear`, no session before it', codex({ source: 'clear' })],
-  ])('%s', (_path, agent) => {
-    expect(laterSessionShown(agent)).toBe(true)
-  })
-})
-
-describe('laterSessionShown: a session that may hold turns from before it began is live-only', () => {
-  it.each([
     // The same session reopened (restart, restore after a reboot, a move to another terminal host, a stopped agent
     // resumed) says `resume` too: what that session began as is no longer on the row.
     ['Claude Code /resume, --resume or --continue, or a restart, restore, move or resume of the same session', claude({ source: 'resume', earlierSessionIds: ['s1'] })],
