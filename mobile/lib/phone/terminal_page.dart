@@ -3561,9 +3561,10 @@ class _TerminalPageState extends State<TerminalPage>
                                         child: sharedChatCover,
                                       ),
                                     ),
-                                  // A message that did not go says why, at the chat's foot over its composer:
-                                  // the line above the mic is not drawn over a chat ([_flash]).
-                                  if (chat != null)
+                                  // A shared chat's message that did not go says why, at the chat's foot over its
+                                  // composer, in Chat's own style: the line above the mic is not drawn over a chat
+                                  // ([_flash]). One's own keeps the words in its composer, and says nothing.
+                                  if (chat != null && shared)
                                     Positioned(
                                       left: 0,
                                       right: 0,
@@ -3572,18 +3573,13 @@ class _TerminalPageState extends State<TerminalPage>
                                         listenable: _barMessage,
                                         builder: (context, _) {
                                           final message = _barMessage.value;
-                                          if (message == null) {
-                                            return const SizedBox.shrink();
-                                          }
-                                          final tty = Tty.of(context);
-                                          return IgnorePointer(
-                                            child: _StatusLine(
-                                              text: message.text,
-                                              color: message.error
-                                                  ? tty.red
-                                                  : tty.green,
-                                            ),
-                                          );
+                                          return message == null
+                                              ? const SizedBox.shrink()
+                                              : IgnorePointer(
+                                                  child: ChatFlash(
+                                                    message.text,
+                                                  ),
+                                                );
                                         },
                                       ),
                                     ),

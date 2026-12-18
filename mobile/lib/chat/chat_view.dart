@@ -165,6 +165,38 @@ class ChatNotice extends StatelessWidget {
   );
 }
 
+/// What went wrong, for a moment, at the chat's foot over its composer (a shared agent's send refused): Chat's own
+/// line, never the terminal's.
+class ChatFlash extends StatelessWidget {
+  const ChatFlash(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    AppTheme.watch(context);
+    return Semantics(
+      liveRegion: true,
+      child: ColoredBox(
+        color: AppPalette.windowBg,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpace.l,
+            vertical: AppSpace.s,
+          ),
+          child: Text(
+            text,
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.caption(color: AppPalette.dangerFill),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _UserBubble extends StatelessWidget {
   const _UserBubble({required this.text});
 
