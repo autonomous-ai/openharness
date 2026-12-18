@@ -7,7 +7,7 @@ import { ENGINES } from '../engines/types.js'
 import { composeNotice, isNoticeResult, noticeKind } from './dialNotice.js'
 import {
   DIAL_DERIVED_METRICS, DIAL_DEVICE_METRICS, DIAL_FILE_METRICS, DIAL_FLAG_METRICS, DIAL_NEEDS_ROW_KINDS, DIAL_NOTICE_KINDS,
-  DIAL_NOTICE_RESULTS, DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS, DIAL_VOICE_SURFACE,
+  DIAL_NOTICE_RESULTS, DIAL_REMOTE_ROW_KINDS, DIAL_RETIRED_METRICS, DIAL_USAGE_ENGINES, DIAL_USAGE_HOSTS, DIAL_USAGE_MARGIN_METRICS, DIAL_USAGE_MAX_COUNT, DIAL_USAGE_METRICS, DIAL_VOICE_SURFACE,
   DIAL_VOICE_SURFACE_HEADER, DIAL_WAIT_RAW_METRICS,
 } from './dialUsageContract.js'
 import { PRODUCT_USAGE_METRICS } from './productUsageContract.js'
@@ -185,6 +185,31 @@ describe('the dial usage vocabulary', () => {
     expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_dialog_/.test(m)).sort()).toEqual([...kinds].sort())
     const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
     for (const name of kinds) {
+      expect(usage.has(name), name).toBe(true)
+      expect(flags.has(name), name).toBe(false)
+      expect(name.length, name).toBeLessThanOrEqual(64)
+      expect(name, name).toMatch(/^dial_[a-z0-9_]+$/)
+    }
+  })
+
+  // docs/plans/2026-12-18-remote-needs-rows-design.md, "Measures and logs": written out from it, not from the
+  // contract's lists.
+  it('names a linked computer\'s rows: twenty-five counts, no flag (#5683)', () => {
+    const kinds = ['wait', 'question', 'dialog', 'menu', 'quota', 'stopped']
+    const remote = ['dial_remote_row_wait_shown', 'dial_remote_row_wait_rang', 'dial_remote_row_wait_closed',
+      'dial_remote_row_question_shown', 'dial_remote_row_question_rang', 'dial_remote_row_question_closed',
+      'dial_remote_row_dialog_shown', 'dial_remote_row_dialog_rang', 'dial_remote_row_dialog_closed',
+      'dial_remote_row_menu_shown', 'dial_remote_row_menu_rang', 'dial_remote_row_menu_closed',
+      'dial_remote_row_quota_shown', 'dial_remote_row_quota_rang', 'dial_remote_row_quota_closed',
+      'dial_remote_row_stopped_shown', 'dial_remote_row_stopped_rang', 'dial_remote_row_stopped_closed']
+    const posted = ['dial_row_post_wait', 'dial_row_post_question', 'dial_row_post_dialog', 'dial_row_post_menu',
+      'dial_row_post_quota', 'dial_row_post_stopped', 'dial_row_post_failed']
+    expect([...remote, ...posted]).toHaveLength(25)
+    expect([...DIAL_REMOTE_ROW_KINDS]).toEqual(kinds)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_remote_row_/.test(m)).sort()).toEqual([...remote].sort())
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_row_post_/.test(m)).sort()).toEqual([...posted].sort())
+    const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
+    for (const name of [...remote, ...posted]) {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(false)
       expect(name.length, name).toBeLessThanOrEqual(64)

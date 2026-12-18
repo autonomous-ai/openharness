@@ -1927,6 +1927,21 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  // docs/plans/2026-12-18-remote-needs-rows-design.md, "Measures and logs": a linked computer's row by kind alone, with
+  // no id, agent, line or place.
+  it('counts a linked computer\'s rows on the host and their posts on the agent\'s computer, with no dial attached (#5683)', () => {
+    const { usage, added } = rig()
+    usage.remoteRow('menu', 'shown')
+    usage.remoteRow('menu', 'rang')
+    usage.remoteRow('stopped', 'closed')
+    usage.rowPosted('quota')
+    usage.rowPosted('quota')
+    usage.rowPostFailed()
+    expect(added).toEqual(['dial_remote_row_menu_shown', 'dial_remote_row_menu_rang', 'dial_remote_row_stopped_closed',
+      'dial_row_post_quota', 'dial_row_post_quota', 'dial_row_post_failed'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   // docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures": the kind alone, with no id, command or
   // session.
   it('counts what ended each outside wait by its kind alone, with no dial attached', () => {
