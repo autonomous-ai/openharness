@@ -75,6 +75,19 @@ describe('the ledger of who started which harness', () => {
     expect(ledger.all().map((r) => r.child.agentId)).toEqual(['a', 'b'])
   })
 
+  it('gives each harness its latest line, and reads again only when a file changed', () => {
+    const ledger = fresh()
+    ledger.append(row('X', 'K', 1, 1))
+    ledger.append(row('Y', 'K', 1, 2))
+    ledger.append(row('X', 'L', 1, 3))
+    const latest = ledger.latestLines()
+    expect(latest.map((r) => [r.child.agentId, r.by.agentId, r.at])).toEqual([['K', 'Y', 2], ['L', 'X', 3]])
+    expect(ledger.latestLines()).toBe(latest)
+    ledger.append(row('X', 'M', 1, 4))
+    expect(ledger.latestLines()).not.toBe(latest)
+    expect(ledger.latestLines().map((r) => r.child.agentId)).toEqual(['K', 'L', 'M'])
+  })
+
   it('moves its lines aside past its size, and still reads them', () => {
     const ledger = fresh()
     ledger.append(row('lead', 'first'))
