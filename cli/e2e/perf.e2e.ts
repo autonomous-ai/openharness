@@ -6,7 +6,9 @@
  * PERF_STREAMS=4 (at most PERF_AGENTS): the terminal streams the two windows hold open, one an agent, as a tab
  * showing every pane does.
  * PERF_AGENTS goes up to 128. PERF_WARM_ROUNDS (0-5, default 5) sets the warm turns; PERF_IDLE_ONLY=1 skips the
- * active window. Each window reports the children the core spawned (`spawns`, the exec worker's as `worker:`).
+ * active window. Each window reports the children the core spawned (`spawns`, the exec worker's as `worker:`). The
+ * daemon has the product's 30 s discovery backstop, and the run fails when the idle window spawned more `tmux
+ * list-panes`, or more of either `ps`, than that asks for (#5674).
  * PERF_PROFILE=1 adds node --cpu-prof; PERF_HEAP=1 writes snapshots AFTER measurement windows.
  * PERF_REPORT=<file> writes JSON; raw artifacts stay in its recorded private temporary directory.
  * Run alone. CPU is the core's process CPU (100% = one logical CPU), never the master's/children's.
@@ -33,7 +35,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { LocalClient } from './harness/client.js'
-import { CLI_ROOT, until } from './harness/daemon.js'
+import { CLI_ROOT, PRODUCT_BACKSTOP, until } from './harness/daemon.js'
 import { harnessdProcesses } from './harness/endurance.js'
 import { bundledProcessImages } from './harness/processImages.js'
 import { startPhoneMachine, type PhoneMachine } from './harness/fleet.js'
@@ -222,7 +224,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
     const windows: PerfWindow[] = []
     let corePid: number | null = null
     try {
-      machine = await startPhoneMachine({ env: { NODE_OPTIONS: nodeOptions.join(' '),
+      machine = await startPhoneMachine({ env: { ...PRODUCT_BACKSTOP, NODE_OPTIONS: nodeOptions.join(' '),
         HARNESS_E2E_PERF_READERS: measureWorkers ? '1' : '0', HARNESS_E2E_PERF_DIR: artifactDir, HARNESS_E2E_PERF_TOKEN: token } })
       const d = machine.machine.daemon
       if (measureControls) writeFileSync(join(d.engineConfig.codexHome, 'models_cache.json'),
@@ -446,6 +448,12 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
       if (measureControls) await phase('model-control', false, true)
       if (measureQuestions) await phase('questions', false, false, true)
       report.agents = saved
+      // Last, so a run over the bound still reports every window. A pass asks each of these once: at rest one comes every
+      // 30 s, and the window can begin just before one. None at all would be a window that counted nothing.
+      const idle = report.phases.find((measured: { label: string }) => measured.label === 'populated-idle')
+      const probes = Object.entries(idle.spawns as Record<string, number>).filter(([name]) => /^(worker:)?(tmux list-panes|ps )/.test(name))
+      expect(probes.reduce((sum, [, count]) => sum + count, 0)).toBeGreaterThanOrEqual(Math.floor(seconds / 60))
+      for (const [name, count] of probes) expect(count, `${name} in an idle window of ${seconds} s`).toBeLessThanOrEqual(Math.ceil(seconds / 30) + 1)
       report.state = 'passed'
     } catch (error) {
       report.state = 'failed'; report.error = String(error)
