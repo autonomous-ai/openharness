@@ -8615,7 +8615,8 @@ class AppNotifier extends ChangeNotifier {
 
   /// What [agentIds] on [machineId] started and is still live, asked before a close that stops
   /// them. With [away] the computer also asks each other computer it names; without, they come
-  /// back uncounted, so the warning opens at once.
+  /// back uncounted, so the warning opens at once. Every ask comes before [agentIds] close, so
+  /// both name them as `closing` too.
   ///
   /// Null only for a computer whose CLI is too old for the ask (`UNKNOWN_ACTION`): it has no keep
   /// either, so its close goes as before. Any other failure is [ChildrenAnswer.unchecked]: children
@@ -8631,6 +8632,7 @@ class AppNotifier extends ChangeNotifier {
         payload: {
           'action': 'children',
           'agentIds': agentIds,
+          'closing': agentIds,
           if (away) 'away': true,
         },
         timeout: _closeChildrenWait,
