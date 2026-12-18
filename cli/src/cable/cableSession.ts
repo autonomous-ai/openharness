@@ -518,7 +518,9 @@ const ASK_PROMPTS = {
 export type AskKind = keyof typeof ASK_PROMPTS
 /** An agent is asked by this dial at most once in this long, so a double tap types its prompt once. */
 const ASK_REPEAT_MS = 5_000
-/** An ask's agentId, in bytes, as a request's id: a longer one is malformed, not an agent, and is answered nothing. */
+/** An ask's agentId, in bytes, as a request's id: a longer one is malformed, not an agent, and is answered nothing. The Pro
+ *  holds an agent id in 47 B (ID_MAX, devices/harness-pro/firmware/main/cable/cable_types.h): 64 leaves it room and bounds
+ *  what is compared with the list. */
 const ASK_AGENT_ID_MAX = 64
 
 /** An ask's count line: its kind, none for a frame that names neither, and what came of it. Never its agent. */

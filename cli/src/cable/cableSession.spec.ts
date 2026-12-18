@@ -16759,6 +16759,7 @@ describe("a Pro's ask", () => {
     ['no agentId', { ask: 'needs' }, 'needs'],
     ['an agentId that is no string', { agentId: 7, ask: 'status' }, 'status'],
     ['an agentId past 64 B', { agentId: 'a'.repeat(65), ask: 'status' }, 'status'],
+    ['an agentId past 64 B in fewer letters', { agentId: '\u00e9'.repeat(33), ask: 'status' }, 'status'],
   ])('with %s is refused unanswered, and types nothing', async (_, frame, kind) => {
     const { host, port, counted } = await pro()
     port.say({ t: 'ask', ...frame })
@@ -16767,6 +16768,14 @@ describe("a Pro's ask", () => {
     expect(host.sendTurn).not.toHaveBeenCalled()
     expect(answers(port)).toEqual([])
   })
+
+  it.each([['letters', 'a'.repeat(64)], ['two-byte letters', '\u00e9'.repeat(32)]])(
+    'for an agent whose id is 64 B of %s is typed', async (_, id) => {
+      const { host, port } = await pro({ listAgents: async () => [...AGENTS, { ...AGENT, id }] })
+      port.say({ t: 'ask', agentId: id, ask: 'status' })
+      await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: id, ask: 'status', ok: true }]))
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[id, STATUS, undefined, TELL]])
+    })
 
   // Drained, never waited for: vi.waitFor moves a faked clock at each poll, past the 5 s this test holds to the millisecond.
   it("a second of the same agent within 5 s is dropped, another agent's is not, and after 5 s it is typed again", async () => {
