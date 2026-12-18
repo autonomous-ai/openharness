@@ -1,8 +1,10 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { link, lstat, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdtemp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { conversationKey } from './conversationIdentity.js'
 import { reusableCheckpointFile, SessionCheckpointStore } from './sessionCheckpoint.js'
 import { registry, type RegisteredSession } from './registry.js'
 import { sqliteReadAll } from './sqliteRead.js'
@@ -11,7 +13,7 @@ import { piSessionFolder } from './sessionSearch/externals/pi.js'
 const faults = vi.hoisted(() => ({ wrote: undefined as ((path: string) => Promise<void>) | undefined }))
 vi.mock('node:fs/promises', async importOriginal => {
   const real = await importOriginal<typeof import('node:fs/promises')>()
-  return { ...real, rm: vi.fn(real.rm), open: async (...args: Parameters<typeof real.open>) => {
+  return { ...real, rm: vi.fn(real.rm), rename: vi.fn(real.rename), open: async (...args: Parameters<typeof real.open>) => {
     const handle = await real.open(...args)
     if (String(args[0]).endsWith('.history.tmp')) {
       const write = handle.write.bind(handle)
@@ -344,4 +346,117 @@ it('reports the save failure even if cleanup also fails', async () => {
   row.transcriptPath = null
   vi.mocked(rm).mockRejectedValueOnce(new Error('temporary busy')).mockRejectedValueOnce(new Error('destination busy'))
   await expect(store.save(row)).rejects.toThrow('conversation file is unavailable')
+})
+
+/** The same conversation, carried into another home of its engine: the row's home and its file change together. */
+async function moveToB(): Promise<void> {
+  const home = join(root, 'other-profile')
+  await mkdir(join(home, 'sessions'), { recursive: true, mode: 0o700 })
+  row.transcriptPath = join(home, 'sessions', 'conversation.jsonl')
+  row.codexHome = home
+  await writeFile(row.transcriptPath, await readFile(history), { mode: 0o600 })
+}
+
+/** A checkpoint as releases before #5661 wrote it: the key held the row's home. Its files, the manifest last. */
+async function earlierRelease(of: { agentId: string; sessionId: string; codexHome?: string | null }, parts = ['screen', 'history', 'manifest']): Promise<string[]> {
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  const key = createHash('sha256').update(JSON.stringify([of.agentId, 'codex', of.codexHome ?? null, of.sessionId])).digest('hex')
+  const file = `${key}-${randomUUID()}.history`
+  const contents = await readFile(history), info = await stat(history, { bigint: true })
+  const files: Record<string, [string, string]> = {
+    screen: [`${key}.screen.json`, JSON.stringify({ version: 1, agentId: of.agentId, sessionId: of.sessionId, savedAt: 1, screen: 'an earlier draft' })],
+    history: [file, contents.toString()],
+    manifest: [`${key}.json`, JSON.stringify({ version: 1, agentId: of.agentId, sessionId: of.sessionId, engine: 'codex', codexHome: of.codexHome ?? null, savedAt: 1, source: history, file, bytes: contents.length,
+      sourceSize: contents.length, sourceMtime: Number(info.mtimeMs), sourceInode: Number(info.ino), sourceKey: `${info.dev}:${info.ino}`, sourceCtime: String(info.ctimeNs) })],
+  }
+  for (const part of parts) await writeFile(join(directory, files[part][0]), files[part][1], { mode: 0o600 })
+  return parts.map(part => files[part][0])
+}
+const draft = async () => JSON.parse(await readFile(join(directory, (await readdir(directory)).find(f => f.endsWith('.screen.json'))!), 'utf8')).screen
+const purged = () => store.deletionFiles(row).map(path => path.slice(directory.length + 1)).sort()
+
+it('keeps one checkpoint of a conversation saved in one home, then in another', async () => {
+  await store.save(row, { screen: 'in the first home' })
+  await moveToB()
+  await store.save(row, { screen: 'in the second home' })
+  expect(await readdir(directory)).toHaveLength(3)
+  expect(await manifest()).toMatchObject({ source: row.transcriptPath, codexHome: row.codexHome })
+  expect(await draft()).toBe('in the second home')
+})
+
+it.each(['before its move', 'after it'] as const)('replaces an earlier release\'s checkpoint, saved again %s', async when => {
+  const before = await earlierRelease(row)
+  if (when === 'before its move') await store.save(row, { screen: 'a newer draft' })
+  else await store.save(row)
+  expect((await readdir(directory)).filter(name => before.includes(name))).toEqual([])
+  const saved = await manifest()
+  expect(await readFile(join(directory, saved.file), 'utf8')).toContain('retained conversation')
+  // A save without a screen keeps the draft the earlier release saved.
+  expect(await draft()).toBe(when === 'before its move' ? 'a newer draft' : 'an earlier draft')
+  await moveToB()
+  await store.save(row)
+  expect(await readdir(directory)).toHaveLength(3)
+  expect(await draft()).toBe(when === 'before its move' ? 'a newer draft' : 'an earlier draft')
+})
+
+it('leaves an earlier release\'s checkpoint whole when the save that would replace it fails', async () => {
+  const before = await earlierRelease(row)
+  await writeFile(history, transcript('new turn\n'))
+  faults.wrote = async () => { await writeFile(history, transcript('a response arrived while copying\n')) }
+  await expect(store.save(row)).rejects.toThrow('changed while saving')
+  expect((await readdir(directory)).sort()).toEqual(before.sort())
+})
+
+it.each(['rename', 'rm'] as const)('a purge still finds an earlier release\'s files that a save could not remove (%s)', async step => {
+  await earlierRelease(row)
+  if (step === 'rm') vi.mocked(rm).mockRejectedValueOnce(new Error('file busy'))
+  // The new history takes the first rename; the draft's is the one after it.
+  else vi.mocked(rename).mockImplementationOnce(vi.mocked(rename).getMockImplementation()!).mockRejectedValueOnce(new Error('file busy'))
+  try { await store.save(row) } finally { vi.mocked(rename).mockReset(); vi.mocked(rm).mockReset() }
+  expect(await draft()).toBe('an earlier draft')
+  await moveToB()
+  expect(purged()).toEqual((await readdir(directory)).sort())
+})
+
+it('purges what an earlier release saved in a home the harness has left, and nothing of another', async () => {
+  await earlierRelease(row)
+  // A save that failed between the screen and the manifest left the screen alone.
+  await earlierRelease({ ...row, codexHome: join(root, 'third-profile') }, ['screen'])
+  const others = [
+    ...await earlierRelease({ ...row, agentId: 'another-agent' }),
+    ...await earlierRelease({ ...row, agentId: 'another-agent', codexHome: null }, ['screen']),
+    ...await earlierRelease({ ...row, sessionId: 'another-conversation' }),
+  ]
+  // Nothing says whose this is: it stops no purge.
+  await writeFile(join(directory, `${'0'.repeat(64)}.json`), '{incomplete', { mode: 0o600 })
+  await moveToB()
+  await store.save(row, { screen: 'in the second home' })
+  const files = store.deletionFiles(row)
+  expect(files).toHaveLength(7)
+  for (const path of files) await rm(path)
+  expect((await readdir(directory)).sort()).toEqual([...others, `${'0'.repeat(64)}.json`].sort())
+})
+
+it('refuses to purge a checkpoint of this harness it cannot read, or one that names another file', async () => {
+  const [, , name] = await earlierRelease(row)
+  const saved = await readFile(join(directory, name), 'utf8')
+  for (const contents of ['{incomplete', JSON.stringify({ ...JSON.parse(saved), agentId: 'another-agent' })]) {
+    await writeFile(join(directory, name), contents)
+    expect(() => store.deletionFiles(row)).toThrow()
+  }
+  await writeFile(join(directory, name), JSON.stringify({ ...JSON.parse(saved), file: `${'0'.repeat(64)}-${randomUUID()}.history` }))
+  await moveToB()
+  expect(() => store.deletionFiles(row)).toThrow('does not match this harness')
+})
+
+it('keeps a Claude Code checkpoint under the key earlier releases gave it', async () => {
+  await store.save({ ...row, agentId: 'agent', engine: 'claude', codexHome: null, sessionId: '', transcriptPath: null }, { screen: 'unsent work' })
+  // sha256 of ["agent","claude",null,""]
+  expect(await readdir(directory)).toContain('d02fdbbce44821a3db6a506aa7c1e9fe8bda32de1990d62e471bd1c27f5612f3.json')
+})
+
+it('still tells one conversation\'s copies in two homes apart', async () => {
+  const before = conversationKey(row)
+  await moveToB()
+  expect(conversationKey(row)).not.toBe(before)
 })
