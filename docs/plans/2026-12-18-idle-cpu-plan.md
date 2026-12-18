@@ -531,3 +531,18 @@ Testers work on the final head, in these groups:
   - **Pick: keep them this way.** It adds no setting and leaves the e2e harness and scripts that set them alone. The other way is to remove both, with their lines in README, `env.ts`, `env.spec.ts`, the e2e harness and four scripts.
 - **Q4. DSH viewers lose their retry on every scan look.** That retry covered a folder not answering, a harness installed later, and a viewer start that failed. The retry now comes on a view change or a restart. The Store is no longer maintained.
   - **Pick: accept and note.** No viewers clock.
+
+## Answers (leader, 2026-12-18, issue #5674): these override the text above where they differ
+
+- **Q1 and Q3: one knob, the existing env, no new name.**
+  - `TERMINAL_RECONCILE_INTERVAL_MS` (and `TMUX_REAP_INTERVAL_MS` before it) becomes the **backstop**: the most a pass waits with no activity. Its default is 30000 and its minimum stays 5000.
+  - The delay after activity is a constant 5 s in the code, not a setting.
+  - `HARNESSD_TEST_RECONCILE_BACKSTOP_MS` is not added.
+  - The e2e harness (`e2e/harness/daemon.ts:522-523`) and the two scripts already set both envs to 5000, so the e2e suite keeps today's 5 s timing with no change there.
+  - `perf.e2e.ts` and `idleDiscovery.e2e.ts` leave the env unset, so they run the product's 30 s.
+  - The README rows and `env.ts`/`env.spec.ts` say so.
+- **Q2:** a pass that did not look retries within 5 s.
+- **Q4: minimal.** DSH is unmaintained, so change it only as far as this PR would otherwise break it.
+  - The viewers' look keeps riding every pass, as today, including a change-only pass and the backstop. There is no new timer and no back-off.
+  - Its retry therefore comes every 30 s at idle instead of every 5 s.
+  - The PR body says so.
