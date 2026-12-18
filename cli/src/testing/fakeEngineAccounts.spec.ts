@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -189,6 +189,50 @@ describe.each(['claude', 'codex'] as const)('the fake %s\'s `refuse-resume`', (n
     expect(refused.output()).not.toContain(`session ${id}`)
     expect(await start(name, dir).session()).not.toBe(id)
   }, 40_000)
+})
+
+describe.each(['claude', 'codex'] as const)('the fake %s\'s `!resume`', (name) => {
+  const file = (dir: string, id: string): string => name === 'claude' ? transcript(dir, id)
+    : join(dir, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${id}.jsonl`)
+
+  it('leaves its conversation for another of its home, and writes on in that one', async () => {
+    const dir = home('a')
+    const first = await start(name, dir).session()
+    const engine = start(name, dir)
+    const second = await engine.session()
+    const left = readFileSync(file(dir, second), 'utf8')
+    engine.type(`!resume ${first}\r`)
+    await vi.waitFor(() => { expect(engine.output()).toContain(`(resumed ${first})`) }, WAIT)
+    engine.type('after the resume\r')
+    await vi.waitFor(() => { expect(readFileSync(file(dir, first), 'utf8')).toContain('after the resume') }, WAIT)
+    expect(readFileSync(file(dir, second), 'utf8')).toBe(left)
+  }, 30_000)
+
+  it('stays in its conversation when its home has no other by that id', async () => {
+    const dir = home('a')
+    const engine = start(name, dir)
+    const id = await engine.session()
+    const unknown = '00000000-0000-4000-8000-000000000000'
+    engine.type(`!resume ${unknown}\r`)
+    await vi.waitFor(() => { expect(engine.output()).toContain(`(no conversation ${unknown})`) }, WAIT)
+    expect(existsSync(file(dir, unknown))).toBe(false)
+    engine.type('still here\r')
+    await vi.waitFor(() => { expect(readFileSync(file(dir, id), 'utf8')).toContain('still here') }, WAIT)
+  }, 30_000)
+})
+
+describe('the fake Codex in a home named through a link', () => {
+  it('names its rollout by the home\'s real path, as Codex does', async () => {
+    const dir = home('a')
+    const link = join(root, 'link')
+    symlinkSync(dir, link)
+    const note = join(root, 'announced')
+    writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `cat > '${note}.tmp' && mv '${note}.tmp' '${note}'` }] }] } }))
+    const id = await start('codex', link).session()
+    const said = await vi.waitFor(() => JSON.parse(readFileSync(note, 'utf8')) as Record<string, unknown>, WAIT)
+    expect(said.session_id).toBe(id)
+    expect(String(said.transcript_path).startsWith(`${dir}/`)).toBe(true)
+  }, 30_000)
 })
 
 describe.each(['claude', 'codex'] as const)('the fake %s in a home with neither file', (name) => {
