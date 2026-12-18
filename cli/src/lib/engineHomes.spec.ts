@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
 import {
@@ -286,6 +286,57 @@ describe('the homes the person moved', () => {
     expect(homeHolding('claude', 'C:\\Users\\Someone\\claude-b-2\\projects\\p\\s.jsonl', [home], 'win32')).toBeUndefined()
     expect(homeHolding('claude', 'D:\\Users\\Someone\\claude-b\\projects\\p\\s.jsonl', [home], 'win32')).toBeUndefined()
     expect(homeHolding('claude', '/homes/B/projects/p/s.jsonl', ['/homes/b'], 'linux')).toBeUndefined()
+  })
+
+  // Codex names its rollouts by its home's real path, and the list may hold a link to that home. Windows follows no link.
+  describe.skipIf(process.platform === 'win32')('through a link to it', () => {
+    /** How often a path under [root] was looked up, by its real path too. The catalog's own reads are not counted. */
+    const looked = () => vi.mocked(fs.lstatSync).mock.calls.map(([path]) => String(path).split(basename(root))[1])
+      .filter(below => below && !below.startsWith(join(sep, 'data'))).length
+
+    it('the home that holds a transcript is found by its folder, and answered as it was named', () => {
+      const real = join(root, 'real'), link = join(root, 'link'), other = join(root, 'other')
+      mkdirSync(join(real, 'sessions', '2026'), { recursive: true }); mkdirSync(join(other, 'sessions'), { recursive: true })
+      symlinkSync(real, link)
+      const rollout = join('sessions', '2026', 'rollout-s.jsonl')
+      expect(homeHolding('codex', join(real, rollout), [other, link])).toBe(link)
+      expect(homeHolding('codex', join(link, rollout), [other, real])).toBe(real)
+      expect(homeHolding('codex', join(real, rollout), [other, null])).toBeUndefined()
+      adoptEngineHomes({ CODEX_HOME: link }, defaults)
+      expect(homeHolding('codex', join(real, rollout), [other, null])).toBeNull()
+      // A home that is gone holds nothing, nor does one that cannot be looked up.
+      expect(homeHolding('codex', join(root, 'gone', rollout), [other, link, null])).toBeUndefined()
+      expect(homeHolding('codex', join(root, 'no\0home', rollout), [other, link, null])).toBeUndefined()
+    })
+
+    it('two homes that share one sessions folder are told apart by the home the path names', () => {
+      const a = join(root, 'a'), b = join(root, 'b'), linkB = join(root, 'link-b')
+      mkdirSync(join(a, 'projects', 'p'), { recursive: true }); mkdirSync(b)
+      symlinkSync(join(a, 'projects'), join(b, 'projects')); symlinkSync(b, linkB)
+      adoptEngineHomes({ CLAUDE_CONFIG_DIR: a }, defaults)
+      expect(homeHolding('claude', join(a, 'projects', 'p', 's.jsonl'), [linkB, null])).toBeNull()
+      expect(homeHolding('claude', join(b, 'projects', 'p', 's.jsonl'), [a, linkB])).toBe(linkB)
+    })
+
+    it('a named home is found before the default, though an adopted home is the same folder', () => {
+      const real = join(root, 'real'), link = join(root, 'link')
+      mkdirSync(join(real, 'sessions'), { recursive: true }); symlinkSync(real, link)
+      adoptEngineHomes({ CODEX_HOME: real }, defaults)
+      expect(homeHolding('codex', join(real, 'sessions', 'rollout-s.jsonl'), [null, link])).toBe(link)
+    })
+
+    it('nothing is looked up when the text already names the home', () => {
+      const a = join(root, 'a'), b = join(root, 'b')
+      adoptEngineHomes({ CODEX_HOME: a }, defaults)
+      vi.mocked(fs.lstatSync).mockClear()
+      expect(homeHolding('codex', join(b, 'sessions', 'rollout-s.jsonl'), [a, b, null])).toBe(b)
+      expect(homeHolding('codex', join(env.CODEX_HOME, 'sessions', 'rollout-s.jsonl'), [a, b, null])).toBeNull()
+      expect(homeHolding('codex', join(a, 'sessions', 'rollout-s.jsonl'), [null])).toBeNull()
+      expect(looked()).toBe(0)
+      // What it is compared with: a path no home's text holds is.
+      homeHolding('codex', join(root, 'c', 'sessions', 'rollout-s.jsonl'), [a, b, null])
+      expect(looked()).toBeGreaterThan(0)
+    })
   })
 
   it('finds a transcript\'s place in another home', () => {

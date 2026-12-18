@@ -139,11 +139,11 @@ async function underway(engine: Engine, home = homeB, transcriptPath = at(engine
   return { agentId: row.agentId, facts }
 }
 
-/** A Claude Code agent that has moved to home B, `resumeOnly` as one resumed before. */
-async function moved(): Promise<RegisteredSession> {
-  const { agentId, facts } = await underway('claude')
+/** A Claude Code agent that has moved to home B, named [home], `resumeOnly` as one resumed before. */
+async function moved(home = homeB, transcriptPath = at('claude', homeB)): Promise<RegisteredSession> {
+  const { agentId, facts } = await underway('claude', home, transcriptPath)
   expect((await lib.registry.confirmLaunch(agentId, { processIdentity: oldProcess, home: { ...facts, resumeOnly: true } })).state).toBe('confirmed')
-  expect(lib.registry.byAgent(agentId)).toMatchObject({ claudeHome: homeB, claudeConversationHome: null, transcriptPath: at('claude', homeB), resumeOnly: true })
+  expect(lib.registry.byAgent(agentId)).toMatchObject({ claudeHome: home, claudeConversationHome: null, transcriptPath, resumeOnly: true })
   write.images = 0
   return structuredClone(lib.registry.byAgent(agentId)!)
 }
@@ -180,7 +180,7 @@ it.skipIf(process.platform === 'win32').each(engines)('takes the transcript\'s r
 it.each<[string, () => Promise<RegisteredSession>, (row: RegisteredSession) => HomeFacts, (() => void)?]>([
   ['the old home\'s, Claude Code', () => running('claude'), row => lib.homeFacts(row, homeB, at('claude', homeA))],
   ['the old home\'s, Codex', () => running('codex'), row => lib.homeFacts(row, homeB, at('codex', homeA))],
-  ['the named home\'s, on the way back to the default', moved, row => lib.homeFacts(row, null, at('claude', homeB))],
+  ['the named home\'s, on the way back to the default', () => moved(), row => lib.homeFacts(row, null, at('claude', homeB))],
   ['gone before the write', () => running('claude'), row => lib.homeFacts(row, homeB, at('claude', homeB)), () => rmSync(at('claude', homeB))],
 ])('changes none of them for a transcript that is not in the home: %s', async (_which, start, factsOf, late) => {
   const { registry } = lib, row = await start(), facts = factsOf(row)
@@ -193,9 +193,23 @@ it.each<[string, () => Promise<RegisteredSession>, (row: RegisteredSession) => H
   expect(disk()).toEqual(recorded)
 })
 
+// The default holds each adopted home, so the home a row leaves may be one of them by another name.
+it.skipIf(process.platform === 'win32').each([
+  ['refuses the transcript of the home the row leaves, named through a link', () => homeB, false],
+  ['takes the default\'s own when the row leaves the same folder by another name', () => homeA, true],
+] as const)('on the way back to the default, %s', async (_what, home, taken) => {
+  const link = join(root, 'link'), transcriptPath = at('claude', home())
+  symlinkSync(home(), link)
+  const { registry, homeFacts } = lib, row = await moved(link, transcriptPath), facts = homeFacts(row, null, transcriptPath)
+  await registry.beginHomeRestart(row.agentId, token, facts)
+  const publication = registry.confirmLaunch(row.agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: true } })
+  if (taken) expect(await publication).toMatchObject({ state: 'confirmed', entry: { claudeHome: null, transcriptPath } })
+  else await expect(publication).rejects.toThrow('not in the home')
+})
+
 it.each<[string, () => Promise<RegisteredSession>, (row: RegisteredSession) => string | null]>([
   ['Claude Code in the default home', () => running('claude'), () => null],
-  ['Claude Code moved before', moved, () => homeB],
+  ['Claude Code moved before', () => moved(), () => homeB],
   ['Codex', () => running('codex'), () => homeA],
 ])('published with the old facts, the row is as before the record: %s', async (_which, start, home) => {
   const { registry, homeFacts } = lib, row = await start(), [saved] = disk()
