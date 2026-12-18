@@ -19004,6 +19004,7 @@ class AppNotifier extends ChangeNotifier {
           (pane) =>
               pane.machineId == machineId &&
               pane.agentId == null &&
+              pane.clone == null &&
               !pane.isWeb,
         )
         .firstOrNull;
@@ -19014,7 +19015,10 @@ class AppNotifier extends ChangeNotifier {
     }
 
     final target = focusedPane;
-    if (target != null && target.agentId == null && !target.isWeb) {
+    if (target != null &&
+        target.agentId == null &&
+        target.clone == null &&
+        !target.isWeb) {
       target.machineId = machineId;
       focusPane(target.id);
       notifyListeners();
