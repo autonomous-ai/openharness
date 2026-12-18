@@ -93,6 +93,8 @@
 // no rollout open, so a test can prove the daemon learned its home from something else (enginehomes.e2e.ts).
 // `firstHookDelayMs` is how long its first SessionStart takes to reach the daemon once the engine is up: the hook
 // command starting on a loaded machine, while the daemon has already found the engine and its conversation.
+// `firstHookGate` holds that hook back, a resume's too, until the test writes `<path>.release` (a minute at most), with the
+// engine up, its composer drawn and its transcript open; `<path>.waiting` is there from then on, with the engine's pid.
 // `lateTranscript` (Claude Code) creates each new conversation's transcript, its startup's, a fork's (not a resume's) and
 // a `!clear`'s, only once the test writes `transcript.<session id>.release` in the root (a minute at most): meanwhile
 // `transcript.<session id>.waiting` is there, its SessionStart names the path that does not exist yet, turns run and
@@ -1281,6 +1283,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
   let lazyStart = lazySessionStart ? (resumed ? 'resume' : 'startup') : null
   if (!lazySessionStart) {
     if (config.firstHookDelayMs && !resumed) await new Promise((resolve) => setTimeout(resolve, config.firstHookDelayMs))
+    if (config.firstHookGate) {
+      if (!within(config.root, config.firstHookGate)) throw new Error('first hook gate outside its throwaway home')
+      writeFileSync(`${config.firstHookGate}.waiting`, String(process.pid))
+      await released(`${config.firstHookGate}.release`)
+    }
     await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
   }
 
