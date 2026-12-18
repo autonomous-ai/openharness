@@ -186,9 +186,10 @@ export class SessionCheckpointStore {
     const file = old?.file.replace(from, key)
     const moves = !!old && (!kept || kept.file === file || kept.savedAt < old.savedAt)
     if (old && moves) {
+      // The history this replaces goes while its manifest still names it.
+      if (kept && kept.file !== file) await rm(at(kept.file), { force: true })
       if (kept?.file !== file) atomicWriteJson(at(`${key}.json`), { ...old, file }, 'trust')
       if (existsSync(at(old.file))) await rename(at(old.file), at(file!))
-      if (kept && kept.file !== file) await rm(at(kept.file), { force: true })
     }
     const screen = at(`${from}.screen.json`), own = at(`${key}.screen.json`)
     if (existsSync(screen)) await (moves || !existsSync(own) ? rename(screen, own) : rm(screen, { force: true }))
