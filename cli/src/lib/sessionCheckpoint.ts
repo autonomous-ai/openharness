@@ -1,5 +1,5 @@
 /** Disk checkpoints made only when closing a session, never by a resource sampler. */
-import { constants, existsSync, type Stats } from 'node:fs'
+import { constants, existsSync, readdirSync, type Stats } from 'node:fs'
 import { lstat, open, rename, rm, type FileHandle } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
@@ -134,26 +134,70 @@ type Checkpoint = {
 }
 
 export class SessionCheckpointStore {
+  /** Whose each file read for another agent is, by its name: the name is a hash of it, so it never changes. The monitor
+   *  asks for every agent's files each minute, and reading all of them each time took 27 ms an agent at 500. */
+  private readonly owners = new Map<string, string>()
+
   constructor(private readonly directory = join(env.ADAPTER_DATA_DIR, 'session-checkpoints')) {}
 
-  private key(s: RegisteredSession): string {
-    return createHash('sha256').update(JSON.stringify([s.agentId, s.engine, s.codexHome ?? null, s.sessionId])).digest('hex')
+  /** Without the home: an agent carried into another home of its engine keeps its one checkpoint (#5661). Earlier
+   *  releases put the row's home in it. */
+  private key(s: RegisteredSession, home: string | null = null): string {
+    return createHash('sha256').update(JSON.stringify([s.agentId, s.engine, home, s.sessionId])).digest('hex')
   }
 
-  /** Exact files for this conversation only; no workspace or directory removal. */
+  private manifest(key: string): Checkpoint | null {
+    try { return JSON.parse(readPrivateStateFile(join(this.directory, `${key}.json`), 16384)) as Checkpoint } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      return null
+    }
+  }
+
+  /** Exact files for this conversation only; no workspace or directory removal. Every file that says it is this
+   *  agent's and session's: one an earlier release saved under a home the row has left is found no other way. */
   deletionFiles(s: RegisteredSession): string[] {
     if (!existsSync(this.directory)) return []
     secureStateDirectory(this.directory, false)
-    const key = this.key(s), manifest = join(this.directory, `${key}.json`)
-    const files = [join(this.directory, `${key}.screen.json`)].filter(existsSync)
-    if (!existsSync(manifest)) return files
-    const saved = JSON.parse(readPrivateStateFile(manifest, 16384)) as Checkpoint
-    if (saved.version !== 1 || saved.agentId !== s.agentId || saved.sessionId !== s.sessionId
-      || saved.engine !== s.engine || !previousFileSafe(saved.file) || !saved.file.startsWith(key + '-')) {
-      throw new Error('The saved checkpoint does not match this harness.')
+    const names = new Set(readdirSync(this.directory)), own = [this.key(s), this.key(s, s.codexHome ?? null)]
+    const files: string[] = [], owner = JSON.stringify([s.agentId, s.sessionId])
+    for (const name of this.owners.keys()) if (!names.has(name)) this.owners.delete(name)
+    for (const name of names) {
+      const [, key, screen] = /^([a-f0-9]{64})(\.screen)?\.json$/.exec(name) ?? []
+      // A screen goes with its manifest. One alone is a save that failed between the two.
+      if (!key || (screen && names.has(`${key}.json`))) continue
+      const mine = own.includes(key), path = join(this.directory, name)
+      if (!mine && (this.owners.get(name) ?? owner) !== owner) continue
+      let saved: Checkpoint | null = null
+      try { saved = JSON.parse(readPrivateStateFile(path, screen ? undefined : 16384)) as Checkpoint } catch (e) {
+        // Another agent's unreadable file does not stop this one's purge.
+        if (mine && !screen) throw e
+      }
+      const matches = saved?.agentId === s.agentId && saved.sessionId === s.sessionId
+      if (!matches && !mine) {
+        if (saved) this.owners.set(name, JSON.stringify([saved.agentId, saved.sessionId]))
+        continue
+      }
+      if (screen) { files.push(path); continue }
+      if (!saved || !matches || saved.version !== 1 || !previousFileSafe(saved.file) || !saved.file.startsWith(key + '-')) {
+        throw new Error('The saved checkpoint does not match this harness.')
+      }
+      // The manifest last: it is what finds the others when a purge stops in between.
+      files.push(...[`${key}.screen.json`, saved.file].map(file => join(this.directory, file)).filter(existsSync), path)
     }
-    const history = join(this.directory, saved.file)
-    return [...files, ...(existsSync(history) ? [history] : []), manifest]
+    return files
+  }
+
+  /** What a save replaced, once its own manifest is there. Under an earlier release's key ([from] is not [key]) the
+   *  draft is kept when this save had none, and the manifest goes last, so a purge finds what could not be removed. */
+  private async removeReplaced(previous: Checkpoint, from: string, key: string): Promise<void> {
+    if (!previousFileSafe(previous.file)) return
+    if (from !== key) {
+      const screen = join(this.directory, `${from}.screen.json`), kept = join(this.directory, `${key}.screen.json`)
+      if (existsSync(screen) && !existsSync(kept)) await rename(screen, kept)
+      await rm(screen, { force: true })
+    }
+    await rm(join(this.directory, previous.file), { force: true })
+    if (from !== key) await rm(join(this.directory, `${from}.json`), { force: true })
   }
 
   async save(s: RegisteredSession, options: { screen?: string | null } = {}): Promise<void> {
@@ -165,10 +209,12 @@ export class SessionCheckpointStore {
     const temporary = join(this.directory, `${file}.tmp`)
     const destination = join(this.directory, file)
     let committed = false
-    let previous: Checkpoint | null = null
+    let previous: Checkpoint | null = null, previousKey = key
     try {
-      try { previous = JSON.parse(readPrivateStateFile(manifest, 16384)) as Checkpoint } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+      previous = this.manifest(key)
+      if (!previous && s.codexHome) {
+        previousKey = this.key(s, s.codexHome)
+        previous = this.manifest(previousKey)
       }
       let source = s.transcriptPath ?? (s.engine === 'pi' && s.sessionId
         ? await findResumedTranscript('pi', s.sessionId, { cwd: s.cwd ?? undefined }) : null)
@@ -221,8 +267,9 @@ export class SessionCheckpointStore {
           before = await input.stat({ bigint: true }).catch(() => { throw new IdentityReadUnavailable('the source transcript became unreadable') })
           authority!.verify(nativeFileKey(before))
           // Older manifests did not bind a copied descriptor. Rebuild those once;
-          // subsequent quiet exits can reuse this exact, completely saved incarnation.
-          if (previous?.version === 1 && previous.source === source && previous.sourceKey === nativeFileKey(before)
+          // subsequent quiet exits can reuse this exact, completely saved incarnation. One under an earlier release's
+          // key is rebuilt once too: reused there, it would be left behind when the row changes home.
+          if (previous?.version === 1 && previousKey === key && previous.source === source && previous.sourceKey === nativeFileKey(before)
             && previous.sourceSize === Number(before.size) && previous.sourceCtime === String(before.ctimeNs)
             && previousPath && reusableCheckpointFile(previousPath, previousFile) && previousFile?.size === Number(before.size)) {
             authority!.verify(nativeFileKey(before))
@@ -260,9 +307,7 @@ export class SessionCheckpointStore {
       // Publish only after data is durable. A failed save keeps the preceding checkpoint intact.
       atomicWriteJson(manifest, checkpoint, 'trust')
       committed = true
-      if (previous?.file && previous.file !== file && previousFileSafe(previous.file)) {
-        await rm(join(this.directory, previous.file), { force: true }).catch(() => {})
-      }
+      if (previous) await this.removeReplaced(previous, previousKey, key).catch(() => {})
     } catch (error) {
       if (error instanceof SessionCheckpointError || (error as { code?: unknown } | null)?.code === 'IDENTITY_UNAVAILABLE') throw error
       throw new SessionCheckpointError('Could not back up this conversation to disk. Check free space and try again; its existing history is kept.')

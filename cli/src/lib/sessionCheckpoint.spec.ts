@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { conversationKey } from './conversationIdentity.js'
 import { reusableCheckpointFile, SessionCheckpointStore } from './sessionCheckpoint.js'
 import { registry, type RegisteredSession } from './registry.js'
+import * as secureState from './secureState.js'
 import { sqliteReadAll } from './sqliteRead.js'
 import { env } from '../config/env.js'
 import { piSessionFolder } from './sessionSearch/externals/pi.js'
@@ -437,6 +438,31 @@ it('purges what an earlier release saved in a home the harness has left, and not
   expect((await readdir(directory)).sort()).toEqual([...others, `${'0'.repeat(64)}.json`].sort())
 })
 
+it('removes nothing a replaced manifest names outside the checkpoints', async () => {
+  const [, , name] = await earlierRelease(row)
+  const saved = JSON.parse(await readFile(join(directory, name), 'utf8'))
+  await writeFile(join(root, 'project.txt'), 'project files stay')
+  await writeFile(join(directory, name), JSON.stringify({ ...saved, file: '../project.txt' }))
+  await store.save(row)
+  expect(await readFile(join(root, 'project.txt'), 'utf8')).toBe('project files stay')
+  expect(await readdir(directory)).toContain(name)
+})
+
+it('reads another harness\'s checkpoint once, however often each one\'s files are asked for', async () => {
+  const other = { ...row, agentId: 'another-agent' }
+  const [, , name] = await earlierRelease(other)
+  await earlierRelease(row)
+  await moveToB()
+  expect(store.deletionFiles(row)).toHaveLength(3)
+  const read = vi.spyOn(secureState, 'readPrivateStateFile')
+  expect(store.deletionFiles(row)).toHaveLength(3)
+  expect(read.mock.calls.filter(([path]) => path.endsWith(name))).toEqual([])
+  // The other's own are found all the same, and one that has gone is forgotten.
+  expect(store.deletionFiles({ ...other, codexHome: null })).toHaveLength(3)
+  for (const path of store.deletionFiles(row)) await rm(path)
+  expect(store.deletionFiles(row)).toEqual([])
+})
+
 it('refuses to purge a checkpoint of this harness it cannot read, or one that names another file', async () => {
   const [, , name] = await earlierRelease(row)
   const saved = await readFile(join(directory, name), 'utf8')
@@ -450,9 +476,11 @@ it('refuses to purge a checkpoint of this harness it cannot read, or one that na
 })
 
 it('keeps a Claude Code checkpoint under the key earlier releases gave it', async () => {
-  await store.save({ ...row, agentId: 'agent', engine: 'claude', codexHome: null, sessionId: '', transcriptPath: null }, { screen: 'unsent work' })
+  const claude: RegisteredSession = { ...row, agentId: 'agent', engine: 'claude', codexHome: null, sessionId: '', transcriptPath: null }
+  await store.save(claude, { screen: 'unsent work' })
   // sha256 of ["agent","claude",null,""]
   expect(await readdir(directory)).toContain('d02fdbbce44821a3db6a506aa7c1e9fe8bda32de1990d62e471bd1c27f5612f3.json')
+  expect(store.deletionFiles(claude)).toHaveLength(2)
 })
 
 it('still tells one conversation\'s copies in two homes apart', async () => {
