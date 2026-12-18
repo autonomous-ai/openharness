@@ -12,6 +12,7 @@ import { RequestStore, type QueuedRequest } from './requestStore.js'
 import { ConsentStore } from './consentStore.js'
 import { rosterGrants } from '../sharing/rosterGrants.js'
 import { RosterStore } from './rosterStore.js'
+import { memberDeskTabId } from './sharedDirectory.js'
 import { NoticeStore } from './noticeStore.js'
 import { HELLO_RETRY_MS, PULL_BACKOFF_MS, PULL_RETRY_MS, RELAY_TAKEOVER_MS, RELAY_TAKEOVER_WINDOW_MS, RETRY_MS, SharedTabs as Service, type SharedNotice, type SharedTabsDeps } from './sharedTabs.js'
 import { FakeBackend, ok, resign, shareIdOf, type Pane } from './sharedTabsFixtures.js'
@@ -2015,6 +2016,66 @@ describe('trusting the owner again without a new invitation', () => {
     expect(await w.bob.shared.untrusted()).toEqual([{ sharedTabId: id, ownerEmail: 'alice@x.io' }])
     w.backend.down = true
     await expect(w.bob.shared.untrusted()).rejects.toMatchObject({ code: 'SHARES_UNAVAILABLE' })
+  })
+})
+
+// `harness new --tab` refuses a shared tab (#5656): one missing from a list that looks whole would put a harness in front
+// of another account with no one asked.
+describe('the desk tabs shared with other accounts', () => {
+  it('lists the desk tab of every shared tab, either way round, held here or not', async () => {
+    const w = world()
+    const id = await share(w)
+    // Shared with no one yet: an invitation waits, and whoever takes it sees every harness of the tab.
+    await w.alice.shared.invite(id, ['bob@y.io'], 7)
+    await w.alice.shared.untrusted()
+    expect(w.alice.shared.listedDeskTabs()).toEqual(['tab-1'])
+    // Another of Alice's computers, which holds no roster of it.
+    const laptop = w.make('m9-alice', 'u-alice', 'alice@x.io')
+    await laptop.shared.untrusted()
+    expect(laptop.shared.rosters()).toEqual([])
+    expect(laptop.shared.listedDeskTabs()).toEqual(['tab-1'])
+    // A member, whose computer lost the owner's key and so holds no roster either.
+    await w.bob.shared.accept((await w.bob.shared.invites())[0].id)
+    w.bob.store.forget(id)
+    await w.bob.shared.untrusted()
+    expect(w.bob.shared.rosters()).toEqual([])
+    expect(w.bob.shared.listedDeskTabs()).toEqual([memberDeskTabId(id)])
+    const carol = w.make('m0-carol', 'u-carol', 'carol@z.io')
+    await carol.shared.untrusted()
+    expect(carol.shared.listedDeskTabs()).toEqual([])
+  })
+
+  it('says it does not know them before a read, and when the backend lists a share that names no tab', async () => {
+    const w = world()
+    await share(w)
+    expect(w.alice.shared.listedDeskTabs()).toBeNull()
+    const [listed] = ((await w.alice.deps.backend('GET', '/api/agent-messages/shares')).body.data as { shares: Record<string, unknown>[] }).shares
+    let shares: unknown[] = []
+    const reader = new SharedTabs({ ...w.alice.deps, backend: async () => ok({ shares }) })
+    for (const bad of ['nonsense', { ...listed, sharedTabId: 'no id' }, { ...listed, sharedTabId: 'b'.repeat(24), tabId: undefined }]) {
+      shares = [listed, bad]
+      // The windows read on with what can be read, as before.
+      expect(await reader.untrusted()).toEqual([])
+      expect(reader.listedDeskTabs()).toBeNull()
+    }
+    shares = [listed]
+    await reader.untrusted()
+    expect(reader.listedDeskTabs()).toEqual(['tab-1'])
+  })
+
+  it('keeps the newest of two reads at once, whichever answers last', async () => {
+    const w = world()
+    const before = await w.alice.deps.backend('GET', '/api/agent-messages/shares')
+    await share(w)
+    const after = await w.alice.deps.backend('GET', '/api/agent-messages/shares')
+    const answers: Array<(reply: typeof before) => void> = []
+    const reader = new SharedTabs({ ...w.alice.deps, backend: () => new Promise((answer) => { answers.push(answer) }) })
+    const older = reader.untrusted(), newer = reader.untrusted()
+    answers[1](after)
+    await newer
+    answers[0](before)
+    await older
+    expect(reader.listedDeskTabs()).toEqual(['tab-1'])
   })
 })
 

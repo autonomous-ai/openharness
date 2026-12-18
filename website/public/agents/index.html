@@ -292,7 +292,7 @@ harness new codex --machine mini ~/code/app --name train -- "Run the training sc
       <tr><td><code>harness_list</code></td><td><code>all?</code></td><td><code>harness ps</code></td></tr>
       <tr><td><code>harness_start</code></td><td><code>task</code>, <code>name</code>, <code>folder?</code> or
         <code>project?</code> (a new project for scratch or new work), <code>agent?</code> (<code>claude</code> or
-        <code>codex</code>), <code>machine?</code></td><td><code>harness new</code></td></tr>
+        <code>codex</code>), <code>machine?</code>, <code>tab?</code></td><td><code>harness new</code></td></tr>
       <tr><td><code>harness_wait</code></td><td><code>names</code>, <code>any?</code>, <code>timeout_seconds?</code>
         (120 by default, 600 at most; if they are still working, call it again)</td><td><code>harness wait</code></td></tr>
       <tr><td><code>harness_read</code></td><td><code>name</code>, <code>chars?</code></td><td><code>harness show</code></td></tr>
@@ -321,10 +321,11 @@ harness new codex --machine mini ~/code/app --name train -- "Run the training sc
       person.</li>
     <li>Never ask another harness to publish, deploy, delete or push. Those are the person's to ask for.</li>
     <li>Close what you started once you have its answer.</li>
-    <li>An agent may have at most 8 live harnesses it started, and start 20 in 10 minutes. A harness another agent
-      started may not start harnesses itself: it does the work itself, or says in its answer what else is needed.
-      Each machine allows 40 live harnesses started by agents. Every limit refuses with a message; do not work around
-      it.</li>
+    <li>An agent may start 20 harnesses in 10 minutes. A tab holds 128 harnesses, and a full one refuses the start:
+      close one of yours in it, or open the new one in another tab with
+      <code>harness new … --tab "&lt;name&gt;"</code>. A harness another agent started may not start harnesses itself:
+      it does the work itself, or says in its answer what else is needed. Every limit refuses with a message; do not
+      work around it.</li>
     <li>Harness cleans up after agents: closing a harness closes the harnesses it started, and one another agent
       started is closed once it has sat idle 30 minutes after its last answer, unless the person typed into it. Its
       conversation is kept, and <code>harness show</code> still reads its answer.</li>

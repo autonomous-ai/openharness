@@ -292,7 +292,7 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - When it shows: before `voice.end`.
 - What happens: batch path at once, on the whole clip so far. Later chunks go straight to it, so long clips upload in segments while he talks, as today. No partials are shown.
 
-**Socket drops mid-turn, or an `error` frame (other than quota/rate)**
+**Socket drops mid-turn, or an `error` frame other than the daily limit (`VOICE_QUOTA_UNAVAILABLE` included: the batch post may well get its own reserve)**
 - When it shows: while he speaks.
 - What happens: batch path at once, from the last confirmed offset, with later chunks fed to it as they come. The confirmed words stay white; the rest turn grey.
 
@@ -329,6 +329,10 @@ Pro ◀──voice.transcript (as today)── daemon ◀──{done, text}─�
 - What happens: today's handling. The Pro drops the voice on the new daemon's frames. The backend stream idles out in 15 s, uncharged.
 
 **"Trustworthy" in one line:** a whole (not partial) `done` arrived within 2.5 s.
+
+**A quiet press costs its seconds.** Today a recording under 1 s that the gate heard nothing in is never uploaded. A stream has already sent it, and a whole `done` pays all its audio. So an accidental half-second press on the Pro now costs half a second, and its `voice turn` line says `sent=1`. Accepted: the Pro's Talk is a deliberate tap.
+
+**After a takeover,** the batch path uploads even a short quiet tail when words were already confirmed, so the last interim word is not dropped. That is an option of `VoiceSegments`, off by default, so other turns are unchanged.
 
 **No double send:** the agent gets text only from `answerVoice()`, once, as today. Partials are display-only and never reach the agent.
 

@@ -69,6 +69,17 @@ describe('cabled voice transcription', () => {
     expect((options?.body as Buffer).includes(Buffer.from('WAVE'))).toBe(true)
   })
 
+  // #5666: a Pro's Talk turn streams to the backend's socket, the token as its first subprotocol and never in the URL.
+  it('the stream\'s dial: the backend socket with the turn\'s language, rate and environment, and the core\'s sign-in', async () => {
+    const { host } = setup()
+    const dial = host.voiceStreamDial('vi', 16000)
+    expect(dial?.url).toBe('wss://api.example.test/api/voice-stream-ws?lang=vi&sr=16000&autonomousEnv=prod')
+    await expect(dial?.token({ force: true, failedToken: 'old' })).resolves.toBe('test-access-token')
+    expect(auth.accessToken).toHaveBeenCalledWith({ force: true, failedToken: 'old' })
+    auth.session = null
+    expect(host.voiceStreamDial('vi', 16000)).toBeUndefined()
+  })
+
   it('asks for the fallback with fallback=1, and reads whether the answer offers one (#5574)', async () => {
     const { host, fetchMock } = setup()
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ success: true, data: { transcript: '', fallback: true } }),

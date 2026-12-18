@@ -22,6 +22,7 @@
  * - `history`: the windows' log of a tab.
  * - `started`: another machine's record of a harness it started here, for the agent client's limits and depth
  *   (agentClient/ledger.ts). It lets no one message anyone: only sharing a tab does.
+ * - `start_outcome`: from `harness new` on this machine, how it went with its tab, as one word for the log (startLog.ts).
  * - `shares` and `share_*`: tabs shared with other accounts (sharedTabs.ts), from the owner's windows, only while it is
  *   awake; `tab_pub`, this machine's key for a shared tab's roster, from the owner's other machines; `tab_pin`, a
  *   shared tab's owner key and roster as this machine holds them, and `tab_pin_changed`, that another machine took one,
@@ -82,6 +83,7 @@ import { SharedTabs } from './sharedTabs.js'
 import { carries, checkHandedOver, cleanText, fitsRequest, RateCounter, statusCode, wireMessage, type TabContext } from './tabDelivery.js'
 import { Ledger, ledgerPath, parseStarted } from '../agentClient/ledger.js'
 import { watchSettingFile } from './settingWatch.js'
+import { isStartWord, startLogLine } from './startLog.js'
 import { ActivityIn, ActivityOut, type ActivityNow, type ActivityState } from './tabActivity.js'
 import { cleanSummary } from '../lib/activitySummary.js'
 import { VERSION } from '../version.js'
@@ -3051,13 +3053,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         const me = await signedInAs()
         // `api: 2` tells a window this daemon sends `shared_tabs_changed`; `tabId` is the desk tab of a roster this account owns.
         const invites = await shared.invites(), untrusted = await shared.untrusted()
+        // Left out when it is not known, never a list that only looks whole: `harness new --tab` then refuses (#5656).
+        const deskTabs = shared.listedDeskTabs()
         // `pendingInvites` carries the ids that revoke an invitation, which only the owner's shares list.
         return { api: 2, version: VERSION, me: { accountId: me.accountId, email: me.email, machineId: me.machineId },
           rosters: shared.rosters().map((r) => {
             const own = r.owner.accountId === me.accountId
             return { ...r, tabId: own ? shared.deskTab(r.sharedTabId) : null, pendingInvites: own ? shared.pendingInvites(r.sharedTabId) : [] }
           }),
-          invites, alerts: rosters.alerts(), pending: shared.pending(), notices: shared.notices(), untrusted, activity: activityIn.snapshot(now()) }
+          invites, alerts: rosters.alerts(), pending: shared.pending(), notices: shared.notices(), untrusted, ...(deskTabs ? { deskTabs } : {}), activity: activityIn.snapshot(now()) }
       }
     }
   }
@@ -3142,8 +3146,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
         if (!asker.owner) throw new MessageError('OWNER_REQUIRED')
         // A pane is only this machine's to name, and `show`'s name only this machine's CLI to resolve; a hand-over, its
         // status and its names are another machine's daemon's to ask, over the relay, never a process here's.
-        const fromHere = ['send', 'keys', 'resolve'].includes(String(payload.action))
-        if (['send', 'keys', 'resolve', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
+        const fromHere = ['send', 'keys', 'resolve', 'start_outcome'].includes(String(payload.action))
+        if (['send', 'keys', 'resolve', 'start_outcome', 'deliver', 'press_keys', 'status', 'status_changed', 'who', 'started', 'tab_pub', 'tab_pin', 'tab_pin_changed', 'tab_keychange'].includes(String(payload.action)) && asker.local !== fromHere) {
           throw new MessageError(fromHere ? 'LOCAL_ONLY' : 'REMOTE_ONLY')
         }
         // The person's own windows, here or over the relay, manage shared tabs; another of the owner's machines asks
@@ -3165,6 +3169,11 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
           case 'status_changed': return statusChanged(payload, asker.machine?.machineId)
           case 'who': return whoAre(payload)
           case 'started': return started(payload, asker)
+          // How a `harness new` here went with its tab, for this daemon's log: a word of its list, or nothing (startLog.ts).
+          case 'start_outcome':
+            if (!isStartWord(payload.word)) return unknownAction()
+            console.log(startLogLine(payload.word))
+            return { ok: true }
           // From a pane here, or another of the owner's machines over the relay: `tell` tells them apart.
           case 'tell': return tell(payload, asker)
           // A file sent with a message: from `harness send --file` in a pane here before its `send` (command.ts), or from
