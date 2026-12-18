@@ -89,5 +89,6 @@ core review.
 
 ## Order and platforms
 
-It merges after #5642, which makes the backend's number 128. Until then test 5 fails on this branch. Same on macOS, Linux and
+The branch is built on #5642 (`1fa9c14b19`), where the backend's number is already 128 (Ken, 2026-12-18). The pull request
+stays a draft against main until #5642 merges, then rebases on main. Same on macOS, Linux and
 Windows; tested on macOS here and in CI on Linux.
