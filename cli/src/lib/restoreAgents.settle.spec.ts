@@ -276,6 +276,26 @@ describe.each(['claude', 'codex'] as const)('a home still pending: %s', name => 
     for (const launched of Object.values(never)) expect(launched).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['still there', { dead: false }, true], ['not readable', 'unknown', true], ['dead', { dead: true }, false], ['gone', 'gone', false],
+  ] as const)('it ends as stopped whatever its pane is by then, and only while no engine is in it: %s', async (_which, pane, alive) => {
+    await underway()
+    const ended = gate()
+    type Retain = NonNullable<Parameters<typeof restoreAgents>[0]['retainStopped']>
+    const retainStopped = vi.fn<Retain>(async () => { ended.open(); return { state: 'confirmed', entry: null } })
+    const paneState = vi.fn().mockResolvedValueOnce({ dead: false, engineExit: 1 }).mockResolvedValue(pane)
+    const probeProcess = vi.fn(async (): Promise<typeof engine | null> => null)
+    const w = watch({ ...launches(), retainStopped, probeProcess, paneState })
+    await restoreAgents(w.deps)
+    await Promise.race([ended.reached, w.finished])
+    expect(retainStopped).toHaveBeenCalledOnce()
+    const [, kept, authority] = retainStopped.mock.calls[0]!
+    expect(kept).toBe(alive)
+    await expect(authority!.refresh!()).resolves.toBeUndefined()
+    probeProcess.mockResolvedValue(engine)
+    await expect(authority!.refresh!()).rejects.toThrow('the previous engine is not confirmed stopped')
+  })
+
   it('a pane that is gone leaves it saved in its own home, and starts nothing', async () => {
     await underway()
     const never = launches(), retainStopped = vi.fn(async (_row: RegisteredSession) => ({ state: 'confirmed' as const, entry: null }))
