@@ -2663,8 +2663,9 @@ async function fallbackRegister(input, engine, tmuxPane) {
         : s.processIdentity?.startMarker === process.identity.startMarker)
     let existingIndex = sessions.findIndex(sameRuntime)
     // A restart into another home takes the process off the row before it stops the engine, so a daemon that ended then
-    // left a row only its pane and its conversation can tell. Taken for a stranger, the agent lost its id.
-    if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === engine && s.sessionId === sessionId
+    // left a row only its pane can tell, whatever conversation the engine is in by now. Taken for a stranger, the agent
+    // lost its id.
+    if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === engine
       && !s.processIdentity && pendingHome(s) && onRoute(s))
     // An engine typed into a terminal is that terminal's agent from then on, as the daemon adopts it
     // (registry.adoptEngine): the same agent, its name and its tile, now this engine's. Taken for a
