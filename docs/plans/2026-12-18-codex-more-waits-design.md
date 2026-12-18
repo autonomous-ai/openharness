@@ -19,7 +19,7 @@ person.
 ## Non-goals
 
 - The launch gap (#5479 Q2) stays: no source here waits before the conversation binds.
-- No core change. Nothing under `cli/src/core/` names a kind.
+- Nothing under `cli/src/core/` changes, and nothing there names a kind. The core loads the lists the kind joins.
 - No account, backend selection or cloud flow is exercised.
 
 ## Anti-goals
