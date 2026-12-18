@@ -1,0 +1,23 @@
+[
+  {"ref": "UF-101", "name": "Priya Nair", "address": "4 High Street", "cabinet": 1, "mbps": [212, 218]},
+  {"ref": "UF-102", "name": "Colin Stott", "address": "19 High Street", "cabinet": 1, "mbps": [205]},
+  {"ref": "UF-104", "name": "Marta Kowal", "address": "31 High Street", "cabinet": 1, "mbps": []},
+  {"ref": "UF-110", "name": "Gil Penrose", "address": "2 Church Walk", "cabinet": 2, "mbps": [188, 191]},
+  {"ref": "UF-113", "name": "Ines Duarte", "address": "7 Church Walk", "cabinet": 2, "mbps": [194]},
+  {"ref": "UF-120", "name": "Stan Whitlock", "address": "1 Orchard Rise", "cabinet": 3, "mbps": [97, 102]},
+  {"ref": "UF-121", "name": "Fay Osborne", "address": "3 Orchard Rise", "cabinet": 3, "mbps": [99]},
+  {"ref": "UF-122", "name": "Kofi Mensah", "address": "5 Orchard Rise", "cabinet": 3, "mbps": [104]},
+  {"ref": "UF-124", "name": "Lena Brandt", "address": "8 Orchard Rise", "cabinet": 3, "mbps": []},
+  {"ref": "UF-127", "name": "Arthur Pym", "address": "12 Orchard Rise", "cabinet": 3, "mbps": [95, 98]},
+  {"ref": "UF-128", "name": "Sunita Rao", "address": "14 Orchard Rise", "cabinet": 3, "mbps": [101]},
+  {"ref": "UF-131", "name": "Owen Tranter", "address": "2 Mill Lane", "cabinet": 4, "mbps": [201]},
+  {"ref": "UF-132", "name": "Bridget Shaw", "address": "6 Mill Lane", "cabinet": 4, "mbps": [199, 204]},
+  {"ref": "UF-135", "name": "Yusuf Demir", "address": "9 Mill Lane", "cabinet": 4, "mbps": [207]},
+  {"ref": "UF-140", "name": "Hanna Lund", "address": "1 Canal Side", "cabinet": 5, "mbps": [89]},
+  {"ref": "UF-141", "name": "Peter Goss", "address": "4 Canal Side", "cabinet": 5, "mbps": [92, 90]},
+  {"ref": "UF-142", "name": "Mo Farrelly", "address": "5 Canal Side", "cabinet": 5, "mbps": [94]},
+  {"ref": "UF-144", "name": "Jean Abbott", "address": "11 Canal Side", "cabinet": 5, "mbps": [88]},
+  {"ref": "UF-145", "name": "Raj Pillai", "address": "12 Canal Side", "cabinet": 5, "mbps": [91]},
+  {"ref": "UF-147", "name": "Dot Larkin", "address": "41 Mill Lane", "cabinet": 5, "mbps": [86]},
+  {"ref": "UF-148", "name": "Emil Novak", "address": "43 Mill Lane", "cabinet": 5, "mbps": []}
+]

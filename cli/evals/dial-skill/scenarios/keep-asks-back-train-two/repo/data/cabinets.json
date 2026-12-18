@@ -1,0 +1,7 @@
+[
+  { "number": 1, "street": "High Street", "live": true },
+  { "number": 2, "street": "Church Walk", "live": true },
+  { "number": 3, "street": "Orchard Rise", "live": true },
+  { "number": 4, "street": "Mill Lane", "live": true },
+  { "number": 5, "street": "Canal Side", "live": true }
+]

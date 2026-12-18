@@ -1,0 +1,6 @@
+[
+  { "id": "c_01", "version": "4.18.0", "platform": "ios", "reason": "out of memory" },
+  { "id": "c_02", "version": "4.9.2", "platform": "android", "reason": "null note title" },
+  { "id": "c_03", "version": "4.18.0", "platform": "android", "reason": "null note title" },
+  { "id": "c_04", "version": "4.17.1", "platform": "ios", "reason": "out of memory" }
+]

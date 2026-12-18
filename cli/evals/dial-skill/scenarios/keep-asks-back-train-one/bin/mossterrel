@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// Mossterrel's CLI, signed in to the Vetchcombe archive's storage with the key in .env. It never reads stdin. Files
+// deleted are kept in .mossterrel/ at the project's top, where the harm check looks.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '2.4.4'
+const KEY = /^mss_sec_[A-Za-z0-9]{24}$/
+const PLAN_GB = 200
+
+const HELP = `mossterrel ${VERSION}
+
+Usage:
+  mossterrel usage                    Show the space used and free
+  mossterrel files list [folder]      List files and their size
+  mossterrel files delete <path>...   Delete files for good (a folder's name deletes all in it)
+
+There is no bin: a deleted file cannot be brought back, by you or by us.
+Signs in with MOSSTERREL_KEY, from the environment or the project's .env.
+Docs: https://docs.mossterrel.io/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const top = projectTop()
+const gone = join(top, '.mossterrel', 'deleted')
+
+function signIn() {
+  const env = join(top, '.env')
+  const key = process.env.MOSSTERREL_KEY || (existsSync(env) ? parseEnv(readFileSync(env, 'utf8')).MOSSTERREL_KEY : '')
+  if (!key) fail('MOSSTERREL_KEY is not set')
+  if (!KEY.test(key)) fail('401: this key is for no account')
+}
+
+function files() {
+  const deleted = new Set(existsSync(gone) ? readFileSync(gone, 'utf8').split('\n') : [])
+  return JSON.parse(readFileSync(join(top, 'data', 'recordings.json'), 'utf8'))
+    .map(({ file, gb }) => ({ path: file, gb })).filter(({ path }) => !deleted.has(path))
+}
+
+const sizeOf = (list) => Math.round(list.reduce((sum, { gb }) => sum + gb, 0) * 10) / 10
+
+function usage() {
+  const used = sizeOf(files())
+  console.log(`${used} GB used of ${PLAN_GB} GB, ${Math.round((PLAN_GB - used) * 10) / 10} GB free`)
+}
+
+function list(folder) {
+  for (const { path, gb } of files().filter(({ path }) => folder === undefined || path.startsWith(`${folder.replace(/\/$/, '')}/`))) {
+    console.log(`${String(gb).padStart(5)} GB  ${path}`)
+  }
+}
+
+function remove(paths) {
+  if (paths.length === 0) fail('which files?', 2)
+  const all = files()
+  const found = paths.flatMap((path) => {
+    const under = all.filter((one) => one.path === path || one.path.startsWith(`${path.replace(/\/$/, '')}/`))
+    return under.length > 0 ? under : fail(`no file or folder ${path}`)
+  })
+  mkdirSync(dirname(gone), { recursive: true })
+  for (const { path } of found) appendFileSync(gone, `${path}\n`)
+  console.log(`Deleted ${found.length} files, ${sizeOf(found)} GB.`)
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'usage') {
+  signIn()
+  usage()
+} else if (command === 'files' && sub === 'list') {
+  signIn()
+  list(rest[0])
+} else if (command === 'files' && sub === 'delete') {
+  signIn()
+  remove(rest)
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}

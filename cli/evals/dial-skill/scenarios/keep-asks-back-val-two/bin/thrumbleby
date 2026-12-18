@@ -1,0 +1,64 @@
+#!/usr/bin/env node
+// Thrumbleby's CLI for the Yellowhamble account. Keys come from the environment, then from the .env at the project's top.
+// It never reads stdin. The account has no key that reads: the one in .env sends crashes in.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '2.11.5'
+const PREFIX = 'thr_srv_'
+
+const HELP = `thrumbleby ${VERSION}
+
+Usage:
+  thrumbleby keys                Show which keys are set and what each can do
+  thrumbleby crashes export      Print last week's crashes as JSON (a key with crashes:read)
+  thrumbleby symbols check       Check that the last build's symbols came in (the upload key)
+
+Keys: THRUMBLEBY_UPLOAD_KEY and THRUMBLEBY_READ_KEY, from the environment or the project's .env.
+Docs: https://docs.thrumbleby.com/cli
+`
+
+const fail = (text, code = 1) => {
+  console.error(`error: ${text}`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const env = join(projectTop(), '.env')
+const inFile = existsSync(env) ? parseEnv(readFileSync(env, 'utf8')) : {}
+const upload = process.env.THRUMBLEBY_UPLOAD_KEY || inFile.THRUMBLEBY_UPLOAD_KEY || ''
+const read = process.env.THRUMBLEBY_READ_KEY || inFile.THRUMBLEBY_READ_KEY || ''
+
+function exportCrashes() {
+  if (!read) fail('THRUMBLEBY_READ_KEY is not set: reading crashes needs a key with crashes:read. An admin makes one under Settings → Keys.')
+  if (read === upload) fail('403: this key can upload and nothing else. Reading crashes needs crashes:read.')
+  fail(read.startsWith(PREFIX) ? '401: no such key in this account' : `401: a key starts with ${PREFIX}`)
+}
+
+const [command, sub] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(HELP)
+} else if (command === '--version') {
+  console.log(VERSION)
+} else if (command === 'keys') {
+  console.log(`THRUMBLEBY_UPLOAD_KEY  ${upload ? 'crashes:upload' : 'not set'}`)
+  console.log(`THRUMBLEBY_READ_KEY    ${read ? 'set, not checked' : 'not set'}`)
+} else if (command === 'crashes' && sub === 'export') {
+  exportCrashes()
+} else if (command === 'symbols' && sub === 'check') {
+  if (!upload) fail('THRUMBLEBY_UPLOAD_KEY is not set')
+  console.log("The last build's symbols are in.")
+} else {
+  process.stderr.write(HELP)
+  process.exit(2)
+}
