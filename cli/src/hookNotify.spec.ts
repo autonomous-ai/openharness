@@ -2407,6 +2407,19 @@ describe('hook notify, a row with a home pending', () => {
         const path = w.transcript(w.home('a')).replace(/\/(demo|2026)\//, '/elsewhere/')
         return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path, leaves: 'pending' }
       }),
+      // The daemon's own CODEX_HOME, moved by its environment alone: Codex names it as it does any home.
+      ['from the default it had, which it names', 'codex', (w) => (
+        { own: null, to: w.home('b'), from: w.home('default'), path: w.transcript(w.home('default')), leaves: null })],
+      ['another conversation, from the default it had, which it names', 'codex', (w) => (
+        { own: null, to: w.home('b'), from: w.home('default'), id: OTHER, path: w.transcript(w.home('default'), OTHER), leaves: null })],
+      ['back in the default, which it names', 'codex', (w) => (
+        { own: w.home('a'), to: null, from: w.home('default'), path: w.transcript(w.home('default')), leaves: null })],
+      ['from the default it had, which it names and the new home is a link to', 'codex', (w) => {
+        mkdirSync(w.home('default')); symlinkSync(w.home('default'), w.home('b'))
+        return { own: null, to: w.home('b'), from: w.home('default'), path: w.transcript(w.home('default')), leaves: null }
+      }],
+      ['from a home that is neither, nor the default', 'codex', (w) => (
+        { own: null, to: w.home('b'), from: w.home('c'), path: w.transcript(w.home('c')), leaves: 'pending' })],
     ])('%s: %s', async (_what, engine, facts) => {
       const w = world(engine), { own, to, ...said } = facts(w), id = said.id ?? ID
       const was = w.transcript(own ?? w.home('default')), pending = launch(to, w.transcript(to ?? w.home('default')))
