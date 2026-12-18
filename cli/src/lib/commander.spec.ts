@@ -472,8 +472,9 @@ describe('CommanderMirror recap events', () => {
     // Generated + persisted → a programmatic client (agent.recent) sees it.
     expect(summarizeCalls).toBe(1)
     expect(mirror.recent('session-headless', 1)[0].recap).toBe('Scanned the LAN')
-    // But emit() stays device-gated: nothing rode the wire to a device that is not there.
-    expect(deviceFrames).toHaveLength(0)
+    // But emit() stays device-gated: no card for a device that is not there, only the turn's start, which stays on
+    // this computer for its devices' rows (#5681).
+    expect(deviceFrames.map((frame) => frame.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
   })
 
   it('without alwaysGenerate and no device, generates nothing (the original gate)', async () => {
