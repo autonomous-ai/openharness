@@ -6,7 +6,7 @@ import { projectDisplayName, type RegisteredSession } from '../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import { encodeTerminalLocal } from '../lib/terminalBinary.js'
 import { TerminalStreamManager } from '../lib/terminalStreamManager.js'
-import { markOf, type ChatEvent, type ChatPage } from './chat.js'
+import type { ChatEvent, ChatPage } from './chat.js'
 import { ChatLinks } from './chatLinks.js'
 import { ShareChat } from './chatLive.js'
 import { HarnessGrantStore, inviteSchema, writable, type ChatMark, type HarnessGrant } from './grants.js'
@@ -109,8 +109,7 @@ export class HarnessShareOwner {
   private readonly streams: ObserverStreams
   /** Write guests' streams, on the tool connection; read guests never reach it. */
   private readonly guests: GuestStreams
-  /** Share's chat lines, and the shared agents' Chat it follows for guests (#5676): none without a tool connection. */
-  private readonly chatLinks: ChatLinks | null
+  /** The shared agents' Chat Share follows for guests (#5676), on chat lines of its own: none without a tool connection. */
   private readonly chat: ShareChat | null
   /** The pass marking the grants still without a mark (`markMissing`), while it runs. */
   private marking: Promise<void> | null = null
@@ -151,9 +150,9 @@ export class HarnessShareOwner {
     })
     // Tool connections of their own, opened as the write guests' is, so the terminal path does not change.
     const toolLink = deps.toolLink
-    this.chatLinks = toolLink ? new ChatLinks({ connect: (handlers) => toolLink(handlers),
+    const chatLinks = toolLink ? new ChatLinks({ connect: (handlers) => toolLink(handlers),
       heard: (agentId, type, payload) => this.chat?.heard(agentId, type, payload), measure: this.measure }) : null
-    this.chat = this.chatLinks && new ShareChat({ links: this.chatLinks, now: this.now,
+    this.chat = chatLinks && new ShareChat({ links: chatLinks, now: this.now,
       sessionOf: (agentId) => this.sessionOf(agentId),
       laterShown: (agentId) => { const agent = deps.resolveAgent(agentId); return !!agent && laterSessionShown(agent) },
       push: (connId, agentId, events) => this.pushChat(connId, agentId, events) })
@@ -538,28 +537,29 @@ export class HarnessShareOwner {
    * Marks each of [grants] whose mark is not taken yet, or found no session: one read of each agent's transcript as it
    * stands now, for all of that agent's grants, saved only while each grant is as it was given (grants.ts `marked`,
    * `sessionMarked`). An agent Share cannot resolve, or a read that fails, leaves them as they are, to be marked later.
+   * Every agent is asked at once: ShareChat reads four at a time, one read for each agent whoever waits on it.
    */
   private async takeMarks(grants: readonly HarnessGrant[]): Promise<void> {
-    const links = this.chatLinks
-    if (!links) return
+    const chat = this.chat
+    if (!chat) return
     const byAgent = new Map<string, HarnessGrant[]>()
     for (const grant of grants) byAgent.set(grant.agentId, [...byAgent.get(grant.agentId) ?? [], grant])
-    for (const [agentId, theirs] of byAgent) {
-      if (!this.deps.resolveAgent(agentId)) continue
-      const mark = await markOf(links, this.sessionOf(agentId)).catch(() => null)
-      if (!mark) continue
+    await Promise.all([...byAgent].map(async ([agentId, theirs]) => {
+      if (!this.deps.resolveAgent(agentId)) return
+      const mark = await chat.markOf(agentId).catch(() => null)
+      if (!mark) return
       for (const grant of theirs) {
         if (grant.mark === null) this.deps.grants.marked(grant.id, grant.expiresAt, mark)
         // Every other grant here found no session: sessionMarked checks it again.
         else this.deps.grants.sessionMarked(grant.id, grant.expiresAt, mark)
       }
-    }
+    }))
   }
   /** The grants still to mark (saved before Chat, whose agent Share could not resolve, or whose mark found no session),
    *  one pass at a time: as Share starts, and every 30 s. A guest's open windows go on under the session it marks
    *  (`chatGoesOn`). */
   private markMissing(): void {
-    if (this.marking || !this.chatLinks) return
+    if (this.marking || !this.chat) return
     this.marking = this.takeMarks(this.deps.grants.unmarked(this.deps.machineId())).catch(ignore)
       .finally(() => { this.marking = null })
   }
