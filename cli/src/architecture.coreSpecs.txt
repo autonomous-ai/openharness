@@ -748,6 +748,7 @@ lib/registry.launchIdentity.spec.ts
 lib/registry.namesCost.spec.ts
 lib/registry.observation.spec.ts
 lib/registry.openclawLocal.spec.ts
+lib/registry.pendingHome.spec.ts
 lib/registry.persistence.spec.ts
 lib/registry.persistenceCost.spec.ts
 lib/registry.quarantine.spec.ts
