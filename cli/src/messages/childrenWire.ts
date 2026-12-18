@@ -69,11 +69,16 @@ export function childrenLine(answer: ChildrenAnswer, parents: Computer, self: st
   const started = counted.length === 0 ? ''
     : counted.length === 1 ? `It started ${harnesses} ${where(counted[0])}.`
       : `It started ${harnesses}: ${counted.map((c) => `${c.count}${c.more ? '+' : ''} ${where(c)}`).join(', ')}.`
-  // Names only, after one "on" (never "on A, on B", never "Counting here"): the apps say it the same on every device.
   const counting = answer.away.filter((c) => c.count === null)
-  if (counting.length) return [started, `Counting on ${counting.map((c) => c.name).join(', ')}…`].filter(Boolean).join(' ')
+  if (counting.length) return [started, countingLine(counting)].filter(Boolean).join(' ')
   // None counted while a computer did not answer: its harnesses may still run, as its own line says.
   return started || (answer.notAsked.length ? '' : 'Its harnesses have closed.')
+}
+
+/** Said while [computers] are counted. Names only, after one "on" (never "on A, on B", never "Counting here"): the apps
+ *  say it the same on every device. */
+export function countingLine(computers: readonly Computer[]): string {
+  return `Counting on ${computers.map((c) => c.name).join(', ')}…`
 }
 
 export function notAnsweredLine(computer: Computer): string {

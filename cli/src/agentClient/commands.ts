@@ -34,7 +34,7 @@ import { AgentClientError, openDaemon, whereFor, type Daemon, type Where } from 
 import { deskDoor, fullLine, fullTabs, place, placedLine, tabWord, type DeskDoor } from './deskTab.js'
 import { Ledger, ledgerPath, type Pending, type Started, type Told } from './ledger.js'
 import { lineByCode, messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
-import { childrenAnswerOf, childrenLine, CHILDREN_WAIT_MS, hasChildren, keepAnswerOf, notAnsweredLine, UNCHECKED_LINE, type ChildrenAnswer, type Computer, type KeepAnswer } from '../messages/childrenWire.js'
+import { childrenAnswerOf, childrenLine, CHILDREN_WAIT_MS, countingLine, hasChildren, keepAnswerOf, notAnsweredLine, UNCHECKED_LINE, type ChildrenAnswer, type Computer, type KeepAnswer } from '../messages/childrenWire.js'
 import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
 import { TELL_BY_CODE, TELL_OFF_TEXT } from '../messages/tell.js'
 import { sendPane } from '../messages/command.js'
@@ -2158,11 +2158,15 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       // An agent closes only what it started; the person, at a terminal, closes anything.
       if (o.caller && !t.yours) throw new AgentClientError('NOT_YOURS', `You did not start ${name}, so you may not close it. Only the person can.`)
       const anyway = s.env[VIA_MCP_ENV] === '1' ? 'now: true' : '--now'
+      const busy = (waiting: boolean) => new AgentClientError('WORKING',
+        `${name} is ${waiting ? 'waiting for the person' : 'working'}. Wait for it (${step(s.env, 'wait', onAway(name, away))}), or close it anyway with ${anyway}.`)
       // Idle with background commands still running is not done, and a close would end them (it ends the engine's whole
       // process tree). Refused here, not by the daemon: its idle close keeps its rule for the windows' Close.
       if (!flags.has('--now')) {
-        const { background } = await inspect(t)
+        const { screen, background } = await inspect(t)
         if (background) throw new AgentClientError('WORKING', `${name}: ${backgroundSaid(background)}; ${anyway} closes anyway`)
+        // The daemon's idle close refuses it anyway: refused before the person is asked what to do with its harnesses.
+        if (screen && screen !== 'idle') throw busy(screen === 'needs-input')
       }
       // The person's close only: an agent's target started none (the depth rule), so it asks nothing.
       const notKept = o.caller ? [] : await childrenChoice(s, o, t, name, flags)
@@ -2170,9 +2174,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       const reply = await t.daemon.request('agent_close', {
         agentId: t.frame.id, sessionId: t.frame.sessionId ?? '', createdAt: t.frame.createdAt ?? '', mode: flags.has('--now') ? 'now' : 'idle',
       }, 60_000)
-      if (reply.error === 'SESSION_NOT_IDLE') {
-        throw new AgentClientError('WORKING', `${name} is ${reply.activity === 'needs_input' ? 'waiting for the person' : 'working'}. Wait for it (${step(s.env, 'wait', onAway(name, away))}), or close it anyway with ${anyway}.`)
-      }
+      if (reply.error === 'SESSION_NOT_IDLE') throw busy(reply.activity === 'needs_input')
       if (reply.error === 'AGENT_CHANGED') throw new AgentClientError('AGENT_CHANGED', `${name} changed while closing. Check it with ${step(s.env, 'show', onAway(name, away))}, then try again.`)
       // Its machine cannot read which conversation it is in just now, and closing it would lose that conversation. The
       // machine's own reason ("the native control descriptor type is unavailable") means nothing to the agent asking.
@@ -2228,13 +2230,16 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   if (first && !hasChildren(first)) return []
   let choice = flags.has('--with-children') ? 'a' : flags.has('--only') ? 'o' : null
   if (!choice) {
+    const asking = s.terminal && !flags.has('--json')
+    // Each other computer may take seconds to answer: the person sees what is being waited on.
+    if (asking && first?.away.length) s.out(countingLine(first.away))
     const answer = first ? await counted(asked, first) : null
     // Each other computer counted none live: they closed since the first count, so the close goes on as before.
     if (answer && !answer.here && !answer.notAsked.length && answer.away.every((c) => c.count === 0 && !c.more)) return []
     const lines = answer
       ? [childrenLine(answer, { machineId: t.machineId, name: t.machine }, o.where.machineId), ...answer.notAsked.map(notAnsweredLine)].filter(Boolean)
       : null
-    if (!s.terminal || flags.has('--json')) {
+    if (!asking) {
       throw lines ? new AgentClientError('CHILDREN_LIVE', [...lines, CHILDREN_FLAGS].join(' ').replace(/^It started/, `${name} started`))
         : new AgentClientError('CHILDREN_UNCHECKED', `Could not check what ${name} started. ${CHILDREN_FLAGS}`)
     }

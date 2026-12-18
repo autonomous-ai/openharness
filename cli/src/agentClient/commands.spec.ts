@@ -1619,7 +1619,7 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
       expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
       expect(p.said).toEqual(['children', 'away', 'agent_close'])
       expect(p.questions).toEqual([])
-      expect(p.h.out).toEqual([CLOSED])
+      expect(p.h.out).toEqual(reply === undefined ? [CLOSED] : ['Counting on Mac Studio…', CLOSED])
     }
   })
 
