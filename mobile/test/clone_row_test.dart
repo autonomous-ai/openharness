@@ -246,6 +246,32 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('a phone that hears late that the agent is made, after the '
+      'person moved it to another tab, does not put it back', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    // Meanwhile a Desktop filled the tile, and the agent was moved.
+    final desk = deskApiOf(app);
+    desk
+      ..revision += 1
+      ..tabs = [
+        _work(const []),
+        deskTab('t2', 'Other', ['big']),
+      ];
+    await _answer(tester, conn, {
+      'state': 'created',
+      'agent': {
+        'id': 'big',
+        'name': 'big-repo',
+        'engine': 'claude',
+        'terminal': {'available': true},
+      },
+    });
+    expect(desk.written, isEmpty);
+    expect(app.deskTabs.map((tab) => tab.tiles.length), [2, 1]);
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    await _close(tester);
+  });
+
   testWidgets('a start that failed shows its line; Close takes the tile off '
       'the desk', (tester) async {
     final (app, conn, _) = await _find(tester);

@@ -959,6 +959,94 @@ void main() {
     await _quit(tester, [(app, machine)]);
   });
 
+  for (final late in ['another Desktop', 'the Desktop that started it']) {
+    testWidgets('$late hears late that the agent is made, after the person '
+        'moved it to another tab: it is not put back', (tester) async {
+      final desk = DeskApi();
+      final (a, ma) = await _desktop(tester, desk, agent: 'a0');
+      final (b, mb) = await _desktop(tester, desk, agent: 'b0');
+      await _sync(tester, a);
+      final tabId = a.activeSwarmId;
+      unawaited(
+        a.createAgent(
+          'm',
+          engine: 'codex',
+          folder: '',
+          projectFolder: ProjectFolderRequest.remote(
+            GitHubRepository.parse('owner/big-repo')!,
+          ),
+          swarmId: tabId,
+        ),
+      );
+      await tester.pump();
+      await _sync(tester, a);
+      await _sync(tester, b);
+      final id = desk.tab(tabId)!.clones.single.creationId;
+      final other = desk.doc.tabs.firstWhere((t) => t.id != tabId).id;
+      void hears(AppNotifier app) =>
+          (app == a ? ma.clones : mb.statuses).last.$2.complete(_created(id));
+
+      final (awake, asleep) = late == 'another Desktop' ? (a, b) : (b, a);
+      hears(awake);
+      await tester.pump();
+      await _sync(tester, awake);
+      final made = awake.allPanes.firstWhere((p) => p.agentId == 'big');
+      expect(
+        awake.movePaneToSwarm(
+          made.id,
+          other,
+          sourceSwarmId: tabId,
+          follow: false,
+        ),
+        isTrue,
+      );
+      await _sync(tester, awake);
+      expect(_order(asleep, tabId), ['a0', 'clone'], reason: 'asleep');
+
+      hears(asleep);
+      await tester.pump();
+      for (var round = 0; round < 2; round++) {
+        await _sync(tester, asleep);
+        await _sync(tester, awake);
+      }
+      for (final app in [a, b]) {
+        expect(_order(app, tabId), ['a0']);
+        expect(_order(app, other), ['b0', 'big']);
+      }
+      await _quit(tester, [(a, ma), (b, mb)]);
+    });
+  }
+
+  testWidgets('the desk cannot be read: the agent fills its tile all the '
+      'same', (tester) async {
+    final desk = DeskApi();
+    final (a, ma) = await _desktop(tester, desk, agent: 'a0');
+    await _sync(tester, a);
+    final tabId = a.activeSwarmId;
+    unawaited(
+      a.createAgent(
+        'm',
+        engine: 'codex',
+        folder: '',
+        projectFolder: ProjectFolderRequest.remote(
+          GitHubRepository.parse('owner/big-repo')!,
+        ),
+        swarmId: tabId,
+      ),
+    );
+    await tester.pump();
+    await _sync(tester, a);
+    final reads = desk.readGate = Completer<void>();
+    ma.clones.single.$2.complete(_created(ma.clones.single.$1['creationId']));
+    await tester.pump(const Duration(seconds: 6));
+    expect(_order(a, tabId), ['a0', 'big']);
+    desk.readGate = null;
+    reads.complete();
+    await _sync(tester, a);
+    expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0', 'big']);
+    await _quit(tester, [(a, ma)]);
+  });
+
   List<Object?> cloneOps(DeskApi desk, {int from = 0}) => [
     for (final op in desk.batches.skip(from).expand((ops) => ops))
       if ('${op['op']}'.startsWith('clone.')) op['op'],
