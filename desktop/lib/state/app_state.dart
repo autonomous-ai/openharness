@@ -130,6 +130,7 @@ import 'profile_cache.dart';
 import 'terminal_pane.dart';
 import 'device_visit.dart';
 import 'started_children.dart';
+import 'close_children.dart';
 import 'swarm.dart';
 import '../terminal/terminal_binary.dart';
 import '../update/desktop_updater.dart';
@@ -1890,6 +1891,42 @@ class AppNotifier extends ChangeNotifier {
   /// `tab_activity` on the computer [sharedTabs] asks: every harness of a desk
   /// tab with its state and summary.
   late final tabActivity = TabActivityReader(request: sharedTabs.request);
+
+  /// The live harnesses [agentIds] started, counted on [machineId], the
+  /// computer they run on (#5704): its own count and each other computer
+  /// named, or with [away] each of those counted too. Null only when that
+  /// computer's CLI predates the ask, so the close goes as today; any other
+  /// failure is `ChildrenAnswer.unchecked()`, and the warning still opens.
+  Future<ChildrenAnswer?> childrenOf(
+    String machineId,
+    List<String> agentIds, {
+    bool away = false,
+  }) => askChildren(
+    (payload) => _conn(machineId).request(
+      'agent_messages',
+      payload: payload,
+      timeout: closeChildrenWait,
+    ),
+    agentIds,
+    away: away,
+  );
+
+  /// Only: keeps the harnesses [agentIds] started, on [machineId] and on each
+  /// other computer with some. [keep] false drops any keep first (Close all,
+  /// D2).
+  Future<KeepOutcome> keepChildren(
+    String machineId,
+    List<String> agentIds, {
+    bool keep = true,
+  }) => askKeepChildren(
+    (payload) => _conn(machineId).request(
+      'agent_messages',
+      payload: payload,
+      timeout: closeChildrenWait,
+    ),
+    agentIds,
+    keep: keep,
+  );
 
   /// Natively, this computer switched to a Harness Team account (`harness team
   /// on`): its daemon signs in as the team, which the server never lets act as
