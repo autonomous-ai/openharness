@@ -354,19 +354,38 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     t.to(E.machineId)[0].answer(took(S2))
     await flush()
     // A limited, a no dial and a failure are each no take.
-    expect(seen.result).toEqual({ untaken: [U1], applied: true })
+    expect(seen.result).toEqual({ untaken: [U1], applied: true, lost: false })
 
     const u = setup([A, C])
     const none = u.postRows([rowCard(S1)])
     u.to(A.machineId)[0].answer({ taken: [], limited: [], dial: false })
     u.to(C.machineId)[0].fail(new Error('NOT_LINKED'))
     await flush()
-    expect(none.result).toEqual({ untaken: [S1], applied: false })
+    expect(none.result).toEqual({ untaken: [S1], applied: false, lost: false })
 
     const alone = setup([])
     const nowhere = alone.postRows([rowCard(S1)])
     await flush()
-    expect(nowhere.result).toEqual({ untaken: [S1], applied: false })
+    expect(nowhere.result).toEqual({ untaken: [S1], applied: false, lost: false })
+  })
+
+  // A host may have applied a post whose answer never came, so its rows are closed there as a taken row is.
+  it.each<[string, (ask: Ask) => void, boolean]>([
+    ['timed out', (ask) => ask.fail(new Error('notice_post timed out')), true],
+    ['lost the lane\'s session', (ask) => ask.fail(new Error('E2EE_SESSION_GONE')), true],
+    ['answered what this computer cannot read', (ask) => ask.answer({ taken: 'all' }), true],
+    ['refused the post', (ask) => ask.fail(new Error('BAD_REQUEST')), false],
+    ['is an older CLI', (ask) => ask.fail(new Error('UNSUPPORTED')), false],
+    ['holds no key here', (ask) => ask.fail(new Error('NOT_LINKED')), false],
+    ['limited the rows', (ask) => ask.answer({ taken: [], limited: [S1], dial: true }), false],
+    ['has no dial', (ask) => ask.answer({ taken: [], limited: [], dial: false }), false],
+  ])('says whether a post may be there with no take told: a host that %s', async (_host, end, lost) => {
+    const t = setup([A, C])
+    const seen = t.postRows([rowCard(S1)])
+    end(t.to(A.machineId)[0])
+    t.to(C.machineId)[0].fail(new Error('BAD_REQUEST'))
+    await flush()
+    expect(seen.result).toMatchObject({ untaken: [S1], lost })
   })
 
   it('logs each host\'s outcome once a kind, an empty all post as all, with no id, text or name', async () => {
@@ -430,7 +449,7 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     t.to(A.machineId)[2].answer(took())
     t.to(C.machineId)[2].answer(took())
     await flush()
-    expect(empty.result).toEqual({ untaken: [], applied: true })
+    expect(empty.result).toEqual({ untaken: [], applied: true, lost: false })
     expect(counted).toHaveLength(2)
   })
 
@@ -687,6 +706,48 @@ describe('RowsOut', () => {
     const again = out.changed(changed)
     expect(again.post).toEqual([{ ...rowCard(S1, true), line: 'Stopped again' }])
     out.answered(again.seq, [S1], true)
+    expect(told(out.changed([]))).toEqual({ post: [], close: [S1], all: false })
+  })
+
+  // A host may hold it, its answer lost (a timeout, a lane error): the row never taken that no host clearly refused.
+  it('posts a row again whose post was lost on the way, and closes it when it goes first', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const rows = [need(S1, 1, 150), need(S2, 2, 160)]
+    const start = out.changed([])
+    out.answered(start.seq, [], true)
+    const lost = out.changed(rows)
+    out.answered(lost.seq, [S1, S2], false, true)
+    // S1 went before the next post: its close goes, and S2 is posted again, ringing at its first dial.
+    const next = out.changed(rows.slice(1))
+    expect(told(next)).toEqual({ post: [rowCard(S2, true)], close: [S1], all: false })
+    // Lost once, a host may hold it still, though this one is refused.
+    out.answered(next.seq, [S2], true)
+    const again = out.changed(rows.slice(1))
+    expect(told(again)).toEqual({ post: [rowCard(S2, true)], close: [], all: false })
+    out.answered(again.seq, [], true)
+    expect(told(out.changed(rows.slice(1)))).toEqual({ post: [], close: [], all: false })
+  })
+
+  it('posts again a row back to what a host took, when the change between was lost on the way', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 50)])
+    out.answered(first.seq, [], true)
+    const lost = out.changed([need(S1, 1, 50, { text: 'Stopped again' })])
+    out.answered(lost.seq, [S1], false, true)
+    expect(out.changed([need(S1, 1, 50)]).post).toEqual([rowCard(S1, false)])
+  })
+
+  it('closes a row whose newest post was refused while an older one of it had no answer yet', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const start = out.changed([])
+    out.answered(start.seq, [], true)
+    const older = out.changed([need(S1, 1, 150)])
+    const newer = out.changed([need(S1, 1, 150, { text: 'Stopped again' })])
+    out.answered(newer.seq, [S1], true)
+    out.answered(older.seq, [S1], false, true)
     expect(told(out.changed([]))).toEqual({ post: [], close: [S1], all: false })
   })
 

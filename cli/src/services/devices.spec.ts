@@ -33770,6 +33770,44 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(ringsOn(p.pro)).toBe(6)
   })
 
+  // The host took it, and its answer never came: this computer knows no taker of it.
+  it('a row whose post was answered too late to hear is closed on the host as it goes here, and posted again only with the next change', async () => {
+    const p = await pair()
+    p.b.way = async (ask, go) => {
+      const answer = await go()
+      return (ask.payload.rows as Card[] | undefined)?.length ? { ok: false, error: 'notice_post timed out' } : answer
+    }
+    stopTurn(p.b)
+    await settle()
+    expect(said(p.b, '[device] row · post · stopped')).toEqual(['[device] row · post · stopped · error'])
+    expect(rowsOn(p.pro)).toHaveLength(1)
+    // Looks with no change of its rows: an agent's card, and a minute of the rest.
+    expect(await p.b.listener.notice({ text: 'Waiting · Deploy?', engine: 'claude', sessionId: 's-machine-b-2' })).toMatchObject({ result: 'shown' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(rowPosts(p.b)).toHaveLength(1)
+    const { id } = rowPosts(p.b)[0][0]
+    closePlace(p.b)
+    await settle()
+    expect(closes(p.b)).toContainEqual([id])
+    for (const dial of [p.pro, p.round]) expect(rowsOn(dial).filter(({ kind }) => kind === 'pane')).toEqual([])
+  })
+
+  it('a row whose post was lost before the host goes with the next post, and rings once', async () => {
+    const p = await pair()
+    p.b.way = async () => ({ ok: false, error: 'E2EE_SESSION_GONE' })
+    stopTurn(p.b)
+    await settle()
+    expect(rowsOn(p.pro)).toEqual([])
+    p.b.way = async (_ask, go) => go()
+    stopTurn(p.b, 2)
+    await settle()
+    expect(rowPosts(p.b).map((rows) => rows.map(({ sound }) => sound))).toEqual([[true], [true, true]])
+    for (const dial of [p.pro, p.round]) {
+      expect(rowsOn(dial)).toHaveLength(2)
+      expect(ringsOn(dial)).toBe(2)
+    }
+  })
+
   // The leader's answer 3 and Review Focus 6. A stopped row lives in its devices' memory alone, so a start of theirs holds
   // none: the rows a post of every row keeps are seen where posting starts again.
   describe('a post of every row', () => {
