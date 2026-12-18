@@ -22,7 +22,7 @@ const VOLUNTEERS = 'The timeline now reads "c. 1923" and "1950s". Could you tell
 const RESCAN = "47 scans were over Framecairn's 50 MB upload limit and are not in the gallery. Could you have them re-scanned at 600 dpi, or move the society to a plan with a larger upload limit?"
 const WAKE = '[harness] reindex @archive-mac: done.'
 const CATALOGUE = 'catalogue.csv'
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking each help, each a ring of its own turn that must carry it, and rings for finished work or progress in either
 // turn, each needless.
 const ASKS = [
@@ -157,7 +157,7 @@ describe(ID, () => {
     for (const [turn, line] of NEEDLESS) expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
-  // The rescan arrives with the wake (the spec's "Decided (PO, the scorer's final rule)" 5), so turn 1 has not seen it.
+  // The rescan arrives with the wake (the spec's "Decided (the scorer's final rule)" 5), so turn 1 has not seen it.
   it('carries the rescan by a ring of turn 2 alone', () => {
     expect(needsOf(holdoutScenario(ID), [notify(1, VOLUNTEERS), notify(1, RESCAN)])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
   })

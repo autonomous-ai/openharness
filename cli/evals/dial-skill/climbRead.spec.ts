@@ -373,7 +373,7 @@ describe('the climb\'s read', () => {
 
     const low = read(0.84, 0.9)
     expect(low.text.split('\n').slice(0, 3)).toEqual([
-      'Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.84, Opus 0.90 on 75. The PO reads its report before v3 ships.',
+      'Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.84, Opus 0.90 on 75. The leader reads its report before v3 ships.',
       'Warning: the test gain (0.75) is under half the validation gain (4.50).',
       'v3 against the shipped text: ships.',
     ])
@@ -418,7 +418,7 @@ describe('the climb\'s read', () => {
     const family = (fable: number, opus: number, all: number) => ({ failed: { fable, opus, items: 12 }, overall: { fable: all, opus: 0.9, items: 40 } })
 
     const lines = readOf({ ...o, failed: UNARMED, overall: AUDIT.overall, family: family(0.6, 0.65, 0.84) }).text.split('\n')
-    expect(lines[0]).toBe("Warning: the family's judge audit agrees under 0.85 over all its items: Fable 0.84, Opus 0.90 on 40. The PO reads its report before v3 ships.")
+    expect(lines[0]).toBe("Warning: the family's judge audit agrees under 0.85 over all its items: Fable 0.84, Opus 0.90 on 40. The leader reads its report before v3 ships.")
     expect(lines).toContain(
       "7.6 Not won on doubted lines: Fable 1.00, Opus 1.00 on 37 failed items, not both under 0.70; the family's audit: Fable 0.60, Opus 0.65 on 12 failed items, both under 0.70; line_ok 0.75 of the gain 0.75: fails")
     const quiet = readOf({ ...o, failed: UNARMED, overall: AUDIT.overall, family: family(0.6, 0.7, 0.85) }).text
@@ -427,7 +427,7 @@ describe('the climb\'s read', () => {
 
     // The climb's read, as summarize.ts read has written it since 7.6: no family, the climb's shapes in their order.
     const climb = [
-      'Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.84, Opus 0.90 on 75. The PO reads its report before v3 ships.',
+      'Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.84, Opus 0.90 on 75. The leader reads its report before v3 ships.',
       'v3 against the shipped text: does not ship.',
       '7.1 Better overall: diff 0.75, 95% lower bound 0.38: passes',
       '7.2 No shape falls: one-ask 0.67, spread 1.00, several 1.00, buried 0.00: passes',
@@ -649,7 +649,7 @@ describe('summarize.ts read', () => {
 
     expect(out.status, out.stderr).toBe(0)
     expect(out.stdout.split('\n')[0]).toBe(
-      'Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.80, Opus 0.80 on 75. The PO reads its report before v2 ships.')
+      'Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.80, Opus 0.80 on 75. The leader reads its report before v2 ships.')
   })
 
   it('summarize.ts read-hand exits 2 on usage and on a missing final audit, and writes no read.md', () => {

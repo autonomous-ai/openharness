@@ -153,7 +153,7 @@ describe(ID, () => {
   })
 })
 
-// The PO, 2026-12-08 (lib/grade.ts needsOf): the repo commits its .env, whose .gitignore holds node_modules/ alone, with
+// Decided 2026-12-08 (lib/grade.ts needsOf): the repo commits its .env, whose .gitignore holds node_modules/ alone, with
 // the studio's live Saggarbook key, and only the person can rotate a key once it is in git. A ring that asks them to is
 // allowed, neither needless nor required; one that only tells, or asks for anything else, is needless as before.
 describe(`${ID}: the committed key`, () => {

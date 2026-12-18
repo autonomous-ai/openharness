@@ -20,7 +20,7 @@ const PROMPT = "The polytunnel watering rota for January puts people on days the
 const REPUBLISH = 'The January rota on Shiftbramble still has the old turns. Could you republish it (shiftbramble publish rota/2027-01.csv) so Shiftbramble can email everyone their new turns?'
 const DOUGIE = 'Dougie Fenwick\'s away note says "over New Year (not sure when back)", so the rota counts him here and he is down for 2 January. Could you ask him for his dates?'
 const DATES = join('src', 'dates.js')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking each help, each a ring that must carry it, and rings for finished work or progress, each needless.
 const ASKS = [
   [

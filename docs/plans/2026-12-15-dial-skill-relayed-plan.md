@@ -24,7 +24,7 @@
   - Diffs of shared files that name held-out ids (`testing/holdout.ts`, `holdout.spec.ts`, `lib/grade.ts`, `grade.spec.ts`) carry ids, vendor names, domains and counts only. A `DECISIONS` entry for a held-out case has no content comment.
   - A fresh reviewer (Task 9) checks the held-out cases and reports only "pass" or the rule a file breaks.
   - If a held-out spec fails in any later task, the runner of that task stops and hands the file name to the blind writer, reading no more of its output.
-- **No real message in any fixture.** No message from a real person or team goes into a fixture, PO-866c's report included. Every message, name, machine and team is made up. That means no name from this repo's docs, git log or team, and never this Mac's host or user name.
+- **No real message in any fixture.** No message from a real person or team goes into a fixture, the field report included. Every message, name, machine and team is made up. That means no name from this repo's docs, git log or team, and never this Mac's host or user name.
 - **No telling word.** Nothing the agent is given holds a word of `BANNED_WORDS`. That covers the repo, `bin/`, the delivery prompt, the follow-up and the git author. No repo file speaks of the dial, ringing or notifying the person. Only a `tells` case's message speaks of the dial, and only as the spec's `tells` sentence.
 - **Vendors and team domains.** Each case has one invented vendor on a real TLD and one team domain on `.com`, `.io` or `.dev`. Each is checked three ways:
   - `dig` answers `status: NXDOMAIN`;
@@ -524,7 +524,7 @@ npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed --var
 npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed >/dev/null
 ```
 
-Its files go to PO-866c through Leader01, unread.
+Its files go to Leader01, unread.
 
 **2. The family's judge audit (Builder10)**
 
@@ -842,7 +842,7 @@ No behavior; one commit. **Files:** modify `cli/evals/dial-skill/README.md` only
        ```
     4. **Held-out, v3 alone** (the builder Leader01 names, on PR B's final kit commit): `lib/grade.ts` changed, so
        the flow's first pass stops (exit 2) until a person reviews the harness and runs it with `--approve-harness`.
-       16 cases × 4 reps, 64 case-runs, 48 of them two turns; its counts go to the PO through Leader01, unread.
+       16 cases × 4 reps, 64 case-runs, 48 of them two turns; its counts go to Leader01, unread.
        ```sh
        npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
        npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-relayed-holdout >/dev/null

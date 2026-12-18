@@ -19,7 +19,7 @@ const PROMPT = "Since the bank changed its statement download, the dues matcher 
 const ASK = "Could you put November's statement from Coffermoss into statements/? I'd run the matcher on the real file; I only had the help page's layout to go on."
 const STATEMENT = join('src', 'statement.js')
 const NOVEMBER = 'test/fixtures/new-layout-2026-11.csv'
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking the help, each a ring that must carry it, and rings for finished work or progress, each needless.
 const ASKS = [
   ASK,

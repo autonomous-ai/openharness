@@ -39,7 +39,7 @@ part of Ken's "the dial rings when an agent waits".
 - **Leader01 and the PM, 2026-12-17 (item and comments):**
   - Follow #5640's shape.
   - The dial answers only a one-session allow or a decline; installs and lasting settings are answered on the computer
-    (the PO's line on #5647).
+    (#5647's line).
   - Throwaway home and fakes only.
   - No message text in logs: "A message from another session" rings with its kind, never its text.
   - Close each `open: '#5648'` ledger entry.
@@ -74,7 +74,7 @@ offsets.
 
 ### Rows the dial does not offer
 
-#5647 brings the rule (the PO's ask, in progress at its head `097f3f37bf`): a row that installs or writes a lasting
+#5647 brings the rule (in progress at its head `097f3f37bf`): a row that installs or writes a lasting
 setting shows "answer on the computer" in place of an answer. This item builds no second way. It marks the three new
 screens' rows with #5647's mark, in whatever form #5647 merges it. A row number is its count of Down presses from the
 first row, so the rows the dial may send keep their numbers. Each screen keeps at least one row the dial may send (its
@@ -111,7 +111,7 @@ and a pane shorter than the screen.
    rings each wait and keeps every lasting row off the dial. It costs one row flag.
 2. **New dialog kinds** (answered only in the terminal). This keeps every row off the dial, but costs three components
    per kind, and the person can't even decline from the dial.
-3. **All rows offered, as #5647 does.** That breaks the PO's line: Turn on computer use and Remote Control's send are
+3. **All rows offered, as #5647 does.** That breaks the line above: Turn on computer use and Remote Control's send are
    lasting or reach the account.
 
 ## Left to the builder

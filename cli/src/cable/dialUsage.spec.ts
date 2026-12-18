@@ -1821,7 +1821,7 @@ describe('the dial skill\'s use', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  // docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO and PM ...)" 4: an agent counts in every bucket it
+  // docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PM ...)" 4: an agent counts in every bucket it
   // reaches, at once, with no end-of-day timer. A bucket reached counts the ones under it too, so an agent whose open
   // cards came all at once (restored cards moved onto it) counts as one that rang them one by one.
   it('an agent counts once a day in each open bucket it reaches, at the card that reaches it', () => {

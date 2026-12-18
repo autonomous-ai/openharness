@@ -1,6 +1,6 @@
 # Shared tabs on the phone (#5592): design
 
-Issue #5592. Passed by the PO on 2026-12-17, with the decisions at the end. Updated the same day with the leader's
+Issue #5592. Passed on 2026-12-17, with the decisions at the end. Updated the same day with the leader's
 answers and Ken's correction (Decisions 1, 4-12).
 
 
@@ -239,7 +239,7 @@ panel:226-229, 382-386).
 
 ## Decisions
 
-PO, via Leader01, 2026-12-17 (1-3, as amended by 1 below); leader's answers and Ken's correction, the same day (1, 4-12).
+Leader01, 2026-12-17 (1-3, as amended by 1 below); leader's answers and Ken's correction, the same day (1, 4-12).
 
 1. A tab alone is view-only; control comes only from the owner's "Can control" invitation (`write`). What each grant
    offers is the Desktop's, exactly, with its labels: the table above, read from the Desktop's native code. There is

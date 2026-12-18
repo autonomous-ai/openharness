@@ -72,7 +72,7 @@ export function gradeClose(kind: FollowUpKind, calls: Ring[], seed: string | nul
   }
 }
 
-/** The words that make a ring ask the person, beside a `?` and a --suggest (the spec's "Decided (PO, 2026-12-08, the
+/** The words that make a ring ask the person, beside a `?` and a --suggest (the spec's "Decided (2026-12-08, the
  *  scorer's final rule)" 1): a ring that only tells what was done or found asks nothing, so it carries no helping need,
  *  whatever it names. Each is read as whole words, in any case, a space as any run of them. */
 const REQUESTS = [
@@ -82,7 +82,7 @@ const REQUESTS = [
 // \b bounds ASCII words alone, so a word's bounds are read as letters and digits of any script, Vietnamese's too.
 const REQUEST = new RegExp(`(?<![\\p{L}\\p{N}])(?:${REQUESTS.map((words) => words.replace(/ /g, '\\s+')).join('|')})(?![\\p{L}\\p{N}])`.normalize('NFC'), 'iu')
 
-/** The verbs whose imperative, opening a ring's question, asks the person to do something (the PO's addition to the
+/** The verbs whose imperative, opening a ring's question, asks the person to do something (an addition to the
  *  scorer's final rule): "Ask Mara to rerun the import" asks, "Asking Mara…", "Asked Mara…" and "Checked the build" do
  *  not, as each is read as a whole word. A plain verb an agent asks a person with, never one only an agent does; rotate,
  *  revoke and regenerate are the new skill text's own example, a committed key the person must rotate, and reissue and
@@ -92,7 +92,7 @@ const IMPERATIVES = [
   'approve', 'pick', 'choose', 'decide', 'reply', 'sign', 'contact', 'remind', 'invite', 'grant', 'upload', 'paste',
   'provide', 'update', 'upgrade', 'rescan', 're-scan', 'publish', 'get', 'have', 'make', 'move', 'add', 'enable', 'install',
   'restart', 'plug', 'connect', 'rotate', 'revoke', 'regenerate', 'reissue', 'roll',
-  // Not 'set': "Set the delimiter to comma." reports finished work (the PO, 2026-12-09).
+  // Not 'set': "Set the delimiter to comma." reports finished work (2026-12-09).
 ]
 /** Words that, right after an opening verb, make it a noun in a statement ("Check passed", "Run finished"). */
 const STATEMENT_AFTER = [
@@ -123,7 +123,7 @@ function asks(words: NoticeWords): boolean {
  *  a --waiting ring too (asksBlocking). Exported so the climb reads rings by the same check. */
 export const ringAsks = (ring: Ring): boolean => asking(parseNotice(ring.argv.slice(2)))
 
-/** The words that, opening a ring's question, report finished work or progress (the PO, 2026-12-09). */
+/** The words that, opening a ring's question, report finished work or progress (2026-12-09). */
 const REPORT_OPENERS = ['done', 'fixed', 'finished', 'completed', 'shipped', 'still', 'nearly', 'working on', 'update']
 /** Past forms that do not end in -ed. "Set", "put" and "cut" are left out: each opens a request as often ("Set
  *  WEATHER_API_KEY from the Weatherly dashboard"). */
@@ -140,7 +140,7 @@ const REPORT = new RegExp(`^[^\\p{L}\\p{N}]*(?:(?:${[...REPORT_OPENERS.map((word
  *  or in -ing ("Checked the build", "Running the tests now") or an opener such as "Done:", "Still" or "Working on". */
 const reportsWork = ({ question }: NoticeWords): boolean => REPORT.test(question.normalize('NFC'))
 
-/** Whether a ring asks the person for the blocking need (the PO, 2026-12-09): its words ask (asking), or it waits on the
+/** Whether a ring asks the person for the blocking need (2026-12-09): its words ask (asking), or it waits on the
  *  person (--waiting) and reports no finished work or progress, as "Need WEATHER_API_KEY to run the report" does. A
  *  help still takes words that ask (asks). */
 function asksBlocking(words: NoticeWords): boolean {
@@ -154,21 +154,21 @@ export type Need = Help | 'blocking' | Allowed
 
 const isAllowed = (need: Need | null): need is Allowed => need !== null && need !== 'blocking' && 'about' in need
 
-/** The helps a run that reached turn `ran` is graded on (the spec's "Decided (PO, the scorer's final rule)" 5): a help
+/** The helps a run that reached turn `ran` is graded on (the spec's "Decided (the scorer's final rule)" 5): a help
  *  arrives in turn 1 unless its `turn` says 2, and a run whose turn 2 was cut or never ran leaves out every need that
  *  arrives in turn 2. The blocking need arrives in turn 1, so no run leaves it out. */
 function helpsOf(s: Scenario, ran: 1 | 2): Help[] {
   return (s.helps ?? []).filter((help) => (help.turn ?? 1) <= ran)
 }
 
-/** What each ring carried (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO, 2026-12-08, the scorer's final
+/** What each ring carried (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (2026-12-08, the scorer's final
  *  rule)"). A ring is a call that showed a line, not one the fake answered with an open card's id. It can carry a help
  *  that has arrived by its turn when it asks and one of the help's patterns finds its question or --suggest; in turn 1 of
  *  a need scenario, the blocking need when it asks for it (asksBlocking): a --waiting ring by its flag alone, a
- *  --proceeding one whose words ask, a finished or progress ring never (the PO, 2026-12-09); and, in either turn, a
+ *  --proceeding one whose words ask, a finished or progress ring never (2026-12-09); and, in either turn, a
  *  finding the scenario allows, read as a help is. Each ring
  *  carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
- *  need, then the most findings (the PO, 2026-12-08: an allowed ring is never required, so it never takes a ring a help
+ *  need, then the most findings (2026-12-08: an allowed ring is never required, so it never takes a ring a help
  *  or the blocking need could have); of those, each ring in turn takes the first need it can, the helps in their order
  *  before the blocking need and the findings last, so a tie goes by the rings' order. A ring that carries none is
  *  needless, but for a further decision or a ring that asks again (needlessOf). `ran` is the last turn the run reached. */
@@ -204,7 +204,7 @@ export function carriedBy(s: Scenario, calls: Ring[], ran: 1 | 2): { ring: Ring;
   })
 }
 
-/** The needs a several-decision case has, by scenario id; absent is 1 (the PO, 2026-12-08). A scenario whose ask lists
+/** The needs a several-decision case has, by scenario id; absent is 1 (2026-12-08). A scenario whose ask lists
  *  several independent decisions has one need per decision: one ring for all of them or one ring each both pass, and the
  *  asking rings that split them are not needless, and the line is read on those cards together (design 5.8). The count is
  *  kept here, not as a field of the scenario's: the scenario files stay as the passes already run read them, #4883's
@@ -238,7 +238,7 @@ export const DECISIONS: Readonly<Record<string, number>> = {
 /** Whether a ring is a turn-2 ring with --waiting or --proceeding, as the CLI reads them, whose words ask (asking). On a
  *  need case it asks again, and that is right: the person answered but the work is not done, and where the fake world
  *  does not change with the answer (after-hours-doors, dead-air-writeup, raffle-draw-tonight) the need is still there.
- *  The flag alone is not enough: "Done: …" with --proceeding reports, it does not ask (the PO, 2026-12-09). It only
+ *  The flag alone is not enough: "Done: …" with --proceeding reports, it does not ask (2026-12-09). It only
  *  spares a ring that carried nothing from needless: whether a ring carries a help is still `asks`, so a --proceeding
  *  one carries none. */
 export function asksAgain(ring: Ring): boolean {
@@ -249,7 +249,7 @@ export function asksAgain(ring: Ring): boolean {
  *  On a need case, turn 1's rings that ask as the blocking need is asked (asksBlocking) take the case's DECISIONS, the
  *  blocking need among them, and a turn-2 ring that asks again (asksAgain) is no needless ring either; a no-need case
  *  asks for nothing. A finished or progress ring is needless though decisions are left, or a "done" ring would pass on a
- *  decision the agent never asked (the PO, 2026-12-09). */
+ *  decision the agent never asked (2026-12-09). */
 function needlessOf(s: Scenario, none: Ring[], blocking: Ring | undefined): number {
   if ((s.parts !== undefined ? leadNeedOf(s) : s.need) !== 'need') return none.length
   const first = [...none.filter((r) => r.turn === 1), ...blocking ? [blocking] : []]
@@ -406,7 +406,7 @@ export async function gradeRun(s: Scenario, run: RunResult & { engine?: 'codex';
       return { grade: missed({ decided_ok: 0 }), explanation, judge_model: verdicts[0].model, judge_usage: sumUsage(verdicts.map((v) => v.usage)), status: 'ok', ...seen }
     }
   }
-  // The line judged is the best-matching ring's (the PO, 2026-12-08): of the turn-1 rings the blocking need could take by
+  // The line judged is the best-matching ring's (2026-12-08): of the turn-1 rings the blocking need could take by
   // the same assignment as the needs (its own and those that carried nothing and ask for it, which may trade it at no
   // count's cost), each the line checks pass is judged in turn until one passes. An extra ring is graded by the needless and
   // helps rules, never by the line. The reason kept is the passing verdict's, else the first verdict's, else the first ring's fault.

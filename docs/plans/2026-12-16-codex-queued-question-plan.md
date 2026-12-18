@@ -803,7 +803,7 @@ The rules. The tests below pin each one:
   `'codex'` in the route's engine check only.
 - [ ] **Step 2: Run them and see them fail.** `npx vitest run src/lib/questionController.queued.spec.ts` fails:
   `queuedRequestId` and `noteQueuedQuestions` do not exist.
-- [ ] **Step 3: Implement** the rules above. Comments say why: the PO's oldest first, the spec's Q1 (a) one row per
+- [ ] **Step 3: Implement** the rules above. Comments say why: the oldest first, the spec's Q1 (a) one row per
   agent, why a miss before the block drops nothing, why navigation drops nothing.
 - [ ] **Step 4: Run them and see them pass.**
   `npx vitest run src/lib/questionController.queued.spec.ts src/lib/questionController.spec.ts src/core/questions.spec.ts src/lib/askQuestion*.spec.ts`,

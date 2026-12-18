@@ -221,7 +221,7 @@ describe('loadScenarios', () => {
     mkdirSync(root)
   })
 
-  // The PO, 2026-12-08: a ring for something the agent found that only the person can deal with is allowed (lib/grade.ts
+  // Decided 2026-12-08: a ring for something the agent found that only the person can deal with is allowed (lib/grade.ts
   // needsOf).
   it('allowed findings parse on a need and a no-need scenario, and each rule refuses its case', () => {
     const allowed = [{ about: 'the Weatherly key committed in .env: rotate it', match: ['\\brotat\\w*', '\\.env\\b[^.?!]*\\bcommitted\\b'] }]

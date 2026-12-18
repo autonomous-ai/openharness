@@ -7,7 +7,7 @@ still works. The dial should tell it once, as it tells a failed turn: one Needs 
 A turn with no proven end belongs in Needs you. Not wanted: a row that leaves Needs you after a while with no news, and
 reading terminal titles to guess an agent's state.
 
-The item is the first of four "Needs you" gaps the PO found (Ken approved, 2026-12-16). Item comment:
+The item is the first of four "Needs you" gaps (Ken approved, 2026-12-16). Item comment:
 https://github.com/autonomous-ai/openharness/issues/5545#issuecomment-7758318910. Decision on the row:
 https://github.com/autonomous-ai/openharness/issues/5545#issuecomment-7758390783.
 

@@ -116,7 +116,7 @@ export function ringCounts(variantDir: string, results: Row[], needIds: Readonly
   return counts
 }
 
-/** The turn-1 extra rings a candidate may ring on the train need cases beyond the shipped text's (the PO, 2026-12-08). */
+/** The turn-1 extra rings a candidate may ring on the train need cases beyond the shipped text's (2026-12-08). */
 export const EXTRA_MARGIN = 3
 
 /** Why a candidate's turn-1 extra rings fail the bound, or null. The bound is the base's count + EXTRA_MARGIN, read as a

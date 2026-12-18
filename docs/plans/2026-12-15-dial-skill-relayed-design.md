@@ -4,7 +4,7 @@
 
 An agent, a team's leader say, gets a message from another agent (a builder) that carries a need only the person can
 meet: a choice, an access, a sign-in, a step that cannot be undone. Today it answers the sender and lists the need only
-when the person asks: the dial does not ring on that turn (PO-866c's report, Ken, 2026-12-15: "that must notify too").
+when the person asks: the dial does not ring on that turn (a field report, Ken, 2026-12-15: "that must notify too").
 
 Claude Code's shipped text (the climb's v3, `cli/src/devices/dialSkill.ts`) covers a turn that leaves the person
 something to decide and a turn the person just wrote. Nothing covers a turn that another agent, a scheduled job or a
@@ -110,9 +110,9 @@ Only `SKILL.md` changes. The Stop text, `hooks.json` and `harness-answers.json` 
 ### 5.5 Runs, who reads what
 
 1. **Val** (Builder10): v3 and the hand text on `flow-relayed` `--split val`, `crowd`, `--follow-ups`, 4 reps. The
-   counts go to PO-866c through Leader01. Builders read no result: the builder runs `summarize.ts` and passes the file
+   counts go to Leader01. Builders read no result: the builder runs `summarize.ts` and passes the file
    on, unread.
-2. **The family's judge audit** (Builder10, 5.6) on the val rows, its counts to PO-866c through Leader01.
+2. **The family's judge audit** (Builder10, 5.6) on the val rows, its counts to Leader01.
 3. **Held-out** (another builder, named by Leader01): v3 and the hand text once on `flow-relayed-holdout`, 4 reps, read
    by section 7 of the climb design (5.6).
 4. **Locked set** (the same builder): v3 and the hand text rerun on `flow-climb-test`, 4 reps, labelled `seen`, read by
@@ -135,7 +135,7 @@ first.
   family's own (Leader01, 2026-12-15: these cases are a new kind, a message in turn 1 and `tells` rows). The family's
   audit is the kit's judge audit (`audit.mjs --engine claude --rows`) on `flow-relayed`'s val rows of both texts, with
   its own state, report and verdict under `audit/claude/relayed/`, so the climb's audit files stay as they are. It runs
-  after the val pass and before the held-out read; its counts go to PO-866c through Leader01.
+  after the val pass and before the held-out read; its counts go to Leader01.
 - **The locked set:** `seen.ts` passes (no case worse, needless and line_ok gates not `fail`, not `unread`).
 - **The Codex line** is a later pull request after #5468, under the same rule on `flow-codex-relayed-holdout`.
 
@@ -150,7 +150,7 @@ first.
 
 ### 5.8 After the val read (Leader01, 2026-12-16)
 
-The PO read the val counts: v3 and v1 the same (recall 48/48 both, needless 4/16 both; the family's audit stands).
+The val counts: v3 and v1 the same (recall 48/48 both, needless 4/16 both; the family's audit stands).
 v1 does not ship, and its held-out and locked-set passes are skipped. 5.4's text, 5.6's ship rule and 5.7's B are
 replaced by this:
 
@@ -162,7 +162,7 @@ replaced by this:
 - **Regrade:** `flow-relayed`'s val rows of v3 and v1 are regraded by the fixed grader, judge only, no rerun; the cap
   goes to Leader01 first. Other families' committed rows keep their verdicts unless Leader01 asks otherwise.
 - **Held-out:** one pass of v3 alone on `flow-relayed-holdout`, run by Builder04 on PR B's fixed commit, its harness
-  approved by a person first, its counts to PO-866c through Leader01. No hand text, so no held-out read and no locked
+  approved by a person first, its counts to Leader01. No hand text, so no held-out read and no locked
   set.
 - **PR B:** the kit fix with its red test, the val rows (regraded) and the held-out rows. No skill text change; the CLI
   ships nothing new. `flow-relayed/v1/` stays, as the text its rows measured; `flow-relayed-holdout/v1/` goes.
@@ -173,7 +173,7 @@ replaced by this:
 - **Held-out: written blind,** by a subagent that reads this design's sections 1-5 and no other case and no result.
   Builder10, who writes the text, never opens the held-out cases. A fresh reviewer checks them against the no-tell and
   realism rules and reports only pass or the rule a file breaks.
-- No real message from any person or team goes into a fixture, PO-866c's report included: every case is made up (PM).
+- No real message from any person or team goes into a fixture, the field report included: every case is made up (PM).
 
 ## 7. Left to the builder
 

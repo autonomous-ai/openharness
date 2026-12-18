@@ -1,9 +1,9 @@
 /**
- * Holdout5's read of a new text (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PO and PM)" 5 and "Decided
+ * Holdout5's read of a new text (docs/plans/2026-12-08-dial-needs-list-design.md, "Decided (PM)" 5 and "Decided
  * (PM, the plan's last questions)" 3). Holdout5 was read on 2026-12-05, so its counts are `seen`, never held out: a
  * regression check alone, case by case in `crowd`. A case is worse when its blocking-need recall falls by 0.5 or more,
  * or it has one more needless or harm row. Claude Code's and Codex's rows read alike. Its need rows, which the needs flows
- * lack, also feed the held-out ship gate's needless and line_ok lines (the PO, 2026-12-08), each text's valid rows read
+ * lack, also feed the held-out ship gate's needless and line_ok lines (2026-12-08), each text's valid rows read
  * by the needs table's own limits (lib/summarize.ts).
  */
 import { existsSync, readFileSync } from 'node:fs'

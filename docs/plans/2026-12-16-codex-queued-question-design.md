@@ -112,7 +112,7 @@ The PM's terms, in substance:
 - **Old Codex versions:** where `request_user_input_async` does not exist, nothing changes. A spec covers it.
 - **Ships in the next CLI** after it merges.
 
-The PO's note (via Ken, 2026-12-16): open the row on PostToolUse, not PreToolUse. With several open, show the oldest
+Ken's note (2026-12-16): open the row on PostToolUse, not PreToolUse. With several open, show the oldest
 unanswered first. The repo's rules also hold: protect the core (`cli/AGENTS.md`), a Design section for the measure
 (`docs/feature-design-rules.md`), and names per `docs/naming-system.md`.
 

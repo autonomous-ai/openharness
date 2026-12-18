@@ -347,7 +347,7 @@ export class Notices {
     const full = ask.full === undefined ? undefined : fitBytes(roundDrawable(ask.full), '', NOTICE_FULL_MAX_BYTES)
     const kind = noticeKind(line)
     // The same need rung again is the card already open for it: its id is answered, and nothing is shown, rung or
-    // counted, so an agent that rings each need it still has at every turn end makes no second card (PO and PM,
+    // counted, so an agent that rings each need it still has at every turn end makes no second card (PM,
     // 2026-12-08). Before the limits, so the card is found at them too.
     const same = mine.find((card) => card.line === line && card.full === full)
     if (same) {

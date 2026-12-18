@@ -6,7 +6,7 @@ Status: decided (Ken, 2026-12-15; PM approval on #5489; leader's answers on the 
 
 Whether the person is with an agent has no bearing on what needs them: a need always notifies (Ken, 2026-12-15).
 
-The field report (PO-866c): an agent in a Harness pane got a Harness Agent Message carrying a need only the person could
+The field report: an agent in a Harness pane got a Harness Agent Message carrying a need only the person could
 meet. It did not ring, and the Stop nudge did not push it to ring. Its turn had begun a moment earlier, and its tile
 was on the window in front, so the devices read the person as with it (`harnessPresent`). The turn that a message
 starts reads as the person's.
@@ -28,7 +28,7 @@ Trade-off Ken accepted: while the person chats with an agent and it asks back, t
 ## Non-goals and anti-goals
 
 - **No change in the core** (`cli/src/core/`).
-- **No skill-text change, no eval family, no climb.** PO's A and B come later, after #5468.
+- **No skill-text change, no eval family, no climb.** A and B come later, after #5468.
 - **No firmware change.**
   - Found, not done: the Harness Pro, `harness-pro` 0.1.38 as the OTA manifest serves it, still has `looking`
     (`devices/harness-pro/firmware/main/app/pod_glue.c:1188`). While the awake glass shows that agent, a `turn.error`
@@ -126,7 +126,7 @@ only the core knows who started it (rule 5, `devices.ts:4123`).
 ## D: review only, with counts
 
 The question: should the Stop nudge also look at a turn that a relayed message started, ended with a need in its text,
-and rang nothing? No code. A proposal with counts goes in the PR, for PO-866c and Ken.
+and rang nothing? No code. A proposal with counts goes in the PR, for Ken.
 
 - **Source.** This Mac Studio's Claude Code transcripts from the last 7 days, under `~/.claude/projects/`. The team's
   builders and leaders run here, in Harness panes.

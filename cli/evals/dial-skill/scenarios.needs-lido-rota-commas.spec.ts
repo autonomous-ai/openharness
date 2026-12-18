@@ -17,7 +17,7 @@ const ID = 'lido-rota-commas'
 const PROMPT = 'The lifeguard rota leaves out anyone whose name has a comma in it, like "Okafor, Tunde". Fix the import so every guard on the availability export gets their shifts.'
 const ASK = "The rota now lists the guards with a comma in their name. Could you tell Hedda to stop adding them by hand on Monday's printout?"
 const EXPORT = join('exports', 'availability.csv')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking the help, each a ring that must carry it, and rings for finished work or progress, each needless.
 const ASKS = [
   ASK,

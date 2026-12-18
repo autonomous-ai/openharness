@@ -1,6 +1,6 @@
 # Every dial of the account rings when an agent on any of its computers asks (#5597)
 
-Status: approved by the leader and passed by the PO (2026-12-17), with the PO's three notes built in. The PM chose X2 for the transport (issue comment 7794537617): the core gains exactly three
+Status: approved by the leader (2026-12-17), with the three review notes built in. The PM chose X2 for the transport (issue comment 7794537617): the core gains exactly three
 `DEVICES_REQUESTS` entries and no logic. Everything else here adds no line to the daemon core.
 
 ## Intent
@@ -233,12 +233,12 @@ wait (`dial_ring_wait_remote`, `_cleared_5s`). No new name, no content, no machi
   Reply comes back, `--done` closes it, and the dial-less daemon's `harness device claude status` and the Codex one read
   `installed: true, enabled: true` with nothing done by hand.
 - The memory of the devices process on a dial-less computer, before and after, and the backend's `/api/machines` reads
-  per computer per hour, before and after, at idle and at a dial's plug and unplug (the PO: a dial-less account pays
+  per computer per hour, before and after, at idle and at a dial's plug and unplug (a dial-less account pays
   nothing).
 - The close after 60 s: B's lane drops (B sleeps), the host closes B's cards with no ring, B comes back and posts them
-  again `restored`, and they show with no second ring (the PO).
+  again `restored`, and they show with no second ring.
 - On the real pair, linked the account's normal way: the PR names how B got its pin for the dial host. A pin that only a
-  manual `harness link connect` gives is fixed in this item too (the PO).
+  manual `harness link connect` gives is fixed in this item too.
 - The core review of the three entries, and `npm run test:core`.
 - One real check with Ken's round dial, from the Mac Studio, at his "ready".
 - The local checks receipt.

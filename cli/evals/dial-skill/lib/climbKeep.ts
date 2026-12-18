@@ -24,7 +24,7 @@ export interface ValStats { means: Map<string, number>; mean: number; needless: 
 
 /** Needless rings are the grade's own `needless`, the rings that carried no need, summed over the ok no-need rows. A
  *  need run's other rings are its further decisions, its asking again in turn 2 or findings the scenario does not
- *  list, so they are no noise to hold a candidate to; the turn-1 bound on train holds them instead (Decision 16, PO,
+ *  list, so they are no noise to hold a candidate to; the turn-1 bound on train holds them instead (Decision 16,
  *  2026-12-08). A row graded before #4830 has no `needless`, so it counts neither as quiet nor as noisy, as #4830's
  *  needs table leaves it out (lib/summarize.ts). */
 export function valStats(results: Row[]): ValStats {

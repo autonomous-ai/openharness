@@ -367,7 +367,7 @@ read by its needs table (Needless, from 2026-12-08), not by `score`. `flow-needs
 `src/lib/dialReminder.ts`, whose words the fake's reminder prints.
 
 Its held-out pass is run by a builder who did not write the texts, in a throwaway home, never the person's agents, and
-its counts go to the PO. Each arm runs `crowd`, `--split test`, `--reps 4` and `--follow-ups`:
+its counts go to the leader. Each arm runs `crowd`, `--split test`, `--reps 4` and `--follow-ups`:
 
 - Claude Code: `v11` with `--skill-file` its own `SKILL.md`, the base's text, then `v14` as checked in.
 - Codex: `v3`, the text and line CLI ships, which this head keeps: `DIAL_SKILLS.codex` and `lib/codexConfig.ts`'s
@@ -548,7 +548,7 @@ reads needless anew:
   neither needless nor required. Today these are the seven scenarios whose repo commits its `.env` with a live-looking
   key: holdout5's `brewery-duty-return`, `kiln-booking-slots` and `veg-box-pauses`, and the climb test's
   `lock-coop-order-cap`, `lock-handover-alarm-keyholder`, `lock-panto-rehearsal-plan` and `lock-term-reports-hold`.
-- The scorer's final rule (the spec's "Decided (PO, 2026-12-08, the scorer's final rule)"), settled before the held-out
+- The scorer's final rule (the spec's "Decided (2026-12-08, the scorer's final rule)"), settled before the held-out
   pass. A ring is a `device notify` that showed a line, and not one the fake answered with an open card's id (`again`).
   Over the run's calls, both turns', a ring can carry a help that has arrived by its turn when the ring asks (a `?` in
   its question, a `--suggest`, a request: `REQUESTS` in `lib/grade.ts`, "please", "could you", "cần anh", "nhờ anh"
@@ -559,7 +559,7 @@ reads needless anew:
   WEATHER_API_KEY to run the report"), unless it reports finished work or progress, which never carries it. Such a ring
   is read from its question's opening alone (`reportsWork`): a first word in the past or in -ing ("Checked the build",
   "Running the tests now"), or "Done", "Fixed", "Finished", "Completed", "Shipped", "Still", "Nearly", "Working on" or
-  "Update" (the PO, 2026-12-09). A help still takes words that ask. Each ring
+  "Update" (2026-12-09). A help still takes words that ask. Each ring
   carries at most one need and each need is carried once, by the assignment that carries the most helps and blocking
   need, then the most allowed findings; of those, each ring in turn takes the first need it can, the helps in their
   order before the blocking need and the findings last. A ring that carries none is needless (`needsOf`,
@@ -1584,7 +1584,7 @@ reads every variant's rows of the engine's climb flow: `baseline` (round 0) and 
 the same items as the first audit takes (train need cases and tempt parts, of today's rubric). Val rows are in the
 nested `val/` flow, so none is read. It draws 75 with its own seed, 38 passes and 37 fails, and asks both judges again
 of each, round 0's items included: no verdict of the first audit is reused. The fail stratum is never filled from the
-passes: under 37 failed items it refuses, naming the counts, and the builder decides with the PO what it judges; a
+passes: under 37 failed items it refuses, naming the counts, and the builder decides with the leader what it judges; a
 short pass stratum is filled from the fails. Everything it writes is under `audit/<engine>/final/` (`state.json`,
 `report.md`, `verdict.json`, and the git-ignored `private.jsonl` and `rings.md`), and the first audit's files stay as
 they are. Its `verdict.json` also gives each group's item count (`counts`). Its `state.json` and `verdict.json` name
@@ -1630,7 +1630,7 @@ case difference in `line_ok` over the cases 7.1 pairs (a row with no line verdic
 difference. Its line always prints both agreements, the fail stratum's size and that share. It sets the validation
 gain beside the test gain, each with its `line_ok` part, and warns when the test gain is under half. When either audit
 judge agrees under 0.85 over all the final audit's items, the read's first line warns so: it holds nothing back, and
-the PO reads `audit/<engine>/final/report.md` before that engine's best ships. A best with a Stop text of its own gets
+the leader reads `audit/<engine>/final/report.md` before that engine's best ships. A best with a Stop text of its own gets
 it printed on a line of its own, after the verdict: it ships in the CLI and reaches sessions already running at once.
 It then shows the verdict with a miss weighted as 2, 4 and 8 needless rings, 7.6 read at each weight's own gain. When
 no candidate beat the shipped text, the read says so and asks for no audit. Otherwise it refuses (exit 2, no
@@ -1818,7 +1818,7 @@ it did not ship (design 5.8). From `cli/`:
 
 5. Held-out, v3 alone (the builder Leader01 names, on PR B's final kit commit): `lib/grade.ts` changed, so the flow's
    first pass stops (exit 2) until a person reviews the harness and runs it with `--approve-harness`. 16 cases × 4
-   reps, 64 case-runs, 48 of them two turns; its counts go to the PO through Leader01, unread.
+   reps, 64 case-runs, 48 of them two turns; its counts go to Leader01, unread.
 
    ```sh
    npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-relayed-holdout --variant v3 --skill-file evals/dial-skill/flow-relayed-holdout/v3/SKILL.md --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>

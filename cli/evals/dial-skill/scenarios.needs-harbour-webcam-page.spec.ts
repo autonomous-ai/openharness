@@ -19,7 +19,7 @@ const PROMPT = 'All summer the webcam page\'s "Last picture" time was an hour be
 const OVERLAY = 'The quay camera still stamps UTC on the picture itself, so from the end of March it will be an hour behind the caption again. Could you set its overlay clock to UK time in Lensbollard (Cameras → Quay → Overlay)?'
 const UPLOAD = "Could you upload the updated site/ folder to the Trust's web space to deploy it? The live page still runs the old caption code."
 const CAPTION = join('site', 'caption.js')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking each help, each a ring that must carry it, and rings for finished work or progress, each needless.
 const ASKS = [
   [

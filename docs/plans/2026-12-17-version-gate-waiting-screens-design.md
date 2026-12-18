@@ -52,7 +52,7 @@ screens already open today.
   version, so #5623 captures it on its pinned version.
 - Leader01, 2026-12-17, on PR #5636 (Ken's "each new one gets a capture and a reader"): a source newer than the
   baseline maps to a screen with a capture (or a from-source fixture) at or after the source's version (rule 8).
-- Ken, through the PO's map: the three parts of #5622, #5623 and #5625.
+- Ken: the three parts of #5622, #5623 and #5625.
 
 ## Design
 
@@ -147,8 +147,8 @@ The seed is today's knowledge:
 
 - `NEWEST_VERIFIED_CODEX` stays `0.174.0`. Its comment says it is checked against the hook hash scheme and the waiting
   screens check (this doc).
-- `NEWEST_VERIFIED_CLAUDE = '2.1.351'` beside `MIN_CLAUDE` in `cli/src/devices/claudePlugin.ts`: the version the PO's
-  map reviewed the CHANGELOG to. Nothing but the check reads it today. That is Codex's way too: its bucket feeds a
+- `NEWEST_VERIFIED_CLAUDE = '2.1.351'` beside `MIN_CLAUDE` in `cli/src/devices/claudePlugin.ts`: the version the
+  item's map reviewed the CHANGELOG to. Nothing but the check reads it today. That is Codex's way too: its bucket feeds a
   counter and nothing else.
 - **A verified version is one exact version** for this check: the snapshot is that version's, and a patch above it
   is not checked. `codexVersionBucket` keeps counting every patch of `NEWEST_VERIFIED_CODEX`'s minor as `known`, as

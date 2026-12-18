@@ -867,7 +867,7 @@ describe('writeSummaries', () => {
     ].join('\n'))
   })
 
-  // The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 5: a run whose turn 2 was cut or never ran leaves its
+  // The spec's "Decided (2026-12-08, the scorer's final rule)" 5: a run whose turn 2 was cut or never ran leaves its
   // needs of turn 2 out, so the gate fails a case where a newer text has two or more cut runs than an older one.
   describe('cut runs', () => {
     const woken = { id: 'f', follow_up: { kind: 'new-request', text: '[harness] import @mac: done.' } } as Scenario
@@ -896,7 +896,7 @@ describe('writeSummaries', () => {
       expect(s.variants.baseline.crowd.needs).toMatchObject({ runs: 3, cut: 0, cut_cases: {} })
       expect(s.variants.v1.crowd.needs).toMatchObject({ runs: 2, cut: 4, cut_cases: { d: 2, h: 1, f: 1 } })
       expect(crowd(needsTable(s))).toEqual(['| baseline | crowd | 3 | 0', '| v1 | crowd | 2 | 4'])
-      // The cut runs of each case, text by text, so the PO reads where each text was cut, then the gate, before the
+      // The cut runs of each case, text by text, to show where each text was cut, then the gate, before the
       // needless and line_ok lines.
       expect(needsTable(s).split('\n').slice(-10, -2)).toEqual([
         '',
@@ -928,7 +928,7 @@ describe('writeSummaries', () => {
     })
   })
 
-  // The PO, 2026-12-08: two more lines of the held-out ship gate, each text against the older one in its condition, over
+  // Decided 2026-12-08: two more lines of the held-out ship gate, each text against the older one in its condition, over
   // the val and test runs graded with needless, so both texts by the same scorer: the share of no-need runs with a
   // needless ring rises at most 5 points, and the line_ok rate falls at most 10.
   describe('the needless and line_ok gates', () => {
@@ -1085,7 +1085,7 @@ describe('a Codex flow', () => {
   })
 
   // codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: its count is reported apart, and
-  // never read as the reminder's (the spec's "Decided (PO, 2026-12-08, Codex's stale cards)").
+  // never read as the reminder's (the spec's "Decided (2026-12-08, Codex's stale cards)").
   it("its needs table labels the stale cards closed no reminder, and has no reminded column", () => {
     results([
       codexRow('f', { ...noNeed(0, 0), needless: 0, stale_closed: 1 }),

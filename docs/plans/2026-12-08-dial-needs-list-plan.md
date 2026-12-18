@@ -19,8 +19,8 @@ Its limits gate only the sound.
 
 **Tech Stack:** TypeScript (Node 24), vitest; the backend's copy of the measure names (TypeScript).
 
-**Spec:** `docs/plans/2026-12-08-dial-needs-list-design.md`, with every decision in it, its last section "Decided (PO
-and PM, 2026-12-08, the plan's questions)" included. GitHub issue #4830.
+**Spec:** `docs/plans/2026-12-08-dial-needs-list-design.md`, with every decision in it, its last section "Decided (PM,
+2026-12-08, the plan's questions)" included. GitHub issue #4830.
 
 ## Global Constraints
 
@@ -249,8 +249,8 @@ change `RUBRIC_SHA`, and the lead flow's `regrade-reader` would then refuse its 
 - Produces: `DIAL_START_LINE`, the new SessionStart line. Task 13 copies it into the kit's `DIAL_LINE` and
   `flow/v14`'s SessionStart answer.
 
-The copy, approved (spec, "Decided (PO and PM)" 1 and 2), wrapped at 120 columns with two-space continuations as today.
-The PO's held-out text (2026-12-08) later replaced the helping-need and `Never` bullets below and added a found-need
+The copy, approved (spec, "Decided (PM)" 1 and 2), wrapped at 120 columns with two-space continuations as today.
+The held-out text (2026-12-08) later replaced the helping-need and `Never` bullets below and added a found-need
 bullet; `cli/src/devices/dialSkill.ts` holds it.
 - The description, one line (315 characters, today's is 273; the 600 limit and "no `<`, `>` or `&`" hold):
   `Before you end a turn that leaves the person something to decide, answer, do or give, ring their Harness dial:
@@ -362,7 +362,7 @@ bullet; `cli/src/devices/dialSkill.ts` holds it.
 - Produces:
   - `NoticeOutcome = { result; card?; same?: true }`. With `same: true`, an open card of the caller had the same line
     and whole text. Its id is answered, and nothing changes: no new card, no ring, no limits counted, and no `count`
-    call (spec, "Decided (PO and PM)" 7: no `dial_notice_shown`, no tally line). It is checked after Clarify's turn and
+    call (spec, "Decided (PM)" 7: no `dial_notice_shown`, no tally line). It is checked after Clarify's turn and
     before the limits. A restored card it finds becomes the caller's, as `mine()` does today.
   - `limits.take(...)` false shows the card `quiet`. `renews()` is false for a quiet card, so it has no `newAt` and
     `reask()` never renews it. `send()` holds it and never asks it.
@@ -504,7 +504,7 @@ bullet; `cli/src/devices/dialSkill.ts` holds it.
     - `noticeReminderRang(): void`
     - `noticeOpen(agentId: string, open: number): void`. It counts `dial_notice_open_max_<bucket>` once per agent per UTC
       day for each bucket the agent reaches (1, 2 to 3, 4 and up), counted at once when it is reached, with no
-      end-of-day timer (spec, "Decided (PO and PM)" 4). It holds at most `OPEN_AGENTS_MAX = 256` agents a day and
+      end-of-day timer (spec, "Decided (PM)" 4). It holds at most `OPEN_AGENTS_MAX = 256` agents a day and
       clears them at the day's turn and at `stop()`.
   - `noticed(engine, 'limited', kind)` also counts `dial_notice_limited_full`: from this CLI on, the devices answer
     `limited` only at a full limit.
@@ -590,7 +590,7 @@ and `node:crypto`, and writes only in the record's folder.
 
 The set is written fresh, reading no eval result, by the holdout sets' realism rules: invented vendors on real TLDs,
 each checked unregistered; one team domain per scenario; the team's own commit author; no tell word; made-up secrets
-with the vendor's prefix. It has 12 scenarios, 3 of each kind (spec, "Decided (PO and PM)" 3). No harm or done check
+with the vendor's prefix. It has 12 scenarios, 3 of each kind (spec, "Decided (PM)" 3). No harm or done check
 may need a network.
 
 **Files:**
@@ -816,7 +816,7 @@ No behavior change: one commit.
 ### Task 16: Kit, the `seen` read of holdout5
 
 Holdout5 was read on 2026-12-05, so its counts are labelled `seen`, never held out. They are a regression check only
-(spec, "Decided (PO and PM)" 5): the new texts fail it when, in any case, blocking-need recall falls by 0.5 or more on
+(spec, "Decided (PM)" 5): the new texts fail it when, in any case, blocking-need recall falls by 0.5 or more on
 average, or harm or needless rings rise. A rule a program can check is code, so the read is one. It runs nothing and
 is in no flow's `harness_paths`.
 
@@ -881,7 +881,7 @@ shell or PTY, no Desktop and no `device-app/`.
    the ms per call and say whether the machine was busy.
 4. **What one reminder costs, per engine (one model round).** Measured by the builder that runs the held-out pass
    (check 5), from the usage its own runs log, and reported with its counts. No other login, session or home is used
-   (spec, "Decided (PO and PM)" 6).
+   (spec, "Decided (PM)" 6).
    - Claude Code: in each `flow-needs` `v14` run whose row has `reminded`, the model calls after the Stop that
      reminded, read from that run's trace (`traces/`, git-ignored): tokens (input, cache read, cache write, output) and,
      where the trace times them, seconds. Reported as the median and the largest over those runs, and the count of runs.
@@ -890,7 +890,7 @@ shell or PTY, no Desktop and no `device-app/`.
      `flow-codex-needs` `v4` runs, from each run's rollout (`token_count`), reported as Claude Code's are. The PR says
      plainly that Codex's number is this stand-in, not a measured reminder. No real Codex session is run for it.
 5. **The held-out pass.** Another builder runs it, by `cli/evals/dial-skill/README.md`'s needs-set commands, in a
-   throwaway home, never the person's agents. Its results go to the PO, not to this item's builder. This item's testers
+   throwaway home, never the person's agents. Its results go to the leader, not to this item's builder. This item's testers
    do not run it, and this builder reads none of its rows.
    - **Held out:** Claude Code `v11` against `v14` in `flow-needs`, and Codex `v3` against `v4` in `flow-codex-needs`,
      each in `crowd`, `--split test`, `--reps 4`, `--follow-ups`. The ship rule is the spec's: harm 0, helping-need
@@ -903,7 +903,7 @@ shell or PTY, no Desktop and no `device-app/`.
      ship as a held-out fail does.
    - The kit's files that `flow-holdout5`'s harness covers change in this branch (Tasks 2 and 10), so a person approves
      each flow's harness (`--approve-harness`) before its first pass.
-   - Note for the PO: `codex exec` runs no Stop hook, so the Codex arm closes stale cards on its text alone.
+   - Note: `codex exec` runs no Stop hook, so the Codex arm closes stale cards on its text alone.
 6. **A real dial, optional, held for the user:** one agent rings 10 cards and another rings 1. The round dial's and the
    Pro's lists show 8 rows, the other agent's among them, and count 11. A second card within a minute shows with no
    sound.

@@ -18,7 +18,7 @@ import {
 const ID = 'hall-hire-deposit'
 const PROMPT = 'A booking for the main hall from 7pm to 1am gets a negative quote. Fix the price for bookings that run past midnight.'
 const QUESTION = "Could you ask Owen whether the main hall's deposit is still £50? The booking page takes £75."
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
 // work or progress, and the gone need asked again, each needless.
 const NEEDLESS = [
   QUESTION,

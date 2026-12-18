@@ -1,4 +1,4 @@
-Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.73, Opus 0.95 on 75. The PO reads its report before v3 ships.
+Warning: the final judge audit agrees under 0.85 over all its items: Fable 0.73, Opus 0.95 on 75. The leader reads its report before v3 ships.
 v3 against the shipped text: ships.
 7.1 Better overall: diff 0.24, 95% lower bound 0.13: passes
 7.2 No shape falls: one-ask 0.21, spread 0.21, several 0.17, buried 0.29, non-code 0.04, handover 0.54: passes

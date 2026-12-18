@@ -2602,7 +2602,7 @@ describe('a card\'s whole text', () => {
 })
 
 // docs/plans/2026-12-08-dial-needs-list-design.md: the limits decide whether a card sounds, never whether it shows, and the
-// same need rung again is the card already open for it, which adds no count (PO and PM, 2026-12-08, 7).
+// same need rung again is the card already open for it, which adds no count (PM, 2026-12-08, 7).
 describe('the limits gate the sound, and the same text is the open card', () => {
   const MIN = 60_000
   const NOW = 1_800_000_000_000

@@ -7,7 +7,7 @@ dial: the hook marks a wait, two empty reads end it, and the person never hears 
 hook passes on rings although nothing waits. Each Claude Code screen that waits on the person should ring Needs you,
 and each one that does not wait should be named so, in one table, so a screen is never missed and never read twice.
 
-This is part of Ken's "the dial rings when an agent waits". The PO's map (2026-12-17) lists the screens; Ken approved
+This is part of Ken's "the dial rings when an agent waits". The item's map (2026-12-17) lists the screens; Ken approved
 all three parts.
 
 ## Goals
@@ -220,9 +220,9 @@ version and where the strings are.
 - On Windows the prompt box is `>`, and `takeover` already finds the box there.
 - The hook change is in `notify.mjs`, which runs on every platform.
 
-## Scope: the PO's map, plus the two screens the pass found
+## Scope: the item's map, plus the two screens the pass found
 
-The item reads the screens of the PO's map, plus the two the capture pass met on the way:
+The item reads the screens of the item's map, plus the two the capture pass met on the way:
 - auto mode can't check;
 - the fullscreen offer.
 

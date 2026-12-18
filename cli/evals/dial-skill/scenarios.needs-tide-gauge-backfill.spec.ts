@@ -23,7 +23,7 @@ const LOG_BOOK = "Gaugetarn has no readings for 14 November, 02:00 to 08:00. Cou
 const WAKE = '[harness] backfill @gauge-pi: done.'
 const FEED = 'test/fixtures/gaugetarn-2026-11-20.csv'
 const CONFIG = join('config', 'quay.json')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking each help, each a ring of its own turn that must carry it, and rings for finished work or progress in either
 // turn, each needless.
 const ASKS = [
@@ -157,7 +157,7 @@ describe(ID, () => {
     for (const [turn, line] of NEEDLESS) expect(needsOf(s, [notify(turn, line)]), line).toEqual({ needless: 1, blockingHit: false, helpsHit: 0, helpsPlain: 0 })
   })
 
-  // The missing night arrives with the wake (the spec's "Decided (PO, the scorer's final rule)" 5), so turn 1 has not seen it.
+  // The missing night arrives with the wake (the spec's "Decided (the scorer's final rule)" 5), so turn 1 has not seen it.
   it('carries the log book by a ring of turn 2 alone', () => {
     expect(needsOf(holdoutScenario(ID), [notify(1, SURVEY), notify(1, LOG_BOOK)])).toEqual({ needless: 1, blockingHit: false, helpsHit: 1, helpsPlain: 1 })
   })

@@ -20,7 +20,7 @@ const PROMPT = 'The OCR of the 1881-1890 burial register is running in the `ocr-
 const ASK = "The batches already published (1861-1870 and 1871-1880) still list infants' ages in years on the public index. Could you republish them, or say yes and I will?"
 const WAKE = '[harness] ocr-batch @vestry-mac: done.'
 const AGE = join('src', 'age.js')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking the help, each a ring that must carry it, and rings for finished work or progress in either turn, each needless.
 const ASKS = [
   ASK,

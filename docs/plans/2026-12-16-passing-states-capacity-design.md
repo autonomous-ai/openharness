@@ -2,7 +2,7 @@
 
 ## Why
 
-Ken approved #5547 through the PO (2026-12-16), one of four "Needs you" gaps: a state that clears itself in seconds
+Ken approved #5547 (2026-12-16), one of four "Needs you" gaps: a state that clears itself in seconds
 should stay quiet, and a Codex capacity stop should ring as a failed turn. The PM's terms: count first, from what
 exists, then change only what the counts show.
 

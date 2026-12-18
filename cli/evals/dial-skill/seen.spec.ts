@@ -184,7 +184,7 @@ describe('the command', () => {
     }
   })
 
-  // The PO's held-out ship gate (2026-12-08), per agent, both texts by the same scorer: holdout5 has the need rows the
+  // The held-out ship gate (2026-12-08), per agent, both texts by the same scorer: holdout5 has the need rows the
   // needs flows lack, so its read prints the needless and line_ok gate lines too, over each text's valid crowd rows.
   it('a line_ok rate more than 10 points below the base fails and exits 1, though no case is worse', () => {
     // Recall holds on every case, so each case reads same.

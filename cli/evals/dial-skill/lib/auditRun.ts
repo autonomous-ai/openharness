@@ -146,7 +146,7 @@ export async function runAudit(
       deps.log(`${(error as Error).message}.`)
       if (o.final) {
         // The climb that would add rows has stopped, and judging fewer is a choice the run does not make itself.
-        deps.log(`The climb has stopped, so no more items come: the builder decides with the PO what ${ENGINE_NAMES[o.engine]}'s final audit judges.`)
+        deps.log(`The climb has stopped, so no more items come: the builder decides with the leader what ${ENGINE_NAMES[o.engine]}'s final audit judges.`)
         return { exit: 2 }
       }
       // Rows judged under another rubric give no item at any rep: round 0 runs again under the current one.

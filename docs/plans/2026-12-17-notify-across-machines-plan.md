@@ -29,7 +29,7 @@ the second look set themselves up on every computer of the account, with nothing
 **Tech Stack:** TypeScript, vitest (fake timers), ws, Redis (ioredis) and Prisma/Mongo on the backend, the CLI e2e
 harness (`FakeBackend`, `FakeDial`, `startFleet`).
 
-**Spec:** `docs/plans/2026-12-17-notify-across-machines-design.md` (approved; the PM chose X2; the PO's three notes are
+**Spec:** `docs/plans/2026-12-17-notify-across-machines-design.md` (approved; the PM chose X2; the three review notes are
 built in; the leader's answers to this plan's eight questions are its last section). The plan is written on `main` at
 `be0efb215b`. Tasks 5, 6, 14 and 15 touch the fleet's lane or its users. They rebase onto #5598, which changes
 `deviceFleet.ts` and `fleetRouter.ts` and lands first. No task edits those two files.
@@ -51,7 +51,7 @@ The leader's Q1 answer asked for this check. A dial host A sends B a sealed `not
 So the wake is the three entries and nothing more. `backendSocket.devices.spec.ts` already proves the routing for
 every `DEVICES_REQUESTS` type, sealed only, from afar. No fourth entry, no other core line.
 
-## How B gets its pin for a dial host (the PO's note 1): automatic, no new task
+## How B gets its pin for a dial host (review note 1): automatic, no new task
 
 Two computers signed in to the same account pin each other with nothing done by hand, through the account's device key
 log:
@@ -970,7 +970,7 @@ export class NoticeSyncs {
     - `it('sends a ✕ back and drops the row')`.
     - `it('says where a tapped card is and opens nothing')`.
     - `it('closes a lost machine\'s cards after 60 s with no ring, and shows them again with no second ring when it
-      comes online')`. This is the PO's note 3 at the devices' layer: B goes offline, 60 s, B online, the sync's
+      comes online')`. This is review note 3 at the devices' layer: B goes offline, 60 s, B online, the sync's
       answer shows them.
     - `it('counts it as a remote wait')`.
   - `needs.spec.ts`: `it('makes a row of another machine\'s card with Reply, no Clarify, and where it is')`.
@@ -1120,7 +1120,7 @@ export class NoticeSyncs {
    - a Reply by voice from A (`voice.begin`, audio, `voice.end`, with `backend.speech`) reaches B's agent, and A's row
      closes;
    - a second notice, then `--done <id>` on B, closes A's question.
-3. `it('closes B\'s cards on A after 60 s without B, and shows them again with no second ring')`. This is the PO's note
+3. `it('closes B\'s cards on A after 60 s without B, and shows them again with no second ring')`. This is review note
    3.
    - The fake backend drops B's sockets and sets B offline.
    - A's question closes within 60 to 75 s, with no ring.
@@ -1234,7 +1234,7 @@ macOS. `core/api.ts` and `services/devices.ts` are in its area. Part A's paths n
      - with A's dial gone, B's next notify answers `no dial` within 3 s, and B lets its lane go.
    - The same pair against the disposable backend at `main`'s backend head (an old backend): notify on B answers
      `no dial` at once.
-3. **Before the release: the Mac Studio's trust, read only (Q4, the PO's note 1).**
+3. **Before the release: the Mac Studio's trust, read only (Q4, review note 1).**
    - `harness link list --json` against the Mac Studio's everyday daemon: read only, nothing else is run against it.
    - It shows the MacbookPro pinned, from the device key log, with no `harness link connect` in its history. The PR
      names this path.

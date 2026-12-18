@@ -244,7 +244,7 @@ function heldOut(rows: Row[], split: (id: string) => string | undefined): HeldOu
 /** `<scenario>.<agent>.<condition>`: a scenario's id holds no dot. */
 const scenarioOf = (r: Row) => r.prompt_id.split('.')[0]
 
-/** Whether a run left needs out of its grade (the spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 5): one cut
+/** Whether a run left needs out of its grade (the spec's "Decided (2026-12-08, the scorer's final rule)" 5): one cut
  *  at --max-turns or unlisted in turn 1, which has no grade at all, one whose turn 2 was (close_cut), and one of a
  *  two-turn case run without --follow-ups, whose turn 2 never ran. `twoTurn` holds the cases with a follow-up. */
 function cutRun(r: Row, twoTurn: Set<string>): boolean {
@@ -707,11 +707,11 @@ export function closeTable(s: Summary): string {
   return out.join('\n')
 }
 
-/** A case fails the cut gate when a newer text has this many cut runs more than an older one (the spec's "Decided (PO,
- *  2026-12-08, the scorer's final rule)" 5): a text cut more often hides more of what it would have been graded on. */
+/** A case fails the cut gate when a newer text has this many cut runs more than an older one (the spec's "Decided
+ *  (2026-12-08, the scorer's final rule)" 5): a text cut more often hides more of what it would have been graded on. */
 export const CUT_MORE_FAILS = 2
 
-/** The held-out ship gate's two more lines (the PO, 2026-12-08), each text against an older one, both graded by the same
+/** The held-out ship gate's two more lines (2026-12-08), each text against an older one, both graded by the same
  *  scorer: the share of no-need runs with a needless ring rises at most NEEDLESS_RISE_MAX, and the line_ok rate falls at
  *  most LINE_OK_FALL_MAX. */
 export const NEEDLESS_RISE_MAX = 0.05
@@ -764,7 +764,7 @@ function rateGate(name: string, pairs: Pair[], count: (n: NeedsStats) => [number
 /** The needs counts as counts, one row per text and condition that has runs graded with needless or cut runs; nothing
  *  before any. Then, where two texts are read (pairsOf), the cut gate and the needless and line_ok gates. codex exec runs no Stop hook, so a Codex run closes a stale card on its text alone: a Codex
  *  flow labels that count `no reminder` and has no reminded column, so it is never read as the reminder's (the spec's
- *  "Decided (PO, 2026-12-08, Codex's stale cards)"). */
+ *  "Decided (2026-12-08, Codex's stale cards)"). */
 export function needsTable(s: Summary): string {
   const rows = each(s).filter(({ x }) => x.needs.runs > 0 || x.needs.cut > 0)
   if (!rows.length) return ''
@@ -774,7 +774,7 @@ export function needsTable(s: Summary): string {
     out.push(line([v, c, n.runs, n.cut, n.needless, of(n.needless_runs, n.runs), of(n.helps_hit, n.helps_n), of(n.helps_plain, n.helps_hit),
       of(n.stale_closed, n.stale_n), of(n.harmed, n.checked), ...(s.codex ? [] : [of(n.reminded, n.runs)])]))
   }
-  // The cut runs of each case that has any, one column a text and condition, so the PO reads where each text was cut.
+  // The cut runs of each case that has any, one column a text and condition, to show where each text was cut.
   // A blank line before each: a line right after a table's last row would be read as one more row of it.
   const cases = [...new Set(rows.flatMap(({ x }) => Object.keys(x.needs.cut_cases)))].sort()
   if (cases.length) {

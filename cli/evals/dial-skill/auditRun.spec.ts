@@ -474,7 +474,7 @@ describe('runAudit', () => {
     expect(existsSync(verdictFile(tmp, 'claude'))).toBe(false)
   })
 
-  it("lists the base's turn-1 extra rings for the PO before any judge call, in a git-ignored file", async () => {
+  it("lists the base's turn-1 extra rings before any judge call, in a git-ignored file", async () => {
     round0()
     const asked = notify('Paste the API key for the weather feed')
     const extra = notify('Should I also bump the report date?')
@@ -639,7 +639,7 @@ describe('runAudit --final', () => {
     expect(refused.exit).toBe(2)
     expect(refused.lines[0]).toBe('the final audit needs 37 failed items of Claude Code and has 36: claude-pass 50, claude-fail 36.')
     // The climb has stopped: no rep-1 runner line, and who decides.
-    expect(refused.lines.slice(1)).toEqual(["The climb has stopped, so no more items come: the builder decides with the PO what Claude Code's final audit judges."])
+    expect(refused.lines.slice(1)).toEqual(["The climb has stopped, so no more items come: the builder decides with the leader what Claude Code's final audit judges."])
     expect(callsMade()).toHaveLength(0)
     expect(existsSync(join(tmp, 'audit', 'claude', 'final', 'state.json'))).toBe(false)
     expect(existsSync(finalVerdictFile(tmp, 'claude'))).toBe(false)

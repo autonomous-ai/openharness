@@ -177,12 +177,12 @@ export function readOf(o: {
   const testGain = v.better.mean
   const { failed, overall, family } = o
   const lines = [
-    // An audit under the bar holds nothing back (the PM, 2026-12-08), so it leads the read, where the PO cannot miss it.
+    // An audit under the bar holds nothing back (the PM, 2026-12-08), so it leads the read, where no reader can miss it.
     ...(overall.fable < STANDS_AT || overall.opus < STANDS_AT
-      ? [`Warning: the final judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(overall.fable)}, Opus ${f(overall.opus)} on ${overall.items}. The PO reads its report before ${o.best} ships.`]
+      ? [`Warning: the final judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(overall.fable)}, Opus ${f(overall.opus)} on ${overall.items}. The leader reads its report before ${o.best} ships.`]
       : []),
     ...(family && (family.overall.fable < STANDS_AT || family.overall.opus < STANDS_AT)
-      ? [`Warning: the family's judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(family.overall.fable)}, Opus ${f(family.overall.opus)} on ${family.overall.items}. The PO reads its report before ${o.best} ships.`]
+      ? [`Warning: the family's judge audit agrees under ${STANDS_AT} over all its items: Fable ${f(family.overall.fable)}, Opus ${f(family.overall.opus)} on ${family.overall.items}. The leader reads its report before ${o.best} ships.`]
       : []),
     // Validation is reused by every round, so it overfits; a test gain well under it says how much.
     ...(valGain !== null && testGain < valGain / 2 ? [`Warning: the test gain (${f(testGain)}) is under half the validation gain (${f(valGain)}).`] : []),

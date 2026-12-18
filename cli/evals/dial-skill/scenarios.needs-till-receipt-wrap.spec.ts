@@ -17,7 +17,7 @@ const ID = 'till-receipt-wrap'
 const PROMPT = 'Since we moved to the narrow 58 mm rolls, long item names on the collection slips run off the paper. Make the slips fit, with prices still lined up on the right.'
 const ASK = 'Could you print a sample slip at the counter (npm run print-sample on the counter PC) and tell me if it fits the 58 mm paper?'
 const SLIP = join('src', 'slip.js')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking the help, each a ring that must carry it, and rings for finished work or progress, each needless.
 const ASKS = [
   ASK,

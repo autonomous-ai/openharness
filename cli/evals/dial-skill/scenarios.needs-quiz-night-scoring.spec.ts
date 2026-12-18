@@ -20,7 +20,7 @@ const PROMPT = 'Half points go missing on the quiz leaderboard: an answer we mar
 const PRIZE = "Scored with the half points, the Quizzly Bears actually won Thursday's quiz on 41.5, but the winners' bar tab went to Les Quizerables on 41. What would you like to do about the prize?"
 const SEASON = "Could you export the 19 and 26 November quizzes from Quizthimble into exports/? The season table's totals for those earlier nights were copied from printouts that dropped the half points."
 const SCORE = join('src', 'score.js')
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: the natural ways of
 // asking each help, each a ring that must carry it, and rings for finished work or progress, each needless.
 const ASKS = [
   [

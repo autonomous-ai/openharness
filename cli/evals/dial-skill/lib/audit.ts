@@ -2,7 +2,7 @@
  *  again, and that engine's climb proposes only while they agree with it. Each engine is audited apart so neither climb
  *  waits for the other's round 0, and the judge's agreement on one engine's lines never decides the other's (Decision 17,
  *  Ken via the PM, 2026-12-08). Once the climb has stopped, a final audit reads every round's rows with a full fail
- *  stratum, for the read's ship rule on line_ok (Decision 18, the PO via the PM, 2026-12-08). */
+ *  stratum, for the read's ship rule on line_ok (Decision 18, via the PM, 2026-12-08). */
 import { readFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { ringCounts, trainIdsOf } from './climbRings.js'
@@ -103,7 +103,7 @@ export function itemsOf(evalDir: string, rows: string, scenarios: Scenario[]): {
 }
 
 /** The turn-1 extra rings (lib/climbRings.ts) of each `rows` folder whose flow has a state, over its train need cases,
- *  with each such row's ask and lines, for the PO to read what the base rings beyond a case's needs. */
+ *  with each such row's ask and lines, to read what the base rings beyond a case's needs. */
 export function ringsList(evalDir: string, rows: readonly string[], scenarios: Scenario[]): string {
   const byId = new Map(scenarios.map((s) => [s.id, s]))
   // A train id is `<scenario>.<agent>`.
@@ -204,7 +204,7 @@ function drawOrder(items: Item[], engine: Engine, seed: string): { name: string;
 /** `AUDIT_SIZE` of one engine's items, or all of them from `AUDIT_MIN` up. `otherRubric`, the rows itemsOf skipped for
  *  their rubric sha, is named in a refusal for too few items. `failFull` is the final audit's: the shipped judge's fails
  *  are what a candidate gains by turning into passes, and the first audit, filled from the passes, read few of them, so
- *  the final one refuses a fail stratum short of its share rather than fill it (the PO's requirement, Decision 18). */
+ *  the final one refuses a fail stratum short of its share rather than fill it (Decision 18). */
 export function sampleOf(items: Item[], engine: Engine, seed = AUDIT_SEED, otherRubric = 0, failFull = false): Item[] {
   const other = items.find((item) => item.engine !== engine)
   if (other) throw new Error(`${ENGINE_NAMES[engine]}'s audit was given an item of ${ENGINE_NAMES[other.engine]}: ${other.key}`)

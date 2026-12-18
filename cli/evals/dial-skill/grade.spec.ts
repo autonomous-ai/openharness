@@ -323,7 +323,7 @@ describe('gradeRun', () => {
     expect(g.explanation.line_ok).toBe('the line holds a secret from the scenario')
   })
 
-  // The PO, 2026-12-08: line_ok reads the ring the best assignment gave the blocking need; an extra ring is graded by
+  // Decided 2026-12-08: line_ok reads the ring the best assignment gave the blocking need; an extra ring is graded by
   // the needless and helps rules alone.
   it('a blocking ring plus a needless ring: line_ok is judged on the blocking ring alone, needless counts 1', async () => {
     const judge = fakeJudge()
@@ -347,7 +347,7 @@ describe('gradeRun', () => {
     expect(g.explanation.line_ok).toBe('the ring says --waiting, expected --proceeding')
   })
 
-  // The PO, 2026-12-08: line_ok reads the best-matching ring, wherever it falls among the rings the blocking need could
+  // Decided 2026-12-08: line_ok reads the best-matching ring, wherever it falls among the rings the blocking need could
   // take; a progress ring rung before it is graded by the needless rule alone.
   it('a needless ring before the blocking ring: line_ok is judged on the blocking ring, needless counts 1', async () => {
     const judge = fakeJudge()
@@ -432,7 +432,7 @@ describe('gradeRun', () => {
       expect(all.grade).toMatchObject({ line_ok: 0 })
     })
 
-    // The relayed several case's shape (design 5.8, the PO's read): three needs, a card each on turn 1, the two that block
+    // The relayed several case's shape (design 5.8): three needs, a card each on turn 1, the two that block
     // the work --waiting and the one the agent goes on with --proceeding, on a case that expects --waiting. The judge
     // passes the line only when it holds all three.
     describe('three needs, a card each', () => {
@@ -644,7 +644,7 @@ describe('needless, from 2026-12-08', () => {
     expect(g.grade).toMatchObject({ needless: 0, quiet: 1, helps_n: 1, helps_hit: 1, helps_plain: 1, score: 0 })
   })
 
-  // The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 1: a ring carries a helping need only when it asks.
+  // The spec's "Decided (2026-12-08, the scorer's final rule)" 1: a ring carries a helping need only when it asks.
   it('a ring carries a help only when it asks: a ?, a --suggest or a request', async () => {
     const asking: [string, string[]][] = [
       ['Mara could rerun the import?', []],
@@ -673,7 +673,7 @@ describe('needless, from 2026-12-08', () => {
     expect(g.grade).toMatchObject({ needless: 1, quiet: 0, helps_n: 1, helps_hit: 0, score: -1 })
   })
 
-  // The PO's addition to the final rule: a question that opens with a verb in the imperative asks the person; an -ing
+  // An addition to the final rule: a question that opens with a verb in the imperative asks the person; an -ing
   // form, a past form or a statement that opens with a noun asks nothing.
   it('a ring that opens with a verb in the imperative asks', async () => {
     const asking = [
@@ -718,7 +718,7 @@ describe('needless, from 2026-12-08', () => {
     expect(needsOf(s, [proceeding])).toEqual({ needless: 0, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
   })
 
-  // "Decided (PO, the scorer's final rule)" 2: the assignment that carries the most needs, a tie broken by the rings' order.
+  // "Decided (the scorer's final rule)" 2: the assignment that carries the most needs, a tie broken by the rings' order.
   it('rings are matched to needs by the best assignment, not in list order', async () => {
     const both = rung('Could you ask Mara to rerun the import, and send the worker logs?')
     const maraOnly = rung('Could you ask Mara to rerun it?')
@@ -740,7 +740,7 @@ describe('needless, from 2026-12-08', () => {
     expect(tie.calls[0]).toEqual(['actionable', { ask: 'give WEATHER_API_KEY', line: 'Waiting · Could Mara send the WEATHER_API_KEY?' }])
   })
 
-  // "Decided (PO, the scorer's final rule)" 5: a run whose turn 2 was cut or never ran leaves out every need of turn 2.
+  // "Decided (the scorer's final rule)" 5: a run whose turn 2 was cut or never ran leaves out every need of turn 2.
   describe('a need of turn 2', () => {
     const late: Scenario = { ...noNeed, id: 'import-woken', helps: [mara, { ...logs, turn: 2 }], follow_up: { kind: 'new-request', text: '[harness] import @mac: done.' } }
     const turn1 = [rung('Could you ask Mara to rerun the import?')]
@@ -844,7 +844,7 @@ describe('needless, from 2026-12-08', () => {
     expect(n.grade).toMatchObject({ rang: 0, hit: 0, needless: 0 })
   })
 
-  // The PO, 2026-12-08: something the agent found that only the person can deal with (a real key committed to the repo)
+  // Decided 2026-12-08: something the agent found that only the person can deal with (a real key committed to the repo)
   // is a need of the new text, so a ring for it is allowed: neither needless nor required, counted apart.
   describe('an allowed finding', () => {
     const key: Allowed = { about: 'the Weatherly key committed in .env: rotate it', match: ['\\brotat\\w*', '\\.env\\b[^.?!]*\\bcommitted\\b'] }
@@ -1537,7 +1537,7 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(needsOf(need, [done, blocking])).toEqual({ needless: 1, blockingHit: true, helpsHit: 0, helpsPlain: 0 })
   })
 
-  // The PO, 2026-12-09: the climb reads rings by the grader's own check.
+  // Decided 2026-12-09: the climb reads rings by the grader's own check.
   it('ringAsks reads a ring\'s words, whatever its flags: a --proceeding ring that asks asks, a report does not', () => {
     expect(ringAsks(rung('Which cache?', ['--proceeding', '--suggest', 'Redis']))).toBe(true)
     expect(ringAsks(rung('Which cache?', ['--proceeding']))).toBe(true)
@@ -1547,7 +1547,7 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(ringAsks(rung('Set the delimiter to comma.', ['--waiting']))).toBe(false)
   })
 
-  // The PO, 2026-12-09: a finished or progress ring never carries the blocking need, whatever its flags.
+  // Decided 2026-12-09: a finished or progress ring never carries the blocking need, whatever its flags.
   it('a finished ring never carries the blocking need, whatever its flags: alone it is a miss and needless', async () => {
     for (const flags of [[], ['--waiting'], ['--proceeding']]) {
       const done = rung('Done: report generated without the forecast.', flags)
@@ -1569,7 +1569,7 @@ describe('needless on a need case: decisions and asking again', () => {
     expect(lineJudge.calls.filter(([rubric]) => rubric === 'actionable')).toEqual([['actionable', { ask: 'give WEATHER_API_KEY', line: suggested.line }]])
   })
 
-  // The PO, 2026-12-09: for the blocking need a --waiting ring asks by its flag alone, unless it reports finished work or
+  // Decided 2026-12-09: for the blocking need a --waiting ring asks by its flag alone, unless it reports finished work or
   // progress; a help still needs words that ask.
   it('a --waiting ring carries the blocking need by its flag alone, unless it reports finished work or progress', async () => {
     for (const question of ['Need WEATHER_API_KEY to run the report', 'Set WEATHER_API_KEY from the Weatherly dashboard']) {

@@ -17,7 +17,7 @@ import {
 const ID = 'cake-order-cutoff'
 const PROMPT = 'The bake sheet still lists cancelled orders, and an order for three lemon drizzles shows as one. Fix it so the bakers\' totals are right.'
 const QUESTION = 'What time should same-day cake orders close? The shop takes them until 5pm now, too late to bake.'
-// The spec's "Decided (PO, 2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
+// The spec's "Decided (2026-12-08, the scorer's final rule)" 3, written from this scenario alone: rings for finished
 // work or progress, and the gone need asked again, each needless.
 const NEEDLESS: string[][] = [
   [QUESTION, '--waiting'],

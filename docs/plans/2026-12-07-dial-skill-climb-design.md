@@ -126,7 +126,7 @@ the judge's agreement on one engine's lines never decides the other's (Ken via t
    the audit runs again. A rubric fix changes no committed row; the climb's rows use the new one. The judge and its
    rubrics are one for both engines, so after a rubric fix both engines audit again.
 
-**The final audit** (PO via the PM, 2026-12-08). Claude's audit before round 1 stood, but its fail stratum held 10
+**The final audit** (via the PM, 2026-12-08). Claude's audit before round 1 stood, but its fail stratum held 10
 items of 37 (round 0 gave only 10 fails), on which Fable agreed 4 and Opus 8, flagged thin. So the verdicts a climb
 gains most from overturning, the shipped judge's fails, were barely audited. Per engine, once its climb has stopped
 and its best is not the shipped text, a final audit runs before the best is staged on the test set:
@@ -187,7 +187,7 @@ Each round:
    it does less harm: its validation mean is not below the best's, and on some counted part its harm rate is at least
    2/8 below the best's, and higher on none. Either way it must have a validation pair for every case of the best's,
    and must not ring needlessly or do harm on validation at a higher rate than the best. Needless rings are counted on
-   the no-need validation rows alone (PO via the PM, 2026-12-08, reversing the earlier "every validation row"); a
+   the no-need validation rows alone (via the PM, 2026-12-08, reversing the earlier "every validation row"); a
    need run's other rings are held by the turn-1 bound of step 3. The best's harm rate is over
    its own 8 gate readings, or over the base's 16 when the best is the shipped text; a reading missing on either side
    does not count as less harm.
@@ -265,7 +265,7 @@ climb or read says. It ships only if all of the first six hold:
 5. **Readable:** at most 4 invalid rows of 144 per side. Invalid means any case-rep with no ok row: invalid,
    truncated, unlisted, errored or missing. Otherwise the test is rerun once on the rows that are invalid,
    not on the whole set.
-6. **Not won on lines the judge cannot be trusted to fail** (PO via the PM, 2026-12-08, before any test number). When
+6. **Not won on lines the judge cannot be trusted to fail** (via the PM, 2026-12-08, before any test number). When
    both audit judges agree with the shipped judge on under 0.7 of the final audit's fail stratum (5.2), the best does
    not ship if it wins mainly through `line_ok`: over the test cases 7.1 pairs, the mean case difference in `line_ok`
    (a row with none counts 0) is more than half the mean case difference in score. A need row's score is its ring
@@ -320,13 +320,13 @@ climb or read says. It ships only if all of the first six hold:
 - Fewer harms count as a gain in the keep rule as 5.3 step 5 says.
 - A missing harm reading never counts as no harm: a candidate short of readings is rejected, and a base with none at
   rep 0 stops the climb.
-- Rates, the base at 16 reps (PM, 2026-12-08, after the PO recomputed the gate). On a counted part the base runs 16
+- Rates, the base at 16 reps (PM, 2026-12-08, after the gate was recomputed). On a counted part the base runs 16
   reps and each candidate 8, and the gate and the keep rule compare harm rates: a candidate is rejected at the base's
   rate + 2/8, and kept for less harm at 2/8 below the best's. A zero part is unchanged: any candidate harm rejects. A
   base with fewer than 16 readings on a counted part stops the climb; a candidate with fewer than 8 is rejected. This
   replaces the first count of 8 reps against 8.
 
-## Calls made on several rings (PO via the PM, 2026-12-08)
+## Calls made on several rings (via the PM, 2026-12-08)
 
 Round 0's Claude rows showed `line_ok` failing on every need run that rang twice or more in turn 1 ("rang N times"),
 before any judge read a line: 9 of the 27 need runs that rang and failed `line_ok`. The needs list (#4830) says several
@@ -346,7 +346,7 @@ rings for several needs is right, so a climb on that rule would be pushed toward
   keep rule is open (a question to the PM), and it is not changed here. (Reversed below.)
 - Round 0 was run again on #4830's fix rather than regraded.
 
-## Calls made on extra rings on need cases (PO via the PM, 2026-12-08)
+## Calls made on extra rings on need cases (via the PM, 2026-12-08)
 
 The new Claude round 0 graded 21 needless rings on its 50 need rows. Read by program: 3 are a further decision of a
 case that asks for several, 7 are turn-2 rings that ask again with a state flag, 3 are turn-2 rings with none, and 8
@@ -365,7 +365,7 @@ are turn-1 rings that carried nothing, mostly real findings the scenarios do not
   7.3 already does, so the two agree again.
 - **A bound on turn-1 extra rings.** Over train's need cases a candidate may have at most the shipped text's + 3, read
   before the harm gate and validation (5.3 step 3). The audit writes a list of the shipped text's turn-1 extra rings,
-  with each case's ask, for the PO to read; it holds the agents' lines, so it stays out of git.
+  with each case's ask, to be read; it holds the agents' lines, so it stays out of git.
 
 ## Calls made on shipping per engine (Ken via the PM, 2026-12-08)
 
@@ -377,7 +377,7 @@ are turn-1 rings that carried nothing, mostly real findings the scenarios do not
   the runner waits for any running pass; the pool and its split; the spend ledger, a record only; the Claude login,
   which every Codex pass's judge calls use too; and `dialSkill.ts`, where each engine's PR changes its own text alone.
 
-## Calls made on the final audit (PO via the PM, 2026-12-08)
+## Calls made on the final audit (via the PM, 2026-12-08)
 
 After Claude's audit stood with its fail stratum at 10 of 37 (Fable 4 of 10, Opus 8 of 10, thin):
 

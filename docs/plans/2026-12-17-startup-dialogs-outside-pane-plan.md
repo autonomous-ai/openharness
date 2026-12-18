@@ -20,7 +20,7 @@ fake dials), recorded host output (Podman containers on the Mac Studio, as `reco
 made).
 
 **Spec:** `docs/plans/2026-12-17-startup-dialogs-outside-pane-design.md`, with the leader's answers to its two
-questions (1: an agent whose hook told of a wait is not read; 2: Zellij is left out and the PR says so) and the PO's
+questions (1: an agent whose hook told of a wait is not read; 2: Zellij is left out and the PR says so) and the
 three decisions of 2026-12-17 (every `PersonDialog` kind rings, kitty with remote control off is a named limit, the
 0-read test of a listed agent comes first).
 
@@ -467,7 +467,7 @@ beside each other share a file.
   - `a look reads nothing once 20 s have passed since it began` — reads that advance the clock 3 s each.
   - `past 64 kept, no more is kept until one goes` (changed after review: the oldest dropped first churned the 64,
     each read again at every look).
-  - `a kind the screen readers add later rings outside a pane with no change here` (PO, 2026-12-17) — a stub
+  - `a kind the screen readers add later rings outside a pane with no change here` (2026-12-17) — a stub
     `inspect` returning `'later_kind' as PersonDialog` and a stub `lineOf` giving `'Later line'` → `ring(…, 'Later
     line', 'later_kind')`.
   - `a kind with no line rings nothing, throws nothing, and says so in fixed words` — the default `lineOf`.

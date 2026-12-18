@@ -1404,7 +1404,7 @@ describe('run-eval.mjs summary.json', () => {
   })
 
   // The held-out pass of docs/plans/2026-12-08-dial-needs-list-design.md raises it equally for both texts, with room for
-  // the reminder's round ("Decided (PO, 2026-12-08, the scorer's final rule)" 5).
+  // the reminder's round ("Decided (2026-12-08, the scorer's final rule)" 5).
   it('runs both turns of Claude Code with the --max-turns the pass gives, and records it', () => {
     const seen = join(tmp, 'max-turns')
     const record = `fs.appendFileSync(${JSON.stringify(seen)}, argv[argv.indexOf('--max-turns') + 1] + '\\n')\n`

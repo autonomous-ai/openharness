@@ -31,7 +31,7 @@ lister a second Claude Code source: the binary's own lines for the waits it rais
   60×20 wraps, the golden re-record, the fake engine's `!elicit`) stay out.
 - Answering a dialog kind from the dial. As in #5479 and #5622, a screen read as a dialog (the billing notice, as
   `credits`) is answered in the terminal.
-- Answering an install or a lasting setting from the dial (the PO on #5647, the same line as the dial skill's
+- Answering an install or a lasting setting from the dial (#5647, the same line as the dial skill's
   irreversible rule). A screen read as a question rings and shows every row on the dial, but only a one-session allow
   or a decline is answered there:
   - **From the dial:** computer use's `Allow for this session` and its Deny, the default offer's `No, keep current

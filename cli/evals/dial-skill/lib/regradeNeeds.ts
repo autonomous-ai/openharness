@@ -1,7 +1,7 @@
 /**
  * A pass that ran across a change to how lib/grade.ts counts needs is graded again offline before it is read: every row
- * of every arm by the grader as it is now, so both arms are read by the same rules, and no model is called (the PO,
- * 2026-12-09, #4918). Only the counts the grader makes by program from a run's rings are graded again; every verdict of
+ * of every arm by the grader as it is now, so both arms are read by the same rules, and no model is called
+ * (2026-12-09, #4918). Only the counts the grader makes by program from a run's rings are graded again; every verdict of
  * the judge, and what is read from the transcript, stays as the row has it.
  *
  * regradeLines is the one regrade here that asks the judge, and only where B1 (design 5.8) and its fix changed the judge's

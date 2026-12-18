@@ -1,6 +1,6 @@
 # The dial lists everything an agent needs from the person
 
-Status: approach approved by Ken (2026-12-08); remaining calls made by the PO on Ken's say-so. To go into `docs/plans/` with the PR that builds it.
+Status: approach approved by Ken (2026-12-08); remaining calls made on Ken's say-so. To go into `docs/plans/` with the PR that builds it.
 
 ## Intent
 
@@ -73,7 +73,7 @@ On Claude it is `additionalContext`; on Codex it is the existing `decision: bloc
 hook now carries the open cards' ids and line heads (bounded: 10 cards, 80 characters each). A builder measures what
 one reminder costs each engine (a model round) and reports it before ship.
 
-### 3. Card kinds and limits (PO decisions, 2026-12-08, Ken: "việc cần quyết tự quyết")
+### 3. Card kinds and limits (decided 2026-12-08, Ken: "việc cần quyết tự quyết")
 
 - **A helping need is a plain card.** It now lives like a waiting card:
   - it stays until the agent's `--done` or 24 h;
@@ -106,7 +106,7 @@ one reminder costs each engine (a model round) and reports it before ship.
   that definition. See Decided, 1.
 - **Ship rule as before.** A held-out check against the shipped texts, harm 0, no new needless under the new definition.
 
-## Decided (PO, 2026-12-08)
+## Decided (2026-12-08)
 
 1. **Climb.** It finishes the pass it is on, then runs no further rounds until the kit takes the new definition and the
    new texts are its base. On the old definition, its "needless" would push against helping needs.
@@ -121,7 +121,7 @@ one reminder costs each engine (a model round) and reports it before ship.
      definition.
    - It ships when: harm 0; helping-need recall above the shipped texts; no rise in rings for progress or finished
      work; stale cards closed in at least half the runs.
-   - The PO reads the counts.
+   - The leader reads the counts.
 
 ## Left to the builder
 
@@ -146,14 +146,14 @@ one reminder costs each engine (a model round) and reports it before ship.
    `shown <that card's id>` and does not ring. The 60 s and 20-an-hour rules gate only the sound.
 4. **Wakes in the eval kit.** The long-running scenario's later turns are follow-up prompts shaped like Harness's wake
    messages, through the kit's existing `follow_up`; no new mechanism.
-5. **The held-out pass** is run by another builder, and its counts go straight to the PO, never to this item's builder:
+5. **The held-out pass** is run by another builder, and its counts go straight to the leader, never to this item's builder:
    a builder who has seen the counts would tune the texts to the held-out set, and it would no longer be held out. This
    item's builder writes the kit's definition and scenarios and stops there; it reads no eval results.
 6. **Technical notes.** The hook's answer cap (`ASK_ANSWER_MAX`, 1024 bytes) rises to fit 10 cards of 80 characters;
    the file check (`fitsDesk`, `cable/noticeFile.ts`) changes with `fit()`; a `--done` in a turn is recorded as a look
    at the list, as a ring is.
 
-## Decided (PO and PM, 2026-12-08, the plan's questions)
+## Decided (PM, 2026-12-08, the plan's questions)
 
 1. **The skill's description line** adds "or give" and a short clause that a need that only helps is rung with no flag,
    keeping about today's length.
@@ -178,7 +178,7 @@ one reminder costs each engine (a model round) and reports it before ship.
 4. **The reminder's cost on Codex:** `codex exec` runs no Stop hook, so the cost of a turn's last model round stands in
    for it, said plainly in the PR.
 
-## Decided (PO, 2026-12-08, Codex's stale cards)
+## Decided (2026-12-08, Codex's stale cards)
 
 `codex exec` runs no Stop hook, so in the held-out pass a Codex run closes a stale card from the text alone. The kit
 reports that count apart, labelled `no reminder`. The ship rule for Codex's stale cards uses it as it stands, never as
@@ -193,7 +193,7 @@ evidence that the reminder works. Codex's reminder is checked after release, out
 2. **Every turn start clears an agent's "looked at its list" mark**, whatever started the turn (the person, the dial,
    another session's message, a wake). The ask nudge keeps its own presence rule.
 
-## Decided (PO, 2026-12-08, the scorer's final rule)
+## Decided (2026-12-08, the scorer's final rule)
 
 This is the scorer's last rule: settled before the held-out pass, never changed after it.
 
@@ -210,13 +210,13 @@ This is the scorer's last rule: settled before the held-out pass, never changed 
    runs are counted per text; the gate fails on a scenario where the new text has 2 or more cut runs than the shipped
    text.
 
-## Decided (PO, 2026-12-08, the scorer's readings)
+## Decided (2026-12-08, the scorer's readings)
 
 1. **A bare imperative asks.** A ring whose question opens with a verb in the imperative ("Ask Mara to rerun the import",
    "Send…", "Check…") is a request. An -ing form or a statement ("Running tests", "Checked the build") is not. The
    finished and progress rings of each scenario still grade needless, under tests.
 2. **A proceeding card** can carry the blocking need, never a helping one.
-3. **The cut gate prints only.** The table sent to the PO has the cut runs per scenario and per text. `--max-turns` is
+3. **The cut gate prints only.** The table sent to the leader has the cut runs per scenario and per text. `--max-turns` is
    50 for both texts in the held-out commands.
 
 The scorer is settled after this.

@@ -8,7 +8,7 @@ on the person should ring Needs you (as a permission or question the dial answer
 in the terminal). Each one that does not wait should be named so, in one readers' table, so a screen is never missed
 and never read twice. The same pass verifies Codex 0.178.0 through the waiting screens gate (#5625).
 
-This is part of Ken's "the dial rings when an agent waits". The PO's map (2026-12-17) lists the screens; Ken approved
+This is part of Ken's "the dial rings when an agent waits". The item's map (2026-12-17) lists the screens; Ken approved
 it. The shape follows #5622 (PR #5638) for Claude Code.
 
 ## Goals
@@ -72,7 +72,7 @@ Which reading a screen gets:
 
 ## Scope
 
-The screens of the PO's map (the issue), as the table below settles them, and the 8 sources new since 0.174.0 that
+The screens of the item's map (the issue), as the table below settles them, and the 8 sources new since 0.174.0 that
 the gate asks for. Other sources in the 0.174.0 snapshot are grandfathered by the gate and stay outside this item;
 those that look like waits go to the final report as Found, not done, with their source path (the repo's scope rule):
 among them `chatwidget/plan_implementation.rs`, `luna_reserve_model.rs`, `safety_recourse.rs`,
