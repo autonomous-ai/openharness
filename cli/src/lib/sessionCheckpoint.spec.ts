@@ -406,41 +406,89 @@ it.each(['before its move', 'after it'] as const)('replaces an earlier release\'
 })
 
 it('leaves an earlier release\'s checkpoint whole when the save that would replace it fails', async () => {
-  const before = await earlierRelease(row)
+  await earlierRelease(row)
   await writeFile(history, transcript('new turn\n'))
   faults.wrote = async () => { await writeFile(history, transcript('a response arrived while copying\n')) }
   await expect(store.save(row)).rejects.toThrow('changed while saving')
-  expect((await readdir(directory)).sort()).toEqual(before.sort())
+  expect(await readdir(directory)).toHaveLength(3)
+  expect(await readFile(join(directory, (await manifest()).file), 'utf8')).toContain('retained conversation')
+  expect(await draft()).toBe('an earlier draft')
 })
 
-it.each(['rename', 'rm'] as const)('a purge still finds an earlier release\'s files that a save could not remove (%s)', async step => {
+it.each(['rename', 'rm'] as const)('a purge still finds an earlier release\'s files that a save could not move (%s)', async step => {
   await earlierRelease(row)
-  if (step === 'rm') vi.mocked(rm).mockRejectedValueOnce(new Error('file busy'))
-  // The new history takes the first rename; the draft's is the one after it.
-  else vi.mocked(rename).mockImplementationOnce(vi.mocked(rename).getMockImplementation()!).mockRejectedValueOnce(new Error('file busy'))
-  try { await store.save(row) } finally { vi.mocked(rename).mockReset(); vi.mocked(rm).mockReset() }
+  vi.mocked(step === 'rm' ? rm : rename).mockRejectedValueOnce(new Error('file busy'))
+  await store.save(row)
+  expect(purged()).toEqual((await readdir(directory)).sort())
+  // What is left goes before the row changes home.
+  await store.dropHome(row)
   expect(await draft()).toBe('an earlier draft')
+  expect(await readdir(directory)).toHaveLength(3)
   await moveToB()
   expect(purged()).toEqual((await readdir(directory)).sort())
 })
 
-it('purges what an earlier release saved in a home the harness has left, and nothing of another', async () => {
+// The key is a hash: nothing on the row leads back to the home it left.
+it('purges all an earlier release saved, the earlier conversations\' too, once the harness has left that home, and nothing of another', async () => {
+  row.earlierSessionIds = ['an-earlier-conversation', 'one-never-saved']
+  const earlier = { ...row, sessionId: 'an-earlier-conversation' }
   await earlierRelease(row)
+  await earlierRelease(earlier)
   // A save that failed between the screen and the manifest left the screen alone.
-  await earlierRelease({ ...row, codexHome: join(root, 'third-profile') }, ['screen'])
+  await earlierRelease({ ...row, sessionId: 'one-never-saved' }, ['screen'])
   const others = [
     ...await earlierRelease({ ...row, agentId: 'another-agent' }),
     ...await earlierRelease({ ...row, agentId: 'another-agent', codexHome: null }, ['screen']),
     ...await earlierRelease({ ...row, sessionId: 'another-conversation' }),
   ]
-  // Nothing says whose this is: it stops no purge.
-  await writeFile(join(directory, `${'0'.repeat(64)}.json`), '{incomplete', { mode: 0o600 })
+  await store.dropHome(row)
+  expect(await readdir(directory)).toHaveLength(7 + others.length)
   await moveToB()
-  await store.save(row, { screen: 'in the second home' })
-  const files = store.deletionFiles(row)
+  expect(await readFile(store.deletionFiles(row)[1], 'utf8')).toContain('retained conversation')
+  await store.save(row)
+  const files = [row.sessionId, ...row.earlierSessionIds].flatMap(sessionId => store.deletionFiles({ ...row, sessionId }))
   expect(files).toHaveLength(7)
   for (const path of files) await rm(path)
-  expect((await readdir(directory)).sort()).toEqual([...others, `${'0'.repeat(64)}.json`].sort())
+  expect((await readdir(directory)).sort()).toEqual(others.sort())
+})
+
+it.each([0, 1, 2, 3])('leaves the home in a second try when the first stopped at step %i, and a purge between them finds every file', async step => {
+  const before = await earlierRelease(row)
+  const failing = [() => vi.spyOn(secureState, 'atomicWriteJson').mockImplementationOnce(() => { throw new Error('disk full') }),
+    () => vi.mocked(rename).mockRejectedValueOnce(new Error('file busy')),
+    () => vi.mocked(rename).mockImplementationOnce(vi.mocked(rename).getMockImplementation()!).mockRejectedValueOnce(new Error('file busy')),
+    () => vi.mocked(rm).mockRejectedValueOnce(new Error('file busy'))]
+  failing[step]!()
+  await expect(store.dropHome(row)).rejects.toThrow()
+  expect(purged()).toEqual((await readdir(directory)).sort())
+  await store.dropHome(row)
+  expect((await readdir(directory)).filter(name => before.includes(name))).toEqual([])
+  expect(await readdir(directory)).toHaveLength(3)
+  expect(await readFile(join(directory, (await manifest()).file), 'utf8')).toContain('retained conversation')
+  expect(await draft()).toBe('an earlier draft')
+})
+
+// A downgrade saves under the home again, beside what this release had saved.
+it.each([['older', 'the newer draft'], ['newer', 'an earlier draft']] as const)('keeps the last saved of two when the one under the home is %s', async (which, kept) => {
+  await store.save(row, { screen: 'the newer draft' })
+  const own = await manifest(), [, , name] = await earlierRelease(row), path = join(directory, name)
+  const older = { ...JSON.parse(await readFile(path, 'utf8')), savedAt: which === 'older' ? own.savedAt - 1 : own.savedAt + 1 }
+  await writeFile(path, JSON.stringify(older))
+  await store.dropHome(row)
+  expect(await readdir(directory)).toHaveLength(3)
+  expect((await manifest()).savedAt).toBe(which === 'older' ? own.savedAt : older.savedAt)
+  expect((await lstat(join(directory, (await manifest()).file))).isFile()).toBe(true)
+  expect(await draft()).toBe(kept)
+})
+
+it('has nothing to move of a harness that names no home, or was never saved', async () => {
+  await store.dropHome(row)
+  const unused = { ...row, codexHome: null, sessionId: '', transcriptPath: null }
+  await store.save(unused, { screen: 'in the default home' })
+  const before = await readdir(directory)
+  await store.dropHome(unused)
+  await store.dropHome({ ...row, agentId: 'another-agent' })
+  expect(await readdir(directory)).toEqual(before)
 })
 
 it('removes nothing a replaced manifest names outside the checkpoints', async () => {
@@ -453,30 +501,16 @@ it('removes nothing a replaced manifest names outside the checkpoints', async ()
   expect(await readdir(directory)).toContain(name)
 })
 
-it('reads another harness\'s checkpoint once, however often each one\'s files are asked for', async () => {
-  const other = { ...row, agentId: 'another-agent' }
-  const [, , name] = await earlierRelease(other)
-  await earlierRelease(row)
-  await moveToB()
-  expect(store.deletionFiles(row)).toHaveLength(3)
-  const read = vi.spyOn(secureState, 'readPrivateStateFile')
-  expect(store.deletionFiles(row)).toHaveLength(3)
-  expect(read.mock.calls.filter(([path]) => path.endsWith(name))).toEqual([])
-  // The other's own are found all the same, and one that has gone is forgotten.
-  expect(store.deletionFiles({ ...other, codexHome: null })).toHaveLength(3)
-  for (const path of store.deletionFiles(row)) await rm(path)
-  expect(store.deletionFiles(row)).toEqual([])
-})
-
-it('finds the files of a harness of any other engine by its one key, with no look at the folder', async () => {
-  const claude: RegisteredSession = { ...row, agentId: 'agent', engine: 'claude', codexHome: null, sessionId: '', transcriptPath: null }
-  await store.save(claude, { screen: 'unsent work' })
-  await earlierRelease({ ...row, agentId: 'another-agent' })
+// The folder keeps a checkpoint of each harness ever closed, and the core reads in line.
+it.each(['codex', 'claude'] as const)('finds the files of a %s by its own keys, with no look at the folder or at another\'s', async engine => {
+  const own: RegisteredSession = { ...row, agentId: 'agent', engine, codexHome: engine === 'codex' ? row.codexHome : null, sessionId: '', transcriptPath: null }
+  await store.save(own, { screen: 'unsent work' })
+  const [, , name] = await earlierRelease({ ...row, agentId: 'another-agent' })
   const read = vi.spyOn(secureState, 'readPrivateStateFile')
   vi.mocked(readdirSync).mockClear()
-  expect(store.deletionFiles(claude)).toHaveLength(2)
+  expect(store.deletionFiles(own)).toHaveLength(2)
   expect(vi.mocked(readdirSync).mock.calls.filter(([path]) => path === directory)).toEqual([])
-  expect(read).toHaveBeenCalledOnce()
+  expect(read.mock.calls.filter(([path]) => path.endsWith(name))).toEqual([])
 })
 
 it('a checkpoint of the same harness as another engine is not a Codex\'s, and does not stop its purge', async () => {
@@ -485,25 +519,17 @@ it('a checkpoint of the same harness as another engine is not a Codex\'s, and do
   expect(store.deletionFiles(codex)).toEqual([])
 })
 
-it('reads a checkpoint that cannot be read once, not at each purge', async () => {
-  const nobodys = `${'0'.repeat(64)}.json`
-  await earlierRelease(row)
-  await writeFile(join(directory, nobodys), '{incomplete', { mode: 0o600 })
-  const read = vi.spyOn(secureState, 'readPrivateStateFile')
-  for (let purge = 0; purge < 3; purge++) expect(store.deletionFiles(row)).toHaveLength(3)
-  expect(read.mock.calls.filter(([path]) => path.endsWith(nobodys))).toHaveLength(1)
-})
-
-it('refuses to purge a checkpoint of this harness it cannot read, or one that names another file', async () => {
+it('refuses to purge, or to leave its home with, a checkpoint of this harness it cannot read, or one that names another file', async () => {
   const [, , name] = await earlierRelease(row)
   const saved = await readFile(join(directory, name), 'utf8')
   for (const contents of ['{incomplete', JSON.stringify({ ...JSON.parse(saved), agentId: 'another-agent' })]) {
     await writeFile(join(directory, name), contents)
     expect(() => store.deletionFiles(row)).toThrow()
+    await expect(store.dropHome(row)).rejects.toThrow()
   }
   await writeFile(join(directory, name), JSON.stringify({ ...JSON.parse(saved), file: `${'0'.repeat(64)}-${randomUUID()}.history` }))
-  await moveToB()
   expect(() => store.deletionFiles(row)).toThrow('does not match this harness')
+  await expect(store.dropHome(row)).rejects.toThrow('does not match this harness')
 })
 
 it('keeps a Claude Code checkpoint under the key earlier releases gave it', async () => {

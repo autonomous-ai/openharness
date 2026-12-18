@@ -554,6 +554,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
     },
     agentReconciler: { holdRoute: vi.fn(() => () => { calls.push('route') }) },
     inputUnderWay: vi.fn((_agentId: string) => false),
+    checkpoints: { dropHome: vi.fn(async (_row: RegisteredSession) => {}) },
     attachSession: vi.fn(async (_row: RegisteredSession) => { calls.push('attach'); return true }),
     announceSession: vi.fn(), refreshGridAssignment: vi.fn(), startAgain: vi.fn(),
     retainExitedSession: vi.fn(createRetainExitedSession({
@@ -899,6 +900,16 @@ describe('the hold', () => {
       expectUntouched(agent)
       agent.idle.backgroundCommands.mockResolvedValue(null)
       expect(await agent.run()).toMatchObject({ ok: true })
+    })
+
+    // Left under the home's key, nothing would find it to delete once the row names another.
+    it('what was saved of it that cannot be taken along, before anything is held', async () => {
+      const agent = await running('codex')
+      agent.deps.checkpoints.dropHome.mockRejectedValue(Error('ENOSPC'))
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', reason: 'old_home', detail: expect.any(String) })
+      expect(agent.deps.checkpoints.dropHome).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ agentId: agent.agentId, codexHome: agent.a }))
+      expect(calls).not.toContain('hold')
+      expectUntouched(agent)
     })
 
     it('a record that cannot be written', async () => {
