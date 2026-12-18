@@ -7,9 +7,9 @@ import {
   DIAL_VOICE_OUTCOMES, DIAL_WAIT_BUCKETS, DIAL_WAITING_CLARIFIED, DIAL_WAITING_HEARD, DIAL_WAITING_TIMES,
   type DialCodexPluginState, type DialCodexVersion, type DialFileMetric, type DialNeedsDialogKind,
   type DialNeedsQuestionKind, type DialNeedsRowKind, type DialNoNudge, type DialOpenEnd, type DialOtherApp,
-  type DialRecognition, type DialSkillEngine, type DialStoppedWhere, type DialUsageEngine, type DialUsageHost,
-  type DialUsageSink, type DialValueCount, type DialVoiceEnd, type DialVoiceFailure, type DialWaitCleared,
-  type DialWaitingAgent, type DialWaitingTime,
+  type DialRecognition, type DialRemoteRowKind, type DialSkillEngine, type DialStoppedWhere, type DialUsageEngine,
+  type DialUsageHost, type DialUsageSink, type DialValueCount, type DialVoiceEnd, type DialVoiceFailure,
+  type DialWaitCleared, type DialWaitingAgent, type DialWaitingTime,
 } from '../lib/dialUsageContract.js'
 import type { NoticeKind, NoticeResult } from '../lib/dialNotice.js'
 import { UNKNOWN_APP } from './hosts/hostDetect.js'
@@ -89,6 +89,13 @@ export interface DialUsage {
   /** A Needs you row for a dialog of that kind rang a dial (#5479): counted once a row, by the ring. No state, no dial
    *  needed. */
   needsDialog(kind: DialNeedsDialogKind): void
+  /** On the dial host, a linked computer's row of that kind was shown, rang or closed (#5683): counted by kind alone. No
+   *  state, no dial needed. */
+  remoteRow(kind: DialRemoteRowKind, what: 'shown' | 'rang' | 'closed'): void
+  /** On the agent's computer, a new or changed row card of that kind went out in a post (#5683): once a row card. */
+  rowPosted(kind: DialRemoteRowKind): void
+  /** On the agent's computer, a post of its rows no host took (#5683): once a post. */
+  rowPostFailed(): void
   /** The devices' 3 s check ended an outside agent's wait, by its approved command's process or its transcript: counted
    *  once a wait, at its end. No state, no dial needed. */
   waitCleared(by: DialWaitCleared): void
@@ -667,6 +674,18 @@ export function createDialUsage(deps: DialUsageDeps): DialUsage {
 
     needsDialog(kind) {
       add(`dial_needs_dialog_${kind}`)
+    },
+
+    remoteRow(kind, what) {
+      add(`dial_remote_row_${kind}_${what}`)
+    },
+
+    rowPosted(kind) {
+      add(`dial_row_post_${kind}`)
+    },
+
+    rowPostFailed() {
+      add('dial_row_post_failed')
     },
 
     waitCleared(by) {
