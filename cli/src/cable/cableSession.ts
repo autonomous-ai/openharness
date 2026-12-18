@@ -25,7 +25,8 @@ import { readCompanionIdentity, type CompanionIdentity } from './companionProtoc
 import { CABLE_MAX_PAYLOAD, CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
 import { DialLog } from './dialLog.js'
 import { DialPlainText } from './dialPlainText.js'
-import { VoiceSegments, realTimer, type TranscribeOptions, type Transcription } from './voiceSegments.js'
+import { VoiceSegments, realTimer, type RecordingLevel, type SegmentTranscriber, type TranscribeOptions, type Transcription, type VoiceRecording } from './voiceSegments.js'
+import { VoiceStream, type VoiceStreamDial } from './voiceStream.js'
 import { FirmwareTransfer, isP4Board, otaKeyFor } from './fwPush.js'
 import { PACK_VERSION } from './pets/pack.js'
 import { planPetSync } from './pets/sync.js'
@@ -687,6 +688,9 @@ export interface CableHost {
    *  recording that ended without its words being wanted; a host may ignore it. `options.fallback` asks the backend for
    *  its fallback transcriber, and the answer says whether one exists for this language (#5574). */
   transcribe(pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal, options?: TranscribeOptions): Promise<Transcription>
+  /** Where a Pro's Talk turn streams as it is spoken (#5666), with the sign-in it carries; undefined, or absent, and the
+   *  turn goes in segments, as today. */
+  voiceStreamDial?(lang: string, sampleRate: number): VoiceStreamDial | undefined
   /** Which agent the words belong to. Scored locally first; only a genuine tie should cost a network call. */
   route(transcript: string, agents: CableAgent[]): Promise<RouteDecision>
   /**
@@ -1074,6 +1078,9 @@ export class CableSession {
   /** `hello.glass` is `v1` with `hello.wake` `v1` (#5553): its glass turns off only when the computer locks, so it is sent a
    *  bare `sleep` then. A Pro without both keeps its own idle sleep and is sent nothing. */
   private glassOn = false
+  /** `hello.voiceStream` is `v1` (#5666): a Pro's Talk turn streams to the backend, and its words are sent as they come
+   *  (`voice.partial`). Taken only with `hello.board` `pro`, so a Max build that says it by mistake keeps its segments. */
+  private voiceStreamOn = false
   /** This port's welcome named `ask` (#5643): its Pro's asks are taken from then on. */
   private asksOn = false
   /** When each agent was last asked, by performance.now(), within ASK_REPEAT_MS, and Infinity while its words are on their
@@ -1110,7 +1117,7 @@ export class CableSession {
 
   /** For the greeting's log line: which capabilities this hello named, or nothing. */
   private capabilitiesNamed(): string {
-    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass']
+    const named = [this.swarmMembers && 'swarms', this.longRecap && 'recap', this.stepsActivity && 'activity', this.statsTurn && 'stats', this.playerCapable && 'player', this.appFilter && 'appFilter', this.questionTier && 'questionTier', this.appCards && 'appCards', this.needs && 'needs', this.clockOn && 'clock', this.wakeOn && 'wake', this.glassOn && 'glass', this.voiceStreamOn && 'voiceStream']
       .filter(Boolean)
     return named.length ? ` caps ${named.join(',')}` : ''
   }
@@ -1118,6 +1125,7 @@ export class CableSession {
   private resetCapabilities(): void {
     this.swarmMembers = this.longRecap = this.stepsActivity = this.statsTurn = this.playerCapable = this.appFilter = false
     this.questionTier = this.appCards = this.needs = this.picks = this.clockOn = this.wakeOn = this.glassOn = false
+    this.voiceStreamOn = false
     this.asksOn = false
     this.clockAt = -Infinity
     this.seqOn = false
@@ -1358,7 +1366,7 @@ export class CableSession {
   private voiceGeneration = 0
   /** The current recording's uploads, from `voice.begin` until its `voice.end` is answered. Kept apart from `voice`,
    *  which `voice.end` clears at once, so an abort, a new recording or the port closing still stops what is in flight. */
-  private voiceSegments?: VoiceSegments
+  private voiceSegments?: VoiceRecording
   private voiceUploadId = ''
   /** The last frame a voice was answered with, and when, by performance.now(): a resync sends it once more (resync).
    *  Cleared by the next voice.begin, so it never answers a newer voice. */
@@ -1911,6 +1919,7 @@ export class CableSession {
         this.wakeOn = str('wake') === 'v1'
         // Only with `wake`: a glass put to sleep on a lock must be woken on the unlock, or it stays dark.
         this.glassOn = str('glass') === 'v1' && this.wakeOn
+        this.voiceStreamOn = str('voiceStream') === 'v1'
         this.seqOn = isP4Board(str('board'))
         this.seq = 0
         this.summarySeqs.clear()
@@ -2656,8 +2665,14 @@ export class CableSession {
           (this.voice.selectionId && (!this.voice.agentId || !this.host.selectPassage))
         if (!refusedAtDone) {
           const { rate, lang } = this.voice
-          this.voiceSegments = new VoiceSegments({ rate, lang, timer: realTimer,
-            transcribe: (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options) })
+          const transcribe: SegmentTranscriber = (pcm, signal, options) => this.host.transcribe(pcm, rate, lang, signal, options)
+          // A Talk turn, to the agent on the Pro's screen or routed (design §5.6): a card's Reply and every other purpose
+          // keep the segments. Widening the set is this one condition.
+          const talkTurn = !('replyId' in msg) && !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice &&
+            !('selectionId' in msg) && !('cmd' in msg)
+          const dial = talkTurn && this.voiceStreamOn && this.greetedBoard === 'pro' ? this.host.voiceStreamDial?.(lang, rate) : undefined
+          this.voiceSegments = dial ? this.voiceStream(dial, rate, lang, transcribe)
+            : new VoiceSegments({ rate, lang, timer: realTimer, transcribe })
         }
         return
       }
@@ -3090,6 +3105,18 @@ export class CableSession {
     this.voiceSegments?.push(chunk)
   }
 
+  /** A Talk turn streamed as it is spoken: its words go to the Pro as `voice.partial`, numbered from 1, each frame with its
+   *  seq as every frame to a Pro, and none once the turn is answered, aborted or replaced (design §5.2). */
+  private voiceStream(dial: VoiceStreamDial, rate: number, lang: string, transcribe: SegmentTranscriber): VoiceStream {
+    const generation = this.voiceGeneration
+    const uploadId = this.voiceUploadId
+    let n = 0
+    return new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line),
+      onPartial: (view) => {
+        if (generation === this.voiceGeneration) void this.send({ t: 'voice.partial', uploadId, n: ++n, ...view }).catch(() => undefined)
+      } })
+  }
+
   /** Stops the current recording's uploads: wherever the voice generation moves on, its words are no longer wanted. */
   private abortVoiceSegments(): void {
     this.voiceSegments?.abort()
@@ -3341,7 +3368,7 @@ export class CableSession {
     }
   }
 
-  private async answerVoice(segments: VoiceSegments | undefined, review: boolean,
+  private async answerVoice(segments: VoiceRecording | undefined, review: boolean,
     decide: (end: VoiceEnd) => void): Promise<void> {
     const arrived = performance.now()
     const spoken = Date.now()
@@ -3419,9 +3446,9 @@ export class CableSession {
     })
     // One line per turn, numbers only: whether an empty transcript was silence on the dial or words the
     // transcriber missed, and for which agent (OPENHARNES-18); and whether it went to transcription at all, as a short
-    // recording the gate heard nothing in does not (voiceSegments.ts). No audio and no text.
-    const level = segments.level()
-    const logTurn = (transcript: string) => this.log(`cable: voice turn agent=${turn.agentId ?? 'none'} ` +
+    // recording the gate heard nothing in does not (voiceSegments.ts). No audio and no text. The level is read once the
+    // words are in: a stream that failed after the end reads today's path's (voiceStream.ts).
+    const logTurn = (level: RecordingLevel, transcript: string) => this.log(`cable: voice turn agent=${turn.agentId ?? 'none'} ` +
       `cmd=${turn.cmd || 'none'} lang=${turn.lang} sr=${turn.rate} peak=${level.peak} rms=${level.rms} ` +
       `clip=${level.clip} heard=${level.heard ? 1 : 0} voice=${level.voice} floor=${level.floor} gain=${level.gain} ` +
       `sent=${segments.counts().segments > 0 ? 1 : 0} transcript=${transcript}`)
@@ -3429,7 +3456,7 @@ export class CableSession {
     try {
       transcript = await finished
     } catch (err) {
-      logTurn('failed')
+      logTurn(segments.level(), 'failed')
       // Any error's message can hold another program's words (a provider's, a proxy's page), and only a DeviceLine is
       // this daemon's own: the dial shows that line or a fixed one, and the log names only the kind (#5352).
       const { line, kind } = shownLine(err, VOICE_FAILED)
@@ -3442,7 +3469,8 @@ export class CableSession {
       await reply({ t: 'voice.error', message: line })
       return
     }
-    logTurn(String(transcript.length))
+    const level = segments.level()
+    logTurn(level, String(transcript.length))
     if (!current()) return
     // Speech the gate heard and the transcriber returned nothing for: sent once more as the dial recorded it, unraised,
     // when it went up raised (#5173: Diego's 6 s Vietnamese Reply, heard=1 gain=4 transcript=0) or when the answer offered

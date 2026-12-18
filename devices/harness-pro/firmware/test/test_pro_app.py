@@ -193,7 +193,7 @@ static struct {   // what the last contact (or call) made the app send
     bool abort_was_pending, open_swipe;
     char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
 } R;
-static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], reply[16]; } V;
+static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], reply[16], upload[24]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
@@ -267,8 +267,9 @@ void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us,
 uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
-void pro_voice_begin(const char *agent, const char *reply) {
+void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
     CHECK(LOCK_DEPTH == 0);
+    snprintf(V.upload, sizeof V.upload, "%s", upload ? upload : "");
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
     if (V.refuse) return;
@@ -1883,11 +1884,11 @@ static void pro_app_test_voice_gate(void) {
 static void pro_app_test_voice_paths(void) {
     to_talk();
     CHECK(top() == POD_V_TALK && V.open);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
     CHECK(!V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Didn't catch that"));
     // A reply nobody waits for changes nothing
     pro_app_notice("x"); U.notice_on = false;
-    pro_app_voice_result(PRO_VOICE_ERROR, "stale");
+    pro_app_voice_result(PRO_VOICE_ERROR, "stale", NULL);
     CHECK(!U.notice_on);
     // A refused recorder: Talk is left, a notice says so
     setup();
@@ -1913,6 +1914,98 @@ static void pro_app_test_voice_paths(void) {
     V.waiting = true;                                          // the 600 s cap stopped and sent it
     pro_app_tick();
     CHECK(!pod_ui_talking(&U) && top() == POD_V_AGENT);
+}
+
+// The words while you speak (#5666), through pro_app on the fake clock: voice.partial's words reach Talk only, the stop tap
+// turns them all ink with the dots, voice.transcript's words show in ink POD_LIVE_FINAL_MS, then the sent scene (or the
+// agent, once its turn has begun).
+static int word_runs(unsigned rgb) {   // ph_rg_36 rows under the pet
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == 1 && S.runs[i].y >= 200 && S.runs[i].fg == ht_rgb(rgb);
+    return n;
+}
+static void voice_words_then_sent(void) {
+    for (int turn_begins = 0; turn_begins < 2; turn_begins++) {
+        setup();
+        tap(POD_A_OPEN_TAB, 0);
+        tap(POD_A_OPEN_AGENT, 0);
+        pro_app_voice_words("", 1, "Open", 0, PRO_WORDS_LIVE);   // not on Talk: dropped
+        CHECK(U.nav.live.n == 0);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+        char up[24];
+        snprintf(up, sizeof up, "%s", V.upload);
+        CHECK(strlen(up) == 16 && !strcmp(U.nav.live.upload, up));   // the recording's id is the one its Talk opened with
+        CHECK(word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);   // listening, as today, until the first words
+        pro_app_voice_words(up, 1, "", 0, PRO_WORDS_BATCH);           // no words yet (a stream that never opened): no change
+        render();
+        CHECK(U.nav.live.n == 0 && word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);
+        pro_app_voice_words(up, 1, "Open a new pull request", 10, PRO_WORDS_LIVE);
+        render();
+        CHECK(word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 1);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+        pro_app_voice_words(up, 2, "Open a new pull request for", 10, PRO_WORDS_LIVE);   // finalizing: the flush still comes
+        render();
+        CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 0);
+        const uint32_t at = now;
+        pro_app_voice_words(up, 0, "Open a new pull request for the login.", 38, PRO_WORDS_FINAL);
+        pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
+        if (turn_begins) pro_app_turn("a1", "started", "Reading", 0);   // at once: the words still show first
+        now = at + POD_LIVE_FINAL_MS - 1;
+        render();
+        CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 2 && word_runs(PH_MUTED) == 0);   // "login." on a row of its own
+        CHECK(pod_view_next_ms(&U.nav, &U.model, now) == 1);   // the render wakes for the sent scene on time
+        now = at + POD_LIVE_FINAL_MS;
+        render();
+        if (turn_begins) CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));
+        else CHECK(top() == POD_V_TALK && U.nav.sending && word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);   // today's sent scene
+    }
+}
+
+// The last turn's late partial on the next Talk (#5666 review): Talk B opens and binds its own upload in the same lock, before
+// its voice.begin goes out (the cable still names A's upload then). A's partial lands in that gap, after the lock is let go
+// and before the begin effect runs: dropped. B's n 1 shows.
+static char LATE_A[24];
+static int LATE_BEGINS = -1, LATE_N = -1;
+static void late_partial_lands(void) {
+    if (!pod_ui_talking(&U)) { AFTER_GIVE = late_partial_lands; return; }   // the first release once Talk B is up
+    LATE_BEGINS = R.begins;
+    pro_app_voice_words(LATE_A, 12, "the last turn again", 0, PRO_WORDS_LIVE);
+    LATE_N = (int)U.nav.live.n;
+}
+static void late_partial_of_the_last_turn(void) {
+    to_talk();
+    snprintf(LATE_A, sizeof LATE_A, "%s", V.upload);
+    pro_app_voice_words(LATE_A, 11, "the last turn", 0, PRO_WORDS_LIVE);
+    CHECK(U.nav.live.n == 11);
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);   // turn A ends; Talk goes back to a1's room
+    CHECK(top() == POD_V_AGENT && !V.open);
+    LATE_BEGINS = LATE_N = -1;
+    AFTER_GIVE = late_partial_lands;
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+    CHECK(LATE_BEGINS == 0 && LATE_N == 0 && AFTER_GIVE == NULL);   // it landed before B's begin, and was dropped
+    CHECK(top() == POD_V_TALK && strcmp(V.upload, LATE_A) && !strcmp(U.nav.live.upload, V.upload));
+    pro_app_voice_words(V.upload, 1, "Open", 0, PRO_WORDS_LIVE);
+    CHECK(U.nav.live.n == 1 && !strcmp(U.nav.live.text, "Open"));
+}
+
+// The last turn's late voice.transcript or voice.error on the next Talk (#5666 review): turn A ended with no abort (its
+// turn began: voice_reached), so the cable still holds A's id until B's voice.begin goes out. A's reply then names A: B's
+// voice stays open and Talk stays up. B's own reply ends it.
+static void late_result_of_the_last_turn(void) {
+    for (int kind = 0; kind < 2; kind++) {
+        to_talk();
+        char a[24];
+        snprintf(a, sizeof a, "%s", V.upload);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+        pro_app_turn("a1", "started", "Reading", 0);   // A's words reached it: the voice ends quietly, no abort
+        CHECK(!V.open && top() == POD_V_AGENT);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");   // Talk B, recording
+        CHECK(V.open && top() == POD_V_TALK && strcmp(V.upload, a));
+        pro_app_voice_result(kind ? PRO_VOICE_ERROR : PRO_VOICE_OK, kind ? "Didn't catch that" : "a1", a);
+        CHECK(V.open && top() == POD_V_TALK && !U.notice_on);
+        pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", V.upload);
+        CHECK(!V.open && top() == POD_V_AGENT && U.notice_on);
+    }
 }
 
 // The finger rules: a second finger, a lost sample or the touch that wakes the screen is never a tap.
@@ -4298,7 +4391,7 @@ static void reply_sent(void) {
 }
 static void result_in_the_gap(int kind, const char *text) {
     TICK_IN_CLOSE = true;
-    pro_app_voice_result(kind, text);
+    pro_app_voice_result(kind, text, NULL);
     CHECK(LOCK_DEPTH == 0 && !TICK_IN_CLOSE && !V.open);   // the tick ran in the gap
 }
 // Reached: the agent's page, not c1 back with Reply.
@@ -4546,7 +4639,7 @@ static void no_ask_while_a_voice_waits(void) {
     render();
     CHECK(top() == POD_V_AGENT && V.open && V.waiting);
     CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", NULL);
     render();
     CHECK(LOCK_DEPTH == 0 && !V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Voice failed"));
     CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
@@ -4867,7 +4960,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
-        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
+        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"voice_words_then_sent", voice_words_then_sent}, {"late_partial_of_the_last_turn", late_partial_of_the_last_turn}, {"late_result_of_the_last_turn", late_result_of_the_last_turn}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
         {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},

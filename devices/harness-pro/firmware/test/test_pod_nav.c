@@ -152,6 +152,66 @@ static void nav_test_send_release(void) {
     CHECK(act(POD_A_BACK, 0, 95100).fx == POD_FX_VOICE_ABORT && !N.sending);
 }
 
+// The words while you speak (#5666): voice.partial's tail (whole UTF-8 the cable cut and checked) is kept only on Talk, for
+// the upload that Talk opened (bound at its open, before its voice.begin goes out), the newest number only, stable within
+// the text; a new Talk starts empty. voice.transcript's words hold the sent scene POD_LIVE_FINAL_MS, only after live words.
+static void nav_test_live_words(void) {
+    fresh();
+    to_agent(0, 1);                                         // a2, idle
+    CHECK(!pod_nav_live(&N, "up1", 1, "hello", 5, false));  // not on Talk: dropped
+    CHECK(N.live.n == 0 && N.live.text[0] == 0);
+    act(POD_A_TALK, 0, 1000);
+    CHECK(N.live.upload[0] == 0);
+    CHECK(!pod_nav_live(&N, "up1", 1, "Open", 4, false) && N.live.n == 0);   // no upload bound yet: dropped
+    pod_nav_live_bind(&N, "up1");
+    CHECK(!strcmp(N.live.upload, "up1"));
+    CHECK(!pod_nav_live(&N, "up0", 12, "old words", 4, false) && N.live.n == 0);   // another upload's: dropped
+    CHECK(!pod_nav_live(&N, NULL, 12, "old words", 4, false) && N.live.n == 0);
+    CHECK(!pod_nav_live(&N, "up1", 1, "", 0, true) && N.live.n == 0 && !N.live.batch);   // no words yet: nothing changes
+    CHECK(pod_nav_live(&N, "up1", 2, "Open a new", 4, false) && N.live.n == 2 && !strcmp(N.live.text, "Open a new") && N.live.stable == 4);
+    CHECK(!pod_nav_live(&N, "up1", 2, "Open a new pull", 4, false) && !strcmp(N.live.text, "Open a new"));   // n not past the last
+    CHECK(!pod_nav_live(&N, "up1", 1, "Open", 4, false) && N.live.n == 2);
+    CHECK(pod_nav_live(&N, "up1", 3, "Open a new pull", 99, false) && N.live.stable == 15);   // past the end: the whole text
+    CHECK(pod_nav_live(&N, "up1", 4, "Open a new pull", 4, true) && N.live.batch);
+    CHECK(pod_nav_live(&N, "up1", 5, "Open a new pull", 4, false) && !N.live.batch);   // each frame stands alone: the newest says
+    // stopped: partials still come in (finalizing); the final words end them
+    act(POD_A_TALK, 0, 5000);
+    CHECK(N.sending && pod_nav_live(&N, "up1", 6, "Open a new pull request", 10, false));
+    CHECK(!pod_nav_live_final(&N, "up0", "Not these.", 6000) && !N.live.final);
+    CHECK(pod_nav_live_final(&N, "up1", "Open a new pull request.", 6000) && N.live.final && N.live.final_ms == 6000);
+    CHECK(!strcmp(N.live.text, "Open a new pull request.") && N.live.stable == strlen("Open a new pull request."));
+    CHECK(!pod_nav_live(&N, "up1", 7, "late", 0, false) && !strcmp(N.live.text, "Open a new pull request."));
+    CHECK(!pod_nav_live_final(&N, "up1", "again", 6100) && N.live.final_ms == 6000);
+    // the turn starts at once: Talk holds the final words POD_LIVE_FINAL_MS, then releases
+    pod_model_turn(&M, "a2", "started", NULL, 0, 6050);
+    pod_model_clock(&M, 6000 + POD_LIVE_FINAL_MS - 1);
+    pod_nav_sync(&N, &M);
+    CHECK(top()->view == POD_V_TALK && N.sending);
+    pod_model_clock(&M, 6000 + POD_LIVE_FINAL_MS);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(top()->view == POD_V_AGENT && !N.sending);
+    pod_nav_live_bind(&N, "up9");                           // no Talk: nothing to bind
+    CHECK(!strcmp(N.live.upload, "up1"));
+    // a new Talk starts with no words and no upload; final words with no live words first change nothing (today's sent scene)
+    act(POD_A_TALK, 0, 9000);
+    CHECK(N.live.n == 0 && N.live.text[0] == 0 && !N.live.final && !N.live.batch && N.live.upload[0] == 0);
+    pod_nav_live_bind(&N, "up2");
+    CHECK(!pod_nav_live(&N, "up1", 12, "the last turn's", 0, false) && N.live.n == 0);   // the old turn's late partial
+    CHECK(pod_nav_live(&N, "up2", 1, "new", 0, false) && N.live.n == 1);               // and the new one's first shows
+    act(POD_A_TALK, 0, 9500);
+    N.live.n = 0;
+    CHECK(!pod_nav_live_final(&N, "up2", "Hi.", 9600) && !N.live.final);
+    // an ask's sending screen (#5643) is Talk with no voice: the last Talk's words never show on it, and no partial lands
+    pod_nav_talk_over(&N);
+    act(POD_A_TALK, 0, 9700);
+    pod_nav_live_bind(&N, "up3");
+    CHECK(pod_nav_live(&N, "up3", 1, "words of a voice", 5, false));
+    pod_nav_talk_over(&N);
+    pod_nav_ask_sent(&N, 9800);
+    CHECK(top()->view == POD_V_TALK && N.sending && N.live.n == 0 && N.live.text[0] == 0 && N.live.upload[0] == 0);
+    CHECK(!pod_nav_live(&N, "up3", 2, "late", 0, false));
+}
+
 static void leave_case(pod_action_t a, int want_depth, const char *want_agent) {
     fresh();
     to_agent(0, 1);                               // a2
@@ -2050,6 +2110,7 @@ static void nav_test_card_survives_follow(void) {
 }
 
 int main(void) {
+    nav_test_live_words();
     nav_test_need_actions_are_hits();
     nav_test_out_row_empty();
     nav_test_card_survives_follow();

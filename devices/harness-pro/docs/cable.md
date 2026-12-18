@@ -41,10 +41,12 @@ Full key list, in the order the Pro sends it:
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
+| `voiceStream` | `"v1"` | capability: the Pro's Talk draws the turn's words while it is spoken (`voice.partial`, #5666); behind `CABLE_HELLO_VOICE_STREAM` in `pro_cable.c`, which the Max's build sets to 0, so the Max never sends it |
 
 Dropped from the branch's hello: `speech` (`pcm16-v1`). The Pro does not take speech output.
 
-A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does.
+A Harness Max builds the same hello, with `board: "max"`: it has `clock`, `wake` and `glass` as the Pro does, and no
+`voiceStream`.
 
 The daemon answers `appFilter`, `questionTier` and `appCards` (section 2). The Pro firmware that sends them is
 item B of the parity split (`docs/plans/2026-11-20-pro-parity-split.md`); until it lands, the Pro sends none of the three.
@@ -67,6 +69,7 @@ Capabilities are per session: they reset on a new port and on close, like the br
 | `clock: "v1"` | the `clock` frame | `{t:"clock", epochS, offsetMin, h24}`. Below. No welcome feature. |
 | `wake: "v1"` | the `wake` frame | `{t:"wake"}`, no fields, no reply. Below. No welcome feature. |
 | `glass: "v1"` | the `sleep` frame | `{t:"sleep"}`, no fields, no reply. Below. No welcome feature. |
+| `voiceStream: "v1"` | a Talk turn may stream; the `voice.partial` frame | `{t:"voice.partial", uploadId, n, text, stable, cut, state}`. Below. No welcome feature. |
 
 **`needs: "v1"`** (docs/plans/2026-11-30-notice-reply-design.md; the round dial's firmware since #4711). The Pro says it too
 (docs/plans/2026-12-03-pro-notice-design.md): each row is a page of its own over the screen, with Reply and Clarify, and
@@ -366,6 +369,25 @@ the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,b
 then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
 The Max takes both frames and ignores them.
 
+**`voiceStream: "v1"`: the words while you speak** (#5666, docs/plans/2026-12-18-pro-voice-stream-design.md section
+5.2). The daemon may stream a Talk turn (not a card's Reply) of a device whose hello says it and `board: "pro"`, and
+sends `{t:"voice.partial", uploadId, n, text, stable, cut, state}` while it is spoken and until its `voice.transcript`:
+`n` 1, 2, 3 … per turn; `text` the whole visible tail, at most 400 UTF-8 bytes, cut at a word from the front (`cut` true
+then); `stable` the UTF-8 bytes of `text` confirmed, on a character boundary; `state` `"live"`, or `"batch"` once the
+stream failed and today's batch path finishes the turn. The Pro checks it in `pro_cable.c` and keeps one 512-byte
+buffer: another upload's partial is dropped (a `voice.abort` ends the open upload, so its late frames are dropped too);
+one of the wrong shape (no whole `n` of 1 or more, no string `text`, no whole `stable` of 0 or more, another `state`) is
+dropped and counted as bad; `text` is cut at the last whole character before a byte that is not UTF-8, its control bytes
+read as spaces, and past 511 bytes only its newest words are kept; `stable` is clamped to the text. Talk draws it
+(pod_nav.c) for the upload it opened, bound as it opens and before its `voice.begin` goes out, so the last turn's late
+partial never lands on it; a partial outside Talk, for another upload, or whose `n` is not past the last it took, is
+dropped, and one with no words before any changes nothing. In the same way a `voice.transcript` or `voice.error` that
+names another upload than the one opened last never ends the open voice (`pro_app_voice_result`). Its confirmed bytes
+are ink and the rest grey; after the stop tap all of it is ink; on `"batch"` the words not confirmed stay grey. `cut` is
+not read. `voice.transcript`'s `text`, when the turn showed live words, is drawn whole in ink for 400 ms before the sent
+scene. A Pro that gets no partial (an older daemon) draws today's screen, and an ask's sending screen (#5643) shows no
+words.
+
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
 daemon never swaps a `voice.begin`'s `agentId` for the window's focused agent: the board sends the agent it shows. The
 round dial, which follows the window, keeps the swap.
@@ -448,8 +470,9 @@ separately), every `speech.*` and the speech PCM frame (`0x05`), `models`, `noti
 `player.overview`, `player.context` (parsed in the shared firmware but unused by Pod), `machine.selected`,
 `machine.error`, and the notification fields of `summary` (`silent`, `quiet`, `name`, `machine`), though it reads `tier` (below).
 The Pro does use: `welcome`, `ping`, `agents.*`, `agent.updated`, `machines.*`, `swarms`, `apps` (item B), `focus`,
-`turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript`,
-`voice.error`, `needs`, `needs.text`, `clarify.result`, `ask.done`, `toast` (its `text` in the notice pill for 3 s; while a Needs
+`turn.started/activity/done/error`, `summary`, `question`, `question.close`, `player.library`, `voice.transcript` (and
+its `text`, #5666), `voice.partial`, `voice.error`, `needs`, `needs.text`, `clarify.result`, `ask.done`, `toast` (its
+`text` in the notice pill for 3 s; while a Needs
 you card or Talk is up it waits for them, the newest one only, and one older than 10 s is dropped; one shown ends when a
 card or Talk comes up); and sends `hello`, `machines.list`, `agents.list`,
 `player.library.get`, `agent.open` (with a row `id` on a tap, `reason: "swipe"` on a swipe), `scroll`, `app.pick` (item B), `needs.text`, `needs.ignore`, `clarify`, `ask`,

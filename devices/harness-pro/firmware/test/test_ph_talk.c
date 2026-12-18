@@ -11,7 +11,7 @@
 
 static int checks;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); abort(); } checks++; } while (0)
-enum { K_TEXT = 1, K_IMAGE = 3, K_RECT_AA = 4 };
+enum { K_TEXT = 1, K_RECT = 2, K_IMAGE = 3, K_RECT_AA = 4 };
 
 static ht_scene_t S;
 static pod_out_frame_t F;
@@ -95,6 +95,131 @@ static void scene_any_agent(void)
     CHECK(S2.count == 0 && S2.background == ht_rgb(0x000000) && F2.hit_count == 0);
     scene("codex", "", false, 5000);
     CHECK(S2.count == 0 && S2.background == ht_rgb(0x000000) && F2.hit_count == 0);
+}
+
+// ---- the words while you speak (#5666) ----
+// Talk with live words: N as talk() leaves it, then the words, drawn again.
+static void live(const char *id, bool sending, uint32_t now, const char *text, int stable, bool batch, bool final)
+{
+    talk(id, sending, now);
+    N.live.n = 3;
+    snprintf(N.live.text, sizeof N.live.text, "%s", text);
+    N.live.stable = (uint16_t)stable;
+    N.live.batch = batch;
+    N.live.final = final;
+    N.live.final_ms = 2000;
+    memset(&F, 0, sizeof F);
+    ht_scene_clear(&S, ht_rgb(PH_GROUND));
+    F.scene = &S;
+    ph_view_talk(&F, &N, &M, now);
+}
+// The words' runs: ph_rg_36 text at x >= 60 below the name, in order. ink/muted count each colour.
+static int word_runs(const ht_run_t **out, int *ink, int *muted)
+{
+    int n = 0;
+    *ink = *muted = 0;
+    for (int i = 0; i < S.count; i++) {
+        const ht_run_t *r = &S.runs[i];
+        if (r->pro_kind != K_TEXT || r->y < 150) continue;
+        out[n++] = r;
+        if (r->fg == ht_rgb(PH_INK)) (*ink)++;
+        else if (r->fg == ht_rgb(PH_MUTED)) (*muted)++;
+        else CHECK(0);
+    }
+    return n;
+}
+static int dots(const ht_run_t **out)   // the three 12 px muted dots
+{
+    int n = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].w == 12 && S.runs[i].pro_height == 12 && S.runs[i].fg == ht_rgb(PH_MUTED)) out[n++] = &S.runs[i];
+    return n;
+}
+static bool talk_hit_last(void) { return F.hit_count && F.hits[F.hit_count - 1].action == POD_A_TALK && F.hits[F.hit_count - 1].w == POD_W; }
+
+static void live_words(void)
+{
+    const ht_run_t *w[40], *d[8];
+    int ink, muted;
+    const int lead = (46 - ph_rg_36.height) / 2;
+    // the first words (the mockup's 02): from y 250, the confirmed bytes in ink and the rest grey after them, wrapped within
+    // 600 px; the talk hit stays, no dots
+    live("p", false, 4000, "Open a new pull request for the login", 23, false, false);
+    CHECK(word_runs(w, &ink, &muted) == 3 && ink == 1 && muted == 2);
+    CHECK(!strcmp(w[0]->text, "Open a new pull request") && !strcmp(w[1]->text, " for the") && !strcmp(w[2]->text, "login"));
+    CHECK(w[0]->x == 60 && w[0]->y == 250 + lead && w[1]->y == w[0]->y && w[1]->x == 60 + ht_pro_width(&ph_rg_36, "Open a new pull request"));
+    CHECK(w[2]->x == 60 && w[2]->y == w[0]->y + 46);
+    CHECK(dots(d) == 0 && talk_hit_last());
+    // the pet at 1x, its ink from y 84 (Claude's pixel art: cells of zoom 8)
+    int top = 720;
+    for (int i = 0; i < S.count; i++) if (S.runs[i].pro_kind == POD_CELL) { CHECK(S.runs[i].radius == 8); if (S.runs[i].y < top) top = S.runs[i].y; }
+    CHECK(top < 250);
+    // three rows: wrapped within 600 px, 46 px apart
+    const char *three = "Open a new pull request for the login fix and run the tests again before";
+    live("p", false, 4000, three, 52, false, false);
+    const int n3 = word_runs(w, &ink, &muted);
+    CHECK(n3 >= 3 && ink >= 1 && muted >= 1);
+    for (int i = 0; i < n3; i++) CHECK(w[i]->x + ht_pro_width(&ph_rg_36, w[i]->text) <= 660 + 1 && (w[i]->y - 250 - lead) % 46 == 0);
+    const int last_y = w[n3 - 1]->y - lead;
+    CHECK(last_y == 250 + 2 * 46);
+    // stopped (finalizing): all of it ink, three dots 22 px under the last row, no hit
+    live("p", true, 4000, three, 52, false, false);
+    CHECK(word_runs(w, &ink, &muted) == 3 && muted == 0 && ink == 3);
+    CHECK(dots(d) == 3 && d[0]->y == last_y + 46 + 22 && d[0]->x == 64 && d[1]->x == 88 && d[2]->x == 112 && F.hit_count == 0);
+    // the stream failed (batch): the confirmed words stay ink, the rest grey, and the dots; nothing confirmed: all grey
+    live("p", true, 4000, three, 52, true, false);
+    CHECK(word_runs(w, &ink, &muted) >= 3 && ink >= 1 && muted >= 1 && dots(d) == 3);
+    live("p", false, 4000, three, 0, true, false);
+    CHECK(word_runs(w, &ink, &muted) == 3 && ink == 0 && muted == 3 && dots(d) == 3 && talk_hit_last());   // still recording: the tap stops it
+    // long: the newest row ends at y 600, the older scroll out under the top fade; at most 8 rows drawn
+    char longer[POD_LIVE_BYTES];
+    snprintf(longer, sizeof longer, "%s %s %s %s %s %s", three, three, three, three, three, "ping me when it is green");
+    live("p", false, 4000, longer, (int)strlen(longer) - 24, false, false);
+    const int nl = word_runs(w, &ink, &muted);
+    int rows = 0, prev_y = -1;
+    for (int i = 0; i < nl; i++) if (w[i]->y != prev_y) { rows++; prev_y = w[i]->y; }
+    CHECK(rows == 8 && w[nl - 1]->y - lead + 46 == 600 && w[0]->y - lead < 250 && w[0]->y - lead + 46 > 250);
+    int cover = 0;
+    for (int i = 0; i < S.count; i++) cover += S.runs[i].pro_kind == K_RECT && S.runs[i].x == 60 && S.runs[i].y == 250 - 36 && S.runs[i].w == 600;
+    CHECK(cover == 1);
+    live("p", true, 4000, longer, 0, false, false);
+    CHECK(dots(d) == 3 && d[0]->y == 600 + 22);
+    // a word wider than a row, and the most bytes: every run whole letters under a run's bytes, nothing past x 660
+    char wide[POD_LIVE_BYTES];
+    for (int i = 0; i < 170 * 3; i += 3) memcpy(wide + i, "\xe1\xbb\x9f", 3);
+    wide[170 * 3] = 0;   // 170 three-byte letters, 510 B
+    live("p", false, 4000, wide, 255, false, false);
+    const int nw = word_runs(w, &ink, &muted);
+    CHECK(nw >= 4 && ink >= 1 && muted >= 1);
+    for (int i = 0; i < nw; i++) CHECK(strlen(w[i]->text) < HT_TEXT_BYTES && strlen(w[i]->text) % 3 == 0 && w[i]->x + ht_pro_width(&ph_rg_36, w[i]->text) <= 661);
+    // the final words: all ink and no dots for POD_LIVE_FINAL_MS (final_ms 2000), then today's sent scene, run for run
+    live("p", true, 2000 + POD_LIVE_FINAL_MS - 1, three, 0, false, true);
+    CHECK(word_runs(w, &ink, &muted) == 3 && muted == 0 && dots(d) == 0);
+    CHECK(ph_talk_next_ms(&N, &M, 2000 + POD_LIVE_FINAL_MS - 1) == 1 && ph_talk_next_ms(&N, &M, 2100) <= 300);
+    live("p", true, 2000 + POD_LIVE_FINAL_MS, three, 0, false, true);
+    scene("claude", "payments", true, 2000 + POD_LIVE_FINAL_MS);
+    CHECK(S2.count == S.count && !memcmp(S2.runs, S.runs, sizeof S.runs[0] * S.count) && F.hit_count == 0);
+    // no pet: the wave at 0.6x where the pet was (6 px bars on a 21 px pitch, centred on y 149), the sparkles once stopped
+    live("c", false, 5 * 1200, three, 10, false, false);
+    int small = 0;
+    for (int i = 0; i < S.count; i++)
+        if (S.runs[i].pro_kind == K_RECT_AA && S.runs[i].w == 6 && S.runs[i].fg == ht_rgb(0x00FF2F)) {
+            CHECK(S.runs[i].x + 3 == 360 + (small - 3) * 21 && S.runs[i].y + S.runs[i].pro_height / 2 == 149);
+            small++;
+        }
+    CHECK(small == 7 && word_runs(w, &ink, &muted) >= 2 && talk_hit_last());
+    live("c", true, 3015, three, 10, false, false);
+    const ht_run_t *sp[8];
+    CHECK(sparks(sp) == 3 && sp[0]->x + 31 == 360 - 84 && sp[2]->x + 31 == 360 + 84 && sp[1]->y == 149 - 37 && dots(d) == 3);
+    // a partial with no words (a stream that never opened says batch with none): today's listening screen, run for run
+    live("p", false, 4000, "", 0, true, false);
+    scene("claude", "payments", false, 4000);
+    CHECK(S2.count == S.count && !memcmp(S2.runs, S.runs, sizeof S.runs[0] * S.count) && talk_hit_last());
+    // the same text twice is wrapped once and drawn the same
+    live("p", false, 4000, three, 52, false, false);
+    const int c1 = S.count;
+    live("p", false, 4000, three, 52, false, false);
+    CHECK(S.count == c1);
 }
 
 int main(void)
@@ -184,6 +309,7 @@ int main(void)
         CHECK(hd >= 1 && plain >= 1);
     }
     scene_any_agent();
+    live_words();
     printf("test_ph_talk: %d checks passed\n", checks);
     return 0;
 }

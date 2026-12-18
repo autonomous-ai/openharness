@@ -452,11 +452,12 @@ DEPENDS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # desk.ts: the CLI's panes a tab must equal the backend's (deskTab.spec.ts, #5656).
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/terminalRelay.ts", "desktop/",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
@@ -548,6 +549,7 @@ PR_READS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # desk.ts: deskTab.spec.ts holds the CLI's panes a tab to the backend's (#5656).
     # engine_identity.dart: engineLabs.spec.ts holds the CLI's engine labels and labs to the Desktop's (#5214).
     # cli/scripts/connector-assets.mjs, which a spec imports, names the connector icons' desktop and phone copies it writes.
     # store/: the dsh specs read its agents, viewers and starter (the scan skips them: paths outside every component).
@@ -558,7 +560,7 @@ PR_READS = {
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/terminalRelay.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/lib/widgets/engine_identity.dart",

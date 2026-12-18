@@ -387,17 +387,24 @@ export class CommanderMirror {
   }
 
   private emit(sessionId: string, payload: Record<string, unknown>): void {
+    // A turn's start passes both gates below: the devices on this computer close the rows it ends at it (a quota stop's,
+    // #5681), dial attached or not, and a dial that attaches later would be told a stale row. It never leaves the
+    // computer (isLocalOnly: BackendSocket.sendCommander keeps it off the relay, core/main.ts onOutboundCommander off the
+    // Wi-Fi device), and no dial is shown it. Marked `unstreamed` when no device streams this computer, so the devices
+    // count only the starts they counted before.
+    const start = payload.kind === 'turn_started'
+    if (start && !this.streams()) payload = { ...payload, unstreamed: true }
     // Bandwidth gate (mirrors the hosted runtime’s emitCommanderEvent empty-pool early-return): with no device
     // connected every card would ride adapter→backend just to be dropped by deliverUpLocal. Gate the
     // SEND only — ingest() keeps folding state (lastTool/lastTodos/lastAssistantText) regardless, so a
     // device joining mid-turn still gets a correct replay (onCommanderJoin) and turn-end recap.
-    if (!this.opts.hasDevice() && !this.opts.recapForce) return
+    if (!start && !this.opts.hasDevice() && !this.opts.recapForce) return
     // Multi-attach: the turn-done `summary` card reaches ANY connected commander (a BACKGROUND machine badges
     // from it). Streaming cards (processing/tool/todos/done) reach only the ACTIVELY-rendered machine — a
     // background machine gets just its summary, not the live stream. Single-machine firmware defaults active to
     // hasDevice, so attached == active and everything streams exactly like before.
     const terminal = payload.kind === 'summary'
-    if (!terminal && !this.streams()) return
+    if (!terminal && !start && !this.streams()) return
     // The latest paragraph rides on the processing card; only a Pro asks for it (cableSession `activity: steps-v1`).
     const update = payload.kind === 'processing' ? this.latestUpdate(sessionId) : payload.kind === 'reply_text' ? this.replyTail(sessionId) : ''
     if (update) payload = { ...payload, update }
@@ -470,7 +477,9 @@ export class CommanderMirror {
           st.commands.clear()
           st.startedAt = options?.replay ? null : Date.now()
           this.turnStats.take(sessionId)
-          this.emit(sessionId, { kind: 'turn_started' }) // local-only: the devices drop the last turn's stats
+          // Local-only: the devices drop the last turn's stats and close the rows it ends. A replay's start is history read
+          // at an attach, no turn starting now: only a device streaming this computer is told it, as before (#5681).
+          if (!options?.replay || this.streams()) this.emit(sessionId, { kind: 'turn_started' })
           // Drop the previous turn's finished rows, KEEP the ones still running. Two reasons, both
           // measured: cursor's tool-start HOOK beats its transcript-derived turn_started by ~60ms, so a
           // blanket reset deleted the sub-agent that had just been announced (two Tasks collapsed into

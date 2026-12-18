@@ -113,7 +113,8 @@ void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown =
 // flight) whose recorder starts by the next tick, a stop that sends or discards, the result that closes it, and the 600 s cap
 // now and then.
 static struct { bool open, pending, waiting; } V;
-void pro_voice_begin(const char *agent, const char *reply) {
+void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
+    (void)upload;
     CHECK(LOCK_DEPTH == 0);
     (void)agent; (void)reply;
     if (V.open || rnd() % 8 == 0) return;
@@ -343,7 +344,7 @@ static void answer_voice(void)
 {
     if (!V.open) return;
     const bool ok = V.waiting && rnd() % 3;
-    pro_app_voice_result(ok ? PRO_VOICE_OK : PRO_VOICE_ERROR, ok ? agent_id[roster_agent] : rnd() % 2 ? "Didn't catch that" : "Quota");
+    pro_app_voice_result(ok ? PRO_VOICE_OK : PRO_VOICE_ERROR, ok ? agent_id[roster_agent] : rnd() % 2 ? "Didn't catch that" : "Quota", NULL);
     g_results++;
 }
 
