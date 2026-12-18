@@ -2323,17 +2323,44 @@ describe('hook notify, a row with a home pending', () => {
     expect(w.rows()[0].agentId).not.toBe('agent-moved')
   }, hookCase(2))
 
-  it('a row with no pending home is written byte for byte as before', async () => {
+  // Moved and settled before the daemon stopped: the row has its mark, and nothing pending.
+  describe('a row whose conversation belongs to another home', () => {
+    const found = { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' }
+    const NEXT = '019f8dae-e5f4-7c11-90d1-600854063b2f'
+    const moved = (mark: string | null) => {
+      const w = world('claude')
+      w.save({ claudeHome: w.home('b'), claudeConversationHome: mark, transcriptPath: w.transcript(w.home('b')), processIdentity: found })
+      return w
+    }
+    // The command of a home its launch prepared names that home's own projects.
+    const started = async (w: ReturnType<typeof world>, id: string, source: string) => {
+      await w.hook(w.home('b'), w.transcript(w.home('b'), id), { session_id: id, source }, { claudeProjectsDir: join(w.home('b'), 'projects') })
+      expect(w.rows()).toHaveLength(1)
+      expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', sessionId: id, claudeHome: w.home('b'), source })
+      return w.rows()[0]
+    }
+
+    it.each([null, '/homes/first'])('a /clear drops the mark (%s): the new conversation belongs to the home it began in', async (mark) => {
+      expect(await started(moved(mark), NEXT, 'clear')).not.toHaveProperty('claudeConversationHome')
+    }, hookCase(1))
+
+    it.each([['a resume', ID, 'resume'], ['a compaction', ID, 'compact'], ['a resume of another', NEXT, 'resume'], ['a fork', NEXT, 'fork']])(
+      '%s keeps it', async (_, id, source) => {
+        expect(await started(moved(null), id, source)).toHaveProperty('claudeConversationHome', null)
+      }, hookCase(1))
+  })
+
+  it('a row with no pending home and no mark is written byte for byte as before', async () => {
     const w = world('claude'), path = w.transcript(w.home('default'))
     const found = { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' }
-    w.save({ transcriptPath: path, claudeConversationHome: w.home('first'), launch: { state: 'starting' }, processIdentity: found })
+    w.save({ transcriptPath: path, launch: { state: 'starting' }, processIdentity: found })
     await w.hook(null, path)
     expect(w.text().replace(/("(?:boundAt|updatedAt|touchedAt|lastHookAt)": )\d{13}\b/g, '$10')).toBe(JSON.stringify([{
       schemaVersion: 2, active: true, agentId: 'agent-moved', sessionId: ID, boundAt: 0, engine: 'claude', gateway: null, grid: null,
       codexHome: null, claudeHome: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%7' }],
       primaryRuntimeKey: 'tmux\u0000%7', tmuxPane: '%7', source: 'resume', title: null, model: null, cliVersion: null,
       processIdentity: found, registeredAt: 1, updatedAt: 0, touchedAt: 0, lastHookAt: 0, lastTranscriptAt: 1, resumeOnly: true,
-      transcriptPath: path, claudeConversationHome: w.home('first'), launch: { state: 'ready' }, hermesHome: null,
+      transcriptPath: path, launch: { state: 'ready' }, hermesHome: null,
     }], null, 2))
   }, hookCase(1))
 })
