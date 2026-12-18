@@ -33,7 +33,7 @@ const list = async (client: LocalClient) =>
 const kept = (d: IsolatedDaemon) => until('agents may start harnesses on the account', () => {
   try { return JSON.parse(readFileSync(join(d.dataDir, 'agent-settings.json'), 'utf8')).agentsStartAgents === true || null } catch { return null }
 }, 30_000, 200)
-/** The harnesses the person typed into, as [d]'s cleanup keeps them (services/agentCleanup.ts `joinedPath`). */
+/** The harnesses the person typed into, as [d]'s cleanup keeps them (lib/startedChildren.ts `joinedPath`). */
 const joined = (d: IsolatedDaemon): Record<string, number> => {
   try { return JSON.parse(readFileSync(join(d.dataDir, 'agent-cleanup.json'), 'utf8')).joined ?? {} } catch { return {} }
 }
