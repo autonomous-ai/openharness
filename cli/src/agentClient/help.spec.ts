@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CLOSE_USAGE, EXIT, PS_USAGE, SHOW_USAGE, WAIT_USAGE, WHOAMI_USAGE } from './commands.js'
+import { EXIT, PS_USAGE, SHOW_USAGE, WAIT_USAGE, WHOAMI_USAGE } from './commands.js'
 import { NEW_USAGE } from '../lib/newCommand.js'
 import { agentsHelp, helpFor } from './help.js'
 
@@ -9,7 +9,10 @@ describe('harness help agents', () => {
   it('fits in 40 lines and names each verb as its usage does', () => {
     const text = agentsHelp()
     expect(text.split('\n').length).toBeLessThanOrEqual(40)
-    for (const usage of [WHOAMI_USAGE, PS_USAGE, NEW_USAGE, WAIT_USAGE, SHOW_USAGE, CLOSE_USAGE]) expect(text).toContain(synopsis(usage))
+    for (const usage of [WHOAMI_USAGE, PS_USAGE, NEW_USAGE, WAIT_USAGE, SHOW_USAGE]) expect(text).toContain(synopsis(usage))
+    // Close without the person's two flags: an agent's close asks nothing about what its harness started.
+    expect(text).toContain('harness close [--machine <name>] <name> [--now] [--json]')
+    expect(text).not.toContain('--with-children')
     expect(text).toContain('harness send <name>[,<name>] "text"')
   })
   it('lists every exit code', () => {
