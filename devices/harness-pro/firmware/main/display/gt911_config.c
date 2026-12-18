@@ -4,9 +4,11 @@
 enum { SHAKE = 8, TOUCH_LEVEL = 12, LEAVE_LEVEL = 13, IDLE = 14, REPORT = 15, CHECKSUM = 184, FRESH = 185 };
 
 // The hardware team's maximum sensitivity (2026-12-17): the Pro is on mains power, so a light touch counts, with no
-// debounce frames, a report every 5 ms and the longest wait before low-power scanning. Shipped: 90 / 60, 3, 5 (10 ms),
-// 3 s. If ghost touches show on cable or charger power, their fallback is thresholds 55 / 38, or shake 1-3.
-const gt911_tuning_t GT911_TUNING = { .touch_level = 35, .leave_level = 20, .shake = 0, .report = 0, .idle_s = 15 };
+// debounce frames and the longest wait before low-power scanning. The report period stays at the shipped 10 ms: at 5 ms
+// (0.1.56) a report read timed out about once a minute while touched, against none in 46.6 M reads before, for no
+// faster press (#5613). Shipped: 90 / 60, 3, 5 (10 ms), 3 s. If ghost touches show on cable or charger power, the
+// hardware team's fallback is thresholds 55 / 38, or shake 1-3.
+const gt911_tuning_t GT911_TUNING = { .touch_level = 35, .leave_level = 20, .shake = 0, .report = 5, .idle_s = 15 };
 
 uint8_t gt911_config_checksum(const uint8_t cfg[GT911_CONFIG_LEN])
 {
