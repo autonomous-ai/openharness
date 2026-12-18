@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cleanCloneStagings, STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
+import { cleanCloneStagings, removeStaging, STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
 import { processExists } from './processLiveness.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 
@@ -36,5 +36,28 @@ describe('a crashed clone, for real', () => {
     // Seen gone: afterEach kills neither pid, which another process may have by then.
     started.splice(0)
     expect(await readdir(root)).toEqual(['child.pid'])
+  }, 20_000)
+
+  // rm's own retries start again at every folder above the file, each waiting out all those below it: a file held at a
+  // checkout's root kept its clone from ending for 2 min, one in `.git` for 13, and no clone is admitted before the startup
+  // cleanup ends. macOS' immutable flag stands in for the file Windows will not remove (projectClones.real.spec.ts
+  // holds one there).
+  it.skipIf(process.platform !== 'darwin')('a staging with a file that cannot go is given up in seconds', async () => {
+    const staging = join(root, `${STAGING_PREFIX}held`), file = join(staging, 'checkout', '.git', 'held')
+    await mkdir(join(staging, 'checkout', '.git'), { recursive: true })
+    await writeFile(file, 'x')
+    execFileSync('/usr/bin/chflags', ['uchg', file])
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let late: ReturnType<typeof setTimeout> | undefined
+    try {
+      const bound = new Promise<string>(resolve => { late = setTimeout(() => resolve('still trying after 10 s'), 10_000) })
+      expect(await Promise.race([removeStaging(staging), bound])).toBe(false)
+      expect(warn.mock.calls.map(call => String(call[0]))).toEqual(['[project] could not remove a clone\'s staging · EPERM'])
+    } finally {
+      clearTimeout(late)
+      warn.mockRestore()
+      execFileSync('/usr/bin/chflags', ['nouchg', file])
+    }
+    expect(await removeStaging(staging)).toBe(true)
   }, 20_000)
 })

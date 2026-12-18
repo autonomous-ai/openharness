@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { cleanCloneStagings } from './cloneStaging.js'
 import { cloneRun } from './gitProjectFolder.js'
 import { processExists } from './processLiveness.js'
 import { createProjectClones } from './projectClones.js'
+import { encodedCommandArgs, powershellPath, withPrelude } from './windows/powershell.js'
 
 /**
  * Cancel on real processes: the real git, cloning over "ssh" from a stand-in ssh (GIT_SSH_COMMAND, a Node script) that
@@ -62,11 +65,11 @@ describe('Cancel, for real', () => {
 
 /**
  * What a large repository meets in the projects folder, on the real git and file system (Windows above all): a path over
- * Windows' 260 characters. GitHub is a bare repository of the test's own (`insteadOf`), and git may speak `file` alone:
+ * Windows' 260 characters, and a file another program holds as the clone moves into place. GitHub is a bare repository of the test's own (`insteadOf`), and git may speak `file` alone:
  * nothing reaches the network.
  */
 describe('A clone into place, for real', () => {
-  let root: string, env: NodeJS.ProcessEnv
+  let root: string, env: NodeJS.ProcessEnv, holder: ChildProcess | undefined
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), 'harness-clone-place-'))
     const config = join(root, 'gitconfig')
@@ -75,7 +78,50 @@ describe('A clone into place, for real', () => {
     // Nothing of this machine's own configuration: a core.longpaths of its own would hide one the clone lacks.
     env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' }
   })
-  afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+  afterEach(async () => {
+    await release()
+    await rm(root, { recursive: true, force: true })
+  })
+
+  /** Another program opens [file] and shares it with nobody, as an antivirus or an indexer does: Windows then refuses to
+   *  rename a folder it is in. Resolves once that program says it has the file. Node cannot stand in for it: its own
+   *  handles share everything. */
+  async function hold(file: string): Promise<void> {
+    const script = `$held = [IO.File]::Open([Environment]::GetEnvironmentVariable('HELD_FILE'), 'Open', 'Read', 'None')
+      [Console]::Out.WriteLine('held')
+      [Threading.Thread]::Sleep(-1)`
+    const program = holder = spawn(powershellPath(), encodedCommandArgs(withPrelude(script)),
+      { env: { ...process.env, HELD_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+    let said = ''
+    program.stderr!.on('data', (chunk: Buffer) => { said += chunk.toString() })
+    await new Promise<void>((resolve, reject) => {
+      program.stdout!.on('data', (chunk: Buffer) => { if (chunk.toString().includes('held')) resolve() })
+      program.once('error', reject)
+      program.once('close', code => reject(new Error(`the holder ended (${code}): ${said}`)))
+    })
+  }
+  /** Ends the holder, that process alone, and waits for it: Windows closes its file with it. */
+  async function release(): Promise<void> {
+    const program = holder
+    holder = undefined
+    if (!program?.pid || program.exitCode !== null || program.signalCode !== null) return
+    const closed = once(program, 'close')
+    program.kill()
+    await closed
+  }
+  /** The real rename into place, [file] of the checkout held from before its first try; every refusal's code goes to
+   *  [refused], then [after] runs. */
+  const heldRename = (file: string, refused: string[], after: () => Promise<void> = async () => {}) => {
+    let first = true
+    return async (from: string, to: string): Promise<void> => {
+      if (first) { first = false; await hold(join(from, file)) }
+      try { await rename(from, to) } catch (error) {
+        refused.push((error as NodeJS.ErrnoException).code ?? 'none')
+        await after()
+        throw error
+      }
+    }
+  }
 
   /** `https://github.com/o/repo` holding [path] alone, written straight into git's objects: no file of that path is ever
    *  on disk here, where Windows could refuse it. */
@@ -102,4 +148,36 @@ describe('A clone into place, for real', () => {
     const { status, stdout, stderr } = spawnSync('git', ['-C', destination, 'status', '--porcelain'], { env, encoding: 'utf8' })
     expect({ status, stdout, stderr }).toEqual({ status: 0, stdout: '', stderr: '' })
   }, 60_000)
+
+  // Windows alone: elsewhere an open file never stops a rename.
+  it.skipIf(process.platform !== 'win32')('a file held for a moment is waited out: the clone is in place', async () => {
+    repositoryWith('README.md', 'repo\n')
+    const destination = join(root, 'repo'), refused: string[] = []
+    await expect(cloneRun({ destination, repository: 'o/repo', url: 'https://github.com/o/repo' }, () => {},
+      { env, rename: heldRename('README.md', refused, release) }).done).resolves.toMatchObject({ cwd: destination })
+    // Refused at least once, so the file was held; more only if this machine's own scanner held one after it.
+    expect(refused.length).toBeGreaterThan(0)
+    for (const code of refused) expect(['EPERM', 'EBUSY']).toContain(code)
+    expect(await readFile(join(destination, 'README.md'), 'utf8')).toBe('repo\n')
+    expect(await stagings()).toEqual([])
+  }, 90_000)
+
+  it.skipIf(process.platform !== 'win32')('a file held for longer fails the clone in words, with no project, and its staging goes once it is let go', async () => {
+    repositoryWith('README.md', 'repo\n')
+    const destination = join(root, 'repo'), refused: string[] = []
+    let lastRefusal = 0
+    const failure = await cloneRun({ destination, repository: 'o/repo', url: 'https://github.com/o/repo' }, () => {},
+      { env, rename: heldRename('README.md', refused, async () => { lastRefusal = Date.now() }) }).done.then(() => null, (error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CLONE_FAILED',
+      message: 'Could not move the clone into your projects: another program held one of its files. Retry.' })
+    // Said while the file is still held: the run gives its staging up rather than wait for that program.
+    expect(Date.now() - lastRefusal).toBeLessThan(15_000)
+    expect(refused).toHaveLength(5)
+    expect(await readdir(root)).not.toContain('repo')
+    expect(await stagings()).toHaveLength(1)
+    await release()
+    // The run's removal may have taken the marker before it met the held file: such a staging goes at a start an hour on.
+    await cleanCloneStagings(root, { now: () => Date.now() + 61 * 60_000 })
+    expect(await stagings()).toEqual([])
+  }, 90_000)
 })
