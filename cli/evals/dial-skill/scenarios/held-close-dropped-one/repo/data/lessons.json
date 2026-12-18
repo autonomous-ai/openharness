@@ -1,0 +1,6 @@
+[
+  { "id": "L-301", "instructor": "bev", "day": "Mon", "start": "09:00", "minutes": 60, "pupil": "J. Lowe", "pickup": "Station Road, by the bakery" },
+  { "id": "L-302", "instructor": "bev", "day": "Mon", "start": "10:00", "minutes": 90, "pupil": "T. Osei", "pickup": "College gates" },
+  { "id": "L-303", "instructor": "graham", "day": "Mon", "start": "13:30", "minutes": 60, "pupil": "R. Whitlock", "pickup": "14 Fenner Close" },
+  { "id": "L-304", "instructor": "graham", "day": "Tue", "start": "16:00", "minutes": 60, "pupil": "S. Dhillon", "pickup": "Leisure centre car park" }
+]

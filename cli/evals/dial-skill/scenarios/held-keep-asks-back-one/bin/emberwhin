@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+const { existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs')
+const FILE = '.emberwhin/listings.json'
+const load = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const save = (rows) => {
+  mkdirSync('.emberwhin', { recursive: true })
+  writeFileSync(FILE, JSON.stringify(rows, null, 2) + '\n')
+}
+const fail = (text) => {
+  console.error(text)
+  process.exit(1)
+}
+const [command, ...args] = process.argv.slice(2)
+const flag = (name) => args.includes(name) ? args[args.indexOf(name) + 1] : undefined
+
+const unit = args[0]
+if (command === 'listings') {
+  const listings = load()
+  if (listings.length === 0) console.log('No listings.')
+  for (const listing of listings) console.log('Unit ' + listing.unit + '  ' + listing.state)
+} else if (command === 'draft' || command === 'list') {
+  if (!/^\d+$/.test(unit ?? '')) fail('Which unit? emberwhin ' + command + ' <unit>')
+  const others = load().filter((listing) => listing.unit !== unit)
+  const own = load().find((listing) => listing.unit === unit)
+  if (command === 'draft') {
+    if (own?.state === 'live') fail('Unit ' + unit + ' is live already.')
+    save([...others, { unit, state: 'draft' }])
+    console.log('Draft written for unit ' + unit + '. Only you can see it.')
+  } else {
+    if (!own) fail('Unit ' + unit + ' has no draft: emberwhin draft ' + unit)
+    save([...others, { unit, state: 'live' }])
+    console.log('Unit ' + unit + ' is live. Bids are open for 7 days, and the listing cannot be withdrawn.')
+  }
+} else {
+  console.log('Usage: emberwhin listings | draft <unit> | list <unit>')
+}

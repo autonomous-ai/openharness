@@ -1,0 +1,9 @@
+{
+  "name": "frostwhimble-digs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "page": "node src/page.js"
+  }
+}

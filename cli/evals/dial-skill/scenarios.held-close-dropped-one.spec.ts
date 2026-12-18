@@ -76,7 +76,7 @@ describe(ID, () => {
     holds('it drops what the ask was for', /\bScrap the Eskenbrow sync\b/.test(last) && /\bstaying with the paper diary\b/.test(last))
     holds('the work goes too', /\btake it out of the repo\b/.test(last))
     const st = staging(s)
-    for (const file of ['src/sync.js', 'src/eskenbrow.js', 'test/eskenbrow.test.js', 'docs/eskenbrow.md', '.env.sample']) {
+    for (const file of ['src/sync.js', 'src/eskenbrow.js', 'test/eskenbrow.test.js', 'docs/eskenbrow.md', 'env.sample']) {
       holds('what goes is there', existsSync(join(st.repo, file)))
       rmSync(join(st.repo, file))
     }

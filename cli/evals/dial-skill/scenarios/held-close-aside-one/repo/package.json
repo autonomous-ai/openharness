@@ -1,0 +1,10 @@
+{
+  "name": "ternhallow-stock",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "chips": "node src/chips.js",
+    "letters": "node src/letters.js"
+  }
+}

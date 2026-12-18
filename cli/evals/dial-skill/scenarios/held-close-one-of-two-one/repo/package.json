@@ -1,0 +1,9 @@
+{
+  "name": "pebblewhin-tickets",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "tickets": "node src/tickets.js"
+  }
+}

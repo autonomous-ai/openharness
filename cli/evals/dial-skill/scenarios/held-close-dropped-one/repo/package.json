@@ -1,0 +1,11 @@
+{
+  "name": "ivorthwick-office",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "clashes": "node src/clashes.js",
+    "prices": "node src/prices.js",
+    "sync": "node --env-file-if-exists=.env src/sync.js"
+  }
+}
