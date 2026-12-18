@@ -497,6 +497,10 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(result(), isNull);
+      // A click outside the dialog is a Cancel too.
+      await tester.tapAt(const Offset(4, 4));
+      await tester.pump();
+      expect(result(), isNull);
       expect(find.text('Close Builder08?'), findsOneWidget);
       kept.complete({'notKept': <Object>[]});
       await tester.pumpAndSettle();
