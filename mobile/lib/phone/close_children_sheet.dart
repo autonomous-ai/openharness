@@ -14,7 +14,8 @@ import 'tty_controls.dart';
 /// its computer is too old to say, and the close goes as before.
 enum CloseChildren { none, all, only, cancel }
 
-/// Before a close that stops [agentId]: `none` with no children or an older computer, no sheet.
+/// Before a close that stops [agentId]: `none` for a harness already stopped or gone from its
+/// computer's list (its close stops nothing), with no children, or on an older computer; no sheet.
 /// Otherwise, an unchecked answer included (children never close without a warning), a sheet that
 /// says how many it started and where, whose lines read again as the other computers answer.
 /// Close all, `Only <name>`, and Cancel; a tap outside is Cancel too. Only keeps before it returns;
@@ -24,8 +25,14 @@ Future<CloseChildren> warnChildren(
   AppNotifier notifier,
   String machineId,
   String agentId,
-  String name,
 ) async {
+  final agent = notifier
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull;
+  if (agent == null || agent.isStopped) return CloseChildren.none;
+  final name = agent.name;
   final first = await notifier.childrenOf(machineId, [agentId]);
   if (first == null || !first.any) return CloseChildren.none;
   // The page went while it asked: nothing was warned, so nothing closes.

@@ -1903,16 +1903,13 @@ class _TerminalPageState extends State<TerminalPage>
     if (engine != 'claude' && engine != 'codex') {
       // The restart stops it first, and what it started closes with it unless the person keeps
       // them. Cancel changes nothing, so there is nothing to say.
-      if (agent != null && !agent.isStopped) {
-        final warned = await warnChildren(
-          context,
-          widget.notifier,
-          widget.machineId,
-          widget.agentId,
-          agent.name,
-        );
-        if (warned == CloseChildren.cancel || !mounted) return null;
-      }
+      final warned = await warnChildren(
+        context,
+        widget.notifier,
+        widget.machineId,
+        widget.agentId,
+      );
+      if (warned == CloseChildren.cancel || !mounted) return null;
       return widget.notifier.restartAgentWithPermission(
         widget.machineId,
         widget.agentId,
@@ -4502,7 +4499,6 @@ class _TerminalPageState extends State<TerminalPage>
       widget.notifier,
       widget.machineId,
       widget.agentId,
-      agent.name,
     );
     if (warned == CloseChildren.cancel || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -4597,7 +4593,6 @@ class _TerminalPageState extends State<TerminalPage>
         widget.notifier,
         widget.machineId,
         widget.agentId,
-        agent.name,
       );
       if (warned == CloseChildren.cancel || !mounted) return;
     }

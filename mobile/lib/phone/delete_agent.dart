@@ -34,13 +34,7 @@ Future<void> confirmDeleteAgent(
   // off the notifier as it stands now. An agent already gone from the list names the machine alone.
   final machine = notifier.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
-  final warned = await warnChildren(
-    context,
-    notifier,
-    machineId,
-    agentId,
-    agentName,
-  );
+  final warned = await warnChildren(context, notifier, machineId, agentId);
   if (warned == CloseChildren.cancel || !context.mounted) return;
   // Close all or Only already said yes to stopping it: a second question would ask it again.
   final confirmed =
@@ -97,18 +91,10 @@ Future<void> confirmPurgeAgent(
         ?.showSnackBar(SnackBar(content: Text(refusal)));
     return;
   }
-  // A running one's delete stops it, so it warns first; a stopped one's children closed with it.
-  // Delete's own prompt still follows, as it erases the conversation.
-  if (agent != null && !agent.isStopped) {
-    final warned = await warnChildren(
-      context,
-      notifier,
-      machineId,
-      agentId,
-      agentName,
-    );
-    if (warned == CloseChildren.cancel || !context.mounted) return;
-  }
+  // A running one's delete stops it, so it warns first. Delete's own prompt still follows, as it
+  // erases the conversation.
+  final warned = await warnChildren(context, notifier, machineId, agentId);
+  if (warned == CloseChildren.cancel || !context.mounted) return;
   final confirmed = await confirmPhoneAction(
     context,
     icon: LucideIcons.trash300,
