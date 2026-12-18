@@ -31,7 +31,7 @@ import { buildContext, formatContext, type Context, type SpawnCount, type SpawnR
 import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 import { AgentClientError, openDaemon, whereFor, type Daemon, type Where } from './daemon.js'
-import { deskDoor, fullLine, fullTabs, type DeskDoor } from './deskTab.js'
+import { deskDoor, fullLine, fullTabs, place, placedLine, tabWord, type DeskDoor } from './deskTab.js'
 import { Ledger, ledgerPath, type Pending, type Started, type Told } from './ledger.js'
 import { lineByCode, messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
 import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
@@ -339,11 +339,19 @@ export function askedOf(row: Pending, status: Record<string, unknown>): Asked | 
 /**
  * Records a harness asked for and made since as started by who asked (`Started`, with its creation), here and, for one
  * on another machine, there too, as `harness new` does (`created`): there its limits and depth start from it.
+ *
+ * One asked for in a tab is put there first (#5656): its line stays pending until it is recorded, so a verb cut off
+ * between the two is finished by the next, and adding it twice is once. [mine]: the caller asked for it, and is told when
+ * it is not there, beside the answer, which can be JSON.
  */
-async function recordMade(s: Setup, where: Where, ledger: Ledger, row: Pending, agent: Frame): Promise<void> {
+async function recordMade(s: Setup, where: Where, ledger: Ledger, row: Pending, agent: Frame, mine: boolean): Promise<void> {
   const started: Started = { at: row.at, by: row.by, depth: row.depth,
     child: { machineId: row.creation.machineId, agentId: agent.id, name: agent.name || row.creation.name, creationId: row.creation.creationId } }
   if (ledger.parentOf(started.child)) return
+  if (row.creation.tabId) {
+    const added = await place(s.desk(where), row.creation.tabId, { machineId: started.child.machineId, agentId: agent.id })
+    if (mine && added.state !== 'added') s.err(placedLine(added, started.child.name || 'The harness', added.tab ? tabWord(added.tab) : 'its tab'))
+  }
   ledger.record(started)
   if (row.creation.machineId !== where.machineId) {
     await s.record({ port: where.port, dataDir: where.dataDir, machineId: row.creation.machineId }, { action: 'started', row: started }, 10_000).catch(() => {})
@@ -367,7 +375,7 @@ async function askAfter(s: Setup, where: Where, daemon: Daemon, ledger: Ledger, 
       line ??= await s.open(where, row.creation.machineId)
       const status = await line.request('agent_create_status', { creationId: row.creation.creationId }, 8_000)
       const agent = (status.agent ?? {}) as Frame
-      if (status.state === 'created' && typeof agent.id === 'string' && agent.id) { await recordMade(s, where, ledger, row, agent); continue }
+      if (status.state === 'created' && typeof agent.id === 'string' && agent.id) { await recordMade(s, where, ledger, row, agent, mine(row)); continue }
       const now = mine(row) ? askedOf(row, status) : null
       if (now) asked.push(now)
     } catch { if (mine(row)) asked.push({ row, state: 'starting', detail: '' }) }
@@ -1606,7 +1614,7 @@ export function waitCommand(argv: readonly string[], deps: ClientDeps = {}): Pro
           const status = await line.request('agent_create_status', { creationId: a.row.creation.creationId }, 8_000)
           const frame = (status.agent ?? {}) as Frame
           if (status.state === 'created' && typeof frame.id === 'string' && frame.id) {
-            await recordMade(s, o.where, o.ledger, a.row, frame)
+            await recordMade(s, o.where, o.ledger, a.row, frame, true)
             targets.push({ daemon: line, frame: { ...frame, name: frame.name || a.row.creation.name }, machineId: a.row.creation.machineId,
               machine: here ? o.machine : away?.label ?? a.row.creation.machineId.slice(0, 8), yours: true, remote: !here })
             following.splice(following.indexOf(a), 1)

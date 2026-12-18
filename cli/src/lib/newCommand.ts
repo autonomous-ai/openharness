@@ -414,9 +414,9 @@ export interface NewOrigin {
   /** The caller's harness by [name] for the same agent on the same machine, already running or still on its way, said
    *  instead of starting a second; else null. */
   existing?(name: string | null, asking: { machineId: string; engine: string }): Promise<ExistingHarness | null>
-  /** Records a harness asked for that has not started yet, so the caller follows it by name once this has answered; a
-   *  warning to print when the record could not be kept. */
-  pending?(machineId: string, creation: { creationId: string; name: string; engine: string }): string | null
+  /** Records a harness asked for that has not started yet, so the caller follows it by name once this has answered, and
+   *  its next command puts it in the tab [creation.tabId]; a warning to print when the record could not be kept. */
+  pending?(machineId: string, creation: { creationId: string; name: string; engine: string; tabId?: string }): string | null
   /** What the start changed, and what to run next: wait for it, then read it. */
   answer(agent: Record<string, unknown>, at: { local: boolean; machine: string | null }): { effect: string; next: NextStep[] }
   /** The caller's own harness, by agent id, when it is one on this computer: a harness started here records it, and the
@@ -723,10 +723,12 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       }
       let result = await session.request('agent_create', payload)
       const creationId = String(payload.creationId)
+      let unrecorded: string | null = null
       // Recorded before any waiting: an agent's call that is cut off (a tool's timeout) leaves a harness that may still
       // start, and it is then the agent's, by name, for `ps`, `wait` and the check above.
       if (origin && (result.state === 'pending' || result.state === 'unconfirmed')) {
-        const unrecorded = origin.pending?.(machineId, { creationId, name: args.name ?? '', engine: String(payload.engine) })
+        unrecorded = origin.pending?.(machineId, { creationId, name: args.name ?? '', engine: String(payload.engine),
+          ...(picked.tab ? { tabId: picked.tab.id } : {}) }) ?? null
         if (unrecorded) deps.error(unrecorded)
       }
       // A launch the daemon holds (a native launch waiting its turn) is still on its way: asked after until it is not,
@@ -765,6 +767,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const at = local || args.machine === null || env[VIA_MCP_ENV] === '1' ? word : `${machineOption(args.machine)} ${word}`
         const next: NextStep[] = name ? [{ run: step(env, 'wait', at), when: 'until it has started and answered' }] : [{ run: step(env, 'ps'), when: 'to follow it' }]
         const note = `${name || 'The harness'} on ${machineLabel}: installing ${engineName(String(payload.engine))}. It starts by itself once installed; do not start it again.`
+          // Not recorded, no later command knows its tab.
+          + (picked.tab && !unrecorded ? ` Your next harness command then puts it in ${tabWord(picked.tab)}.` : '')
         deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, next }) : `${note}\n${formatNext(next)}`)
         return 0
       }

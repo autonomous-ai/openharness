@@ -39,11 +39,12 @@ export interface Started {
   depth: number
 }
 
-/** A harness asked for that has not started yet: its creation on [creation.machineId], and the name it was given. */
+/** A harness asked for that has not started yet: its creation on [creation.machineId], the name it was given, and the
+ *  desk tab it opens in once it has started, when `--tab` named one (#5656). */
 export interface Pending {
   at: number
   by: Starter
-  creation: { machineId: string; creationId: string; name: string; engine: string }
+  creation: { machineId: string; creationId: string; name: string; engine: string; tabId?: string }
   depth: number
 }
 
@@ -91,6 +92,9 @@ const member = (v: unknown): v is LedgerMember => {
   return !!m && typeof m.machineId === 'string' && !!m.machineId && typeof m.agentId === 'string' && !!m.agentId
 }
 
+/** A desk tab's id as the backend takes it: the file can be written by any process of this user. */
+const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/
+
 const starter = (by: Record<string, unknown>): Starter => ({ machineId: by.machineId as string, agentId: by.agentId as string,
   name: String(by.name ?? ''), engine: String(by.engine ?? '') })
 
@@ -119,7 +123,8 @@ export function parsePending(line: string): Pending | null {
   return {
     at: v.at,
     by: starter(by),
-    creation: { machineId: creation.machineId, creationId: creation.creationId, name: String(creation.name ?? ''), engine: String(creation.engine ?? '') },
+    creation: { machineId: creation.machineId, creationId: creation.creationId, name: String(creation.name ?? ''), engine: String(creation.engine ?? ''),
+      ...(typeof creation.tabId === 'string' && TAB_ID.test(creation.tabId) ? { tabId: creation.tabId } : {}) },
     depth: v.depth,
   }
 }
