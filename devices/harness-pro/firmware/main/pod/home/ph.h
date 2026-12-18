@@ -113,7 +113,8 @@ void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 // A new text of the same agent sets the frame's scroll back to 0.
 void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Talk, in the room: only the pet and the agent's name (centred on top). Listening = the LISTEN scene at 2x, sending = the SEND scene at 2x. No bubbles, dots or wave;
-// one full-screen POD_A_TALK hit while listening.
+// one full-screen POD_A_TALK hit while listening. With the turn's words (nav->live, #5666): the pet at 1x on top and the words under it, the
+// confirmed in ink and the rest grey, three dots once stopped or batch; the final words in ink for POD_LIVE_FINAL_MS, then the sending scene.
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to its next change (ph_talk_scene_next_ms): a pet's LISTEN scene wakes every 33 ms frame (POD_PET_STEP_MS: its waves move with the
 // clock, and a frame costs ~3 ms on the Pro); a name without a pet, its effect's own steps; anything else the pet's next step, never
@@ -149,6 +150,8 @@ enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter
 // Greedy word wrap in ph_rg_36 within 572 px; a word wider than that breaks by width. Each line whole letters, at most
 // 127 B (a run's text), no leading space. At most `max` lines; the rest is dropped. Returns the count.
 int ph_need_layout(const char *text, ht_need_line_t *out, int max);
+// The same wrap within `width` px (Talk's words, ph_talk.c).
+int ph_wrap(const char *text, int width, ht_need_line_t *out, int max);
 // The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW or
 // HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
 // that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the

@@ -152,6 +152,43 @@ static void nav_test_send_release(void) {
     CHECK(act(POD_A_BACK, 0, 95100).fx == POD_FX_VOICE_ABORT && !N.sending);
 }
 
+// The words while you speak (#5666): voice.partial's tail (whole UTF-8 the cable cut and checked) is kept only on Talk, the
+// newest number only, stable within the text; a new Talk starts empty. voice.transcript's words hold the sent scene
+// POD_LIVE_FINAL_MS, and only after live words.
+static void nav_test_live_words(void) {
+    fresh();
+    to_agent(0, 1);                                         // a2, idle
+    CHECK(!pod_nav_live(&N, 1, "hello", 5, false));         // not on Talk: dropped
+    CHECK(N.live.n == 0 && N.live.text[0] == 0);
+    act(POD_A_TALK, 0, 1000);
+    CHECK(pod_nav_live(&N, 2, "Open a new", 4, false) && N.live.n == 2 && !strcmp(N.live.text, "Open a new") && N.live.stable == 4);
+    CHECK(!pod_nav_live(&N, 2, "Open a new pull", 4, false) && !strcmp(N.live.text, "Open a new"));   // n not past the last
+    CHECK(!pod_nav_live(&N, 1, "Open", 4, false) && N.live.n == 2);
+    CHECK(pod_nav_live(&N, 3, "Open a new pull", 99, false) && N.live.stable == 15);   // past the end: the whole text
+    CHECK(pod_nav_live(&N, 4, "Open a new pull", 4, true) && N.live.batch);
+    CHECK(pod_nav_live(&N, 5, "Open a new pull", 4, false) && !N.live.batch);   // each frame stands alone: the newest says
+    // stopped: partials still come in (finalizing); the final words end them
+    act(POD_A_TALK, 0, 5000);
+    CHECK(N.sending && pod_nav_live(&N, 6, "Open a new pull request", 10, false));
+    CHECK(pod_nav_live_final(&N, "Open a new pull request.", 6000) && N.live.final && N.live.final_ms == 6000);
+    CHECK(!strcmp(N.live.text, "Open a new pull request.") && N.live.stable == strlen("Open a new pull request."));
+    CHECK(!pod_nav_live(&N, 7, "late", 0, false) && !strcmp(N.live.text, "Open a new pull request."));
+    CHECK(!pod_nav_live_final(&N, "again", 6100) && N.live.final_ms == 6000);
+    // the turn starts at once: Talk holds the final words POD_LIVE_FINAL_MS, then releases
+    pod_model_turn(&M, "a2", "started", NULL, 0, 6050);
+    pod_model_clock(&M, 6000 + POD_LIVE_FINAL_MS - 1);
+    pod_nav_sync(&N, &M);
+    CHECK(top()->view == POD_V_TALK && N.sending);
+    pod_model_clock(&M, 6000 + POD_LIVE_FINAL_MS);
+    pod_nav_flip_recaps(&N, &M);
+    CHECK(top()->view == POD_V_AGENT && !N.sending);
+    // a new Talk starts with no words; final words with no live words first change nothing (today's sent scene)
+    act(POD_A_TALK, 0, 9000);
+    CHECK(N.live.n == 0 && N.live.text[0] == 0 && !N.live.final && !N.live.batch);
+    act(POD_A_TALK, 0, 9500);
+    CHECK(!pod_nav_live_final(&N, "Hi.", 9600) && !N.live.final && N.live.text[0] == 0);
+}
+
 static void leave_case(pod_action_t a, int want_depth, const char *want_agent) {
     fresh();
     to_agent(0, 1);                               // a2
@@ -2050,6 +2087,7 @@ static void nav_test_card_survives_follow(void) {
 }
 
 int main(void) {
+    nav_test_live_words();
     nav_test_need_actions_are_hits();
     nav_test_out_row_empty();
     nav_test_card_survives_follow();

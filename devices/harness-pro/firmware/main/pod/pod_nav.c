@@ -310,6 +310,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
             n->talk_prev = f->view;
             f->view = POD_V_TALK;
             n->talk_started_ms = now_ms;
+            memset(&n->live, 0, sizeof n->live);   // a new turn: no words yet
             return out_fx(POD_FX_VOICE_BEGIN, f->agent);
         }
         if (f->view == POD_V_TALK) {
@@ -418,12 +419,38 @@ void pod_nav_unsend(pod_nav_t *n) {
     pod_nav_talk_over(n);
 }
 
+static bool talk_on_top(const pod_nav_t *n) { return n->depth && n->stack[n->depth - 1].view == POD_V_TALK; }
+
+bool pod_nav_live(pod_nav_t *n, uint32_t seq, const char *text, int stable, bool batch) {
+    pod_live_t *l = &n->live;
+    if (!talk_on_top(n) || l->final || seq <= l->n || !text) return false;
+    pod_copy_str(l->text, sizeof l->text, text);
+    const size_t len = strlen(l->text);
+    l->stable = (uint16_t)(stable < 0 ? 0 : (size_t)stable > len ? len : (size_t)stable);
+    l->n = seq;
+    l->batch = batch;
+    return true;
+}
+
+bool pod_nav_live_final(pod_nav_t *n, const char *text, uint32_t now_ms) {
+    pod_live_t *l = &n->live;
+    if (!talk_on_top(n) || !l->n || l->final || !text) return false;
+    pod_copy_str(l->text, sizeof l->text, text);
+    l->stable = (uint16_t)strlen(l->text);
+    l->batch = false;
+    l->final = true;
+    l->final_ms = now_ms;
+    return true;
+}
+
 // While sending, TALK is released once the send is done and the agent's turn has really begun: Working and not the
 // optimistic pod_model_sent (a turn event clears `sent`). A turn is real if it started after the stop tap, or if the model
 // marked the send (sent_seen) and the daemon has spoken since. With none in POD_SENT_WAIT_MS it goes back anyway.
 static void release_send(pod_nav_t *n, const pod_model_t *m, pod_frame_t *f) {
     const pod_agent_t *a = pod_model_find(m, n->sent_agent);
     if (a && a->sent) n->sent_seen = true;
+    // The final words show POD_LIVE_FINAL_MS first: what the person last reads is what the agent got (#5666).
+    if (n->live.final && (int32_t)(m->clock_ms - n->live.final_ms) < (int32_t)POD_LIVE_FINAL_MS) return;
     bool turn = a && a->state == POD_WORKING && !a->sent && (n->sent_seen || (int32_t)(a->since_ms - n->send_started_ms) >= 0);
     if (turn || !a || (int32_t)(m->clock_ms - n->send_started_ms) >= (int32_t)POD_SENT_WAIT_MS) {
         n->sending = false;

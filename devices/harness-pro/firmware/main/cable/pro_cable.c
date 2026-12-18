@@ -35,13 +35,17 @@
 #include "esp_task_wdt.h"
 #include "task_stacks.h"
 
-// The hello's board and whether it offers the update path; another device that builds this file sets both (Harness
-// Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1). The Pro's build sets neither.
+// The hello's board, whether it offers the update path and whether it takes the voice stream's words (voice.partial,
+// #5666); another device that builds this file sets them (Harness Max: CABLE_BOARD="max", CABLE_HELLO_OTA=1,
+// CABLE_HELLO_VOICE_STREAM=0, as it draws no live words). The Pro's build sets none.
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
 #endif
 #ifndef CABLE_HELLO_OTA
 #define CABLE_HELLO_OTA 1
+#endif
+#ifndef CABLE_HELLO_VOICE_STREAM
+#define CABLE_HELLO_VOICE_STREAM 1
 #endif
 
 static const char *TAG = "pro_cable";
@@ -283,6 +287,7 @@ static void send_hello(void)
     msg_string(&root, "clock", "v1");
     msg_string(&root, "wake", "v1");
     msg_string(&root, "glass", "v1");   // dark only after `sleep`, the button's hold or the locked minute (#5553)
+    if (CABLE_HELLO_VOICE_STREAM) msg_string(&root, "voiceStream", "v1");   // Talk draws voice.partial's words (#5666)
     send_json(root);
 }
 
@@ -1084,9 +1089,83 @@ static void handle_clock(const cJSON *p)
 
 // ── voice replies ───────────────────────────────────────────────────────────────────────────────────
 
+// The bytes of s that are whole UTF-8, up to the first byte that is not: a lead byte with its continuation bytes, in the
+// shortest form, never a surrogate nor past U+10FFFF.
+static size_t utf8_whole(const unsigned char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        const unsigned c = s[i];
+        size_t k;
+        unsigned lo = 0x80, hi = 0xBF;   // the second byte's range
+        if (c < 0x80) { i++; continue; }
+        if (c >= 0xC2 && c <= 0xDF) k = 1;
+        else if (c >= 0xE0 && c <= 0xEF) { k = 2; if (c == 0xE0) lo = 0xA0; if (c == 0xED) hi = 0x9F; }
+        else if (c >= 0xF0 && c <= 0xF4) { k = 3; if (c == 0xF0) lo = 0x90; if (c == 0xF4) hi = 0x8F; }
+        else break;
+        if (i + k >= n || s[i + 1] < lo || s[i + 1] > hi) break;
+        size_t j = 2;
+        while (j <= k && (s[i + j] & 0xC0) == 0x80) j++;
+        if (j <= k) break;
+        i += k + 1;
+    }
+    return i;
+}
+
+// Talk's words (#5666), shaped here so pro_app only draws them: the whole UTF-8 of `text`, its newest PRO_WORDS_MAX - 1
+// bytes from a word's start (the daemon cuts the same way, at the front), control bytes as spaces. *stable is moved with
+// the cut and clamped to the words, on a character's start. One buffer, on the cable task alone.
+static char s_words[PRO_WORDS_MAX];
+static const char *words_of(const char *text, int *stable)
+{
+    const size_t whole = utf8_whole((const unsigned char *)text, strlen(text));
+    size_t from = 0;
+    if (whole > sizeof s_words - 1) {
+        from = whole - (sizeof s_words - 1);
+        while (from < whole && ((unsigned char)text[from] & 0xC0) == 0x80) from++;
+        const char *space = text[from - 1] == ' ' ? NULL : memchr(text + from, ' ', whole - from);
+        if (space) from = (size_t)(space - text) + 1;   // the cut word's rest goes too, when a word starts after it
+    }
+    const size_t len = whole - from;
+    memcpy(s_words, text + from, len);
+    s_words[len] = 0;
+    for (size_t i = 0; i < len; i++) if ((unsigned char)s_words[i] < 0x20 || s_words[i] == 0x7F) s_words[i] = ' ';
+    size_t st = *stable < 0 || (size_t)*stable < from ? 0 : (size_t)*stable - from;
+    if (st > len) st = len;
+    while (st > 0 && ((unsigned char)s_words[st] & 0xC0) == 0x80) st--;   // a confirmed letter is drawn whole or not at all
+    *stable = (int)st;
+    return s_words;
+}
+
+// voice.partial {uploadId, n, text, stable, cut, state} (#5666): the open turn's words while it is spoken. Another upload's
+// is dropped (an old turn's may cross a new begin); a frame of the wrong shape is dropped and counted. `cut` is not read:
+// the tail is drawn the same either way.
+static void handle_voice_partial(const cJSON *p)
+{
+    const char *upload = str_of(p, "uploadId"), *text = str_of(p, "text"), *state = str_of(p, "state");
+    if (!upload || !upload_matches(upload)) return;
+    double n = 0, stable = 0;
+    const bool batch = state && !strcmp(state, "batch");
+    if (!text || !(batch || (state && !strcmp(state, "live"))) || !whole_number(p, "n", 1, UINT32_MAX, &n) ||
+        !whole_number(p, "stable", 0, INT_MAX, &stable)) {
+        s_bad++;
+        return;
+    }
+    int st = (int)stable;
+    const char *words = words_of(text, &st);
+    pro_app_voice_words((uint32_t)n, words, st, batch ? PRO_WORDS_BATCH : PRO_WORDS_LIVE);
+}
+
 static void handle_voice_transcript(const char *agent_id, const cJSON *p)
 {
     if (!upload_matches(str_of(p, "uploadId"))) return;
+    // Its words, all confirmed, before its result: Talk shows them before the sent scene (#5666).
+    const char *text = str_of(p, "text");
+    if (text && text[0]) {
+        int all = INT_MAX;
+        const char *words = words_of(text, &all);
+        pro_app_voice_words(0, words, all, PRO_WORDS_FINAL);
+    }
     // A route the daemon was unsure of waits for us to say yes. The Pod has nothing to ask, so it confirms.
     const char *route = str_of(p, "routeId");
     if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "needsConfirm")) && route && agent_id) {
@@ -1256,6 +1335,7 @@ static void handle_message(const cJSON *root)
     // An oversized identity must not turn into another pane through a bounded copy.
     if (agent_id && strnlen(agent_id, ID_MAX) >= ID_MAX) { s_bad++; return; }
     if (!strcmp(t, "voice.transcript")) { handle_voice_transcript(agent_id, p); return; }
+    if (!strcmp(t, "voice.partial")) { handle_voice_partial(p); return; }
     if (!strcmp(t, "voice.error")) { handle_voice_error(p); return; }
 
     const bool turn = !strncmp(t, "turn.", 5);

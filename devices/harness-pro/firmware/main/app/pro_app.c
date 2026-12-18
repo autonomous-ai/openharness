@@ -852,6 +852,17 @@ void pro_app_voice_result(int kind, const char *text)
     leave();   // the page that came back asks its texts now, not at the next tick
 }
 
+// Talk's words while you speak and its final words (#5666), on the cable_link task: the nav keeps them only on Talk.
+_Static_assert(PRO_WORDS_MAX == POD_LIVE_BYTES, "pro_cable's words buffer and Talk's must agree");
+void pro_app_voice_words(uint32_t n, const char *text, int stable, int state)
+{
+    pro_app_lock();
+    const bool shown = state == PRO_WORDS_FINAL ? pod_nav_live_final(&s_pod.nav, text, ms())
+                                                : pod_nav_live(&s_pod.nav, n, text, stable, state == PRO_WORDS_BATCH);
+    if (shown) change();
+    pro_app_unlock();
+}
+
 // A sent voice's agent began a turn: its words reached it, though the link lost the result, and the daemon's replay of it
 // at a resync too (or a daemon from before that replay, #5173). The voice ends here as a result that reached would end it,
 // quietly, so the next press is not refused and no "No response yet" follows. Talk already shows the agent (pod_nav's

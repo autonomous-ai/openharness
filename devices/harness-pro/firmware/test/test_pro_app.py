@@ -1900,6 +1900,45 @@ static void pro_app_test_voice_paths(void) {
     CHECK(!pod_ui_talking(&U) && top() == POD_V_AGENT);
 }
 
+// The words while you speak (#5666), through pro_app on the fake clock: voice.partial's words reach Talk only, the stop tap
+// turns them all ink with the dots, voice.transcript's words show in ink POD_LIVE_FINAL_MS, then the sent scene (or the
+// agent, once its turn has begun).
+static int word_runs(unsigned rgb) {   // ph_rg_36 rows under the pet
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == 1 && S.runs[i].y >= 200 && S.runs[i].fg == ht_rgb(rgb);
+    return n;
+}
+static void voice_words_then_sent(void) {
+    for (int turn_begins = 0; turn_begins < 2; turn_begins++) {
+        setup();
+        tap(POD_A_OPEN_TAB, 0);
+        tap(POD_A_OPEN_AGENT, 0);
+        pro_app_voice_words(1, "Open", 0, PRO_WORDS_LIVE);   // not on Talk: dropped
+        CHECK(U.nav.live.n == 0);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+        CHECK(word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);   // listening, as today, until the first words
+        pro_app_voice_words(1, "Open a new pull request", 10, PRO_WORDS_LIVE);
+        render();
+        CHECK(word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 1);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+        pro_app_voice_words(2, "Open a new pull request for", 10, PRO_WORDS_LIVE);   // finalizing: the flush still comes
+        render();
+        CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 0);
+        const uint32_t at = now;
+        pro_app_voice_words(0, "Open a new pull request for the login.", 38, PRO_WORDS_FINAL);
+        pro_app_voice_result(PRO_VOICE_OK, "a1");
+        if (turn_begins) pro_app_turn("a1", "started", "Reading", 0);   // at once: the words still show first
+        now = at + POD_LIVE_FINAL_MS - 1;
+        render();
+        CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 2 && word_runs(PH_MUTED) == 0);   // "login." on a row of its own
+        CHECK(pod_view_next_ms(&U.nav, &U.model, now) == 1);   // the render wakes for the sent scene on time
+        now = at + POD_LIVE_FINAL_MS;
+        render();
+        if (turn_begins) CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));
+        else CHECK(top() == POD_V_TALK && U.nav.sending && word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);   // today's sent scene
+    }
+}
+
 // The finger rules: a second finger, a lost sample or the touch that wakes the screen is never a tap.
 static void pro_app_test_touch_rules(void) {
     setup();
@@ -4641,7 +4680,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
-        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
+        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"voice_words_then_sent", voice_words_then_sent}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
         {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},

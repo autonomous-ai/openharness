@@ -39,6 +39,19 @@ typedef struct {
 
 enum { POD_NAV_DEPTH = 4 };
 
+// The words while you speak (#5666): what Talk shows of the turn as it is spoken (voice.partial), then its final words
+// (voice.transcript's text). n 0: no live words on this Talk, which draws today's screen.
+#define POD_LIVE_BYTES 512
+#define POD_LIVE_FINAL_MS 400   // the final words show this long before the sent scene
+typedef struct {
+    char text[POD_LIVE_BYTES];   // the visible tail: the confirmed words, then the ones still changing
+    uint16_t stable;             // bytes of text confirmed (drawn in ink; the rest grey)
+    uint32_t n;                  // the last partial's number taken; 0: none on this Talk
+    bool batch;                  // the stream failed and the batch path finishes the turn: the unconfirmed words stay grey
+    bool final;                  // text is the final words, all ink, until final_ms + POD_LIVE_FINAL_MS
+    uint32_t final_ms;
+} pod_live_t;
+
 typedef struct {
     pod_frame_t stack[POD_NAV_DEPTH];
     uint8_t depth;
@@ -55,6 +68,7 @@ typedef struct {
                                // pill's Apps cell and Home on an app's card; kept when the pill goes
     char home_app[CABLE_APP_ID_MAX];   // the app card Home is on, by id ("" none): an apps frame that reorders the list never moves the person
     pod_card_t card;
+    pod_live_t live;       // Talk's words while you speak; emptied as each Talk opens
 } pod_nav_t;
 
 typedef enum {
@@ -121,6 +135,14 @@ void pod_nav_flip_recaps(pod_nav_t *, pod_model_t *);
 void pod_nav_talk_over(pod_nav_t *);
 // The send never started (the recorder was still starting): forget it and leave TALK for the screen it came from.
 void pod_nav_unsend(pod_nav_t *);
+// voice.partial on Talk (#5666): its whole tail `text` (the cable checked it: whole UTF-8 within POD_LIVE_BYTES - 1, no
+// control bytes), its number n and the confirmed bytes `stable` (clamped to the text). Dropped (false) unless TALK is on
+// top, no final words came yet and n is past the last taken. batch: the newest frame says the batch path finishes it.
+bool pod_nav_live(pod_nav_t *, uint32_t n, const char *text, int stable, bool batch);
+// voice.transcript's words on a Talk that showed live words: all ink from now_ms, and the sent scene and the release to the
+// agent wait POD_LIVE_FINAL_MS for them. False, and nothing changes, on a Talk with no live words (today's screen) or after
+// final words.
+bool pod_nav_live_final(pod_nav_t *, const char *text, uint32_t now_ms);
 // The list the top frame's agents come from (a TAB frame or an agent view): the tab in pane order, skipping
 // unknown slots, or the Recent list. An agent open from the Recent list stays in it (at the end if it has fallen
 // off the newest 8), so watching an agent finish never throws the user out of it. An agent open in a tab that
