@@ -4906,12 +4906,12 @@ export class CableSession {
    * time. Marked before the first wait, so the rows' frame the devices send next reads it. One whose firmware is older than
    * `needs` gets no row: it is told the failed turn in the row's words, which takes the place of the card it was told (its
    * drawer keeps one row an agent, round ui_turn_error and Pro pod_model_unread_add), within the 30 s its beep is
-   * coalesced in.
+   * coalesced in. Another computer's row has no [line]: that dial was told its card, and is told the stop once (#5683).
    */
-  async quotaReplaced(agentId: string, row: QuotaNew, ends: boolean): Promise<void> {
+  async quotaReplaced(agentId: string, row: Pick<QuotaNew, 'id'> & Partial<QuotaNew>, ends: boolean): Promise<void> {
     const rang = this.endsTold.get(agentId)
     this.endsTold.delete(agentId)
-    if (!this.needs) return this.turnError(agentId, row.line)
+    if (!this.needs) return row.line === undefined ? undefined : this.turnError(agentId, row.line)
     if (!ends || rang === undefined) return
     if (rang && row.newAt !== undefined) this.needsDial.rang(row.id, row.newAt)
     await this.agentSeen(agentId)

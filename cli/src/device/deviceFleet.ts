@@ -478,7 +478,7 @@ export class DeviceFleet implements MachineFleet {
   private onUndelivered(what: Undelivered): void {
     if (!what.agentId) return
     const name = this.opts.list.find(what.machineId)?.name || 'that computer'
-    this.emit({ machineId: what.machineId, kind: 'error', agentId: what.agentId, text: notDelivered(what.type, name), recap: 'May not have arrived' })
+    this.emit({ machineId: what.machineId, kind: 'error', agentId: what.agentId, text: notDelivered(what.type, name), recap: 'May not have arrived', undelivered: true })
   }
 
   private emit(event: FleetEvent): void {

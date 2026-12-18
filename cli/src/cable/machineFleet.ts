@@ -51,7 +51,9 @@ export type FleetEvent =
       /** A summary's tier, as that machine's recaps decided it (services/recaps.ts): the dial follows it. */
       tier?: Tier
       /** A summary of a failed turn: a card with no tier (a cloud harness's) is decided here, where it rings. */
-      failed?: boolean }
+      failed?: boolean
+      /** An error that ends no turn: what the person sent that agent may not have arrived. */
+      undelivered?: true }
   | { machineId: string; kind: 'question'; agentId: string; requestId: string; questions: unknown
       /** Its agent queued it while it works (#5520): the dial rings that agent's next one in place. */
       queued?: true }
