@@ -27,6 +27,7 @@
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"
+#include "sys/cpu_load.h"
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
@@ -1035,6 +1036,28 @@ bool pro_app_sleep(pro_sleep_t why)
     return dark;
 }
 
+// The wake (#5473): when a dark glass was asked to light, and by what, until the first frame after it is out. Under the
+// lock; the render task takes it and says it outside.
+static int64_t s_wake_us;
+static pro_wake_t s_wake_why;
+static atomic_bool s_wake_pending;   // looked at first, so a frame with no wake before it takes no lock
+static const char *const WAKE_WORDS[] = { "touch", "button", "alert", "update", "unlock" };
+_Static_assert(sizeof WAKE_WORDS / sizeof WAKE_WORDS[0] == PRO_WAKE_KINDS, "a word for each wake kind");
+
+// After a frame went out: how long the wake before it took, once.
+static void wake_lit(void)
+{
+    if (!atomic_load(&s_wake_pending)) return;
+    pro_app_lock();
+    // Taken under the lock with its stamp: a sleep and another wake between the look and the lock are this one.
+    atomic_store(&s_wake_pending, false);
+    const int64_t at = s_wake_us;
+    const pro_wake_t why = s_wake_why;
+    s_wake_us = 0;
+    pro_app_unlock();
+    if (at) ESP_LOGI(TAG, "glass: lit in %lu ms (%s)", (unsigned long)((esp_timer_get_time() - at + 500) / 1000), WAKE_WORDS[why]);
+}
+
 void pro_app_wake(pro_wake_t why)
 {
     pro_app_lock();
@@ -1048,6 +1071,9 @@ void pro_app_wake(pro_wake_t why)
     if (was) {
         span_end(true);
         if (why < PRO_WAKE_KINDS) s_wakes[why]++;
+        s_wake_us = esp_timer_get_time();
+        s_wake_why = why < PRO_WAKE_KINDS ? why : PRO_WAKE_TOUCH;
+        atomic_store(&s_wake_pending, true);
     }
     pro_app_unlock();
     if (!was) return;
@@ -1332,6 +1358,30 @@ void pro_app_glass_tick(void)
     if (rest == REST_CARD) ESP_LOGI(TAG, "glass: rest card (unchanged 10 min)");
 }
 
+// The CPU's minute (#5473), lit or dark: no power meter here, so the Pro's own run-time counters tell the two apart.
+// Lit, dark or mixed by which of the awake and asleep seconds grew over the minute. The snapshots are in PSRAM.
+static void cpu_minute(const field_measures_t *m)
+{
+    static EXT_RAM_BSS_ATTR cpu_snapshot_t s_cpu[2];
+    static int s_last = -1;
+    static uint32_t s_awake_was, s_asleep_was;
+    const int now = s_last == 0 ? 1 : 0;
+    const int64_t started = esp_timer_get_time();
+    cpu_load_sample(&s_cpu[now]);
+    const uint32_t sample_us = (uint32_t)(esp_timer_get_time() - started);
+    const uint32_t lit = m->awake_s - s_awake_was, dark = m->asleep_s - s_asleep_was;
+    s_awake_was = m->awake_s;
+    s_asleep_was = m->asleep_s;
+    // A snapshot not taken (n 0) at either end makes no minute: its counters would read from boot.
+    if (s_last >= 0 && s_cpu[s_last].n && s_cpu[now].n) {
+        char line[CPU_LOAD_LINE_MAX];
+        cpu_load_line(line, sizeof line, &s_cpu[s_last], &s_cpu[now], lit && dark ? "mixed" : dark ? "dark" : "lit",
+                      sample_us);
+        ESP_LOGI(TAG, "%s", line);
+    }
+    s_last = now;
+}
+
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)
 {
     static uint32_t last;
@@ -1379,6 +1429,7 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     field_measures_t measures;
     pro_app_field_measures(&measures);
     ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
+    cpu_minute(&measures);
     // The supply's minute read and its line (#5474) run here rather than on a task of its own: this task already wakes
     // once a minute. The read is 10 one-byte I2C transfers (19 if every ADC value is read again) and stops at the first
     // that fails. ESP-IDF 5.5.4 gives one at most ~200 ms: 50 ms each for the bus lock, a bus clear, the command and its
@@ -1435,6 +1486,7 @@ static void render_task(void *arg)
             front ^= 1;
             painted = true;
             atomic_store(&s_painted, true);
+            wake_lit();
         }
         if (!on && fresh) {
             front ^= 1;
@@ -1572,6 +1624,8 @@ bool pro_app_test_take_dirty(void)
 
 void pro_app_test_reset(void)
 {
+    s_wake_us = 0;
+    atomic_store(&s_wake_pending, false);
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
     pod_ui_init(&s_pod);
     memset(s_info, 0, sizeof s_info);

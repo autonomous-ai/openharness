@@ -42,6 +42,7 @@ code = r'''
 #include "pro_canvas.h"
 #include "sys/config_store.h"
 #include "sys/ram_telemetry.h"
+#include "sys/cpu_load.h"
 #include "sys/last_words.h"
 #include "app/pro_touch.h"
 #include "pro_display.h"
@@ -98,6 +99,7 @@ void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 void config_load_voicelang(char *out, size_t cap) { snprintf(out, cap, "vi"); }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+void cpu_load_sample(cpu_snapshot_t *out) { memset(out, 0, sizeof *out); }
 void power_read_supply(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
 bool fw_update_unconfirmed(void) { return false; }
