@@ -229,7 +229,7 @@ describe('the clones a machine runs', () => {
     const ended = await clones.watch('/p/repo', undefined, {})
     expect(ended).toMatchObject({ clone: { phase: 'failed', failure } })
     expect(counts).toEqual(['clone_started', 'clone_failed', 'clone_failed_other'])
-    expect(logs).toEqual(['[project] clone failed: other'])
+    expect(logs).toEqual(['[project] clone failed: ProjectFolderError CLONE_FAILED'])
     // Git gone at last: the run's own end changes nothing that was said.
     runs[0]!.gitRunning = false
     runs[0]!.fail(new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.'))
@@ -373,7 +373,8 @@ describe('the clones a machine runs', () => {
     expect(counts).toEqual(['clone_started', 'clone_ok', 'clone_ok_1m_to_5m', 'clone_via_alias',
       'clone_started', 'clone_failed', 'clone_failed_access', 'clone_started', 'clone_failed', 'clone_failed_stalled'])
     for (const metric of counts) expect(PRODUCT_USAGE_CLONE_METRICS as readonly string[]).toContain(metric)
-    expect(logs).toEqual(['[project] clone ok over ssh alias in 3m', '[project] clone failed: access', '[project] clone failed: stalled'])
+    expect(logs).toEqual(['[project] clone ok over ssh alias in 3m', '[project] clone failed: RepositoryAccessError CLONE_FAILED',
+      '[project] clone failed: ProjectFolderError CLONE_TIMEOUT'])
     for (const line of logs) for (const secretWord of ['acme', 'secret-repo', 'ghp_abc', 'gh-work', 'github.com']) expect(line).not.toContain(secretWord)
   })
 })

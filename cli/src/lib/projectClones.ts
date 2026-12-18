@@ -11,6 +11,7 @@
 import type { CloneNumbers, ClonePhase } from './cloneProgress.js'
 import { secondsLeft } from './cloneProgress.js'
 import { RepositoryAccessError, RepositoryHostKeyError } from './gitProjectFolder.js'
+import { errorKind } from './log.js'
 import type { ProductUsageMetric } from './productUsageContract.js'
 import { ProjectFolderError } from './projectFolder.js'
 
@@ -200,11 +201,10 @@ export function createProjectClones(deps: {
     } else {
       const error = stopped ? restartedError() : entry.cancelling ? gitRunningError() : outcome.error instanceof ProjectFolderError ? outcome.error
         : new ProjectFolderError('CLONE_FAILED', 'Could not clone the repository. Check the URL and connection, then retry.')
-      const kind = failureKind(error)
       entry.phase = 'failed'
       entry.failure = { code: error.code, detail: error.message.slice(0, DETAIL_MAX) }
-      count('clone_failed'); count(`clone_failed_${kind}`)
-      log(`[project] clone failed: ${kind}`)
+      count('clone_failed'); count(`clone_failed_${failureKind(error)}`)
+      log(`[project] clone failed: ${errorKind(error)}`)
       entry.reject(error)
     }
     stamp(entry, true)
@@ -252,10 +252,11 @@ export function createProjectClones(deps: {
       return current.result
     }
     if (running >= CLONES_RUNNING && queue.length >= CLONES_WAITING) {
+      const error = new ProjectFolderError('CLONE_BUSY',
+        `${CLONES_RUNNING + CLONES_WAITING} repositories are cloning on this computer. Retry when one ends.`)
       count('clone_failed'); count('clone_failed_busy')
-      log('[project] clone failed: busy')
-      return Promise.reject(new ProjectFolderError('CLONE_BUSY',
-        `${CLONES_RUNNING + CLONES_WAITING} repositories are cloning on this computer. Retry when one ends.`))
+      log(`[project] clone failed: ${errorKind(error)}`)
+      return Promise.reject(error)
     }
     count('clone_started')
     if (current?.dropTimer) clearTimeout(current.dropTimer)

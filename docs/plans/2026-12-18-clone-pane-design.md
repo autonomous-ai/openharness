@@ -525,7 +525,8 @@ text in any of them.
 - `clone_waited` (it queued), `clone_joined` (it shared another start's clone)
 
 Logs:
-- One line per clone end: `[project] clone ok over ssh in 3m` / `failed: stalled`. Kind only.
+- One line per clone end: `[project] clone ok over ssh in 3m` / `clone failed: ProjectFolderError CLONE_TIMEOUT`. The
+  error's kind only (`errorKind`), never its words.
 - `logAttempt` drops `owner/name` and the alias's name. It keeps `over https|ssh|ssh alias`.
 
 ## Platforms

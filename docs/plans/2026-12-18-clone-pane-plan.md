@@ -354,7 +354,7 @@ Commands for every CLI task run in `cli/` of the task's worktree. `npm run typec
   `clone_waited`, `clone_joined`, `clone_ok` with its bucket, `clone_via_*`, `clone_failed` with its kind (access from
   `RepositoryAccessError`, host_key from `RepositoryHostKeyError`, unreachable, stalled = `CLONE_TIMEOUT`, git_missing,
   exists, disk_full, busy, other), `clone_cancelled`. One log line per end: `[project] clone ok over ssh in 3m` /
-  `[project] clone failed: stalled`.
+  `[project] clone failed: ProjectFolderError CLONE_TIMEOUT`.
 - [ ] **Red** (`projectClones.spec.ts`, fake `run`, fake clock): › "the fourth clone waits and the twentieth is
   refused"; › "two starts of one repository share one clone" (`run` called once, both resolve the same cwd); › "another
   repository into the same folder is refused"; › "a watch answers at once, then on change, else after 20 s"; › "no more
