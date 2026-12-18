@@ -1369,6 +1369,20 @@ describe('owner authority and read-only observation', () => {
           expect(read(ken)).toEqual([pushed('c2')])
         })
 
+        it('saves nothing where the read of a window closed meanwhile first meets the session', async () => {
+          const ken = await readWithNoSession()
+          held = []
+          await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
+          await vi.advanceTimersByTimeAsync(0)
+          held.shift()!()
+          await vi.advanceTimersByTimeAsync(0)
+          await owner.receive(ken.id, 'observer_close', {})
+          add('c1')
+          release()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(markOf()).toEqual({ sessionId: null, cursor: null })
+        })
+
         // A window under a grant since removed and given again read under another grant: its mark is not the new one's.
         it('saves nothing on a grant given afresh where a window of the old one began', async () => {
           const ken = await readWithNoSession()
