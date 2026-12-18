@@ -116,6 +116,20 @@ describe('the ledger of who started which harness', () => {
     expect(ledger.all().map((r) => r.child.agentId)).toEqual(['x', 'k1', 'k2'])
   })
 
+  it('keeps a start pending while its line names no creation, until the one that does (#5656)', () => {
+    const ledger = fresh()
+    const lead = { machineId: 'm', agentId: 'lead' }
+    ledger.append({ at: 10, depth: 1, by: { ...lead, name: 'lead', engine: 'claude' }, creation: { machineId: 'm', creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' } })
+    // Another's verb saw it made: whose it is, and its depth, while its tab is still its starter's to add it to.
+    for (let i = 0; i < 2; i++) ledger.record(row('lead', 'k1'))
+    expect(ledger.all()).toHaveLength(1)
+    expect(ledger.pendingOf(lead, 10)).toHaveLength(1)
+    for (let i = 0; i < 2; i++) ledger.record({ ...row('lead', 'k1'), child: { machineId: 'm', agentId: 'k1', name: 'cx', creationId: 'c1' } })
+    expect(ledger.all()).toHaveLength(2)
+    expect(ledger.pendingOf(lead, 10)).toEqual([])
+    expect(ledger.childrenOf(lead)).toMatchObject([{ child: { agentId: 'k1', creationId: 'c1' } }])
+  })
+
   it('checks every pending line it reads', () => {
     const line = { at: 1, depth: 1, by: { machineId: 'm', agentId: 'a' }, creation: { machineId: 'm', creationId: 'c' } }
     expect(parsePending(JSON.stringify(line))).toEqual({ at: 1, depth: 1, by: { machineId: 'm', agentId: 'a', name: '', engine: '' }, creation: { machineId: 'm', creationId: 'c', name: '', engine: '' } })

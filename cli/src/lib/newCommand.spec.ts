@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { machineChoices, newAgentPayload, newCommand, NewUsageError, parseNewArgs, resolveNewMachine, trustAsked, type NewCommandDeps, type NewSocket } from './newCommand.js'
 import { SANDBOXED } from './unreachable.js'
 import { AgentClientError } from '../agentClient/daemon.js'
-import type { Added, DeskDoor, DeskTab } from '../agentClient/deskTab.js'
+import type { DeskDoor, DeskTab } from '../agentClient/deskTab.js'
 import type { LedgerMember } from '../agentClient/ledger.js'
 import type { StartWord } from '../messages/startLog.js'
 
@@ -271,15 +271,15 @@ class FakeSocket extends EventEmitter implements NewSocket {
 }
 
 /** The account's desk as `harness new` reaches it, and what was asked of it: unreadable unless it is given [tabs]. */
-function door(tabs: DeskTab[] | null = null, over: { shared?: string[]; added?: Added['state']; steps?: string[] } = {}) {
+function door(tabs: DeskTab[] | null = null, over: { shared?: string[]; filled?: boolean; steps?: string[] } = {}) {
   const adds: Array<[string, LedgerMember]> = [], words: StartWord[] = []
   let reads = 0
   const fake: DeskDoor = {
     tabs: async () => { reads++; return tabs },
-    add: async (tabId, pane) => {
+    add: async (puts) => {
       over.steps?.push('add')
-      adds.push([tabId, pane])
-      return { state: over.added ?? 'added', tab: tabs?.find((each) => each.id === tabId) ?? null }
+      for (const { tabId, pane } of puts) adds.push([tabId, pane])
+      return tabs?.map((each) => ({ ...each, panes: [...each.panes, ...over.filled ? [] : puts.filter((put) => put.tabId === each.id).map((put) => put.pane)] })) ?? null
     },
     shared: async () => new Set(over.shared),
     log: async (word) => { words.push(word) },
@@ -1103,7 +1103,7 @@ describe('harness new: the tab it opens in (#5656)', () => {
   })
 
   it('says when the tab filled meanwhile, and when the machine gave it no id to add', async () => {
-    const filled = door([SOLO], { added: 'full' })
+    const filled = door([SOLO], { filled: true })
     const d = deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => filled })
     expect(await newCommand(d)).toBe(0)
     expect(d.out[1]).toBe('gpu runs, but "Solo" filled meanwhile. It is in ⌘O.')
@@ -1114,6 +1114,25 @@ describe('harness new: the tab it opens in (#5656)', () => {
     expect(none.out[1]).toBe('gpu runs, but Harness could not put it in "Solo". It is in ⌘O.')
     expect(unnamed.adds).toEqual([])
     expect(unnamed.words).toEqual(['PANE_NOT_ADDED'])
+  })
+
+  it('does not put it in a tab shared while it started, and says so', async () => {
+    const shared: string[] = []
+    const desk = door([SOLO], { shared })
+    const socket = new FakeSocket((frame) => {
+      if (frame.type !== 'agent_create') return null
+      shared.push('t-solo')
+      return { state: 'created', agent: { id: 'a9', name: 'gpu' } }
+    })
+    // For an agent and for a person alike.
+    for (const origin of [async () => inPane(), undefined]) {
+      shared.length = 0
+      const d = deps(['codex', '--tab', 'Solo'], socket, { origin, desk: () => desk })
+      expect(await newCommand(d)).toBe(0)
+      expect(d.out).toContain('gpu runs, but "Solo" is shared with another account. It is in ⌘O.')
+    }
+    expect(desk.adds).toEqual([])
+    expect(desk.words).toEqual(['PANE_NOT_ADDED', 'PANE_NOT_ADDED'])
   })
 
   it.each<[string, string, ReturnType<typeof door>, number, StartWord]>([

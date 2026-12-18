@@ -75,7 +75,7 @@ function fakeDesk(tabs: DeskTab[] | null) {
   const read = { n: 0 }
   const door: DeskDoor = {
     tabs: async () => { read.n++; return tabs },
-    add: async () => ({ state: 'failed', tab: null }), shared: async () => null, log: async () => {},
+    add: async () => null, shared: async () => null, log: async () => {},
   }
   return { read, desk: () => door }
 }
@@ -2011,18 +2011,24 @@ describe('a harness asked for that has not started (its engine still installing)
     expect(h.out.join('\n')).toMatch(/\naway +Codex +starting +you /)
   })
 
-  /** A desk whose `add` answers [state], for the tab "Solo", and what was added to it. */
+  /** A desk where what is added to the tab "Solo" comes to [state], and what was added to it. */
   const soloDesk = (state: Added['state'], onAdd = () => {}) => {
     const adds: Array<[string, LedgerMember]> = [], words: StartWord[] = []
-    const tab: DeskTab = { id: 't-solo', name: 'Solo', named: true, panes: [] }
+    const writes = { n: 0 }
+    const solo = (panes: LedgerMember[]): DeskTab => ({ id: 't-solo', name: 'Solo', named: true, panes })
     const door: DeskDoor = {
-      ...fakeDesk(null).desk(), log: async (word) => { words.push(word) },
-      add: async (tabId, pane) => { onAdd(); adds.push([tabId, pane]); return { state, tab: state === 'added' || state === 'full' ? tab : null } },
+      tabs: async () => [solo([])], shared: async () => new Set(state === 'shared' ? ['t-solo'] : []), log: async (word) => { words.push(word) },
+      add: async (puts) => {
+        onAdd()
+        writes.n++
+        for (const put of puts) adds.push([put.tabId, put.pane])
+        return state === 'failed' ? null : state === 'gone' ? [] : [solo(state === 'added' ? puts.map((put) => put.pane) : [])]
+      },
     }
-    return { adds, words, desk: () => door }
+    return { adds, words, writes, desk: () => door }
   }
-  const askedInSolo = (ledger: Ledger, by = 'lead') => ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: by, name: by, engine: 'claude' },
-    creation: { machineId: 'm', creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' } })
+  const askedInSolo = (ledger: Ledger, by = 'lead', creationId = 'c1') => ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: by, name: by, engine: 'claude' },
+    creation: { machineId: 'm', creationId, name: 'cx', engine: 'codex', tabId: 't-solo' } })
   const K1 = { machineId: 'm', agentId: 'k1' }
   const madeK1 = () => {
     const d = new FakeDaemon()
@@ -2051,6 +2057,8 @@ describe('a harness asked for that has not started (its engine still installing)
     ['full', 'cx runs, but "Solo" filled meanwhile. It is in ⌘O.'],
     ['gone', 'cx runs, but its tab was closed meanwhile. It is in ⌘O.'],
     ['failed', 'cx runs, but Harness could not put it in its tab. It is in ⌘O.'],
+    // Shared while its engine was installed: put there, it would be in front of another account with no one asked.
+    ['shared', 'cx runs, but "Solo" is shared with another account. It is in ⌘O.'],
   ] as const)('says a harness that started by itself is not in its tab (%s), beside the JSON, and records it (#5656)', async (state, line) => {
     const desk = soloDesk(state)
     const h = harness(madeK1(), { desk: desk.desk })
@@ -2063,14 +2071,42 @@ describe('a harness asked for that has not started (its engine still installing)
     expect(h.ledger.parentOf(K1)).toMatchObject({ child: { creationId: 'c1' } })
   })
 
-  it('puts another harness\'s start in its tab too, with no word of it to this caller (#5656)', async () => {
-    const desk = soloDesk('full')
-    const h = harness(madeK1(), { desk: desk.desk })
+  it('leaves another harness\'s start to be put in its tab by who asked, who hears when it is not there (#5656)', async () => {
+    const desk = soloDesk('full'), d = madeK1()
+    d.frames.push(frame('other', { engine: 'claude' }))
+    const h = harness(d, { desk: desk.desk })
     askedInSolo(h.ledger, 'other')
-    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    // Two verbs of another's: neither waits on the desk, and whose it is and its depth are known at once.
+    for (let i = 0; i < 2; i++) expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ by: { agentId: 'other' }, depth: 1 })
+    expect(h.ledger.all()).toHaveLength(1)
+    const asker = harness(d, { desk: desk.desk, pane: '%other' })
+    for (let i = 0; i < 2; i++) expect(await psCommand([], asker.deps)).toBe(EXIT.ok)
     expect(desk.adds).toEqual([['t-solo', K1]])
-    expect(h.err).toEqual([])
-    expect(h.ledger.parentOf(K1)).toMatchObject({ by: { agentId: 'other' } })
+    expect([h.err, asker.err]).toEqual([[], ['cx runs, but "Solo" filled meanwhile. It is in ⌘O.']])
+    expect(asker.ledger.childrenOf({ machineId: 'm', agentId: 'other' })).toMatchObject([{ child: { agentId: 'k1', creationId: 'c1' } }])
+  })
+
+  it('refuses a harness still to be put in its tab that starts one itself (#5656)', async () => {
+    const desk = soloDesk('added')
+    const h = harness(madeK1(), { desk: desk.desk, pane: '%k1' })
+    askedInSolo(h.ledger)
+    const refused = await (await agentOrigin(h.deps))!.check().catch((error) => error)
+    expect(refused).toMatchObject({ code: 'SPAWN_LIMIT', reason: 'DEPTH' })
+    expect(desk.adds).toEqual([])
+  })
+
+  it('puts all that started meanwhile in their tabs with one write (#5656)', async () => {
+    const desk = soloDesk('added'), d = madeK1()
+    d.extra.agent_create_status = (payload) => ({ state: 'created', agent: frame(`k-${payload.creationId}`) })
+    const h = harness(d, { desk: desk.desk })
+    for (const id of ['c1', 'c2', 'c3']) askedInSolo(h.ledger, 'lead', id)
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds.map(([, pane]) => pane.agentId)).toEqual(['k-c1', 'k-c2', 'k-c3'])
+    expect(desk.writes.n).toBe(1)
+    expect(desk.words).toEqual(['PANE_ADDED'])
+    expect(h.ledger.pendingOf(null, NOW)).toEqual([])
   })
 
   it('opens no desk for a harness asked for in no tab (#5656)', async () => {

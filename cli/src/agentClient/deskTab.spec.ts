@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StartWord } from '../messages/startLog.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
 import type { Daemon, openDaemon, Where } from './daemon.js'
-import { DESK_MAX_PANES, deskDoor, findTabs, fullLine, fullTabs, pickTab, place, placedLine, tabWord, type Added, type DeskDoor, type DeskTab } from './deskTab.js'
+import { DESK_MAX_PANES, deskDoor, findTabs, fullLine, fullTabs, pickTab, place, placedLine, tabWord, type Added, type DeskDoor, type DeskTab, type Put } from './deskTab.js'
 import type { LedgerMember } from './ledger.js'
 
 const CALLER: LedgerMember = { machineId: 'm1', agentId: 'lead' }
@@ -17,12 +17,12 @@ const panes = (count: number, member?: LedgerMember): LedgerMember[] =>
   Array.from({ length: count }, (_, i) => i === 0 && member ? member : { machineId: 'm1', agentId: `other-${i}` })
 const tab = (id: string, name: string, held: LedgerMember[] = [], named = true): DeskTab => ({ id, name, named, panes: held })
 
-/** A door of plain functions, and what was asked of it. */
-function door(tabs: DeskTab[] | null, shared: string[] | null = [], added: Added = { state: 'failed', tab: null }) {
+/** A door of plain functions, and what was asked of it. [after]: the desk its write answers with. */
+function door(tabs: DeskTab[] | null, shared: string[] | null = [], after: DeskTab[] | null = null) {
   const asked: string[] = [], words: StartWord[] = []
   const fake: DeskDoor = {
     tabs: async () => { asked.push('tabs'); return tabs },
-    add: async (tabId, pane) => { asked.push(`add ${tabId} ${pane.machineId} ${pane.agentId}`); return added },
+    add: async (puts) => { asked.push(`add ${puts.map((put) => `${put.tabId} ${put.pane.agentId}`).join(', ')}`); return after },
     shared: async () => { asked.push('shared'); return shared && new Set(shared) },
     log: async (word) => { words.push(word) },
   }
@@ -233,24 +233,20 @@ describe('the desk, through this computer\'s daemon', () => {
     expect(await d.desk.tabs()).toEqual([tab(FIRST, 'Solo', [CALLER])])
   })
 
-  it('adds a pane once, asks again when the answer is lost, and reads whether it is there', async () => {
-    const holding = tab(FIRST, 'Solo', [CALLER, KID])
-    const at = daemon([desk(wire(FIRST, 'Solo', [CALLER, KID]))])
-    expect(await at.desk.add(FIRST, KID)).toEqual({ state: 'added', tab: holding })
+  it('adds every pane in one write, and asks again when the answer is lost', async () => {
+    const puts: Put[] = [{ tabId: FIRST, pane: KID, caller: CALLER }, { tabId: SECOND, pane: CALLER, caller: null }]
+    const at = daemon([desk(wire(FIRST, 'Solo', [CALLER, KID]), wire(SECOND, 'b', [CALLER]))])
+    expect(await at.desk.add(puts)).toEqual([tab(FIRST, 'Solo', [CALLER, KID]), tab(SECOND, 'b', [CALLER])])
     expect(at.calls).toMatchObject([{ url: 'http://127.0.0.1:4321/api/desk/ops', method: 'POST', headers: { 'x-adapter-local': '1', 'content-type': 'application/json' } }])
-    expect(at.calls[0].body).toEqual({ ops: [{ op: 'pane.add', tabId: FIRST, machineId: 'm2', agentId: 'a9' }] })
+    expect(at.calls[0].body).toEqual({ ops: [{ op: 'pane.add', tabId: FIRST, machineId: 'm2', agentId: 'a9' },
+      { op: 'pane.add', tabId: SECOND, machineId: 'm1', agentId: 'lead' }] })
 
     const lost = daemon([new Error('socket hang up'), desk(wire(FIRST, 'Solo', [CALLER, KID]))])
-    expect(await lost.desk.add(FIRST, KID)).toEqual({ state: 'added', tab: holding })
+    expect(await lost.desk.add(puts)).toEqual([tab(FIRST, 'Solo', [CALLER, KID])])
     expect(lost.calls.map((call) => call.body)).toEqual([at.calls[0].body, at.calls[0].body])
 
-    const full = daemon([desk(wire(FIRST, 'Solo', panes(DESK_MAX_PANES)))])
-    expect(await full.desk.add(FIRST, KID)).toEqual({ state: 'full', tab: tab(FIRST, 'Solo', panes(DESK_MAX_PANES)) })
-    expect(full.calls).toHaveLength(1)
-    expect(await daemon([desk(wire(SECOND, 'app', [KID]))]).desk.add(FIRST, KID)).toEqual({ state: 'gone', tab: null })
-
     const failing = daemon([{ status: 409, body: { success: false } }])
-    expect(await failing.desk.add(FIRST, KID)).toEqual({ state: 'failed', tab: null })
+    expect(await failing.desk.add(puts)).toBeNull()
     expect(failing.calls).toHaveLength(2)
   })
 
@@ -310,7 +306,7 @@ describe('the desk, through this computer\'s daemon', () => {
     const silent = deskDoor({ port: 4321, dataDir, machineId: 'm1' }, { fetch: never, open: never })
     const ended: Record<string, unknown> = {}
     void silent.tabs().then((tabs) => { ended.tabs = tabs })
-    void silent.add(FIRST, KID).then((added) => { ended.add = added.state })
+    void silent.add([{ tabId: FIRST, pane: KID, caller: null }]).then((tabs) => { ended.add = tabs })
     void silent.shared().then((shared) => { ended.shared = shared })
     void silent.log('TAB_FULL').then(() => { ended.log = 'done' })
     await vi.advanceTimersByTimeAsync(1_999)
@@ -322,23 +318,56 @@ describe('the desk, through this computer\'s daemon', () => {
     await vi.advanceTimersByTimeAsync(2_000)
     expect(ended).toEqual({ log: 'done', tabs: null, shared: null })
     await vi.advanceTimersByTimeAsync(1_000)
-    expect(ended).toEqual({ log: 'done', tabs: null, shared: null, add: 'failed' })
+    expect(ended).toEqual({ log: 'done', tabs: null, shared: null, add: null })
   })
 })
 
 describe('putting it there', () => {
-  it('logs the word and never fails the start', async () => {
-    const d = daemon([desk(wire(FIRST, 'Solo', [KID]))])
-    expect(await place(d.desk, FIRST, KID)).toMatchObject({ state: 'added' })
-    expect(d.requests).toEqual([{ type: 'agent_messages', action: 'start_outcome', word: 'PANE_ADDED' }])
-    expect(d.lines).toEqual({ opened: 1, closed: 1 })
-    for (const state of ['full', 'gone', 'failed'] as const) {
-      const not = door([], [], { state, tab: null })
-      expect(await place(not.door, FIRST, KID)).toEqual({ state, tab: null })
-      expect(not.asked).toEqual([`add ${FIRST} m2 a9`])
+  const put: Put = { tabId: FIRST, pane: KID, caller: CALLER }
+  const solo = tab(FIRST, 'Solo'), holding = tab(FIRST, 'Solo', [KID])
+
+  it('reads where it is from the write\'s answer, logs the word and never fails the start', async () => {
+    const d = daemon([desk(wire(FIRST, 'Solo', [KID]))], (payload) => payload.action === 'shares' ? { deskTabs: [] } : { ok: true })
+    expect(await place(d.desk, [put])).toEqual([{ state: 'added', tab: holding }])
+    expect(d.requests.at(-1)).toEqual({ type: 'agent_messages', action: 'start_outcome', word: 'PANE_ADDED' })
+    expect(d.lines.closed).toBe(d.lines.opened)
+    const full = tab(FIRST, 'Solo', panes(DESK_MAX_PANES))
+    for (const [after, added] of [[[full], { state: 'full', tab: full }], [[tab(SECOND, 'app', [KID])], { state: 'gone', tab: null }], [null, { state: 'failed', tab: null }]] as const) {
+      const not = door([], [], after && [...after])
+      expect(await place(not.door, [put])).toEqual([added])
+      expect(not.asked).toEqual(['shared', `add ${FIRST} a9`])
       expect(not.words).toEqual(['PANE_NOT_ADDED'])
     }
     await expect(deskDoor({ port: 4321, dataDir, machineId: 'm1' }, { open: async () => { throw new Error('no daemon') } }).log('TAB_FULL')).resolves.toBeUndefined()
+  })
+
+  // The tab was looked at before the start, up to half an hour ago for one whose engine was installed first.
+  it('never puts one in a tab shared since, unless who asked is in it', async () => {
+    const shared = door([solo], [FIRST], [holding])
+    expect(await place(shared.door, [put])).toEqual([{ state: 'shared', tab: solo }])
+    expect(shared.asked).toEqual(['shared', 'tabs'])
+    expect(shared.words).toEqual(['PANE_NOT_ADDED'])
+    // A person or a program is in no tab.
+    const terminal = door([solo], [FIRST], [holding])
+    expect(await place(terminal.door, [{ ...put, caller: null }])).toMatchObject([{ state: 'shared' }])
+    expect(terminal.asked).toEqual(['shared'])
+    // Whether it is shared is not known: not put there either.
+    const unknown = door([solo], null, [holding])
+    expect(await place(unknown.door, [put])).toEqual([{ state: 'failed', tab: solo }])
+    expect(unknown.asked).toEqual(['shared', 'tabs'])
+    for (const known of [[FIRST], null]) {
+      const own = door([tab(FIRST, 'Solo', [CALLER])], known, [holding])
+      expect(await place(own.door, [put])).toEqual([{ state: 'added', tab: holding }])
+      expect(own.asked).toEqual(['shared', 'tabs', `add ${FIRST} a9`])
+    }
+  })
+
+  it('puts several in their tabs with one read and one write, each judged alone', async () => {
+    const second = { machineId: 'm1', agentId: 'b1' }
+    const d = door([solo, tab(SECOND, 'Ours')], [SECOND], [tab(FIRST, 'Solo', [KID, second])])
+    expect(await place(d.door, [put, { ...put, pane: second }, { ...put, tabId: SECOND }])).toMatchObject([{ state: 'added' }, { state: 'added' }, { state: 'shared' }])
+    expect(d.asked).toEqual(['shared', 'tabs', `add ${FIRST} a9, ${FIRST} b1`])
+    expect(d.words).toEqual(['PANE_ADDED', 'PANE_NOT_ADDED'])
   })
 
   it('says where the harness is', () => {
@@ -346,6 +375,7 @@ describe('putting it there', () => {
     expect(said('added')).toBe('The person sees it in "Solo".')
     expect(said('full')).toBe('gpu runs, but "Solo" filled meanwhile. It is in ⌘O.')
     expect(said('gone')).toBe('gpu runs, but "Solo" was closed meanwhile. It is in ⌘O.')
+    expect(said('shared')).toBe('gpu runs, but "Solo" is shared with another account. It is in ⌘O.')
     expect(said('gone', 'its tab')).toBe('gpu runs, but its tab was closed meanwhile. It is in ⌘O.')
     expect(said('failed')).toBe('gpu runs, but Harness could not put it in "Solo". It is in ⌘O.')
   })
