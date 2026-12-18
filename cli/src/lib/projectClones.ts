@@ -126,6 +126,7 @@ export function createProjectClones(deps: {
   const watchers = new Set<Watcher>()
   let running = 0
   let counter = 0
+  let requests = 0
   let stopped = false
   // A cleanup that failed has done what it could: clones are admitted after it either way.
   const ready = deps.ready?.catch(() => {})
@@ -245,13 +246,13 @@ export function createProjectClones(deps: {
       count('clone_joined')
       return current.result
     }
-    count('clone_started')
     if (running >= CLONES_RUNNING && queue.length >= CLONES_WAITING) {
       count('clone_failed'); count('clone_failed_busy')
       log('[project] clone failed: busy')
       return Promise.reject(new ProjectFolderError('CLONE_BUSY',
         `${CLONES_RUNNING + CLONES_WAITING} repositories are cloning on this computer. Retry when one ends.`))
     }
+    count('clone_started')
     if (current?.dropTimer) clearTimeout(current.dropTimer)
     let resolve!: (outcome: Outcome) => void, reject!: (error: Error) => void, finished!: () => void
     const result = new Promise<Outcome>((ok, no) => { resolve = ok; reject = no })
@@ -303,7 +304,8 @@ export function createProjectClones(deps: {
     watch(destination: string, after: number | undefined, asker: { connection?: string }, closed?: AbortSignal): Promise<WatchAnswer> {
       const now = view(clones.get(destination))
       if (after === undefined || after !== now.revision || closed?.aborted || stopped) return Promise.resolve(now)
-      const connection = asker.connection ?? ''
+      // A request with no connection is its own (core/api.ts): it shares no count with another.
+      const connection = asker.connection ?? `request ${++requests}`
       let held = 0
       for (const watcher of watchers) if (watcher.connection === connection) held++
       if (held >= WATCHES_PER_CONNECTION) return Promise.resolve({ error: 'TOO_MANY_WATCHES' })
