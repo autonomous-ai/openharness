@@ -13191,6 +13191,37 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           }, ['turnError', 'turnDone', 'summary'])
         })
 
+        // The previous turn's done waits on its token read (TOKENS_WAIT_MS) while a dial wants stats, so this turn's
+        // first working card waits behind it: a dialog asked meanwhile is still of a turn told started, and its failure
+        // is no start told late. The next start is another turn's.
+        it('a dialog in a turn told started, its working card behind a done\'s token read, goes at the next start',
+          async () => {
+            let reads = 0
+            // The turn's start reading comes; every end reading hangs, so each done waits its whole TOKENS_WAIT_MS.
+            const readUsage = () => (++reads % 2 === 1 ? Promise.resolve({ input: 1, cached: 0, output: 1 })
+              : new Promise<never>(() => {}))
+            const { port } = devices({ core: codexPane(), readUsage })
+            port.swarms(null)
+            await host().listAgentSnapshot()
+            await plugged([NEEDS], async () => {
+              for (const frame of [turnStarted(), processing()]) port.card(frame)
+              await vi.advanceTimersByTimeAsync(1_000)
+              port.card(DONE)
+              await vi.advanceTimersByTimeAsync(0)
+              const dialog = { type: 'commander_question', agentId: 'h1',
+                payload: { requestId: 'd_1', questions: [], dialog: 'daemon' } }
+              for (const frame of [turnStarted(), processing(), dialog, failed('Something went wrong.'), DONE]) {
+                port.card(frame)
+              }
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows()).toHaveLength(1)
+              port.card(turnStarted())
+              port.card(processing())
+              await vi.advanceTimersByTimeAsync(5_000)
+              expect(rows()).toEqual([])
+            }, ['turnError', 'turnDone', 'summary'])
+          })
+
         // Bounded: a kept row whose close was lost goes at the next start that fails ahead too, unless said again.
         it.each([
           ['goes at the next start, that turn failed ahead too', false, 0],
