@@ -61,6 +61,20 @@ server.listen(PORT, '127.0.0.1', () => {
 })
 `
 
+/** `codex login --device-auth` as Codex 0.178.0 prints it: on stdout, its page, its note and a made-up code each in a colour of
+ *  its own. It ends as the fake above does. */
+const DEVICE_FAKE = String.raw`
+const { existsSync } = require('node:fs')
+const { join } = require('node:path')
+const dir = DIR
+setTimeout(() => process.exit(1), 60000)
+process.stdout.write('Follow these steps to sign in with ChatGPT using device code authorization:\n\n'
+  + '1. Open this link in your browser and sign in to your account\n   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n\n'
+  + '2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mABCD-12345\x1b[0m\n\n'
+  + '\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\n')
+setInterval(() => { if (existsSync(join(dir, process.pid + '.go'))) process.exit(0) }, 20)
+`
+
 /** `claude auth login --claudeai` on Windows as Claude Code 2.1.347 is online (#5460): it hands BROWSER its localhost page
  *  as its npm builds do on win32, one argument, the page in quotes of its own, run by execa's cross-spawn (cmd.exe, each
  *  part caret-escaped), and prints its opaque page for a browser elsewhere; it takes the code that page shows on its input.
@@ -221,6 +235,21 @@ describe.runIf(process.platform === 'win32')('Codex and Claude Code signed in on
       expect(answer).toEqual({ ok: true, state: 'page', url: noted(pid, 'printed'), codeUrl: null, opened: true })
       expect(noted(pid, 'home')).toBe(home)
       writeFileSync(at(`${pid}.go`), '')
+      await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+    })
+
+    it("Codex starts its login by a one-time code from npm's shim, and gives its page and code", async () => {
+      const home = at('work folder')
+      mkdirSync(home)
+      vi.stubEnv('CODEX_HOME', at('own'))
+      writeFileSync(at('.local', SCRIPT), notesFolder(DEVICE_FAKE.replace('DIR', () => JSON.stringify(dir)), 'CODEX_HOME'))
+      const ask = asksFor(accountSignIns(), 'codex', home)
+      expect(await ask({ start: true, device: true })).toEqual({ ok: true, state: 'starting' })
+      expect(await page(ask)).toEqual({ ok: true, state: 'page', url: 'https://auth.openai.com/codex/device', codeUrl: null, userCode: 'ABCD-12345' })
+      const { child } = logins[0]!
+      expect([child.spawnfile.toLowerCase(), ...child.spawnargs.slice(1)]).toEqual([NODE.toLowerCase(), at('.local', SCRIPT), 'login', '--device-auth'])
+      expect(noted(child.pid!, 'home')).toBe(home)
+      writeFileSync(at(`${child.pid}.go`), '')
       await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
     })
 

@@ -1,12 +1,13 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
-import { browserPageOf, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS, signInPage, trustHarnessFolder,
-  type EngineLogin, type SignInEngine } from './engineSignIn.js'
+import { writeExecutable } from '../testing/executableFixture.js'
+import { browserPageOf, deviceSignInOf, engineExecutable, EngineSignIns, finishFirstRun, loopbackRedirectOf, printedSignInPageOf, SIGN_IN_PINS,
+  signInPage, startEngineLogin, trustHarnessFolder, type EngineLogin, type LoginAt, type SignInEngine } from './engineSignIn.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
@@ -74,6 +75,16 @@ const CODEX_PAGE = `https://auth.openai.com/oauth/authorize?response_type=code&c
 const codexOutputOf = (page: string) => 'Starting local login server on http://localhost:1455.\nIf your browser did not open, navigate to this URL to '
   + `authenticate:\n\n${page}\n\nOn a remote or headless machine? Use \`codex login --device-auth\` instead.\n`
 const CODEX_OUTPUT = codexOutputOf(CODEX_PAGE)
+
+// `codex login --device-auth`, on stdout: its words, order and colours as they are in Codex 0.175.0's and 0.179.0-alpha.5.1's
+// executables, with a made-up code. Its note in a colour of its own stands between `one-time code` and the code.
+const DEVICE_PAGE = 'https://auth.openai.com/codex/device', USER_CODE = 'ABCD-12345'
+const deviceOutputOf = (page: string, code: string) => '\nWelcome to Codex [v\x1b[90m0.178.0\x1b[0m]\n\x1b[90mOpenAI\'s command-line coding agent\x1b[0m\n\n'
+  + 'Follow these steps to sign in with ChatGPT using device code authorization:\n\n'
+  + `1. Open this link in your browser and sign in to your account\n   \x1b[94m${page}\x1b[0m\n\n`
+  + `2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94m${code}\x1b[0m\n\n`
+  + '\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\n'
+const DEVICE_OUTPUT = deviceOutputOf(DEVICE_PAGE, USER_CODE)
 
 describe('Codex signed in from Chat UI', () => {
   it('starts codex login when asked for Codex, answers the page it printed alone, and is done when it ends', async () => {
@@ -1578,6 +1589,224 @@ describe("a sign-in into an account's folder", () => {
       '[engine-sign-in] codex · page refused · redirect',
       '[engine-sign-in] claude · not started · Error',
     ])
+  })
+})
+
+describe("Codex's page and one-time code, read from what its login printed", () => {
+  const BOTH = { page: DEVICE_PAGE, code: USER_CODE }
+
+  // Codex writes it a line at a time, so a read can end at any of them, its note there and its code not.
+  it('waits at every cut before the code has come whole, then gives both', () => {
+    const whole = DEVICE_OUTPUT.indexOf(USER_CODE) + USER_CODE.length + 1
+    const read = Array.from({ length: DEVICE_OUTPUT.length + 1 }, (_, cut) => deviceSignInOf(DEVICE_OUTPUT.slice(0, cut)))
+    expect(read.slice(0, whole).filter((each) => each !== null)).toEqual([])
+    for (const each of read.slice(whole)) expect(each).toEqual(BOTH)
+  })
+
+  it.each([
+    ['in no colour', DEVICE_OUTPUT.replace(/\x1b\[\d+m/g, '')],
+    ['with Windows line ends', DEVICE_OUTPUT.replaceAll('\n', '\r\n')],
+    ['without its note', DEVICE_OUTPUT.replace(/\x1b\[90m\(expires.*?\x1b\[0m/, '')],
+    ['with a note of two lines', DEVICE_OUTPUT.replace('(expires in 15 minutes)', 'It expires\n   in 15 minutes.')],
+    ['with the code beside its words', DEVICE_OUTPUT.replace('(expires in 15 minutes)\x1b[0m\n   ', '')],
+  ])('knows the code by its own form: %s', (_, output) => {
+    expect(deviceSignInOf(output)).toEqual(BOTH)
+  })
+
+  it.each(['ABC-123', 'ABCDEFGH-12345678'])('takes two groups of 3 to 8: %s', (code) => {
+    expect(deviceSignInOf(deviceOutputOf(DEVICE_PAGE, code))).toEqual({ page: DEVICE_PAGE, code })
+  })
+
+  it("takes another issuer's page only when it is given that issuer", () => {
+    const issuer = 'http://127.0.0.1:49152', output = deviceOutputOf(`${issuer}/codex/device`, USER_CODE)
+    expect(deviceSignInOf(output, issuer)).toEqual({ page: `${issuer}/codex/device`, code: USER_CODE })
+    expect(deviceSignInOf(output)).toEqual({ refused: 'scheme' })
+    expect(deviceSignInOf(DEVICE_OUTPUT, issuer)).toEqual({ refused: 'scheme' })
+  })
+})
+
+describe('Codex signed in by its one-time code', () => {
+  const TEAM = { engine: 'codex', home: '/accounts/team' } as const, WORK = { engine: 'claude', home: '/accounts/work' } as const
+  const STARTING = { ok: true, state: 'starting' }, PAGE = { ok: true, state: 'page', url: DEVICE_PAGE, codeUrl: null, userCode: USER_CODE }
+  const DEVICE = { start: true, device: true }
+
+  let logins: ReturnType<typeof fakeLogin>[]
+  let start: ReturnType<typeof vi.fn<(engine: SignInEngine, at?: LoginAt) => EngineLogin>>
+  let replay: ReturnType<typeof vi.fn<(url: string) => Promise<number>>>
+  let signIns: EngineSignIns
+  const asks = (sent: Record<string, unknown> = {}, account: { engine: SignInEngine; home: string } = TEAM) =>
+    signIns.read({ operationId: 'op1', account: 'a1', ...sent }, account)
+  const prints = async (output: string): Promise<void> => {
+    logins.at(-1)!.child.stdout.write(output)
+    await tick()
+  }
+
+  beforeEach(() => {
+    logins = []
+    logged.length = 0
+    firstRuns.length = 0
+    start = vi.fn(() => {
+      const login = fakeLogin(false)
+      logins.push(login)
+      return login.login
+    })
+    replay = vi.fn(async () => 200)
+    signIns = signInsOf(start, replay)
+  })
+  afterEach(() => { for (const { close } of logins) close(1) })
+
+  it("starts in the account's folder, gives its page and code to who asked for it alone, and is done when it ends", async () => {
+    expect(await asks(DEVICE)).toEqual(STARTING)
+    expect(start.mock.calls).toEqual([['codex', { home: TEAM.home, device: true }]])
+    await prints(DEVICE_OUTPUT.slice(0, DEVICE_OUTPUT.indexOf(USER_CODE) + 6))
+    expect(await asks()).toEqual(STARTING)
+    await prints(DEVICE_OUTPUT.slice(DEVICE_OUTPUT.indexOf(USER_CODE) + 6))
+    expect(await asks()).toEqual(PAGE)
+    expect([await asks({}, { ...TEAM, home: '/accounts/other' }), await asks({ operationId: 'op2' })])
+      .toEqual(Array.from({ length: 2 }, () => ({ error: 'SIGN_IN_EXPIRED', detail: "The sign-in stopped on this computer. Open ChatGPT's page again." })))
+    expect(await asks()).toEqual(PAGE)
+    logins[0]!.close(0)
+    expect(await asks()).toEqual({ ok: true, state: 'done' })
+    expect(firstRuns).toEqual(['codex'])
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual([])
+  })
+
+  it('takes no redirect: it waits for none', async () => {
+    await asks(DEVICE)
+    await prints(DEVICE_OUTPUT)
+    for (const callback of ['http://localhost:1455/auth/callback?code=c&state=s', `${DEVICE_PAGE}?code=c`]) {
+      expect(await asks({ callback })).toMatchObject({ error: 'NOT_EXPECTED' })
+    }
+    expect(replay).not.toHaveBeenCalled()
+    expect(await asks()).toEqual(PAGE)
+  })
+
+  it('ends a login by redirect first, and is ended by one', async () => {
+    await asks({ start: true })
+    await prints(CODEX_OUTPUT)
+    expect(await asks()).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null })
+    expect(await asks({ operationId: 'op2', ...DEVICE })).toEqual(STARTING)
+    await asks({ operationId: 'op3', start: true })
+    expect(start.mock.calls).toEqual([['codex', { home: TEAM.home }], ['codex', { home: TEAM.home, device: true }], ['codex', { home: TEAM.home }]])
+    const order = logins.slice(0, 2).map(({ end }) => end.mock.invocationCallOrder)
+    const starts = start.mock.invocationCallOrder
+    expect([order[0]!.length, order[0]![0]! < starts[1]!, order[1]!.length, order[1]![0]! < starts[2]!]).toEqual([1, true, 1, true])
+  })
+
+  it('says that Codex did not take it when its login ends before the page, as with no network', async () => {
+    await asks(DEVICE)
+    await prints('')
+    logins[0]!.child.stderr.write('Error logging in with device code: error sending request\n')
+    await tick()
+    logins[0]!.close(1)
+    expect(await asks()).toEqual({ error: 'SIGN_IN_FAILED', detail: 'Codex did not take it. Try again.' })
+    expect(logged).toEqual(['[engine-sign-in] codex did not take it · exit 1'])
+  })
+
+  // No other login starts in its place: that one would sign the account out, and open a page here.
+  it.each<[string, () => Promise<unknown>]>([
+    ['for Claude Code', () => asks(DEVICE, WORK)],
+    ['without an account', () => signIns.read({ operationId: 'op1', engine: 'codex', device: true })],
+    ['without an account, beside `start`', () => signIns.read({ operationId: 'op1', engine: 'codex', ...DEVICE })],
+    ['with a `device` that is no `true`', () => asks({ start: true, device: 'true' })],
+  ])('%s is refused, and starts nothing', async (_, asked) => {
+    expect(await asked()).toEqual({ error: 'INVALID_REQUEST' })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('is started by `start` alone', async () => {
+    expect(await asks({ device: true })).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['http', 'scheme', 'http://auth.openai.com/codex/device'],
+    ['another host', 'host', 'https://evil.example/codex/device'],
+    ['a lookalike under evil.example', 'host', 'https://auth.openai.com.evil.example/codex/device'],
+    ['a lookalike host', 'host', 'https://auth-openai.com/codex/device'],
+    ['a port', 'host', 'https://auth.openai.com:8443/codex/device'],
+    ['its own port written out', 'host', 'https://auth.openai.com:443/codex/device'],
+    ['its host as userinfo', 'host', 'https://auth.openai.com@evil.example/codex/device'],
+    ['userinfo before its host', 'host', 'https://evil.example@auth.openai.com/codex/device'],
+    ['a backslash', 'host', 'https://auth.openai.com\\@evil.example/codex/device'],
+    ['another path', 'path', 'https://auth.openai.com/elsewhere'],
+    ['a longer path', 'path', 'https://auth.openai.com/codex/device/x'],
+    ['a query', 'path', 'https://auth.openai.com/codex/device?user_code=WXYZ-67890'],
+    ['a fragment', 'fragment', 'https://auth.openai.com/codex/device#x'],
+    ["the login's other page", 'path', CODEX_PAGE],
+  ])('a page that is not its own is not told, and its login is ended: %s', async (_, reason, page) => {
+    await asks(DEVICE)
+    await prints(deviceOutputOf(page, USER_CODE))
+    const answer = await asks()
+    expect(answer).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
+    expect(logins[0]!.end).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual([`[engine-sign-in] codex · page refused · ${reason}`])
+    expect(await asks()).toEqual(answer)
+  })
+
+  it.each([
+    ['in small letters', 'abcd-12345'], ['in other letters', 'ÀBCD-12345'], ['with no dash', 'ABCD12345'], ['with another dash', 'ABCD–12345'],
+    ['with a space', 'ABCD 12345'], ['of three groups', 'ABCD-1234-5678'], ['with a short group', 'AB-12345'], ['with a long group', 'ABCD-123456789'],
+    ['with words beside it', 'ABCD-12345 at evil.example'], ['an address', 'https://evil.example/ABCD-12345'], ['none', ''],
+  ])('a code of another form is not told, and its login is ended: %s', async (_, code) => {
+    await asks(DEVICE)
+    const output = deviceOutputOf(DEVICE_PAGE, code), ends = output.indexOf('\x1b[90mContinue')
+    // Its line has come, and the empty one that ends its step has not: more may be on its way.
+    await prints(output.slice(0, ends - 1))
+    expect(await asks()).toEqual(STARTING)
+    await prints(output.slice(ends - 1))
+    expect(await asks()).toEqual({ error: 'SIGN_IN_FAILED', detail: 'That sign-in page isn\'t Codex\'s. Try again.' })
+    expect(logins[0]!.end).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual(['[engine-sign-in] codex · page refused · form'])
+  })
+})
+
+// Started as the product starts it, on real processes. Codex is a stand-in, the whole search path and home a throwaway
+// folder. Windows: engineSignIn.windows.real.spec.ts.
+describe.skipIf(process.platform === 'win32')("Codex's login by a one-time code, started", { timeout: 30_000 }, () => {
+  const FAKE = new URL('../../e2e/harness/fakeEngineAccounts.mjs', import.meta.url).href
+  let dir = ''
+  let logins: EngineLogin[]
+  const soon = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 20_000, interval: 20 })
+
+  beforeEach(() => {
+    dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'engine-sign-in-device-')))
+    for (const name of ['HOME', 'PATH', 'TMPDIR']) vi.stubEnv(name, dir)
+    logins = []
+    // Before any start: what would be started is the stand-in.
+    expect(engineExecutable('codex')).toBe('codex')
+  })
+  afterEach(async () => {
+    vi.unstubAllEnvs()
+    for (const { child, done } of logins) { child.kill('SIGKILL'); done() }
+    await soon(() => expect(logins.filter(({ child }) => child.exitCode === null && child.signalCode === null)).toEqual([]))
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it.each<NodeJS.Platform>(['darwin', 'linux', 'win32'])("as on %s: signs the account's folder in, and leaves System default as it was", async (platform) => {
+    writeExecutable(join(dir, 'codex'), `#!${process.execPath}\nimport(${JSON.stringify(FAKE)}).then(({ accountCommand }) => accountCommand('codex', process.argv.slice(2), process.env.CODEX_HOME, {}))\n`)
+    const own = join(dir, 'own'), home = join(dir, 'work folder'), account = (email: string) => JSON.stringify({ email })
+    for (const folder of [own, home]) mkdirSync(folder)
+    writeFileSync(join(own, 'fake-account.json'), account('own@example.invalid'))
+    writeFileSync(join(home, 'fake-account.json'), account('old@example.invalid'))
+    writeFileSync(join(home, 'fake-next-account.json'), account('new@example.invalid'))
+    vi.stubEnv('CODEX_HOME', own)
+    logged.length = 0
+    const signIns = signInsOf((engine: SignInEngine, at?: LoginAt) => {
+      const login = startEngineLogin(engine, platform, at)
+      logins.push(login)
+      return login
+    })
+    const asks = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine: 'codex', home })
+    await asks({ start: true, device: true })
+    await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'page', url: DEVICE_PAGE, codeUrl: null, userCode: expect.stringMatching(/^[A-Z0-9]{4}-[A-Z0-9]{5}$/) }))
+    expect(logins[0]!.opens).toBeUndefined()
+    writeFileSync(join(home, 'fake-approved'), '')
+    await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'done' }))
+    expect([own, home].map((folder) => readFileSync(join(folder, 'fake-account.json'), 'utf8')))
+      .toEqual([account('own@example.invalid'), account('new@example.invalid')])
+    expect(logged).toEqual([])
   })
 })
 
