@@ -49,9 +49,6 @@ class _CloneRowState extends State<CloneRow> {
     if (old.clone.key != widget.clone.key) {
       _release(old.clone);
       _hold();
-    } else if (_follow == null) {
-      // Past the phone's bound when first drawn: one may have ended since.
-      _hold();
     }
   }
 
@@ -118,6 +115,7 @@ class _CloneRowState extends State<CloneRow> {
     final bar =
         failure != null ||
             !numbers ||
+            follow.waiting ||
             phase == ClonePhase.waiting ||
             phase == ClonePhase.done
         ? null

@@ -930,16 +930,16 @@ class AppNotifier extends ChangeNotifier {
 
   /// The most clone tiles this phone follows at once: 3 running and 16
   /// waiting is the most one machine takes. A row past it shows its line
-  /// alone until one ends.
+  /// alone, and its Cancel still works, until one ends.
   static const cloneFollowsMax = 19;
 
-  /// Each followed clone tile, by [DeskCloneRef.key], with how many rows
-  /// hold it. A row holds it while it is drawn, so a phone follows only what
-  /// is on screen.
+  /// Each drawn clone tile's follow, by [DeskCloneRef.key], with how many
+  /// rows hold it. A row holds it while it is drawn, so a phone follows only
+  /// what is on screen.
   final _cloneFollows = <String, (PhoneCloneFollow, int)>{};
 
-  /// The follow of [clone]'s start, for a row drawing it: null past
-  /// [cloneFollowsMax], or for a machine this phone does not dial. Every
+  /// The follow of [clone]'s start, for a row drawing it: waiting past
+  /// [cloneFollowsMax], null for a machine this phone does not dial. Every
   /// hold is given back with [releaseClone].
   PhoneCloneFollow? holdClone(DeskCloneRef clone) {
     final held = _cloneFollows[clone.key];
@@ -948,7 +948,6 @@ class AppNotifier extends ChangeNotifier {
       return held.$1;
     }
     if (_disposed ||
-        _cloneFollows.length >= cloneFollowsMax ||
         isSharedMachine(clone.machineId) ||
         (_pool == null && connectionForTest == null)) {
       return null;
@@ -961,9 +960,24 @@ class AppNotifier extends ChangeNotifier {
       onCreated: (answer) => _cloneCreated(clone, answer),
       onCancelled: () => _desk.dropClone(clone),
     );
+    // A start that ended makes room, though its row is drawn still.
+    follow.addListener(_followWaitingClones);
     _cloneFollows[clone.key] = (follow, 1);
-    follow.start();
+    _followWaitingClones();
     return follow;
+  }
+
+  /// Follows the tiles that wait, in the order they were drawn, while fewer
+  /// than [cloneFollowsMax] are followed.
+  void _followWaitingClones() {
+    if (_disposed) return;
+    var following = _cloneFollows.values.where((f) => f.$1.following).length;
+    for (final (follow, _) in _cloneFollows.values) {
+      if (following >= cloneFollowsMax) return;
+      if (!follow.waiting) continue;
+      follow.start();
+      following++;
+    }
   }
 
   /// A row stops drawing [clone]: the last one ends its follow.
@@ -976,6 +990,7 @@ class AppNotifier extends ChangeNotifier {
     }
     _cloneFollows.remove(clone.key);
     held.$1.dispose();
+    _followWaitingClones();
   }
 
   /// A failed clone tile closed on the phone: it leaves the desk.

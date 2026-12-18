@@ -214,11 +214,26 @@ class PhoneCloneFollow extends ChangeNotifier {
 
   bool _current(int epoch) => !_disposed && !_ended && epoch == _epoch;
 
-  void start() => unawaited(_status(_epoch));
+  void start() {
+    _started = true;
+    unawaited(_status(_epoch));
+  }
 
+  bool _started = false;
+
+  /// Whether it asks the machine anything now or later: what the phone's
+  /// bound on its follows counts. A start that ended asks nothing more.
+  bool get following => _started && !_ended;
+
+  /// Not asked about yet: past the phone's bound, until a follow ends.
+  bool get waiting => !_started && !_ended;
+
+  /// Stops the clone on its machine, followed or still [waiting]; either way
+  /// it then asks how the start ended.
   Future<void> cancel() async {
     if (_cancelling || _disposed || _ended) return;
     _cancelling = true;
+    _started = true;
     notifyListeners();
     final epoch = _epoch;
     final Map<String, dynamic> answer;
