@@ -1922,11 +1922,13 @@ function isWithin(root, file) {
   return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\'))
 }
 
-function validTranscriptPath(engine, filePath, p) {
+/** [filePath] is a transcript of this account's under [folder]: the sessions folder [engine]'s command names unless given. */
+function validTranscriptPath(engine, filePath, p, folder) {
   try {
     const actual = realpathSync(filePath)
     const root = realpathSync(
-      engine === 'codex' ? p.codexSessionsDir
+      folder ? folder
+        : engine === 'codex' ? p.codexSessionsDir
         : engine === 'grok' ? p.grokSessionsDir
         : engine === 'agy' ? p.agyBrainDir
         : engine === 'copilot' ? p.copilotSessionsDir
@@ -1945,6 +1947,52 @@ function validTranscriptPath(engine, filePath, p) {
   } catch {
     return false
   }
+}
+
+/** The home [row]'s launch is on its way to (src/lib/registry.ts HomeFacts), read as the registry reads a saved one. */
+function pendingHome(row) {
+  const { state, home: facts } = row?.launch ?? {}
+  if (state !== 'starting' && state !== 'ready' || !facts || typeof facts !== 'object') return null
+  const path = (value) => typeof value === 'string' && isAbsolute(value)
+  return (facts.home === null || path(facts.home)) && path(facts.transcriptPath)
+    && (facts.conversationHome == null || path(facts.conversationHome)) ? facts : null
+}
+
+/**
+ * The homes the daemon adopted for [engine], which are the machine's default as its own home is: those of its first file
+ * and of each record beside it (src/engines/kit/homeAdoption.ts). One that cannot be read names none, and a home pending
+ * then waits for the daemon.
+ */
+function adoptedHomes(engine, p) {
+  const file = join(p.dataDir, 'engine-homes.json'), homes = []
+  const take = (path, listOf) => {
+    try {
+      const listed = listOf(JSON.parse(readPrivateStateFile(path, 65 * 1024)))[engine]
+      homes.push(...listed.filter((home) => typeof home === 'string' && isAbsolute(home)))
+    } catch { /* none there */ }
+  }
+  take(file, (saved) => saved)
+  let records = []
+  try { records = readdirSync(`${file}.adoptions`).filter((name) => /^\d{3}\.json$/.test(name)) } catch { /* none adopted */ }
+  for (const name of records) take(join(`${file}.adoptions`, name), (record) => record.homes)
+  return homes
+}
+
+/**
+ * Which home [row]'s conversation is in, the [pending] one or the row's own, by the transcript its engine announced:
+ * `registry.register()`'s rule, in the hook's words. A named home comes before the machine's default, and folders are
+ * compared by their real paths, as Codex names a rollout by one while a row keeps the home as it was spelled.
+ * `undefined`: neither holds it, or this Codex runs in another home than its transcript's.
+ */
+function homeAnnounced(engine, row, pending, transcriptPath, p) {
+  const holds = (home) => validTranscriptPath(engine, transcriptPath, p, join(home, engine === 'codex' ? 'sessions' : 'projects'))
+  const reported = engine === 'codex' ? ownCodexHome() : undefined
+  if (reported && !holds(reported)) return undefined
+  const homes = [pending.home, (engine === 'codex' ? row.codexHome : row.claudeHome) || null]
+  const named = homes.find((home) => home !== null && holds(home))
+  if (named || !homes.includes(null)) return named
+  // Codex's command names the home it is in, so that is the default only when Codex says no other.
+  return !reported && validTranscriptPath(engine, transcriptPath, p) || adoptedHomes(engine, p).some(holds) ? null : undefined
 }
 
 function isCodexSubagent(input, p) {
@@ -2567,7 +2615,10 @@ async function fallbackRegister(input, engine, tmuxPane) {
   if (!sessionId) return
   const transcriptOptional = ['cursor', 'opencode', 'kilo', 'pi', 'hermes', 'commandcode', 'devin', 'grok', 'agy', 'copilot', 'openclaw'].includes(engine)
   if (!transcriptOptional && !transcriptPath) return
-  if (transcriptPath && !validTranscriptPath(engine, transcriptPath, p)) return
+  // The daemon's refresh writes the default's projects folder into every Claude Code home's command, so a transcript
+  // outside it may still be under a home some row has pending.
+  const announced = !transcriptPath || validTranscriptPath(engine, transcriptPath, p)
+  if (!announced && !(engine === 'claude' && readRegistryState(p.registryFile)?.some(pendingHome))) return
   const observations = []
   const pane = /^%\d+$/.test(tmuxPane || '') ? await paneFacts(tmuxPane, p.dataDir) : undefined
   const taken = pane?.taken ?? 'no'
@@ -2611,12 +2662,19 @@ async function fallbackRegister(input, engine, tmuxPane) {
         ? s.processIdentity.startTicks === process.identity.startTicks
         : s.processIdentity?.startMarker === process.identity.startMarker)
     let existingIndex = sessions.findIndex(sameRuntime)
+    // A restart into another home takes the process off the row before it stops the engine, so a daemon that ended then
+    // left a row only its pane and its conversation can tell. Taken for a stranger, the agent lost its id.
+    if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === engine && s.sessionId === sessionId
+      && !s.processIdentity && pendingHome(s) && onRoute(s))
     // An engine typed into a terminal is that terminal's agent from then on, as the daemon adopts it
     // (registry.adoptEngine): the same agent, its name and its tile, now this engine's. Taken for a
     // stranger on its pane, the terminal's row was dropped for a new agent, and the tile the person had
     // open was gone when the daemon came back (e2e/hookclient.e2e.ts).
     if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === 'terminal' && onRoute(s))
     const existing = existingIndex >= 0 ? sessions[existingIndex] : null
+    const pending = ['claude', 'codex'].includes(existing?.engine) ? pendingHome(existing) : null
+    const home = pending ? homeAnnounced(engine, existing, pending, transcriptPath, p) : undefined
+    if (pending ? home === undefined : !announced) return
     // A resumed session moves to this process agent; the previous process remains visible but unbound.
     sessions = sessions.map((s) => s && s.sessionId === sessionId && !sameRuntime(s)
       ? { ...s, sessionId: '', boundAt: null, transcriptPath: null, source: null, updatedAt: now }
@@ -2696,6 +2754,14 @@ async function fallbackRegister(input, engine, tmuxPane) {
       lastTranscriptAt: typeof existing?.lastTranscriptAt === 'number' ? existing.lastTranscriptAt : now,
     }
     if (!tmuxProjection) delete entry.tmuxPane
+    if (pending) {
+      entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = home
+      // A conversation begun here (`/clear`, src/engines/hooks.ts startsNewConversation) belongs to the home it began in.
+      const began = engine === 'claude' && input.hook_event_name === 'SessionStart' && input.source === 'clear' && existing.sessionId !== sessionId
+      const mark = home === pending.home ? pending.conversationHome : existing.claudeConversationHome
+      if (began || mark === undefined) delete entry.claudeConversationHome
+      else entry.claudeConversationHome = mark
+    }
     if (existingIndex >= 0) sessions[existingIndex] = entry
     else sessions.push(entry)
     if (!process.current()) return
