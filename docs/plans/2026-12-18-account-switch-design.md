@@ -418,8 +418,10 @@ Add Claude Code account · Mac Studio            Add Codex account · Mac Studio
   So `Sign in again` on a Codex account that is signed in asks first: `This signs <A> out until you finish.`
 - On macOS and Windows `codex login` also opens its page in B's own browser. On this computer A then opens none itself.
 - The folder's first-run screens are recorded as done, as the phone's sign-in does, so a switched agent meets none.
-- One sign-in at a time on a machine, 15 minutes at most. `Cancel` ends it, and the account stays `Signed out`.
-- An older B has no `accounts_add`, so it is never asked to sign in to a folder it would ignore.
+- One sign-in at a time on a machine, 15 minutes at most. `Cancel` ends it, but never by a signal while Claude Code may
+  be saving or renewing a login: one under 60 s old ends at its 60 s, and one being taken finishes.
+- An older B would ignore the account and sign System default out. So the request carries no `engine`, which an older B
+  refuses, and only a request that says so starts a login.
 
 **Checked** with Claude Code 2.1.351 and Codex 0.178.0 in throwaway homes: the pages and the one-time code they give
 online, which today's check takes as their own, with nobody signing in; and the whole way against a local stand-in with

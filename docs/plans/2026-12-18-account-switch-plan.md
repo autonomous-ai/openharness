@@ -1,0 +1,1373 @@
+# Several Claude Code and Codex accounts (#5661), parts 2 to 5: Implementation Plan
+
+> **For agentic workers:** run this plan as [phases.md phase 3](../joining/phases.md): each task's failing test is
+> committed alone first, then the code that makes it pass. Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** an agent stopped at its account's usage limit goes on in the same pane and conversation under the person's
+next account, by one tap, or by none with the automatic setting on.
+
+**Architecture:** one new service in the edge host, `accounts`, owns the accounts, the cooldowns, the choice and the
+switch. It follows agents' rows from the core, reads the typed stop from the transcript's end, and acts through the
+local API as the owner's tool. Desktop, phone and dials draw what it answers. The core is changed by part 1 alone; one
+file here talks to it.
+
+**Tech Stack:** TypeScript (Node 24, vitest 4), Flutter, Prisma on MongoDB, `e2e/harness/` with `fakeEngine.mjs`.
+
+**Spec:** [2026-12-18-account-switch-design.md](2026-12-18-account-switch-design.md), the authority. Paths are under
+`cli/` unless they start with another component.
+
+## Global Constraints
+
+- **Commands** run from `cli/` with `PATH=/Users/macken/harnesses/node-v24.22.3-darwin-arm64/bin:$PATH`. A spec: `npx
+  vitest run <file>`. An e2e: `npx vitest run --config vitest.e2e.config.ts <file>`. Desktop, from `desktop/`: `flutter
+  test test/<file>`. Phone, from `mobile/`: `env -u TMUX flutter test test/<file>`.
+- **One pull request a part**, each complete: red tests, docs, and the design doc with its gallery, in the same one.
+  The weekly guard's line (2.29) is one of its own, as it changes a workflow.
+- **No core change.** The only lines in files of `src/architecture.coreFiles.txt` are [these](#lines-in-core-files).
+- **No credential** is opened, copied, sent or logged. No email, account id or organization in a log, a count, a fixture
+  or a test: made-up names at `example.invalid`. `loginReads.spec.ts` stays green with no exception added.
+- **One usage reader, one quota-stop parser** (`services/usage.ts`, `cable/quotaStop.ts`): extended, never doubled.
+- **Values:** 32 accounts an engine; `accounts_list` under 20 KB; 64 cooldowns, none over 31 days; no reset is 5 hours;
+  a reading shows room for 60 minutes; an identity stands 60 s; the last 256 KB of a transcript; 3 copies at most; a
+  switch record over 1 day old is dropped at start; a dial label is at most 41 bytes; a sign-in lasts 15 minutes; an
+  engine's logout is waited for 30 s.
+- **One way to sign in:** `engine_sign_in` (`lib/engineSignIn.ts`), the phone's. Its page, redirect, code and `state` go
+  in no log, count or error. Without an account it does exactly what it does today.
+- **In the edge host.** `accounts` shares one process, heap and event loop with usage, Agent Messages, the shell
+  and twelve more ([services/AGENTS.md](../../cli/src/services/AGENTS.md)); on Windows with the core itself
+  (`masterProcess.ts` `masterEnv`). So:
+  - **Memory.** The host is restarted past 288 MiB of heap (75% of its 384) or 768 MiB resident. Neither limit is
+    raised. A 100 MB transcript or a 200 MB setup adds 64 MiB at most: every file goes through one 1 MiB buffer, one
+    file at a time (2.24). Only JSON and TOML files are read whole, 8 MB each at most; a larger one is left out, and the
+    log says so by count.
+  - **Time.** File work is asynchronous, with `node:fs/promises`. A short state file may be read at once as the service
+    starts, as every service does.
+  - **Failures.** An error nothing catches ends the whole host. Every promise left to run and every file watch has its
+    own catch: one log line, by kind.
+  - **Imports.** No zod and no `node:sqlite` binding; types from large modules by `import type`. `src/leanEntry.spec.ts`
+    takes the host's services from `SERVICE_HOSTS`, so it fails by itself. The modules under **Consumes** bring neither.
+- **No timer polls.** Timeouts and one timer to the next `until` are allowed, and the Desktop's look at a sign-in, every
+  2 s, only while its panel is open.
+- **Copy, exact.** The screen's own is in the spec's "The accounts screen".
+
+  | Where | Line |
+  |---|---|
+  | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
+  | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
+  | `moving`; `moved` | `Switching to <B>…`; `Switched from <A> (limit) to <B> · same conversation` |
+  | `draft`; `commands` | `Send or clear your text first`; `2 background commands will stop` |
+  | `other_copy` | `<B> already has another copy of this conversation` |
+  | `two_panes` | `Open in another pane. Close that one first.` |
+  | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
+  | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
+  | `lab_refused` | `Claude Code can't continue this conversation on <B>`, back on A by then; `Codex can't continue this conversation on <B>`, with `Go back to <A>` |
+  | `unsure` | `Switched to <B>. Check that it went on.` |
+  | `stopped` | None: today's row of a stopped agent, which can be resumed |
+  | To the agent; a shared pane; outside a pane | `Continue where you left off.`; `Switched accounts`; `<B> has room` |
+  | The screen, beyond the spec | `Missing` (a folder that is gone); `3 left to move`; `Same account as <A>` |
+  | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
+  | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH` | `That isn't a folder.`; `Harness can't use that folder.` |
+  | `TOO_MANY` | `Claude Code has 32 accounts already.` |
+  | The phone's Accounts page | `Add, sign in or remove on a computer.` |
+  | The sign-in panel, beyond the spec's sketch | `Opening the sign-in page…`; `Finishing…`; `Could not open the browser. Copy the link.`; for `Sign in again`, the title `Sign in to <A> · Mac Studio` |
+  | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
+  | The browser, once caught | `Signed in.` `Return to Tim to finish.`, the phone's; refused on the page: `Not signed in.` `Return to Tim.` |
+
+- **Never name another app** as a source of this design, in code, tests, docs or GitHub text.
+
+## Steps of every task
+
+A task gives its failing test (step 1) and its code (step 3). The rest is the same for all; a task marked *one commit*
+has no red test.
+
+- [ ] 1. Write the test named under **Red**, with its assertions.
+- [ ] 2. Run it alone with the command above. It fails for the reason given, not on an import it should have.
+- [ ] 3. Commit the test. Write the **Code** with the signatures under **Produces**.
+- [ ] 4. Run the test, then `npx tsc --noEmit` (or `flutter analyze`). Both pass.
+- [ ] 5. Commit the code. Every commit carries the brief's `Harness-Agent` trailer.
+
+**A proof task** (2.19, 2.20, 2.21, 2.28, 3.6, 4.12, 5.6) adds no behavior, so its test can't be red on the finished
+branch. It is one commit. Each of its tests is first seen failing with what it proves turned off (the end-to-end ones
+with `HARNESSD_TEST_FAULTS=accounts`, which keeps the service from starting), and that output goes in the pull request.
+A test that then fails on the branch is a bug: red test and fix in the task that owns the code.
+
+## Review Focus
+
+Input the spec does not name and that is most likely to bite. Each is a test in the task named.
+
+1. **The laptop slept past the reset.** The choice is gone at the wake, and a tap on a stale row answers `STALE_STOP`
+   and closes nothing (2.23, 2.16).
+2. **Skills and agents that are links**, as people who keep dotfiles have them: what they point at is copied; a link
+   loop or a dead link is skipped, and the rest still comes (2.10).
+3. **An account folder moved or deleted by hand** while it is the account in use: shown as missing, skipped, and a new
+   agent starts on System default (2.2, 4.7).
+4. **The disk fills during the copy:** no half file under the real name, nothing closed, the row says why (2.24, 2.8).
+5. **One folder reached by two paths** (`~/.claude` a link, `/tmp` against `/private/tmp`, another letter case on macOS
+   or Windows): one account, and never a "switch" from a folder to itself (2.2).
+6. **The edge host restarts in the middle of a copy,** for another service's fault: the half file is gone, the row
+   offers the choice again, and nothing was closed (2.13, 2.20).
+7. **The edge host restarts while the browser is open:** the next look must not start a second login, which would sign a
+   Codex account out again with nobody at its page (2.25, 2.28).
+8. **A computer rolled back to an older release while the screen was open** is asked to sign an account in: it must
+   refuse, not sign System default out (2.25).
+9. **Another page in the person's browser calls the waiting port:** it neither ends the sign-in nor is sent on (4.14).
+
+## Needs from part 1
+
+Part 1's design, as rewritten in the spec. Names are provisional: **`src/accounts/coreDoor.ts` (2.12) alone spells
+them**, so a rename moves one task. A change of meaning moves the tasks named.
+
+| # | What parts 2 to 5 rest on | Tasks that move |
+|---|---|---|
+| N1 | `agent_restart` takes, beside `agentId` and `creationId`: the home (a listed folder, or the machine's default) and, required with it, the session id and the transcript's size in bytes as copied; and that background commands may end | 2.12 |
+| N2 | It is taken from a tool client (`ownerApp: false`) for both engines; "listed" reads `claude-profiles.json` and `codex-profiles.json`, also for a folder Harness made. Codex's lister becomes a core file, so no task here edits it | 2.2, 2.12, 2.15 |
+| N3 | Refusals close nothing: `SESSION_NOT_IDLE` with a reason that tells working, question, draft and background commands apart, and `AGENT_CHANGED` for another session or size | 2.12, 2.13 |
+| N4 | The end names the home that runs and the conversation's id; `RESTART_FAILED` says the old one runs, or none, and then the held input went back to its senders. Both tries end within the gate's 90 s, and neither starts a fresh conversation | 2.12, 2.13 |
+| N5 | Asked again with the same `creationId`, or by `agent_create_status`, the same end is told and nothing starts twice | 2.12, 2.13, 2.20 |
+| N6 | The `connected` frame's `features` names it (`LOCAL_TOOL_FEATURES`, `localWsServer.ts`) | 2.12 |
+| N7 | Input is held and delivered once to the engine the row names | 2.13, 2.19 |
+| N8 | The row's home and transcript path change together, at publication; a core that stopped in between settles them by itself | 2.6, 2.13, 2.20 |
+| N9 | The account-screen variable on every launch of a moved conversation, and the folder's trust carried | 2.19 |
+| N10 | The restart writes Harness's connections into the new home before the launch, as a create does (`syncProfileHome`, `core/agents/create.ts`): only a create calls it today, and the connections are another service's to write | 2.10, 2.19 |
+
+Tasks that cannot pass without part 1 merged: **2.19, 2.20, 2.21, 3.6, 5.6**, and every part's pull request. 2.12 and
+2.13 are written against a fake and start before it. Git history and token usage keys are part 1's.
+
+## Lines in core files
+
+| Part | File | Line |
+|---|---|---|
+| 2 | `src/core/api.ts` | `export const ACCOUNTS_REQUESTS = [...] as const` (2.16) |
+| 2 | `src/core/main.ts` | `accounts: ACCOUNTS_REQUESTS` in `requestsOf`; `if (!outOfProcess.has('accounts')) serviceHost.serve('accounts', inline!.startAccounts, frameParts.scope('accounts', coreApi), ACCOUNTS_REQUESTS)` |
+| 2 | `src/harnessd/services.ts` | In `SERVICE_HOSTS.edge`: `'accounts'` last in `services`, `accounts: { fields: ['accountState'] }` in `frameParts`, and in the comment above what it holds there. No `hears`, and both limits as they are |
+| 2 | `src/config/harnessHome.ts` | `'codex-profiles': 'data'` in `HARNESS_ENTRIES`, beside `claude-profiles` (2.15): every folder under that one counts as a Claude Code account |
+| 3 | `src/lib/productUsageContract.ts`, `src/lib/serviceMetrics.ts` | The counter names (the backend's file, byte for byte), and one spread in `SERVICE_METRICS` |
+| 5 | `src/lib/agentSettings.ts` | `switchAccounts` in the interface, defaults, names, experiments and questions: the one way an account's experiment reaches this computer |
+
+## Files
+
+New, under `src/accounts/`: `types.ts` the shapes · `files.ts` one file, in pieces · `store.ts` the two state files ·
+`identity.ts` who a folder is signed in as · `stops.ts` the typed stop · `watch.ts` when to read it · `rules.ts`
+cooldowns and the next account, pure · `choices.ts` what each agent is offered · `copy.ts`, `claudeFiles.ts`,
+`codexFiles.ts` the session's files · `setup.ts`, `claudeSetup.ts`, `codexSetup.ts` the person's setup · `coreDoor.ts`
+the core · `switcher.ts` the switch · `exchange.ts` cooldowns between machines · `folders.ts` make, link, sign out,
+remove · `automatic.ts` (part 5). The service: `src/services/accounts.ts`, and `src/services/accountsProcess.ts`, its
+runner in the edge host: each service there has one, with its own link to the core. Signing in stays where it is, in
+`src/lib/engineSignIn.ts` and `src/services/engineProbe.ts`. Desktop: `desktop/lib/accounts/`,
+`desktop/lib/settings/sections/accounts/`. Phone: `mobile/lib/accounts/`.
+
+---
+
+## Part 2: the accounts service (CLI)
+
+Nothing offers a switch when this lands: no client asks, and no account is added.
+
+### Task 2.1: The shapes (one commit)
+
+- **Files:** `src/accounts/types.ts`.
+- **Produces:**
+
+```ts
+export type AccountEngine = 'claude' | 'codex'
+/** `home` null: System default. `id`: profileId, opaque. `made`: Harness made the folder. `key`: the last one. */
+export interface Account {
+  id: string; engine: AccountEngine; home: string | null; name: string | null; made: boolean; key: string | null
+}
+export type Identity =
+  | { state: 'in'; key: string; email: string | null; organization: string | null; plan: string | null }
+  | { state: 'out' | 'apiKey' | 'unknown' | 'missing' }
+export type LimitWindow = 'five_hour' | 'seven_day' | 'model'
+/** `id` is a hash of agent and time, so it can go in a frame. `resetsAt`, `at`: epoch ms. */
+export interface Stop {
+  id: string; agentId: string; engine: AccountEngine; window: LimitWindow; model: string | null
+  resetsAt: number | null; at: number
+}
+/** One window of an account's last usage report, however old: `windows` in `usage_read`'s answer (2.4). */
+export interface UsageWindow {
+  window: LimitWindow; model?: string; usedPercent: number; resetsAt: number | null; at: number
+}
+export interface Cooldown {
+  engine: AccountEngine; key: string; window: LimitWindow; model?: string; until: number; hitAt: number
+}
+export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'disk' | 'went_back'
+  | 'lab_refused' | 'unsure' | 'stopped'
+/** On the agent's frame, which a guest or a shared tab may see: ids and codes only. */
+export interface AccountState {
+  show: 'choice' | 'none' | 'moving' | 'moved' | 'refused'; stop?: string; why?: SwitchWhy
+  from?: string; to?: string; resetsAt?: number; commands?: number
+}
+/** A switch under way, saved before each step. `said`: the message left for the core. `stop` null: a silent move
+ *  (part 5). */
+export interface SwitchRecord {
+  agentId: string; engine: AccountEngine; stop: string | null; from: string; to: string; by: 'tap' | 'auto'
+  mayEnd: boolean; step: 'waiting' | 'copying' | 'restarting' | 'saying'; said: boolean
+  creationId: string; inputId: string; at: number
+}
+export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
+```
+
+- **Depends on:** none. **Effort:** medium.
+
+### Task 2.2: The state files
+
+- **Files:** `src/accounts/store.ts`, `store.spec.ts`; `src/lib/stateWrites.guard.spec.ts` (owner entry).
+- **Consumes:** `atomicWriteJsonAsync`, `readState` (`lib/secureState.ts`); `profileId`, `readLinkedPaths`
+  (`lib/claudeHomes.ts`); `readLinkedCodexHomes`, `defaultCodexHome` (`lib/codexProfiles.ts`).
+- **Produces:**
+
+```ts
+export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore
+// Read once at the start, then answered from memory. Each change is written in turn; its promise ends once on the disk.
+// accounts.json: order, names, keys, in use, removed, person's pick times.
+// accounts-state.json: cooldowns, switches, handled stops.
+interface AccountStore {
+  /** Looks at the folders: which are there, which are one. At the start, for a list, before a choice and a switch. */
+  look(): Promise<void>
+  /** System default first, then linked folders in order, without the removed. */
+  list(engine: AccountEngine): Account[]
+  inUse(engine: AccountEngine): Account                        // System default when none, gone or missing
+  use(engine: AccountEngine, id: string, at: number): Promise<boolean>   // also sets that key's cooldowns aside here
+  order(engine: AccountEngine, ids: string[]): Promise<void>
+  rename(id: string, name: string | null): Promise<boolean>
+  setKey(id: string, key: string | null): Promise<void>
+  add(engine: AccountEngine, home: string): Promise<Account>   // linked already (2.15); no longer removed
+  /** A mark here: the profile files are the models service's to write. */
+  remove(id: string): Promise<void>
+  /** The later of the machine's pick and that agent's hand switch. */
+  pickedAt(engine: AccountEngine, agentId: string): number
+  cooldowns(now: number): Cooldown[]                           // without those set aside
+  cool(entries: Cooldown[], now: number): Promise<Cooldown[]>  // the ones that changed anything
+  endCooldown(engine: AccountEngine, key: string, window: LimitWindow): Promise<void>
+  handled(stopId: string): boolean
+  handle(stop: Stop): Promise<void>
+  switches(now: number): SwitchRecord[]
+  saveSwitch(record: SwitchRecord): Promise<void>
+  endSwitch(agentId: string): Promise<void>
+}
+/** The kept keys alone, by account id, for another service (2.4). */
+export function readAccountKeys(dataDir: string): Readonly<Record<string, string>>
+```
+
+- **Red** (`createAccountStore is not a function`): `order(['b','a'])` with `c` linked lists `default, b, a, c`, and an
+  unknown id changes nothing · a removed folder no longer lists, though it is still linked; linked again, it has a new
+  name and place · two paths to one real folder are one account, also by another letter case where the file system
+  ignores it · `inUse` of a deleted folder is System default, and the folder still lists · 65 cooldowns keep the 64 that
+  end last; `until` 32 days ahead is dropped · for one key and window the later `until` wins · `use(b)` hides `b`'s
+  cooldown here until its `until`, also after the same one is heard again · a switch 25 h old is gone · a file that
+  cannot be parsed is set aside by `readState` and lists System default · two changes at once are both in the file, and
+  a write that fails rejects that change alone · folders linked before this release list after System default, and
+  `made` is true for those under Harness's own `claude-profiles/`, the ones today's `Add Claude account…` made among
+  them.
+- **Depends on:** 2.1. **Effort:** xhigh (data).
+
+### Task 2.3: Who a folder is signed in as
+
+- **Files:** `src/accounts/identity.ts`, `identity.spec.ts`; `src/lib/engineAccount.ts` (export the status run and keep
+  the parsed object's named fields), `engineAccount.spec.ts`.
+- **Consumes:** `accountKey` (`lib/quotaReports.ts`), `readCodexRateLimits` (`accountId`), `CLAUDE_ENV`.
+- **Produces:** `createIdentities(deps): { read(account: Account, fresh?: boolean): Promise<Identity> }`. 60 s, one run
+  a folder at a time.
+- **Red**, with a stand-in status run: email `a@example.invalid` and one organization give `key === accountKey('claude',
+  'a@example.invalid:org-1')` (lower-cased email) · `orgId` and `storedLoginOrganizationUuid` that differ are `unknown`
+  · `authMethod` `api_key` and `oauth_token`, and an environment token, are `apiKey` · exit 1 is `out` · no folder is
+  `missing` · Codex's key equals `usage_read`'s · two reads in 60 s start one process; `fresh` starts another · what is
+  logged holds neither the email nor the organization.
+- **Depends on:** 2.1. **Effort:** high.
+
+### Task 2.4: `usage_read` names Claude Code's account and every window it knows
+
+- **Files:** `src/services/usage.ts`, `usage.spec.ts`.
+- **Produces:** `UsageReading` gains `windows?: UsageWindow[]`: each window of the last report, with no age rule.
+  Today's `outcome` and `body` stay as they are for older apps. Claude's `account` is the key kept for that folder
+  (`readAccountKeys`), so a reading starts no process.
+- **Red:** a Claude report of two hours ago with its week at 100% answers `unreachable`, as today, and `windows: [{
+  window: 'seven_day', usedPercent: 100, … }]` · with no `accounts.json`, `account` is null · with it, the folder's key
+  · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
+- **Depends on:** 2.2. **Effort:** high.
+
+### Task 2.5: The typed stop
+
+- **Files:** `src/accounts/stops.ts`, `stops.spec.ts`; `src/accounts/__fixtures__/stops/*.jsonl` (made-up ids and text).
+- **Consumes:** `quotaStop` (`cable/quotaStop.ts`) for a stop without the fields.
+- **Produces:**
+
+```ts
+/** The last turn's stop in [lines], oldest first. `stop` null: one no switch answers (credits, spend, team). `model`:
+ *  what that turn ran. */
+export interface FoundStop { quota: QuotaStop; at: number; stop: Stop | null; model: string | null }
+export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[], now: number): FoundStop | null
+/** Whether the person has written since [at]: their message carries the work on. */
+export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean
+export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' and 'claude-opus-5-5'
+```
+
+- **Code:** Claude's line, as 2.1.351 writes it: `rate_limit_info: { status: 'rejected', resetsAt: <epoch seconds>,
+  rateLimitType: 'five_hour', overageStatus: 'rejected', overageDisabledReason: 'org_level_disabled', isUsingOverage:
+  false }`. `resetsAt` becomes ms here, and nowhere else. `five_hour` and `seven_day` are the account's windows.
+- **A model's weekly window: this task settles its name.** The 2.1.351 program holds `seven_day_opus` and
+  `seven_day_sonnet`; no line with one has been seen. Before the red test, a capture with a made-up account on loopback
+  answers with each, and what Claude Code writes is the fixture. **A type the code doesn't know** is never the whole
+  account's: the stop's own words are read by `quotaStop`, and count when they name a model or a window. When they name
+  neither, `stop` is null, so it rings as today, and the log says `limit type not known`, without the type.
+- **Red:** Claude's line above is a `five_hour` stop with its reset in ms; `seven_day`, and the model's from the capture
+  · an unknown type with `You've hit your Opus limit` is Opus's, with `You've hit your limit` null · the
+  `system`/`turn_duration` line and the lines without a `uuid` after it leave the stop standing · Codex's
+  `usage_limit_exceeded`, its window and reset from the `token_count` before it, the spent one of the two · the same
+  without the typed fields, by words; a `usage limit` there with no window is the five-hour one when its reset is within
+  5 hours or not named, else the weekly · credits, spend and team stops have `quota` and `stop: null` · the sentence
+  inside an answer, a tool result, or an earlier turn is null · a user line after the stop makes `stopIn` null and
+  `askedSince` true · a stop with no reset keeps `resetsAt: null` · the id is the same on a second read and holds no
+  agent id.
+- **Depends on:** 2.1. **Effort:** high.
+
+### Task 2.6: When a transcript is read
+
+- **Files:** `src/accounts/watch.ts`, `watch.spec.ts`; `src/engines/kit/transcriptOpen.guard.spec.ts` (allowed file).
+- **Consumes:** `AgentView` rows from `followLink({ each: true, frames: true })`; `openTranscript`
+  (`engines/kit/transcriptOpen.ts`), `pathToWatch` (`lib/pathToWatch.ts`); `stopIn`.
+- **Produces:** `createStopWatch(deps: { onStop(found: FoundStop, row: AgentView): void; log(line: string): void }): {
+  row(row: AgentView): void; ended(agentId: string): void; close(): void }`
+- **Code:** one `fs.watch` a transcript, 300 ms quiet, then the bytes since the last read, 256 KB at most, one file at a
+  time. The row's next look compares the size, so a lost event costs one look. Never `agents_watch`: it takes 8 agents a
+  connection and 64 a computer, shared with `harness wait`, and makes the core read each pane every 1.5 s.
+- **Red:** a stop appended calls `onStop` once, with two events · an old stop already in the file at the start is told
+  only if its reset is ahead · a row whose `transcriptPath` changed is watched at the new path and no more at the old ·
+  a grid or API-connection row (`gridLaunchRecord`), another engine and a cloud agent are never opened; a guest's row is
+  told with `stop: null` · a compacted, replaced or shrunk file is read from its end · 200 rows that do not change read
+  no file · a watch that errors (its folder deleted, no more watches to be had) is closed with one log line, and the
+  row's looks go on · `close` leaves no watch and no timer.
+- **Depends on:** 2.5. **Effort:** xhigh (concurrency).
+
+### Task 2.7: Cooldowns and the next account (pure)
+
+- **Files:** `src/accounts/rules.ts`, `rules.spec.ts`.
+- **Produces:**
+
+```ts
+export function cooldownOf(stop: Stop, key: string): Cooldown                       // until: resetsAt, else at + 5 h
+export function counts(stop: Stop, at: { pickedAt: number; handled: boolean; now: number }): boolean
+export function blocked(key: string, model: string | null, cooldowns: readonly Cooldown[], now: number): Cooldown | null
+export function fromReading(windows: readonly UsageWindow[], key: string, now: number):
+  { cool: Cooldown[]; room: LimitWindow[] }
+/** `windows` null: no reading. */
+export type Candidate = { account: Account; identity: Identity; windows: readonly UsageWindow[] | null }
+export function nextAccount(from: { key: string | null; model: string | null },
+  candidates: readonly Candidate[], cooldowns: readonly Cooldown[], now: number):
+  { to: Account } | { to: null; firstReset: { account: Account; until: number } | null }
+```
+
+- **Red**, one named test a row: a stop before the person's pick, one handled, one whose reset is past: no · no reset: 5
+  hours · signed out, unknown, API key, missing, cooling, and the same key in another folder are skipped · a reading
+  with room (59 minutes old, or its window's reset past) goes before none and one 61 minutes old, each group in the
+  person's order · a spent reading of yesterday with its reset ahead is skipped · Opus's week blocks an agent on Opus
+  and not one on Sonnet · every account blocked: `firstReset` is the soonest · System default is a destination.
+- **Depends on:** 2.1. **Effort:** high.
+
+### Task 2.24: One file, in pieces (before 2.8)
+
+- **Files:** `src/accounts/files.ts`, `files.spec.ts`; `src/accounts/files.guard.spec.ts`;
+  `src/engines/kit/transcriptOpen.guard.spec.ts` (its reader).
+- **Consumes:** `openTranscript`, which opens a regular file alone.
+- **Produces:**
+
+```ts
+/** Writes `<to>.harness-part` beside its place, synced and sized, then renames it. A failure leaves neither name. */
+export function copyFile(from: string, to: string, options?: { mode?: number; io?: FileIo }):
+  Promise<{ bytes: number; sha256: string }>
+/** How many bytes the two have in common from the start. */
+export function sameFor(a: string, b: string): Promise<number>
+/** Each line of [path] from the one that holds byte [from]; null for one over 1 MiB. */
+export function linesFrom(path: string, from: number): AsyncIterable<string | null>
+export function removePart(to: string): Promise<void>
+```
+
+- **Code:** one 1 MiB buffer for the module, and one file at a time through it, whoever asks: the switch, a sign-in and
+  the setup wait for each other. `from` is opened for reading only.
+- **Red:** a 100 MB file made in the test arrives whole, no read asks for more than 1 MiB, all into one buffer, and
+  other work queued runs between two reads · two copies asked at once run one after the other · `ENOSPC` at the second
+  write, and at the sync, leave neither `<to>` nor its part, and reject with that code · an executable file keeps its
+  mode · a part left by a process that died is written over · a source that shrinks while it is read is the bytes that
+  were there · `sameFor` and `linesFrom` across a piece's edge, and a line over 1 MiB · the guard: no file in
+  `src/accounts/` names a synchronous file call, or `readFile` but in the one bounded reader of JSON and TOML (8 MB),
+  here too.
+- **Depends on:** none. **Effort:** xhigh (data).
+
+### Task 2.8: The copy, and Claude Code's files
+
+- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, `copy.spec.ts`, `claudeFiles.spec.ts`.
+- **Consumes:** `files.ts`.
+- **Produces:**
+
+```ts
+/** `upTo`: one already there stays when its first [upTo] bytes are ours (a fork's parent, 2.9). */
+export interface SessionFile { from: string; to: string; upTo?: number }
+export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; isTalk(line: string): boolean }
+export function claudeFiles(home: string, into: string, transcriptPath: string, sessionId: string):
+  Promise<SessionFiles>
+/** `bytes`: the transcript's size as copied, which the restart names (N1). */
+export function copySession(files: SessionFiles): Promise<
+  { ok: true; bytes: number; total: number; ms: number } | { ok: false; why: 'other_copy' | 'disk' | 'failed' }>
+/** What a process that died left half written. */
+export function dropParts(files: SessionFiles): Promise<void>
+```
+
+- **Code:** the path under the old home is kept under the new one. Everything already there is checked before anything
+  is written. For a transcript: `sameFor`, then every line left in the old copy must be one `isTalk` refuses; a line
+  over 1 MiB counts as talk. Claude: a talk line has a `uuid`. After the last answer it writes one
+  `system`/`turn_duration` line with one, at the turn's end and so before any copy, then only lines without:
+  `last-prompt`, `mode`, `permission-mode`, `session-owner`, `atis-latch`, `api-request-route`, `cost-state`.
+- **Red:** transcript, `<id>/subagents`, `<id>/tool-results`, `tasks/<id>`, `file-history/<id>` arrive byte for byte,
+  and no other session's file does · a destination that is the beginning, with those seven kinds of line after it, is
+  replaced · one with a turn of its own is `other_copy`, and every file there is as it was · a side file already there
+  is replaced with the transcript's · a write that fails with `ENOSPC` answers `disk` · a missing side folder is fine ·
+  a folder with spaces and Vietnamese letters · a size and time log line with no path.
+- **Depends on:** 2.1, 2.24. **Effort:** xhigh (data).
+
+### Task 2.9: Codex's files
+
+- **Files:** `src/accounts/codexFiles.ts`, `codexFiles.spec.ts`.
+- **Consumes:** `SessionFiles`; the rollouts' folders, suffixes and walk bound as `engines/codex/sessionStore.ts`
+  declares them. Not `resolveCodexRollout`: it walks the folders synchronously.
+- **Produces:** `codexFiles(home: string, into: string, transcriptPath: string, sessionId: string):
+  Promise<SessionFiles>`. A talk line is a `response_item` or `compacted`: after the last `response_item` Codex adds
+  only `event_msg` and `token_usage_record` lines.
+- **Code:** a fork's first line (`session_meta`) names its parent in `forked_from_id`, the same id as
+  `history_base.thread_id`, beside `end_byte_offset`: how far into the parent's rollout it reads, which is the parent's
+  `upTo`.
+- **Red:** the rollout lands at the same `sessions/YYYY/MM/DD` path · a forked thread brings its parent's, and that
+  one's parent's, 32 at most, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
+  as it is; one that differs before it is `other_copy` · a parent in `archived_sessions` · one Codex compressed
+  (`.jsonl.zst`) is carried as it is, and with another copy there already is `other_copy` · a parent that is missing is
+  `failed`, before anything is copied.
+- **Depends on:** 2.8. **Effort:** high.
+
+### Task 2.10: The person's setup in a Claude Code folder Harness made
+
+- **Files:** `src/accounts/setup.ts`, `claudeSetup.ts`, `setup.spec.ts`, `claudeSetup.spec.ts`;
+  `src/lib/stateWrites.guard.spec.ts`.
+- **Consumes:** `files.ts`; `foreignHookBlocks` (`engines/kit/notifyHooks.ts`), `harnessRules`
+  (`engines/kit/hookSettings.ts`).
+- **Produces:** `prepareSetup(account: Account, source: string, deps): Promise<{ changed: number; left: number }>`. It
+  does nothing unless `account.made`; today's `Add Claude account…` folders are. `accounts-setup/<id>.json` keeps the
+  hash of each file, key and MCP server it last wrote, so what that account changed or deleted itself is told apart, and
+  each file's size and time, so one that did not change is not read again.
+- **Code:** one run an account: a second call waits for the first and is answered by it. The two records that hold paths
+  are `plugins/installed_plugins.json` and `plugins/known_marketplaces.json`. Harness's own connections are left to the
+  restart (N10): the person's `.claude.json` has them too, told by their command, Harness's `mcp-shim.mjs`, or their
+  bridge address.
+- **Red:** skill, agent, command and `CLAUDE.md` arrive, executable bit kept · changed in System default: arrives at the
+  next call · changed or deleted in the account: left · nothing changed: the next call opens no file but the records · a
+  linked skill folder arrives as files; a loop and a dead link are skipped · plugin records name the new folder ·
+  settings merge by key; `apiKeyHelper`, `awsAuthRefresh`, `awsCredentialExport`, `gcpAuthRefresh`, `otelHeadersHelper`,
+  `forceLogin*`, `env` names of `CLAUDE_ENV` or with KEY, TOKEN, SECRET or PASSWORD, Harness's hooks and its permission
+  rules are not there · `.claude.json` gains the person's MCP servers by name, none of Harness's connections, and no
+  other key of that file · a file that was there before the first copy is left · a folder the person made is not opened
+  · past 10,000 files or 200 MB it stops, and a settings file over 8 MB is left out: the log says so by count.
+- **Depends on:** 2.1, 2.24. **Effort:** xhigh (security, data).
+
+### Task 2.11: The same for Codex
+
+- **Files:** `src/accounts/codexSetup.ts`, `codexSetup.spec.ts`.
+- **Consumes:** `setup.ts`; `withoutReviewRecords`, `headers`, `tomlKey` (`hookReview.ts`).
+- **Produces:** `codexSetup`, the engine part `prepareSetup` calls.
+- **Red:** `AGENTS.md`, `skills`, `prompts` as 2.10's files · `config.toml` merges by top-level key and table;
+  `projects` (folder trust), hook review records, Harness's own tables, `experimental_bearer_token` and header tables
+  are left out · comments and tables the account wrote itself stay.
+- **Depends on:** 2.10. **Effort:** high.
+
+### Task 2.12: The door to the core
+
+- **Files:** `src/accounts/coreDoor.ts`, `coreDoor.spec.ts`; `src/agentClient/daemon.ts` (`Daemon.features: readonly
+  string[]`, from the `connected` frame), `daemon.spec.ts`; `src/cable/limitMenu.ts` (`LIMIT_MENU_STOP`),
+  `limitMenu.spec.ts`.
+- **Produces:**
+
+```ts
+export type Look = { state: 'idle' | 'working' | 'asks' | 'draft' | 'unknown'; dialog: string | null; commands: number }
+export type Restarted =
+  | { ran: 'new' | 'old'; sessionId: string | null } | { ran: 'none' }
+  | { refused: 'working' | 'asks' | 'draft' | 'commands' | 'changed' | 'unsupported' | 'other' }
+export interface CoreDoor {
+  look(row: AgentView): Promise<Look>                                   // agent_close mode inspect
+  settled(row: AgentView, signal: AbortSignal): Promise<Look>           // the first look that is not 'working'
+  closeLimitMenu(row: AgentView): Promise<boolean>
+  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
+    creationId: string }): Promise<Restarted>
+  say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>   // input_ack
+  usage(engine: AccountEngine, id: string): Promise<UsageWindow[] | null>   // usage_read's `windows` (2.4)
+  queued(agentId: string): Promise<boolean>                             // agents_list: waitingFor 'engine'
+  /** `claude_profile_link`, `codex_profile_link`. */
+  link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
+}
+export function createCoreDoor(open?: typeof openDaemon): CoreDoor
+```
+
+- **Code:** a line is `openDaemon(whereFor(undefined))`, as the home bridge opens one from the edge host.
+  `closeLimitMenu` sends `question_response` with `answers: { 'What do you want to do?': 'Stop and wait for' }`
+  (`LIMIT_MENU_STOP`) and no request id: the core types it only into a dialog with that very question, and a tool is
+  never sent a question's words. `settled` watches that one agent with `agents_watch` (8 at most at once) and looks
+  again at each change. `restart` waits 120 s, then asks `agent_create_status` with the same `creationId`.
+- **Red**, over a fake daemon: no feature named: `{ refused: 'unsupported' }` and no `agent_restart` sent · each refusal
+  and end of N3 and N4 · a lost answer found by its `creationId` and no second restart · `input_ack` `unknown` and
+  `timeout` are `unsure` · every line opened is closed, also on a throw.
+- **Depends on:** 2.1; N1 to N6 for the names. **Effort:** high.
+
+### Task 2.13: The switch
+
+- **Files:** `src/accounts/switcher.ts`, `switcher.spec.ts`.
+- **Consumes:** `AccountStore`, `CoreDoor`, `copySession`, `claudeFiles`, `codexFiles`, `dropParts`, `prepareSetup`,
+  `nextAccount`, `askedSince`.
+- **Produces:**
+
+```ts
+export function createSwitcher(deps: SwitchDeps): {
+  ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: 'tap' | 'auto'; mayEnd: boolean }):
+    { ok: true } | { error: 'ALREADY' }
+  dropAutomatic(): void                         // those not yet at 'restarting'
+  turnEnded(row: AgentView, error: boolean): void   // the first turn after a switch
+  state(agentId: string): AccountState | null
+  resume(rows: readonly AgentView[]): Promise<void>   // a daemon that restarted midway
+}
+// SwitchDeps adds: now(), log(line), changed(agentId), ended(engine, by, end: SwitchEnd)
+```
+
+- **Code:** one queue; a tap goes before every automatic one. The record is saved before each step, and `said: true`
+  before the message leaves. `stop: null` is a silent move (part 5): no message.
+- **Red**, with a fake door and temp folders:
+  - order: `closeLimitMenu`, `settled`, identity asked fresh, setup, copy, restart with that copy's `bytes`, then
+    `say('Continue where you left off.')` once, then `moved`;
+  - `draft` and `commands` (by `mayEnd: false`): nothing copied, nothing restarted, the choice stays with its `why`;
+  - the destination signed out meanwhile: the next one is taken; none left: `no_account`;
+  - `changed` three times: three copies, then `busy`, nothing closed; `changed` once: one switch; the row names another
+    session by then (a resume inside the engine): no second copy, the switch and its choice end, nothing closed;
+  - `ran: 'old'`: `went_back`; `ran: 'new'` in another conversation: one restart back with the old home, then
+    `went_back`; `ran: 'none'`: `stopped`;
+  - the person's message held or sent since the stop (the new engine works, `queued`, or `askedSince`): `say` is not
+    called;
+  - `unsure`: never sent again;
+  - Claude's account dialog (`look().dialog === 'account'`) after the restart or the message: back to the old home,
+    `lab_refused`, message not sent twice, its end `server_refused`; Codex's first turn ending in an error that is no
+    usage stop and no `server_overloaded` (its code for a refused history has not been seen, so a network error counts
+    too, which is safe): the same, with no restart by itself;
+  - a copy that answers `failed`, and a refusal with no name of its own: `went_back`, nothing closed;
+  - one conversation in two rows' `sessionId`: `two_panes`;
+  - two taps: the second is `ALREADY`; a tap while an automatic one waits: the tap runs and the automatic one is gone;
+  - `resume` at each `step`: before `restarting` dropped, with its half files; at `restarting`, by the row's home and
+    `creationId`; at `saying` with `said: true`, no message.
+- **Depends on:** 2.2, 2.3, 2.5, 2.7, 2.8, 2.9, 2.10, 2.11, 2.12. **Effort:** xhigh (concurrency, data).
+
+### Task 2.14: Cooldowns between machines
+
+- **Files:** `src/accounts/exchange.ts`, `exchange.spec.ts`.
+- **Consumes:** `linkedMachines`, `linkedIn`, `ACCOUNT_MACHINES_MAX` (`lib/accountDial.ts`); `openDaemon(where,
+  machineId)`.
+- **Produces:** `createExchange(deps): { send(entries: Cooldown[]): void; ask(): Promise<void>; take(payload: unknown):
+  Cooldown[] }`. `accounts_cooldowns` carries `{ cooldowns }` to put, or nothing to get; both answer `{ cooldowns }`.
+- **Code:** each machine 5 s, four at once. `ask` runs as the service starts, and before an account is chosen when the
+  last one is over 10 minutes old: a service is not told that the relay reconnected. The bound is the one there is, 16
+  machines.
+- **Red:** a new cooldown goes once to each linked online machine and never back to where it came from · `UNSUPPORTED`,
+  no link and no answer are one log line by code each, and the others still get it · `take` keeps well-formed entries
+  only, 64 at most, none over 31 days, and lets one set aside here stay aside · no account name, email or folder is in
+  what is sent.
+- **Depends on:** 2.2. **Effort:** high.
+
+### Task 2.15: Make, link, sign out, remove
+
+- **Files:** `src/accounts/folders.ts`, `folders.spec.ts`; `src/config/harnessHome.ts` (the [core
+  line](#lines-in-core-files)), `harnessHome.spec.ts`.
+- **Consumes:** `CoreDoor.link`; `AccountStore.add` and `remove`; `prepareSetup`; `createIdentities`; `engineRunner`
+  (`lib/engineCommand.ts`) for the logout: it starts an engine hidden, gives up waiting at its time and never ends one.
+- **Produces:**
+
+```ts
+export function createFolders(deps): {
+  /** A new folder of Harness's, linked, with the person's setup in it. Not signed in: that is 2.25, with its id. */
+  make(engine: AccountEngine, creationId: string): Promise<{ account: Account } | { error: 'TOO_MANY' | 'FAILED' }>
+  link(engine: AccountEngine, path: string):
+    Promise<{ account: Account } | { error: 'INVALID_PATH' | 'NOT_FOUND' | 'TOO_MANY' }>
+  /** `agents`: the ids of those that use it. */
+  remove(id: string, rows: readonly AgentView[]):
+    Promise<{ ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }>
+}
+```
+
+- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 30 s. What it
+  says is not taken: the identity is asked afresh, and only `out` removes the account.
+- **Red:** `make` takes the next free folder under `claude-profiles/` (Codex: `codex-profiles/`), links it and prepares
+  the setup; no engine is started · the same `creationId` twice, also both at once: one folder, one account · a link
+  that fails leaves no folder: `FAILED` · the 33rd account is `TOO_MANY` · a `\\wsl$\` or `\\wsl.localhost\` path is
+  `INVALID_PATH`, a file is `NOT_FOUND` · remove with a running or stopped-and-resumable agent on it is `IN_USE` with
+  its id · Harness-made: logout under that folder and no other, then marked removed, every file still there and the
+  folder offered again under `Add account`; the person's: marked removed, no logout · a logout that hangs, or exits 0
+  with the folder still signed in: `SIGN_OUT_FAILED` once its time is over, and the account stays; one that exits 1 with
+  the folder signed out: removed · the account in use removed: System default · no output of the engine's in the log.
+- **Depends on:** 2.2, 2.3, 2.10, 2.11, 2.12. **Effort:** high.
+
+### Task 2.26: Cancel a sign-in (before 2.25)
+
+- **Files:** `src/lib/engineSignIn.ts`, `engineSignIn.spec.ts`.
+- **Produces:** `engine_sign_in { operationId, cancel: true }` answers `{ ok: true, state: 'cancelled' }`, or how the
+  sign-in stands when it is too late.
+- **Code:** what may be ended is ended at once, as a new sign-in ends it today. A Claude Code under 60 s old may be
+  renewing a login, so it gets no signal: it is marked, and the timer it has ends it at its 60 s. One whose sign-in is
+  being taken (`checking`) is left to finish, and answers `checking`. Codex renews nothing, so it is always ended.
+  Marked or ended, its id answers `cancelled` and takes no redirect and no code.
+- **Red**, on the fake clock of "a sign-in replaced by another": Claude Code at 2 minutes and Codex at 1 s are ended at
+  once · Claude Code at 10 s: no signal, `cancelled`, ended at 60 s awake and its `BROWSER` folder gone · being taken:
+  no signal, `checking`, then `done` · a redirect or a code after it: nothing replayed, nothing written · one cancelled
+  young whose browser finished it all the same says `done` · cancelled young, then a new one: it goes beside, and at its
+  60 s makes room for a third · twice, or an id not here: `cancelled`, and nothing starts · no timer is left.
+- **Depends on:** none. **Effort:** xhigh (concurrency).
+
+### Task 2.25: A sign-in into an account's folder
+
+- **Files:** `src/lib/engineSignIn.ts`, `engineSignIn.spec.ts`, `engineSignIn.real.spec.ts`,
+  `engineSignIn.windows.real.spec.ts`; `src/services/engineProbe.ts`, `engineProbe.spec.ts`; `src/accounts/store.ts`,
+  `store.spec.ts`.
+- **Consumes:** `profileId`, `readLinkedPaths`, `readLinkedCodexHomes`; `finishFirstRun` and `trustHarnessFolder`, which
+  take an environment already.
+- **Produces:**
+
+```ts
+/** accounts/store.ts, from the files, as readAccountKeys: the added account [id] stands for, its folder as it was
+ *  linked. Null: System default, one removed, one whose folder is gone, or no such id. */
+export function readAccountFolder(dataDir: string, machineId: string, id: string):
+  { engine: AccountEngine; home: string } | null
+/** lib/engineSignIn.ts. `device`: 2.27. */
+export interface LoginAt { home: string; device?: true }
+export function startEngineLogin(engine: SignInEngine, platform?: NodeJS.Platform, at?: LoginAt): EngineLogin
+export interface EngineLogin { /* as today */ opens?: true }   // it opens its page in this computer's browser by itself
+// EngineSignIns: start and firstRun gain an optional last argument; read(input, account?: { engine, home })
+```
+
+| `engine_sign_in` | Takes | Answers |
+|---|---|---|
+| Without an account | as today | as today |
+| To start | `{ operationId, account: id, start: true, device?: true }` | `{ state: 'starting' }` or `{ state: 'page', url, codeUrl, userCode?, opened?: true }` |
+| After that | `{ operationId, account: id }`, with `callback`, `code` or `cancel` when there is one | `page`, `checking`, `done`, `cancelled`, or `{ error, detail }` |
+
+- **Code:**
+  - **Who turns the id into a folder:** the engine probe's service, by `readAccountFolder`, at each request. It reads
+    the two files itself, so it asks the accounts service nothing, in the edge host and in the core's process alike.
+  - **An older computer** reads only `engine` and would sign System default out. So a request with an account has no
+    `engine`: what is there today answers it `INVALID_REQUEST` and starts nothing, also after a rollback with the
+    screen open. One with both is refused here too, so that no client can be written the unsafe way.
+  - **Only `start: true` starts a login.** Today any question with an id not here starts one; with an account it answers
+    `SIGN_IN_EXPIRED`.
+  - **The login** has `CLAUDE_CONFIG_DIR` or `CODEX_HOME` set to the folder as it was linked, the very text a launch
+    gives: Claude Code names its saved login by it. The first run is recorded in that folder. So would be the trust of a
+    `folder`, but the Desktop sends none: a create and a switch record it themselves.
+  - `opened` is Codex's on macOS and Windows, and is said only of a sign-in with an account.
+- **Red:** an account's login runs with its folder, `done` writes that folder's `.claude.json`, and System default's is
+  as it was, byte for byte · a folder linked by a link keeps the link's text · an id of System default, of a removed
+  account, of a folder that is gone, and one nobody has: `ACCOUNT_NOT_FOUND`, nothing starts · an account removed
+  meanwhile: the same, and its redirect is not replayed · `{ operationId, account }` read without its folder, as an
+  older computer reads it, and one with `engine` beside it: `INVALID_REQUEST`, nothing starts · a look, a redirect, a
+  code or `device` for an id not here, without `start`: `SIGN_IN_EXPIRED`, nothing starts · `start` twice with one id:
+  one login · a guest: `OWNER_REQUIRED` · Codex on macOS and Windows says `opened`, on Linux and Claude Code not · on
+  Windows, from npm's shim, into a folder with a space · the log holds no folder, page or code · every test there is
+  today passes with no line of it changed, `start` still called with the engine alone.
+- **Depends on:** 2.2, 2.26. **Effort:** xhigh (concurrency, security).
+
+### Task 2.27: Codex by a one-time code
+
+- **Files:** `src/lib/engineSignIn.ts`, `engineSignIn.spec.ts`, `engineSignIn.windows.real.spec.ts`.
+- **Produces:**
+
+```ts
+/** What `codex login --device-auth` printed, once both have come. [issuer]: set by the weekly guard alone (2.29). */
+export function deviceSignInOf(output: string, issuer = 'https://auth.openai.com'):
+  { page: string; code: string } | { refused: SignInRefusal } | null
+```
+
+- **Code:** the same login, started by `codex login --device-auth`: the same environment, tie, time and end. Its answer
+  is `{ state: 'page', url, codeUrl: null, userCode }`. The output is read as `printedPageIn` reads it, its colour codes
+  out and each leaving a line break. The page is the address after `Open this link`, and only exactly
+  `<issuer>/codex/device` is taken. The code is the line alone after `one-time code`, two groups of 3 to 8 capitals and
+  digits with a dash between; anything else there is refused as `form`, and never shown. Codex 0.178.0 printed 4 and 5.
+- **Red:** its output as it prints it, in colour and with a made-up code, gives both; cut inside a colour code, the page
+  or the code, it waits · refused, the login ended, with `codexPageRefused` and the check in the log: `http`, another
+  host, a lookalike, a port, userinfo, a longer path, a query, a fragment, and a code in other letters · exit 0 is
+  `done`; exit 1 before the page (no network) is `SIGN_IN_FAILED` · a redirect for it is `NOT_EXPECTED` · started after
+  `codex login`, that one is ended first · for Claude Code or without an account: `INVALID_REQUEST` · on Windows,
+  hidden, from npm's shim.
+- **Depends on:** 2.25. **Effort:** high.
+
+### Task 2.23: The choice (before 2.16)
+
+- **Files:** `src/accounts/choices.ts`, `choices.spec.ts`.
+- **Consumes:** `FoundStop`, `AccountStore`, `rules.ts`; the identity and the reading of an account as functions, so it
+  needs no core.
+- **Produces:**
+
+```ts
+export interface Choice { agentId: string; stop: Stop; model: string | null; state: AccountState; codex: boolean }
+export function createChoices(deps: ChoiceDeps): {
+  stopped(found: FoundStop, row: AgentView): Promise<void>
+  asked(agentId: string): void                    // the person wrote to that agent
+  wait(agentId: string, stopId: string): boolean  // false: not the stop it shows
+  answered(agentId: string, stopId: string): void // a switch took it
+  read(windows: readonly UsageWindow[], account: Account): void
+  at(agentId: string): Choice | null
+  all(): Choice[]
+  close(): void
+}
+// ChoiceDeps adds: changed(agentId), cooled(entries), allLimited(engine), commands(row): Promise<number>, now()
+```
+
+- **Red:** a stop that counts makes one cooldown and one choice with the next account · one that does not makes neither:
+  the typed stop alone does, never Claude Code's menu with no failed turn behind it · two agents on one account: one
+  cooldown, two choices · the account is the one in the row's home, not the one in use · a spent reading makes a
+  cooldown, a later one with room ends it, and an open choice takes the account that has room now · all limited: `show:
+  'none'` with the first reset, and `codex: true` only with Codex signed in here with room · background commands are
+  counted in `commands` · `wait`, the person's next message and the reset each clear it; `wait` asks the engine nothing
+  · a clock that jumped past the reset in a sleep clears it at the first call after · the same stop read again after
+  `wait`, or after a restart, makes none; one not answered is made again from the transcript (2.6).
+- **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
+
+### Task 2.16: The service, in the edge host
+
+- **Files:** `src/services/accounts.ts`, `accountsProcess.ts`, specs beside them; `src/services/inline.ts`,
+  `inline.spec.ts`; `src/serviceProcess.ts` (`SERVICE_RUNNERS`), `serviceProcess.spec.ts`;
+  `src/services/framePublisher.ts` (a service with no older query to fall back on), `framePublisher.spec.ts`; the [core
+  lines](#lines-in-core-files), with `src/harnessd/services.spec.ts` (the two lists of the edge host's services).
+- **Consumes:** everything above; `runServiceProcess`, `processCoreApi`, `followLink`, `createFramePublisher`, as
+  `workspacesProcess.ts` uses them.
+- **Produces:** `startAccounts(core: CoreApi, ports: CorePorts): ServiceRequests`, and `runAccountsService(options):
+  ServiceProcess` around it, alone on its link. Every request is `asker.owner` only:
+
+| Request | Takes | Answers |
+|---|---|---|
+| `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }` |
+| `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
+| `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
+| `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
+| `accounts_choices` | none | `{ choices: [{ agentId, state: AccountState, from: name, to: name, codex: boolean }] }` |
+| `accounts_switch` | `{ agentId, stop, action: 'switch' \| 'wait' \| 'back', mayEnd? }` | `{ ok }` at once, or `STALE_STOP`, `UNSUPPORTED` |
+| `accounts_cooldowns` | 2.14 | 2.14 |
+
+- **No request is `LOCAL_ONLY`.** The person's other computers may add, sign in and remove here (spec, call 7), and
+  refusing them would protect nothing: they already open a shell here (`shell_open`) and link any folder
+  (`claude_profile_link`, `codex_profile_link`). `asker.owner` is the rule for all seven, and the relay's seal (2.17).
+- **Code:** `refresh` asks that account's identity and usage afresh, which is how a sign-in shows. `sameAs` is the first
+  account in the order with the same key, when that is another. No `hears`: an agent stopped or deleted while the host
+  was down is not in the rows of the next catch-up, and what is kept for it goes then. With no account added and no
+  limit, it holds the rows, one watch a transcript and no timer.
+- **Red:** the edge host runs `accounts`, no process of that name is started, and `accountState` is its alone to publish
+  · a stop that counts publishes one `accountState: { show: 'choice', … }` and answers one `choices` row; its end
+  publishes none · the same in the core's process, as on Windows · an old core (no feature): no choice · `stop` of
+  another time: `STALE_STOP` · a guest and a shared machine: `OWNER_REQUIRED`, and what is published holds no name,
+  email or path · the owner from another computer adds, lists and removes as here · two folders with one key: the second
+  has `sameAs` · 32 accounts of long names: under 20 KB · a new cooldown goes to the exchange, one heard from it is not
+  sent on · a store, door, identity or exchange that rejects is one log line by kind each, and no promise is left to end
+  the host · with `accounts` down, `agent_create` works.
+- **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
+
+### Task 2.17: The relay's seal
+
+- **Files:** `src/lib/e2ee/applicationFrames.ts`, `applicationFrames.spec.ts`; `desktop/lib/e2ee/envelope.dart`,
+  `desktop/test/e2ee/encrypted_down_types_test.dart`; `mobile/lib/e2ee/envelope.dart`,
+  `mobile/test/e2ee/strict_down_test.dart`.
+- **Red:** the seven `accounts_*` requests, `claude_profiles_list`, `claude_profile_link` and their results are sealed
+  both ways on all three; each in the clear over the relay is `E2EE_REQUIRED`, as the gateway answers any type today ·
+  `engine_sign_in`, which the CLI and the phone seal today, is on the Desktop's list too.
+- **Depends on:** none. **Effort:** high. Not `e2ee/core.ts`, whose hash is pinned.
+
+### Task 2.18: The fake engines
+
+- **Files:** `e2e/harness/fakeEngine.mjs`, `e2e/harness/fakeEngineAccounts.mjs` (new, imported by it), its spec.
+- **Produces:** a home's identity from `<home>/fake-account.json` (made-up), answered by `auth status --json`, `codex
+  login status` and `codex app-server` (`account/rateLimits/read`); `logout` that removes it, and that hangs or fails by
+  a file in the home; a sign-in as the real ones do it, with the pinned clients, that ends by itself after 60 s:
+  `auth login --claudeai` prints the opaque page, hands `BROWSER` the `localhost` one, and takes its redirect or a code
+  on its input, exit 1 for a wrong code or a redirect with another `state`; `login` and `login --device-auth` remove the
+  identity first, then take the redirect on 1455 or 1457, or print the page and code in colour and end once
+  `<home>/fake-approved` is there; each then writes the identity `<home>/fake-next-account.json` names;
+  `!limit [five_hour|weekly|model]` for both engines with the typed fields, and `!limit old` with words alone; Claude's
+  menu after it; a resume under another account that draws the account screen unless
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`; refusing a resume, an organization's refusal, and Codex's refusal at the first
+  turn, each by a file in the home; the model and the effort of the main agent and of `!spawn`ed ones printed at a
+  resume.
+- **Red:** each, by running the script directly.
+- **Depends on:** none. **Effort:** high.
+
+### Task 2.19: End to end, the switch
+
+- **Files:** `e2e/accountSwitch.e2e.ts`, `e2e/harness/accounts.ts`.
+- **Tests**, both engines where both apply, driven by `LocalClient` alone: a limit, `accounts_switch`, the same pane,
+  agent and session id on B, one `Continue where you left off.` in B's transcript · the limit menu open · unsent text ·
+  background commands · a message queued before the tap, and one sent during the restart · a turn begun between copy and
+  stop, and a `/resume` of another conversation there · a resume that fails, and one that comes back as another
+  conversation · another copy in B · A to B to A · a forked Codex thread · Claude's account screen not drawn on B, nor
+  at its next restart, and drawn for a session the person resumes · an organization's refusal · Codex's refusal at
+  launch and at the first turn, then `back` · a skill, an agent and an MCP server of System default used on B, and one
+  of Harness's connections there · the same models for the agent and its subagents.
+- **Depends on:** 2.16, 2.18, part 1. **Effort:** high.
+
+### Task 2.20: End to end, the edge host, two machines and who may ask
+
+- **Files:** `e2e/accountSwitchEdges.e2e.ts`.
+- **Tests:**
+  - the edge host killed at each saved step, where the core never restarts, and then the whole daemon: one engine, the
+    row's home right, no second message, no half file left, and the choice or the line on the row again;
+  - with `HARNESSD_TEST_FAULTS=accounts`: the host's other services answer, and a limit rings as today;
+  - with `HARNESSD_SERVICE_HEAP_LIMIT_MIB=128`, a third of the host's own: a switch with a 100 MB transcript, and a 200
+    MB setup into a folder Harness made. The host is started once, `fs_list_dir` and `usage_read` answer during both,
+    and the most it holds resident, read with `ps` each second, is at most 64 MiB over what it held just before (read
+    whole, either would add 100 at least);
+  - `startFleet`: A's cooldown reaches B, B's restart asks for it, one B set aside stays aside, an unlinked machine gets
+    nothing;
+  - a tool that sends a folder not listed is refused for both engines and changes nothing.
+- **Also measured, no test:** the edge host's idle memory and CPU before and after. `e2e/footprint.e2e.ts` as it is, on
+  the part's base and on its head, on one machine, one after the other: the `harnessd-edge` line and the total, in the
+  pull request and in the comment above `SERVICE_HOSTS.edge`.
+- **Depends on:** 2.16, 2.18, part 1. **Effort:** xhigh.
+
+### Task 2.21: End to end on Windows
+
+- **Files:** `e2e/accountSwitchWindows.e2e.ts`, `vitest.e2e.windows.config.ts`.
+- **Tests:** with `startWindowsDaemon`, where the service runs in the core's process: a switch while the old engine
+  holds its transcript open; another agent's typing goes on while 100 MB is copied; a folder with a space; a path over
+  260 characters; the old folder's files unchanged; an account added, signed in by a redirect and by Codex's one-time
+  code, and removed, with no console window.
+- **Depends on:** 2.16, 2.18, 2.27, part 1. **Effort:** high.
+
+### Task 2.28: End to end, a sign-in on another computer
+
+- **Files:** `e2e/accountSignIn.e2e.ts`.
+- **Tests**, two machines (`startFleet`), A asking B through the relay as the Desktop does. It needs no part 1:
+  - Claude Code: `accounts_add`, the page, its redirect, `done`, and B's list names the account with its usage. The same
+    with a pasted code. A wrong code fails, and a new sign-in then works;
+  - Codex by the one-time code, and `Sign in again` left unfinished: that account is signed out, no other is;
+  - through all of it B's System default and everything on A stay as they were;
+  - B's edge host killed while the page is open: the look and the redirect answer `SIGN_IN_EXPIRED`, no login starts,
+    and a new one works; the relay dropped meanwhile: the redirect sent again is handed over once;
+  - `Cancel`, then `accounts_remove`: the folder signed out, its files there, nothing of it on the list;
+  - a guest asks: refused. Both machines' logs hold no page, code, `state`, email or folder.
+- **Depends on:** 2.15 to 2.18, 2.25, 2.26, 2.27. **Effort:** high.
+
+### Task 2.29: The weekly guard reads the one-time code page (its own pull request, after part 2)
+
+- **Files:** `cli/scripts/lib/signInPins.ts`, `cli/scripts/sign-in-pins.ts`, `cli/src/scripts/signInPins.spec.ts`;
+  `scripts/sign-in-pins-result.py`, `scripts/tests/test_sign_in_pins.py`; `.github/workflows/codex-hook-trust.yml`
+  (`codex-device-*` in the report's list of words, and the comment).
+- **Code:** the guard's container has no network, where `codex login --device-auth` ends with exit 1 and prints no page.
+  So the guard serves a stand-in issuer on that container's loopback, which gives a made-up code, and starts the login
+  with Codex's own `--experimental_issuer`. The output goes through 2.27's `deviceSignInOf` with that issuer. This holds
+  the words, the path and the code's form; the real host is held by the page `codex login` prints, which the guard reads
+  already and which comes from the same default issuer.
+- **Red:** a page and code as 0.178.0 prints them pass · another path, another code form, and no page are `path`, `form`
+  and `none` · the verdict needs all four pages: three, as today's file has, are no verdict · a failed one is
+  `codex-device-<check>` in the issue's words.
+- **Depends on:** 2.27. **Effort:** high.
+
+### Task 2.22: Docs (one commit)
+
+- **Files:** `cli/AGENTS.md` and `cli/src/services/AGENTS.md` (`accounts` in the edge host's row of each process table),
+  `docs/cli.md` (a section "Accounts": files, what is copied, what never is, how a sign-in from another computer goes).
+- **Depends on:** 2.16, 2.27. **Effort:** medium.
+
+---
+
+## Part 3: the dials, and the counters
+
+Its pull request opens as a draft and waits for [the real Claude Code check](#a-persons-check).
+
+### Task 3.1: The counter names, backend first
+
+- **Files:** `backend/src/types/productUsage.ts`, `backend/src/lib/productUsage.test.ts`;
+  `cli/src/lib/productUsageContract.ts` (the copy), `cli/src/lib/serviceMetrics.ts`.
+- **Produces:** `PRODUCT_USAGE_ACCOUNT_METRICS`:
+  `account_switch_<claude|codex>_<tap|auto>_<done|went_back|refused|server_refused|no_account>` (20 names, written out)
+  and `account_all_limited_<claude|codex>`.
+- **Red:** the backend takes each of the 22 and refuses `account_switch_claude_tap_other`; the copy test holds.
+- **Depends on:** none. **Effort:** medium. The backend is deployed before a CLI that sends them is released.
+
+### Task 3.2: The counts
+
+- **Files:** `src/services/accounts.ts`, `accounts.spec.ts`.
+- **Red:** each `SwitchEnd` by engine and by tap or automatic is one `core.count`; a second tap counts nothing;
+  `account_all_limited_*` once a stop. Log lines and counts hold no id, name, email or path.
+- **Depends on:** 3.1. **Effort:** medium.
+
+### Task 3.3: The choice as a Needs you row
+
+- **Files:** `src/cable/needs.ts`, `needs.spec.ts`; `src/accounts/lines.ts`, `lines.spec.ts`;
+  `src/accounts/__fixtures__/lines.json` (code, names and reset to the line, which the Desktop's and phone's tests read
+  too).
+- **Produces:** `choiceLine(choice, clock): string` · `fitLabel(text, 41): string` (bytes, never half a character) ·
+  `Needs.choice(agentId, ask: { stop: string; line: string; opts: { key: 'stop' | 'wait'; label: string }[]; rings():
+  boolean }): 'rang' | 'quiet' | 'same'` · `Needs.choiceClosed(agentId, stop?)`.
+- **Code:** the firmware knows the keys `stop`, `wait` and `upgrade` and draws any 1 to 3 labels, so `Switch to <B>`
+  goes as `stop` and `Wait` as `wait`. No firmware change.
+- **Red:** each line of Global Constraints from its code; one command reads `1 background command will stop` · one row
+  for a stop, in place of the quota row and of Claude's limit menu, whichever came first, with one ring · with no choice
+  for that agent, both are as today · a name of 60 bytes is cut to a 41-byte label on a letter · a dial without
+  `needsPick` gets the line, no choices · `none` has `Wait` alone, never `Use Codex`: the handoff runs in an app · the
+  choice gone: the menu's row does not come back for an answered menu.
+- **Depends on:** 2.23. **Effort:** high.
+
+### Task 3.4: The devices take pane stops from the service
+
+- **Files:** `src/services/devicesListener.ts` (handler `accountStop`: `{ agentId, quota: QuotaStop, stop: string | null
+  }`, or its end), `devices.ts`, their specs; `src/services/accounts.ts` (`tellDevices` at each change),
+  `accounts.spec.ts`.
+- **Code:** a frame part is not told to other services (`core/agentLife.ts` `view`), so the service posts to the
+  devices' own listener. The devices read the names from `accounts_choices`, also as they start, through `openDaemon`,
+  and send a pick as `accounts_switch`. `codexQuota` and the plugin's report for a session in a pane go.
+  `limitMenuAsked` stays: it is how the menu's row gives way, and a menu with no failed turn behind it keeps today's
+  card. An agent on another computer gets no choice on a dial, as it gets no quota row today: the phone and Desktop show
+  its own. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
+  quota row with their two readers: known, and left.
+- **Red:** a pane's stop rings once with the service's word and not from the transcript card or the plugin's report · a
+  stop that does not count (credits, team, API key) still shows today's quota row, from the service's word · a pick
+  sends one `accounts_switch`; on two dials, one · after the switch the same agent's other open card is still there and
+  answers · devices started after the stop show it · an outside session is as today.
+- **Depends on:** 3.2, 3.3. **Effort:** xhigh (concurrency).
+
+### Task 3.5: Outside a pane, the account with room
+
+- **Files:** `src/services/devices.ts`, `devices.spec.ts`; `src/services/accounts.ts` (`accounts_choices { engine, home
+  }` answers `{ room: name }`), `accounts.spec.ts`.
+- **Red:** an outside Claude Code or Codex stop adds `<B> has room` · none has room, or the session's home is not known:
+  today's line · no choice, no switch, no cooldown.
+- **Depends on:** 3.4. **Effort:** high.
+
+### Task 3.6: End to end, the dial
+
+- **Files:** `e2e/dialAccounts.e2e.ts`.
+- **Tests:** with `FakeDial`, pick then Send switches the agent, and an older dial shows the line; the row goes at the
+  person's message and at the reset; an open card outlives the switch.
+- **Depends on:** 3.4, 3.5, 2.18, part 1. **Effort:** high.
+
+### Task 3.7: Docs (one commit)
+
+- **Files:** `docs/product-measurement.md` (one row: how often a switch carries an agent on), `cli/AGENTS.md` (the
+  devices row), `docs/cli.md`, `devices/harness-pro/docs/cable.md` (what a `needs.pick` row may be).
+- **Depends on:** 3.4. **Effort:** medium.
+
+---
+
+## Part 4: Desktop and phone
+
+The same gate as part 3. An ASCII mockup of the screen, the strip's menu, the sign-in panel and the pane's line is
+confirmed by the leader before 4.3 and 4.16, as the design doc's checklist asks. The PO checks the lines of "Copy,
+exact" with it.
+
+### Task 4.1: The Desktop's account state
+
+- **Files:** `desktop/lib/core/models.dart` (`Agent.accountState`), `desktop/lib/state/app_state.dart` (`agentsEqual`,
+  the controller's wiring), `desktop/lib/accounts/accounts_models.dart`, `accounts_controller.dart`;
+  `desktop/test/accounts_controller_test.dart`.
+- **Produces:** `class AccountsController extends ChangeNotifier { List<EngineAccounts> of(String machineId);
+  AccountChoice? choice(String machineId, String agentId); Future<void> refresh(String machineId, {String? id});
+  Future<String?> update(…); add(…); remove(…); switchAgent(…); }`. The future's string is the error to show.
+- **Red:** a frame with `accountState` that differs is not equal, and reads `accounts_choices` once · a machine that
+  answers `UNSUPPORTED` has no accounts and is asked again only after it reconnects · an older frame without the field ·
+  a removed account drops its card.
+- **Depends on:** 2.16, 2.17. **Effort:** high.
+
+### Task 4.2: The lines
+
+- **Files:** `desktop/lib/accounts/account_lines.dart`, `desktop/test/account_lines_test.dart`.
+- **Red:** every case of `cli/src/accounts/__fixtures__/lines.json`, in 12 and 24 hours; someone who is not the owner
+  gets `Switched accounts`.
+- **Depends on:** 3.3, 4.1. **Effort:** medium.
+
+### Task 4.3: Settings ▸ Agents ▸ Accounts
+
+- **Files:** `desktop/lib/settings/settings_section.dart`, `settings_body.dart`, `settings_nav.dart`,
+  `settings_compact.dart`; `desktop/lib/settings/sections/accounts/accounts_section.dart`, `account_row.dart`,
+  `other_machines.dart`; `desktop/test/accounts_section_test.dart`, `settings_section_test.dart`.
+- **Red:** per engine, System default first and not draggable, then the count and search, then the rows; a drag sends
+  `order` · a row's name, `This device`, `Active`, organization and plan, percent used, `resets in 3h 11m`, refresh ·
+  signed out `Sign in to see usage`, at its limit `Limited`, a folder that is gone `Missing` · the same account twice
+  said once and dismissed for good, and on the row of any other `Same account as <A>` · `Other machines ›` has the same
+  rows and menus, add, sign in and remove too · a machine with no accounts service: the section says nothing for it ·
+  200% text and a narrow window lay out.
+- **Depends on:** 4.1. **Effort:** high.
+
+### Task 4.14: The catcher (before 4.15)
+
+- **Files:** `desktop/lib/accounts/redirect_catcher.dart`, `desktop/test/redirect_catcher_test.dart`.
+- **Produces:**
+
+```dart
+/// Waits on this computer where a sign-in page returns to, for the one redirect that is that page's own.
+class RedirectCatcher {
+  /// Null when it can't be caught here: the page returns elsewhere, or its port is taken.
+  static Future<RedirectCatcher?> listen(Uri page);
+  Future<String> get caught;   // the whole redirect, once; never completes after close
+  Future<void> close();
+}
+```
+
+- **Code:** it binds 127.0.0.1 and ::1, as a browser may try `localhost` as either. 127.0.0.1 that can't be bound, or
+  ::1 that another program holds, is a taken port: the code could reach that program. A computer with no IPv6 goes on
+  with the first alone. The redirect counts only as a `GET` on the page's own path whose `state`, given once, is the
+  page's. Anything else gets 404 and changes nothing. The caught one is answered with the line of "Copy, exact", with
+  `no-store`, and both ports are closed.
+- **Red:** caught on 127.0.0.1, and on ::1 · another `state`, two of them, none, another path, a `HEAD`, a `POST`: 404,
+  and the right one after them is still caught · a page that has no `state`, or two: null · a port another program holds
+  on either loopback: null, and nothing stays bound · no IPv6: the first alone · a redirect with `error` in place of a
+  code is caught too, so that B's login ends, and the browser says `Not signed in.` · the second of two is not caught ·
+  after `close` the port is free · the debug log holds the port alone.
+- **Depends on:** none. **Effort:** xhigh (security).
+
+### Task 4.15: A sign-in, from the Desktop's side
+
+- **Files:** `desktop/lib/accounts/account_sign_in.dart`, `desktop/test/account_sign_in_test.dart`.
+- **Produces:**
+
+```dart
+enum SignInStep { opening, browser, code, device, finishing, done, failed }
+class AccountSignIn extends ChangeNotifier {
+  /// [here]: the machine is this computer. [ask]: one `engine_sign_in`, 40 s at most. The rest: a test's own.
+  AccountSignIn({required String engine, required String accountId, required bool here, required SignInAsk ask,
+      Future<bool> Function(Uri) open = openInBrowser, Future<RedirectCatcher?> Function(Uri) listen = …, …});
+  SignInStep get step; String? get userCode; String? get failure;   // the failure's code or the engine's own line
+  Future<void> start(); Future<void> openPage(); Future<void> copyLink(); Future<void> submitCode(String code);
+  Future<void> cancel();
+}
+```
+
+- **Code:**
+  - Every request names the account and no `engine`, and only the first has `start` (2.25). It looks every 2 s until the
+    end, 15 minutes at most: on this computer, and by a one-time code, nothing else says that it is done.
+  - **Another computer:** it listens first, then opens the page. A redirect caught is sent until an answer comes, every
+    2 s for 2 minutes: B hands it over once, however often it arrives.
+  - **This computer:** it never listens, as the login holds that port. It opens the page unless the answer says
+    `opened`, as Codex's does on macOS and Windows; `Open again` always opens it.
+  - **Not caught here,** or `Copy link`: Claude Code gives `codeUrl` and shows the field, and goes on listening if it
+    could. Codex starts again with a new id and `device`; its page is opened or copied only by a click. On this computer
+    too `Copy link` goes this way, as a link opened elsewhere can't come back here.
+  - `Cancel`, leaving the screen and a failure close the ports at once. `cancel` is sent once and not waited for: a
+    machine that is away ends the login itself at 15 minutes. So it does when the app is quit.
+- **Red:** another computer: bound before the page opens, the redirect sent with the same id, `done` · this computer:
+  nothing bound, one page opened; with `opened`, none · a taken port: Claude Code's field with `codeUrl` open, Codex's
+  code with a second start and no page opened · `Copy link` for each, on this computer and another · the line drops
+  while the browser is open: the redirect is sent again and once it is answered no more · `SERVICE_UNAVAILABLE` is asked
+  again; `SIGN_IN_EXPIRED`, a refusal and a wrong code are `failed`, and `start` then begins anew with a new id ·
+  a window that is hidden meanwhile changes nothing · `cancel` at each step: ports free, one `cancel` sent, no look
+  after it · no answer for 60 s at the start, and 15 minutes: `failed` · a browser that does not open says so, and the
+  link can still be copied · what the app logs holds no page, code or `state`.
+- **Depends on:** 4.14; 2.25, 2.26 and 2.27 for the answers. **Effort:** xhigh (concurrency).
+
+### Task 4.16: The sign-in panel
+
+- **Files:** `desktop/lib/settings/sections/accounts/sign_in_panel.dart`,
+  `desktop/test/account_sign_in_panel_test.dart`.
+- **Consumes:** `AccountSignIn`; the spec's sketch, word for word.
+- **Red**, one for each step: `browser` has `Open again` and `Copy link`, which says it copied · `code` has the field,
+  focused already, and Enter sends it · `device` has the code, large enough to read across a desk, `Copy` and `Open
+  page` · `finishing` has `Close` in place of `Cancel`: B finishes it, and the row shows what came of it · `failed` has
+  its line of "Copy, exact" with the machine's name, `Try again` and `Close` · Escape is `Cancel` · `done` closes it ·
+  the title names the engine and the machine, this computer too · VoiceOver reads the code letter by letter · 200% text,
+  a narrow window, light and dark.
+- **Depends on:** 4.15. **Effort:** high.
+
+### Task 4.4: Add, sign in, rename, remove
+
+- **Files:** `desktop/lib/settings/sections/accounts/add_account.dart`, `account_menu.dart`;
+  `desktop/lib/accounts/accounts_controller.dart` (`signIn(machineId, account)`, which makes an `AccountSignIn`);
+  `desktop/test/accounts_actions_test.dart`.
+- **Consumes:** 4.3's `AccountRow(menu: …)` slot and `AccountsSection(addAccount: …)` slot; 4.16's panel.
+- **Red**, each on this computer and on another: `Add account` offers `Sign in`, `Use a folder…` and the folders found ·
+  `Sign in` asks `accounts_add` once, then opens the panel with that account; pressed twice, one account · `Use a
+  folder…` is this computer's own folder picker, and on another computer the list of the folders found there · ⋯ has
+  `Rename`, `Sign in again` and red `Remove…`, which confirms · `Sign in again` on a Codex account that is signed in
+  asks first, `This signs <A> out until you finish.`; on one that is signed out, and on Claude Code, it does not · at
+  `done` the list is read with `refresh` for that account, and the row shows its name and usage, or `Same account as
+  <A>` · cancelled: the row stays, `Sign in to see usage` · `IN_USE`, `SIGN_OUT_FAILED`, `NOT_FOUND`, `INVALID_PATH` and
+  `TOO_MANY` each say their line · a machine shared by someone else has none of it.
+- **Depends on:** 4.3, 4.16. **Effort:** high.
+
+### Task 4.5: The status bar
+
+- **Files:** `desktop/lib/widgets/workspace_subscription_usage.dart`, `desktop/lib/usage/models_menu_controller.dart`,
+  `desktop/lib/state/swarm_search.dart` (its `% left`), `desktop/macos/Runner/SwarmTitlebar.swift` (the accessibility
+  label alone); `desktop/test/workspace_status_test.dart`, `models_menu_test.dart`.
+- **Red:** 27% left reads `73%` used, and no string in the strip, its menu, its detail or ⌘K says left or remaining ·
+  the tones keep their thresholds (80 and 95 used) · a click lists the engine's accounts with `Use <B> on this machine`
+  and `Manage accounts…` · unknown is never 0% or 100%.
+- **Depends on:** 4.1. **Effort:** high.
+
+### Task 4.6: The choice on the pane and in Needs you
+
+- **Files:** `desktop/lib/accounts/account_note.dart`, `desktop/lib/widgets/terminal_panel.dart` (one call beside
+  `_namedStateNote`), `desktop/lib/state/notification_inbox.dart`; `desktop/test/account_note_test.dart`.
+- **Red:** `choice` shows the line with `Switch to <B>` and `Wait`; `none` with `Wait` and, with `codex: true`, `Use
+  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends `mayEnd: true`
+  · each `why` its line · `moved` shows until the next turn · the same stop is one entry in Needs you and one alert,
+  gone on every window once answered · someone else's shared pane shows `Switched accounts` and no buttons · VoiceOver
+  reads it.
+- **Depends on:** 4.2. **Effort:** high.
+
+### Task 4.7: New agents on the Desktop use the account in use
+
+- **Files:** `desktop/lib/state/app_state.dart` (`createAgent`; `addClaudeAccount`, `newClaudeAccountFolder` removed),
+  `desktop/lib/state/swarm_search.dart` and `desktop/lib/screens/swarm_screen.dart` (its `Add Claude account…` goes to
+  the Accounts screen), `desktop/lib/state/new_harness.dart`, `desktop/lib/widgets/new_agent_dialog.dart`;
+  `desktop/test/agent_change_test.dart`, `new_agent_codex_profile_test.dart`, `claude_account_folder_test.dart`.
+- **Red:** a create with no account picked carries `newAgents`' folder, System default's carries none · one picked by
+  hand wins · the list slow, failing, `UNSUPPORTED` or naming a folder that is gone: no folder, and the create is not
+  held for it.
+- **Depends on:** 4.1, 4.5 (both edit `swarm_search.dart`). **Effort:** high.
+
+### Task 4.8: `harness new` and `harness ensure` use it too
+
+- **Files:** `src/agentClient/accountInUse.ts`, `accountInUse.spec.ts`; `src/lib/newCommand.ts`,
+  `src/agentClient/ensure.ts` and their specs; `docs/cli.md`.
+- **Produces:** `accountInUse(daemon: Pick<Daemon, 'request'>, engine: string): Promise<{ claudeHome?: string;
+  codexHome?: string }>`, `{}` after 2 s or on any error.
+- **Red:** the payload carries it, from an agent's shell too; a profile flag wins; another machine's is asked of that
+  machine.
+- **Depends on:** 2.16. **Effort:** high.
+
+### Task 4.9: The phone's account state and lines
+
+- **Files:** `mobile/lib/core/models.dart`, `mobile/lib/state/app_state.dart` (`agentsEqual`, `createAgent`),
+  `mobile/lib/accounts/accounts_controller.dart`, `account_lines.dart`; `mobile/test/accounts_controller_test.dart`,
+  `account_lines_test.dart`.
+- **Red:** as 4.1, 4.2 and 4.7, on the phone.
+- **Depends on:** 2.16, 2.17, 3.3. **Effort:** high.
+
+### Task 4.10: The choice on the phone
+
+- **Files:** `mobile/lib/accounts/account_choice_card.dart`, `mobile/lib/phone/phone_status.dart`, `terminal_page.dart`,
+  `phone_search_results.dart`, `mobile/lib/notify/system_notices.dart`; `mobile/test/account_choice_test.dart`.
+- **Red:** the agent's row says the line, Needs you lists it, the terminal page has the two buttons, one tap sends one
+  switch, and it closes when another device answered · a notice names the agent and no account.
+- **Depends on:** 4.9. **Effort:** high.
+
+### Task 4.11: The phone's Accounts page
+
+- **Files:** `mobile/lib/phone/accounts_page.dart`, `settings_page.dart`, `usage_page.dart` (percent used);
+  `mobile/test/accounts_page_test.dart`.
+- **Red:** per machine and engine: the accounts, percent used, `Use on this machine`, the order and `Rename`; no sign
+  in, add, remove or automatic toggle, and the line of "Copy, exact" that says where the first three are.
+- **Depends on:** 4.9. **Effort:** high.
+
+### Task 4.12: Click-through on the Desktop
+
+- **Files:** `desktop/test/accounts_flow_test.dart`.
+- **Test:** as a person does, against a fake daemon: Settings ▸ Accounts, `Other machines ›`, `Add account`, `Sign in`,
+  a stand-in browser that sends the page's redirect to this computer's real port, `Signed in`, the row appears; the same
+  for Codex with the port taken, by its one-time code; then on this computer: add, drag it, `Use` it from the status
+  bar, a new agent carries it, an agent hits its limit, `Switch to <B>`, the pane's line.
+- **Depends on:** 4.4, 4.5, 4.6, 4.7. **Effort:** high.
+
+### Task 4.13: The design doc and its gallery
+
+- **Files:** `desktop/design/desktop-design-system.md` (the footer's percent used, the account row, the sign-in panel,
+  the pane's two-button note), `desktop/design/workspace-status-bar.md`, `desktop/test/elements_gallery_test.dart`,
+  `desktop/test/goldens/elements/accounts-{light,dark}.png`, `docs/app.md` where Settings is described.
+- **Red:** the gallery test asks for the `accounts` section's pictures.
+- **Depends on:** 4.3, 4.4, 4.5, 4.6. **Effort:** medium.
+
+---
+
+## Part 5: automatic
+
+### Task 5.1: The setting, backend first
+
+- **Files:** `backend/prisma/schema.prisma` (`switchAccounts Boolean?`), `backend/src/lib/experimentalSettings.ts`,
+  `backend/src/routes/experimentalSettings.ts`, `experimentalSettings.test.ts`.
+- **Red:** an account from before reads `switch_accounts: false`; PATCH turns it on, for that account alone, and
+  publishes `desk_changed`.
+- **Depends on:** none. **Effort:** high.
+
+### Task 5.2: This computer's copy
+
+- **Files:** `src/lib/agentSettings.ts` (the [five lines](#lines-in-core-files)), `src/agentClient/settings.ts`, their
+  specs, `docs/cli.md`.
+- **Red:** `harness settings switch-accounts on` is refused to an agent without the person's yes, and its question holds
+  the warning line; a copy from before reads off; another account signed in here reads off.
+- **Depends on:** 5.1. **Effort:** high.
+
+### Task 5.3: The moves
+
+- **Files:** `src/accounts/automatic.ts`, `automatic.spec.ts`; `src/services/accounts.ts`, `accounts.spec.ts`.
+- **Consumes:** `createSwitcher().ask`, `dropAutomatic`; the setting through `messages/settingWatch.ts`.
+- **Produces:** `createAutomatic(deps): { on(value: boolean): void; stop(row, stop): void; cooled(entry: Cooldown):
+  void; left(engine): number }`.
+- **Red:** off, missing or unreadable: no move · a stop with a destination switches with `by: 'auto'`; with background
+  commands or unsent text it shows the choice · a cooldown, made here or heard, moves the other agents on that key one
+  after another, each busy one when it goes idle, with `stop: null` and no message; a model's only those on it · an
+  agent with an API key, a guest's, and one picked by hand after the stop stay · a tap or a pick drops those not yet
+  restarting · B at its limit too is a new stop, and the chain ends with `none` · turned off midway: the one that
+  restarts ends, the rest stay · 200 idle agents: one at a time, and `left` counts down.
+- **Depends on:** 5.2. **Effort:** xhigh (concurrency).
+
+### Task 5.4: New agents skip an account at its limit
+
+- **Files:** `src/services/accounts.ts`, `accounts.spec.ts`.
+- **Red:** on: `newAgents` is the next account and `inUse` has not changed; at the reset it is back; off: `newAgents` is
+  `inUse`; all at their limit: `inUse`.
+- **Depends on:** 5.3. **Effort:** high.
+
+### Task 5.5: The toggle
+
+- **Files:** `desktop/lib/settings/experimental_features.dart`,
+  `desktop/lib/settings/sections/accounts/switch_toggle.dart`, `accounts_section.dart` (its slot, and the progress count
+  on an engine's row); `desktop/test/accounts_automatic_test.dart`, the gallery's pictures,
+  `desktop/design/desktop-design-system.md`.
+- **Red:** off at first, marked Beta, with both lines word for word · a click turns it on for the account and a refused
+  write turns it back with the reason · not in Settings ▸ Experimental · a backend without it: no toggle · `3 left to
+  move` while agents move.
+- **Depends on:** 5.1, 5.3. **Effort:** high.
+
+### Task 5.6: End to end, automatic
+
+- **Files:** `e2e/accountSwitchAutomatic.e2e.ts`.
+- **Tests:** two agents on one account, one stops: both go on under B, one after another, one message in all · a fleet:
+  the other machine's idle agent moves too · off: neither · a hand pick meanwhile wins · the daemon restarts between the
+  two.
+- **Depends on:** 5.3, 5.4, part 1. **Effort:** high.
+
+### Task 5.7: Docs (one commit)
+
+- **Files:** `docs/cli.md`, `docs/product-measurement.md` (how to read tap against automatic).
+- **Depends on:** 5.3. **Effort:** medium.
+
+---
+
+## What can run at once
+
+| Part | Start together | Longest chain |
+|---|---|---|
+| 2 | 2.1 (minutes), 2.17, 2.18, 2.24, 2.26; then 2.2, 2.3, 2.5, 2.7, 2.8, 2.10, 2.12; then 2.4, 2.6, 2.9, 2.11, 2.14, 2.23, 2.25; then 2.15, 2.27 | 2.1 → 2.10 → 2.11 → 2.13 → 2.16 → 2.19 (six; through 2.8 and 2.9, and through 2.15 to 2.28, as long) |
+| 3 | 3.1, 3.3 | 3.1 → 3.2 → 3.4 → 3.5 → 3.6 |
+| 4 | 4.1, 4.8, 4.9, 4.14 | 4.14 → 4.15 → 4.16 → 4.4 → 4.12 (five) |
+| 5 | 5.1 | 5.1 → 5.2 → 5.3 → 5.4 → 5.6 |
+
+`src/services/accounts.ts` is one task's at a time (2.16, 3.2, 3.4, 3.5, 5.3, 5.4), which their dependencies order;
+`app_state.dart` is 4.1's, then 4.7's; `accounts_controller.dart` is 4.1's, then 4.4's. `engineSignIn.ts` is 2.26's,
+then 2.25's, then 2.27's, and `store.ts` is 2.2's, then 2.25's. `stateWrites.guard.spec.ts` gains a line in 2.2 and in
+2.10, and `transcriptOpen.guard.spec.ts` in 2.6 and in 2.24, merged by hand.
+
+## Verification
+
+Fakes only: `fakeEngine.mjs`, throwaway homes, `IsolatedDaemon`, `startFleet`'s local backend, `FakeDial`. No real
+account, login folder or production.
+
+| Check | Where | What a person would see |
+|---|---|---|
+| 2.19, 2.20, 2.28, 3.6, 5.6 | Linux: PR CI's `linux-e2e` runs the pull request's own e2e files. macOS: the same files on the Mac Studio | Green, and the log lines of one switch with no name in them |
+| 2.21 | Windows: `vitest.e2e.windows.config.ts` with `E2E_BUNDLE=1`, in the Windows VM | A switch with the old engine still holding its file; an account signed in with no console window |
+| Signing in with npm's shims on Windows (2.25, 2.27) | PR CI's Windows job, which runs `engineSignIn.windows.real.spec.ts` | Green |
+| The weekly guard (2.29) | Once by hand on its branch: **Actions → Codex hook trust → Run workflow**; before that on a Mac, `bash cli/e2e/signInPins/run.sh podman <checkout> <out> <Claude Code version> <Codex version>` | Four pages in the summary, all `passes` |
+| The whole CLI e2e, once for part 2 and once for part 3 | GitHub, workflow **CLI end to end** on the branch | Green. One run, as validation-and-release.md has it |
+| The edge host's footprint | `FOOTPRINT=1 E2E_BUNDLE=1` with `e2e/footprint.e2e.ts`, on the part's base and its head, on the Mac Studio and on Linux | `harnessd-edge` and the total at idle, memory and CPU, before and after, in the pull request |
+| A 100 MB transcript, made up | macOS, Linux, Windows: the copy, timed from its log line; the edge host's peak from 2.20 | Under 2 s, and at most 64 MiB more, in the pull request |
+| Parts 4 and 5 on a real window | A tester on a Mac with a window server and in the Windows VM, the app against an isolated daemon with fake engines | Screens in light and dark, the strip, the choice, the toggle; the sign-in panel's steps, with the browser in front and the app hidden |
+| The native status bar (4.5 edits `desktop/macos/`) | macOS: `desktop/tool/check_native_window.sh` | Green |
+| The Pro's row | A real Pro dial against a fake agent, with a person there | Two choices, Send switches; an older firmware shows the line |
+
+### A person's check
+
+**Before part 3's pull request leaves draft, by the person with two Claude accounts, not by an agent:** a conversation
+started on the first account goes on after the switch to the second, and the second's usage moves. It runs this branch's
+build on that person's computer, after they say they are ready, and the pick is made on their dial. Refused: Claude Code
+rings with no switch and the design comes back. Codex has no such check yet (spec, Decisions).
+
+**Before part 4's pull request leaves draft, once, by the same person,** as the fakes can't show what the labs' pages
+do: at one computer, they add their second Claude Code account on the other, by `Sign in`. The row there shows that
+account and its usage, and nobody touched that computer. Then, with their one ChatGPT account, `Add account` for Codex
+with port 1455 held on the first computer: the one-time code signs it in, and the row says `Same account as …`. ChatGPT
+may ask them to allow one-time codes first. They then remove that one, and their own Codex still answers. Nobody writes
+down an email, a code or a page.
+
+### Local gates
+
+`python3 scripts/local-checks.py --list <paths>`, run for this plan:
+
+| Part | Gates |
+|---|---|
+| 2 | `npm run test:core` (macOS) and `npm run test:harnessd` |
+| 3 | `npm run test:core` |
+| 2.29 | None: PR CI runs its tests. It changes a workflow, so it is merged by hand after its two security reviews |
+| 4 | `make desktop-test` and `bash desktop/tool/check_native_window.sh` (macOS), both for 4.5's line in `desktop/macos/`; the Dart paths and 4.8's CLI files alone list none |
+| 5 | `npm run test:core` |
+
+From [what PR CI does not run](../validation-and-release.md#what-pr-ci-does-not-run): the full CLI e2e and the native
+window check, both above. Codex's hook trust: no hook changes, and 2.29 runs its workflow once for the pages. Run the
+list again on each final diff.
+
+## Not verified
+
+- The name of a model's weekly window in Claude Code's limit line: 2.5 settles it, and says what a type it doesn't know
+  does.
+- A real sign-in, either way, and a real page's way back to another computer's `localhost`: the person's check above.
+  Any of it with the real CLIs on Windows or Linux.
+- That a ChatGPT account takes a one-time code without being set to: its page says so if not.
+- What `codex logout` does with no network: 2.15 takes the folder's identity for the answer, whatever it exits with. Nor
+  that the sign-in it takes back at the lab is that folder's alone, when two folders have one account: the same check.
+- That Codex keeps `--experimental_issuer`, which is not in its help: the weekly guard goes red if it goes.
+- The Desktop under WSL with the browser on Windows: whether Windows sends `localhost` to the Desktop's port there.
+- Part 1's field and feature names, and N10.
+
+## Every case and design line
+
+| Case (spec) | Test |
+|---|---|
+| A limit before the person's last pick | 2.7, 2.23 |
+| A hand switch or pick while an automatic one waits | 2.13, 5.3, 5.6 |
+| API key, token or unknown identity | 2.3, 2.7, 3.4 |
+| Signed out, cooling down, or the same account in two folders | 2.7 |
+| Room against no reading | 2.7 |
+| A spent reading, old, its reset ahead | 2.4, 2.7 |
+| A model's weekly limit | 2.5, 2.7, 5.3 |
+| Every account at its limit | 2.7, 2.23, 3.3, 4.6 |
+| The limit quoted in an answer, or in old scrollback | 2.5 |
+| No reset time | 2.7 |
+| Two agents on one account stop together | 2.23, 5.3, 5.6 |
+| Unsent text in the box | 2.13, 2.19 |
+| Background commands running | 2.23, 2.13, 2.19, 4.6, 5.3 |
+| A message of the person's already queued | 2.13, 2.19 |
+| The engine's limit menu open | 2.12, 2.13, 2.19 |
+| A turn that starts between the copy and the stop | 2.13, 2.19 (the refusal is part 1's) |
+| A message sent during the restart | Part 1; seen in 2.19 |
+| The core stops between the old engine's stop and the new one's publication | Part 1; the service's side 2.13, 2.20 |
+| Neither home brings the engine back | Part 1; the row's line 2.13 |
+| A resume inside the engine after the copy | 2.13, 2.19 (the refusal is part 1's) |
+| Discovery finds the old copy by its id | Part 1 |
+| A tool sends a folder that is not a listed account, at a create or a restart | Part 1; at a restart seen in 2.20 |
+| A restart into a home sent to an older core | 2.12, 2.16 |
+| The dial's open card | 3.4, 3.6 |
+| The choice tapped twice, or on two devices | 2.13, 3.4, 4.10 |
+| The resume fails | 2.13, 2.19 (the start on the old account is part 1's) |
+| The destination has another copy | 2.8, 2.19 |
+| A switch back to the first account | 2.8, 2.19 |
+| A forked Codex thread | 2.9, 2.19 |
+| Codex refuses the owner at the launch | 2.13, 2.19 |
+| The server refuses Codex's history at the first turn | 2.13, 2.19, 4.6 |
+| Claude Code's account screen, with a lab that asks | Part 1 sets the variable; 2.13, 2.19 |
+| A custom agent, skill and MCP server in System default | 2.10, 2.11, 2.19 (Harness's connections are part 1's, N10) |
+| The daemon restarts at each step | 2.13, 2.20 (the edge host alone too) |
+| One conversation open in two panes | 2.13 |
+| Outside a Harness pane | 3.5 |
+| Subagents and teams | 2.19 |
+
+| Design line | Where |
+|---|---|
+| 1. Growth: account, cooldown, switch, handled stop | 2.2 |
+| 1. Growth: choice; copied session; record of the setup | 2.23; 2.8, 2.24; 2.10 |
+| 2. One writer, one queue, a pick jumps it, the later `until` wins | 2.2 (and 2.24, 2.10), 2.13, 2.14; the per-agent lock and one engine at a time are part 1's |
+| 3. 32 accounts and 20 KB; 256 KB of one transcript; 60 s; no polling; a reading that starts no process | 2.15, 2.16; 2.6; 2.3; 2.6, 2.16; 2.4 |
+| 4. Scale: one small request a machine; one after another with a count; size and time of the copy, and what it costs the edge host | 2.14; 5.3, 5.5; 2.8, 2.20 |
+| 5. Older CLI; older apps; older machine; older core; the seal | 4.1, 4.9, and never an account to one that would ignore it 2.25; 2.16; 2.14; 2.12; 2.17. Readers of a home: part 1 |
+| 6. Backend first; the profile files unchanged; the setting off when missing | 3.1, 5.1; 2.2; 5.1 |
+| 7. Owner only; a shared line without names; logs and counts of kinds | 2.16, 2.25; 4.2, 4.6; 2.3, 2.8, 2.28, 3.2, 4.14, 4.15 |
+| 8. Each folder's own login; a guest refused; a missing login stops | 2.15, 2.25; 2.6, 2.16, 2.25; 2.13 |
+| 9. A line for each failure; the service down; a stopped agent | 2.13, 4.2; 2.16, 3.4; 2.13 |
+| 10. macOS, Linux, Windows, where it runs in the core's process; phone and dials; WSL folders not offered | 2.19, 2.28, 2.16, 2.21, 2.25, 2.27; 4.10, 3.6; 2.15 |
+| The pieces: a service in the edge host | 2.16, 2.20 |
+| The account new agents use | 2.2, 4.7, 4.8, 4.9, 5.4 |
+| The accounts screen; the status bar | 4.3, 4.4, 4.11; 4.5 |
+| Signing in: the folder; the login in it; the catcher and what it sends; the panel | 2.15; 2.25, 2.28; 4.14, 4.15; 4.16, 4.4, 4.12 |
+| Signing in, not caught: a pasted code; a one-time code and its page's guard | 2.28, 4.15; 2.27, 2.29, 4.15 |
+| Signing in: one at a time, 15 minutes, `Cancel`; first-run screens; a Codex account signed out first; an account there already | 2.26, 4.15; 2.25; 4.4; 2.16, 4.3 |
+| Measures | 3.1, 3.2 |
+| The core's part, the row field, saved data keyed by home | Part 1 |
