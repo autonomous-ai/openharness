@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cloneFailure, cloneRepository, prepareGitFolder, probeWayIn, RepositoryAccessError, RepositoryHostKeyError } from './gitProjectFolder.js'
+import { cloneFailure, cloneRepository, moveIntoPlace, prepareGitFolder, probeWayIn, RepositoryAccessError, RepositoryHostKeyError, type RunningGit } from './gitProjectFolder.js'
+import { writeCloneMarker } from './cloneStaging.js'
 import { repositoryIdentity } from './githubRepository.js'
 import { parseProjectFolder, ProjectFolderError, type GitProjectFolder } from './projectFolder.js'
 import { writeExecutable } from '../testing/executableFixture.js'
@@ -470,5 +471,67 @@ describe('the project clone of a large repository', () => {
     const started = Date.now()
     await expect(cloneRepository('https://github.com/owner/repo', join(root, 'checkout'), process.env, { git, stallMs: 1500 })).resolves.toBeUndefined()
     expect(Date.now() - started).toBeGreaterThan(4500)
+  }, 20_000)
+
+  // #5664: the pane shows the clone's numbers, read from git's own lines as they come.
+  it('progress lines reach onProgress', async () => {
+    const lines = ['Receiving objects:  10% (1/10)', 'Receiving objects:  50% (5/10), 1.00 MiB | 1.00 MiB/s',
+      'Receiving objects: 100% (10/10), 2.00 MiB | 1.00 MiB/s, done.', 'Resolving deltas: 100% (4/4), done.']
+    const git = await fakeGit(`printf '${lines.slice(0, 3).join('\\r')}\\r' >&2\nprintf '${lines[3]}\\n' >&2\nexit 0`)
+    const progress: unknown[] = []
+    await cloneRepository('https://github.com/owner/repo', join(root, 'checkout'), process.env, { git, onProgress: n => progress.push(n) })
+    expect(progress.map(n => [(n as { phase: string }).phase, (n as { percent?: number }).percent]))
+      .toEqual([['receiving', 10], ['receiving', 50], ['receiving', 100], ['resolving', 100]])
+  }, 20_000)
+
+  it('the marker is written before git ends', async () => {
+    const staging = join(root, '.harness-clone-x')
+    await mkdir(staging)
+    const marker = join(staging, 'owner.json'), seen = join(root, 'seen')
+    // Git waits (bounded) for its marker, and says whether it was there while it ran.
+    const git = await fakeGit(`i=0\nwhile [ ! -f '${marker}' ] && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done\n[ -f '${marker}' ] && touch '${seen}'\nexit 0`)
+    let spawned: RunningGit | undefined
+    await cloneRepository('https://github.com/owner/repo', join(staging, 'checkout'), process.env, { git,
+      onSpawn: running => { spawned = running; void writeCloneMarker(staging, running.pid!) } })
+    expect(spawned?.pid).toBe(Number(await readFile(join(root, 'pid'), 'utf8')))
+    await expect(spawned!.closed).resolves.toBeUndefined()
+    expect(await readdir(root)).toContain('seen')
+  }, 20_000)
+
+  it('a scanner holding a file is waited out', async () => {
+    const checkout = join(root, 'staging', 'checkout'), destination = join(root, 'repo')
+    await mkdir(checkout, { recursive: true })
+    const busy = (code: string) => Object.assign(new Error(code), { code })
+    let refusals = 2
+    const rename = vi.fn(async (from: string, to: string) => {
+      if (refusals-- > 0) throw busy('EBUSY')
+      await (await import('node:fs/promises')).rename(from, to)
+    })
+    await moveIntoPlace(checkout, destination, { rename, gapMs: 0, platform: 'win32' })
+    expect(rename).toHaveBeenCalledTimes(3)
+    expect(await readdir(root)).toEqual(['repo', 'staging'])
+    const held = vi.fn(async () => { throw busy('EPERM') })
+    await expect(moveIntoPlace(checkout, join(root, 'other'), { rename: held, gapMs: 0, platform: 'win32' })).rejects.toMatchObject({ code: 'CLONE_FAILED' })
+    expect(held).toHaveBeenCalledTimes(5)
+    // Elsewhere nothing holds a file that way: a refusal is the answer.
+    const once = vi.fn(async () => { throw busy('EPERM') })
+    await expect(moveIntoPlace(checkout, join(root, 'other'), { rename: once, gapMs: 0, platform: 'darwin' })).rejects.toMatchObject({ code: 'EPERM' })
+    expect(once).toHaveBeenCalledOnce()
+  })
+
+  it('a full disk says so', () => {
+    expect(cloneFailure('Receiving objects:  40%\nfatal: write error: No space left on device\nfatal: index-pack failed'))
+      .toMatchObject({ code: 'CLONE_DISK_FULL', message: 'The disk is full. Free some space, then retry.' })
+  })
+
+  it('long paths on Windows', async () => {
+    const argv = join(root, 'argv')
+    const git = join(root, 'argv-git')
+    writeExecutable(git, `#!/bin/sh\n[ -f '${argv}' ] || echo "$@" > '${argv}'\nexit 0\n`)
+    await cloneRepository('https://github.com/owner/repo', join(root, 'a'), process.env, { git, platform: 'win32' })
+    expect(await readFile(argv, 'utf8')).toMatch(/^-c core\.longpaths=true clone /)
+    await rm(argv)
+    await cloneRepository('https://github.com/owner/repo', join(root, 'b'), process.env, { git, platform: 'darwin' })
+    expect(await readFile(argv, 'utf8')).toMatch(/^clone /)
   }, 20_000)
 })
