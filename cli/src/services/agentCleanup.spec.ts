@@ -679,12 +679,26 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     await settle()
     expect(t.ask.mock.calls).toEqual([['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000]])
     expect(lines(t.log)).toEqual(['[agent-cleanup] asked 1 other computer which starters stopped: 0 stopped'])
-    // A core that cannot say which harnesses live as it starts: nothing is asked, then or later.
+    // A core that cannot say which harnesses live as it starts: nothing is asked while it cannot.
     const blind = setup([far('kid1')], {}, { refresh: async () => false })
     await blind.cleanup.onCoreReady()
     await blind.cleanup.onCoreReady()
     expect(blind.ask).not.toHaveBeenCalled()
     expect(blind.log).not.toHaveBeenCalled()
+  })
+
+  it('asks at the next connection when the core could not say at the first, once however many come (#5693)', async () => {
+    started(50, 'lead', 'kid1')
+    let answers = false
+    const t = setup([far('kid1')], {}, { refresh: async () => answers })
+    await t.cleanup.onCoreReady()
+    expect(t.ask).not.toHaveBeenCalled()
+    answers = true
+    // Two connections close together (the link dropped and came back): one ask.
+    await Promise.all([t.cleanup.onCoreReady(), t.cleanup.onCoreReady()])
+    await t.cleanup.onCoreReady()
+    expect(t.ask.mock.calls).toEqual([['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000]])
+    expect(lines(t.log)).toEqual(['[agent-cleanup] asked 1 other computer which starters stopped: 0 stopped'])
   })
 
   it('a later file read of a starter the ask closed for closes nothing again', async () => {
