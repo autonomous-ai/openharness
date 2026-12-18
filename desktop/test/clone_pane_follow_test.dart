@@ -393,6 +393,22 @@ void main() {
     });
   });
 
+  // #5664 review M7: a failed status with no failure was asked again every
+  // 10 s forever.
+  test('a failed status with no failure is a failure', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'failed'});
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'CLONE_FAILED');
+      final before = machine.asked.length;
+      async.elapse(const Duration(minutes: 1));
+      expect(machine.asked.length, before);
+      f.dispose();
+    });
+  });
+
   test('a create refused before any receipt is that failure', () {
     fakeAsync((async) {
       final f = follow()..start();
