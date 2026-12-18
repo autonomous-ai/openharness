@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, type AgentLife, type AgentView } from '../core/api.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { REFRESH_MS } from './workspaceFrames.js'
+import { LOOK_MS, REFRESH_MS } from './workspaceFrames.js'
 import { startWorkspaces } from './workspaces.js'
 
 const reads = vi.hoisted(() => ({ project: vi.fn(), describe: vi.fn(), context: vi.fn(), get: vi.fn(), observe: vi.fn(), rename: vi.fn(async (): Promise<string | null> => null) }))
@@ -64,23 +64,24 @@ describe('workspaces frame facts', () => {
     expect(service.publish.mock.calls[0]![1]).toMatchObject({ project: { kind: 'git', ...project }, gitContext: { ...context, history, version: { epoch: expect.any(String), revision: 1 } } })
   })
 
-  it('coalesces repeated observations, and a look after REFRESH_MS reads again', async () => {
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+  it('coalesces repeated observations, and leaves reading again to its own clock, however often a view changes', async () => {
+    vi.useFakeTimers()
     const service = setup(), source = row()
     service.hear({ kind: 'running', session: source })
     service.hear({ kind: 'running', session: source })
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
     service.hear({ kind: 'running', session: source })
+    vi.advanceTimersByTime(REFRESH_MS)
+    service.hear({ kind: 'running', session: row({ title: 'Another title' }) })
     expect(reads.project).toHaveBeenCalledOnce()
-    now.mockReturnValue(16_000)
-    service.hear({ kind: 'running', session: source })
+    vi.advanceTimersByTime(LOOK_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
     expect(service.publish.mock.calls[1]![1]).toEqual(service.publish.mock.calls[0]![1])
   })
 
   // The core tells this follower an agent only when its view changed (core/agentLife.ts), so its own clock reads a
   // repository's commits, branches and pull requests again, as each look of the core's 5 s scan once did (#5674).
-  it('refreshes an agent\'s git facts every REFRESH_MS with no new look from the core', async () => {
+  it('refreshes an agent\'s git facts REFRESH_MS after its last read, with no new look from the core', async () => {
     vi.useFakeTimers()
     const service = setup()
     service.hear({ kind: 'running', session: row() })
@@ -89,13 +90,13 @@ describe('workspaces frame facts', () => {
     const held = deferred<typeof project>()
     reads.project.mockReturnValueOnce(held.promise)
     service.hear({ kind: 'running', session: row({ agentId: 'b' }) })
-    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + LOOK_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
     expect(reads.project).toHaveBeenCalledTimes(3)
     held.resolve(project)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(3))
     expect(reads.project).toHaveBeenCalledTimes(3)
-    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + LOOK_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(5))
     expect(reads.project).toHaveBeenCalledTimes(5)
   })
@@ -159,13 +160,12 @@ describe('workspaces frame facts', () => {
 
   it('reports failures without paths or content and retries on the next freshness interval', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
+    vi.useFakeTimers()
     reads.project.mockRejectedValueOnce(new Error('/private/customer/secret'))
-    const service = setup(), source = row()
-    service.hear({ kind: 'running', session: source })
+    const service = setup()
+    service.hear({ kind: 'running', session: row() })
     await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[workspaces] WORKSPACE_FACTS_UNAVAILABLE · Error'))
-    now.mockReturnValue(16_000)
-    service.hear({ kind: 'running', session: source })
+    await vi.advanceTimersByTimeAsync(REFRESH_MS + LOOK_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
   })
 
