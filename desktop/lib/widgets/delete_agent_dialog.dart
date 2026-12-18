@@ -9,11 +9,14 @@ import '../shared/theme/app_theme.dart' as grid;
 import 'desktop_chrome.dart';
 import 'desktop_prompt_surface.dart';
 import 'box_chrome.dart' show BoxAnnouncer;
+import 'close_children_dialog.dart';
 import 'engine_identity.dart';
 import 'terminal_prompt.dart';
 
 /// Explicit Stop ends the running process across its views.
 /// Requests remain with the model if this prompt is dismissed.
+/// A harness that started others warns first (#5704); its choice stands for
+/// Stop's confirmation, so the prompt then opens already stopping.
 Future<void> confirmDeleteAgent(
   BuildContext context,
   AppNotifier notifier,
@@ -22,17 +25,34 @@ Future<void> confirmDeleteAgent(
   String name, {
   String? engine,
   AppKeymap? keymap,
-}) => showTerminalPrompt<void>(
-  context,
-  keymap: keymap,
-  builder: (_) => _StopAgentPrompt(
-    notifier: notifier,
-    machineId: machineId,
-    agentId: agentId,
-    name: name,
-    terminal: isTerminalEngine(engine),
-  ),
-);
+}) async {
+  final agent = notifier
+      .stateOf(machineId)
+      ?.agents
+      .where((agent) => agent.id == agentId)
+      .firstOrNull;
+  // A stop already under way was warned about when it started.
+  final warned =
+      agent == null || notifier.pendingAgentStop(machineId, agentId) != null
+      ? const CloseChildrenResult(CloseChildren.none)
+      : await warnChildren(context, notifier, [
+          (machineId, agent),
+        ], keymap: keymap);
+  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
+  await showTerminalPrompt<void>(
+    context,
+    keymap: keymap,
+    builder: (_) => _StopAgentPrompt(
+      notifier: notifier,
+      machineId: machineId,
+      agentId: agentId,
+      name: name,
+      terminal: isTerminalEngine(engine),
+      confirmed: warned.choice != CloseChildren.none,
+      notKept: warned.notKept,
+    ),
+  );
+}
 
 class _StopAgentPrompt extends StatefulWidget {
   const _StopAgentPrompt({
@@ -41,10 +61,18 @@ class _StopAgentPrompt extends StatefulWidget {
     required this.agentId,
     required this.name,
     required this.terminal,
+    required this.confirmed,
+    required this.notKept,
   });
   final AppNotifier notifier;
   final String machineId, agentId, name;
   final bool terminal;
+
+  /// The warning's choice stood for this prompt's Stop.
+  final bool confirmed;
+
+  /// The other computers that did not keep its harnesses, said after the stop.
+  final List<String> notKept;
   @override
   State<_StopAgentPrompt> createState() => _StopAgentPromptState();
 }
@@ -65,6 +93,9 @@ class _StopAgentPromptState extends State<_StopAgentPrompt> {
   late final Future<String?> Function() _requestStop;
   bool _stopping = false;
   String? _error;
+  // Set once stopped with harnesses another computer did not keep: the
+  // dialog stays to say which.
+  String? _notKept;
 
   @override
   void initState() {
@@ -77,9 +108,9 @@ class _StopAgentPromptState extends State<_StopAgentPrompt> {
       widget.machineId,
       widget.agentId,
     );
-    if (pending != null) {
+    if (pending != null || widget.confirmed) {
       _stopping = true;
-      unawaited(_finish(pending));
+      unawaited(_finish(pending ?? _requestStop()));
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _stopping) _promptFocus.requestFocus();
       });
@@ -135,15 +166,17 @@ class _StopAgentPromptState extends State<_StopAgentPrompt> {
       error = 'Could not stop the harness. Try again.';
     }
     if (!mounted) return;
-    if (error == null) {
+    if (error == null && widget.notKept.isEmpty) {
       Navigator.pop(context);
       return;
     }
+    final notKept = error == null ? widget.notKept.join(' ') : null;
     setState(() {
       _stopping = false;
       _error = error;
+      _notKept = notKept;
     });
-    _announcer.row(context, error);
+    _announcer.row(context, error ?? notKept);
     _focusCancel();
   }
 
@@ -151,7 +184,8 @@ class _StopAgentPromptState extends State<_StopAgentPrompt> {
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
     final danger = Theme.of(context).colorScheme.error;
-    final closeLabel = _stopping ? 'Close' : 'Cancel';
+    final done = _notKept != null;
+    final closeLabel = _stopping || done ? 'Close' : 'Cancel';
     return TerminalPromptKeys(
       focusNode: _promptFocus,
       cancel: _close,
@@ -212,11 +246,11 @@ class _StopAgentPromptState extends State<_StopAgentPrompt> {
             ],
           ),
         ),
-        footer: _error != null || _stopping
+        footer: _error != null || _stopping || done
             ? Semantics(
                 liveRegion: true,
                 child: DesktopPromptMessage(
-                  _error ?? 'Stopping…',
+                  _error ?? _notKept ?? 'Stopping…',
                   color: _error == null ? DesktopChrome.muted : danger,
                 ),
               )
@@ -231,7 +265,7 @@ class _StopAgentPromptState extends State<_StopAgentPrompt> {
               child: Text(closeLabel),
             ),
           ),
-          if (!_stopping)
+          if (!_stopping && !done)
             Tooltip(
               message:
                   'Stop · ${terminalPromptHint(context, 'picker.accept', 'enter')}',

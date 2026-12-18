@@ -36,6 +36,7 @@ import 'account_device_detail.dart'
 import 'machine_picker_form.dart';
 import 'machine_sharing_form.dart';
 import 'api_picker_form.dart';
+import 'close_children_dialog.dart';
 import 'swarm_search_preview.dart';
 import 'swarm_preview_scroll.dart';
 import 'terminal_text_action.dart';
@@ -722,7 +723,21 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     unawaited(
       _run(() async {
         try {
-          return await app.pauseAgent(session.machineId, session.agent.id);
+          // A harness that started others warns first (#5704).
+          final warned = await _modal(
+            () => warnChildren(context, app, [
+              (session.machineId, session.agent),
+            ]),
+          );
+          if (warned.choice == CloseChildren.cancel) return null;
+          final error = await app.pauseAgent(
+            session.machineId,
+            session.agent.id,
+          );
+          // The computers that did not keep its harnesses are said where
+          // Pause says its own.
+          return error ??
+              (warned.notKept.isEmpty ? null : warned.notKept.join(' '));
         } finally {
           search.releaseRow(session.id);
         }
