@@ -18,7 +18,7 @@ import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { homeFacts, matchesLaunchReceipt, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
+import { homeFacts, matchesLaunchReceipt, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
@@ -266,9 +266,10 @@ export function createHomeRestart(deps: HomeRestartDeps): {
     const native = into.overrides.native!, backNative = back.overrides.native!
     const releaseRoute = deps.agentReconciler.holdRoute(terminalRouteKey(place.runtime), null)
     gate.hold(agentId)
-    /** [recorded]: the row is this restart's record. [stopping]: something of the old engine may have ended.
-     *  [runs]: an engine is in the pane to read what waits. */
-    let recorded = false, stopping = false, runs = true
+    /** The row as this restart wrote it down, before anything was stopped. */
+    let recorded: RegisteredSession | null = null
+    /** [stopping]: something of the old engine may have ended. [runs]: an engine is in the pane to read what waits. */
+    let stopping = false, runs = true
 
     const step = async <T>(name: keyof typeof HOME_RESTART_MS, work: (live: () => boolean) => Promise<T>) => {
       const began = performance.now()
@@ -327,10 +328,11 @@ export function createHomeRestart(deps: HomeRestartDeps): {
           try { await swap.prepareResume?.() } finally { clearTimeout(timer); cut = false }
         },
       })
-      /** The row names the engine in this launch's home, whoever wrote it: discovery and the engine's hook can come first. */
+      /** The row names the engine in this launch's home, whoever wrote it: discovery and the engine's own hook can come
+       *  first, and the hook names the conversation's file as the engine spells it. */
       const settled = (): boolean => {
         const row = registry.byAgent(agentId)
-        return proven && ours() && !!row?.processIdentity && row.launch?.state !== 'starting' && row.transcriptPath === launch.facts.transcriptPath
+        return proven && ours() && !!row?.processIdentity && row.launch?.state !== 'starting' && settledAs(recorded!, row, launch.facts.home) !== recorded
       }
       return {
         /** Null once the old engine is confirmed stopped, else why this try came to nothing before that. */
@@ -348,10 +350,11 @@ export function createHomeRestart(deps: HomeRestartDeps): {
             if (!outcome.ok) { guarded = outcome.held === true; return }
             proven = true
             try {
-              await commitRelaunchedEngine(deps, agentId, outcome.processIdentity, null, place, mine,
+              const published = await commitRelaunchedEngine(deps, agentId, outcome.processIdentity, null, place, mine,
                 { home: { ...launch.facts, resumeOnly: session.resumeOnly === true } }, operation)
+              if (typeof published === 'object') return
             } catch (error) { console.warn(`[restart] ${sid(agentId)} home · not saved · ${errorKind(error)}`) }
-            if (settled()) return
+            // A row others settled can name an engine that has ended since: only its pane says that it runs.
             const found = await lookupPaneEngineProcess(place.backend, place.runtime, engine)
             proven = found.ok || found.unknown
           })
@@ -403,7 +406,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
         await takeBack()
         return refusal ?? failed('The restart could not be saved. Nothing was stopped.')
       }
-      recorded = true
+      recorded = record.value
 
       const first = tryIn(into), notStopped = await first.stop()
       if (notStopped && !stopping) {
