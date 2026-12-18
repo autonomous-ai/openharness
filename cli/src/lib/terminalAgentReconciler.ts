@@ -15,6 +15,10 @@ import { errorKind } from './log.js'
 
 const MISS_LIMIT = 2
 
+/** The most a pass waits after activity ([TerminalAgentReconciler.activity]): an engine that starts or stops in a pane
+ *  someone types in or watches is seen within it. With none, a pass comes at the backstop `start()` is given. */
+export const RECONCILE_ACTIVITY_MS = 5_000
+
 /** Every pane the agent had was first missed when its server had ended (none ran, or another answered): they ended
  *  with the server (a tmux crash, `kill-server`), not because anybody closed one (#5407). */
 export const TERMINAL_SERVER_GONE = 'terminal server gone'
@@ -68,6 +72,9 @@ export interface TerminalAgentReconcilerDeps {
   deferUntilStart?: boolean
   /** [RECONCILE_PASS_DEADLINE_MS], shorter in tests. */
   passDeadlineMs?: number
+  /** True while something steps once a pass (a pty host drain): the next pass then comes within
+   *  [RECONCILE_ACTIVITY_MS], not at the backstop. */
+  busy?: () => boolean
 }
 
 function currentProcessKey(session: RegisteredSession): string | null {
@@ -170,7 +177,11 @@ export class TerminalAgentReconciler {
   private readonly routeTouched = new Map<string, number>()
   private pending = false
   private inFlight: Promise<void> | null = null
-  private timer: NodeJS.Timeout | null = null
+  /** The pass that comes with no activity, re-armed by each pass. */
+  private backstop: NodeJS.Timeout | null = null
+  /** The pass activity asked for, armed once per [RECONCILE_ACTIVITY_MS]. */
+  private activityTimer: NodeJS.Timeout | null = null
+  private started = false
   private waitingForStart: boolean
 
   constructor(private readonly deps: TerminalAgentReconcilerDeps) {
@@ -178,23 +189,44 @@ export class TerminalAgentReconciler {
   }
 
   /**
-   * Arm the interval FIRST, then run the opening pass.
+   * Arm the backstop FIRST, then run the opening pass. A pass comes [RECONCILE_ACTIVITY_MS] after activity and
+   * otherwise [backstopMs] after the last pass: a pass every 5 s was most of the core's idle CPU at 128 harnesses
+   * (#5674).
    *
    * The other way round — await, then schedule — meant a first pass that threw left discovery
    * unscheduled for the life of the daemon: no new agents, no liveness, `discoveryReady` never true,
    * and the caller's own start-up rejected on top of it. Neither is worth one bad probe. The opening
-   * pass is reported and dropped; the interval retries it a few seconds later.
+   * pass is reported and dropped; a pass that did not look is followed by one within [RECONCILE_ACTIVITY_MS].
    */
-  async start(intervalMs: number): Promise<void> {
+  async start(backstopMs: number): Promise<void> {
     this.waitingForStart = false
-    this.timer = setInterval(() => this.nudge(), intervalMs)
-    this.timer.unref?.()
+    this.started = true
+    this.backstop = setTimeout(() => this.nudge(), backstopMs)
+    this.backstop.unref?.()
     await this.trigger().catch(passFailed)
   }
 
+  /** No timer is left, and none is armed after: a pass in flight still ends. */
   stop(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = null
+    this.started = false
+    if (this.backstop) clearTimeout(this.backstop)
+    if (this.activityTimer) clearTimeout(this.activityTimer)
+    this.backstop = null
+    this.activityTimer = null
+  }
+
+  /**
+   * Something that can change what a pane runs happened: a pass within [RECONCILE_ACTIVITY_MS]. Called for each chunk
+   * of terminal output, so with a pass already armed it is one field check and allocates nothing.
+   */
+  activity(): void {
+    if (this.activityTimer || !this.started) return
+    this.activityTimer = setTimeout(this.activityDue, RECONCILE_ACTIVITY_MS)
+    this.activityTimer.unref?.()
+  }
+  private readonly activityDue = (): void => {
+    this.activityTimer = null
+    this.nudge()
   }
 
   /** Asks for a pass that knows `engine` is starting in `runtime`'s pane. As [trigger]. */
@@ -235,9 +267,13 @@ export class TerminalAgentReconciler {
     return release
   }
 
-  /** Resume normal reconciliation for a route held by `holdRoute`. Idempotent. */
+  /** Resume normal reconciliation for a route held by `holdRoute`. Idempotent. A released route is looked at within
+   *  [RECONCILE_ACTIVITY_MS]: a restart or retarget that rebound it may have left an engine to find. */
   releaseRoute(routeKey: string): void {
-    if (this.heldRoutes.delete(routeKey)) this.routeTouched.set(routeKey, ++this.routeSeq)
+    if (this.heldRoutes.delete(routeKey)) {
+      this.routeTouched.set(routeKey, ++this.routeSeq)
+      this.activity()
+    }
     const owner = this.heldRouteOwners.get(routeKey)
     if (owner?.timer) clearTimeout(owner.timer)
     this.heldRouteOwners.delete(routeKey)
@@ -300,8 +336,18 @@ export class TerminalAgentReconciler {
     while (this.pending) {
       this.pending = false
       this.refused = false
-      await this.reconcileOnce()
-      if (!this.refused) this.outageSaid = false
+      const looked = this.completedPasses
+      let unconfirmed = false
+      try {
+        unconfirmed = await this.reconcileOnce()
+        if (!this.refused) this.outageSaid = false
+      } finally {
+        this.backstop?.refresh()
+        // The next pass within the activity period, not at the backstop: this one did not look (it threw, gave up
+        // its probe, had no process table, or storage refused it), it counted a miss it has yet to confirm, or
+        // something steps once a pass.
+        if (unconfirmed || this.completedPasses === looked || this.deps.busy?.()) this.activity()
+      }
     }
   }
 
@@ -332,7 +378,9 @@ export class TerminalAgentReconciler {
     }
   }
 
-  private async reconcileOnce(): Promise<void> {
+  /** One pass. True when it counted a miss short of [MISS_LIMIT]: the next pass confirms it. */
+  private async reconcileOnce(): Promise<boolean> {
+    let unconfirmed = false
     const hints = new Map(this.hints)
     // What every agent was when the probe began. A probe is evidence only about what it could have
     // seen: an agent created, a pane given to it, or an engine identified while the probe ran (the
@@ -360,7 +408,7 @@ export class TerminalAgentReconciler {
     this.probeGivenUp = probe === GIVEN_UP
     if (probe === GIVEN_UP) {
       console.warn(`[discovery] the terminal probe has not answered in ${this.passDeadlineMs} ms; this pass is given up, every agent kept as it is`)
-      return
+      return false
     }
     const availableTargets = probe.targets.filter((target) => target.result.state === 'available')
     const livePlacements = new Set(availableTargets.flatMap((target) =>
@@ -389,7 +437,7 @@ export class TerminalAgentReconciler {
     if (!probe.processTableAvailable) {
       console.warn(`[discovery] ${probeReason}; keeping existing terminal agents`)
       this.deps.onProbeStatus?.({ ready: true, error: probeReason })
-      return
+      return false
     }
     this.hints.clear()
     // The backends whose server ended since the last pass that looked: none runs, or another answers. Noted only by
@@ -496,6 +544,7 @@ export class TerminalAgentReconciler {
           const miss = { count: (prior?.count ?? 0) + 1, serverGone: prior ? prior.serverGone : serverEnded.has(target.instanceId) }
           if (miss.count < MISS_LIMIT) {
             this.misses.set(missKey, miss)
+            unconfirmed = true
             continue
           }
           this.misses.delete(missKey)
@@ -528,6 +577,7 @@ export class TerminalAgentReconciler {
             await this.deps.onDormant(current, `engine process absent after ${MISS_LIMIT} confirmed scans`)
           } else {
             this.engineMisses.set(current.agentId, { processKey, count: misses })
+            unconfirmed = true
           }
         }
 
@@ -582,5 +632,6 @@ export class TerminalAgentReconciler {
     this.deps.onProbeStatus?.({ ready: true, error: probeReason })
     this.deps.onReconciled?.(probe.agents.filter(agent => !this.routeHeld(agent.runtimes, probeSeq)))
     if (!this.refused) this.completedPasses++
+    return unconfirmed
   }
 }

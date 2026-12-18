@@ -301,8 +301,8 @@ report all fields.
 | `TERMINAL_BACKENDS` | *(auto)* | pin the set: `tmux`, `ptyhost`, or both (auto: `ptyhost` on Windows, `tmux` elsewhere); a retired `herdr` is dropped with a warning |
 | `HARNESS_PTY_DIR` | `~/.harness/pty` | the PTY host's home (`run/`, `logs/`) |
 | `HARNESS_PTY_BIN` | *(bundled)* | the `harness-pty` binary to run, used as it is |
-| `TERMINAL_RECONCILE_INTERVAL_MS` | `5000` | backend-neutral discovery interval; minimum 5000 ms |
-| `TMUX_REAP_INTERVAL_MS` | `5000` | process discovery interval (removal requires two confirmed misses) |
+| `TERMINAL_RECONCILE_INTERVAL_MS` | `30000` | the most a discovery pass waits with no activity (with activity, a pass within 5 s); minimum 5000 ms |
+| `TMUX_REAP_INTERVAL_MS` | `30000` | its legacy name (removal requires two confirmed misses, the second within 5 s of the first) |
 | `ADAPTER_UPDATE_URL` | `…/adapter/metadata.json` | GCS release manifest the daemon polls for a newer build |
 | `ADAPTER_UPDATE_KEY` | `cli` | manifest key for this CLI |
 | `ADAPTER_UPDATE_CHECK_MS` | `60000` | how often (ms) to poll for a newer build (no check on start — `harness start` already staged the newest) |

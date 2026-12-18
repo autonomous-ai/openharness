@@ -2175,6 +2175,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       discoveryReady = status.ready
       discoveryError = status.error
     },
+    // A drain host is shut down after `EMPTY_PASSES` empty passes, and the host mover moves one agent a pass: while
+    // one is draining, passes keep the activity period's pace rather than the backstop's.
+    busy: () => (ptyDrain?.pending.length ?? 0) > 0,
   })
   // A PTY host that died took its panes with it: the reconnected (new) host lists none of them, and a pass
   // now marks their agents gone, which the resume path takes from there, rather than at the next tick.
