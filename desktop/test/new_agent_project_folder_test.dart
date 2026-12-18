@@ -189,7 +189,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
     await tester.pump();
-    final (_, payload, result) = connection.calls.single;
+    // The create, and beside it whether the machine holds the start yet.
+    expect(connection.calls.map((call) => call.$1), [
+      'agent_create',
+      'agent_create_status',
+    ]);
+    final (_, payload, result) = connection.calls.first;
     expect(payload['projectSource'], 'remote');
     expect(payload['repositoryUrl'], 'https://github.com/owner/repo.git');
     expect(app.prepared, isEmpty);
