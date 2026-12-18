@@ -192,10 +192,20 @@ void main() {
     await tester.tap(find.text('Only Builder08'));
     await tester.pumpAndSettle();
     expect(conn.asked, ['agent_messages', 'agent_messages']);
+    // On the sheet, which stays for another choice.
     expect(
-      find.text('Could not keep its harnesses. Nothing was closed.'),
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text(
+          'Could not keep its harnesses. Nothing was closed.',
+        ),
+      ),
       findsOneWidget,
     );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsNothing);
+    expect(conn.asked, ['agent_messages', 'agent_messages']);
     await tester.pumpWidget(const SizedBox());
 
     (_, conn) = await pump(tester);
@@ -205,6 +215,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(conn.asked, ['agent_messages']);
     expect(find.text('Stop Builder08?'), findsNothing);
+  });
+
+  testWidgets('while Only keeps them, the sheet stays and takes no other '
+      'tap', (tester) async {
+    final (_, conn) = await pump(tester);
+    final kept = Completer<Map<String, dynamic>>();
+    conn.answers['agent_messages'] = (payload) =>
+        payload['action'] == 'children' ? counted(2) : kept.future;
+    await hold(tester, 'Stop Harness…');
+
+    await tester.tap(find.text('Only Builder08'));
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsOneWidget);
+    for (final other in ['Only Builder08', 'Close all', 'Cancel']) {
+      await tester.tap(find.text(other));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('Close Builder08?'), findsOneWidget);
+    expect(conn.asked, ['agent_messages', 'agent_messages']);
+
+    kept.complete({'notKept': <Object>[]});
+    await tester.pumpAndSettle();
+    expect(find.text('Close Builder08?'), findsNothing);
+    expect(conn.asked, ['agent_messages', 'agent_messages', 'agent_delete']);
   });
 
   testWidgets('the ask failed: the sheet with no count, and the three '
