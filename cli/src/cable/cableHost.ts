@@ -34,6 +34,7 @@ import { ServiceUnavailableError } from '../core/serviceHost.js'
 import type { PlayerSession, PlayerStatus } from './playerLibrary.js'
 import type { ActivitySnapshot, AppSwarms, CableAgent, CableHost, CableMachine, CableMachineSource, CableSwarm, CableTile, ClarifyOutcome, DialAgent, DialStatus, FollowCause, OpenReason, RouteDecision, SendOutcome } from './cableSession.js'
 import type { TranscribeOptions, Transcription } from './voiceSegments.js'
+import { VOICE_STREAM_PATH, type VoiceStreamDial } from './voiceStream.js'
 import type { WindowRoute } from './windowRoute.js'
 import type { SelectionCommand, SelectionResult } from './windowSelection.js'
 import type { VisitCommand, VisitResult } from './windowVisit.js'
@@ -2056,6 +2057,18 @@ export class DaemonCableHost implements CableHost {
     }
     // Only a true offers a fallback: an older backend sends no field, and a proxy's other value keeps today's rule (#5574).
     return { transcript: json.data?.transcript ?? '', fallback: json.data?.fallback === true }
+  }
+
+  /**
+   * Where a Pro's Talk turn streams (#5666): the backend's socket the daemon already talks to, with the turn's language
+   * and rate and the account's environment, and the core's sign-in, which goes as the first subprotocol, never in the
+   * URL. None while signed out, whose segments say to sign in, or with the devices' tests' transcriber.
+   */
+  voiceStreamDial(lang: string, sampleRate: number): VoiceStreamDial | undefined {
+    const accessToken = this.wiring.accessToken
+    if (this.wiring.transcribe || !accessToken || this.wiring.signedIn?.() === false) return undefined
+    const query = new URLSearchParams({ lang, sr: String(sampleRate), autonomousEnv: this.wiring.environment?.() ?? '' })
+    return { url: `${env.BACKEND_WS_URL.replace(/\/$/, '')}${VOICE_STREAM_PATH}?${query}`, token: accessToken }
   }
 
   /** The control plane, derived from the socket URL the daemon already talks to. */
