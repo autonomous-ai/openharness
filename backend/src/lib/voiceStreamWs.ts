@@ -11,11 +11,14 @@
  *
  * WHAT BOUNDS IT, all before Deepgram is asked anything: the person's own sign-in (the token as the first subprotocol,
  * as the device socket), the per-minute count /api/voice/stt keeps (one name, so clips and streams count together), and
- * what is left of the day's voice, read at open. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without
- * audio, and what was left of the day.
+ * a day with voice left. Then while it runs: 16 KB a frame, 615 s of audio, 15 s without audio, and the day's voice.
  *
- * WHAT IT CHARGES: only a whole `done`, empty or not, its exact audio, once. Any other end (an error, a close, a
- * partial done) costs nothing, as a clip Deepgram fails is given back. No transcript reaches a log.
+ * WHAT IT CHARGES. The day's voice is reserved as the audio comes, a 10 s slice as the audio enters it, each in the
+ * quota's transaction, so streams running at once see each other and stop at the limit. The slices stay pending until
+ * the stream ends, then it is settled once: a whole `done`, empty or not, pays all its audio; any other end pays the
+ * audio up to the end of the last word Deepgram confirmed, as those words reached the daemon, whose fallback posts
+ * only the audio after them (design §5.4). Slices inside that are committed, the rest released, and the slice it ends
+ * in becomes its exact rest. No transcript reaches a log.
  */
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -38,10 +41,12 @@ export const VOICE_STREAM_PATH = '/api/voice-stream-ws'
 /** The daemon's own cap on a turn (VOICE_MAX_MS). */
 export const STREAM_MAX_AUDIO_MS = 615_000
 export const STREAM_IDLE_MS = 15_000
+/** The day's voice a stream reserves at a time. */
+export const STREAM_SLICE_MS = 10_000
 
 type StreamCode = 'DAILY_VOICE_LIMIT_REACHED' | 'VOICE_QUOTA_UNAVAILABLE' | 'UPSTREAM_FAILED' | 'UPSTREAM_SLOW'
   | 'TOO_LONG' | 'BAD_AUDIO'
-type Outcome = 'done' | 'partial' | 'quota_race' | 'charge_failed' | 'closed' | 'dropped' | 'idle' | 'error'
+type Outcome = 'done' | 'partial' | 'quota_race' | 'closed' | 'dropped' | 'idle' | 'error'
 interface Refusal { code: StreamCode; resetAt?: string }
 
 export interface VoiceStreamOptions {
@@ -52,8 +57,8 @@ export interface VoiceStreamOptions {
 
 const wss = createWss(WS_LIMITS.voiceStream, { echoFirstProtocol: true })
 
-/** An upgrade refused with an HTTP status: the daemon refreshes its token on a 401 and falls back to its batch path
- *  on any other. */
+/** An upgrade refused with an HTTP status. The daemon refreshes its token on a 401; it must read a 429 as RATE_LIMITED
+ *  (no batch fallback, which /api/voice/stt would refuse the same way) and falls back to its batch path on any other. */
 function refuse(socket: Duplex, status: number): void {
   if (socket.destroyed) return
   try { socket.write(`HTTP/1.1 ${status} ${upgradeStatusText(status)}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`) } catch { /* ignore */ }
@@ -91,22 +96,18 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         return
       }
       if (!(await perMinute.allows(user.sub))) { refuse(socket, 429); return }
-      // Read before the upgrade, answered after it: the daemon needs the code (and when it resets), which only a frame
-      // carries. Either way Deepgram is never opened.
-      let remainingMs = Infinity
+      // A spent day never opens Deepgram. Read before the upgrade, answered after it: the daemon needs the code (and when
+      // it resets), which only a frame carries. What a stream may spend is reserved as it runs.
       let refusal: Refusal | undefined
-      let resetAt: string | undefined
       try {
         const quota = await voiceQuotaService.snapshotForUser(user.sub, user.autonomousEnv)
-        resetAt = quota.resetAt
-        if (quota.remainingSeconds !== null) remainingMs = quota.remainingSeconds * 1000
-        if (remainingMs <= 0) refusal = { code: 'DAILY_VOICE_LIMIT_REACHED', resetAt }
+        if (quota.remainingSeconds === 0) refusal = { code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: quota.resetAt }
       } catch (err) {
         logger.error('voice-stream: daily voice quota unavailable', { user: user.sub, error: errMsg(err) })
         refusal = { code: 'VOICE_QUOTA_UNAVAILABLE' }
       }
       if (socket.destroyed) return
-      const ctx = { userId: user.sub, autonomousEnv: user.autonomousEnv, lang, sr, remainingMs, resetAt }
+      const ctx = { userId: user.sub, autonomousEnv: user.autonomousEnv, lang, sr }
       wss.handleUpgrade(req, socket, head, (ws) => stream(ws, ctx, refusal))
     })().catch((err) => {
       logger.warn('voice-stream upgrade failed', { error: errMsg(err) })
@@ -114,14 +115,17 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     })
   }
 
-  function stream(ws: WebSocket, ctx: { userId: string; autonomousEnv: string; lang: string; sr: number;
-    remainingMs: number; resetAt: string | undefined }, refusal: Refusal | undefined): void {
-    const { userId, lang, sr } = ctx
+  function stream(ws: WebSocket, ctx: { userId: string; autonomousEnv: string; lang: string; sr: number },
+    refusal: Refusal | undefined): void {
+    const { userId, autonomousEnv, lang, sr } = ctx
     const streamId = randomUUID()
     const began = performance.now()
     const since = (from: number) => Math.round(performance.now() - from)
     const bytesPerMs = (sr * 2) / 1000
     let audioBytes = 0
+    const audioMs = () => audioBytes / bytesPerMs
+    /** Where the last word Deepgram confirmed ends in the audio. */
+    let confirmedMs = 0
     let firstAudioAt: number | undefined
     let openMs: number | undefined, firstPartialMs: number | undefined, finalizeMs: number | undefined
     let chars: number | undefined
@@ -129,61 +133,101 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     let phase: 'opening' | 'streaming' | 'finalizing' | 'ended' = 'opening'
     let idle: NodeJS.Timeout | undefined
     let live: DeepgramLive | undefined
+    // The quota's work, one step at a time: the slices in order, then the settle after the last of them.
+    let quotaWork: Promise<unknown> = Promise.resolve()
+    /** Slices asked for, and those held: a prefix of them, as a refused slice ends the stream. */
+    let sliced = 0
+    let held = 0
+    let usedMsBefore: number | undefined
+    const sliceId = (n: number | 'r') => `stream-${streamId}-${n}`
 
     const send = (frame: object) => guardedSendJson(ws, frame, 'must', { kind: 'voice-stream' })
-    // The one line a stream: numbers, its outcome and its code. Never the text.
+    // The one line a stream, once it is settled: numbers, its outcome and its code. Never the text.
     const logLine = (outcome: Outcome, code?: StreamCode) => logger.info('voice-stream', {
-      user: userId, model: DEEPGRAM_LIVE_MODEL, lang, audioMs: Math.round(audioBytes / bytesPerMs), openMs,
+      user: userId, model: DEEPGRAM_LIVE_MODEL, lang, audioMs: Math.round(audioMs()), openMs,
       firstPartialMs, partials, finalizeMs, chars, outcome, ...(code ? { code } : {}),
     })
-    /** Stops the stream's work. False when it had already stopped. */
-    const stop = (): boolean => {
+    /** Ends the stream's work and settles what it pays, once whichever way it ends. False when it had already ended. */
+    const stop = (outcome: Outcome, code?: StreamCode, whole?: LiveDone): boolean => {
       if (phase === 'ended') return false
       phase = 'ended'
       clearTimeout(idle)
       live?.close()
+      const chargedMs = whole ? audioMs() : Math.min(confirmedMs, audioMs())
+      quotaWork = quotaWork.then(() => settle(chargedMs, whole?.ms ?? 0))
+        .then((raced) => logLine(raced ? 'quota_race' : outcome, code))
       return true
     }
-    const end = (outcome: Outcome, code?: StreamCode) => { if (stop()) logLine(outcome, code) }
     const fail = (code: StreamCode, outcome: Outcome = 'error', extra: object = {}) => {
-      if (!stop()) return
+      if (!stop(outcome, code)) return
       send({ type: 'error', code, ...extra })
       ws.close(1000)
-      logLine(outcome, code)
     }
     const armIdle = () => {
       clearTimeout(idle)
       idle = setTimeout(() => fail('TOO_LONG', 'idle'), STREAM_IDLE_MS)
     }
 
-    // A frame `ws` refuses (over 16 KB, not valid WebSocket) closes the socket itself; this only names it.
-    ws.on('error', () => end('error', 'BAD_AUDIO'))
-    ws.on('close', () => end('dropped'))
+    // `ws` closes the socket itself on a frame it refuses; only one past 16 KB (1009) is the daemon's audio.
+    ws.on('error', (err: Error & { code?: string }) => {
+      if (err.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH') stop('error', 'BAD_AUDIO')
+      else stop('dropped')
+    })
+    // Every end passes here too, a server shutdown's included (wsServer.ts drainAllSockets).
+    ws.on('close', () => stop('dropped'))
     if (refusal) { fail(refusal.code, 'error', refusal.resetAt ? { resetAt: refusal.resetAt } : {}); return }
     armIdle()
 
-    /** Charges a whole done its exact audio, once per stream id: the reserve, its commit, then the dial's counts. */
-    async function charge(done: LiveDone): Promise<Outcome> {
-      const uploadId = `stream-${streamId}`
-      const durationMs = audioBytes / bytesPerMs
-      const now = new Date()
-      try {
-        const reservation = await voiceQuotaService.reserveForUser(userId, ctx.autonomousEnv, uploadId, durationMs, now)
-        await voiceQuotaService.commit(uploadId).catch((err) => {
-          // Left pending, the cleanup worker would hand these seconds back: logged, never silent.
-          logger.error('voice-stream: quota commit failed', { user: userId, error: errMsg(err) })
-        })
-        if (reservation.state === 'reserved') {
-          void recordVoiceUsage(userId, now, voiceIncrements('dial', reservation.usedMsBefore, durationMs, done.ms))
+    /** Reserves the next slice. A day that cannot hold it, or a quota that cannot answer, ends the stream. */
+    function reserveSlice(): void {
+      const n = sliced++
+      quotaWork = quotaWork.then(async () => {
+        if (phase === 'ended') return
+        try {
+          const reservation = await voiceQuotaService.reserveForUser(userId, autonomousEnv, sliceId(n), STREAM_SLICE_MS)
+          held++
+          usedMsBefore ??= reservation.usedMsBefore
+        } catch (err) {
+          if (err instanceof VoiceQuotaExceededError) {
+            fail('DAILY_VOICE_LIMIT_REACHED', 'error', { resetAt: err.snapshot.resetAt })
+            return
+          }
+          logger.error('voice-stream: daily voice quota unavailable', { user: userId, error: errMsg(err) })
+          fail('VOICE_QUOTA_UNAVAILABLE')
         }
-        return 'done'
+      })
+    }
+
+    /**
+     * Pays [chargedMs]: the held slices inside it committed, the others released, and what the committed ones do not
+     * cover reserved and committed exactly. True when the day refused that rest (two streams raced past the limit):
+     * it goes unpaid, less than one slice.
+     */
+    async function settle(chargedMs: number, transcribeMs: number): Promise<boolean> {
+      const kept = Math.min(held, Math.floor(chargedMs / STREAM_SLICE_MS))
+      const restMs = chargedMs - kept * STREAM_SLICE_MS
+      let paidMs = kept * STREAM_SLICE_MS
+      let raced = false
+      try {
+        for (let n = kept; n < held; n++) await voiceQuotaService.release(sliceId(n))
+        for (let n = 0; n < kept; n++) await voiceQuotaService.commit(sliceId(n))
+        if (restMs > 0) {
+          try {
+            const rest = await voiceQuotaService.reserveForUser(userId, autonomousEnv, sliceId('r'), restMs)
+            usedMsBefore ??= rest.usedMsBefore
+            await voiceQuotaService.commit(sliceId('r'))
+            paidMs = chargedMs
+          } catch (err) {
+            if (!(err instanceof VoiceQuotaExceededError)) throw err
+            raced = true
+          }
+        }
       } catch (err) {
-        // Two streams raced past what was left: the words are delivered, this one goes uncharged. Bounded by one stream,
-        // as each stops at what was left when it opened.
-        if (err instanceof VoiceQuotaExceededError) return 'quota_race'
-        logger.error('voice-stream: quota charge failed', { user: userId, error: errMsg(err) })
-        return 'charge_failed'
+        // What is left pending, the cleanup worker hands back: logged, never silent.
+        logger.error('voice-stream: quota settle failed', { user: userId, error: errMsg(err) })
       }
+      if (paidMs > 0) void recordVoiceUsage(userId, new Date(), voiceIncrements('dial', usedMsBefore ?? 0, paidMs, transcribeMs))
+      return raced
     }
 
     live = openDeepgramLive({ apiKey: apiKey!, lang, sr, url: opts.deepgramUrl?.({ lang, sr }) }, {
@@ -196,17 +240,17 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
       result(result) {
         if (phase === 'ended') return
         if (firstPartialMs === undefined && firstAudioAt !== undefined) firstPartialMs = since(firstAudioAt)
+        if (result.final) confirmedMs = Math.max(confirmedMs, result.end * 1000)
         partials++
         send({ type: 'partial', ...result })
       },
       done(done) {
-        if (!stop()) return
+        if (phase === 'ended') return
         finalizeMs = done.ms
         chars = done.text.length
+        if (!stop(done.partial ? 'partial' : 'done', undefined, done.partial ? undefined : done)) return
         send({ type: 'done', text: done.text, ms: done.ms, ...(done.partial ? { partial: true } : {}) })
         ws.close(1000)
-        if (done.partial) { logLine('partial'); return }
-        void charge(done).then((outcome) => logLine(outcome))
       },
       failed(code, detail) {
         logger.warn('voice-stream: deepgram failed', { user: userId, code, detail })
@@ -222,16 +266,15 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         const chunk = Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw as Buffer)
         audioBytes += chunk.length
         firstAudioAt ??= performance.now()
-        const audioMs = audioBytes / bytesPerMs
-        if (audioMs > STREAM_MAX_AUDIO_MS) { fail('TOO_LONG'); return }
-        if (audioMs > ctx.remainingMs) { fail('DAILY_VOICE_LIMIT_REACHED', 'error', { resetAt: ctx.resetAt }); return }
+        if (audioMs() > STREAM_MAX_AUDIO_MS) { fail('TOO_LONG'); return }
+        while (sliced * STREAM_SLICE_MS < audioMs()) reserveSlice()
         live!.send(chunk)
         armIdle()
         return
       }
       let type: unknown
       try { type = (JSON.parse(raw.toString()) as { type?: unknown } | null)?.type } catch { /* answered below */ }
-      if (type === 'close') { end('closed'); ws.close(1000); return }
+      if (type === 'close') { stop('closed'); ws.close(1000); return }
       if (type === 'finalize' && phase === 'streaming') {
         phase = 'finalizing'
         clearTimeout(idle)

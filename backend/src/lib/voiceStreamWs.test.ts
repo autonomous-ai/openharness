@@ -2,7 +2,8 @@
 //
 // End to end over real sockets: a real `ws` client stands for the daemon, a local `ws` server for Deepgram
 // (deepgramLive.test-support.ts). Pinned here: who may open a stream and what it costs before anything is spent, the
-// relay's frames, each bound, that only a whole `done` is charged and once, and that no transcript reaches a log.
+// relay's frames, each bound, the audio a stream is charged (all of it on a whole `done`, else up to its last confirmed
+// word) settled once on every end, and that no transcript reaches a log.
 import http from 'node:http'
 import net from 'node:net'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,13 +11,13 @@ import { WebSocket } from 'ws'
 import { FakeDeepgram, waiter } from './deepgramLive.test-support.js'
 
 const m = vi.hoisted(() => ({
-  auth: vi.fn(), snapshot: vi.fn(), reserve: vi.fn(), commit: vi.fn(), record: vi.fn(),
+  auth: vi.fn(), snapshot: vi.fn(), reserve: vi.fn(), commit: vi.fn(), release: vi.fn(), record: vi.fn(),
   info: vi.fn(), warn: vi.fn(), error: vi.fn(),
 }))
 vi.mock('./ssoAuth.js', async (original) => ({ ...await original<typeof import('./ssoAuth.js')>(), authenticateAccessToken: m.auth }))
 vi.mock('./voiceQuota.js', async (original) => ({
   ...await original<typeof import('./voiceQuota.js')>(),
-  voiceQuotaService: { snapshotForUser: m.snapshot, reserveForUser: m.reserve, commit: m.commit },
+  voiceQuotaService: { snapshotForUser: m.snapshot, reserveForUser: m.reserve, commit: m.commit, release: m.release },
 }))
 vi.mock('./productUsage.js', () => ({ recordVoiceUsage: m.record }))
 vi.mock('../utils/logger.js', () => ({ logger: { info: m.info, warn: m.warn, error: m.error, debug: vi.fn() } }))
@@ -26,6 +27,7 @@ import { SsoAuthError } from './ssoAuth.js'
 import { VoiceQuotaExceededError, type VoiceQuotaSnapshot } from './voiceQuota.js'
 import { voiceIncrements } from './voiceUsage.js'
 import { useSharedRateCounter, voiceRateLimiter } from './rateLimit.js'
+import { drainAllSockets } from './wsServer.js'
 
 const USER = { sub: 'ken', email: 'ken@example.com', autonomousEnv: 'prod' as const, role: 'user' }
 const RESET_AT = '2026-12-19T00:00:00.000Z'
@@ -89,6 +91,11 @@ async function ready(query = 'lang=en&sr=16000') {
   return daemon
 }
 
+/** Sends [ms] of audio in 500 ms chunks, each once Deepgram has the one before. */
+async function speakMs(daemon: Daemon, ms: number): Promise<void> {
+  for (let t = 0; t < ms; t += 500) await speak(daemon, pcm(Math.min(500, ms - t)))
+}
+
 /** Sends [chunk] and waits until Deepgram has it. */
 async function speak(daemon: Daemon, chunk: Buffer): Promise<void> {
   const before = fake.frames.length
@@ -96,18 +103,47 @@ async function speak(daemon: Daemon, chunk: Buffer): Promise<void> {
   await fake.until(() => fake.frames.length > before)
 }
 
+/** The account's day, as lib/voiceQuota.ts keeps it: a pending reservation counts against it until it is released. */
+const bucket = { limitMs: Infinity, usedMs: 0, rows: new Map<string, { ms: number; status: 'pending' | 'committed' | 'released' }>() }
+function fakeQuota(): void {
+  bucket.limitMs = Infinity; bucket.usedMs = 0; bucket.rows.clear()
+  m.reserve.mockImplementation(async (_user: string, _env: string, id: string, ms: number) => {
+    const rounded = Math.max(1, Math.ceil(ms))
+    if (bucket.usedMs + rounded > bucket.limitMs) throw new VoiceQuotaExceededError(quota(0))
+    const usedMsBefore = bucket.usedMs
+    bucket.usedMs += rounded
+    bucket.rows.set(id, { ms: rounded, status: 'pending' })
+    return { state: 'reserved', usedMsBefore, snapshot: quota(1) }
+  })
+  m.commit.mockImplementation(async (id: string) => {
+    const row = bucket.rows.get(id)
+    if (row?.status === 'pending') row.status = 'committed'
+  })
+  m.release.mockImplementation(async (id: string) => {
+    const row = bucket.rows.get(id)
+    if (row?.status !== 'pending') return false
+    row.status = 'released'
+    bucket.usedMs -= row.ms
+    return true
+  })
+}
+/** One stream's reservations by their slice (`0`, `1`, … or `r`), as `<status> <ms>`. */
+const rows = () => Object.fromEntries([...bucket.rows].map(([id, r]) => [id.split('-').pop()!, `${r.status} ${r.ms}`]))
+const committedMs = () => [...bucket.rows.values()].filter((r) => r.status === 'committed').reduce((n, r) => n + r.ms, 0)
+
 const streamLines = () => m.info.mock.calls.filter((c) => c[0] === 'voice-stream').map((c) => c[1] as Record<string, unknown>)
 const allLogged = () => [...m.info.mock.calls, ...m.warn.mock.calls, ...m.error.mock.calls]
 
 beforeEach(async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+  // Date too, pinned mid-minute: the per-minute count must not roll into a new window between two streams of a test.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  vi.setSystemTime(new Date('2026-12-18T12:00:30.000Z'))
   vi.resetAllMocks()
   fake = await FakeDeepgram.start()
   deepgramUrl.mockImplementation(() => fake.url)
   m.auth.mockResolvedValue(USER)
   m.snapshot.mockResolvedValue(quota(1800))
-  m.reserve.mockResolvedValue({ state: 'reserved', usedMsBefore: 0, snapshot: quota(1799) })
-  m.commit.mockResolvedValue(undefined)
+  fakeQuota()
   m.record.mockResolvedValue(undefined)
 })
 afterEach(async () => {
@@ -218,14 +254,15 @@ describe('the relay', () => {
     expect(deepgramUrl).toHaveBeenCalledWith({ lang: 'en', sr: 48000 })
   })
 
-  it('close from the daemon closes Deepgram and charges nothing', async () => {
+  it('close from the daemon before any confirmed word closes Deepgram and charges nothing', async () => {
     const daemon = await ready()
     await speak(daemon, pcm(32))
     daemon.text({ type: 'close' })
     expect(await daemon.ended()).toBe(1000)
     await fake.until(() => fake.closed)
-    expect(m.reserve).not.toHaveBeenCalled()
-    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'closed', audioMs: 32 })])
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'closed', audioMs: 32 })]))
+    expect(rows()).toEqual({ 0: 'released 10000' })
+    expect(m.record).not.toHaveBeenCalled()
   })
 
   it('closes a stream 15 s without audio, with TOO_LONG', async () => {
@@ -240,8 +277,8 @@ describe('the relay', () => {
     expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'TOO_LONG' })
     expect(await daemon.ended()).toBe(1000)
     await fake.until(() => fake.closed)
-    expect(m.reserve).not.toHaveBeenCalled()
-    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'idle', code: 'TOO_LONG' })])
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'idle', code: 'TOO_LONG' })]))
+    expect(committedMs()).toBe(0)
   })
 
   it('stops a stream past 615 s of audio with TOO_LONG', async () => {
@@ -254,15 +291,27 @@ describe('the relay', () => {
     daemon.ws.send(chunk)
     expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'TOO_LONG' })
     expect(await daemon.ended()).toBe(1000)
-    expect(m.reserve).not.toHaveBeenCalled()
+    await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+    expect(Object.keys(rows())).toHaveLength(62)
+    expect(committedMs()).toBe(0)
   })
 
-  it('closes a frame over 16 KB (1009)', async () => {
+  it('closes a frame over 16 KB (1009), logged as BAD_AUDIO', async () => {
     const daemon = await ready()
     daemon.ws.send(Buffer.alloc(16 * 1024 + 1))
     expect(await daemon.ended()).toBe(1009)
     await fake.until(() => fake.closed)
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'error', code: 'BAD_AUDIO' })]))
     expect(m.reserve).not.toHaveBeenCalled()
+  })
+
+  it('logs any other socket error of the daemon\'s as dropped', async () => {
+    const daemon = await ready()
+    // A frame with a reserved opcode (3), masked and empty: not valid WebSocket.
+    ;(daemon.ws as unknown as { _socket: net.Socket })._socket.write(Buffer.from([0x83, 0x80, 0, 0, 0, 0]))
+    await daemon.ended()
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'dropped' })]))
+    expect(streamLines()[0].code).toBeUndefined()
   })
 
   it('answers BAD_AUDIO to a frame it does not know, and to audio before ready', async () => {
@@ -284,85 +333,182 @@ describe('the relay', () => {
     await new Promise<void>((resolve) => silent.close(() => resolve()))
   })
 
-  it('passes Deepgram\'s failure on as UPSTREAM_FAILED and charges nothing', async () => {
+  it('passes Deepgram\'s failure on as UPSTREAM_FAILED, charging only the confirmed audio', async () => {
     const daemon = await ready()
-    await speak(daemon, pcm(32))
+    await speakMs(daemon, 1_500)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 1 })
+    await daemon.frame('partial')
     fake.peer!.terminate()
     expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'UPSTREAM_FAILED' })
     expect(await daemon.ended()).toBe(1000)
-    expect(m.reserve).not.toHaveBeenCalled()
-    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'error', code: 'UPSTREAM_FAILED' })])
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'error', code: 'UPSTREAM_FAILED' })]))
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
   })
 
-  it('a finalize Deepgram does not answer in 2 s ends in a partial done, charged nothing', async () => {
+  it('a finalize Deepgram does not answer in 2 s ends in a partial done, charging only the confirmed audio', async () => {
     const daemon = await ready()
-    await speak(daemon, pcm(32))
-    fake.results({ text: 'open a', isFinal: true })
+    await speakMs(daemon, 1_500)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 1 })
     await daemon.frame('partial')
     daemon.text({ type: 'finalize' })
     await fake.until(() => fake.texts().length === 1)
     vi.advanceTimersByTime(2_000)
     expect(await daemon.frame('done')).toEqual({ type: 'done', text: 'open a', ms: expect.any(Number), partial: true })
     expect(await daemon.ended()).toBe(1000)
-    expect(m.reserve).not.toHaveBeenCalled()
-    expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'partial' })])
+    await vi.waitFor(() => expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'partial' })]))
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
+    expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), voiceIncrements('dial', 0, 1000, 0))
   })
 })
 
 describe('metering', () => {
-  async function wholeDone(text: string, audio = pcm(64)) {
-    const daemon = await ready()
-    await speak(daemon, audio)
+  const settled = () => vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+
+  async function finalized(daemon: Daemon, text: string) {
     daemon.text({ type: 'finalize' })
     await fake.until(() => fake.texts().length === 1)
     fake.results({ text, isFinal: true, fromFinalize: true })
     const done = await daemon.frame('done')
     await daemon.ended()
-    await vi.waitFor(() => expect(streamLines()).toHaveLength(1))
+    await settled()
     return done
   }
 
-  it('charges a whole done its exact audio, once: reserve, commit, then the dial\'s usage', async () => {
-    m.reserve.mockResolvedValue({ state: 'reserved', usedMsBefore: 59_990, snapshot: quota(1700) })
-    const done = await wholeDone(WORDS)
-    expect(m.reserve).toHaveBeenCalledTimes(1)
-    const [user, env, uploadId, ms] = m.reserve.mock.calls[0]
-    expect([user, env, ms]).toEqual(['ken', 'prod', 64])
-    expect(uploadId).toMatch(/^stream-[0-9a-f-]{36}$/)
-    expect(m.commit).toHaveBeenCalledTimes(1)
-    expect(m.commit).toHaveBeenCalledWith(uploadId)
+  it('reserves a 10 s slice as the audio enters it, held pending while the stream runs, settled at its end', async () => {
+    const daemon = await ready()
+    await speak(daemon, pcm(32))
+    await vi.waitFor(() => expect(rows()).toEqual({ 0: 'pending 10000' }))
+    await speakMs(daemon, 10_000)
+    await vi.waitFor(() => expect(rows()).toEqual({ 0: 'pending 10000', 1: 'pending 10000' }))
+    expect(m.reserve.mock.calls.map((c) => c.slice(0, 2).concat(c[3]))).toEqual([['ken', 'prod', 10_000], ['ken', 'prod', 10_000]])
+    expect(m.reserve.mock.calls[0][2]).toMatch(/^stream-[0-9a-f-]{36}-0$/)
+    expect(m.commit).not.toHaveBeenCalled()
+    await finalized(daemon, WORDS)
+    // A whole done: all 10,032 ms. Slice 0 is inside it, slice 1 straddles its end and becomes the exact rest.
+    expect(rows()).toEqual({ 0: 'committed 10000', 1: 'released 10000', r: 'committed 32' })
+    expect(committedMs()).toBe(10_032)
+  })
+
+  it('charges a whole done its exact audio, then the dial\'s usage once', async () => {
+    const daemon = await ready()
+    await speak(daemon, pcm(64))
+    const done = await finalized(daemon, WORDS)
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 64' })
     expect(m.record).toHaveBeenCalledTimes(1)
-    expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), voiceIncrements('dial', 59_990, 64, done.ms as number))
-    expect(m.reserve.mock.invocationCallOrder[0]).toBeLessThan(m.commit.mock.invocationCallOrder[0])
-    expect(m.commit.mock.invocationCallOrder[0]).toBeLessThan(m.record.mock.invocationCallOrder[0])
+    expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), voiceIncrements('dial', 0, 64, done.ms as number))
     expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done' })])
   })
 
   it('charges an empty whole done too, as the clip route does', async () => {
-    const done = await wholeDone('')
-    expect(done).toEqual({ type: 'done', text: '', ms: expect.any(Number) })
-    expect(m.reserve).toHaveBeenCalledTimes(1)
-    expect(m.commit).toHaveBeenCalledTimes(1)
+    const daemon = await ready()
+    await speak(daemon, pcm(64))
+    expect(await finalized(daemon, '')).toEqual({ type: 'done', text: '', ms: expect.any(Number) })
+    expect(committedMs()).toBe(64)
   })
 
-  it('stops a stream mid-way past what was left today, with DAILY_VOICE_LIMIT_REACHED and resetAt', async () => {
-    m.snapshot.mockResolvedValue(quota(1))
+  for (const [how, leave] of [
+    ['closes', (d: Daemon) => d.text({ type: 'close' })],
+    ['sends a frame it does not know', (d: Daemon) => d.text({ type: 'shout' })],
+    ['drops its socket', (d: Daemon) => d.ws.terminate()],
+  ] as const) {
+    it(`a daemon that takes the confirmed words and ${how} pays up to the last one's end`, async () => {
+      const daemon = await ready()
+      await speakMs(daemon, 12_000)
+      fake.results({ text: 'open a pull', isFinal: true, start: 0, duration: 4 })
+      fake.results({ text: 'request', isFinal: true, start: 4, duration: 7.5 })
+      fake.results({ text: 'for the', start: 11.5, duration: 0.5 })
+      await daemon.until(() => daemon.frames.filter((f) => f.type === 'partial').length === 3)
+      await vi.waitFor(() => expect(Object.keys(rows())).toHaveLength(2))
+      leave(daemon)
+      await daemon.ended()
+      await settled()
+      expect(rows()).toEqual({ 0: 'committed 10000', 1: 'released 10000', r: 'committed 1500' })
+      expect(m.record).toHaveBeenCalledTimes(1)
+      expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), voiceIncrements('dial', 0, 11_500, 0))
+    })
+  }
+
+  it('two streams on a nearly spent account stop at the limit: the second\'s slice is refused', async () => {
+    bucket.limitMs = 15_000
+    const first = await ready()
+    await speak(first, pcm(32))
+    await vi.waitFor(() => expect(bucket.usedMs).toBe(10_000))
+    const second = await ready()
+    await speak(second, pcm(32))
+    expect(await second.frame('error')).toEqual({ type: 'error', code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: RESET_AT })
+    expect(await second.ended()).toBe(1000)
+    expect(bucket.usedMs).toBe(10_000)
+    expect(first.frames.map((f) => f.type)).toEqual(['ready'])
+  })
+
+  it('stops a stream whose next slice the day cannot hold, charging its confirmed audio', async () => {
+    bucket.limitMs = 15_000
     const daemon = await ready()
-    await speak(daemon, pcm(500))
-    await speak(daemon, pcm(500))
-    expect(daemon.frames.map((f) => f.type)).toEqual(['ready'])
-    daemon.ws.send(pcm(32))
+    await speakMs(daemon, 6_000)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 2 })
+    await daemon.frame('partial')
+    await speakMs(daemon, 4_500)
     expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'DAILY_VOICE_LIMIT_REACHED', resetAt: RESET_AT })
     expect(await daemon.ended()).toBe(1000)
-    expect(fake.frames.filter((f) => f.binary)).toHaveLength(2)
-    expect(m.reserve).not.toHaveBeenCalled()
+    await settled()
+    expect(streamLines()[0]).toMatchObject({ outcome: 'error', code: 'DAILY_VOICE_LIMIT_REACHED' })
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 2000' })
   })
 
-  it('a reserve refused at done still sends done, charges nothing and logs quota_race', async () => {
-    m.reserve.mockRejectedValue(new VoiceQuotaExceededError(quota(0)))
-    const done = await wholeDone(WORDS)
+  it('stops a stream with VOICE_QUOTA_UNAVAILABLE when a slice cannot be reserved', async () => {
+    const reserve = m.reserve.getMockImplementation()!
+    m.reserve.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[2]).endsWith('-1')) throw new Error('mongo down')
+      return reserve(...args)
+    })
+    const daemon = await ready()
+    await speakMs(daemon, 10_500)
+    expect(await daemon.frame('error')).toEqual({ type: 'error', code: 'VOICE_QUOTA_UNAVAILABLE' })
+    expect(await daemon.ended()).toBe(1000)
+    await settled()
+    expect(rows()).toEqual({ 0: 'released 10000' })
+    expect(m.error).toHaveBeenCalledWith('voice-stream: daily voice quota unavailable', expect.objectContaining({ user: 'ken' }))
+  })
+
+  it('settles once though the stream ends more than one way', async () => {
+    const daemon = await ready()
+    await speak(daemon, pcm(64))
+    await finalized(daemon, WORDS)
+    daemon.ws.terminate()
+    const drained = drainAllSockets(0)
+    await vi.advanceTimersByTimeAsync(0)
+    await drained
+    expect(m.release).toHaveBeenCalledTimes(1)
+    expect(m.commit).toHaveBeenCalledTimes(1)
+    expect(m.record).toHaveBeenCalledTimes(1)
+    expect(streamLines()).toHaveLength(1)
+  })
+
+  it('settles a stream the server shuts down, charging its confirmed audio', async () => {
+    const daemon = await ready()
+    await speakMs(daemon, 1_500)
+    fake.results({ text: 'open a', isFinal: true, start: 0, duration: 1 })
+    await daemon.frame('partial')
+    const drained = drainAllSockets(0)
+    await vi.advanceTimersByTimeAsync(0)
+    await drained
+    expect(await daemon.ended()).toBe(1012)
+    await settled()
+    expect(streamLines()[0]).toMatchObject({ outcome: 'dropped' })
+    expect(rows()).toEqual({ 0: 'released 10000', r: 'committed 1000' })
+  })
+
+  it('a rest the day refuses at the end still sends done, and logs quota_race', async () => {
+    const reserve = m.reserve.getMockImplementation()!
+    m.reserve.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[2]).endsWith('-r')) throw new VoiceQuotaExceededError(quota(0))
+      return reserve(...args)
+    })
+    const daemon = await ready()
+    await speak(daemon, pcm(64))
+    const done = await finalized(daemon, WORDS)
     expect(done.text).toBe(WORDS)
-    expect(m.commit).not.toHaveBeenCalled()
+    expect(rows()).toEqual({ 0: 'released 10000' })
     expect(m.record).not.toHaveBeenCalled()
     expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'quota_race' })])
   })
