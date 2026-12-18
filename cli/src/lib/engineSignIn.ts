@@ -259,9 +259,10 @@ function executable(path: string): boolean {
 }
 
 /** A login under way: its process, how it is ended ([endLogin]), and for Claude Code, the localhost page its BROWSER
- *  wrote (#5390, #5460). `opens`: it opens its page in this computer's browser by itself. */
+ *  wrote (#5390, #5460). `opens`: it opens its page in this computer's browser by itself. `end` answers for one that is
+ *  asked to end ([endCodex]): whether it did. */
 export interface EngineLogin {
-  child: ChildProcess; end: () => void; page?: () => string | null; done: () => void; opens?: true
+  child: ChildProcess; end: () => void | Promise<boolean>; page?: () => string | null; done: () => void; opens?: true
 }
 
 /** Where a login signs in: an added account's folder, as it was linked. `device`: by Codex's one-time code. */
@@ -272,14 +273,35 @@ export interface LoginAt { home: string; device?: true }
 const folderEnvironment = (engine: SignInEngine, home: string | undefined): NodeJS.ProcessEnv | undefined =>
   home === undefined ? undefined : { [engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: home }
 
-/** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process, and the job Node starts it
- *  in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper (npm's codex.js
- *  runs codex.exe), with its login server on 127.0.0.1, ends with it only where that wrapper ties it so. So its whole
- *  tree is ended (lib/windows/endChildTree.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`) and as
- *  cable/hosts/orca.ts ends its watch (#5390). */
-function endLogin(child: ChildProcess): void {
-  if (process.platform !== 'win32') child.kill('SIGKILL')
-  else void endChildTree(child)
+/** How long a Codex that is asked to end has. */
+const CODEX_ENDS_MS = 5_000
+
+/** Asks [child], a Codex login, to end, and answers once it has: true; or false once it was killed for not doing so in
+ *  time. From npm it is a wrapper whose child is the login: a SIGKILL ended the wrapper alone, and the login went on, its
+ *  port held, and signed the account in after a cancel. SIGTERM is what the wrapper passes on (@openai/codex 0.179.0's
+ *  bin/codex.js). `close` comes once nothing holds the login's output, so its child is gone too (#5661). */
+const endCodex = (child: ChildProcess): Promise<boolean> => new Promise((answer) => {
+  const late = setTimeout(() => {
+    child.kill('SIGKILL')
+    answer(false)
+  }, CODEX_ENDS_MS)
+  child.once('close', () => {
+    clearTimeout(late)
+    answer(true)
+  })
+  child.kill('SIGTERM')
+})
+
+/** Ends [child], a login of [engine] that runs. Claude Code's is one process from npm too, as its install puts the program
+ *  itself in place (@anthropic-ai/claude-code 2.1.352). On Windows a kill is TerminateProcess of that one process, and the
+ *  job Node starts it in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper
+ *  (npm's codex.js runs codex.exe), with its login server on 127.0.0.1, ends with it only where that wrapper ties it so. So
+ *  its whole tree is ended (lib/windows/endChildTree.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`)
+ *  and as cable/hosts/orca.ts ends its watch (#5390). */
+function endLogin(engine: SignInEngine, child: ChildProcess): void | Promise<boolean> {
+  if (process.platform === 'win32') void endChildTree(child)
+  else if (engine === 'codex') return endCodex(child)
+  else child.kill('SIGKILL')
 }
 
 /** Who the person signs in to, for what is said to them. */
@@ -319,6 +341,8 @@ interface Job {
   rest?: AwakeTimeout
   /** Its process ended, was ended here, or could not start. */
   over: boolean
+  /** It was asked to end here: settled once it is gone, or was killed. */
+  ending?: Promise<void>
   /** The redirect's replay failed or timed out: the login's own exit says whether it took all the same. */
   undelivered?: boolean
 }
@@ -455,13 +479,16 @@ export class EngineSignIns {
     return true
   }
 
-  /** Cancels [job], unless it has ended or is being taken. Answers how it stands. */
-  private cancel(job: Job): Json {
-    if (job.over || beingTaken(job)) return job.result
-    job.result = CANCELLED
-    // Its 60 s are awake time, and its 15 minutes are not: spent by a sleep, they would end it at the wake.
-    clearTimeout(job.timer)
-    if (!job.renews) this.end(job)
+  /** Cancels [job], unless it has ended or is being taken. Answers how it stands, once one asked to end is gone: what
+   *  comes next, as the account's sign-out, finds no login of it at work. */
+  private async cancel(job: Job): Promise<Json> {
+    if (!job.over && !beingTaken(job)) {
+      job.result = CANCELLED
+      // Its 60 s are awake time, and its 15 minutes are not: spent by a sleep, they would end it at the wake.
+      clearTimeout(job.timer)
+      if (!job.renews) this.end(job)
+    }
+    await job.ending
     return job.result
   }
 
@@ -472,7 +499,8 @@ export class EngineSignIns {
     job.rest?.cancel()
     this.beside.delete(job.id)
     if (job.over) return
-    if (runs(job)) job.login.end()
+    const ending = runs(job) ? job.login.end() : undefined
+    if (ending) job.ending = ending.then((ended) => { if (!ended) this.log(`[engine-sign-in] ${job.engine} · did not end · killed`) })
     job.over = true
     job.login.done()
   }
@@ -557,6 +585,8 @@ export class EngineSignIns {
     })
     child.on('close', (status) => {
       ended()
+      // Asked to end, it says nothing of the sign-in: npm's wrapper of Codex 0.160.0 then ends with 0 (#5661).
+      if (job.ending) return
       // Signed in, whatever the replay of its redirect said on the way.
       if (status === 0) {
         // The harness waiting on its first-run screens starts again past them (the phone restarts it).
@@ -626,7 +656,7 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // webbrowser crate reads it too, are not a Harness platform, and the printed page still works there (#5390).
   if (engine === 'codex' && platform !== 'linux') {
     const child = spawn()
-    return { child, end: () => endLogin(child), done: () => {}, ...(at?.device ? {} : { opens: true as const }) }
+    return { child, end: () => endLogin(engine, child), done: () => {}, ...(at?.device ? {} : { opens: true as const }) }
   }
   const folder = mkdtempSync(join(tmpdir(), `harness-${engine}-sign-in-`))
   const page = join(folder, 'page'), browser = join(folder, platform === 'win32' ? 'browser.cmd' : 'browser')
@@ -648,7 +678,7 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   }
   return {
     child,
-    end: () => endLogin(child),
+    end: () => endLogin(engine, child),
     ...(engine === 'claude' ? { page: () => { try { return browserPageOf(readFileSync(page, 'utf8'), platform) } catch { return null } } } : {}),
     done,
   }
