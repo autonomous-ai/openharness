@@ -26,17 +26,25 @@ class CloseChildrenResult {
   final List<String> notKept;
 }
 
-/// Before a close that stops [targets]. Each computer is asked once, together.
-/// With no children, or only older computers (null): `none`, no dialog.
-/// Otherwise, an unchecked answer included, the dialog opens at once. The
-/// other computers' counts fill in as they answer. Only keeps before it
-/// returns.
-Future<CloseChildrenResult> warnChildren(
-  BuildContext context,
+/// A close's first answers, read before anything holds the screen: the live
+/// agents it stops and each of their computers' answers.
+class ChildrenWarning {
+  const ChildrenWarning._(this.parents, this.answers);
+  final List<(String machineId, Agent agent)> parents;
+  final Map<String, ChildrenAnswer> answers;
+}
+
+/// What holds the screen while a close's prompts are open (the workspace's
+/// dialog hold). It runs them, or does not when the screen is already held.
+typedef PromptHold = Future<void> Function(Future<void> Function() prompts);
+
+/// Before a close that stops [targets]: each computer is asked once,
+/// together. Null when nothing warns: no children, or only older computers.
+/// Asked before the prompt's hold, so the terminal keeps its keys meanwhile.
+Future<ChildrenWarning?> askChildrenWarning(
   AppNotifier app,
-  List<(String machineId, Agent agent)> targets, {
-  AppKeymap? keymap,
-}) async {
+  List<(String machineId, Agent agent)> targets,
+) async {
   // A stopped harness's close stops nothing, so it closes no children.
   final parents = [
     for (final target in targets)
@@ -54,17 +62,29 @@ Future<CloseChildrenResult> warnChildren(
   final answers = <String, ChildrenAnswer>{
     for (final (i, machineId) in ids.keys.indexed) machineId: ?asked[i],
   };
-  if (!answers.values.any((answer) => answer.any)) {
-    return const CloseChildrenResult(CloseChildren.none);
-  }
+  if (!answers.values.any((answer) => answer.any)) return null;
+  return ChildrenWarning._(parents, answers);
+}
+
+/// Opens [warning] at once, an unchecked answer included; the other
+/// computers' counts fill in as they answer. Only keeps before it returns.
+Future<CloseChildrenResult> showChildrenWarning(
+  BuildContext context,
+  AppNotifier app,
+  ChildrenWarning warning, {
+  AppKeymap? keymap,
+}) async {
   // Children never close without a warning: with nowhere to show it, the
   // close does not go on.
   final chosen = context.mounted
       ? await showTerminalPrompt<CloseChildrenResult>(
           context,
           keymap: keymap,
-          builder: (_) =>
-              CloseChildrenPrompt(app: app, parents: parents, answers: answers),
+          builder: (_) => CloseChildrenPrompt(
+            app: app,
+            parents: warning.parents,
+            answers: warning.answers,
+          ),
         )
       : null;
   final result = chosen ?? const CloseChildrenResult(CloseChildren.cancel);
@@ -72,7 +92,7 @@ Future<CloseChildrenResult> warnChildren(
   return result;
 }
 
-/// The warning itself; [warnChildren] opens it. Public for the elements
+/// The warning itself; [showChildrenWarning] opens it. Public for the elements
 /// gallery, which draws it with its answers given.
 class CloseChildrenPrompt extends StatefulWidget {
   const CloseChildrenPrompt({

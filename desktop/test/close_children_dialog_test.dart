@@ -106,8 +106,12 @@ Future<CloseChildrenResult? Function()> _warn(
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () async =>
-                result = await warnChildren(context, app, targets),
+            onPressed: () async {
+              final warning = await askChildrenWarning(app, targets);
+              result = warning == null || !context.mounted
+                  ? const CloseChildrenResult(CloseChildren.none)
+                  : await showChildrenWarning(context, app, warning);
+            },
             child: const Text('close'),
           ),
         ),

@@ -2871,12 +2871,21 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// or kept as the person picks (#5704). False when the person cancelled, or
   /// when the warning could not open: children never close without it.
   Future<bool> _warnChildren(List<(String, Agent)> targets) async {
-    CloseChildrenResult? result;
+    final warning = await askChildrenWarning(app, targets);
+    if (warning == null) return true;
+    if (!mounted) return false;
+    var chosen = const CloseChildrenResult(CloseChildren.cancel);
+    // Held only once the count is in, so the terminal keeps its keys while
+    // it is asked.
     await _dialog(() async {
-      result = await warnChildren(context, app, targets, keymap: _keymap);
+      chosen = await showChildrenWarning(
+        context,
+        app,
+        warning,
+        keymap: _keymap,
+      );
     }, restoreEntry: false);
-    final chosen = result;
-    if (chosen == null || chosen.choice == CloseChildren.cancel) return false;
+    if (chosen.choice == CloseChildren.cancel) return false;
     if (chosen.notKept.isNotEmpty) {
       _showPaneActionHint(chosen.notKept.join(' '));
     }
@@ -3093,14 +3102,16 @@ class _SwarmScreenState extends State<SwarmScreen> {
               .firstOrNull;
   }
 
-  Future<void> _editAgent({bool stop = false}) => _dialog(() async {
+  Future<void> _editAgent({bool stop = false}) async {
+    // Stop asks what the harness started before it holds the screen (#5704).
+    if (_dialogOpen || _spokenPaletteOpen) return;
     final pane = app.focusedPane;
-    if (pane == null) return;
-    final machine = app.stateOf(pane.machineId);
-    final agent = machine?.agents
-        .where((agent) => agent.id == pane.agentId)
-        .firstOrNull;
-    if (agent == null || machine!.machine.isShared) return;
+    final agent = _focusedAgent;
+    if (pane == null ||
+        agent == null ||
+        app.stateOf(pane.machineId)!.machine.isShared) {
+      return;
+    }
     if (stop) {
       await confirmDeleteAgent(
         context,
@@ -3110,44 +3121,49 @@ class _SwarmScreenState extends State<SwarmScreen> {
         agent.displayName,
         engine: agent.engine,
         keymap: _keymap,
+        hold: _dialog,
       );
       return;
     }
-    await showAgentRenameDialog(
-      context,
-      app,
-      pane.machineId,
-      agent.id,
-      agent.displayName,
-      keymap: _keymap,
+    await _dialog(
+      () => showAgentRenameDialog(
+        context,
+        app,
+        pane.machineId,
+        agent.id,
+        agent.displayName,
+        keymap: _keymap,
+      ),
     );
-  });
+  }
 
   /// Delete Harness: the focused pane's harness, or the row selected in Open
   /// Harness, running or stopped. Stop keeps a conversation to reopen; this
   /// is how one leaves the list. A running terminal has no conversation for
   /// Delete to add to Stop; a stopped one has only its record, which Delete
   /// takes out of the list.
-  Future<void> _deleteHarness(String machineId, String agentId) =>
-      _dialog(() async {
-        final machine = app.stateOf(machineId);
-        final agent = machine?.agents
-            .where((agent) => agent.id == agentId)
-            .firstOrNull;
-        if (agent == null || machine!.machine.isShared) return;
-        if (AppNotifier.purgeRefusal(agent) case final refusal?) {
-          _showPaneActionHint(refusal);
-          return;
-        }
-        await confirmDeleteHarness(
-          context,
-          app,
-          machineId,
-          agentId,
-          agent.displayName,
-          keymap: _keymap,
-        );
-      });
+  Future<void> _deleteHarness(String machineId, String agentId) async {
+    if (_dialogOpen || _spokenPaletteOpen) return;
+    final machine = app.stateOf(machineId);
+    final agent = machine?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    if (agent == null || machine!.machine.isShared) return;
+    if (AppNotifier.purgeRefusal(agent) case final refusal?) {
+      _showPaneActionHint(refusal);
+      return;
+    }
+    // What it started is asked before the screen is held (#5704).
+    await confirmDeleteHarness(
+      context,
+      app,
+      machineId,
+      agentId,
+      agent.displayName,
+      keymap: _keymap,
+      hold: _dialog,
+    );
+  }
 
   /// ⌘⇧E — the focused pane's harness starts again where it is. Same routing
   /// as [_cloneAgent]: gated everywhere but the native menu's fallback path,

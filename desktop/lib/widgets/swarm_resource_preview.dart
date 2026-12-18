@@ -723,12 +723,17 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
     unawaited(
       _run(() async {
         try {
-          // A harness that started others warns first (#5704).
-          final warned = await _modal(
-            () => warnChildren(context, app, [
-              (session.machineId, session.agent),
-            ]),
-          );
+          // A harness that started others warns first (#5704), counted
+          // before the warning holds the screen.
+          final warning = await askChildrenWarning(app, [
+            (session.machineId, session.agent),
+          ]);
+          if (!mounted) return null;
+          final warned = warning == null
+              ? const CloseChildrenResult(CloseChildren.none)
+              : await _modal(
+                  () => showChildrenWarning(context, app, warning),
+                );
           if (warned.choice == CloseChildren.cancel) return null;
           final error = await app.pauseAgent(
             session.machineId,

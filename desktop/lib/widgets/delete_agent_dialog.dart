@@ -16,7 +16,8 @@ import 'terminal_prompt.dart';
 /// Explicit Stop ends the running process across its views.
 /// Requests remain with the model if this prompt is dismissed.
 /// A harness that started others warns first (#5704); its choice stands for
-/// Stop's confirmation, so the prompt then opens already stopping.
+/// Stop's confirmation, so the prompt then opens already stopping. [hold]
+/// holds the screen for the prompts only, once the count is in.
 Future<void> confirmDeleteAgent(
   BuildContext context,
   AppNotifier notifier,
@@ -25,6 +26,7 @@ Future<void> confirmDeleteAgent(
   String name, {
   String? engine,
   AppKeymap? keymap,
+  PromptHold? hold,
 }) async {
   final agent = notifier
       .stateOf(machineId)
@@ -32,26 +34,37 @@ Future<void> confirmDeleteAgent(
       .where((agent) => agent.id == agentId)
       .firstOrNull;
   // A stop already under way was warned about when it started.
-  final warned =
+  final warning =
       agent == null || notifier.pendingAgentStop(machineId, agentId) != null
-      ? const CloseChildrenResult(CloseChildren.none)
-      : await warnChildren(context, notifier, [
-          (machineId, agent),
-        ], keymap: keymap);
-  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
-  await showTerminalPrompt<void>(
-    context,
-    keymap: keymap,
-    builder: (_) => _StopAgentPrompt(
-      notifier: notifier,
-      machineId: machineId,
-      agentId: agentId,
-      name: name,
-      terminal: isTerminalEngine(engine),
-      confirmed: warned.choice != CloseChildren.none,
-      notKept: warned.notKept,
-    ),
-  );
+      ? null
+      : await askChildrenWarning(notifier, [(machineId, agent)]);
+  if (!context.mounted) return;
+  Future<void> prompts() async {
+    final warned = warning == null
+        ? const CloseChildrenResult(CloseChildren.none)
+        : await showChildrenWarning(
+            context,
+            notifier,
+            warning,
+            keymap: keymap,
+          );
+    if (warned.choice == CloseChildren.cancel || !context.mounted) return;
+    await showTerminalPrompt<void>(
+      context,
+      keymap: keymap,
+      builder: (_) => _StopAgentPrompt(
+        notifier: notifier,
+        machineId: machineId,
+        agentId: agentId,
+        name: name,
+        terminal: isTerminalEngine(engine),
+        confirmed: warned.choice != CloseChildren.none,
+        notKept: warned.notKept,
+      ),
+    );
+  }
+
+  await (hold == null ? prompts() : hold(prompts));
 }
 
 class _StopAgentPrompt extends StatefulWidget {

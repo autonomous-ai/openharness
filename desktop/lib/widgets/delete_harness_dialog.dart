@@ -17,7 +17,8 @@ import 'terminal_prompt.dart';
 /// keeps leaves the dialog open on `Deleted.` and why. Stop keeps the
 /// conversation to reopen; this is how a harness leaves Open Harness. Running
 /// or stopped alike. A running harness that started others warns first
-/// (#5704); this prompt still follows, as it erases the conversation.
+/// (#5704); this prompt still follows, as it erases the conversation. [hold]
+/// holds the screen for the prompts only, once the count is in.
 Future<void> confirmDeleteHarness(
   BuildContext context,
   AppNotifier notifier,
@@ -25,29 +26,41 @@ Future<void> confirmDeleteHarness(
   String agentId,
   String name, {
   AppKeymap? keymap,
+  PromptHold? hold,
 }) async {
   final agent = notifier
       .stateOf(machineId)
       ?.agents
       .where((agent) => agent.id == agentId)
       .firstOrNull;
-  final warned = agent == null
-      ? const CloseChildrenResult(CloseChildren.none)
-      : await warnChildren(context, notifier, [
-          (machineId, agent),
-        ], keymap: keymap);
-  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
-  await showTerminalPrompt<void>(
-    context,
-    keymap: keymap,
-    builder: (_) => _DeleteHarnessPrompt(
-      notifier: notifier,
-      machineId: machineId,
-      agentId: agentId,
-      name: name,
-      notKept: warned.notKept,
-    ),
-  );
+  final warning = agent == null
+      ? null
+      : await askChildrenWarning(notifier, [(machineId, agent)]);
+  if (!context.mounted) return;
+  Future<void> prompts() async {
+    final warned = warning == null
+        ? const CloseChildrenResult(CloseChildren.none)
+        : await showChildrenWarning(
+            context,
+            notifier,
+            warning,
+            keymap: keymap,
+          );
+    if (warned.choice == CloseChildren.cancel || !context.mounted) return;
+    await showTerminalPrompt<void>(
+      context,
+      keymap: keymap,
+      builder: (_) => _DeleteHarnessPrompt(
+        notifier: notifier,
+        machineId: machineId,
+        agentId: agentId,
+        name: name,
+        notKept: warned.notKept,
+      ),
+    );
+  }
+
+  await (hold == null ? prompts() : hold(prompts));
 }
 
 class _DeleteHarnessPrompt extends StatefulWidget {
