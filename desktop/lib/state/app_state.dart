@@ -20936,6 +20936,41 @@ class AppNotifier extends ChangeNotifier {
     ];
   }
 
+  /// The clones [ops] name to be placed: added, or in a seeded tab.
+  static Set<String> _clonesPlacedBy(Iterable<Map<String, dynamic>> ops) => {
+    for (final op in ops)
+      for (final clone in [
+        if (op['op'] == 'clone.add') op,
+        if (op['op'] == 'seed')
+          for (final tab in op['tabs'] as List)
+            ...?(tab as Map)['clones'] as List?,
+      ])
+        deskCloneKey('${clone['machineId']}', '${clone['creationId']}'),
+  };
+
+  /// Every clone op leaves the queue, a removal or a move too (one alone would
+  /// have the rest refused again), and the clones of a seeded tab. The tiles
+  /// they were to place stay this window's ([_keepCloneTiles]).
+  void _deskQueueWithoutClones() {
+    _keepCloneTiles(_clonesPlacedBy(_desk.pending));
+    final rest = [
+      for (final op in _desk.pending)
+        if (op['op'] == 'seed')
+          {
+            ...op,
+            'tabs': [
+              for (final tab in op['tabs'] as List)
+                {...tab as Map<String, dynamic>}..remove('clones'),
+            ],
+          }
+        else if (!'${op['op']}'.startsWith('clone.'))
+          op,
+    ];
+    _desk.pending
+      ..clear()
+      ..addAll(rest);
+  }
+
   /// [batch], refused for good with [status], leaves the queue. The desk is
   /// read again, which puts the refused change back as the desk has it on
   /// screen, and what queued behind it is sent.
@@ -20943,7 +20978,6 @@ class AppNotifier extends ChangeNotifier {
     List<Map<String, dynamic>> batch,
     int status,
   ) async {
-    _deskSent(batch);
     _desk.failures = 0;
     _deskRetry?.cancel();
     _deskRetry = null;
@@ -20965,14 +20999,13 @@ class AppNotifier extends ChangeNotifier {
       _deskWriteRefusals.add(null);
     }
     // A backend without clone tiles refuses the whole write for one: the
-    // rest, which may be the tile's own new tab, goes again without it.
-    final clones = _clonesAddedBy(batch);
-    if (clones.isNotEmpty) {
-      _desk.pending.insertAll(0, batch);
-      _keepCloneTiles(clones);
+    // rest, which may be the tile's own new tab, goes again without any.
+    if (_clonesPlacedBy(batch).isNotEmpty) {
+      _deskQueueWithoutClones();
       await _deskFlush();
       return;
     }
+    _deskSent(batch);
     if (_desk.rememberRefused(batch)) {
       appLog.warn(
         'desk',
