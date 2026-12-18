@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
-import { engineAccount, type EngineStatusRun } from './engineAccount.js'
+import { claudeStatus, engineAccount, type EngineStatusRun } from './engineAccount.js'
 import type { EngineProcess, EngineStart } from './engineProcess.js'
 import { resetLoginShellEnvironmentCache } from './loginShellEnv.js'
 import { WindowsProgramRefused } from './windows/program.js'
@@ -103,6 +103,29 @@ describe('engineAccount', () => {
     writeFileSync(join(helper, '.claude', 'settings.json'), JSON.stringify({ apiKeyHelper: '~/bin/key' }))
     expect((await engineAccount('claude', { home: helper, env: {}, run: asked.run })).signedIn).toBe(true)
     expect(asked.calls).toEqual([])
+  })
+
+  // Each names another address or service for Claude Code and is no sign-in, so a person signed out is still told so.
+  it.each(['ANTHROPIC_BASE_URL', 'CLAUDE_CODE_USE_MANTLE', 'CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD', 'CLAUDE_CODE_USE_FOUNDRY',
+    'CLAUDE_CODE_USE_ANTHROPIC_AWS', 'CLAUDE_CODE_USE_GATEWAY'])('leaves the answer to Claude Code with %s in the environment', async (name) => {
+    for (const claude of [true, false, null]) {
+      const asked = cli({ claude })
+      expect((await engineAccount('claude', { home: home(), env: { [name]: '1' }, run: asked.run })).signedIn).toBe(claude)
+      expect(asked.calls).toHaveLength(1)
+    }
+  })
+
+  it('gives who Claude Code is signed in as by the fields it names, and no other', async () => {
+    const said = { loggedIn: true, authMethod: 'claude.ai', email: 'a@example.invalid', orgId: 'org-1', orgName: 'Example Org',
+      storedLoginOrganizationUuid: 'org-1', subscriptionType: 'max' }
+    const asked = cli({ claude: JSON.stringify({ ...said, configDirectory: '/made/up', token: 'made-up' }) })
+    expect(await claudeStatus({ PATH: '/bin' }, { run: asked.run })).toEqual(said)
+    expect(asked.calls).toEqual([{ engine: 'claude', args: ['auth', 'status', '--json'], env: { PATH: '/bin' } }])
+    const none = { authMethod: null, email: null, orgId: null, orgName: null, storedLoginOrganizationUuid: null, subscriptionType: null }
+    expect(await claudeStatus({}, { run: cli({ claude: '{"loggedIn":false,"email":7,"orgId":""}' }).run })).toEqual({ loggedIn: false, ...none })
+    for (const claude of [null, 'not json', 'null', '{"email":"a@example.invalid"}']) {
+      expect(await claudeStatus({}, { run: cli({ claude }).run })).toBeNull()
+    }
   })
 
   it('takes an apiKeyHelper from a settings.json saved with a BOM, as Windows PowerShell 5 writes it', async () => {
