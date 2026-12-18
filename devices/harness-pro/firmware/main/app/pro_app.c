@@ -220,6 +220,7 @@ static bool perform(const pod_out_t *o)
     // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
     case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
     case POD_FX_NEEDS_PICK: return pick_effect(o->row, o->agent);
+    case POD_FX_ASK:
     case POD_FX_NONE: break;
     }
     return true;
@@ -749,6 +750,17 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     pod_ui_clarify_result(&s_pod, id, request, ok, message, ms());
     settle((pod_out_t){0});
     leave();
+}
+
+// ---- the two asks (#5643) ------------------------------------------------------------------------------
+
+void pro_app_asks_on(bool on) { (void)on; }
+
+void pro_app_ask_done(const char *agent, const char *ask, bool ok)
+{
+    (void)agent;
+    (void)ask;
+    (void)ok;
 }
 
 // ---- the wall clock ---------------------------------------------------------------------------------

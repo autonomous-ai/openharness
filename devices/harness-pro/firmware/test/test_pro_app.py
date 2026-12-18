@@ -213,6 +213,15 @@ bool pro_cable_clarify(const char *id, const char *request) {
     if (CL.answer) pro_app_clarify_result(id, request, true, NULL);
     return !CL.fail;
 }
+// The pet's asks sent (#5643), in order; `fail`: the next does not go.
+static struct { int n; bool fail; char agent[ID_MAX], ask[8]; } AK;
+bool pro_cable_ask(const char *agent, const char *ask) {
+    CHECK(LOCK_DEPTH == 0);
+    AK.n++;
+    snprintf(AK.agent, sizeof AK.agent, "%s", agent);
+    snprintf(AK.ask, sizeof AK.ask, "%s", ask);
+    return !AK.fail;
+}
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
@@ -357,6 +366,7 @@ static void setup(void) {
     memset(&R, 0, sizeof R);
     memset(&SC, 0, sizeof SC);
     memset(&IG, 0, sizeof IG);
+    memset(&AK, 0, sizeof AK);
     LIB.n = 0; LIB.ok = true; LIB.supported = true;
     pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Bravo", "codex", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0}};
     pod_ui_roster(&U, rows, 3);
@@ -4322,6 +4332,124 @@ static bool not_sent(void) {
     U.notice_on = false;
     return shown;
 }
+
+// ---- the pet's two asks (#5643), through the finger task, the app and the cable ---------------------------------------
+// A still finger on (x, y), read every 16 ms as the touch task reads a held one, for `ms`, then lifted where it is.
+static void hold_still(int x, int y, uint32_t ms) {
+    bool c = false;
+    CHECK(contact(true, x, y, &c).fx == POD_FX_NONE);
+    const uint32_t from = now;
+    while (now - from < ms) CHECK(contact(true, x, y, &c).fx == POD_FX_NONE && R.begins == 0);
+    contact(false, x, y, &c);
+    render();
+}
+// A 1 s hold on the pet the glass shows: the two open, and nothing records.
+static void hold_pet(void) {
+    render();
+    const pod_hit_t *pet = hit(POD_A_PET, 0);
+    CHECK(pet);
+    hold_still(pet->x + pet->w / 2, pet->y + pet->h / 2, POD_ASK_HOLD_MS);
+    CHECK(U.ask_open && hit(POD_A_ASK, 0) && hit(POD_A_ASK, 1) && !hit(POD_A_PET, 0));
+    CHECK(R.begins == 0 && !V.open && top() == POD_V_AGENT);
+}
+// The welcome's `ask` and a1's room (a1 works), then the hold on its pet.
+static void asks_open_on_a1(void) {
+    to_agent(0);
+    pro_app_asks_on(true);
+    CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    hold_pet();
+    CHECK(AK.n == 0);
+}
+
+// The hold opens the two and records nothing; a tap on Status sends `ask` for a1 through the cable, after the lock, and
+// Talk's sending screen shows; Needs me sends "needs".
+static void ask_hold_then_tap_sends(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && !strcmp(AK.agent, "a1") && !strcmp(AK.ask, "status") && R.begins == 0 && !V.open);
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.ask_open && !U.notice_on);
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && !strcmp(AK.agent, "a1") && !strcmp(AK.ask, "needs") && top() == POD_V_TALK && U.nav.sending);
+}
+
+// Without `ask` in the welcome (an older daemon) the pet draws no hit, and a 1 s hold on it then its lift talks, as before.
+static void asks_off_hold_talks(void) {
+    to_agent(0);
+    render();
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    bool c = false;
+    contact(true, 380, 420, &c);
+    const uint32_t from = now;
+    while (now - from < POD_ASK_HOLD_MS) contact(true, 380, 420, &c);
+    expect(contact(false, 380, 420, &c), POD_FX_VOICE_BEGIN, "a1");
+    CHECK(top() == POD_V_TALK && !U.ask_open && AK.n == 0);
+    // A welcome that drops `ask` closes the two that are open.
+    asks_open_on_a1();
+    pro_app_asks_on(false);
+    render();
+    CHECK(!U.ask_open && !hit(POD_A_ASK, 0) && !hit(POD_A_PET, 0));
+}
+
+// The daemon refuses the ask (`ask.done` ok false): the sending screen goes and "Not sent" says so. One that did not go
+// out says the same, and so does one with no answer within POD_ASK_ANSWER_MS. ok: the sending screen stays until the
+// agent's turn begins.
+static void ask_refused_says_not_sent(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && top() == POD_V_TALK);
+    pro_app_ask_done("a1", "status", false);   // another ask's answer: nothing
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    pro_app_ask_done("a1", "needs", false);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    asks_open_on_a1();
+    AK.fail = true;
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    AK.fail = false;
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    now += POD_ASK_ANSWER_MS - 20;
+    pro_app_tick();
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    now += 20;
+    pro_app_tick();
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    asks_open_on_a1();
+    tap(POD_A_ASK, 0);
+    pro_app_ask_done("a1", "status", true);
+    now += POD_ASK_ANSWER_MS;
+    pro_app_tick();
+    render();
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+}
+
+// The glass going dark closes the two; a tap elsewhere closes them and does nothing more; five seconds untouched close
+// them. Each close with no ask sent counts on the glass line beside the asks sent by kind.
+static void asks_close_and_count(void) {
+    asks_open_on_a1();
+    CHECK(pro_app_sleep(PRO_SLEEP_BUTTON) && !U.ask_open);
+    pro_app_wake(PRO_WAKE_BUTTON);
+    hold_pet();
+    bool c = false;
+    contact(true, 640, 600, &c);
+    CHECK(contact(false, 640, 600, &c).fx == POD_FX_NONE && !U.ask_open && top() == POD_V_AGENT && R.begins == 0);
+    hold_pet();
+    now += POD_ASK_IDLE_MS;
+    pro_app_tick();
+    CHECK(!U.ask_open && pro_app_test_take_dirty());
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    pod_ui_talk_over(&U, now);
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(m.asks_status == 1 && m.asks_needs == 1 && m.asks_closed == 3);
+}
+
 static void actions_not_sent_say_so(void) {
     setup();
     now += 5000;
@@ -4569,6 +4697,8 @@ int main(int argc, char **argv) {
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_lands_on_pets_home", boot_lands_on_pets_home},
         {"actions_not_sent_say_so", actions_not_sent_say_so},
+        {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
+        {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first

@@ -1410,3 +1410,25 @@ static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge)
     const ht_needs_guard_t guard = needs_guard(u, now_ms);
     return pod_card_edge(&u->model, &u->nav.card, &guard, now_ms, edge);
 }
+
+// ---- the two asks (#5643) ------------------------------------------------------------------------------------
+
+void pod_ui_asks_on(pod_ui_t *u, bool on)
+{
+    (void)u;
+    (void)on;
+}
+
+bool pod_ui_asks_close(pod_ui_t *u)
+{
+    (void)u;
+    return false;
+}
+
+pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool ok, uint32_t now_ms)
+{
+    (void)u; (void)agent; (void)ask; (void)ok; (void)now_ms;
+    pod_out_t none;
+    memset(&none, 0, sizeof none);
+    return none;
+}

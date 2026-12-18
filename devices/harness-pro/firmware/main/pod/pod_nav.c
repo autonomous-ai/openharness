@@ -393,6 +393,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_SEND:
     case POD_A_RECAP_TEXT:
     case POD_A_NEED_BAND:
+    case POD_A_PET:
+    case POD_A_ASK:
         break;
     }
     return out_none();
@@ -411,6 +413,11 @@ void pod_nav_talk_over(pod_nav_t *n) {
     if (f->view != POD_V_TALK) return;
     n->sending = false;
     f->view = n->talk_prev == POD_V_RECAP ? POD_V_RECAP : POD_V_AGENT;
+}
+
+void pod_nav_ask_sent(pod_nav_t *n, uint32_t now_ms) {
+    (void)n;
+    (void)now_ms;
 }
 
 void pod_nav_unsend(pod_nav_t *n) {

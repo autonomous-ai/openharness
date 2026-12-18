@@ -1,7 +1,8 @@
 // Stress replay of the 2026-10-11 03:28 freeze: tabs being created/switched fast in the desktop app. Feeds the real
 // pro_app_* callbacks (what pro_cable calls after parsing) with swarms of 1..24 tabs, tiles 0/2, a 1-agent roster,
 // focus to agents in / not in the tabs, library pages, touches, swipes, the side button, Needs you frames, whole texts,
-// Clarify answers, taps on what was drawn (the card's buttons while it is up), clock frames and the voice's results, over a
+// Clarify answers, taps on what was drawn (the card's buttons while it is up, the pet's two asks while they are open), holds
+// on the pet that open them (#5643) and their answers, clock frames and the voice's results, over a
 // recorder that keeps a voice open across feeds; after every feed it runs the render task's body (tick, take_scene,
 // next_wake_ms) and rasters the whole scene. A SIGALRM per step catches a hang and prints what was on screen.
 // Build: test/stress_pro_app.sh.
@@ -90,6 +91,15 @@ bool pro_cable_needs_ignore_supported(void) { return rnd() % 4 != 0; }   // now 
 static int g_ignores;   // the ✕'s needs.ignore sends, printed so the run shows that path ran
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0 && id && id[0]); g_ignores++; return rnd() % 8 != 0; }
 bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0 && id && id[0] && key); return rnd() % 8 != 0; }
+static char ask_agent[ID_MAX], ask_kind[8];   // the last ask sent, which a later step answers
+static int g_asks;
+bool pro_cable_ask(const char *agent, const char *ask) {
+    CHECK(LOCK_DEPTH == 0 && agent && agent[0] && ask);
+    snprintf(ask_agent, sizeof ask_agent, "%s", agent);
+    snprintf(ask_kind, sizeof ask_kind, "%s", ask);
+    g_asks++;
+    return rnd() % 8 != 0;   // now and then the send does not go
+}
 uint32_t esp_random(void) { static uint32_t n; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
@@ -283,6 +293,27 @@ static void answer_clarify(void)
     if (rnd() % 2) clarify_req[0] = 0;
 }
 
+// The pet held still for its hold (#5643), sampled as the touch task reads a held finger, then lifted: the two open.
+static void hold_pet(void)
+{
+    for (int i = 0; i < U.frame.hit_count; i++) {
+        const pod_hit_t *h = &U.frame.hits[i];
+        if (h->action != POD_A_PET) continue;
+        const int x = h->x + h->w / 2, y = h->y + h->h / 2;
+        for (uint32_t held = 0; held <= POD_ASK_HOLD_MS; held += 20) { pro_app_touch(true, x, y); now += 20; }
+        pro_app_touch(false, x, y);
+        return;
+    }
+}
+
+// The daemon's answer to the last ask, ok or not, sometimes again or for another agent.
+static void answer_ask(void)
+{
+    if (!ask_agent[0]) return;
+    pro_app_ask_done(rnd() % 8 ? ask_agent : agent_id[rnd() % 400], ask_kind, rnd() % 2);
+    if (rnd() % 2) ask_agent[0] = 0;
+}
+
 // A tap on the middle of something the last frame drew: Reply, Clarify, ✕ and the letter while the card is up.
 static void tap_drawn(void)
 {
@@ -324,12 +355,13 @@ int main(int argc, char **argv)
     pro_app_link(true, "Diego's Mac");
     send_apps();
     pro_app_needs_on(true, true);
+    pro_app_asks_on(true);
     render_pass();
     for (long it = 0; it < iters; it++) {
         g_step = (int)it;
         alarm(2);
         int base = (int)(it / 7);
-        switch (rnd() % 17) {
+        switch (rnd() % 20) {
         case 0: case 1: case 2: {   // the 03:28 burst: new tab, agents, focus, swarms 0 tiles then 2 tiles
             if (ntabs < SWARMS_MAX && rnd() % 3 == 0) ntabs++;
             if (rnd() % 40 == 0) ntabs = 1 + (int)(rnd() % SWARMS_MAX);
@@ -355,7 +387,7 @@ int main(int argc, char **argv)
             pro_app_turn(agent_id[roster_agent], k[rnd() % 5], "Reading files", -1);
             break;
         }
-        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); pro_app_needs_on(true, true); } break;
+        case 8: if (rnd() % 50 == 0) { pro_app_link(false, NULL); pro_app_link(true, "Diego's Mac"); send_apps(); pro_app_needs_on(true, true); pro_app_asks_on(rnd() % 8 != 0); } break;
         case 9: send_needs(); break;
         case 10: send_needs_text(); break;
         case 11: answer_clarify(); break;
@@ -364,6 +396,9 @@ int main(int argc, char **argv)
         case 14: answer_voice(); break;
         case 15: swipe(); break;
         case 16: pro_app_button_press(); break;
+        case 17: hold_pet(); break;
+        case 18: answer_ask(); break;
+        case 19: if (rnd() % 8 == 0) pro_app_sleep(PRO_SLEEP_BUTTON); else pro_app_wake(PRO_WAKE_TOUCH); break;
         }
         CHECK(LOCK_DEPTH == 0);
         render_pass();
@@ -374,7 +409,7 @@ int main(int argc, char **argv)
     printf("stress_pro_app: %ld steps, no hang; min wake %u ms, zero wakes %u, picks %d\n", iters, (unsigned)g_wake_min, (unsigned)g_zero_wakes, g_picks);
     printf("frames per view:");
     for (int v = 0; v < 16; v++) if (g_views[v]) printf(" v%d=%ld", v, g_views[v]);
-    printf("; most tabs %ld; card frames %ld, Clarify presses %d, needs.ignore sends %d, voice results %ld\n", g_maxtabs,
-           g_card_frames, g_clarifies, g_ignores, g_results);
+    printf("; most tabs %ld; card frames %ld, Clarify presses %d, needs.ignore sends %d, voice results %ld, asks %d\n", g_maxtabs,
+           g_card_frames, g_clarifies, g_ignores, g_results, g_asks);
     return 0;
 }

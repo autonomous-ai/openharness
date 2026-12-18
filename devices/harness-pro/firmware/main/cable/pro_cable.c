@@ -367,6 +367,13 @@ bool pro_cable_needs_pick(const char *id, const char *key)
     return send_json(root);
 }
 
+bool pro_cable_ask(const char *agent_id, const char *ask)
+{
+    (void)agent_id;
+    (void)ask;
+    return false;
+}
+
 bool pro_cable_send_app_pick(const char *app)
 {
     if (!app || !app[0] || strlen(app) >= CABLE_APP_ID_MAX) return false;

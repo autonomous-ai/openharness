@@ -126,6 +126,7 @@ bool pro_cable_needs_ignore_supported(void) { return false; }
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
 bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0); (void)id; (void)key; return true; }
 bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
+bool pro_cable_ask(const char *agent, const char *ask) { CHECK(LOCK_DEPTH == 0); (void)agent; (void)ask; return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
 void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
