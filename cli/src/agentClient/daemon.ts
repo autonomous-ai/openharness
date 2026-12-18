@@ -19,7 +19,7 @@ import { daemonUnreachableText } from '../lib/unreachable.js'
 import { paneOwner, sendPane } from '../messages/command.js'
 
 export class AgentClientError extends Error {
-  /** [reason]: which limit or rule refused, for a refusal (`SPAWN_LIMIT`'s `OPEN_LIMIT`, `TURNED_OFF`'s `SWITCH_OFF`). */
+  /** [reason]: which limit or rule refused, for a refusal (`SPAWN_LIMIT`'s `START_RATE`, `TURNED_OFF`'s `SWITCH_OFF`). */
   constructor(readonly code: string, message: string, readonly reason?: string) { super(message) }
 }
 

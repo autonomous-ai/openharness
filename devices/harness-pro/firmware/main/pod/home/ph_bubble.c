@@ -180,13 +180,16 @@ int ph_bubble(ht_scene_t *s, ph_bubble_kind_t kind, int x, int y, int w, int tai
     return h;
 }
 
+void ph_thought_disc(ht_scene_t *s, int cx, int cy, int d, bool inked)
+{
+    ht_pro_rect_aa(s, cx - d / 2, cy - d / 2, d, d, d / 2, C(inked ? LOOK[PH_THOUGHT].ink : LOOK[PH_THOUGHT].edge));
+    ht_pro_rect_aa(s, cx - d / 2 + 2, cy - d / 2 + 2, d - 4, d - 4, d / 2 - 2, C(LOOK[PH_THOUGHT].fill));
+}
+
 void ph_thought_dots(ht_scene_t *s, int x0, int y0, int x1, int y1)
 {
-    const int d[2] = {28, 16}, cx[2] = {x0, x1}, cy[2] = {y0, y1};
-    for (int i = 0; i < 2; i++) {
-        ht_pro_rect_aa(s, cx[i] - d[i] / 2, cy[i] - d[i] / 2, d[i], d[i], d[i] / 2, C(LOOK[PH_THOUGHT].edge));
-        ht_pro_rect_aa(s, cx[i] - d[i] / 2 + 2, cy[i] - d[i] / 2 + 2, d[i] - 4, d[i] - 4, d[i] / 2 - 2, C(LOOK[PH_THOUGHT].fill));
-    }
+    ph_thought_disc(s, x0, y0, 28, false);
+    ph_thought_disc(s, x1, y1, 16, false);
 }
 
 void ph_bell(ht_scene_t *s, int x, int y, int count)

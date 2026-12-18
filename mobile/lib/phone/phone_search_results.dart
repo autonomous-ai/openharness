@@ -654,7 +654,8 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
         onTap: () => _tap(row),
       );
     }
-    final question = entry.machine.blockedAgents[entry.agent.id]?.prompt.trim();
+    // A question's words, or a dialog's line: an engine's own dialog has no words here.
+    final question = entry.machine.blockedAgents[entry.agent.id]?.line.trim();
     final state = _stateOf(entry, openable, tty, resuming: _resuming == row.id);
     final asking = question != null && question.isNotEmpty && entry.isWaiting;
     final branch = entry.agent.displayProject?.branch;

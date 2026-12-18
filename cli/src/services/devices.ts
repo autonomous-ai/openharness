@@ -196,6 +196,9 @@ export interface DevicesDeps {
   onCoreGone?: (run: () => void) => void
   /** Called with what this part runs as the core's first view lands. Absent inside the core's process, as `agentsRead`. */
   onFirstView?: (run: () => void) => void
+  /** Called with a function this part runs each time its link to the core connects, the first time too. Absent inside the
+   *  core's process, which is always connected. */
+  onCoreConnected?: (run: () => void) => void
   /** An agent's conversation token totals, read fresh (not the 15 s cache); null when unknown or remote.
    *  Defaults to the core's `usageFresh`. */
   readUsage?: (agentId: string) => Promise<{ input?: number; cached?: number; output?: number } | null>
@@ -2976,7 +2979,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (event.kind === 'open') {
       for (const m of machines.list().machines) if (m.state === 'ready') remote.back(m.machineId)
     } else if (event.kind === 'gone') remote.lost(event.machineId)
-    else remote.back(event.machineId)
+    else {
+      remote.back(event.machineId)
+      syncs.alive(event.machineId)
+    }
   }))
   machines.onOnline((machineId) => part.call('dial', () => {
     remote.back(machineId)
@@ -4717,8 +4723,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     .catch((error: unknown): null => { log(`[devices] listener not opened · ${errorKind(error)}`); return null })
 
   let stopped = false
-  // The account's dial hosts as machines.json names them at the start.
+  // The account's dial hosts as machines.json names them at the start. In a process of their own the devices start before
+  // their link to the core is up, and the lane's token is the core's: that first hold failed with TOKEN_UNAVAILABLE on the
+  // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
+  deps.onCoreConnected?.(() => part.call('dial', () => { if (!stopped) followHosts() }))
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
   else if (!listening) cable.start()
   else {
@@ -4896,7 +4905,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
-    const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string } }
+    const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string; unstreamed?: boolean } }
     if (ran.payload?.kind === 'reply_text' && ran.agentId) {
       const update = (ran.payload as { update?: unknown }).update
       if (typeof update === 'string' && update) { latestUpdate.set(ran.agentId, update); replyText(ran.agentId, update) }
@@ -4904,15 +4913,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (ran.payload?.kind === 'turn_started' && ran.agentId) {
       const agentId = ran.agentId
-      turnEngine(agentId)
+      // A start no device streams (lib/commander.ts emit) reads no engine and no tokens, as before it was told (#5681).
+      if (!ran.payload.unstreamed) turnEngine(agentId)
       const over = behindEnd(agentId, 'start')
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
       part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
-      count((usage) => usage.turnStarted(agentId))
+      if (!ran.payload.unstreamed) count((usage) => usage.turnStarted(agentId))
       // Not the start of the turn that failed, told after its failure (Review Focus 4). Whose start it is only the core
       // knows: the person's when its tile is on the window in front (decided question 1).
-      if (!over) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
+      if (!over && !ran.payload.unstreamed) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
       // is sent now, as at its close. Not a queued one said again for this start (#5520): Codex sends its answer back at
       // once, between tool calls, which ends the turn and starts the next in one batch while it still holds the call's
@@ -4934,7 +4944,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!over) quotaGone(agentId, 'turn')
       endReplies(ran.agentId, false)
       stats.take(ran.agentId)
-      if (cable.wantsStats()) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
+      if (cable.wantsStats() && !ran.payload.unstreamed) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
       return
     }
     if (isLocalOnly(frame) && ran.agentId && ran.payload?.id) {

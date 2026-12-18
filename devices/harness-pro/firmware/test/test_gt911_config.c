@@ -1,6 +1,7 @@
-// gt911_config.c (#5613): the Pro's GT911 block tuned to the hardware team's maximum sensitivity, checked on the block
+// gt911_config.c (#5613, #5697): the Pro's GT911 block tuned to the hardware team's maximum sensitivity, checked on the block
 // the module ships with (devices/harness-pro/docs/gt911-config-shipped.txt, argv[1]): only the five values move, the
 // high nibbles and the version stay, the checksum is redone, and a block already tuned or misread is never written.
+// A chip with no config at all gets the shipped block, tuned (#5697).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +114,48 @@ static void misread_left_alone(const uint8_t *shipped_cfg)
     CHECK(memcmp(cfg, before, sizeof cfg) == 0);
 }
 
+// The shipped block lives once in code (#5697), byte for byte the module's as the hardware team read it.
+static void shipped_in_code(const uint8_t *shipped_cfg)
+{
+    CHECK(memcmp(GT911_SHIPPED, shipped_cfg, GT911_CONFIG_LEN) == 0);
+}
+
+// A chip with no config (#5697) does not scan: version, x max, y max and touch count (0x8047..0x804C) all 0. The
+// hardware team's app writes its sensitivity onto such a block, so the rest may hold anything.
+static void blank(const uint8_t *shipped_cfg)
+{
+    uint8_t cfg[GT911_CONFIG_LEN] = { 0 };
+    CHECK(gt911_config_blank(cfg));                          // all zeros
+    cfg[TOUCH_LEVEL] = 35;                                   // zeros plus their app's 35 / 20 / idle 15
+    cfg[LEAVE_LEVEL] = 20;
+    cfg[IDLE] = 15;
+    cfg[CHECKSUM] = gt911_config_checksum(cfg);
+    CHECK(cfg[CHECKSUM] == 0xBA);                            // the checksum their note reports on a "blank" chip
+    CHECK(gt911_config_blank(cfg));
+    for (int i = 1; i <= 5; i++) {                           // a block zero only in part is left alone
+        uint8_t part[GT911_CONFIG_LEN] = { 0 };
+        part[i] = 1;
+        CHECK(!gt911_config_blank(part));
+    }
+    CHECK(!gt911_config_blank(shipped_cfg));                 // v0x43: today's path
+    memcpy(cfg, shipped_cfg, sizeof cfg);
+    cfg[0] = 0x44;                                           // another module's version: its own
+    CHECK(!gt911_config_blank(cfg));
+}
+
+// What a blank chip gets: the shipped block with today's tuning, a checksum the chip takes, Config_Fresh.
+static void filled(const uint8_t *shipped_cfg)
+{
+    uint8_t cfg[GT911_CONFIG_LEN] = { 0 };
+    gt911_config_fill(cfg, &GT911_TUNING);
+    CHECK(cfg[0] == 0x43 && gt911_config_has(cfg, &GT911_TUNING));
+    CHECK(cfg[CHECKSUM] == 0xD7 && gt911_config_checksum(cfg) == cfg[CHECKSUM] && cfg[FRESH] == 1);
+    uint8_t tuned[GT911_CONFIG_LEN];
+    memcpy(tuned, shipped_cfg, sizeof tuned);
+    CHECK(gt911_config_tune(tuned, &GT911_TUNING));
+    CHECK(memcmp(cfg, tuned, sizeof cfg) == 0);              // the same block a v0x43 chip is tuned to
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 2);
@@ -124,6 +167,9 @@ int main(int argc, char **argv)
     tuned_once(cfg);
     high_nibbles_kept(cfg);
     misread_left_alone(cfg);
+    shipped_in_code(cfg);
+    blank(cfg);
+    filled(cfg);
     printf("test_gt911_config: ok (%d checks)\n", checks);
     return 0;
 }

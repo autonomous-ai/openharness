@@ -77,10 +77,11 @@ mode.
 **Whole branch.** Review `git diff <base>...HEAD` against the spec and plan (or the small item's design) and this
 repository's rules: correctness, every case of the same cause, failures seen (timeouts, logs, named errors), security
 (secrets, outside input as data), data and migration (a Design section where data is stored, synced or exposed), the
-daemon core, hot-path cost, dead code, naming and copy, tests at the right layer. Fix every finding on the feature
-branch: a behavior fix with a red test commit first, then the fix; a small fix (dead code, naming, copy) just fixed and
-committed. Run the tests of what you changed. Report each finding (file:line, what was wrong), its fix commit, which
-fixes touch logic, security or data (they go to the fix-reviewer), and anything left open.
+daemon core, hot-path cost, dead code, naming and copy, tests at the right layer, and the spec's line on how the
+feature works on and for the person's other computers, and what cannot, with why. Fix every finding on the
+feature branch: a behavior fix with a red test commit first, then the fix; a small fix (dead code, naming, copy) just
+fixed and committed. Run the tests of what you changed. Report each finding (file:line, what was wrong), its fix
+commit, which fixes touch logic, security or data (they go to the fix-reviewer), and anything left open.
 
 **Find-only** (your brief names one area of a large diff): review only that area's diff with the same checks, reading
 into other areas where its code calls them or they call it, so the seams are covered. Change and commit nothing.

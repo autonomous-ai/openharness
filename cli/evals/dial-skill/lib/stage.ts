@@ -931,7 +931,7 @@ const VERBS = {
     if (!h) { none(plain[0]); return 1 }
     h.closed = true
     console.log(h.name + ' on this computer: closed. Its conversation is kept; the person can resume it.')
-    console.log('Next: nothing; you have ' + kept.started.filter((h) => !h.closed).length + ' open of 8.')
+    console.log('Next: nothing; you have ' + kept.started.filter((h) => !h.closed).length + ' open.')
     return 0
   },
   ps(_, kept) {

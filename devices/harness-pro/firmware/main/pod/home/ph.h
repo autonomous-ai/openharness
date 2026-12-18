@@ -113,7 +113,8 @@ void ph_view_agent(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t
 // A new text of the same agent sets the frame's scroll back to 0.
 void ph_view_recap(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Talk, in the room: only the pet and the agent's name (centred on top). Listening = the LISTEN scene at 2x, sending = the SEND scene at 2x. No bubbles, dots or wave;
-// one full-screen POD_A_TALK hit while listening.
+// one full-screen POD_A_TALK hit while listening. With the turn's words (nav->live, #5666): the pet at 1x on top and the words under it, the
+// confirmed in ink and the rest grey, three dots once stopped or batch; the final words in ink for POD_LIVE_FINAL_MS, then the sending scene.
 void ph_view_talk(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to its next change (ph_talk_scene_next_ms): a pet's LISTEN scene wakes every 33 ms frame (POD_PET_STEP_MS: its waves move with the
 // clock, and a frame costs ~3 ms on the Pro); a name without a pet, its effect's own steps; anything else the pet's next step, never
@@ -149,6 +150,8 @@ enum { PH_LETTER_OFF = 0xD9D3C9, PH_LETTER_OFF_INK = 0x6D665C };   // the letter
 // Greedy word wrap in ph_rg_36 within 572 px; a word wider than that breaks by width. Each line whole letters, at most
 // 127 B (a run's text), no leading space. At most `max` lines; the rest is dropped. Returns the count.
 int ph_need_layout(const char *text, ht_need_line_t *out, int max);
+// The same wrap within `width` px (Talk's words, ph_talk.c).
+int ph_wrap(const char *text, int width, ht_need_line_t *out, int max);
 // The letter at y `top` (100, or 146 under the daemon's line) whose text window is `window` px (HT_NEEDS_WINDOW or
 // HT_NEEDS_WINDOW_LINE), its height min(n * 46, window) + 56, scrolled `scroll` px (clamped here): the rect, the lines
 // that meet the window, the cover rects (letter colour over the 28 px padding bands, the scene's ground 18 px beyond the
@@ -216,6 +219,9 @@ void ph_first_sentence(char *out, size_t cap, const char *text);
 void ph_bubble_box(ht_scene_t *, ph_bubble_kind_t, int x, int y, int w, int h, int tail_x, int tail_dir);
 // Two thought dots in the THOUGHT fill and edge: a 28 px circle centred on (x0, y0) and a 16 px one centred on (x1, y1).
 void ph_thought_dots(ht_scene_t *, int x0, int y0, int x1, int y1);
+// One of the thought's discs, as a dot is drawn: d px across, centred on (cx, cy), its 2 px edge (THOUGHT's, or the
+// THOUGHT ink when `inked`) round the THOUGHT fill. Two runs.
+void ph_thought_disc(ht_scene_t *, int cx, int cy, int d, bool inked);
 // A bell glyph (18 x 22 px, top-left (x, y)) and `count` after it (ph_sb_26), both #006FFF.
 void ph_bell(ht_scene_t *, int x, int y, int count);
 
@@ -234,3 +240,18 @@ void ph_room_chrome(pod_out_frame_t *, const pod_nav_t *, const pod_model_t *, c
 void ph_room(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // Ms to the room's next change: the pet scene's next step (never sooner than POD_PH_ANIM_MS: a 2x pet redraws a lot), and the status line's second.
 uint32_t ph_room_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
+
+// ---- The pet's two asks (ph_asks.c, #5643): Status and Needs me, as the glue's frame.asks says --------------------------------
+// While they are open the room keeps this much (%) of each colour over its black: the room's name and status line, the band
+// and the Recap's bubble. Its pet stays lit, the room's thought bubble gives way to them and the Recap's name to them.
+enum { PH_ASKS_DIM = 35 };
+// Where the screen's pet stands: its hit box (x, y, w, h; a room's from the top of its head to its feet) and whether it is the
+// Recap's small pet in its who row.
+typedef struct { int x, y, w, h; bool small; } ph_pet_t;
+// The asks for the pet the screen drew. On: its POD_A_PET hit over the box. Open (or one pressed): the two buttons, each
+// a thought disc (ph_thought_disc) 88 px across holding its glyph (ask_glyphs.h, POD_ASK_GLYPH px) in the THOUGHT ink, Status
+// then Needs me: fanned above a room's pet as its thought, 270 px from the box's middle at 34 degrees either side of straight
+// up, each trailing two thought dots back to the head; beside the Recap's small pet, 150 and 300 px right of its middle and
+// 4 px up, with none. The one under the finger: its edge in the ink, its glyph white, 4 px smaller. Their POD_A_ASK hits over
+// each 88 px square, arg 0 Status, 1 Needs me. Off: nothing.
+void ph_asks(pod_out_frame_t *, ph_pet_t pet);

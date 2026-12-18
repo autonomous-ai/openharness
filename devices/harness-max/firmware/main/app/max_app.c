@@ -233,6 +233,15 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     unlock_redraw(revision);
 }
 
+// The pet's asks (#5643) are the Pro's: the Max draws no pet to hold, sends no `ask`, and has no answer to show.
+void pro_app_asks_on(bool on) { (void)on; }
+void pro_app_ask_done(const char *agent, const char *ask, bool ok)
+{
+    (void)agent;
+    (void)ask;
+    (void)ok;
+}
+
 void pro_app_set_brightness(uint8_t level)
 {
     pro_display_set_brightness(level);
@@ -303,8 +312,9 @@ void pro_app_note_update(void)
 // The daemon's reply to a sent clip, on the cable_link task. Read before the close: a reply with no voice open is one
 // nobody waits for (the ✕, the 65 s notice or the link already ended it), and max_talk_result drops it. A card's Reply
 // ends with it: reached, the agent's page; refused, the card with the daemon's words (max_feed_voice_result).
-void pro_app_voice_result(int kind, const char *text)
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
+    (void)upload_id;   // the Max's recorder makes its own id and keeps none here: its result path is as it was
     const bool open = pro_voice_open();
     if (open) {
         // Before the close, as the Pro's s_result_arriving (#4943): a render step between the close and the lock
@@ -318,6 +328,12 @@ void pro_app_voice_result(int kind, const char *text)
     max_feed_voice_result(&s_feed, open, kind == PRO_VOICE_OK, text, now_ms());
     unlock();
     xTaskNotifyGive(s_render);
+}
+
+// The Max's hello offers no voice stream (CABLE_HELLO_VOICE_STREAM 0), so no words come; Talk draws none (#5666).
+void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
+{
+    (void)upload_id; (void)n; (void)text; (void)stable; (void)state;
 }
 
 // pro_voice_tick's notice (app/pro_app.h), on the render task before it takes the lock.
@@ -627,7 +643,7 @@ static void open_swiped(const char *id)
 // over a firmware write, and Talk backs out with "Updating". test_max_talk_voice.c's feed_begin holds this order.
 static void begin_voice(const char *agent, const char *reply)
 {
-    pro_voice_begin(agent, reply[0] ? reply : NULL);
+    pro_voice_begin(agent, reply[0] ? reply : NULL, NULL);   // the recorder makes the id: no words are bound to it
     lock();
     const bool held = s_feed.update.held;
     unlock();
@@ -745,13 +761,14 @@ static void card_act(pod_action_t action, const char *row)
     case POD_FX_CLARIFY: clarify(out.agent, out.row); break;
     case POD_FX_NEEDS_PICK: pick_send(out.row, out.agent); break;
     // ✕ has none (it sets aside: NEEDS_IGNORE is the Pro's ✕); Reply's voice is max_feed_reply's and its send Talk's;
-    // the card picks no app.
+    // the card picks no app and asks nothing (ASK is the Pro's pet).
     case POD_FX_NONE:
     case POD_FX_VOICE_BEGIN:
     case POD_FX_VOICE_END:
     case POD_FX_VOICE_ABORT:
     case POD_FX_APP_PICK:
-    case POD_FX_NEEDS_IGNORE: break;
+    case POD_FX_NEEDS_IGNORE:
+    case POD_FX_ASK: break;
     }
 }
 

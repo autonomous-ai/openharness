@@ -1,30 +1,14 @@
 /// What a dialog kind may look like; anything else is not drawn (#5479).
 final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
 
-/// The line each dialog that waits on the person shows (#5479, #5622), word
-/// for word as the daemon's devices write it (cli/src/cable/dialogLines.ts):
-/// the window is sent a code, never the dialog's words.
-const dialogLines = {
-  'account': 'Choose a Claude account',
-  'trust': 'Trust this folder?',
-  'sign_in': 'Sign in',
-  'update': 'Update Codex?',
-  'model': 'Switch model?',
-  // Claude Code's own screens that wait on the person (#5622).
-  'bypass': 'Allow bypass mode?',
-  'api_key': 'Use this API key?',
-  'org_settings': 'Approve org settings?',
-  'held_message': 'Deliver a held message?',
-  'mcp_input': 'Answer an MCP server',
-  'resume': 'Resume this conversation?',
-  'credits': 'Use usage credits?',
-  'auto_mode': 'Stay in auto mode?',
-  'renderer': 'Try fullscreen?',
-  // Codex's own screens that wait on the person (#5623).
-  'daemon': "Fix Codex's server?",
-  'sandbox': 'Set up the sandbox?',
-  'verify': "Verify it's you?",
-};
+/// The dialog's line as the daemon sent it, kept only as 1 to 80 characters
+/// once trimmed, counted by code point; anything else is null (#5694).
+String? _sentLine(Object? line) {
+  if (line is! String) return null;
+  final trimmed = line.trim();
+  final length = trimmed.runes.length;
+  return length >= 1 && length <= 80 ? trimmed : null;
+}
 
 /// One agent stopped mid-turn to ask the person something.
 ///
@@ -53,6 +37,7 @@ class PendingQuestion {
     required this.multi,
     required this.since,
     this.dialog,
+    this.dialogLine,
   });
 
   final String machineId;
@@ -82,16 +67,20 @@ class PendingQuestion {
   final DateTime since;
 
   /// The kind of an engine's own dialog the agent waits on (`account`,
-  /// `trust`, ...), or null for a question. The daemon sends a code and never
-  /// the dialog's words (#5479), so a dialog has an empty [prompt] and no
-  /// options: it is answered in its terminal, not here.
+  /// `trust`, ...), or null for a question. A dialog has an empty [prompt] and
+  /// no options: it is answered in its terminal, not here.
   final String? dialog;
 
-  /// This wait in one line: the question's words, or the dialog's own line. A
-  /// dial's needs-you row with no words reads "done" (#5479), so a kind this
-  /// window does not know yet still says Needs you.
-  String get line =>
-      dialog == null ? prompt : dialogLines[dialog] ?? 'Needs you';
+  /// The line the daemon sent with [dialog], from the CLI's one table
+  /// (cli/src/lib/dialogLines.ts), so this window draws a kind it has never
+  /// heard of (#5694). Null when none was kept: a daemon from before #5694
+  /// sends the kind alone.
+  final String? dialogLine;
+
+  /// This wait in one line: the question's words, or the dialog's line. A
+  /// dial's needs-you row with no words reads "done" (#5479), so a dialog sent
+  /// with no line still says Needs you.
+  String get line => dialog == null ? prompt : dialogLine ?? 'Needs you';
 
   /// Same question, same agent — used to keep [since] across the re-announce
   /// that follows a reconnect, so reattaching does not reset every clock.
@@ -108,6 +97,7 @@ class PendingQuestion {
     multi: multi,
     since: value,
     dialog: dialog,
+    dialogLine: dialogLine,
   );
 
   /// Build from a `commander_question` payload, or null if it carries nothing
@@ -125,7 +115,7 @@ class PendingQuestion {
     final questions = payload['questions'];
     if (questions is! List) return null;
     if (questions.isEmpty) {
-      // An engine's own dialog: a code the daemon checked, never its words.
+      // An engine's own dialog: a code the daemon checked, and its line.
       final dialog = payload['dialog'];
       if (dialog is! String || !_dialogCode.hasMatch(dialog)) return null;
       return PendingQuestion(
@@ -138,6 +128,7 @@ class PendingQuestion {
         multi: false,
         since: now,
         dialog: dialog,
+        dialogLine: _sentLine(payload['line']),
       );
     }
     final first = questions.first;

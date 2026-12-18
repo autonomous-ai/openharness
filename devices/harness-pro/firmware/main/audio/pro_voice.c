@@ -67,7 +67,7 @@ extern void pro_voice_test_step(int step);
 #define TEST_STEP(n) ((void)0)
 #endif
 
-void pro_voice_begin(const char *agent_id, const char *reply_id)
+void pro_voice_begin(const char *agent_id, const char *reply_id, const char *upload_id)
 {
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_starting, &expected, true)) return;   // another begin is mid-flight
@@ -89,7 +89,8 @@ void pro_voice_begin(const char *agent_id, const char *reply_id)
     config_load_voicelang(lang, sizeof lang);   // held in RAM, but under config_store's lock, which a commit holds (#5477)
     TEST_STEP(3);
     char upload[24];
-    snprintf(upload, sizeof upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+    if (upload_id && upload_id[0]) snprintf(upload, sizeof upload, "%s", upload_id);
+    else snprintf(upload, sizeof upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
     portENTER_CRITICAL(&s_mux);
     snprintf(s_upload, sizeof s_upload, "%s", upload);
     s_started_ms = ms();

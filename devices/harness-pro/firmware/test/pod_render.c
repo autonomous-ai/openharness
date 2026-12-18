@@ -3,7 +3,9 @@
 //   screens: tabs[:<tab>[+<more tabs>] | :mock | :9 | :seven | :single | :long | :notices | :linkdown | :banner] (Home),
 //   agent:<id>, recap:<id>, talk:<id> (ids: fw ota be cli web desk docs vault site cur notes2 kilo; suffixes :long :offline :unread :viet ...;
 //   recap:<id>:long:mid|long:end the long recap scrolled 115 px or to its end, recap:<id>:scroll a recap over 16 rows at its end),
-//   talk:listen|send, inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed|notice:queued (the Home screen with that pill; queued: the daemon's toast),
+//   talk:listen|send, talk:<id>:live1|live3|live8|livevi (the words while you speak, #5666: one, three or past seven rows, Vietnamese),
+//   talk:<id>:finalizing|batch|final (stopped: all ink with the dots; the stream failed with nothing confirmed; the final words),
+//   inbox[:viet|:quiet|:failed], ota:<pct>|ota:restart (the update screen), notice:updated|notice:failed|notice:queued (the Home screen with that pill; queued: the daemon's toast),
 //   <room>:toast[@<ms after it showed>] (the notice toast), ":bell" / ":banner" on a screen (unread entries; banner adds the toast), and the other
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
@@ -12,7 +14,9 @@
 //   picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers leave),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the rest due
-//   over fw with the rows waiting: rest:need|need:aside (the first waiting card in the clock's place, #5553). The demo is the
+//   over fw with the rows waiting: rest:need|need:aside (the first waiting card in the clock's place, #5553), and the pet's two asks
+//   (#5643) open on a room or a recap as the glue draws them: <agent|recap>:<id>:asks, :asks:press with Status under the finger
+//   (agent:site resting, agent:fw working, recap:desk). The demo is the
 //   HTML mockup's: the same agents, tabs and times. `--skin pets` is accepted and ignored (Pets is the only interface).
 //   The holiday look (#5141): any screen with ":xmas" at its end is drawn in season (the glue switches it by the wall clock; this
 //   tool, which does not link the glue, by the suffix alone), and pet:<engine>:<scene>:xmas:<step> is one step of a Claude or Codex
@@ -566,6 +570,36 @@ static bool write_ppm(const char *path, const uint16_t *px)
     return true;
 }
 
+// Talk's words while you speak (#5666, the mockup's texts): talk:<id>:<suffix> as voice.partial and voice.transcript leave
+// them. False for any other suffix.
+static bool live_words(const char *suffix, uint32_t now)
+{
+    static const char FIRST[] = "Open a new pull request", THREE[] = "Open a new pull request for the login fix and run the",
+        LONG[] = "Open the firmware branch and rebase it on main first, then fix the two failing touch tests in the panel driver and "
+                 "keep the old timing for the Max. After that run the whole host suite again, read the frame times it prints and "
+                 "compare them with the numbers from last week, and if anything got slower than five percent write it down in the "
+                 "pull request and",
+        VI[] = "M\xe1\xbb\x9f pull request m\xe1\xbb\x9bi cho ph\xe1\xba\xa7n \xc4\x91\xc4\x83ng nh\xe1\xba\xadp r\xe1\xbb\x93i ch\xe1\xba\xa1y l\xe1\xba\xa1i",
+        DONE[] = "Open a new pull request for the login fix and run the tests again.";
+    static char text[POD_LIVE_BYTES];
+    int stable = 0;
+    bool stopped = false, batch = false;
+    if (!strcmp(suffix, "live1")) { snprintf(text, sizeof text, "%s for the login", FIRST); stable = (int)strlen(FIRST); }
+    else if (!strcmp(suffix, "live3")) { snprintf(text, sizeof text, "%s tests again before", THREE); stable = (int)strlen(THREE); }
+    else if (!strcmp(suffix, "live8")) { snprintf(text, sizeof text, "%s ping me when it is green", LONG); stable = (int)strlen(LONG); }
+    else if (!strcmp(suffix, "livevi")) {
+        snprintf(text, sizeof text, "%s b\xc3\xa0i ki\xe1\xbb\x83m tra gi\xc3\xbap m\xc3\xacnh nh\xc3\xa9", VI);
+        stable = (int)strlen(VI);
+    } else if (!strcmp(suffix, "finalizing") || !strcmp(suffix, "final")) { snprintf(text, sizeof text, "%s", DONE); stopped = true; }
+    else if (!strcmp(suffix, "batch")) { snprintf(text, sizeof text, "%s tests again before", THREE); stopped = batch = true; }
+    else return false;
+    if (stopped) pod_nav_act(&N, &M, POD_A_TALK, 0, T0 + 1000);
+    pod_nav_live_bind(&N, "up1");
+    pod_nav_live(&N, "up1", 1, text, stable, batch);
+    if (!strcmp(suffix, "final")) pod_nav_live_final(&N, "up1", DONE, now);   // inside its POD_LIVE_FINAL_MS
+    return true;
+}
+
 int main(int argc, char **argv)
 {
     const char *spec = NULL;
@@ -580,6 +614,7 @@ int main(int argc, char **argv)
     // web and cur work), the wall at 10:42 UTC on Wed 9 Dec; nosync: before the clock frame; 0: nobody working.
     // rest:need, rest:need:aside: a Needs you card in its place (rest_need_screen).
     bool rest = false;
+    pod_asks_t asks = POD_ASKS_OFF;   // <agent|recap>:<id>:asks[:press], the glue's frame.asks
     if (argc == 2 && !strcmp(argv[1], "--pet-screens")) { pet_screens(); return 0; }
     if (argc < 3) { fprintf(stderr, "usage: pod_render [--spec out.json] <screen> <out.ppm> [now_ms] | --pet-screens\n"); return 2; }
     const char *screen = argv[1];
@@ -663,6 +698,7 @@ int main(int argc, char **argv)
         if (screen[0] == 'r' && N.stack[N.depth - 1].view != POD_V_RECAP) pod_nav_act(&N, &M, POD_A_RECAP, 0, T0);
         if (screen[0] == 't') pod_nav_act(&N, &M, POD_A_TALK, 0, T0);
         if (screen[0] == 't' && suffix && !strcmp(suffix, "send")) pod_nav_act(&N, &M, POD_A_TALK, 0, T0 + 1000);
+        if (screen[0] == 't' && suffix) (void)live_words(suffix, now);
         if (suffix && !strncmp(suffix, "unread", 6)) {   // the Pets room: an unread FINISHED entry (unread) or FAILED one (unreadfail), added after the open that would read it
             const pod_agent_t *ua = pod_model_find(&M, id);
             pod_model_unread_add(&M, id, ua ? ua->name : id, ua && ua->recap_lines ? ua->recap : "Fixed the checkout test. Nothing else changed.", 41, T0 - 2000u);
@@ -677,6 +713,8 @@ int main(int argc, char **argv)
         if (suffix && !strcmp(suffix, "long:mid")) N.stack[N.depth - 1].scroll = 115;   // px, mid-way: both fades
         if (suffix && (!strcmp(suffix, "long:end") || !strcmp(suffix, "scroll"))) N.stack[N.depth - 1].scroll = INT16_MAX;   // the view clamps to the end
         if (suffix && !strcmp(suffix, "notice")) notice = true;
+        if (suffix && !strcmp(suffix, "asks")) asks = POD_ASKS_OPEN;
+        if (suffix && !strcmp(suffix, "asks:press")) asks = POD_ASKS_STATUS;
         if (suffix && (!strcmp(suffix, "updated") || !strcmp(suffix, "failed"))) {   // agent:<id>:updated|failed, the OTA pills
             notice = true;
             notice_bad = !strcmp(suffix, "failed");
@@ -706,6 +744,7 @@ int main(int argc, char **argv)
     if (strstr(screen, "linkdown")) pod_model_link(&M, false);   // e.g. tabs:linkdown
     F.banner = banner;
     F.mic_level = strstr(screen, "quiet") ? 0 : 3;
+    F.asks = asks;
     if (rest) {
         ph_view_rest(&F, &M, now);
     } else if (ota_pct != -1) {
