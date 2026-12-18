@@ -354,8 +354,6 @@ const CANCELLED: Json = { ok: true, state: 'cancelled' }
 const awake = (then: () => void, ms: number): AwakeTimeout => awakeTimeout(then, ms, { tickMs: 1_000 })
 /** One that a signal ended has no exit code. `over` alone is not enough: it waits for the output's end. */
 const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCode === null && child.signalCode === null
-/** One ended here is so before its process is gone. A login that could not start has none. */
-const hasProcess = ({ login: { child } }: Job): boolean => child.pid !== undefined && child.exitCode === null && child.signalCode === null
 /** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
 /** It stays so however its process ends, unless that says it is signed in: its browser finished it all the same. */
@@ -368,8 +366,8 @@ export class EngineSignIns {
   private job: Job | null = null
   /** Those replaced and not ended, by their operation ids. */
   private readonly beside = new Map<string, Job>()
-  /** Every one whose process may still be there, those ended here too. */
-  private readonly processes = new Set<Job>()
+  /** Every one until it closes, those ended here too: what a login started can outlive it ([endCodex]). */
+  private readonly unclosed = new Set<Job>()
   constructor(
     private readonly start: (engine: SignInEngine, at?: LoginAt) => EngineLogin = (engine, at) => startEngineLogin(engine, undefined, at),
     private readonly replay: (url: string) => Promise<number> = loopbackGet,
@@ -501,11 +499,12 @@ export class EngineSignIns {
   /** Ends every sign-in into [home] at once, a Claude Code in its 60 s or being taken too: that folder is signed out next,
    *  and one left running would sign it in again. So it answers only once their processes are gone. */
   private async endAll(engine: SignInEngine, home: string): Promise<Json> {
-    await Promise.all([...this.processes].filter((job) => job.engine === engine && job.home === home && hasProcess(job)).map((job) => {
-      const gone = new Promise<void>((resolve) => { job.login.child.once('exit', () => resolve()) })
+    const jobs = [...this.unclosed].filter((job) => job.engine === engine && job.home === home && job.login.child.pid !== undefined)
+    await Promise.all(jobs.map((job) => {
+      const closed = new Promise<void>((resolve) => { job.login.child.once('close', () => resolve()) })
       if (!job.over) job.result = CANCELLED
       this.end(job)
-      return gone
+      return closed
     }))
     return CANCELLED
   }
@@ -561,9 +560,8 @@ export class EngineSignIns {
         job.renews = null
         if ((this.beside.has(id) || cancelled(job)) && !beingTaken(job)) this.end(job)
       }, RENEWS_MS) }
-    this.processes.add(job)
+    this.unclosed.add(job)
     const ended = (): void => {
-      if (!hasProcess(job)) this.processes.delete(job)
       job.over = true
       clearTimeout(job.timer)
       job.renews?.cancel()
@@ -604,6 +602,7 @@ export class EngineSignIns {
       job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
     })
     child.on('close', (status) => {
+      this.unclosed.delete(job)
       ended()
       // Asked to end, it says nothing of the sign-in: npm's wrapper of Codex 0.160.0 then ends with 0 (#5661).
       if (job.ending) return
