@@ -5,6 +5,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
@@ -297,6 +298,40 @@ void main() {
     expect(deskApiOf(app).written.map((op) => op['op']), ['clone.remove']);
     expect(app.deskTabs.single.clones, isEmpty);
     expect(app.deskTabs.single.panes.map((p) => p.agentId), ['a', 'b']);
+    await _close(tester);
+  });
+
+  testWidgets('at 390 points a failed row says its whole line, with Close '
+      'beside its name; a harness row keeps one line', (tester) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final (_, conn, search) = await _find(tester);
+    await _answer(tester, conn, {
+      'state': 'failed',
+      'failure': {'code': 'CLONE_UNREACHABLE'},
+    });
+    RenderParagraph words(Finder text) => tester.renderObject<RenderParagraph>(
+      find.descendant(of: text, matching: find.byType(RichText)),
+    );
+    final line = words(
+      find.text(
+        'Could not reach GitHub from Test host. Check the connection, then '
+        'retry.',
+      ),
+    );
+    expect(line.didExceedMaxLines, isFalse, reason: 'what to do is the end');
+    expect(line.size.height, greaterThan(20), reason: 'more than one line');
+    expect(
+      tester.getCenter(find.text('Close')).dy,
+      moreOrLessEquals(
+        tester.getCenter(find.text('owner/big-repo')).dy,
+        epsilon: 2,
+      ),
+    );
+    final agent = search.rows.firstWhere((row) => row.entry?.agent.id == 'a');
+    expect(words(find.text(agent.title)).maxLines, 1);
     await _close(tester);
   });
 }
