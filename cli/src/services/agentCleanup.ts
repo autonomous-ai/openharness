@@ -235,12 +235,12 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
    *  entries used are forgotten: each keeps once (#5704). The rest, to close; null when the file cannot be read now:
    *  read as none, it would close what the person kept, so nothing closes. */
   const keepKept = (picked: readonly RegisteredSession[], keptBy: KeptBy): RegisteredSession[] | null => {
-    const kept = readKeptStarters(core.dataDir, now())
-    if (!kept) return null
+    const entries = readKeptStarters(core.dataDir, now())
+    if (!entries) return null
     const rest: RegisteredSession[] = []
     const used = new Set<KeptStarter>()
     for (const s of picked) {
-      const by = kept.filter((entry) => keptBy(s, entry))
+      const by = entries.filter((entry) => keptBy(s, entry))
       if (!by.length) {
         rest.push(s)
         continue
