@@ -65,6 +65,7 @@ import '../stats/harness_stats.dart';
 import '../terminal/terminal_session.dart';
 import '../terminal/remote_media_download.dart';
 import '../widgets/engine_identity.dart' show allEngines, engineIdentity;
+import 'close_children.dart';
 import 'dial_status.dart';
 import 'kept_screens.dart';
 import 'retarget_refusal.dart';
@@ -8610,6 +8611,90 @@ class AppNotifier extends ChangeNotifier {
     _desk.drop((machineId: machineId, agentId: agentId));
     notifyListeners();
     return outcome;
+  }
+
+  /// What [agentIds] on [machineId] started and is still live, asked before a close that stops
+  /// them. With [away] the computer also asks each other computer it names; without, they come
+  /// back uncounted, so the warning opens at once.
+  ///
+  /// Null only for a computer whose CLI is too old for the ask (`UNKNOWN_ACTION`): it has no keep
+  /// either, so its close goes as before. Any other failure is [ChildrenAnswer.unchecked]: children
+  /// never close without a warning.
+  Future<ChildrenAnswer?> childrenOf(
+    String machineId,
+    List<String> agentIds, {
+    bool away = false,
+  }) async {
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {
+          'action': 'children',
+          'agentIds': agentIds,
+          if (away) 'away': true,
+        },
+        timeout: _closeChildrenWait,
+      );
+      if (ChildrenAnswer.fromJson(reply) case final answer?) return answer;
+      _closeChildrenAskFailed(null);
+    } catch (error) {
+      if (_closeChildrenAskFailed(error) == 'old') return null;
+    }
+    return const ChildrenAnswer.unchecked();
+  }
+
+  /// Only: keeps what [agentIds] on [machineId] started as the person's when they stop, there and
+  /// on each other computer with some. [keep] false is Close all's, sent first: it drops any keep an
+  /// earlier Only left.
+  Future<KeepOutcome> keepChildren(
+    String machineId,
+    List<String> agentIds, {
+    bool keep = true,
+  }) async {
+    try {
+      final reply = await _conn(machineId).request(
+        'agent_messages',
+        payload: {
+          'action': 'keep_children',
+          'agentIds': agentIds,
+          if (!keep) 'keep': false,
+        },
+        timeout: _closeChildrenWait,
+      );
+      final notKept = reply['notKept'];
+      if (notKept is List) {
+        final names = [
+          for (final computer in notKept)
+            if (computer case {'name': final String name}) name,
+        ];
+        if (names.length == notKept.length) {
+          return (error: null, notKept: names);
+        }
+      }
+      _closeChildrenAskFailed(null);
+    } catch (error) {
+      _closeChildrenAskFailed(error);
+    }
+    return (
+      error: 'Could not keep its harnesses. Nothing was closed.',
+      notKept: const <String>[],
+    );
+  }
+
+  /// The computer answers within 12 s, having asked the others; past this the phone stops waiting.
+  static const _closeChildrenWait = Duration(seconds: 15);
+
+  /// Logs why a close's ask about its children failed, by kind only (no names, no ids), and gives
+  /// the kind. [error] null is an answer that could not be read.
+  String _closeChildrenAskFailed(Object? error) {
+    final kind = switch (error) {
+      WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+      WsRequestFailure(code: 'MESSAGES_UNAVAILABLE') => 'unavailable',
+      WsRequestTimeout() => 'timeout',
+      _ => 'error',
+    };
+    appLog.warn('close', 'children ask: $kind');
+    return kind;
   }
 
   /// Takes a harness off this phone's lists while its computer does not answer, so `agent_delete`

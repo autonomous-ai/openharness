@@ -218,6 +218,7 @@ void main() {
   });
 }
 
+/// The `close` lines only: the app's start logs its own.
 class _Log implements AppLog {
   final lines = <String>[];
 
@@ -228,5 +229,7 @@ class _Log implements AppLog {
     String message, {
     Object? error,
     StackTrace? stackTrace,
-  }) => lines.add('${level.name} $category $message');
+  }) {
+    if (category == 'close') lines.add('${level.name} $category $message');
+  }
 }
