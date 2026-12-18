@@ -21218,8 +21218,19 @@ class AppNotifier extends ChangeNotifier {
             pane,
       ];
       final tiles = tab.tiles;
-      for (final ref in tab.panes) {
-        if (swarm.panes.any((p) => _deskKeyOf(p) == ref.key)) continue;
+      // Walked once, with the last tile placed, never searched for again for
+      // each agent: a full desk (24 tabs of 128) took half a second to join.
+      final shown = <String, TerminalPane>{};
+      for (final pane in swarm.panes) {
+        if (_deskKeyOf(pane) case final key?) shown[key] ??= pane;
+      }
+      TerminalPane? last;
+      for (final ref in tiles) {
+        if (shown[ref.key] case final pane?) {
+          last = pane;
+          continue;
+        }
+        if (ref is! DeskPaneRef) continue;
         // The agent fills its clone tile in place: same tile, same place.
         final filling = existingPanes.containsKey(ref.key)
             ? null
@@ -21232,6 +21243,7 @@ class AppNotifier extends ChangeNotifier {
             ..agentId = ref.agentId;
           _bindShared(filling);
           existingPanes[ref.key] = filling;
+          last = filling;
           continue;
         }
         // One TerminalPane per (machine, agent) across tabs — the same rule the
@@ -21250,13 +21262,11 @@ class AppNotifier extends ChangeNotifier {
         // After the tile the desk lists before it (an agent, or a clone this
         // window shows), whatever else (a viewer, an empty tile) sits between;
         // in front when it is first.
-        var after = -1;
-        for (final tile in tiles) {
-          if (tile.key == ref.key) break;
-          final at = swarm.panes.indexWhere((p) => _deskKeyOf(p) == tile.key);
-          if (at >= 0) after = at;
-        }
-        swarm.panes.insert(after + 1, pane);
+        swarm.panes.insert(
+          last == null ? 0 : swarm.panes.indexOf(last) + 1,
+          pane,
+        );
+        last = pane;
         swarm.focusedPaneId ??= pane.id;
       }
       _placeDeskClones(swarm, tab, leaving);
