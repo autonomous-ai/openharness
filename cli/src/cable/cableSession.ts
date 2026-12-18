@@ -3182,11 +3182,12 @@ export class CableSession {
   /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
    *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken, held as long as its words are on
-   *  their way (a pane can hold them well past it): a double tap types it once. Words refused reached no one, so a tap again
-   *  is taken; words thrown may have, so it is not. Refused past ASKS_PER_SECOND, before that welcome, from a dial not
-   *  told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it is answered nothing, as the dial asked nothing
-   *  this session reads. A port closed while it is on its way is answered nothing either, as form and Clarify are: a dial
-   *  plugged in again asked nothing. Each is counted by the host with no id: never the agent, its name or the words. */
+   *  their way (a pane can hold them well past it): a double tap types it once. Words refused or thrown keep it too: a pane
+   *  that did not answer and an outside source refuse words they may have typed. Refused past ASKS_PER_SECOND, before that
+   *  welcome, from a dial not told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it is answered nothing, as
+   *  the dial asked nothing this session reads. A port closed while it is on its way is answered nothing either, as form
+   *  and Clarify are: a dial plugged in again asked nothing. Each is counted by the host with no id: never the agent, its
+   *  name or the words. */
   private async ask(msg: Message): Promise<void> {
     const { agentId, ask } = msg
     const kind = ask === 'status' || ask === 'needs' ? ask : undefined
@@ -3201,14 +3202,11 @@ export class CableSession {
     let ok = false
     if (this.lastRing.some((a) => a.id === agentId) && !this.askedAt.has(agentId)) {
       this.askedAt.set(agentId, Infinity)
-      let refused = false
       try {
         const sent = await this.host.sendTurn(agentId, ASK_PROMPTS[kind], undefined, this.tell)
         ok = !sent || sent.ok
-        refused = !ok
       } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) }
-      if (refused) this.askedAt.delete(agentId)
-      else this.askedAt.set(agentId, now)
+      this.askedAt.set(agentId, now)
     }
     this.host.asked?.(kind, ok ? 'sent' : 'refused')
     if (this.link === link) await this.send({ t: 'ask.done', agentId, ask: kind, ok })
