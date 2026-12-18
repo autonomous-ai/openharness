@@ -105,6 +105,12 @@ class ClonePaneFollow extends ChangeNotifier {
   bool get cancelling => _cancelling;
   bool _cancelling = false;
 
+  /// Whether the start can still be stopped from here: it has not ended (its
+  /// agent made, cancelled, or failed), on a machine that can cancel it.
+  bool get stoppable =>
+      !_disposed && !_settled && supportsCancel && failure == null;
+  bool _settled = false;
+
   /// Stops the clone on its machine. The tile goes once the start ends
   /// cancelled ([onCancelled]); a second press sends nothing more.
   Future<void> cancel() async {
@@ -173,6 +179,7 @@ class ClonePaneFollow extends ChangeNotifier {
       case 'created':
       case null when answer['agent'] is Map:
         _end();
+        _settled = true;
         onCreated(answer);
       case 'failed':
         final failed = answer['failure'];
@@ -184,6 +191,7 @@ class ClonePaneFollow extends ChangeNotifier {
         }
         if (failed['code'] == 'CLONE_CANCELLED') {
           _end();
+          _settled = true;
           onCancelled();
           return;
         }
@@ -194,6 +202,7 @@ class ClonePaneFollow extends ChangeNotifier {
         );
       case 'cancelled':
         _end();
+        _settled = true;
         onCancelled();
       case 'missing':
         _fail('missing', null);

@@ -3369,7 +3369,9 @@ class AppNotifier extends ChangeNotifier {
       );
     }
     for (final pane in removed.panes) {
-      if (!allPanes.contains(pane)) await _detachSession(pane, sendClose: true);
+      if (allPanes.contains(pane)) continue;
+      _stopLeavingClone(pane);
+      await _detachSession(pane, sendClose: true);
     }
   }
 
@@ -16241,6 +16243,18 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// A clone tile leaving the desk for any reason but its agent (its tab
+  /// closed, another agent dropped on it, Close pane) stops its clone, as its
+  /// × does: hidden, the clone would start an agent nobody sees (decision 2;
+  /// #5664 review M4). Sent, not waited for: the tile is gone. Sign-out and
+  /// quitting keep the clone, whose tile a restart brings back.
+  void _stopLeavingClone(TerminalPane pane) {
+    final follow = _cloneFollows.remove(pane.id);
+    if (follow == null) return;
+    if (pane.clone != null && follow.stoppable) unawaited(follow.cancel());
+    follow.dispose();
+  }
+
   void _followClone(TerminalPane pane, {bool resume = false}) {
     final follow = ClonePaneFollow(
       clone: pane.clone!,
@@ -19509,6 +19523,7 @@ class AppNotifier extends ChangeNotifier {
       target.name = Swarm.titleFor(agent);
     }
     if (replaced != null && !allPanes.contains(replaced)) {
+      _stopLeavingClone(replaced);
       // Release just the desktop stream. The CLI agent process keeps running.
       unawaited(_detachSession(replaced, sendClose: true));
     }
@@ -20374,7 +20389,10 @@ class AppNotifier extends ChangeNotifier {
     selectedMachineId = focusedPane?.machineId;
     if (wasFocused) _announceAppFocus();
     notifyListeners();
-    if (!allPanes.contains(pane)) await _detachSession(pane, sendClose: true);
+    if (!allPanes.contains(pane)) {
+      _stopLeavingClone(pane);
+      await _detachSession(pane, sendClose: true);
+    }
   }
 
   Future<void> _closeAllPanes({bool persist = true}) async {
