@@ -896,6 +896,68 @@ describe('the schedule', () => {
       await vi.advanceTimersByTimeAsync(5_000)
       expect(onRemoved).toHaveBeenCalledWith(current, 'terminal runtime absent after 2 confirmed scans')
     })
+
+    // `onRemoved` keeps the row of a held launch, and of an agent restore never got to (core/agents/discovery.ts): its
+    // pane is missed for as long as the row stays. Each time its misses were counted again the first one asked for a pass
+    // soon, so two such agents whose panes went one pass apart kept a pass coming every 5 s for good (#5674).
+    describe('of an agent `onRemoved` keeps with no pane', () => {
+      const row = (n: number): RegisteredSession => ({ ...session([{ backend: 'tmux', paneId: `%${n}` }]), agentId: `agent-${n}`,
+        active: false, processIdentity: { ...identity, pid: 40 + n }, launch: { state: 'held', service: 'folder', detail: 'Waiting' } } as RegisteredSession)
+      /** Agents whose panes are up but for those in [gone]; `onRemoved` keeps every row. */
+      async function kept(...rows: RegisteredSession[]) {
+        const gone = new Set<string>()
+        const scan = vi.fn(async () => live(rows.flatMap(({ runtimes: [runtime] }) =>
+          gone.has((runtime as { paneId: string }).paneId) ? [] : [{ runtime: runtime!, rootPid: 1, cwd: '/work' }])))
+        const onRemoved = vi.fn()
+        const validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'process exited' }))
+        await started(schedule({ current: () => [...rows], probe: scan, onRemoved,
+          backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] }))
+        return { rows, gone, scan, onRemoved }
+      }
+
+      it('asks for no more passes soon: two whose panes went one pass apart leave the backstop\'s pace', async () => {
+        const { rows, gone, scan, onRemoved } = await kept(row(1), row(2))
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        gone.add('%2')
+        await vi.advanceTimersByTimeAsync(10_000)
+        // Each missed for the first time, and confirmed within 5 s of it.
+        expect(onRemoved.mock.calls.map(([agent]) => agent)).toEqual(rows)
+        expect(scan).toHaveBeenCalledTimes(4)
+        await vi.advanceTimersByTimeAsync(4 * BACKSTOP)
+        expect(scan).toHaveBeenCalledTimes(8)
+        // Told of again all the same, as its launch may no longer be held.
+        expect(onRemoved.mock.calls.length).toBeGreaterThan(4)
+      })
+
+      it('is missed for the first time again once its pane was seen', async () => {
+        const { gone, scan, onRemoved } = await kept(row(1))
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP + 5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(1)
+        gone.clear()
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        expect(scan).toHaveBeenCalledTimes(5)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(2)
+      })
+
+      it('is forgotten with its row: one under its id again is missed for the first time', async () => {
+        const { rows, gone, onRemoved } = await kept(row(1))
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP + 5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(1)
+        const [back] = rows.splice(0)
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        rows.push(back!)
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        expect(onRemoved).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(2)
+      })
+    })
   })
 
   it('a released route brings a pass within 5 s, whether its holder released it or its hold ran out', async () => {
