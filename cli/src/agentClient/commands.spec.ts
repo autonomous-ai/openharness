@@ -1585,6 +1585,18 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
     expect(flagged.said).toEqual(['children', 'agent_close'])
   })
 
+  it('closes as before when the second count finds none live, and asks nothing', async () => {
+    const empty = { here: 0, away: [{ machineId: 'm2', name: 'Mac Studio', count: null }], notAsked: [] }
+    const closed = { here: 0, away: [{ machineId: 'm2', name: 'Mac Studio', count: 0 }], notAsked: [] }
+    for (const reply of ['c', undefined]) {
+      const p = person({ children: empty, away: closed }, { reply })
+      expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+      expect(p.said).toEqual(['children', 'away', 'agent_close'])
+      expect(p.questions).toEqual([])
+      expect(p.h.out).toEqual([CLOSED])
+    }
+  })
+
   it('on a terminal: a closes all, o keeps them first, anything else closes nothing', async () => {
     const all = person({ children: COUNTING, away: COUNTED, unkeep: { notKept: [] } }, { reply: 'a' })
     expect(await closeCommand(['Builder08'], all.h.deps)).toBe(EXIT.ok)
