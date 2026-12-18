@@ -4639,7 +4639,7 @@ static void no_ask_while_a_voice_waits(void) {
     render();
     CHECK(top() == POD_V_AGENT && V.open && V.waiting);
     CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", NULL);
     render();
     CHECK(LOCK_DEPTH == 0 && !V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Voice failed"));
     CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
