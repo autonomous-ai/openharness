@@ -12,15 +12,45 @@
 import { realpathSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
-import { LINKED_FILE, MAX_LINKED, linkedPathsToChange, readLinkedCodexHomes, readLinkedPaths, resolveCodexProfilePath, type CodexProfile, type CodexProfileError } from './codexHomes.js'
+import { hostPlatform } from '../engines/kit/windowsFiles.js'
+import { LINKED_FILE, LIST_MAX_BYTES, MAX_LINKED, linkedIn, readLinkedCodexHomes, resolveCodexHome, type CodexHomeError } from './codexHomes.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
-import { atomicWriteJson, secureStateDirectory } from './secureState.js'
+import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, readState, requireState, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
+
+export interface CodexProfile {
+  path: string
+  label: string
+}
 
 /** The profiles a listing found; `complete` is false when discovery was cut off at its bound or failed. */
 export interface CodexProfileList {
   profiles: CodexProfile[]
   complete: boolean
+}
+
+/** A profile's folder name: on Windows past either separator; on a Mac or Linux a backslash is part of a name. */
+export function profileLabel(path: string, platform: NodeJS.Platform = hostPlatform()): string {
+  const parts = path.split(platform === 'win32' ? /[\\/]/ : '/').filter((p) => p.length > 0)
+  return parts.length > 0 ? parts[parts.length - 1] : path
+}
+
+function readLinkedPaths(): Set<string> {
+  try {
+    // A list another account could write is not this reader's to set aside: no list, and the writer refuses it too.
+    hardenPrivateStateFileIfPresent(LINKED_FILE, LIST_MAX_BYTES)
+  } catch {
+    return new Set()
+  }
+  const read = readState(LINKED_FILE, 'cache', jsonArray)
+  return linkedIn(read.state === 'ok' ? read.value : [])
+}
+
+/** The paths a link starts from. Throws when another account could write the list, or it cannot be read now
+ *  (StateFileUnreadable): read as none, the link would drop every other profile. */
+function linkedPathsToChange(): Set<string> {
+  hardenPrivateStateFileIfPresent(LINKED_FILE, LIST_MAX_BYTES)
+  return linkedIn(requireState(LINKED_FILE, jsonArray, 'cache') ?? [])
 }
 
 function writeLinkedPaths(paths: Set<string>): void {
@@ -93,9 +123,15 @@ export function trustedCodexHomes(
   }
 }
 
+/** A folder to link, or a saved one checked again: its real path, with its name. */
+function profileAt(path: string): CodexProfile | CodexHomeError {
+  const home = resolveCodexHome(path)
+  return 'error' in home ? home : { ...home, label: profileLabel(home.path) }
+}
+
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */
-export function linkCodexProfile(path: string): CodexProfile | CodexProfileError {
-  const profile = resolveCodexProfilePath(path)
+export function linkCodexProfile(path: string): CodexProfile | CodexHomeError {
+  const profile = profileAt(path)
   if ('error' in profile) return profile
   const linked = linkedPathsToChange()
   linked.add(profile.path)
@@ -144,7 +180,7 @@ export async function listCodexProfiles(
   }
   const profiles = new Map<string, CodexProfile>()
   for (const path of candidates) {
-    const resolved = resolveCodexProfilePath(path)
+    const resolved = profileAt(path)
     // A vanished folder or a malformed persisted entry must not be offered as a working profile.
     if (!('error' in resolved)) profiles.set(resolved.path, resolved)
   }

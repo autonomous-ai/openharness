@@ -51,90 +51,59 @@ afterEach(() => {
 })
 
 describe('codexHomes', () => {
-  it('resolveCodexProfilePath rejects a relative path', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
-    expect(resolveCodexProfilePath('relative/codex')).toEqual({ error: 'INVALID_PATH' })
+  it('resolveCodexHome rejects a relative path', async () => {
+    const { resolveCodexHome } = await loadModule()
+    expect(resolveCodexHome('relative/codex')).toEqual({ error: 'INVALID_PATH' })
   })
 
   // #4183: on Windows a CODEX_HOME is `C:\\…`, and the check that wanted a leading '/' refused every one.
-  it('resolveCodexProfilePath on Windows takes a drive-letter folder and refuses a POSIX one', async () => {
+  it('resolveCodexHome on Windows takes a drive-letter folder and refuses a POSIX one', async () => {
     host.win32 = true
     try {
-      const { resolveCodexProfilePath } = await loadModule()
-      expect(resolveCodexProfilePath('Z:\\no\\such\\.codex-work')).toEqual({ error: 'NOT_FOUND' })
-      expect(resolveCodexProfilePath('/Users/u/.codex-work')).toEqual({ error: 'INVALID_PATH' })
+      const { resolveCodexHome } = await loadModule()
+      expect(resolveCodexHome('Z:\\no\\such\\.codex-work')).toEqual({ error: 'NOT_FOUND' })
+      expect(resolveCodexHome('/Users/u/.codex-work')).toEqual({ error: 'INVALID_PATH' })
     } finally {
       host.win32 = false
     }
   })
 
-  it('resolveCodexProfilePath rejects a path with control characters', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
-    expect(resolveCodexProfilePath('/tmp/codex\nhome')).toEqual({ error: 'INVALID_PATH' })
+  it('resolveCodexHome rejects a path with control characters', async () => {
+    const { resolveCodexHome } = await loadModule()
+    expect(resolveCodexHome('/tmp/codex\nhome')).toEqual({ error: 'INVALID_PATH' })
   })
 
-  it('resolveCodexProfilePath rejects a folder that does not exist', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
-    expect(resolveCodexProfilePath(join(home, 'nope'))).toEqual({ error: 'NOT_FOUND' })
+  it('resolveCodexHome rejects a folder that does not exist', async () => {
+    const { resolveCodexHome } = await loadModule()
+    expect(resolveCodexHome(join(home, 'nope'))).toEqual({ error: 'NOT_FOUND' })
   })
 
-  it('resolveCodexProfilePath rejects a path that is a file, not a directory', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
+  it('resolveCodexHome rejects a path that is a file, not a directory', async () => {
+    const { resolveCodexHome } = await loadModule()
     const file = join(home, 'not-a-dir')
     writeFileSync(file, '')
-    expect(resolveCodexProfilePath(file)).toEqual({ error: 'NOT_FOUND' })
+    expect(resolveCodexHome(file)).toEqual({ error: 'NOT_FOUND' })
   })
 
-  it('resolveCodexProfilePath accepts and resolves an existing absolute folder', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
+  it('resolveCodexHome accepts and resolves an existing absolute folder', async () => {
+    const { resolveCodexHome } = await loadModule()
     const folder = join(home, '.codex-work')
     mkdirSync(folder)
-    expect(resolveCodexProfilePath(folder)).toEqual({ path: folder, label: '.codex-work' })
+    expect(resolveCodexHome(folder)).toEqual({ path: folder })
   })
 
-  it('resolveCodexProfilePath rejects a folder that goes as it is resolved', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
+  it('resolveCodexHome rejects a folder that goes as it is resolved', async () => {
+    const { resolveCodexHome } = await loadModule()
     disk.gone = home
-    try { expect(resolveCodexProfilePath(home)).toEqual({ error: 'NOT_FOUND' }) } finally { disk.gone = '' }
+    try { expect(resolveCodexHome(home)).toEqual({ error: 'NOT_FOUND' }) } finally { disk.gone = '' }
   })
 
   // Windows takes no control character in a name.
-  it.skipIf(process.platform === 'win32')('resolveCodexProfilePath rejects a link to a folder no link could name', async () => {
-    const { resolveCodexProfilePath } = await loadModule()
+  it.skipIf(process.platform === 'win32')('resolveCodexHome rejects a link to a folder no link could name', async () => {
+    const { resolveCodexHome } = await loadModule()
     mkdirSync(join(home, 'codex\nhome'))
     symlinkSync(join(home, 'codex\nhome'), join(home, 'plain'))
-    expect(resolveCodexProfilePath(join(home, 'plain'))).toEqual({ error: 'INVALID_PATH' })
-  })
-
-  it('a root has no folder name: its label is the path', async () => {
-    const { profileLabel } = await loadModule()
-    expect(profileLabel('/', 'darwin')).toBe('/')
-  })
-
-  it('the linked paths are read to list them and to change them, none when there is no list', async () => {
-    const { readLinkedPaths, linkedPathsToChange } = await loadModule()
-    expect([readLinkedPaths(), linkedPathsToChange()]).toEqual([new Set(), new Set()])
-    writeFileSync(join(dataDir, 'codex-profiles.json'), JSON.stringify(['/a', 7, '/b']), { mode: 0o600 })
-    expect([readLinkedPaths(), linkedPathsToChange()]).toEqual([new Set(['/a', '/b']), new Set(['/a', '/b'])])
-  })
-
-  // Read as none by a change, the next link would drop every other profile.
-  it.skipIf(process.platform === 'win32')('a list another account could write is listed as none, and a change of it throws', async () => {
-    const { readLinkedPaths, linkedPathsToChange } = await loadModule()
-    const file = join(dataDir, 'codex-profiles.json')
-    writeFileSync(file, JSON.stringify(['/a']))
-    chmodSync(file, 0o664)
-    expect(readLinkedPaths()).toEqual(new Set())
-    expect(() => linkedPathsToChange()).toThrow('state file is group/world writable')
-  })
-
-  it('a torn list is set aside and listed as none', async () => {
-    const { readLinkedPaths } = await loadModule()
-    const file = join(dataDir, 'codex-profiles.json')
-    writeFileSync(file, '["/a', { mode: 0o600 })
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    expect(readLinkedPaths()).toEqual(new Set())
-    expect(readFileSync(`${file}.unreadable`, 'utf8')).toBe('["/a')
+    expect(resolveCodexHome(join(home, 'plain'))).toEqual({ error: 'INVALID_PATH' })
   })
 
   // Windows has no mode bits: the data folder's place protects the list there.
@@ -145,7 +114,7 @@ describe('codexHomes', () => {
     chmodSync(file, 0o600)
     expect(readLinkedCodexHomes()).toEqual(['/a', '/b'])
 
-    // The linker's reader makes this one 0o600.
+    // The linker's reader (lib/codexProfiles.ts) makes this one 0o600.
     chmodSync(file, 0o640)
     expect(readLinkedCodexHomes()).toEqual(['/a', '/b'])
     expect(statSync(file).mode & 0o777).toBe(0o640)
@@ -196,7 +165,7 @@ describe('codexHomes', () => {
     expect(readLinkedCodexHomes()).toEqual(listed.slice(0, 256))
   })
 
-  // The queue loads the home's config.toml: an entry no link could have written (resolveCodexProfilePath) names none.
+  // The queue loads the home's config.toml: an entry no link could have written (resolveCodexHome) names none.
   it('a linked list names only absolute homes of at most 4096 characters with no control character', async () => {
     const { readLinkedCodexHomes } = await loadModule()
     const longest = abs('x').padEnd(4096, 'x')

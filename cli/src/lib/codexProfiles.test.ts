@@ -39,7 +39,7 @@ const emptyDiscovery = { home: '/nonexistent-empty-home', environment: {} }
 describe('codexProfiles', () => {
   beforeEach(() => {
     dataDir = mkdtempSync(join(tmpdir(), 'codex-profiles-data-'))
-    // By its real path: resolveCodexProfilePath realpath-resolves everything it returns, and macOS's
+    // By its real path: a link realpath-resolves everything it returns, and macOS's
     // tmpdir sits behind a /var → /private/var symlink that would otherwise make the resolved path
     // disagree with the literal folder these tests just created. In the temporary folder: made in the home
     // folder, this once made and removed folders in the developer's profile (Windows reads USERPROFILE, not HOME).
@@ -51,6 +51,11 @@ describe('codexProfiles', () => {
     rmSync(dataDir, { recursive: true, force: true })
     rmSync(home, { recursive: true, force: true })
     delete process.env.ADAPTER_DATA_DIR
+  })
+
+  it('a root has no folder name: its label is the path', async () => {
+    const { profileLabel } = await loadModule()
+    expect(profileLabel('/', 'darwin')).toBe('/')
   })
 
   it('linkCodexProfile persists the resolved path on this machine', async () => {
