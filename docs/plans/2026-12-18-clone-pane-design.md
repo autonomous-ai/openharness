@@ -13,7 +13,8 @@ The PM's conditions: the clone lives in the workspaces component, never the core
 Cancel kills the whole process group; no credentialed URL in a log; the Desktop's own clone goes in the same PR.
 
 Not in scope: other slow starts that hold the dialog (a worktree from a large repository, an engine install); the
-Store's package clones (`cli/src/dsh/install.ts`); the phone's screens (Open question 3).
+Store's package clones (`cli/src/dsh/install.ts`); the phone's New page (Open question 3). The phone shows a clone tile
+that is on the desk (below).
 
 ## How it works today (main 3804df09e2)
 
@@ -235,23 +236,67 @@ The core's create goes on by itself once `prepareFolder` answers (`launches.ts:1
 - `failed`: the failure line.
 - `pending`: it watches again.
 
-### A Desktop restart
+### The desk entry: every computer and the phone
 
-Clone tiles are kept apart from the layout, under their own key `clone_panes_v1` in the same local store:
-`{machineId, swarmId, index, creationId, repository: 'owner/name', engine}`. An older build never reads that key, so
-it drops nothing else. They never go into the desk (`desk_sync.dart` keeps `{machineId, agentId}` only).
+The clone tile is the tab's own entry on the desk (backend `lib/desk.ts`, one document per account in MongoDB (`desks`),
+read and written through each daemon's `/api/desk` proxy; no core change). A tab gains a list beside its panes:
 
-On launch, each record's tile is restored at its index, and it asks `agent_create_status`:
-- `created`: the agent fills the tile.
-- `pending`: it watches.
-- `failed`: its line.
-- `missing`: `This start is no longer on Mac Studio.` with Retry.
+```
+{ id, name, nameIsCustom?, panes: [{machineId, agentId}], layout?,
+  clones?: [{ machineId, creationId, repository: 'owner/name', engine, index }] }
+```
 
-### The phone
+- `index` is the tile's place among the tab's tiles, agents and clones together, as the window that placed it laid
+  them out. A reader puts the agents in order, then each clone at its `index` (lowest first, clamped to the end).
+  `panes` stays agents only, so every reader of `panes` today is untouched (Compatibility).
+- Two ops: `clone.add {tabId, machineId, creationId, repository, engine, index}` adds the entry, or moves the one with
+  that `(machineId, creationId)` to `index`; `clone.remove {tabId, machineId, creationId}`. Both are idempotent, and on
+  a tab that is gone they change nothing, as every desk op.
+- **Start** (the Desktop that pressed it): its tile is placed and focused as today, and the projection writes
+  `clone.add`. Only this Desktop opens the tile and brings it to front.
+- **Every other Desktop** gets the entry with the desk's next document (`desk_changed`): the tile arrives in the tab
+  at its place, without opening the tab, coming to front or taking focus, as an agent placed on another computer
+  arrives. It follows the clone with `project_clone_watch {repositoryUrl: 'owner/name'}` and `agent_create_status
+  {creationId}`, as a restored tile did. Its Cancel and × send `project_clone_cancel`; Retry sends a new
+  `agent_create` with `engine` and `owner/name` (the machine's own way in, as after a restart).
+- **The agent fills the tile everywhere.** The first screen that learns the start made its agent (its follow's
+  `created`) puts the agent in the tile and writes `clone.remove` then `pane.add` at the tile's place, one write. Every
+  other Desktop that has the tile: a clone leaving as an agent of its machine arrives in its tab is that agent, filled
+  in the same tile, same id and place. Several screens writing the same fill is the same op twice.
+- **Retry** changes the entry's `creationId`: `clone.remove` of the old, `clone.add` of the new at the same place.
+  Another Desktop keeps its tile and follows the new start (a clone leaving as a clone of the same machine and
+  repository arrives is the same tile).
+- **Cancel, ×, a closed tab:** the tile leaves the desk (`clone.remove`, or `tab.close`), so it leaves every screen.
+  Only the screen that pressed sends `project_clone_cancel`; the others just let the tile go.
+- **A restart** restores the tile from the desk: the join applies the desk's document, and the tile asks
+  `agent_create_status` (`created` fills it, `pending` watches, `failed` its line, `missing` `This start is no longer on
+  Mac Studio.` with Retry). `clone_panes_v1` and its code are gone.
+- **Bound per screen:** a screen follows at most **19** clone tiles at once (3 running and 16 waiting is the most one
+  machine takes). A tile past it shows `Cloning owner/name` with no numbers, and its Cancel still works; it is followed
+  as soon as another tile ends.
 
-The phone already starts clones through `agent_create`. It may ask `project_clone_watch` and `project_clone_cancel` as
-the Desktop does: they are on its E2EE list in this PR. Whether its New page shows the numbers in this PR is Open
-question 3.
+**The phone** shows the same entry in the tab, in its own style: in Find, with the tab's chip picked, a row at the
+tile's place among the tab's harnesses. Line 1 is the tile's line (`Cloning owner/big-repo`, `Waiting to clone …`,
+`Starting Claude Code`), line 2 the numbers (`48% · 1.3 GB · 2m left`) over a thin bar, and `Cancel` at the end of line
+1. It follows the clone only while the row is drawn (at most 19 at once), the watch's hold and rate as on a Desktop.
+Cancel sends `project_clone_cancel` and the row goes once the start says cancelled (`clone.remove`). Once its agent
+exists the row is that agent's row, at the same place (the phone writes the fill if it learns it first). A failed
+start shows its line, with `Close`, which takes the entry off the desk.
+
+**No Retry and no Choose folder on the phone.** A start on the phone is its New page, with its own form and receipt
+(`AgentCreationAttempt`); a Retry from the row would be a second way to start a harness there, with none of that form's
+checks. The failure line says what to do, Retry is on every Desktop, and New on the phone starts it again. Choose folder
+opens the Desktop's New Harness on a folder, which the phone's New page has no place for.
+
+**On the person's other computers (AGENTS.md 14).** The tile is the same on every computer that shows the tab, and the
+phone: its line, its numbers and Cancel, and the agent in its place once made. Each screen keeps its own view: only the
+screen that pressed Start opens the tile and brings it to front, and focus never moves elsewhere. What cannot be the
+same:
+- **Choose folder** is on the Desktop only (the phone has no folder step).
+- **Retry** is on Desktops only (above).
+- **Without the desk** (signed out, or a daemon or backend too old for it) the tile is this window's for the run: the
+  clone and the start go on, and after a restart the agent shows in the machine's list, not in a tile.
+- **A computer that is off** cannot show it; it gets the tile, or the agent in its place, when it next reads the desk.
 
 ### Removing the Desktop's own clone
 
@@ -278,7 +323,9 @@ In the same PR:
 | Diagnostic kept | 8 KB of stderr per clone (unchanged); probe stdout ≤ 64 KB, discarded |
 | Ended clone kept for watchers | 60 s |
 | Cancel | kill, then `close` waited ≤ 10 s, then the staging removed |
-| Clone tiles | within the desk's 128 panes per tab (`deskMaxPanes`) |
+| Clone tiles | on the desk, within its 128 tiles per tab (`deskMaxPanes`), agents and clones together |
+| Clone tiles followed per screen | ≤ 19 (a Desktop or the phone); past that a tile shows its line with no numbers |
+| A desk clone entry | `creationId` 16-96 of `[A-Za-z0-9_-]`, `repository` `owner/name` (≤ 140), `engine` ≤ 64, about 300 B |
 
 - Hot paths: none. No terminal I/O, connection or rendering path changes. The bar repaints only on a new answer (≤ 1/s).
 - An idle daemon does no work: no timer runs with no clone. A running clone keeps today's one pack look every 5 s.
@@ -292,7 +339,7 @@ In the same PR:
    | --- | --- | --- | --- | --- | --- |
    | Workspaces clone record (memory) | first `prepareFolder` for a destination | each progress line, ≤ 1/s | done, failed, cancelled | edge host restart (the create fails `SERVICE_UNAVAILABLE`) | 60 s after it ends |
    | Staging folder + `owner.json` | clone start | git writes it | renamed into place, or removed | left on disk | the next workspaces start (step 8) |
-   | Desktop `clone_panes_v1` entry | tile placed | its attempt (Retry) | agent placed, Cancel, ×, Choose folder | kept; restored | with its tile; and when its machine leaves the account or its tab closes |
+   | Desk clone entry (`tab.clones`) | tile placed (`clone.add`) | Retry (new `creationId`), a move (`clone.add` at its new place) | the agent fills it (`clone.remove` + `pane.add`), Cancel, ×, Choose folder, phone's Close | kept on the desk; every screen follows it again | `clone.remove`, or with its tab (`tab.close`) |
    | Creation receipt (exists) | `agent_create` | as today | as today | as today | as today |
 
 2. **Concurrency.** The registry is keyed by destination, so one clone runs per destination. Only workspaces write it,
@@ -306,6 +353,9 @@ In the same PR:
    - A clone's end reaches its watchers as `done`, `failed` or `cancelled`. After 60 s, `clone: null` sends them to
      `agent_create_status`.
    - Tests assert the rate and the size.
+   - The desk: an entry is about 300 B, written at Start, Retry, a move and its end (at most 3 writes a tile), each
+     a `desk_changed` and one read per window, as any tab change. At the bound (128 tiles a tab, all clones) a tab is
+     about 38 KB, within the 2 MiB write bound (`deskWriteMaxBytes`). Each screen's follows are its own: 19 at most.
 4. **Scale.** At 10x (30 tiles cloning at once on one machine), 3 run and 16 wait; the rest are refused in words.
    - Warned first by the counts `clone_waited` and `clone_busy` (Measures), and by the 5-minute duration buckets.
    - Measured on a thin slice: three clones of lampOS (576 MB pack) at once on the Mac Studio. Record each clone's time
@@ -317,6 +367,17 @@ In the same PR:
      (launches.ts), so the create works there the same way, with no numbers and no Cancel until the CLI updates.
    - An older Desktop with a new CLI: nothing changes for it. It sends no watch, and its local clone is its own.
    - An older phone: unchanged.
+   - **The desk's new `clones` list**, every reader from a search of `/api/desk`, `parseTabs` and `DeskTab`:
+     - backend `routes/desk.ts` (served, written) and `lib/agentMessages.ts` (`parseTabs`, reads `panes` only):
+       clones served and kept; Agent Messages unchanged.
+     - the daemon's `lib/openTabProtection.ts` (reads `panes` only; a clone tile has no session to protect):
+       unchanged, no core change.
+     - the daemon's gateway (`gateway/accountRoutes.ts`) forwards the desk whole: unchanged.
+     - an older Desktop or phone: `DeskTab.fromJson` reads the fields it knows and ignores `clones`. It never writes a
+       tab whole (a `seed` is only for tabs the desk lacks), so it keeps the entry and the tab. It shows no tile; its
+       `pane.add` index counts agents, as `panes` still does. Held by a test on the backend's ops.
+     - this Desktop and phone: `DeskTab.clones`, read and written.
+     - `tui/` (unmaintained) reads the desk with serde and ignores unknown fields.
    - Readers of the new codes (`CLONE_CANCELLED`, `CLONE_UNREACHABLE`, `CLONE_BUSY`, `CLONE_DISK_FULL`), found by a
      search of `CLONE_FAILED` and `CLONE_TIMEOUT`:
      - `app_state.dart` `refusedBeforeLaunch` (`:15886`) and `_creationFailureMessage` (`:15490`);
@@ -325,14 +386,29 @@ In the same PR:
      - the backend's copy of the contract.
 
      An unknown code reads as `other`, as today.
-6. **Migration and rollback.** No stored data changes shape. `clone_panes_v1` is a new local key, and a rolled-back
-   Desktop ignores it. A rolled-back CLI answers the watch `UNSUPPORTED` (as 5). No production data. Order: the CLI and
-   the backend's contract copy first, then the Desktop (which works with either, as 5).
+6. **Migration and rollback.** The desk's document (`desks.tabs`, a JSON field) gains an optional `clones` list on a tab: no
+   database migration, no existing row changes. A rolled-back CLI answers the watch `UNSUPPORTED` (as 5).
+   - Order: the backend first (it must take `clone.add` and serve `clones`), then the CLI, then the Desktop and phone.
+     A new Desktop on an older backend: its write with `clone.add` is refused 400 (the schema is strict) and dropped
+     as any refused desk write (`_deskDropRefused`); its tile stays this window's for the run, as without the desk.
+   - Rolling the backend back: an older backend reads a stored tab with `clones` as a tab it cannot read whole
+     (`UnreadTab`): it serves it to no app and keeps it as stored through every write, as it does for any later
+     backend's field today. So for that time the tab is hidden, never lost; rolled forward, it is back with its
+     panes. A clone tile lives minutes, so few tabs hold one at any moment.
+   - Rolling the Desktop or phone back: they ignore `clones` (5), and the tile shows on newer screens only.
+   - No production data is read or changed; the anomaly check is a count of desks whose tabs hold `clones`, after
+     the deploy (read-only).
 7. **Audience.**
    - The watch and cancel are owner only, enforced by the daemon (`asker.owner`). They are sealed over the relay (E2EE
      lists).
    - The watch carries `owner/name` and numbers, never the URL, an alias or git's words. A failure's detail is the
      create's own, through `plain()`.
+   - The desk entry holds `owner/name`, the engine and the start's id, never the URL, an alias or the task. The desk
+     already holds names of this kind (tab names, which a window derives from projects and agents); it is the
+     account's own document, served only to its owner (`req.user.sub`), as every tab is. The desk's log line stays
+     counts only (`desk write dropped what is over the cap`: a clone over the cap counts as a pane).
+   - A guest's start is no desk entry of the owner's: the desk is the account's, and the tile of a start on another
+     person's shared machine is on the starting account's desk only.
    - Logs and measures: below. Nothing reaches an agent's terminal.
    - Shares: a guest gets `OWNER_REQUIRED`.
    - A rolled-back release shows nothing new.
@@ -392,7 +468,7 @@ Logs:
   - A refusal shows its line; `Retry` sends a new `agent_create` and fills the same tile.
   - `Choose folder` opens New Harness on Local folder.
   - `done` puts the agent in the same tile id.
-  - A restart restores the tile from `clone_panes_v1`.
+  - A restart restores the tile from the desk.
   - An `UNSUPPORTED` watch shows no numbers and no Cancel.
 - **The daemon** (`gitProjectFolder.spec.ts`, `workspaces.spec.ts`, `workspacesProcess.spec.ts`), with a fake `git`
   script:
@@ -409,6 +485,14 @@ Logs:
 - **End to end** (`cli/e2e/`, real daemon, a fake `git` on `PATH` that clones slowly): `agent_create` from a repository,
   `project_clone_watch` moves, `project_clone_cancel` kills the group, and the edge host killed mid-clone fails the
   create and leaves no staging after restart.
+- **The desk** (backend `routes/desk.test.ts`; Desktop and phone `desk_sync_test.dart`): `clone.add` and
+  `clone.remove`, idempotent; the 128-tile cap counts clones; an older app's tab parse keeps the tab and ignores
+  `clones`; a stored tab with `clones` read whole; a seed with them.
+- **Two Desktops on one desk** (`desktop/test/clone_pane_desk_test.dart`, a fake machine and the test desk): A starts;
+  B shows the tile in that tab without focus; B cancels and A's tile goes. Then a clone that finishes: both get the
+  agent in the same tile.
+- **The phone** (`mobile/test/clone_row_test.dart`): the tab in Find shows the clone's row with its numbers; Cancel
+  stops it; the row becomes the agent's once made.
 - **Gallery:** a `clone-pane` section in `test/elements_gallery_test.dart` (receiving, waiting and failed, light and
   dark), and the design doc's section in the same PR.
 
@@ -420,6 +504,7 @@ Logs:
 2. **The tile's ×** while cloning. *Default:* × is Cancel, with no confirmation. A tile hidden while its clone goes on
    would start an agent nobody sees.
 3. **The phone's New page** in this PR, or a follow-up item. *Default:* a follow-up item. The protocol and the E2EE
-   entries land here, so the phone needs no CLI change.
+   entries land here, so the phone needs no CLI change. (The phone shows a tile that is on the desk in this PR: the
+   leader's approval of rule 14's fix.)
 4. **3 running and 16 waiting** per machine. *Default:* as written, revisited with `clone_waited` and `clone_busy`
    after a week.
