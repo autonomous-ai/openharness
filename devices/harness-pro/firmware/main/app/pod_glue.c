@@ -613,11 +613,12 @@ static const char *const ASK_WIRE[2] = {"status", "needs"};   // the `ask` frame
 // while the welcome takes `ask`, the link is up and nothing else holds the glass (the update, the rest screen, a card,
 // Talk). Not one that asks (its question waits on the person), one whose machine is offline (nothing would reach it) nor
 // one whose app takes no voice (no POD_CAP_V: no words of the Pro's, as talk_fire). One ask at a time: none while the
-// last waits for its answer, so an answer is never another ask's.
+// last waits for its answer, so an answer is never another ask's, nor while a voice is out, so a voice's result is
+// never over an ask's screen.
 static const pod_agent_t *ask_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    if (!u->asks_on || !u->model.linked || u->ota || u->rest || u->nav.card.up || u->ask_out[0] || !f ||
+    if (!u->asks_on || !u->model.linked || u->ota || u->rest || u->nav.card.up || u->ask_out[0] || u->voice_out || !f ||
         (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
     const pod_agent_t *a = pod_model_find(&u->model, f->agent);
     const pod_state_t st = a ? pod_model_eff(&u->model, a) : POD_OFFLINE;
@@ -1579,6 +1580,13 @@ bool pod_ui_asks_close(pod_ui_t *u)
 }
 
 bool pod_ui_ask_sending(const pod_ui_t *u) { return pod_ui_talking(u) && u->nav.sending && u->nav.asked; }
+
+bool pod_ui_voice_out(pod_ui_t *u, bool out)
+{
+    if (u->voice_out == out) return false;
+    u->voice_out = out;
+    return true;
+}
 
 void pod_ui_ask_went(pod_ui_t *u, const char *ask)
 {

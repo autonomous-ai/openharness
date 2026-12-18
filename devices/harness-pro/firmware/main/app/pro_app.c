@@ -245,6 +245,9 @@ static void leave(void)
     // Whole texts to ask (needs.text), their retry included: taken at every leave, the tick's too, so it runs while the glass sleeps.
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
+    // Whether a voice is open, for the pet's hold (pod_ui_voice_out). Read at every entry's end, so the voice's own
+    // begin, result, abort and link drop tell it at once, and a close pro_voice made alone (its 65 s wait) by the tick's.
+    if (pod_ui_voice_out(&s_pod, pro_voice_open())) change();
     pro_app_unlock();
     bool sent = true;
     for (int i = 0; i < n; i++) sent &= perform(&q[i]);
@@ -878,18 +881,15 @@ void pro_app_voice_result(int kind, const char *text)
     s_result_arriving = false;   // cleared in the same lock that applies the result: no path out of here leaves it set
     const uint32_t now = ms();
     const bool reply = pod_ui_replying(&s_pod);
-    // Talk's sending screen is the pet's ask's (#5643), sent after this voice's screen went: this result is not its.
-    const bool asked = !reply && pod_ui_ask_sending(&s_pod);
-    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
+    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page. No
+    // ask's screen can be up: the pet takes no hold while a voice is out (pod_ui_voice_out).
     if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
-    // An error leaves the voice screen, never the ask's; a sent clip stays on it, sending, until its turn speaks.
-    else if (kind != PRO_VOICE_OK) {
-        if (!asked) pod_ui_talk_over(&s_pod, now);
-    } else if (text && text[0] && pod_model_holds(&s_pod.model, text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
-    // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead;
-    // over the ask's sending screen it would read as the ask's, so it shows none.
-    if (kind == PRO_VOICE_ERROR && !asked && !(reply && text && !strcmp(text, "Didn't catch that")))
+    // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
+    else if (kind != PRO_VOICE_OK) pod_ui_talk_over(&s_pod, now);
+    else if (text && text[0] && pod_model_holds(&s_pod.model, text)) settle(pod_ui_sent(&s_pod, text, now));   // Working until its turn speaks
+    // owner decision 2: the daemon's message, as Pod's notice. A Reply's page says "Didn't catch that" as Again instead.
+    if (kind == PRO_VOICE_ERROR && !(reply && text && !strcmp(text, "Didn't catch that")))
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
     change();
     leave();   // the page that came back asks its texts now, not at the next tick

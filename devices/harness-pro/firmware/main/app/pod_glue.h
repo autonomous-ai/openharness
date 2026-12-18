@@ -127,8 +127,9 @@ typedef struct {
     // ask_press: this contact began on one of them, ask_kind (0 Status, 1 Needs me), pressed while the finger is on it
     // (ask_on_it). ask_out: the agent ("" none) and the ask (ask_out_kind) that went out at ask_out_ms, until its answer
     // or POD_ASK_ANSWER_MS. The counts, since boot: the asks the cable took, by kind (pod_ui_ask_went); those that failed
-    // (ok false, a send the link refused, no answer); and the times they closed with none sent.
-    bool asks_on, ask_pet, ask_open, ask_press, ask_on_it;
+    // (ok false, a send the link refused, no answer); and the times they closed with none sent. voice_out: a voice is
+    // open, recording or waiting for its result (pod_ui_voice_out).
+    bool asks_on, ask_pet, ask_open, ask_press, ask_on_it, voice_out;
     uint8_t ask_kind, ask_out_kind, ask_depth;
     pod_view_t ask_view;
     char ask_agent[ID_MAX], ask_out[ID_MAX];
@@ -325,8 +326,12 @@ bool pod_ui_asks_close(pod_ui_t *);
 pod_out_t pod_ui_ask_done(pod_ui_t *, const char *agent, const char *ask, bool ok, uint32_t now_ms);
 // The ask's frame went on the cable (pro_app, after the tap's lock): counted as sent, by kind ("status", "needs").
 void pod_ui_ask_went(pod_ui_t *, const char *ask);
-// Talk's sending screen is up for an ask, not a voice: a voice's result leaves it alone (pro_app_voice_result).
+// Talk's sending screen is up for an ask, not a voice: the ask's failure ends it (pod_ui_ask_done).
 bool pod_ui_ask_sending(const pod_ui_t *);
+// Whether a voice is open (pro_app, under the lock, at every entry's end): recording, or sent and waiting for its result,
+// its screen gone or not. No hold while one is (one at a time, as the asks): a voice's result or its 65 s wait's notice
+// is never over an ask's screen. True when it changed (the pet's hit comes or goes).
+bool pod_ui_voice_out(pod_ui_t *, bool out);
 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 bool pod_ui_talking(const pod_ui_t *);
