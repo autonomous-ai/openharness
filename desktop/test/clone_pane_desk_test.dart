@@ -1,0 +1,279 @@
+// A clone tile is the tab's own on the desk (#5664, AGENTS.md 14): every
+// Desktop of the person's shows it in that tab and follows it, Cancel works
+// from any of them, and the agent fills the same tile everywhere. Only the
+// Desktop that pressed Start brings it to front.
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
+import 'package:harness/state/terminal_pane.dart';
+
+import 'clone_pane_test.dart' show startFromRepository;
+import 'support/desk_api.dart';
+import 'support/slow_clone_machine.dart';
+import 'swarm_screen_test.dart' show mount, terminal;
+import 'swarm_state_test.dart' show MemoryStore, createApp;
+
+/// One of the person's Desktops on [desk], with its own fake of machine `m`.
+Future<(AppNotifier, SlowCloneMachine)> _desktop(
+  WidgetTester tester,
+  DeskApi desk, {
+  String? agent,
+  MemoryStore? store,
+}) async {
+  final machine = SlowCloneMachine();
+  final app = createApp(store: store, connectionForTest: (_) => machine)
+    ..api = desk;
+  if (store != null) await app.restorePaneLayoutForTest();
+  if (agent != null) app.adoptSessionForTest(terminal(agent, []));
+  await app.deskStartForTest();
+  await tester.pump();
+  return (app, machine);
+}
+
+/// Every write still out, sent, and the desk read again.
+Future<void> _sync(WidgetTester tester, AppNotifier app) async {
+  await tester.pump();
+  await app.deskFlushForTest();
+  await app.deskFetchForTest();
+  await tester.pump();
+}
+
+TerminalPane? _cloneTile(AppNotifier app, String tabId) => app.swarms
+    .firstWhere((tab) => tab.id == tabId)
+    .panes
+    .where((pane) => pane.clone != null)
+    .firstOrNull;
+
+String _creationId(int n) => 'c$n'.padRight(32, '0');
+
+void main() {
+  testWidgets('A starts a clone; B shows its tile in that tab without focus; '
+      "B cancels, and A's tile goes", (tester) async {
+    final desk = DeskApi();
+    final (a, machineA) = await _desktop(tester, desk, agent: 'a0');
+    final (b, machineB) = await _desktop(tester, desk, agent: 'a1');
+    addTearDown(() async {
+      machineA.endClones();
+      machineB.endClones();
+      await tester.pumpWidget(const SizedBox());
+      a.dispose();
+      b.dispose();
+    });
+    await _sync(tester, a);
+    final tabId = a.activeSwarmId;
+
+    // Desktop A: New Harness from a repository, Start.
+    await mount(tester, a);
+    await startFromRepository(tester);
+    final tileA = _cloneTile(a, tabId)!;
+    expect(a.focusedPane, same(tileA), reason: 'A pressed Start');
+    await tester.pumpWidget(const SizedBox());
+    await _sync(tester, a);
+    final entry = desk.tab(tabId)!.clones.single;
+    expect(entry.repository, 'owner/big-repo');
+    expect(entry.creationId, machineA.clones.single.$1['creationId']);
+    expect(entry.toJson().values, isNot(contains(contains('https'))));
+    expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0']);
+
+    // Desktop B hears the desk: the tile is in that tab, at its place, and
+    // B's own view stays where the person left it.
+    final bTab = b.activeSwarmId;
+    final bFocus = b.focusedPane;
+    await _sync(tester, b);
+    final tileB = _cloneTile(b, tabId)!;
+    expect(b.swarms.firstWhere((t) => t.id == tabId).panes.indexOf(tileB), 1);
+    expect(b.activeSwarmId, bTab, reason: 'no tab comes to front on B');
+    expect(b.focusedPane, same(bFocus), reason: 'no focus moves on B');
+    expect(tileB.clone!.repository, 'owner/big-repo');
+    // B follows the start itself: it asks how it goes.
+    expect(machineB.statuses.single.$1, {'creationId': entry.creationId});
+    expect(machineB.clones, isEmpty, reason: 'B starts nothing');
+
+    // The person, at B, opens that tab and presses Cancel.
+    await mount(tester, b);
+    b.selectSwarm(tabId);
+    await tester.pump();
+    expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('clone-pane-cancel')));
+    await tester.pump();
+    final cancel = machineB.asked.where(
+      (asked) => asked.$1 == 'project_clone_cancel',
+    );
+    expect(cancel.single.$2, {'repositoryUrl': 'owner/big-repo'});
+    machineB.statuses.last.$2.complete({
+      'creationId': entry.creationId,
+      'state': 'failed',
+      'failure': {'code': 'CLONE_CANCELLED'},
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(_cloneTile(b, tabId), isNull);
+    await tester.pumpWidget(const SizedBox());
+    await _sync(tester, b);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+
+    // A hears it: its tile goes, and A sends no Cancel of its own.
+    await _sync(tester, a);
+    expect(_cloneTile(a, tabId), isNull);
+    expect(a.panes, isNot(contains(tileA)));
+    expect(
+      machineA.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+      isEmpty,
+    );
+  });
+
+  testWidgets('the clone finishes: A and B both get the agent in the same '
+      'tile', (tester) async {
+    final desk = DeskApi();
+    final (a, machineA) = await _desktop(tester, desk, agent: 'a0');
+    final (b, machineB) = await _desktop(tester, desk, agent: 'a1');
+    addTearDown(() async {
+      machineA.endClones();
+      machineB.endClones();
+      await tester.pumpWidget(const SizedBox());
+      a.dispose();
+      b.dispose();
+    });
+    await _sync(tester, a);
+    final tabId = a.activeSwarmId;
+    await mount(tester, a);
+    await startFromRepository(tester);
+    final tileA = _cloneTile(a, tabId)!;
+    await _sync(tester, a);
+    await _sync(tester, b);
+    final tileB = _cloneTile(b, tabId)!;
+
+    // A's machine says the agent is made.
+    final (create, created) = machineA.clones.single;
+    created.complete({
+      'creationId': create['creationId'],
+      'state': 'created',
+      'agent': {
+        'id': 'big',
+        'name': 'big-repo',
+        'engine': 'codex',
+        'terminalAvailable': true,
+      },
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(tileA.agentId, 'big');
+    expect(tileA.clone, isNull);
+    await tester.pumpWidget(const SizedBox());
+    await _sync(tester, a);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0', 'big']);
+
+    // B: the agent arrives in B's tile, the same tile at the same place.
+    await _sync(tester, b);
+    final bTab = b.swarms.firstWhere((t) => t.id == tabId);
+    expect(bTab.panes.map((p) => p.agentId), ['a0', 'big']);
+    expect(bTab.panes[1], same(tileB));
+    expect(tileB.clone, isNull);
+    expect(machineB.clones, isEmpty);
+  });
+
+  testWidgets('a restart brings the tile back from the desk', (tester) async {
+    final desk = DeskApi();
+    final store = MemoryStore();
+    final (before, first) = await _desktop(
+      tester,
+      desk,
+      agent: 'a0',
+      store: store,
+    );
+    await _sync(tester, before);
+    final tabId = before.activeSwarmId;
+    await mount(tester, before);
+    await startFromRepository(tester);
+    final creationId = first.clones.single.$1['creationId'];
+    await tester.pumpWidget(const SizedBox());
+    await _sync(tester, before);
+    first.endClones();
+    before.dispose();
+    await tester.pump();
+    expect(store.values.containsKey('clone_panes_v1'), isFalse);
+
+    // The app opens again and joins the desk: the tile is where it was, and
+    // asks how the start went rather than starting it again.
+    final (app, machine) = await _desktop(tester, desk, store: store);
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+    final tab = app.swarms.firstWhere((t) => t.id == tabId);
+    final tile = _cloneTile(app, tabId)!;
+    expect(tab.panes.indexOf(tile), 1);
+    expect(machine.clones, isEmpty);
+    expect(machine.statuses.single.$1, {'creationId': creationId});
+
+    machine.statuses.single.$2.complete({
+      'creationId': creationId,
+      'state': 'created',
+      'agent': {
+        'id': 'big',
+        'name': 'big-repo',
+        'engine': 'codex',
+        'terminalAvailable': true,
+      },
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(tile.agentId, 'big');
+    await _sync(tester, app);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a0', 'big']);
+  });
+
+  testWidgets('a Desktop follows at most 19 clone tiles at once; the next is '
+      'followed when one ends', (tester) async {
+    final tabId = 'd' * 32;
+    final desk = DeskApi()
+      ..doc = DeskDoc(
+        revision: 1,
+        tabs: [
+          DeskTab(
+            id: tabId,
+            name: 'Clones',
+            nameIsCustom: true,
+            panes: const [DeskPaneRef(machineId: 'm', agentId: 'a0')],
+            clones: [
+              for (var i = 0; i < 20; i++)
+                DeskCloneRef(
+                  machineId: 'm',
+                  creationId: _creationId(i),
+                  repository: 'owner/repo-$i',
+                  engine: 'codex',
+                  index: i + 1,
+                ),
+            ],
+          ),
+        ],
+      );
+    final (app, machine) = await _desktop(tester, desk);
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+    final tab = app.swarms.firstWhere((t) => t.id == tabId);
+    expect(tab.panes.where((p) => p.clone != null), hasLength(20));
+    expect(machine.statuses, hasLength(19));
+    final followed = {
+      for (final (asked, _) in machine.statuses) asked['creationId'],
+    };
+    expect(followed, isNot(contains(_creationId(19))));
+
+    // One ends cancelled: its tile goes, and the 20th is followed.
+    machine.statuses.first.$2.complete({
+      'creationId': _creationId(0),
+      'state': 'cancelled',
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(tab.panes.where((p) => p.clone != null), hasLength(19));
+    expect(machine.statuses.last.$1, {'creationId': _creationId(19)});
+  });
+}

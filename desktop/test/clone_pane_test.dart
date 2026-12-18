@@ -1,7 +1,6 @@
 // A large repository clones in its own pane, and the Desktop never locks
 // (#5664): Start closes New Harness at once, the new pane says it is cloning
 // with Cancel, and the rest of the app is used while the machine clones.
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
@@ -17,91 +16,17 @@ import 'package:harness/widgets/agent_picker.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/slow_clone_machine.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
-
-/// A machine whose clone of a large repository takes as long as the test
-/// says: its `agent_create` for a repository is answered only when the test
-/// completes it. Every other create or read answers at once.
-class _SlowCloneMachine extends WsConn {
-  _SlowCloneMachine()
-    : super(
-        wsBaseUrl: 'ws://fixture.invalid',
-        autonomousEnv: 'test',
-        machineId: 'm',
-        accessTokenProvider: (_, _) async => '',
-        onAuthFailure: (_) {},
-        onEvent: (_) {},
-        onStatus: (_) {},
-      );
-
-  /// The creates that clone, each held until the clone ends.
-  final clones = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
-
-  /// The watches and status checks of those clones, each held until answered.
-  final watches = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
-  final statuses = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
-
-  /// Every request, in order.
-  final asked = <(String, Map<String, dynamic>)>[];
-
-  @override
-  Future<Map<String, dynamic>> request(
-    String type, {
-    Map<String, dynamic> payload = const {},
-    Duration timeout = const Duration(seconds: 20),
-  }) {
-    asked.add((type, Map.of(payload)));
-    if (type == 'agent_create' && payload['projectSource'] == 'remote') {
-      final clone = Completer<Map<String, dynamic>>();
-      clones.add((Map.of(payload), clone));
-      return clone.future;
-    }
-    // A clone moves only when the test says: each watch is held.
-    if (type == 'project_clone_watch') {
-      final watch = Completer<Map<String, dynamic>>();
-      watches.add((Map.of(payload), watch));
-      return watch.future;
-    }
-    if (type == 'agent_create_status') {
-      final status = Completer<Map<String, dynamic>>();
-      statuses.add((Map.of(payload), status));
-      return status.future;
-    }
-    return switch (type) {
-      'engines_probe' => Future.value({'engines': []}),
-      'dsh_list' => Future.value({'dsh': []}),
-      'codex_profiles_list' => Future.value({'profiles': []}),
-      // A clone runs for every start here, so a Cancel finds it.
-      'project_clone_cancel' => Future.value({'cancelled': true}),
-      'fs_list_dir' => Future.value({'path': '/home/dev', 'entries': []}),
-      _ => Future.value(const {}),
-    };
-  }
-
-  /// Ends every clone still running, as a refused one, so nothing waits on.
-  void endClones() {
-    for (final (payload, clone) in clones) {
-      if (clone.isCompleted) continue;
-      clone.complete({
-        'creationId': payload['creationId'],
-        'state': 'failed',
-        'failure': {'code': 'CLONE_FAILED'},
-      });
-    }
-    for (final (_, held) in [...watches, ...statuses]) {
-      if (!held.isCompleted) held.completeError(TimeoutException('ended'));
-    }
-  }
-}
 
 void main() {
   testWidgets(
     'Start from a large repository closes New Harness at once; its pane clones '
     'with Cancel while the rest of the app is used',
     (tester) async {
-      final machine = _SlowCloneMachine();
+      final machine = SlowCloneMachine();
       final app = createApp(connectionForTest: (_) => machine);
       final typed = <TerminalBinaryFrame>[];
       final other = app.adoptSessionForTest(terminal('a0', typed));
@@ -160,7 +85,7 @@ void main() {
 
   testWidgets("this computer's repository start goes to its daemon, which "
       'clones', (tester) async {
-    final machine = _SlowCloneMachine();
+    final machine = SlowCloneMachine();
     final app = createApp(
       connectionForTest: (_) => machine,
       // Nothing is cloned by the app: its own preparation never runs.
@@ -175,7 +100,7 @@ void main() {
       app.dispose();
     });
 
-    await _startFromRepository(tester);
+    await startFromRepository(tester);
 
     final create = machine.clones.single.$1;
     expect(create['projectSource'], 'remote');
@@ -186,7 +111,7 @@ void main() {
   });
 
   testWidgets('the agent fills the same tile', (tester) async {
-    final machine = _SlowCloneMachine();
+    final machine = SlowCloneMachine();
     final app = createApp(connectionForTest: (_) => machine);
     await mount(tester, app);
     addTearDown(() async {
@@ -195,7 +120,7 @@ void main() {
       app.dispose();
     });
 
-    await _startFromRepository(tester);
+    await startFromRepository(tester);
     final tile = app.panes.singleWhere((pane) => pane.clone != null);
     expect(tile.agentId, isNull);
 
@@ -222,7 +147,7 @@ void main() {
   });
 
   testWidgets('a clone tile is never taken for its machine', (tester) async {
-    final machine = _SlowCloneMachine();
+    final machine = SlowCloneMachine();
     final app = createApp(connectionForTest: (_) => machine);
     const other = Machine(
       machineId: 'm2',
@@ -238,7 +163,7 @@ void main() {
       app.dispose();
     });
 
-    await _startFromRepository(tester);
+    await startFromRepository(tester);
     final tile = app.panes.singleWhere((pane) => pane.clone != null);
     expect(app.focusedPane, same(tile));
 
@@ -259,12 +184,12 @@ void main() {
   });
 
   group('Cancel', () {
-    late _SlowCloneMachine machine;
+    late SlowCloneMachine machine;
     late AppNotifier app;
     late TerminalPane other;
 
     Future<TerminalPane> started(WidgetTester tester) async {
-      machine = _SlowCloneMachine();
+      machine = SlowCloneMachine();
       app = createApp(connectionForTest: (_) => machine);
       other = app.adoptSessionForTest(terminal('a0', []));
       await mount(tester, app);
@@ -273,7 +198,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         app.dispose();
       });
-      await _startFromRepository(tester);
+      await startFromRepository(tester);
       return app.panes.singleWhere((pane) => pane.clone != null);
     }
 
@@ -343,7 +268,7 @@ void main() {
     // #5664 review M4: a tile hidden while its clone goes on would start an
     // agent nobody sees, whichever way it left.
     testWidgets('closing its tab stops the clone', (tester) async {
-      machine = _SlowCloneMachine();
+      machine = SlowCloneMachine();
       app = createApp(connectionForTest: (_) => machine);
       app.adoptSessionForTest(terminal('a0', []));
       app.newSwarm(name: 'Clone');
@@ -353,7 +278,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         app.dispose();
       });
-      await _startFromRepository(tester);
+      await startFromRepository(tester);
       final tab = app.activeSwarmId;
       expect(app.activeSwarm.panes.single.clone, isNotNull);
       await chord(tester, LogicalKeyboardKey.keyW);
@@ -411,14 +336,14 @@ void main() {
   });
 
   group('a failed clone', () {
-    late _SlowCloneMachine machine;
+    late SlowCloneMachine machine;
     late AppNotifier app;
 
     Future<TerminalPane> failed(
       WidgetTester tester,
       Map<String, dynamic> failure,
     ) async {
-      machine = _SlowCloneMachine();
+      machine = SlowCloneMachine();
       app = createApp(connectionForTest: (_) => machine);
       app.adoptSessionForTest(terminal('a0', []));
       await mount(tester, app);
@@ -427,7 +352,7 @@ void main() {
         await tester.pumpWidget(const SizedBox());
         app.dispose();
       });
-      await _startFromRepository(tester);
+      await startFromRepository(tester);
       final (payload, clone) = machine.clones.single;
       clone.complete({
         'creationId': payload['creationId'],
@@ -481,7 +406,7 @@ void main() {
     testWidgets(
       'an agent made but unreadable shows its line, and Retry works',
       (tester) async {
-        machine = _SlowCloneMachine();
+        machine = SlowCloneMachine();
         app = createApp(connectionForTest: (_) => machine);
         app.adoptSessionForTest(terminal('a0', []));
         await mount(tester, app);
@@ -490,7 +415,7 @@ void main() {
           await tester.pumpWidget(const SizedBox());
           app.dispose();
         });
-        await _startFromRepository(tester);
+        await startFromRepository(tester);
         final tile = app.panes.singleWhere((pane) => pane.clone != null);
         final (payload, clone) = machine.clones.single;
         clone.complete({
@@ -552,7 +477,7 @@ void main() {
   // closed".
   testWidgets('Choose folder from a tab\'s only pane, then Start starts the '
       'agent in the folder', (tester) async {
-    final machine = _SlowCloneMachine();
+    final machine = SlowCloneMachine();
     final app = createApp(connectionForTest: (_) => machine);
     app.adoptSessionForTest(terminal('a0', []));
     app.newSwarm(name: 'Clone');
@@ -562,7 +487,7 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       app.dispose();
     });
-    await _startFromRepository(tester);
+    await startFromRepository(tester);
     final tile = app.panes.singleWhere((pane) => pane.clone != null);
     expect(app.activeSwarm.panes, [tile]);
     final (payload, clone) = machine.clones.single;
@@ -595,12 +520,12 @@ void main() {
   testWidgets('a restart restores the tile and follows it', (tester) async {
     // The app the person quit while it cloned.
     final store = MemoryStore();
-    final first = _SlowCloneMachine();
+    final first = SlowCloneMachine();
     final before = createApp(store: store, connectionForTest: (_) => first);
     await before.restorePaneLayoutForTest();
     before.adoptSessionForTest(terminal('a0', []));
     await mount(tester, before);
-    await _startFromRepository(tester);
+    await startFromRepository(tester);
     final creationId = first.clones.single.$1['creationId'];
     final engine = first.clones.single.$1['engine'];
     final index = before.panes.indexWhere((pane) => pane.clone != null);
@@ -611,7 +536,7 @@ void main() {
 
     // The app opens again: the tile is where it was, and asks how the start
     // went rather than starting it again.
-    final machine = _SlowCloneMachine();
+    final machine = SlowCloneMachine();
     final app = createApp(store: store, connectionForTest: (_) => machine);
     addTearDown(() async {
       machine.endClones();
@@ -696,7 +621,7 @@ void main() {
         'engine': 'codex',
       },
     ]);
-    final machine = _SlowCloneMachine();
+    final machine = SlowCloneMachine();
     final app = createApp(store: store, connectionForTest: (_) => machine);
     addTearDown(() async {
       machine.endClones();
@@ -745,7 +670,7 @@ void main() {
 Future<void> _settleResizes(WidgetTester tester) =>
     tester.pump(const Duration(milliseconds: 100));
 
-Future<void> _startFromRepository(WidgetTester tester) async {
+Future<void> startFromRepository(WidgetTester tester) async {
   await chord(tester, LogicalKeyboardKey.keyN);
   await tester.pumpAndSettle();
   final git = find.byKey(const Key('new-agent-project-git'));
@@ -769,7 +694,7 @@ Future<void> _clickThrough(
   WidgetTester tester, {
   required bool thisComputer,
 }) async {
-  final machine = _SlowCloneMachine();
+  final machine = SlowCloneMachine();
   final app = createApp(
     connectionForTest: (_) => machine,
     // This computer clones in its daemon too: the app prepares nothing.
@@ -816,7 +741,7 @@ Future<void> _clickThrough(
   Finder words(String text) => find.text(text);
 
   // Start: New Harness closes at once, and the tile follows the clone.
-  await _startFromRepository(tester);
+  await startFromRepository(tester);
   final create = machine.clones.single.$1;
   expect(create['projectSource'], 'remote');
   expect(create.containsKey('cwd'), isFalse);
@@ -873,7 +798,7 @@ Future<void> _clickThrough(
 
   // Start again: the disk is full; Choose folder opens New Harness on
   // Existing folder instead.
-  await _startFromRepository(tester);
+  await startFromRepository(tester);
   final second = app.panes.singleWhere((pane) => pane.clone != null);
   final (secondCreate, refused) = machine.clones.last;
   refused.complete({
@@ -902,7 +827,7 @@ Future<void> _clickThrough(
 
   // A third start: GitHub is out of reach, so the line says so; Retry, and
   // the agent fills the same tile.
-  await _startFromRepository(tester);
+  await startFromRepository(tester);
   final again = app.panes.singleWhere((pane) => pane.clone != null);
   final (failedCreate, failing) = machine.clones.last;
   failing.complete({
