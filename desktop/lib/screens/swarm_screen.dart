@@ -2867,6 +2867,23 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (restoreEntry) await _ensureEmptyEntry();
   }
 
+  /// The dialog hold for a close's prompts, which open once the warning's
+  /// count is in (#5704), so the terminal keeps its keys while it is asked.
+  /// A hold refused meanwhile says so: nothing was closed.
+  Future<void> _promptHold(
+    Future<void> Function() prompts, {
+    bool restoreEntry = true,
+  }) async {
+    var opened = false;
+    await _dialog(() {
+      opened = true;
+      return prompts();
+    }, restoreEntry: restoreEntry);
+    if (!opened) {
+      _showPaneActionHint('Another dialog is open. Nothing was closed.');
+    }
+  }
+
   /// Before a close stops [targets], the harnesses they started are closed
   /// or kept as the person picks (#5704). False when the person cancelled, or
   /// when the warning could not open: children never close without it.
@@ -2875,9 +2892,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (warning == null) return true;
     if (!mounted) return false;
     var chosen = const CloseChildrenResult(CloseChildren.cancel);
-    // Held only once the count is in, so the terminal keeps its keys while
-    // it is asked.
-    await _dialog(() async {
+    await _promptHold(() async {
       chosen = await showChildrenWarning(
         context,
         app,
@@ -3121,7 +3136,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         agent.displayName,
         engine: agent.engine,
         keymap: _keymap,
-        hold: _dialog,
+        hold: _promptHold,
       );
       return;
     }
@@ -3161,7 +3176,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       agentId,
       agent.displayName,
       keymap: _keymap,
-      hold: _dialog,
+      hold: _promptHold,
     );
   }
 
