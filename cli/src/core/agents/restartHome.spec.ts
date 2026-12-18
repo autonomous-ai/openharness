@@ -705,8 +705,9 @@ describe('the hold', () => {
 
     it.each<[string, Start]>([['no engine comes up', 'nothing'], ['the native guard holds it', 'held']])(
       'goes back to the old home when %s in the new one', async (_what, first) => {
-        const agent = await running(engine, { starts: [first, 'engine'] }), { a, b } = agent
+        const agent = await running(engine, { starts: [first, 'engine'] }), { a, b } = agent, released = vi.fn()
         agent.during.respawn = () => agent.send()
+        agent.during.server = released
         expect(await agent.run()).toMatchObject({ ok: false, error: 'RESTART_FAILED', reason: 'old_home' })
         expect(calls.filter((call) => !call.startsWith(engine))).toEqual(['hold', 'look', 'record on disk', 'stop', `respawn ${b}`, 'again on disk',
           `respawn ${a}`, 'publish', 'attach', 'release', 'route'])
@@ -718,6 +719,8 @@ describe('the hold', () => {
         }
         expect([agent.delivered, agent.refused]).toEqual([['start 2'], []])
         expect(agent.deps.startAgain).not.toHaveBeenCalled()
+        // The old engine is stopped once, and its server asked for the conversation once.
+        expect(released).toHaveBeenCalledOnce()
       })
 
     it('ends as a stopped harness, to be resumed in its old home, when neither home brings an engine', async () => {
@@ -1071,6 +1074,23 @@ describe('the hold', () => {
       expectUntouched(agent)
     })
 
+    it('nor later, when nobody could say whether it runs and its server answers after all', async () => {
+      const agent = await running('claude')
+      let answered!: () => void
+      agent.during.server = () => new Promise<void>((resolve) => { answered = resolve; computer.unreadable = true })
+      agent.showPane('unknown')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const answer = agent.run()
+      await until(() => !!answered)
+      await vi.advanceTimersByTimeAsync(HOME_RESTART_MS.stop)
+      expect(await answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+      computer.unreadable = false
+      answered()
+      for (let second = 0; second < 5; second++) { await vi.advanceTimersByTimeAsync(1_000); await new Promise((resolve) => setImmediate(resolve)) }
+      expect([agent.signals, agent.respawns]).toEqual([[], []])
+      expect(agent.row()!.launch?.state).toBe('starting')
+    })
+
     it('and ends the harness when it is gone all the same', async () => {
       const agent = await running('claude')
       agent.during.server = () => { Object.assign(computer, { engine: null, processes: [] }); throw Error('fixture') }
@@ -1100,6 +1120,15 @@ describe('the hold', () => {
         expect(agent.deps.attachSession).toHaveBeenCalledOnce()
         expect(agent.respawns).toHaveLength(1)
       })
+
+    it('is not called done while only discovery has recorded it, and its hook settles it later', async () => {
+      const agent = await running(engine), { discovered, hook } = await hookServer(engine, agent)
+      agent.during.publish = async () => { await discovered(); throw Error('ENOSPC') }
+      expect(await agent.run()).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+      expect(agent.row()).toMatchObject({ ...agent.inHome(agent.a), launch: { state: 'ready', home: { home: agent.b } } })
+      await hook(join(agent.b, PLACE[engine]))
+      expect(agent.row()).toMatchObject({ ...agent.inHome(agent.b), processIdentity: { startMarker: 'start 1' } })
+    })
 
     it('goes back to the old home when the engine ended after its hook settled the new one', async () => {
       const agent = await running(engine, { starts: ['engine', 'engine'] }), { discovered, hook } = await hookServer(engine, agent)
@@ -1166,6 +1195,8 @@ describe('the hold', () => {
     expect(agent.respawns).toHaveLength(engines)
     expect([agent.delivered, agent.refused]).toEqual([[], ['stopped']])
     expect(agent.deps.retainExitedSession).not.toHaveBeenCalled()
+    // The Stop has the agent: its pane is not looked at for how the restart ended.
+    expect(calls).not.toContain('pane')
     // Before anything of the old engine ended, the Stop finds its process on the row again.
     if (['look', 'record', 'arm'].includes(moment)) expect(agent.row()!.processIdentity).toEqual(OLD)
   })
