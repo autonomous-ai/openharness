@@ -851,6 +851,24 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     ])
   })
 
+  it('counts the stopped starters of an answer the core could not close by (#5693)', async () => {
+    started(50, 'lead', 'kid1')
+    started(60, 'lead2', 'kid2')
+    // The core says which harnesses live for the start's ask, then no more.
+    let answers = true
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => {
+      answers = false
+      return { stopped: [{ agentId: 'lead', at: 100 }, { agentId: 'lead2', at: 100 }] }
+    })
+    const t = setup([far('kid1'), far('kid2')], {}, { ask, refresh: async () => answers })
+    await t.cleanup.onCoreReady()
+    expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 2 stopped',
+      '[agent-cleanup] closed nothing for 2 stopped starters; the core did not say which harnesses live',
+    ])
+  })
+
   it('takes an answer as closed by once its first try could close by it, the core blind only at a retry (#5693)', async () => {
     started(50, 'lead', 'kid1')
     const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> =>
