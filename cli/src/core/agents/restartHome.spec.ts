@@ -719,43 +719,67 @@ describe('the hold', () => {
     })
   })
 
-  it('is over within 85 s with every step at its bound, under what a waiting sender is given', async () => {
+  describe('at the bound of every step', () => {
     const { look, record, stop, start } = HOME_RESTART_MS
-    expect([look, record, stop, start]).toEqual([5_000, 5_000, 10_000, 30_000])
-    expect(look + record + stop + start + record + start).toBe(85_000)
-    expect(85_000).toBeLessThan(HOLD_WAIT_MS)
-
-    const agent = await running('claude')
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     const after = <T>(ms: number, value: T) => new Promise<T>((resolve) => { setTimeout(() => resolve(value), ms) })
-    let row = structuredClone(agent.before), began = NaN, ended = NaN
-    const restart = createHomeRestart({
-      ...agent.deps,
-      gate: { ...agent.deps.gate, hold: (id) => { agent.gate.hold(id); began = performance.now() } },
-      idle: { ...agent.idle, activity: () => after(look - 1, { activity: 'idle', dialog: null }) },
-      registry: {
-        ...agent.deps.registry, byAgent: () => row,
-        beginHomeRestart: async (_id, nativeToken, to) => {
-          if (row.launch?.state === 'starting') return never()
-          await after(record - 1, 0)
-          return row = { ...row, processIdentity: null, launch: { state: 'starting', nativeToken, home: to } }
+
+    /** A restart whose every step before the stop takes its bound and whose two tries never end, with [terminate] for its
+     *  stop: its answer, and how long after the hold began what came as the old engine was being stopped was refused. */
+    async function atItsBounds(terminate: (into: NonNullable<Parameters<HomeRestartDeps['paneSwapDeps']>[5]>) => ReturnType<RestartAgentDeps['terminate']>) {
+      const agent = await running('claude')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+      let row = structuredClone(agent.before), began = NaN, ended = NaN
+      const respawn = vi.fn(never)
+      const restart = createHomeRestart({
+        ...agent.deps,
+        gate: { ...agent.deps.gate, hold: (id) => { agent.gate.hold(id); began = performance.now() } },
+        idle: { ...agent.idle, activity: () => after(look - 1, { activity: 'idle', dialog: null }) },
+        registry: {
+          ...agent.deps.registry, byAgent: () => row,
+          beginHomeRestart: async (_id, nativeToken, to) => {
+            if (row.launch?.state === 'starting') return never()
+            await after(record - 1, 0)
+            return row = { ...row, processIdentity: null, launch: { state: 'starting', nativeToken, home: to } }
+          },
         },
-      },
-      paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
-        holdOpen: async () => ({ ok: true }), terminate: async () => { into!.stopping(); return after(stop - 1, 'killed') },
-        respawn: never, waitForProcess: never, buildArgv: () => [], log: () => {},
-      }),
-      retainExitedSession: async () => {},
+        paneSwapDeps: (_row, _place, _launch, _mode, _current, into) => ({
+          holdOpen: async () => ({ ok: true }), terminate: () => terminate(into!),
+          respawn, waitForProcess: never, buildArgv: () => [], log: () => {},
+        }),
+        retainExitedSession: async () => {},
+      })
+      const answer = restart.run(row, { backend: { paneState: async () => ENDED } as unknown as RestartTarget['backend'], runtime: PANE }, ask(agent.b), () => true)
+      await until(() => agent.gate.holding(agent.agentId))
+      agent.gate.enqueue('another agent', async () => {})
+      // Queued once the old engine is being stopped: nothing is refused for it.
+      await vi.advanceTimersByTimeAsync(look + record + 1_000)
+      agent.gate.enqueue(agent.agentId, async () => {}, () => { ended = performance.now() })
+      await vi.advanceTimersByTimeAsync(80_000)
+      return { answer: await answer, held: ended - began, respawns: respawn.mock.calls.length }
+    }
+
+    it('is over within 85 s, under what a waiting sender is given', async () => {
+      expect([look, record, stop, start]).toEqual([5_000, 5_000, 10_000, 30_000])
+      expect(look + record + stop + start + record + start).toBe(85_000)
+      expect(85_000).toBeLessThan(HOLD_WAIT_MS)
+      const { answer, held, respawns } = await atItsBounds(async (into) => { into.stopping(); return after(stop - 1, 'killed') })
+      expect(answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+      expect([held, respawns]).toEqual([85_000 - 3, 2])
     })
-    const answer = restart.run(row, { backend: { paneState: async () => ENDED } as unknown as RestartTarget['backend'], runtime: PANE }, ask(agent.b), () => true)
-    await until(() => agent.gate.holding(agent.agentId))
-    agent.gate.enqueue('another agent', async () => {})
-    // Queued once the old engine is being stopped: nothing is refused for it.
-    await vi.advanceTimersByTimeAsync(look + record + 1_000)
-    agent.gate.enqueue(agent.agentId, async () => {}, () => { ended = performance.now() })
-    await vi.advanceTimersByTimeAsync(80_000)
-    expect(await answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
-    expect(ended - began).toBe(85_000 - 3)
+
+    // Signalled, and gone only once its stop was given up: by the time a stop may take both tries fit, and a moment later none does.
+    it.each<[string, number, number, number]>([['while both tries fit', stop - 500, 2, 85_000], ['too late for them', stop + 500, 0, 26_000]])(
+      'is over within 85 s with an old engine that leaves %s', async (_when, leaves, tries, bound) => {
+        const { answer, held, respawns } = await atItsBounds(async (into) => {
+          into.stopping()
+          into.signalled()
+          setTimeout(() => { computer.processes = [] }, leaves)
+          return after(stop - 1_000, 'failed')
+        })
+        expect(answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+        expect(respawns).toBe(tries)
+        expect(held).toBeLessThanOrEqual(bound)
+      })
   })
 
   describe('refuses, with nothing stopped and what waited given to the old engine once,', () => {
@@ -1105,12 +1129,11 @@ describe('the hold', () => {
       const agent = await running('claude')
       let answered!: () => void
       agent.during.server = () => new Promise<void>((resolve) => { answered = resolve; computer.unreadable = true })
-      agent.showPane('unknown')
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const answer = agent.run()
       await until(() => !!answered)
       await vi.advanceTimersByTimeAsync(HOME_RESTART_MS.stop)
-      expect(await answer).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
+      expect(await answer).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
       computer.unreadable = false
       answered()
       for (let second = 0; second < 5; second++) { await vi.advanceTimersByTimeAsync(1_000); await new Promise((resolve) => setImmediate(resolve)) }
@@ -1118,12 +1141,67 @@ describe('the hold', () => {
       expect(agent.row()!.launch?.state).toBe('starting')
     })
 
-    it('and ends the harness when it is gone all the same', async () => {
+    it('until it is seen to be gone all the same, and goes on in the new home', async () => {
       const agent = await running('claude')
       agent.during.server = () => { Object.assign(computer, { engine: null, processes: [] }); throw Error('fixture') }
-      expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
-      expect(agent.respawns).toEqual([])
-      expect(agent.row()).toBeUndefined()
+      expect(await agent.run()).toEqual({ ok: true, session: agent.row(), resumed: true })
+      expect([agent.signals, agent.respawns.length]).toEqual([[], 1])
+      expect(agent.row()).toMatchObject(agent.inHome(agent.b))
+    })
+  })
+
+  describe('of an old engine that was told to stop and is still there when its stop is given up', () => {
+    /** Its signals reach it and it runs on; [on] is told each of them. The clock is the test's, and stands while the disk
+     *  is waited for. */
+    const staying = async (on: (count: number) => void = () => {}) => {
+      const agent = await running('claude'), sent: string[] = []
+      setAgentSignaller((_pid, signal) => { sent.push(signal); if (sent.length === 1) agent.send(); on(sent.length) })
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const answer = agent.run()
+      await until(() => calls.includes('record on disk'))
+      /** How long until [step] has ended for the [time]th time. */
+      const ended = async (step: string, time: number) => {
+        let waited = 0
+        while (vi.mocked(console.log).mock.calls.filter(([line]) => String(line).includes(` home · ${step} · `)).length < time) {
+          await vi.advanceTimersByTimeAsync(50); waited += 50
+        }
+        return waited
+      }
+      return { agent, sent, answer, ended }
+    }
+
+    it('goes on in the new home once it has left', async () => {
+      const { agent, sent, answer, ended } = await staying((count) => {
+        if (count === 2) setTimeout(() => { Object.assign(computer, { engine: null, processes: [] }) }, 2_000)
+      })
+      await ended('look', 2)
+      expect(await answer).toEqual({ ok: true, session: agent.row(), resumed: true })
+      expect(sent).toEqual(['SIGTERM', 'SIGKILL'])
+      expect(agent.row()).toMatchObject({ ...agent.inHome(agent.b), processIdentity: { startMarker: 'start 1' } })
+      expect(agent.respawns).toHaveLength(1)
+      // Never to the engine on its way out.
+      expect([agent.delivered, agent.refused]).toEqual([['start 1'], []])
+    })
+
+    it.each<[string, () => void]>([['it stays', () => {}], ['nobody can say any more', () => { computer.unreadable = true }]])(
+      'says that it is not known which runs when %s, and starts none beside it', async (_what, then) => {
+        const { agent, answer, ended } = await staying((count) => { if (count === 2) then() })
+        await ended('look', 2)
+        expect(await answer).toEqual({ ok: false, error: 'RESTART_FAILED', detail: expect.any(String) })
+        expect([agent.delivered, agent.refused]).toEqual([[], ['stopped']])
+        expect(agent.respawns).toEqual([])
+        // Neither resumed nor started by a later pass: a Stop, then a resume.
+        expect(agent.row()).toMatchObject({ processIdentity: null, launch: { state: 'starting', home: { home: agent.b } } })
+      })
+
+    it('hands it to a Stop that comes meanwhile, at once', async () => {
+      const { agent, answer, ended } = await staying()
+      await ended('stop', 1)
+      agent.cancel()
+      expect(await ended('look', 2)).toBeLessThan(1_000)
+      expect(await answer).toMatchObject({ error: 'AGENT_CHANGED' })
+      expect(agent.row()).toMatchObject({ ...agent.inHome(agent.a), processIdentity: OLD, launch: { state: 'ready' } })
+      expect([agent.delivered, agent.refused]).toEqual([[], ['stopped']])
     })
   })
 

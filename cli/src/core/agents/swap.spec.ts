@@ -449,7 +449,7 @@ describe('the pane-process swap', () => {
     const recorded = { pid: 42, executable: 'codex', startMarker: 'old' }
     /** The row once its restart is on record: in its old home, with no process. */
     const row = (over: Partial<RegisteredSession> = {}) => session({ engine: 'codex', codexHome: '/home-a', processIdentity: null, resumeOnly: true, ...over })
-    const into = (over: object = {}) => ({ process: recorded, row: row({ codexHome: '/home-b' }), stopping: vi.fn(), ...over })
+    const into = (over: object = {}) => ({ process: recorded, row: row({ codexHome: '/home-b' }), stopping: vi.fn(), signalled: vi.fn(), ...over })
 
     it('stops the recorded process, which the row no longer has, in the home it ran in', async () => {
       const { deps, swap } = setup(row())
@@ -473,6 +473,18 @@ describe('the pane-process swap', () => {
       expect(calls.slice(0, 2)).toEqual(['current', 'stopping'])
       expect(await done).toBe('terminated')
       expect(calls.filter(call => call !== 'current')).toEqual(['stopping', 'stopNative', 'signal'])
+    })
+
+    it('says that a signal went out, and not for one that could not be sent', async () => {
+      const { swap } = setup(row()), target = into()
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, target).terminate()
+      const { kill } = vi.mocked(terminateDeletedAgent).mock.lastCall![1]
+      const sent = vi.spyOn(process, 'kill').mockImplementationOnce(() => { throw Object.assign(Error('fixture'), { code: 'EPERM' }) }).mockImplementation(() => true)
+      expect(() => kill(42, 'SIGTERM')).toThrow('fixture')
+      expect(target.signalled).not.toHaveBeenCalled()
+      kill(42, 'SIGTERM')
+      expect(sent).toHaveBeenLastCalledWith(42, 'SIGTERM')
+      expect(target.signalled).toHaveBeenCalledOnce()
     })
 
     it('stops nothing, and does not say it is stopping, once the swap no longer holds', async () => {
