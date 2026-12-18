@@ -1954,8 +1954,7 @@ function pendingHome(row) {
   const { state, home: facts } = row?.launch ?? {}
   if (state !== 'starting' && state !== 'ready' || !facts || typeof facts !== 'object') return null
   const path = (value) => typeof value === 'string' && isAbsolute(value)
-  return (facts.home === null || path(facts.home)) && path(facts.transcriptPath)
-    && (facts.conversationHome == null || path(facts.conversationHome)) ? facts : null
+  return (facts.home === null || path(facts.home)) && path(facts.transcriptPath) ? facts : null
 }
 
 /**
@@ -2786,16 +2785,7 @@ async function fallbackRegister(input, engine, tmuxPane) {
       lastTranscriptAt: typeof existing?.lastTranscriptAt === 'number' ? existing.lastTranscriptAt : now,
     }
     if (!tmuxProjection) delete entry.tmuxPane
-    if (pending) {
-      entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = home
-      const mark = home === pending.home ? pending.conversationHome : existing.claudeConversationHome
-      if (mark === undefined) delete entry.claudeConversationHome
-      else entry.claudeConversationHome = mark
-    }
-    // A conversation begun here (`/clear`, src/engines/hooks.ts startsNewConversation) belongs to the home it began in. A
-    // resume, a compaction or a fork brings its history, and its mark, with it.
-    if (engine === 'claude' && input.hook_event_name === 'SessionStart' && input.source === 'clear'
-      && existing?.sessionId !== sessionId) delete entry.claudeConversationHome
+    if (pending) entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = home
     if (existingIndex >= 0) sessions[existingIndex] = entry
     else sessions.push(entry)
     if (!process.current()) return

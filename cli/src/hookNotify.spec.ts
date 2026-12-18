@@ -2204,45 +2204,40 @@ describe('hook notify, a row with a home pending', () => {
     const text = () => readFileSync(registry, 'utf8')
     return { dataDir, home, transcript, share, save, hook, text, rows: () => JSON.parse(text()) as Array<Record<string, unknown>> }
   }
-  const launch = (home: string | null, transcriptPath: string, conversationHome?: string | null) => ({
-    state: 'starting', nativeToken: '11111111-2222-4333-8444-555555555555',
-    home: { home, transcriptPath, ...(conversationHome === undefined ? {} : { conversationHome }) },
+  const launch = (home: string | null, transcriptPath: string) => ({
+    state: 'starting', nativeToken: '11111111-2222-4333-8444-555555555555', home: { home, transcriptPath },
   })
 
-  it.each(['claude', 'codex'] as const)('%s from the new home: the same agent, its home, path and mark together', async (engine) => {
+  it.each(['claude', 'codex'] as const)('%s from the new home: the same agent, its home and path together', async (engine) => {
     const w = world(engine), next = w.home('b')
     const was = w.transcript(w.home('default')), now = w.transcript(next)
     // Adopted too, as a launch's Claude Code home is: still the home it names, not the machine's default.
     createHomeAdopter(join(w.dataDir, 'engine-homes.json')).adopt({ claude: [next], codex: [next] })
-    w.save({ transcriptPath: was, launch: launch(next, now, engine === 'claude' ? null : undefined) })
+    w.save({ transcriptPath: was, launch: launch(next, now) })
     await w.hook(next, now)
     expect(w.rows()).toHaveLength(1)
     expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', sessionId: ID, [homeOf[engine]]: next, transcriptPath: now,
       processIdentity: { pid: 7001 }, resumeOnly: true })
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
-    if (engine === 'claude') expect(w.rows()[0].claudeConversationHome).toBeNull()
-    else expect(w.rows()[0]).not.toHaveProperty('claudeConversationHome')
   }, hookCase(1))
 
   it.each(['claude', 'codex'] as const)('%s from the home it had: the pending one goes, and the row is as it was', async (engine) => {
     const w = world(engine), own = w.home('a'), next = w.home('b')
     const was = w.transcript(own), now = w.transcript(next)
-    const mark = engine === 'claude' ? { claudeConversationHome: w.home('first') } : {}
-    w.save({ [homeOf[engine]]: own, ...mark, transcriptPath: was, launch: launch(next, now) })
+    w.save({ [homeOf[engine]]: own, transcriptPath: was, launch: launch(next, now) })
     await w.hook(own, was)
     expect(w.rows()).toHaveLength(1)
-    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: own, ...mark, transcriptPath: was, processIdentity: { pid: 7001 } })
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: own, transcriptPath: was, processIdentity: { pid: 7001 } })
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
   }, hookCase(1))
 
-  it.each(['claude', 'codex'] as const)('%s back in the machine\'s default, where its conversation belongs: no home and no mark', async (engine) => {
+  it.each(['claude', 'codex'] as const)('%s back in the machine\'s default: no home', async (engine) => {
     const w = world(engine), own = w.home('b')
     const was = w.transcript(own), now = w.transcript(w.home('default'))
-    w.save({ [homeOf[engine]]: own, ...(engine === 'claude' ? { claudeConversationHome: null } : {}), transcriptPath: was, launch: launch(null, now) })
+    w.save({ [homeOf[engine]]: own, transcriptPath: was, launch: launch(null, now) })
     await w.hook(null, now)
     expect(w.rows()).toHaveLength(1)
     expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: null, transcriptPath: now })
-    expect(w.rows()[0]).not.toHaveProperty('claudeConversationHome')
   }, hookCase(1))
 
   it.each(['claude', 'codex'] as const)('%s in a home that is neither: nothing changes', async (engine) => {
@@ -2264,12 +2259,11 @@ describe('hook notify, a row with a home pending', () => {
       if (kept === 'journal') createHomeAdopter(file).adopt(homes)
       else writeFileSync(file, JSON.stringify(homes), { mode: 0o600 })
       const was = w.transcript(moved)
-      w.save({ transcriptPath: was, launch: launch(w.home('b'), w.transcript(w.home('b')), engine === 'claude' ? null : undefined) })
+      w.save({ transcriptPath: was, launch: launch(w.home('b'), w.transcript(w.home('b'))) })
       await w.hook(moved, was)
       expect(w.rows()).toHaveLength(1)
       expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: null, transcriptPath: was })
       expect(w.rows()[0].launch).toEqual({ state: 'ready' })
-      expect(w.rows()[0]).not.toHaveProperty('claudeConversationHome')
     }, hookCase(1))
 
   it('a Codex hook whose own home is not the one its rollout is in changes nothing', async () => {
@@ -2299,21 +2293,11 @@ describe('hook notify, a row with a home pending', () => {
 
   it('a row whose process the daemon had found before it stopped is settled the same way', async () => {
     const w = world('claude'), next = w.home('b'), now = w.transcript(next)
-    w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, now, null), state: 'ready' },
+    w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, now), state: 'ready' },
       processIdentity: { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' } })
     await w.hook(next, now)
-    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', claudeHome: next, transcriptPath: now, claudeConversationHome: null })
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', claudeHome: next, transcriptPath: now })
     expect(w.rows()[0].launch).toEqual({ state: 'ready' })
-  }, hookCase(1))
-
-  it('a /clear in the new home settles it with no mark: the new conversation belongs there', async () => {
-    const w = world('claude'), next = w.home('b'), cleared = '019f8dae-e5f4-7c11-90d1-600854063b2d'
-    w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, w.transcript(next), null), state: 'ready' },
-      processIdentity: { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' } })
-    const path = w.transcript(next, cleared)
-    await w.hook(next, path, { session_id: cleared, source: 'clear' })
-    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', sessionId: cleared, claudeHome: next, transcriptPath: path })
-    expect(w.rows()[0]).not.toHaveProperty('claudeConversationHome')
   }, hookCase(1))
 
   it('a pending home no core wrote is a new agent as before', async () => {
@@ -2437,34 +2421,7 @@ describe('hook notify, a row with a home pending', () => {
     }, hookCase(2))
   })
 
-  // Moved and settled before the daemon stopped: the row has its mark, and nothing pending.
-  describe('a row whose conversation belongs to another home', () => {
-    const found = { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' }
-    const NEXT = '019f8dae-e5f4-7c11-90d1-600854063b2f'
-    const moved = (mark: string | null) => {
-      const w = world('claude')
-      w.save({ claudeHome: w.home('b'), claudeConversationHome: mark, transcriptPath: w.transcript(w.home('b')), processIdentity: found })
-      return w
-    }
-    // The command of a home its launch prepared names that home's own projects.
-    const started = async (w: ReturnType<typeof world>, id: string, source: string) => {
-      await w.hook(w.home('b'), w.transcript(w.home('b'), id), { session_id: id, source }, { claudeProjectsDir: join(w.home('b'), 'projects') })
-      expect(w.rows()).toHaveLength(1)
-      expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', sessionId: id, claudeHome: w.home('b'), source })
-      return w.rows()[0]
-    }
-
-    it.each([null, '/homes/first'])('a /clear drops the mark (%s): the new conversation belongs to the home it began in', async (mark) => {
-      expect(await started(moved(mark), NEXT, 'clear')).not.toHaveProperty('claudeConversationHome')
-    }, hookCase(1))
-
-    it.each([['a resume', ID, 'resume'], ['a compaction', ID, 'compact'], ['a resume of another', NEXT, 'resume'], ['a fork', NEXT, 'fork']])(
-      '%s keeps it', async (_, id, source) => {
-        expect(await started(moved(null), id, source)).toHaveProperty('claudeConversationHome', null)
-      }, hookCase(1))
-  })
-
-  it('a row with no pending home and no mark is written byte for byte as before', async () => {
+  it('a row with no pending home is written byte for byte as before', async () => {
     const w = world('claude'), path = w.transcript(w.home('default'))
     const found = { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' }
     w.save({ transcriptPath: path, launch: { state: 'starting' }, processIdentity: found })
