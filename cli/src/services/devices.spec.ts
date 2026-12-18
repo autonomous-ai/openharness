@@ -76,6 +76,8 @@ import type { OrcaHomes, OrcaHomesCache } from '../devices/orcaHomes.js'
 import * as orcaPluginModule from '../devices/orcaPlugin.js'
 import * as orcaPluginSetupModule from '../cable/orcaPluginSetup.js'
 import * as dialSetupModule from '../cable/dialSetup.js'
+import * as dialUsageModule from '../cable/dialUsage.js'
+import * as ringCountsModule from '../cable/ringCounts.js'
 import { harnessPath } from '../config/harnessHome.js'
 import * as vscodeExtension from '../devices/vscodeExtension.js'
 import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtension.js'
@@ -142,6 +144,9 @@ vi.mock('../devices/orcaPlugin.js', async (real) => ({ ...await real<object>() }
 vi.mock('../cable/orcaPluginSetup.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can read the deps the devices give their dial setup.
 vi.mock('../cable/dialSetup.js', async (real) => ({ ...await real<object>() }))
+// Copies too, so a spec can watch which turn starts the dial's usage and ring counts are told.
+vi.mock('../cable/dialUsage.js', async (real) => ({ ...await real<object>() }))
+vi.mock('../cable/ringCounts.js', async (real) => ({ ...await real<object>() }))
 // A copy too, so a spec can give the devices the homes Harness adopted without adopting one for the whole file: an
 // adoption stays in the module for as long as it is loaded.
 vi.mock('../lib/engineHomes.js', async (real) => ({ ...await real<object>() }))
@@ -13117,6 +13122,115 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
             expect(rows()).toEqual([])
             expect(started()).toHaveLength(1)
           })
+        })
+      })
+
+      // #5681: the recaps tell a Harness agent's turn start to the devices here whether a device streams this computer or
+      // not, one no device streams marked `unstreamed` (lib/commander.ts emit). Every stop's row goes at its agent's next
+      // start, as at any start, and the dial's counts are told only the starts a device was shown, as before.
+      describe('closed by its agent\'s next turn start with no dial attached (#5681)', () => {
+        const unstreamed = () => ({ type: 'commander_event', agentId: 'h1', payload: { kind: 'turn_started', unstreamed: true } })
+        const MENU = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+          options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
+        const R = '/codex/sessions/r-cx-1.jsonl'
+        const CODEX_OUTSIDE = { engine: 'codex', sessionId: 'cx-1', transcriptPath: R } as const
+        /** The turn starts the dial's usage counts and ring counts were told, as `usage <agent>` and `rings <agent>`: watched
+         *  from the devices' start, so called before them. */
+        const startsCounted = (): string[] => {
+          const told: string[] = []
+          const usage = dialUsageModule.createDialUsage
+          vi.spyOn(dialUsageModule, 'createDialUsage').mockImplementation((deps) => {
+            const made = usage(deps)
+            const started = made.turnStarted.bind(made)
+            made.turnStarted = (agentId, byPerson) => { told.push(`usage ${agentId}`); started(agentId, byPerson) }
+            return made
+          })
+          const rings = ringCountsModule.createRingCounts
+          vi.spyOn(ringCountsModule, 'createRingCounts').mockImplementation((deps) => {
+            const made = rings(deps)
+            const started = made.turnStarted.bind(made)
+            made.turnStarted = (agentId, byPerson) => { told.push(`rings ${agentId}`); started(agentId, byPerson) }
+            return made
+          })
+          return told
+        }
+        interface Source { core?: () => CoreApi; stop(port: DevicesPort, listener: Listener): Promise<void>; next(port: DevicesPort): void }
+        /** One Claude Code stop of each kind the fixture has, as the plugin's StopFailure hook reports it for h1's session. */
+        const claudeStops = [...new Map(CLAUDE.map((c) => [c.stop!.kind, c.stop!])).values()]
+        const SOURCES: Array<[string, Source]> = [
+          ...claudeStops.map((stop): [string, Source] => [`Claude Code's ${stop.kind} stop, from its StopFailure`, {
+            stop: async (_, listener) => { listener.quota({ engine: 'claude', sessionId: 's-h1', ...stop }) },
+            next: (port) => port.card(unstreamed()),
+          }]),
+          ['a Codex pane\'s usage stop, from its failed turn', {
+            core: () => codexPane(),
+            stop: async (port) => { port.card(processing()); port.card(failed(AT_TIME)) },
+            next: (port) => port.card(unstreamed()),
+          }],
+          ['Claude Code\'s usage-limit menu beside its stop', {
+            stop: async (port, listener) => {
+              listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+              port.card(question('m1', [MENU]))
+            },
+            next: (port) => port.card(unstreamed()),
+          }],
+          // No core card ever told its start: its own hook does, as before.
+          ['an outside Codex\'s usage stop, from its rollout', {
+            stop: async (port) => {
+              port.observed(hook('session-start', CODEX_OUTSIDE))
+              port.observed(hook('turn-start', CODEX_OUTSIDE))
+              readers.known.set('cx-1', 'terminal')
+              readers.owners.set('cx-1', { engine: 'codex', pid: 4242 })
+              readers.working.set('cx-1', false)
+              readers.failures.set(R, AT_TIME)
+              await vi.advanceTimersByTimeAsync(3_000)
+            },
+            next: (port) => port.observed(hook('turn-start', CODEX_OUTSIDE)),
+          }],
+        ]
+        beforeEach(() => { vi.setSystemTime(AT_C) })
+
+        it.each(SOURCES)('%s', async (_, source) => {
+          const told = startsCounted()
+          const { port, listener } = withNeeds(source.core ? { core: source.core() } : {})
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          await source.stop(port, listener)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows().filter(({ id }) => QUOTA_ROW_ID.test(id))).toHaveLength(1)
+          source.next(port)
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(quotaLines().at(-1)).toBe('[device] quota · closed · turn')
+          expect(told.filter((said) => said.endsWith(' h1'))).toEqual([])
+        })
+
+        it('a start a device was shown is counted as before', async () => {
+          const told = startsCounted()
+          const { port, listener } = withNeeds()
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          listener.quota({ engine: 'claude', sessionId: 's-h1', ...WEEKLY })
+          port.card(turnStarted())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(told).toEqual(['usage h1', 'rings h1'])
+        })
+
+        // The start of the very turn that failed, told after its failure, is no next turn: marked or not (behindEnd).
+        it('the start of the turn that stopped leaves its row; the next start closes it', async () => {
+          const { port } = withNeeds({ core: codexPane() })
+          port.swarms(null)
+          await host().listAgentSnapshot()
+          port.card(failed(AT_TIME))
+          port.card(unstreamed())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([expect.objectContaining({ agentId: 'h1', id: expect.stringMatching(QUOTA_ROW_ID) })])
+          expect(quotaLines()).toEqual(['[device] quota · codex · usage · quiet'])
+          port.card(unstreamed())
+          await vi.advanceTimersByTimeAsync(0)
+          expect(rows()).toEqual([])
+          expect(quotaLines()).toEqual(['[device] quota · codex · usage · quiet', '[device] quota · closed · turn'])
         })
       })
 

@@ -997,6 +997,42 @@ it('CommanderMirror tells the devices, locally, that a turn started', () => {
   expect(isLocalOnly(frames.find((f) => f.payload.kind === 'turn_started')!)).toBe(true)
 })
 
+// #5681: a dial's Needs you rows (a quota stop's) close at their agent's next turn start, which the devices on this
+// computer hear only from this card. With no device attached, or this computer not the one a device streams, the start
+// still reaches them, marked `unstreamed` so they count no start a device was never shown; every other live card stays
+// with the device that streams it.
+describe('a turn start reaches this computer\'s devices whoever streams it (#5681)', () => {
+  const turn = [
+    { type: 'turn_started', payload: { userMessage: 'go on' } },
+    { type: 'text_delta', payload: { content: 'Going on.' } },
+    { type: 'tool_start', payload: { id: 't1', tool: 'Bash', input: { command: 'ls' } } },
+    { type: 'tool_end', payload: { id: 't1', tool: 'Bash', output: 'x', isError: false, summary: '' } },
+  ] as LiveEvent[]
+  const sent = (opts: Pick<CommanderMirrorOpts, 'hasDevice' | 'active'>): CommanderFrame[] => {
+    const frames: CommanderFrame[] = []
+    const mirror = new CommanderMirror({ send: (f) => frames.push(f), sendWeb: () => {}, summarize: async () => null,
+      dataDir: mkdtempSync(join(tmpdir(), 'adapter-commander-')), ...opts })
+    mirror.ingest(turn, 's')
+    mirror.heartbeat('s')
+    return frames
+  }
+
+  it.each<[string, Pick<CommanderMirrorOpts, 'hasDevice' | 'active'>]>([
+    ['no device attached', { hasDevice: () => false }],
+    ['a device attached that streams another computer', { hasDevice: () => true, active: () => false }],
+  ])('with %s, only the start is sent, marked unstreamed, and it stays on this computer', (_, opts) => {
+    const frames = sent(opts)
+    expect(frames.map((f) => f.payload)).toEqual([{ kind: 'turn_started', unstreamed: true }])
+    expect(isLocalOnly(frames[0])).toBe(true)
+  })
+
+  it('with a device that streams this computer, the start and the live cards are sent as before, unmarked', () => {
+    const frames = sent({ hasDevice: () => true, active: () => true })
+    expect(frames[0].payload).toEqual({ kind: 'turn_started' })
+    expect(frames.map((f) => f.payload.kind)).toEqual(expect.arrayContaining(['turn_started', 'tool', 'tool_end', 'processing']))
+  })
+})
+
 it('isLocalOnly marks only the shell result card', () => {
   expect(isLocalOnly({ type: 'commander_event', payload: { kind: 'turn_started' } })).toBe(true)
   expect(isLocalOnly({ type: 'commander_event', payload: { kind: 'tool_end' } })).toBe(true)
