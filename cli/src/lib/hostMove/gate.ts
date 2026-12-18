@@ -1,20 +1,32 @@
 /**
  * Holds what reaches an agent while it changes host: its engine stops in the old pane and starts in a new one,
  * and input written in between would land in a pane that is going away. Each write waits in arrival order
- * until ownership is confirmed; uncertain publication refuses it with its caller's receipt.
+ * until ownership is confirmed; uncertain publication refuses it with its caller's receipt. A restart into another
+ * home holds it the same way, and gives it back when no engine runs after it (`refuseQueued`).
  *
  * Only writes wait. A stream open is never held: a held open would stall every later frame of its connection
  * (frames are handled in order per connection), and the desktop gives up on an open after 4 s. It opens on the
  * pane the row names and is moved with the agent's other streams (`TerminalStreamManager.retarget`).
  */
 interface Hold {
-  queue: Array<{ deliver: () => Promise<void>; refuse: () => void }>
+  queue: Array<{ deliver: () => Promise<void>; refuse: (why: HoldRefusal) => void }>
   refused?: boolean
+  /** Nothing runs to read what waits (`refuseQueued`). */
+  stopped?: boolean
   draining: boolean
   /** Whether input, a stream open or a message reached the agent during this hold: someone is using it. */
   touched: boolean
   /** Settles once the release that drains this hold has let the agent go. */
   done?: Promise<void>
+}
+
+/** Why held input was not delivered: its agent stays refused until the daemon restarts, or no engine runs to read it. */
+export type HoldRefusal = 'held' | 'stopped'
+
+/** What the sender of refused input is told. */
+export const HOLD_REFUSAL_TEXT: Record<HoldRefusal, string> = {
+  held: 'This harness is held until the daemon restarts.',
+  stopped: 'This harness did not start again. Resume it.',
 }
 
 export class MoveGate {
@@ -38,8 +50,8 @@ export class MoveGate {
 
   /** Queue [deliver] behind what is already held for [agentId], and count the agent as in use. An agent not
    *  held is delivered at once. */
-  enqueue(agentId: string, deliver: () => Promise<void>, refuse: () => void = () => {}): void {
-    if (this.refused(agentId)) { refuse(); return }
+  enqueue(agentId: string, deliver: () => Promise<void>, refuse: (why: HoldRefusal) => void = () => {}): void {
+    if (this.refused(agentId)) { refuse('held'); return }
     const hold = this.holds.get(agentId)
     if (!hold) {
       void deliver().catch(() => { /* the deliverer reports its own failure */ })
@@ -75,7 +87,8 @@ export class MoveGate {
     let finished!: () => void
     hold.done = new Promise<void>((resolve) => { finished = resolve })
     for (let next = hold.queue.shift(); next; next = hold.queue.shift()) {
-      try { if (this.refused(agentId)) next.refuse(); else await next.deliver() } catch { /* reported by the deliverer */ }
+      const why = this.refused(agentId) ? 'held' : hold.stopped ? 'stopped' : null
+      try { if (why) next.refuse(why); else await next.deliver() } catch { /* reported by the deliverer */ }
     }
     // No await between the empty queue and this: nothing can be queued that would then never run.
     this.holds.delete(agentId)
@@ -92,10 +105,21 @@ export class MoveGate {
     const hold = this.holds.get(agentId)
     if (hold) hold.refused = true
     try { this.refuseAgent(agentId) }
-    finally {
-      if (hold?.draining) await hold.done
-      else await this.release(agentId)
-    }
+    finally { await this.letGo(agentId) }
+  }
+
+  /** Nothing runs to read what waits: each is refused, then [agentId] is let go. It can be resumed at once. */
+  async refuseQueued(agentId: string): Promise<void> {
+    const hold = this.holds.get(agentId)
+    if (hold) hold.stopped = true
+    await this.letGo(agentId)
+  }
+
+  /** Drain [agentId]'s hold, or wait for the drain under way. */
+  private async letGo(agentId: string): Promise<void> {
+    const hold = this.holds.get(agentId)
+    if (hold?.draining) await hold.done
+    else await this.release(agentId)
   }
 
   /**

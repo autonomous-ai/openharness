@@ -20,7 +20,7 @@ import {
   type TerminalStreamHandle,
   type TerminalStreamSize,
 } from './terminalTypes.js'
-import type { MoveGate } from './hostMove/gate.js'
+import { HOLD_REFUSAL_TEXT, type HoldRefusal, type MoveGate } from './hostMove/gate.js'
 import {
   TerminalBinaryKind,
   TERMINAL_LOCAL_IMAGE_PASTE_MAX_PAYLOAD_BYTES,
@@ -867,7 +867,7 @@ export class TerminalStreamManager {
     const gate = this.heldGate(state)
     if (gate) {
       const held = Uint8Array.from(bytes)
-      gate.enqueue(state.agentId, () => this.reportInput(state, this.writeRawTo(state, held, true)), () => this.moveRefused(state, 'TERMINAL_INPUT_FAILED'))
+      gate.enqueue(state.agentId, () => this.reportInput(state, this.writeRawTo(state, held, true)), (why) => this.writeRefused(state, 'TERMINAL_INPUT_FAILED', why))
       return
     }
     // Not awaited. `writeRaw` hands its `send-keys` to the control client's FIFO synchronously, so
@@ -909,8 +909,12 @@ export class TerminalStreamManager {
 
   private moveRefused(state: ActiveStream, code: string): boolean {
     if (!this.deps.moveGate?.refused(state.agentId)) return false
-    this.sendError(state.connId, code, { streamId: state.streamId, message: 'This harness is held until the daemon restarts.' })
+    this.writeRefused(state, code, 'held')
     return true
+  }
+
+  private writeRefused(state: ActiveStream, code: string, why: HoldRefusal): void {
+    this.sendError(state.connId, code, { streamId: state.streamId, message: HOLD_REFUSAL_TEXT[why] })
   }
 
   /**
@@ -996,7 +1000,7 @@ export class TerminalStreamManager {
     // Held while the agent changes host, in order with its keystrokes (see `input`).
     const gate = this.heldGate(state)
     if (gate) {
-      gate.enqueue(state.agentId, () => this.deliverPaste(state, text, true), () => this.moveRefused(state, 'TERMINAL_PASTE_FAILED'))
+      gate.enqueue(state.agentId, () => this.deliverPaste(state, text, true), (why) => this.writeRefused(state, 'TERMINAL_PASTE_FAILED', why))
       return
     }
     await this.deliverPaste(state, text)
@@ -1246,7 +1250,7 @@ export class TerminalStreamManager {
       : this.pasteFile(state, pending.filename!, assembled, held)
     // Held while the agent changes host, in order with its keystrokes (see `input`).
     const gate = this.heldGate(state)
-    if (gate) gate.enqueue(state.agentId, () => deliver(true), () => this.moveRefused(state, 'TERMINAL_PASTE_FAILED'))
+    if (gate) gate.enqueue(state.agentId, () => deliver(true), (why) => this.writeRefused(state, 'TERMINAL_PASTE_FAILED', why))
     else await deliver(false)
   }
 
@@ -1276,7 +1280,7 @@ export class TerminalStreamManager {
     }
     // A scroll writes keys into the pane (PageUp/PageDown), so it waits with the agent's other writes.
     const gate = this.heldGate(state)
-    if (gate) gate.enqueue(state.agentId, deliver, () => this.moveRefused(state, 'TERMINAL_SCROLL_FAILED'))
+    if (gate) gate.enqueue(state.agentId, deliver, (why) => this.writeRefused(state, 'TERMINAL_SCROLL_FAILED', why))
     else await deliver()
   }
 

@@ -2022,6 +2022,25 @@ describe('TerminalStreamManager', () => {
       expect(opens[0].stream.order).toEqual(['raw:b'])
     })
 
+    it('an image being saved as its agent is refused is told so, and never reaches the pane', async () => {
+      await openFrame('web-1')
+      const streamId = readyFor('web-1')
+      let save!: (path: string) => void
+      vi.mocked(writePasteImageFile).mockImplementationOnce(() => new Promise((resolve) => { save = resolve }))
+      gate.hold('agent-1')
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, uploadKind: 'image', totalBytes: 1 })
+      await manager.handleBinary('web-1', { kind: TerminalBinaryKind.imagePaste, streamId, seq: 0, compressed: false, bytes: Uint8Array.of(0x89) })
+      const draining = gate.release('agent-1')
+      const refusing = gate.refuse('agent-1')
+      save('/fake/paste-images/late.png')
+      await Promise.all([draining, refusing])
+      expect(sent.filter((f) => f.type === 'terminal_error').map((f) => f.payload)).toEqual([
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED', message: 'This harness is held until the daemon restarts.' }),
+      ])
+      expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+      expect(opens[0].stream.order).toEqual([])
+    })
+
     it('held input whose stream closed during the move still reaches the row\'s pane', async () => {
       await openFrame('web-1')
       const streamId = readyFor('web-1')
