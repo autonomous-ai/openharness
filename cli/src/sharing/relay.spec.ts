@@ -818,6 +818,80 @@ describe('recipient relay', () => {
       expect(ws.terminate).not.toHaveBeenCalled()
     })
 
+    // What the owner would refuse INVALID is refused here too: a content that is no text can be past the server's 64 KiB
+    // a message, which closes the whole window.
+    it('answers a Chat send whose content is no text Invalid, never sends it, and keeps the window open', async () => {
+      invitedToWrite()
+      const { session, ws } = await ready(CHAT)
+      const count = ws.send.mock.calls.length
+      for (const content of ['', ' \n\t', 42, null, ['x'.repeat(60_000)], { text: 'x'.repeat(60_000) }]) {
+        await session.send(chatSend('bad', content))
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'bad', error: 'INVALID' } })
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(closed).not.toHaveBeenCalled()
+    })
+
+    it('answers a Chat request whose request or agent id is no string of at most 128 characters Invalid, and never sends it', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      const count = ws.send.mock.calls.length
+      const long = 'x'.repeat(129)
+      for (const type of ['observer_chat_read', 'observer_chat_send']) {
+        for (const requestId of [7, long, undefined, { id: 'r' }]) {
+          await session.send({ type, payload: { requestId, agentId: AGENT, content: 'hello' } })
+          // An id it would not take is not carried back.
+          expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { error: 'INVALID' } })
+          expect(sink.sendFrame.mock.lastCall![0].payload).not.toHaveProperty('requestId')
+        }
+        for (const agentId of [undefined, 5, long, [AGENT]]) {
+          await session.send({ type, payload: { requestId: 'bad', agentId, content: 'hello' } })
+          expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: 'bad', error: 'INVALID' } })
+        }
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      // At the bound, both leave.
+      const edge = 'x'.repeat(128)
+      await session.send({ type: 'observer_chat_read', payload: { requestId: edge, agentId: edge } })
+      await session.send({ type: 'observer_chat_send', payload: { requestId: edge, agentId: edge, content: 'hello' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['observer_chat_read', 'observer_chat_send'])
+    })
+
+    // The server closes the whole window at a message past 64 KiB (backend observerWs.ts). A Chat message's own bound
+    // leaves its other fields free, and a read's or any other frame's have none: each is measured whole before it is
+    // sealed.
+    it('answers any frame whose JSON is past 47 KiB Too large before sealing it, and seals one at the bound under 64 KiB', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      const BOUND = 47 * 1024
+      /** `frame` with its `field` grown until its JSON is `bytes` long. */
+      const sized = (frame: { type: string; payload: Record<string, unknown> }, field: string, bytes: number) => {
+        const empty = { ...frame, payload: { ...frame.payload, [field]: '' } }
+        return { ...frame, payload: { ...frame.payload, [field]: 'x'.repeat(bytes - Buffer.byteLength(JSON.stringify(empty))) } }
+      }
+      const count = ws.send.mock.calls.length
+      for (const frame of [
+        sized(chatSend('send'), 'note', BOUND + 1),
+        sized({ type: 'observer_chat_read', payload: { requestId: 'read', agentId: AGENT } }, 'before', BOUND + 1),
+        sized({ type: 'observer_comment_post', payload: { requestId: 'comment' } }, 'text', BOUND + 1),
+        sized({ type: 'terminal_resize', payload: { requestId: 'resize', streamId: STREAM, cols: 80, rows: 24 } }, 'note', 100_000),
+      ]) {
+        await session.send(frame)
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${frame.type}_result`, payload: { requestId: frame.payload.requestId, error: 'TOO_LARGE' } })
+      }
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(closed).not.toHaveBeenCalled()
+      const edge = sized(chatSend('edge'), 'note', BOUND)
+      await session.send(edge)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([{ outer: 'observer_input', frame: edge }])
+      expect(Buffer.byteLength(ws.send.mock.calls.at(-1)[0], 'utf8')).toBeLessThan(65_536)
+    })
+
     // The server drops input once the share no longer lets the guest type, and tells it once (backend observerWs.ts):
     // the owner never sees a send in it, so nothing else would answer it.
     it('answers each Chat send out or queued View only, once, when the server refuses its input', async () => {
