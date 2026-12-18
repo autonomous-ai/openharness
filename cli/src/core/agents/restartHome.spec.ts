@@ -19,7 +19,7 @@ import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/
 import { readHookCredential } from '../../lib/hookAuth.js'
 import { HOLD_WAIT_MS, MoveGate, type HoldRefusal } from '../../lib/hostMove/gate.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
-import { homeFacts, registry, type ProcessIdentity, type RegisteredSession } from '../../lib/registry.js'
+import { registry, type ProcessIdentity, type RegisteredSession } from '../../lib/registry.js'
 import type { RestartAgentDeps, RestartAgentReply } from '../../lib/restartAgent.js'
 import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
 import { stoppedAgents } from '../../lib/stoppedAgents.js'

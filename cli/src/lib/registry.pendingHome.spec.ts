@@ -87,8 +87,8 @@ async function running(engine: Engine, named = engine === 'codex'): Promise<Regi
 }
 
 it.each(engines)('records the new launch, its home and no process before the old engine stops, and the row keeps its own home: %s', async engine => {
-  const { registry, homeFacts } = lib, row = await running(engine), [saved] = disk()
-  const home = homeFacts(row, homeB, at(engine, homeB))
+  const { registry } = lib, row = await running(engine), [saved] = disk()
+  const home = { home: homeB, transcriptPath: at(engine, homeB) }
   const recorded = { launch: { state: 'starting', nativeToken: token, home }, processIdentity: null, resumeOnly: true }
   expect(await registry.beginHomeRestart(row.agentId, token, home)).toEqual({ ...row, ...recorded })
   expect(disk()).toEqual([{ ...saved, ...recorded }])
@@ -98,9 +98,9 @@ it.each(engines)('records the new launch, its home and no process before the old
 })
 
 it('leaves the row and the disk as they were when the record cannot be written', async () => {
-  const { registry, homeFacts } = lib, row = await running('claude'), saved = disk()
+  const { registry } = lib, row = await running('claude'), saved = disk()
   write.refuse = 'ENOSPC'
-  await expect(registry.beginHomeRestart(row.agentId, token, homeFacts(row, homeB, at('claude', homeB)))).rejects.toThrow('ENOSPC')
+  await expect(registry.beginHomeRestart(row.agentId, token, { home: homeB, transcriptPath: at('claude', homeB) })).rejects.toThrow('ENOSPC')
   write.refuse = undefined
   expect(registry.byAgent(row.agentId)).toEqual(row)
   await registry.flush()
@@ -111,9 +111,9 @@ it.each<[string, (agentId: string) => void]>([
   ['another launch', agentId => { lib.registry.setLaunch(agentId, { state: 'starting', nativeToken: otherToken }) }],
   ['another process', agentId => { lib.registry.updateProcessIdentity(agentId, newProcess) }],
 ])('records nothing over a row changed since: %s', async (_change, change) => {
-  const { registry, homeFacts, RegistryOwnershipChanged } = lib, row = await running('claude')
+  const { registry, RegistryOwnershipChanged } = lib, row = await running('claude')
   // Once the image is prepared: the last moment before it is published.
-  await expect(registry.beginHomeRestart(row.agentId, token, homeFacts(row, homeB, at('claude', homeB)),
+  await expect(registry.beginHomeRestart(row.agentId, token, { home: homeB, transcriptPath: at('claude', homeB) },
     { refresh: async () => change(row.agentId) })).rejects.toBeInstanceOf(RegistryOwnershipChanged)
   await registry.flush()
   expect(disk()[0]!.launch).not.toHaveProperty('home')
@@ -122,7 +122,7 @@ it.each<[string, (agentId: string) => void]>([
 })
 
 it('records nothing for a token or a home that would not be read back, nor for an agent that is gone', async () => {
-  const { registry, homeFacts } = lib, row = await running('claude'), home = homeFacts(row, homeB, at('claude', homeB))
+  const { registry } = lib, row = await running('claude'), home = { home: homeB, transcriptPath: at('claude', homeB) }
   expect(await registry.beginHomeRestart(row.agentId, 'no-token', home)).toBeNull()
   expect(await registry.beginHomeRestart(row.agentId, token, { ...home, home: 'home-b' })).toBeNull()
   expect(await registry.beginHomeRestart('gone', token, home)).toBeNull()
@@ -131,8 +131,8 @@ it('records nothing for a token or a home that would not be read back, nor for a
 })
 
 it('a launch in the row\'s own home ends the pending one', async () => {
-  const { registry, homeFacts } = lib, row = await running('claude')
-  await registry.beginHomeRestart(row.agentId, token, homeFacts(row, homeB, at('claude', homeB)))
+  const { registry } = lib, row = await running('claude')
+  await registry.beginHomeRestart(row.agentId, token, { home: homeB, transcriptPath: at('claude', homeB) })
   expect((await registry.beginNativeDispatch(row.agentId, otherToken))?.launch).toEqual({ state: 'starting', nativeToken: otherToken })
   expect(disk()[0]).toMatchObject({ launch: { state: 'starting', nativeToken: otherToken }, processIdentity: null, resumeOnly: true })
   expect(disk()[0]!.launch).not.toHaveProperty('home')
@@ -140,7 +140,7 @@ it('a launch in the row\'s own home ends the pending one', async () => {
 
 /** An agent on its way from home A to [home], recorded, its old engine stopped. */
 async function underway(engine: Engine, home = homeB, transcriptPath = at(engine, home), named?: boolean) {
-  const row = await running(engine, named), facts = lib.homeFacts(row, home, transcriptPath)
+  const row = await running(engine, named), facts = { home, transcriptPath }
   expect(await lib.registry.beginHomeRestart(row.agentId, token, facts)).not.toBeNull()
   write.images = 0
   return { agentId: row.agentId, facts }
@@ -176,13 +176,13 @@ it.skipIf(process.platform === 'win32').each(engines)('takes the transcript\'s r
   expect(disk()[0]).toMatchObject({ transcriptPath: at(engine, homeB), [engine === 'claude' ? 'claudeHome' : 'codexHome']: link })
 })
 
-it.each<[string, () => Promise<RegisteredSession>, (row: RegisteredSession) => HomeFacts, (() => void)?]>([
-  ['the old home\'s, Claude Code', () => running('claude'), row => lib.homeFacts(row, homeB, at('claude', homeA))],
-  ['the old home\'s, Codex', () => running('codex'), row => lib.homeFacts(row, homeB, at('codex', homeA))],
-  ['the named home\'s, on the way back to the default', () => moved(), row => lib.homeFacts(row, null, at('claude', homeB))],
-  ['gone before the write', () => running('claude'), row => lib.homeFacts(row, homeB, at('claude', homeB)), () => rmSync(at('claude', homeB))],
+it.each<[string, () => Promise<RegisteredSession>, () => HomeFacts, (() => void)?]>([
+  ['the old home\'s, Claude Code', () => running('claude'), () => ({ home: homeB, transcriptPath: at('claude', homeA) })],
+  ['the old home\'s, Codex', () => running('codex'), () => ({ home: homeB, transcriptPath: at('codex', homeA) })],
+  ['the named home\'s, on the way back to the default', () => moved(), () => ({ home: null, transcriptPath: at('claude', homeB) })],
+  ['gone before the write', () => running('claude'), () => ({ home: homeB, transcriptPath: at('claude', homeB) }), () => rmSync(at('claude', homeB))],
 ])('changes none of them for a transcript that is not in the home: %s', async (_which, start, factsOf, late) => {
-  const { registry } = lib, row = await start(), facts = factsOf(row)
+  const { registry } = lib, row = await start(), facts = factsOf()
   await registry.beginHomeRestart(row.agentId, token, facts)
   const recorded = disk(), held = structuredClone(registry.byAgent(row.agentId))
   await expect(registry.confirmLaunch(row.agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } },
@@ -199,7 +199,7 @@ it.skipIf(process.platform === 'win32').each([
 ] as const)('on the way back to the default, %s', async (_what, home, taken) => {
   const link = join(root, 'link'), transcriptPath = at('claude', home())
   symlinkSync(home(), link)
-  const { registry, homeFacts } = lib, row = await moved(link, transcriptPath), facts = homeFacts(row, null, transcriptPath)
+  const { registry } = lib, row = await moved(link, transcriptPath), facts = { home: null, transcriptPath }
   await registry.beginHomeRestart(row.agentId, token, facts)
   const publication = registry.confirmLaunch(row.agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: true } })
   if (taken) expect(await publication).toMatchObject({ state: 'confirmed', entry: { claudeHome: null, transcriptPath } })
@@ -211,11 +211,11 @@ it.each<[string, () => Promise<RegisteredSession>, (row: RegisteredSession) => s
   ['Claude Code moved before', () => moved(), () => homeB],
   ['Codex', () => running('codex'), () => homeA],
 ])('published with the old facts, the row is as before the record: %s', async (_which, start, home) => {
-  const { registry, homeFacts } = lib, row = await start(), [saved] = disk()
+  const { registry } = lib, row = await start(), [saved] = disk()
   const homeC = join(root, 'home-c')
-  expect(await registry.beginHomeRestart(row.agentId, token, homeFacts(row, homeC, at(row.engine as Engine, homeC)))).not.toBeNull()
+  expect(await registry.beginHomeRestart(row.agentId, token, { home: homeC, transcriptPath: at(row.engine as Engine, homeC) })).not.toBeNull()
   expect(await registry.confirmLaunch(row.agentId, { processIdentity: oldProcess,
-    home: { ...homeFacts(row, home(row), row.transcriptPath!), resumeOnly: row.resumeOnly === true } })).toMatchObject({ state: 'confirmed' })
+    home: { home: home(row), transcriptPath: row.transcriptPath!, resumeOnly: row.resumeOnly === true } })).toMatchObject({ state: 'confirmed' })
   expect(disk()).toEqual([{ ...saved, touchedAt: expect.any(Number) }])
   expect(registry.byAgent(row.agentId)).toEqual({ ...row, touchedAt: expect.any(Number) })
 })
@@ -283,7 +283,7 @@ it.each(engines)('a first hook from the old home ends the pending one: %s', asyn
 it.each<[string, () => string | null, () => string]>([['the default\'s', () => null, () => homeA], ['the named home\'s', () => homeB, () => homeB]])(
   'on the way back to the default, the first hook settles it: %s', async (_which, home, from) => {
     const row = await moved()
-    await lib.registry.beginHomeRestart(row.agentId, token, lib.homeFacts(row, null, at('claude', homeA)))
+    await lib.registry.beginHomeRestart(row.agentId, token, { home: null, transcriptPath: at('claude', homeA) })
     await lib.registry.confirmLaunch(row.agentId, { processIdentity: newProcess })
     expect(await hook('claude', at('claude', from()))).not.toBeNull()
     expect(place()).toEqual({ home: home(), transcriptPath: at('claude', from()), launch: { state: 'ready' } })
@@ -330,7 +330,7 @@ it.each<[string, Engine, () => string, () => string | undefined]>([
   } else {
     const row = await moved(), homeC = join(root, 'home-c')
     agentId = row.agentId
-    await lib.registry.beginHomeRestart(agentId, token, lib.homeFacts(row, homeC, at('claude', homeC)))
+    await lib.registry.beginHomeRestart(agentId, token, { home: homeC, transcriptPath: at('claude', homeC) })
     await lib.registry.confirmLaunch(agentId, { processIdentity: newProcess })
   }
   const log = vi.spyOn(console, 'log')
@@ -343,7 +343,7 @@ it('a Codex that names the home its transcript is in settles it, the default\'s 
   const { agentId } = await found('codex', homeB, at('codex', homeB), false)
   expect(await hook('codex', at('codex', homeB), { codexHome: homeB })).not.toBeNull()
   expect(place()).toMatchObject({ home: homeB, transcriptPath: at('codex', homeB) })
-  await lib.registry.beginHomeRestart(agentId, token, lib.homeFacts(lib.registry.byAgent(agentId)!, null, at('codex', homeA)))
+  await lib.registry.beginHomeRestart(agentId, token, { home: null, transcriptPath: at('codex', homeA) })
   await lib.registry.confirmLaunch(agentId, { processIdentity: newProcess })
   expect(await hook('codex', at('codex', homeA), { codexHome: homeA })).not.toBeNull()
   expect(place()).toMatchObject({ home: null, transcriptPath: at('codex', homeA) })
@@ -455,7 +455,7 @@ it('a publication that comes after the hook keeps the conversation the hook name
 it('a publication back to the default that comes after the hook keeps them too', async () => {
   const next = '44444444-4444-4444-8444-444444444444', transcriptPath = join(dirname(at('claude', homeA)), `${next}.jsonl`)
   writeFileSync(transcriptPath, '{}\n')
-  const { registry, homeFacts } = lib, row = await moved(), facts = homeFacts(row, null, at('claude', homeA))
+  const { registry } = lib, row = await moved(), facts = { home: null, transcriptPath: at('claude', homeA) }
   await registry.beginHomeRestart(row.agentId, token, facts)
   await registry.confirmLaunch(row.agentId, { processIdentity: newProcess })
   expect(await hook('claude', transcriptPath, { sessionId: next })).not.toBeNull()

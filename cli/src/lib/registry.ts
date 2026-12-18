@@ -126,11 +126,6 @@ export type AgentLaunch =
    */
   | { state: 'held'; service: string; detail: string; nativeToken?: string; startsAgain?: true }
 
-/** The facts of a row once it runs in [to]. */
-export function homeFacts(_row: RegisteredSession, to: string | null, transcriptPath: string): HomeFacts {
-  return { home: to, transcriptPath }
-}
-
 /** The home [row]'s launch is on its way to. */
 export const pendingHome = (row: RegisteredSession | undefined): HomeFacts | undefined => row?.launch && 'home' in row.launch ? row.launch.home : undefined
 

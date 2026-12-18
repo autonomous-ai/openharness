@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { env } from '../config/env.js'
 import { adoptEngineHomes, resetEngineHomes } from './engineHomes.js'
-import { homeFacts, registry, type RegisteredSession } from './registry.js'
+import { registry, type RegisteredSession } from './registry.js'
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { restoreAgents, type RestoreAgentsDeps } from './restoreAgents.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
@@ -243,7 +243,7 @@ describe.each(['claude', 'codex'] as const)('a home still pending: %s', name => 
     const { agentId } = (await registry.openPendingAgent({ engine: name, runtimes: [runtime], cwd: directory, ...(name === 'codex' ? { codexHome: home } : {}) }))!
     registry.updateProcessIdentity(agentId, before)
     expect(await said(before, at(home))).not.toBeNull()
-    expect(await registry.beginHomeRestart(agentId, token, homeFacts(registry.byAgent(agentId)!, next, at(next)))).not.toBeNull()
+    expect(await registry.beginHomeRestart(agentId, token, { home: next, transcriptPath: at(next) })).not.toBeNull()
     await registry.flush()
     registry.load()
     expect(registry.byAgent(agentId)).toMatchObject({ ...inHome(own(), at(home)), processIdentity: null, launch: { state: 'starting', nativeToken: token, home: { home: next } } })

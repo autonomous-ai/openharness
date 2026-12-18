@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { homeFacts, registry, type RegisteredSession } from '../../lib/registry.js'
+import { registry, type RegisteredSession } from '../../lib/registry.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import type { TerminalBackend } from '../../lib/terminalBackend.js'
 import { bypassPermissionActive, permissionModeFromArgv } from '../../lib/processTable.js'
@@ -1059,7 +1059,7 @@ describe('a Codex on its way to another home', () => {
     registry.updateProcessIdentity(agentId, before)
     expect(await hook('old', before)).not.toBeNull()
     expect(await registry.beginHomeRestart(agentId, '11111111-1111-1111-1111-111111111111',
-      homeFacts(registry.byAgent(agentId)!, join(root, 'new'), rollout('new')))).not.toBeNull()
+      { home: join(root, 'new'), transcriptPath: rollout('new') })).not.toBeNull()
 
     vi.mocked(resolvePaneEngineProcess).mockResolvedValue(started)
     const observed = seen({ engine: 'codex', cwd: root, runtimes: [pane], primaryRuntimeKey: registry.byAgent(agentId)!.primaryRuntimeKey,

@@ -18,7 +18,7 @@ import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { homeFacts, matchesLaunchReceipt, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
+import { matchesLaunchReceipt, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
@@ -150,7 +150,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   const old = await deps.native(engine, session, authority)
   if (!current()) return changed()
   if (!old.ok) return refuse(old.error, old.detail)
-  const next = await deps.native(engine, rowWith(session, homeFacts(session, ask.home, transcriptPath)), authority)
+  const next = await deps.native(engine, rowWith(session, { home: ask.home, transcriptPath }), authority)
   if (!current()) return changed()
   if (!next.ok) return refuse(next.error, next.detail)
 
@@ -179,7 +179,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!current()) return changed()
   if (!back.ok) return back
 
-  const facts = homeFacts(session, engine === 'codex' ? to : ask.home, copy), row = rowWith(session, facts)
+  const facts = { home: engine === 'codex' ? to : ask.home, transcriptPath: copy }, row = rowWith(session, facts)
   let elsewhere = false
   let hooks: Parameters<NativeLaunch['prepareHooks']> = [0, current]
   // The hooks are the launch's first write in the new home, and its own settings (a harness's from the Store) are known
@@ -207,7 +207,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   return { ok: true,
     into: { row, facts, permission: intoPermission,
       overrides: { ...into.overrides, native: next.launch, clearPaneEnv: paneEnvToClear(engine, into.overrides) } },
-    back: { row: session, facts: homeFacts(session, (engine === 'codex' ? session.codexHome : session.claudeHome) ?? null, transcriptPath), permission: backPermission,
+    back: { row: session, facts: { home: (engine === 'codex' ? session.codexHome : session.claudeHome) ?? null, transcriptPath }, permission: backPermission,
       overrides: { ...back.overrides, clearPaneEnv: paneEnvToClear(engine, back.overrides) } } }
 }
 
