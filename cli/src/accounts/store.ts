@@ -78,6 +78,8 @@ export interface AccountStore {
   cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
   limits(now: number): Cooldown[]
+  /** What another computer is told: the ended ones too, as one that missed an end would bring that limit back. */
+  held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
   /** A reading taken [at] shows room: the cooldown with its `ended`, for the other computers. Null when none is older.
@@ -143,7 +145,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const number = home === null ? null : numbersOf(records(accounts.kept(), engine)).get(row!.key)!
     return { id, engine, home, name: row?.name?.value ?? null, made, key, number }
   }
-  const limits = (now: number) => state.kept().cooldowns.filter((each) => each.until > now && each.ended === undefined)
+  const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
+  const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
   /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. */
   async function look(draft: Accounts, engine: AccountEngine, adding?: string): Promise<Folder | undefined> {
@@ -275,6 +278,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))
     },
     limits,
+    held,
     cool: (entries, now) => change(state, (draft) => {
       const before = draft.cooldowns
       const after = before.filter((each) => each.until > now)
