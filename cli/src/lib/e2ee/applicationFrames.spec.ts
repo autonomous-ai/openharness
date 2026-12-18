@@ -31,3 +31,13 @@ describe('the cards between computers of one account', () => {
     }
   })
 })
+
+describe('a clone followed from its pane', () => {
+  // The address a person typed and the repository they clone (#5664): never the relay's to read.
+  it('seals a clone\'s watch and cancel both ways', () => {
+    for (const type of ['project_clone_watch', 'project_clone_cancel']) {
+      expect(encryptDownFrame(type), type).toBe(true)
+      expect(encryptRpcResult(`${type}_result`), type).toBe(true)
+    }
+  })
+})
