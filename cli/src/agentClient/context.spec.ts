@@ -5,7 +5,8 @@ const LIMITS = { perWindow: 20, windowMs: 600_000, depth: 1 }
 const lead = { machineId: 'm', agentId: '94d984ee-1111', name: 'lead', engine: 'claude' }
 const input = (over: Partial<ContextInput> = {}): ContextInput => ({
   caller: lead, orphan: false, machine: 'Mac Auto', signedIn: true, switchOn: true, check: null,
-  count: { open: 1, starts: 3, depth: 0, oldestStartAt: null }, limits: LIMITS, machines: [], ...over,
+  count: { open: 1, starts: 3, depth: 0, oldestStartAt: null }, limits: LIMITS, machines: [],
+  full: null, tabStep: 'harness new … --tab "<name>"', ...over,
 })
 const office = { machineId: 'o', label: 'office', status: 'running', current: false }
 const lines = (over: Partial<ContextInput>) => formatContext(buildContext(input(over))).split('\n')
@@ -40,6 +41,27 @@ describe('the context block', () => {
     const rate = buildContext(input({ check: { reason: 'START_RATE', message: 'x' }, count: { open: 0, starts: 20, depth: 0, oldestStartAt: Date.parse('2026-10-15T07:22:00Z') } }))
     expect(formatContext(rate).split('\n')[1]).toMatch(/^Can start harnesses: not until \d\d:\d\d \(20 starts in 10 minutes\)\.$/)
     expect(rate.quota?.nextStartAt).toBe('2026-10-15T07:32:00.000Z')
+  })
+
+  it('its tab full: it may start one in another tab, and how (#5656)', () => {
+    const full = '"openharness-01" is full: a tab holds 128 harnesses.'
+    const c = buildContext(input({ full }))
+    expect(formatContext(c).split('\n')).toEqual([
+      'You: Claude Code "lead" (94d984ee), inside Harness, on Mac Auto.',
+      'Can start harnesses: only in another tab. "openharness-01" is full: a tab holds 128 harnesses. Close one in it, or: harness new … --tab "<name>"',
+      'Yours: 1 open · 3 of 20 starts in the last 10 minutes',
+    ])
+    expect(c.canStart).toEqual({ ok: false, reason: 'TAB_FULL', message: full, fix: 'harness new … --tab "<name>"', fixBy: 'you' })
+    // An MCP client may have no shell: it is told its tool.
+    expect(lines({ full, tabStep: 'harness_start (tab: "<name>")' })[1]).toMatch(/ Close one in it, or: harness_start \(tab: "<name>"\)$/)
+  })
+
+  it('what refuses a start in every tab is said before a full one (#5656)', () => {
+    const full = '"openharness-01" is full: a tab holds 128 harnesses.'
+    const reason = (over: Partial<ContextInput>) => buildContext(input({ full, ...over })).canStart?.reason
+    expect(reason({ switchOn: false })).toBe('SWITCH_OFF')
+    expect(reason({ check: { reason: 'DEPTH', message: 'x' } })).toBe('DEPTH')
+    expect(reason({ check: { reason: 'START_RATE', message: 'x' } })).toBe('START_RATE')
   })
 
   it('outside Harness: no pane, nothing can message it', () => {

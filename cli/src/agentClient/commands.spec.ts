@@ -7,6 +7,7 @@ import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { refusalOf, type Rpc } from '../messages/rpc.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
+import { DESK_MAX_PANES, type DeskDoor, type DeskTab } from './deskTab.js'
 import { Ledger, ledgerPath, type Starter } from './ledger.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
@@ -68,6 +69,16 @@ beforeEach(() => {
 })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); signedOutForTest() })
 
+/** The account's desk as [tabs], null when it cannot be read, and how often it was read. */
+function fakeDesk(tabs: DeskTab[] | null) {
+  const read = { n: 0 }
+  const door: DeskDoor = {
+    tabs: async () => { read.n++; return tabs },
+    add: async () => ({ state: 'failed', tab: null }), shared: async () => null, log: async () => {},
+  }
+  return { read, desk: () => door }
+}
+
 function harness(daemon: FakeDaemon, over: Partial<ClientDeps> & { others?: Record<string, FakeDaemon> } = {}) {
   const out: string[] = [], err: string[] = []
   let clock = NOW
@@ -82,6 +93,7 @@ function harness(daemon: FakeDaemon, over: Partial<ClientDeps> & { others?: Reco
     ledger: (d) => new Ledger(ledgerPath(d)),
     out: (l) => out.push(l), err: (l) => err.push(l),
     now: () => clock, sleep: async (ms) => { clock += ms }, intervalMs: 1_000,
+    desk: fakeDesk(null).desk,
     ...over,
   }
   return { deps, out, err, ledger: new Ledger(ledgerPath(dir)), advance: (ms: number) => { clock += ms } }
@@ -2430,6 +2442,52 @@ describe('harness whoami', () => {
       expect(await psCommand([], h.deps)).toBe(EXIT.ok)
       expect(net.asked.n).toBe(0)
     }
+  })
+
+  /** A tab of [count] panes, one of them `lead`'s. */
+  const tabWithLead = (name: string, count: number): DeskTab => ({ id: `id-${name}`, name, named: true,
+    panes: [{ machineId: 'm', agentId: 'lead' }, ...Array.from({ length: count - 1 }, (_, i) => ({ machineId: 'm', agentId: `p${i}` }))] })
+  const leadAlone = () => { const d = new FakeDaemon(); d.frames = [frame('lead', { engine: 'claude' })]; return d }
+
+  it('says the caller\'s tab is full, and that another takes its harness (#5656)', async () => {
+    const full = fakeDesk([tabWithLead('openharness-01', DESK_MAX_PANES)])
+    const asked: Where[] = []
+    const h = harness(leadAlone(), { desk: (at) => { asked.push(at); return full.desk() } })
+    expect(await whoamiCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.out.join('\n').split('\n')[1]).toBe('Can start harnesses: only in another tab. "openharness-01" is full: a tab holds 128 harnesses. Close one in it, or: harness new … --tab "<name>"')
+    // The desk of the daemon the caller runs on.
+    expect(asked).toEqual([where])
+    const mcp = harness(leadAlone(), { desk: full.desk, env: { HARNESS_VIA_MCP: '1' } })
+    expect(await whoamiCommand(['--json'], mcp.deps)).toBe(EXIT.ok)
+    expect(JSON.parse(mcp.out.join('\n')).context.canStart).toEqual({ ok: false, reason: 'TAB_FULL',
+      message: '"openharness-01" is full: a tab holds 128 harnesses.', fix: 'harness_start (tab: "<name>")', fixBy: 'you' })
+  })
+
+  it('may start while one of its tabs has room, or when the desk cannot be read (#5656)', async () => {
+    for (const tabs of [[tabWithLead('a', DESK_MAX_PANES), tabWithLead('b', DESK_MAX_PANES - 1)], null]) {
+      const desk = fakeDesk(tabs)
+      const h = harness(leadAlone(), { desk: desk.desk })
+      expect(await whoamiCommand([], h.deps)).toBe(EXIT.ok)
+      expect(h.out.join('\n').split('\n')[1]).toBe('Can start harnesses: yes.')
+      expect(desk.read.n).toBe(1)
+    }
+  })
+
+  it('reads the desk for no one it changes nothing for: refused already, outside Harness, the person, ps or close (#5656)', async () => {
+    const desk = fakeDesk([tabWithLead('openharness-01', DESK_MAX_PANES)])
+    for (const over of [{ pane: undefined, env: { CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'S1' } }, { pane: undefined }]) {
+      expect(await whoamiCommand([], harness(leadAlone(), { desk: desk.desk, ...over }).deps)).toBe(EXIT.ok)
+    }
+    const d = leadAlone()
+    d.frames.push(frame('kid'))
+    const h = harness(d, { desk: desk.desk })
+    started(h.ledger, 'lead', 'kid')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
+    setAgentSettingsForTest(dir, { agentsStartAgents: false })
+    expect(await whoamiCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.out.at(-1)).toContain('Can start harnesses: no.')
+    expect(desk.read.n).toBe(0)
   })
 
   it('says why when Harness cannot be reached, as ps does', async () => {
