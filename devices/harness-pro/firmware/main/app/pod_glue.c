@@ -762,6 +762,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             ask_down(u);
             return none;
         }
+        if (u->hit_valid && u->hit.action == POD_A_ASK) {   // one the last frame drew, closed since (their idle time): as a tap elsewhere
+            *changed = true;
+            u->cancelled = true;
+            return none;
+        }
         if (u->hands_free && pod_ui_talking(u)) {   // the send tap is the whole screen's, even before Talk is drawn (u->frame is the old screen's)
             memset(&u->hit, 0, sizeof u->hit);
             u->hit.w = POD_W;
