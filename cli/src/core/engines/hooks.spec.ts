@@ -4,6 +4,8 @@ import { engineHooks } from '../../engines/hooks.js'
 import { RegistryOwnershipChanged, type RegisteredSession } from '../../lib/registry.js'
 import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
+import { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
+import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { confirmHomes, recoverEngineHomes } from '../../lib/engineHomes.js'
 import { createEngineHooks, installEngineHooks, installOpencodePluginBeforeSpawn, PROCESS_RECORD_WAIT_MS, type EngineHookDeps } from './hooks.js'
 import { loadEngine } from '../../engines/inProcess.js'
@@ -523,10 +525,35 @@ describe('which agent a hook belongs to', () => {
     })
   })
 
-  it('a SessionEnd only asks for a reconcile: discovery decides whether the agent still exists', () => {
-    const { deps, hooks } = setup()
-    hooks.onSessionEnd('s1', 'exit')
-    expect(deps.agentReconciler.nudge).toHaveBeenCalledTimes(1)
+  // The engine runs its SessionEnd hook itself, so the pass that hook asks for still sees it, and counts no miss. Nothing
+  // else told of the exit in a pane nobody views: the agent read as running until the 30 s backstop, then 5 s more (#5674).
+  it('a SessionEnd whose engine goes a moment after it: its agent is dormant within 10 s, with no view of its pane', async () => {
+    vi.useFakeTimers()
+    const runtime = { backend: 'tmux' as const, paneId: '%1' }
+    const row = { ...agent('a1', 100), active: true, sessionId: 's1', runtimes: [runtime], primaryRuntimeKey: terminalRouteKey(runtime) } as RegisteredSession
+    let running = true
+    const onDormant = vi.fn(() => { row.active = false })
+    const probe = vi.fn(async () => ({ processTableAvailable: true, ambiguousPlacements: new Set<string>(),
+      targets: [{ instanceId: 'tmux:default', result: { state: 'available' as const, roots: [{ runtime, rootPid: 1, cwd: '/work' }] } }],
+      agents: running ? [{ engine: 'claude' as const, cwd: '/work', processIdentity: row.processIdentity!, args: 'claude',
+        resumeSessionId: null, runtimes: [runtime], primaryRuntimeKey: terminalRouteKey(runtime) }] : [] }))
+    const reconciler = new TerminalAgentReconciler({ current: () => [row], backends: [], backendOrder: ['tmux'], probe,
+      onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant, onRemoved: vi.fn() })
+    try {
+      await reconciler.start(30_000)
+      await vi.advanceTimersByTimeAsync(1_000)
+      setup({}, { agentReconciler: reconciler }).hooks.onSessionEnd('s1', 'exit')
+      await vi.advanceTimersByTimeAsync(100)
+      running = false
+      // The hook's own pass ran at once, and saw it.
+      expect(probe).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(9_900)
+      expect(onDormant).toHaveBeenCalledOnce()
+      // One more look and its confirmation, then the backstop's pace again.
+      expect(probe).toHaveBeenCalledTimes(4)
+      await vi.advanceTimersByTimeAsync(29_000)
+      expect(probe).toHaveBeenCalledTimes(4)
+    } finally { reconciler.stop(); vi.useRealTimers() }
   })
 })
 
