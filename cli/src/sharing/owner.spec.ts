@@ -1483,6 +1483,18 @@ describe('owner authority and read-only observation', () => {
         expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
       })
 
+      // Chat is Claude Code's and Codex's alone (leader, D2a): another engine's agent is read for no mark and no page.
+      it('refuses a read for an agent of another engine as unsupported, and asks the daemon nothing', async () => {
+        add('c1')
+        agents.get('agent')!.engine = 'opencode'
+        await invite()
+        const ken = await connect()
+        expect(await chatRead(ken)).toEqual([{ type: CHAT_PAGE, payload: { requestId: 'read', error: 'UNSUPPORTED' } }])
+        expect(asked).toEqual([])
+        expect(markOf()).toBeNull()
+        expect(openLines()).toEqual([])
+      })
+
       // A newest turn with no cursor (A6) gives no mark yet: nothing is shown, which is no failure of Harness's. The phone
       // says unavailable as "Update Harness on the owner's computer".
       it('answers a read an empty page while its mark finds no cursor, and marks it once one comes', async () => {
@@ -1632,6 +1644,17 @@ describe('owner authority and read-only observation', () => {
           expect(await chatSend(ken, { requestId: 'again' })).toEqual([answered({ error: 'NOT_HELD' }, 'again')])
           expect(messages()).toHaveLength(1)
           expect(chatMeasures()).toEqual([['share_chat_refused'], ['share_chat_send'], ['share_chat_refused']])
+        })
+
+        it('refuses a message to an agent of another engine as unsupported', async () => {
+          agents.get('agent')!.engine = 'opencode'
+          await write()
+          const ken = await connect()
+          await take(ken)
+          read(ken)
+          expect(await chatSend(ken)).toEqual([answered({ error: 'UNSUPPORTED' })])
+          expect(messages()).toEqual([])
+          expect(asked).toEqual([])
         })
 
         it('answers a message Share could not hand the daemon as unavailable', async () => {
