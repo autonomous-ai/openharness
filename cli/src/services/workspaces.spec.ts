@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Asker } from '../core/api.js'
+import { cleanCloneStagings } from '../lib/cloneStaging.js'
 import { emptyPorts, type WorkspacesPort } from '../core/api.js'
 import { forgetAgentProject } from '../lib/agentProject.js'
 import { nameBranchAfterSession } from '../lib/branchNaming.js'
@@ -10,7 +15,7 @@ import { startWorkspaces } from './workspaces.js'
 // Nothing here may touch a real folder or a real repository: the rename is a fake.
 vi.mock('../lib/branchNaming.js', () => ({ nameBranchAfterSession: vi.fn(async () => null) }))
 vi.mock('../lib/agentProject.js', () => ({ forgetAgentProject: vi.fn() }))
-vi.mock('../lib/gitProjectFolder.js', () => ({ gitFolderAnswer: vi.fn(async () => ({ ok: true, cwd: '/h/harnesses/app' })) }))
+vi.mock('../lib/gitProjectFolder.js', async (real) => ({ ...await real<object>(), gitFolderAnswer: vi.fn(async () => ({ ok: true, cwd: '/h/harnesses/app' })) }))
 const worktrees = vi.hoisted(() => ({
   describeWorkspace: vi.fn(async () => ({ kind: 'folder' as const, path: '/work/tree', canDelete: false, reason: 'Not a worktree.' })),
   reviewWorktree: vi.fn(async () => ({ ok: false as const, reason: 'No separate worktree.' })),
@@ -119,7 +124,7 @@ describe('the workspaces service', () => {
     expect(port.ready()).toBe(true)
     const project = { source: 'worktree' as const, gitSource: '/work/repo' }
     expect(await port.prepareFolder(project, { cloneFallback: true })).toEqual({ ok: true, cwd: '/h/harnesses/app' })
-    expect(gitFolderAnswer).toHaveBeenCalledWith(project, { cloneFallback: true })
+    expect(gitFolderAnswer).toHaveBeenCalledWith(project, expect.objectContaining({ cloneFallback: true }))
     const target = { cwd: '/work/tree' }
     expect(await port.describeWorkspace(target, ['/work/other'])).toEqual({ kind: 'folder', path: '/work/tree', canDelete: false, reason: 'Not a worktree.' })
     expect(worktrees.describeWorkspace).toHaveBeenCalledWith(target, ['/work/other'])
@@ -130,4 +135,111 @@ describe('the workspaces service', () => {
     expect(worktrees.removeWorktree).toHaveBeenCalledWith(review, target, [], true)
   })
 
+  describe('a clone followed from its pane (#5664)', () => {
+    const OWNER: Asker = { local: true, owner: true, connection: 'w1' }
+    const GUEST: Asker = { local: false, owner: false, guest: 'guest@example.com', connection: 'g1' }
+    let root: string
+    beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'harness-workspaces-clones-')) })
+    afterEach(async () => { await rm(root, { recursive: true, force: true }) })
+
+    /** Workspaces over [root], their clones run by [run] and their startup cleanup by [clean]. */
+    function serving(over: { run?: never; clean?: (root: string) => Promise<unknown> } & Record<string, unknown> = {}) {
+      const count = vi.fn()
+      const core = fakeCore({ agents: { live: vi.fn(() => []), all: vi.fn(() => []) }, count })
+      const ports = emptyPorts()
+      const requests = startWorkspaces(core, ports, { root, clean: async () => {}, ...over })
+      return { requests, port: ports.workspaces as WorkspacesPort, count }
+    }
+
+    it('a guest is refused the watch and the cancel', async () => {
+      const { requests, port } = serving()
+      expect(Object.keys(requests)).toEqual(['project_clone_watch', 'project_clone_cancel'])
+      expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo' }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(await requests.project_clone_cancel!({ repositoryUrl: 'o/repo' }, GUEST)).toEqual({ error: 'OWNER_REQUIRED' })
+      expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo' }, OWNER)).toEqual({ revision: 0, clone: null })
+      expect(await requests.project_clone_cancel!({ repositoryUrl: 'https://github.com/o/repo' }, OWNER)).toEqual({ cancelled: false })
+      port.stop()
+    })
+
+    it('a malformed address or revision is refused', async () => {
+      const { requests, port } = serving()
+      for (const payload of [{ repositoryUrl: 42 }, { repositoryUrl: '' }, {}, { repositoryUrl: `o/${'a'.repeat(3000)}` },
+        { repositoryUrl: 'https://gitlab.com/o/repo' }, { repositoryUrl: 'o/repo', after: -1 }, { repositoryUrl: 'o/repo', after: 1.5 },
+        { repositoryUrl: 'o/repo', after: '3' }]) {
+        expect(await requests.project_clone_watch!(payload, OWNER), JSON.stringify(payload).slice(0, 80)).toEqual({ error: 'INVALID_REPOSITORY' })
+      }
+      for (const payload of [{ repositoryUrl: 42 }, { repositoryUrl: '' }, { repositoryUrl: `o/${'a'.repeat(3000)}` }]) {
+        expect(await requests.project_clone_cancel!(payload, OWNER)).toEqual({ error: 'INVALID_REPOSITORY' })
+      }
+      port.stop()
+    })
+
+    // Review focus 1: cleanup removes every staging; one made while it ran would be deleted under git.
+    it('a clone asked for during startup cleanup waits for it', async () => {
+      vi.mocked(gitFolderAnswer).mockImplementationOnce((await vi.importActual<typeof import('../lib/gitProjectFolder.js')>('../lib/gitProjectFolder.js')).gitFolderAnswer)
+      let cleaned!: () => void
+      const gate = new Promise<void>(resolve => { cleaned = resolve })
+      let finish!: () => void
+      const staging = join(root, '.harness-clone-new')
+      const run = vi.fn(() => ({
+        done: (async () => {
+          await mkdir(staging)
+          await writeFile(join(staging, 'owner.json'), JSON.stringify({ pid: 1 }))
+          await new Promise<void>(resolve => { finish = resolve })
+          await mkdir(join(root, 'repo'))
+          return { cwd: join(root, 'repo'), via: 'https' as const }
+        })(),
+        stop: async () => {},
+      }))
+      const { port, requests } = serving({ run: run as never, clean: folder => gate.then(() => cleanCloneStagings(folder)) })
+      const created = port.prepareFolder({ source: 'remote', repositoryUrl: 'https://github.com/o/repo', name: 'repo' }, { cloneFallback: false })
+      await vi.waitFor(async () => expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo' }, OWNER)).toEqual({ revision: 0, clone: null }))
+      await settle()
+      expect(run).not.toHaveBeenCalled()
+      cleaned()
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+      await vi.waitFor(async () => expect(await readdir(root)).toContain('.harness-clone-new'))
+      expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo' }, OWNER)).toMatchObject({ clone: { repository: 'o/repo', phase: 'connecting' } })
+      finish()
+      expect(await created).toEqual({ ok: true, cwd: join(root, 'repo') })
+      port.stop()
+    })
+
+    // Review focus 5.
+    it('an address with a credential reaches no log, count or answer', async () => {
+      vi.mocked(gitFolderAnswer).mockImplementationOnce((await vi.importActual<typeof import('../lib/gitProjectFolder.js')>('../lib/gitProjectFolder.js')).gitFolderAnswer)
+      const said: unknown[] = []
+      for (const method of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, method).mockImplementation((...args) => { said.push(args) })
+      const run = vi.fn()
+      const { requests, port, count } = serving({ run: run as never })
+      const url = 'https://x-access-token:ghp_abc@github.com/o/n'
+      const answers = [
+        await requests.project_clone_watch!({ repositoryUrl: url }, OWNER),
+        await requests.project_clone_cancel!({ repositoryUrl: url }, OWNER),
+        await port.prepareFolder({ source: 'remote', repositoryUrl: url, name: 'n' }, { cloneFallback: true }),
+      ]
+      expect(answers[0]).toEqual({ error: 'INVALID_REPOSITORY' })
+      expect(run).not.toHaveBeenCalled()
+      const everything = JSON.stringify([answers, said, count.mock.calls])
+      for (const secret of ['ghp_abc', 'x-access-token']) expect(everything).not.toContain(secret)
+      port.stop()
+    })
+
+    it('counts a clone through the core, and stops its clones as it stops', async () => {
+      let stopped = false
+      const run = vi.fn(() => {
+        let fail!: (error: Error) => void
+        return { done: new Promise<never>((_, no) => { fail = no }), stop: async () => { stopped = true; fail(new Error('killed')) } }
+      })
+      const { port, requests, count } = serving({ run: run as never })
+      vi.mocked(gitFolderAnswer).mockImplementationOnce((await vi.importActual<typeof import('../lib/gitProjectFolder.js')>('../lib/gitProjectFolder.js')).gitFolderAnswer)
+      const created = port.prepareFolder({ source: 'remote', repositoryUrl: 'o/repo', name: 'repo' }, { cloneFallback: false })
+      await vi.waitFor(() => expect(run).toHaveBeenCalledOnce())
+      expect(count).toHaveBeenCalledWith('clone_started')
+      port.stop()
+      expect(await created).toMatchObject({ ok: false, error: 'CLONE_CANCELLED' })
+      expect(stopped).toBe(true)
+      expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo', after: 0 }, OWNER)).toEqual({ revision: 0, clone: null })
+    })
+  })
 })

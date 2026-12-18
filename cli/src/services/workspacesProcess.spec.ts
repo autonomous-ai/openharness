@@ -50,6 +50,31 @@ describe('workspaces in their own process', () => {
     expect(Object.keys(options.requests)).toEqual(['prepareFolder', 'describeWorkspace', 'reviewWorktree', 'removeWorktree'])
   })
 
+  it('answers the apps\' clone requests and counts through the core', async () => {
+    const watch = vi.fn(async () => ({ revision: 0, clone: null }))
+    const cancel = vi.fn(async () => ({ cancelled: false }))
+    const { options, api } = setup({ start: (core: CoreApi, ports: CorePorts) => {
+      ports.workspaces = { stop: vi.fn(), nameBranches: vi.fn(), ready: () => true, prepareFolder: vi.fn(), describeWorkspace: vi.fn(),
+        reviewWorktree: vi.fn(), removeWorktree: vi.fn() } as never
+      void core
+      return { project_clone_watch: watch, project_clone_cancel: cancel }
+    } })
+    expect(Object.keys(options.requests)).toEqual(expect.arrayContaining(['project_clone_watch', 'project_clone_cancel']))
+    const closed = new AbortController().signal
+    expect(await options.requests.project_clone_watch!({ repositoryUrl: 'o/repo' }, OWNER, closed)).toEqual({ revision: 0, clone: null })
+    expect(watch).toHaveBeenCalledWith({ repositoryUrl: 'o/repo' }, OWNER, closed)
+    expect(await options.requests.project_clone_cancel!({ repositoryUrl: 'o/repo' }, OWNER, closed)).toEqual({ cancelled: false })
+    // A count before a connection is lost, as every measure is; one after reaches the core.
+    api.count!('clone_started')
+    const { core, query } = connection()
+    options.onConnected!(core)
+    api.count!('clone_ok')
+    expect(query).toHaveBeenCalledWith('count', { metric: 'clone_ok' })
+    query.mockRejectedValueOnce(new Error('gone'))
+    api.count!('clone_failed')
+    await flush()
+  })
+
   it('says it makes folders each time it connects, so a core of this build asks it for them; a word lost is said', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { options } = setup()
