@@ -1047,6 +1047,48 @@ void main() {
     await _quit(tester, [(a, ma)]);
   });
 
+  for (final held in [false, true]) {
+    testWidgets('a tab with a clone tile the desk '
+        '${held ? 'holds' : 'never took'}, closed on another Desktop: '
+        '${held ? 'that one stops the clone' : 'its own window stops it'}', (
+      tester,
+    ) async {
+      final desk = _BoundedDesk()..takesClones = held;
+      final (a, ma) = await _desktop(tester, desk, agent: 'a0');
+      final (b, mb) = await _desktop(tester, desk, agent: 'b0');
+      await _sync(tester, a);
+      final tabId = a.activeSwarmId;
+      unawaited(
+        a.createAgent(
+          'm',
+          engine: 'codex',
+          folder: '',
+          projectFolder: ProjectFolderRequest.remote(
+            GitHubRepository.parse('owner/big-repo')!,
+          ),
+          swarmId: tabId,
+        ),
+      );
+      await tester.pump();
+      await _sync(tester, a);
+      await _sync(tester, b);
+      expect(_order(a, tabId), ['a0', 'clone']);
+      expect(_order(b, tabId), ['a0', if (held) 'clone']);
+
+      await b.closeSwarm(tabId);
+      await _sync(tester, b);
+      await _sync(tester, a);
+      expect(a.swarms.where((tab) => tab.id == tabId), isEmpty);
+      List<Object?> cancels(SlowCloneMachine machine) => [
+        for (final (type, payload) in machine.asked)
+          if (type == 'project_clone_cancel') payload['repositoryUrl'],
+      ];
+      expect(cancels(ma), held ? isEmpty : hasLength(1));
+      expect(cancels(mb), held ? hasLength(1) : isEmpty);
+      await _quit(tester, [(a, ma), (b, mb)]);
+    });
+  }
+
   List<Object?> cloneOps(DeskApi desk, {int from = 0}) => [
     for (final op in desk.batches.skip(from).expand((ops) => ops))
       if ('${op['op']}'.startsWith('clone.')) op['op'],
