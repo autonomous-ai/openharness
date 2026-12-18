@@ -93,6 +93,8 @@ function isUpsell(lines: string[]): boolean {
 
 /** Which screen that waits on the person these lines (none blank) are, each by any two of its own lines: a pane under
  *  70 columns wraps a title, a short one cuts it off, and one line alone may be a line of the conversation (#5623).
+ *  The safety recourse's title counts only whole, so one cut off in a pane under 37 columns and 9 rows is no line of
+ *  its own (#5653).
  *  One of them is among the last four lines, its rows or footer: with no live composer the last `›` row is the
  *  person's message in the history, so the agent's reply under it, quoting a screen, comes before the view Codex
  *  draws at the bottom. */

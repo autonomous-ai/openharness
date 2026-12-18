@@ -167,7 +167,7 @@ describe('the Luna Reserve upsell (#5653)', () => {
       .toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question' } })
   })
 
-  // A pane under 42 columns wraps an approval's footer after `esc to` as it wraps the upsell's: a command quoting lines
+  // A pane under 43 columns wraps an approval's footer after `esc to` as it wraps the upsell's: a command quoting lines
   // of the upsell over it is still the approval, its three rows the dial's.
   it.each([
     [['Usage limit reached']], [['Your included usage is exhausted. Choose one.']], [['3. Continue with Luna Reserve']],
