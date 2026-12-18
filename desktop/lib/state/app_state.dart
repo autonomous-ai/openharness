@@ -3457,13 +3457,13 @@ class AppNotifier extends ChangeNotifier {
     if (tab.isCompanions || tab.isDevices) return requestCloseSwarm(tab.id);
     // A clone tile's × is its Cancel, with no confirmation: hidden, the
     // clone would start an agent nobody sees. One with nothing left to stop
-    // (failed, or a machine that cannot cancel) just closes, as does one whose
-    // machine is off or never answers: it may never come back.
+    // (failed, its agent made and waiting for the desk, or a machine that
+    // cannot cancel) just closes, as does one whose machine is off or never
+    // answers: it may never come back.
     if (pane.clone != null) {
       final follow = _cloneFollows[paneId];
       if (follow != null &&
-          follow.supportsCancel &&
-          follow.failure == null &&
+          follow.stoppable &&
           machineStates[pane.machineId]?.isOffline != true) {
         return _cancelClone(pane, follow);
       }

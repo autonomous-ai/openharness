@@ -403,7 +403,8 @@ class _Run {
   final seenIn = <String, Set<String>>{};
   final placed = <String>{};
 
-  /// Closed by hand: an agent, or a failed clone tile (or one retried).
+  /// Closed by hand: an agent, or a clone tile with nothing left to stop: a
+  /// failed one (or one retried), or one whose agent waited for the desk.
   final closed = <String>{};
 
   /// The windows a tile was moved to another tab in. Two at once may put an
@@ -567,8 +568,9 @@ class _Run {
         final clones = tab.panes.where((pane) => pane.clone != null);
         if (clones.isEmpty) return;
         final pane = _pick(clones.toList());
-        final failed = app.cloneFollow(pane.id)?.failure != null;
-        if (failed) closed.add(_nameOf(pane));
+        final follow = app.cloneFollow(pane.id);
+        final failed = follow?.failure != null;
+        if (follow?.stoppable != true) closed.add(_nameOf(pane));
         if (failed && pane.clone!.startedHere && random.nextBool()) {
           says('retries ${_nameOf(pane)}');
           app.retryClonePane(pane.id);

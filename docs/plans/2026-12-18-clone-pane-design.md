@@ -312,7 +312,8 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
   the agent already never gets it twice: the clone tile goes instead.
   - The fill reads the desk first (5 s at most): a screen that slept may hear `created` after another filled the tile
     and the person moved the agent or closed it. Then it writes nothing. A desk that does not answer holds up no agent:
-    the tile is filled, and written once the desk is back.
+    the tile is filled, and written once the desk is back. × pressed meanwhile (the phone: Cancel) takes the tile away
+    for good: there is no clone left to stop, and the agent stays in its machine's list, as when any pane closes.
 - **Retry** changes the entry's `creationId`: `clone.remove` of the old, `clone.add` of the new at the same place, in
   one write, once the machine holds the new start. Until then the old entry keeps its place. Closed elsewhere meanwhile,
   it is not put back, and the new start is added once it is held.

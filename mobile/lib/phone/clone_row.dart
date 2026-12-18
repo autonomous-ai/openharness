@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
@@ -111,7 +113,13 @@ class _CloneRowState extends State<CloneRow> {
             key: const Key('clone-row-cancel'),
             label: 'Cancel',
             size: TtySize.meta,
-            onPressed: follow.cancelling ? null : follow.cancel,
+            // Its agent made, and waiting for the desk: there is nothing left
+            // to stop, and the row goes rather than become the agent's.
+            onPressed: follow.cancelling
+                ? null
+                : () => follow.following || follow.waiting
+                      ? unawaited(follow.cancel())
+                      : widget.notifier.closeClone(clone),
           )
         : null;
     final phase = progress?.phase;
