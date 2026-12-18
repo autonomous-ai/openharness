@@ -20,7 +20,7 @@
  * and every agent bound in it lost its binding at each restart (measured, the same test).
  */
 import { readFileSync, statSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path'
 import { env } from '../config/env.js'
 import type { FolderSetting } from '../engines/facets/hooks.js'
 import type { LaunchHome } from '../engines/facets/launch.js'
@@ -31,6 +31,7 @@ import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog } from '../engines
 import { createHomeAdopter, homeIsNetworkOrDevice, networkHomeSentence, readAdoptedHomes } from '../engines/kit/homeAdoption.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { accountHome } from './accountHome.js'
+import { staysInside } from './pathContainment.js'
 
 /** The homes each engine's person moved (its session store's `sessions.moved.variable`), by engine, as saved. */
 const movedByEngine = Object.fromEntries(Object.keys(sessionStoreContracts).map((engine) => [engine, [] as string[]])) as Record<SessionStoreEngine, string[]>
@@ -343,6 +344,36 @@ export function sessionFolderOf(engine: SessionStoreEngine, session: { profile?:
   const { own } = sessionStoreContracts[engine].sessions
   const home = sessionHomeOf(engine, session, snapshot)
   return own.folder ? join(home, own.folder) : home
+}
+
+/** [path] as written below [folder], compared as text: on Windows in any case and with either separator. Null when it is
+ *  not below it. */
+function placeBelow(folder: string, path: string, paths: typeof posix): string | null {
+  const place = paths.relative(folder, path)
+  return place && staysInside(place) && !paths.isAbsolute(place) ? place : null
+}
+
+/** Which of [homes] holds [path]: a named home before the default. `undefined`: none. The default's are the daemon's own
+ *  home and each adopted one, and a named home may be one of those. */
+export function homeHolding(engine: AgentEngine, path: string, homes: readonly (string | null)[],
+  platform: NodeJS.Platform = process.platform): string | null | undefined {
+  const store = sessionStoreOf(engine)
+  if (!store) return undefined
+  const paths = platform === 'win32' ? win32 : posix
+  const named = homes.find(home => home !== null && placeBelow(paths.join(home, store.sessions.moved.folder), path, paths) !== null)
+  if (named !== undefined) return named
+  return homes.includes(null) && sessionRoots(engine).some(root => placeBelow(root, path, paths) !== null) ? null : undefined
+}
+
+/** [path]'s place under [from]'s sessions folder, under [to]'s; null when it is not under it. Both are homes of one
+ *  engine, and each engine's sessions folder has a name of its own. */
+export function transcriptIn(path: string, from: string, to: string, platform: NodeJS.Platform = process.platform): string | null {
+  const paths = platform === 'win32' ? win32 : posix
+  for (const { sessions } of Object.values(sessionStoreContracts)) {
+    const place = placeBelow(paths.join(from, sessions.moved.folder), path, paths)
+    if (place !== null) return paths.join(to, sessions.moved.folder, place)
+  }
+  return null
 }
 
 /** Found by QA on a quiet machine: Claude's picker and effort read another login's settings.

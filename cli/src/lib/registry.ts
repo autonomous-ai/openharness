@@ -105,9 +105,13 @@ function ownershipIdentity(row: RegisteredSession | undefined): string | undefin
     externalToken: row.externalResume?.token, evidenceRevision: row.evidenceRevision })
 }
 
+/** An agent's home with what goes with it: the transcript there, and the home its conversation belongs to when that is another. */
+export interface HomeFacts { home: string | null; transcriptPath: string; conversationHome?: string | null }
+
+/** `home`: where a launch is on its way to, until the engine is proven there. The row keeps the home it is leaving. */
 export type AgentLaunch =
-  | { state: 'starting'; nativeToken?: string }
-  | { state: 'ready' }
+  | { state: 'starting'; nativeToken?: string; home?: HomeFacts }
+  | { state: 'ready'; home?: HomeFacts }
   | { state: 'failed'; error: string; detail?: string }
   /**
    * Not launched yet because the service its launch asks could not be asked (core/agents/heldLaunches.ts): a
@@ -117,6 +121,12 @@ export type AgentLaunch =
    * again by itself and clients see it starting (`guardHeld`, 2026-11-25).
    */
   | { state: 'held'; service: string; detail: string; nativeToken?: string; startsAgain?: true }
+
+/** The facts of [row] once it runs in [to]. The mark is kept from A to B to C, and gone back in A. */
+export function homeFacts(row: RegisteredSession, to: string | null, transcriptPath: string): HomeFacts {
+  const own = row.claudeConversationHome === undefined ? row.claudeHome ?? null : row.claudeConversationHome
+  return { home: to, transcriptPath, ...(row.engine === 'claude' && own !== to ? { conversationHome: own } : {}) }
+}
 
 /** A launch the native guard held, to start again by itself: held, `startsAgain`, a `nativeToken`; any `sessionId`. */
 export function guardHeld(row: Pick<RegisteredSession, 'launch'> | undefined): boolean {
@@ -273,6 +283,9 @@ export interface RegisteredSession {
    * resume come back in the same account.
    */
   claudeHome?: string | null
+  /** The home this Claude Code conversation belongs to, when it runs in another. `null`: the machine's default. Absent:
+   *  it runs in its own. */
+  claudeConversationHome?: string | null
   /**
    * The Hermes home this session's history lives in — `~/.hermes/profiles/<name>` for an agent started
    * with `hermes -p <name>`, null for this machine's default home.
@@ -769,7 +782,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
   // `forkedFrom` is out too, so an invalid one is dropped rather than spread back in as-is.
   // `swarmSkill` is a Swarm role a build before the Swarm was deleted (2026-11-14) saved: dropped, and gone from the file at
   // its next write. Remove it from here on or after 2027-01-14.
-  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
+  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, claudeConversationHome: rawConversationHome, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
   const lastOpenedAt = normalizedOpenedAt(rawOpenedAt)
   // Out of the spread for the same reason: a half-formed record is dropped, never relaunched with.
   const scmLaunch = parseScmLaunchRecord(rawScmLaunch)
@@ -785,6 +798,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...(openclawLocal ? { openclawLocal } : {}),
     ...(earlierSessionIds ? { earlierSessionIds } : {}),
     ...storedHermesHomeDerived(row),
+    ...(storedHome(rawConversationHome) ? { claudeConversationHome: rawConversationHome } : {}),
     ...(scmLaunch ? { scmLaunch } : {}),
     ...(launchModel ? { launchModel } : {}),
     ...(launchArgs ? { launchArgs } : {}),
@@ -931,12 +945,28 @@ function normalizedForkedFrom(value: unknown): { forkedFrom: ForkOrigin } | Reco
   }
 }
 
+/** A saved home: an absolute folder, or `null` for the machine's default. */
+function storedHome(value: unknown): value is string | null {
+  return value === null || typeof value === 'string' && isAbsolute(value)
+}
+
+function storedHomeFacts(value: unknown): HomeFacts | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { home, transcriptPath, conversationHome } = value as Record<keyof HomeFacts, unknown>
+  if (!storedHome(home) || typeof transcriptPath !== 'string' || !isAbsolute(transcriptPath)
+    || conversationHome !== undefined && !storedHome(conversationHome)) return undefined
+  return { home, transcriptPath, ...(conversationHome !== undefined ? { conversationHome } : {}) }
+}
+
 function normalizedLaunch(value: unknown): AgentLaunch | undefined {
   if (!value || typeof value !== 'object') return undefined
   const launch = value as { state?: unknown; error?: unknown; detail?: unknown }
   const token = (value as { nativeToken?: unknown }).nativeToken
   const nativeToken = typeof token === 'string' && /^[a-f0-9-]{36}$/.test(token) ? token : undefined
-  if (launch.state === 'starting' || launch.state === 'ready') return { state: launch.state, ...(launch.state === 'starting' && nativeToken ? { nativeToken } : {}) }
+  if (launch.state === 'starting' || launch.state === 'ready') {
+    const home = storedHomeFacts((value as { home?: unknown }).home)
+    return { state: launch.state, ...(launch.state === 'starting' && nativeToken ? { nativeToken } : {}), ...(home ? { home } : {}) }
+  }
   if (launch.state === 'held') {
     const held = value as { service?: unknown; detail?: unknown }
     if (typeof held.service !== 'string' || !/^[a-z][a-z-]{0,39}$/.test(held.service) || typeof held.detail !== 'string') return undefined
@@ -1540,6 +1570,7 @@ class Registry {
           grid: normalizedGridAssignment(raw.grid),
           codexHome: typeof rawCodexHome === 'string' && rawCodexHome ? rawCodexHome : null,
           claudeHome: typeof raw?.claudeHome === 'string' && raw.claudeHome ? raw.claudeHome : null,
+          ...(storedHome(raw.claudeConversationHome) ? { claudeConversationHome: raw.claudeConversationHome } : {}),
           hermesHome: typeof raw?.hermesHome === 'string' && raw.hermesHome ? raw.hermesHome : null,
           ...storedHermesHomeDerived(raw),
           ...(typeof raw?.openclawStateDir === 'string' && raw.openclawStateDir ? { openclawStateDir: raw.openclawStateDir } : {}),
@@ -2466,6 +2497,8 @@ class Registry {
         // very first SessionStart hook would silently wipe the agent's profile.
         codexHome: existing?.codexHome ?? (refusedHome ? null : reportedHome),
         claudeHome: existing?.claudeHome ?? null,
+        // And the home its conversation belongs to: dropped at the first hook, the next start would not know it had moved.
+        ...(existing?.claudeConversationHome !== undefined ? { claudeConversationHome: existing.claudeConversationHome } : {}),
         // The home the gate looked this session up in, or whatever the row already knew. Carried
         // forward like every field here: a bind REBUILDS the row, and a home dropped at the first hook
         // would send the mirror back to the default store (openharness#191).
