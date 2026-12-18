@@ -74,3 +74,59 @@ describe('Codex 0.178.0 approvals and questions', () => {
       .toMatchObject({ question: null, dialog: null, messageHold: null })
   })
 })
+
+/** A capture with each line its pattern first finds put in place of the lines given, none to drop it. */
+const replaced = (capture: string, edits: Array<[from: RegExp, to: string[]]>) => {
+  const lines = capture.split('\n')
+  for (const [from, to] of edits) {
+    const at = lines.findIndex(line => from.test(stripVTControlCharacters(line)))
+    expect(at, String(from)).toBeGreaterThanOrEqual(0)
+    lines.splice(at, 1, ...to)
+  }
+  return lines.join('\n')
+}
+
+/** Codex's usage upsell, its Luna Reserve form (from source, README): every row buys credits, upgrades or keeps the
+ *  cheaper model, none of them a dial's to pick (#5653). */
+describe('the Luna Reserve upsell (#5653)', () => {
+  const upsell = own('luna-reserve-upsell-0.178.0-from-source.txt')
+  // The usage-limit form of the same view: the server's title and description, a single CTA, the picker's footer.
+  const usageLimit = replaced(upsell, [
+    [/You’re now using Luna/, ['  Usage limit reached']],
+    [/Add credits or upgrade to continue/, ['  Your included usage is exhausted. Choose an option below to continue.']],
+    [/^\s*1\. Add credits\s*$/, ['› 1. Add credits']],
+    [/^\s*› 2\. Upgrade\s*$/, []],
+    [/Continue with Luna Reserve/, []],
+    [/Press enter to confirm or esc to continue working/, ['  enter select · esc back']],
+  ])
+
+  it('offers the dial no row of the Luna Reserve upsell, which buys credits or upgrades', () => {
+    expect(screen.inspect(upsell)).toMatchObject({ question: null, dialog: null, messageHold: 'menu_open' })
+  })
+
+  it.each<[string, string]>([
+    ['its CTAs worded as an approval', replaced(upsell, [
+      [/^\s*1\. Add credits\s*$/, ['  1. Yes, add credits']], [/^\s*› 2\. Upgrade\s*$/, ['› 2. No, keep Luna']]])],
+    ['its first row picked', replaced(upsell, [
+      [/^\s*1\. Add credits\s*$/, ['› 1. Add credits']], [/^\s*› 2\. Upgrade\s*$/, ['  2. Upgrade']]])],
+    ['the usage-limit form', usageLimit],
+    ['the usage-limit form, its CTAs worded as an approval', replaced(usageLimit, [
+      [/^\s*› 1\. Add credits\s*$/, ['› 1. Continue with credits', '  2. Cancel']]])],
+  ])('offers no row of the upsell with %s', (_, capture) => {
+    const reading = screen.inspect(capture)
+    expect(reading).toMatchObject({ question: null, dialog: null })
+    expect(reading.messageHold).not.toBeNull()
+  })
+
+  // The upsell's last three lines, as a request_user_input question or a reply might quote them: the view under them,
+  // or the composer, is what waits.
+  const quoted = upsell.replace(/\n+$/, '').split('\n').filter(line => line.trim()).slice(-3)
+  it('reads a request_user_input question under a reply quoting the upsell as the question', () => {
+    const question = replaced(own('request-user-input-0.178.0-100x30.txt'),
+      [[/^\s*Which colour should the button be\?/, ['  Which colour should the button be?', ...quoted]]])
+    expect(screen.inspect(question))
+      .toMatchObject({ dialog: null, messageHold: 'question_open', question: { kind: 'question' } })
+    const idle = replaced(own('codex-0.178.0-idle-100x30.txt'), [[/^─{3,}\s*$/, [...quoted, '', '─'.repeat(100)]]])
+    expect(screen.inspect(idle)).toMatchObject({ question: null, dialog: null, messageHold: null })
+  })
+})
