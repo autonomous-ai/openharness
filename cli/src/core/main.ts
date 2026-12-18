@@ -3201,7 +3201,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     tmuxBackend: () => tmuxBackend,
     // Windows: a guest's panes are made on the guest's own host, which runs as that account; there is no owner
     // pane to hand over (lib/windows/guestHostBackend.ts).
-    ...(process.platform === 'win32' ? { guestBackend: guestBackendFor } : {}),
+    guestBackend: guestBackendFor,
     registry, announceSession, watchNewPane,
   })
   // The requests that start an agent's process, and the receipts of those asked with a creationId
