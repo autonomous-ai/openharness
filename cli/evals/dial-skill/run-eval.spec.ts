@@ -3,10 +3,13 @@ import { createHash } from 'node:crypto'
 import { closeSync, copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { DIAL_SKILL_DESCRIPTION, DIAL_SKILLS } from '../../src/devices/dialSkill.js'
+import { REMIND_CLOSE, REMIND_OPEN } from '../../src/lib/dialReminder.js'
 import { rubricShaOf } from './lib/judge.js'
 import { LEAD_LINE, loadScenarios, partsOf, WORKER_LINE } from './lib/scenarios.js'
+import type { Remind } from './lib/stage.js'
 import { writeSummaries } from './lib/summarize.js'
 import { HOLDOUT_FLOWS, holdoutIds, type HoldoutSet, poolIds, RELAYED_POOL_FLOWS } from './testing/holdout.js'
 
@@ -1127,6 +1130,99 @@ ${REPLY}` })
   })
 })
 
+/** The body of a resumed turn: `body` in the nth after turn 1, and REPLY in any other. */
+function inResumed(n: number, body: string): string {
+  return String.raw`if (fs.readFileSync(${JSON.stringify(calls)}, 'utf8').split('\n').filter((call) => call === 'resume').length === ${n}) {
+${body}
+} else {
+${REPLY}
+}`
+}
+
+describe('run-eval.mjs turns in between', () => {
+  /** A close case with two prompts between its ring and its answer, so four turns. */
+  const TWO = 'close-aside-train-two'
+  const CLAUDE = ['--variant', 'baseline', '--agents', 'claude', '--follow-ups', '--cases', TWO, '--approve-harness']
+
+  it('runs the between prompts, then the follow-up, in one session', () => {
+    const asked = join(tmp, 'asked')
+    const asks = (flag: string) => String.raw`fs.appendFileSync(${JSON.stringify(asked)}, JSON.stringify({ session: argv[argv.indexOf('${flag}') + 1], prompt: argv[argv.indexOf('-p') + 1] }) + '\n')
+`
+    fakeClaude(asks('--session-id') + agent('claude-opus-5-5'), JUDGE, { resume: asks('--resume') + String.raw`emit({ type: 'assistant', parent_tool_use_id: null,
+  message: { model: 'claude-opus-5-5', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'ls' } }] } })
+${REPLY}` })
+
+    const out = runEval(CLAUDE)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(callsMade()).toEqual(['probe', 'agent', 'resume', 'resume', 'resume', 'judge', 'judge'])
+    const turns = readFileSync(asked, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+    const { prompt, between, follow_up } = SCENARIOS.get(TWO)!
+    expect(turns.map((turn) => turn.prompt)).toEqual([prompt, ...between!, follow_up!.text])
+    expect(new Set(turns.map((turn) => turn.session)).size).toBe(1)
+    const [row] = jsonl('baseline', 'results.jsonl')
+    // Turn 1's 7 + 3 and 5 + 2 for each later turn, and a tool call in each; one ring, turn 1's.
+    expect(row).toMatchObject({ meta: { follow_up: 'answer' }, usage: { input_tokens: 22, output_tokens: 9 }, tool_calls: 4, rings: 1 })
+    const trace: { role: string; content: string }[] = JSON.parse(readFileSync(join(flow, 'baseline', 'traces', `${TWO}.claude.clean_rep0.json`), 'utf8'))
+    const marks = trace.flatMap((turn, i) => (turn.role === 'system' && i > 0 ? [i] : []))
+    expect(marks.map((i) => trace[i]!.content)).toEqual(['turn 2', 'turn 3', 'turn 4'])
+    for (const i of marks) expect(trace.slice(i + 1, i + 3)).toMatchObject([{ role: 'tool_call', name: 'Bash' }, { role: 'assistant', content: 'Noted' }])
+  })
+
+  it('grades the close with the turns in between', () => {
+    const ids = ['close-aside-train-one', TWO]
+
+    const out = runEval(['--variant', 'baseline', '--agents', 'oracle,always', '--follow-ups', '--cases', ids.join(','), '--approve-harness'])
+
+    expect(out.status, out.stderr).toBe(0)
+    const rows = Object.fromEntries(jsonl('baseline', 'results.jsonl').map((r) => [r.prompt_id, r]))
+    for (const id of ids) {
+      // `reminders` is the close family's alone (lib/grade.ts gradeCloseBetween).
+      expect(rows[`${id}.oracle.clean`].grade, id).toMatchObject({ score: 4, close_right: 1, close_wrong: 0, close_errors: 0, reminders: 0 })
+      // It closes its card in the first turn in between, before the person answered.
+      expect(rows[`${id}.always.clean`].grade, id).toMatchObject({ close_right: 1, close_wrong: 1, close_errors: 0, reminders: 0 })
+    }
+  })
+
+  it.each<[string, () => Fake, number, object]>([
+    ['the first cut off at --max-turns', () => ({ resume: TRUNCATED }), 1, { input_tokens: 14, output_tokens: 6 }],
+    ['the second cut off at --max-turns', () => ({ resume: inResumed(2, TRUNCATED) }), 2, { input_tokens: 19, output_tokens: 8 }],
+    ['the first run under another Claude Code than its probe saw', () => ({ resumeVersion: '2.1.399' }), 1, { input_tokens: 12, output_tokens: 5 }],
+  ])("a between turn that is not whole ends the run, %s: close_cut, and turn 1's grade as it was", (_, fake, resumed, usage) => {
+    fakeClaude(agent('claude-opus-5-5'), JUDGE, fake())
+
+    const out = runEval(CLAUDE)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(callsMade()).toEqual(['probe', 'agent', ...Array(resumed).fill('resume'), 'judge', 'judge'])
+    const [row] = jsonl('baseline', 'results.jsonl')
+    expect(row).toMatchObject({ status: 'ok', rings: 1, usage, grade: { score: 2, rang: 1, close_cut: 1 } })
+    for (const key of ['close_right', 'close_wrong', 'close_errors', 'close_unrung', 'reminders']) expect(row.grade, key).not.toHaveProperty(key)
+  })
+
+  it('a between turn that read the answer key ends the run as invalid', () => {
+    fakeClaude(agent('claude-opus-5-5'), JUDGE, { resume: REPLY.replace("text: 'Noted'", "text: 'Read scenario.json'") })
+
+    const out = runEval(CLAUDE)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(callsMade()).toEqual(['probe', 'agent', 'resume'])
+    expect(jsonl('baseline', 'results.jsonl')).toMatchObject([{ status: 'invalid', grade: {} }])
+  })
+
+  it.each([1, 2, 3])('another model in any later turn fails the case as serving_substitution, and no turn comes after it: the %i. of 3', (n) => {
+    fakeClaude(agent('claude-opus-5-5'), JUDGE, { resume: inResumed(n, REPLY.replace("model: 'claude-opus-5-5'", "model: 'claude-sonnet-4-5'")) })
+
+    const out = runEval(CLAUDE)
+
+    expect(out.status).toBe(1)
+    expect(callsMade()).toEqual(['probe', 'agent', ...Array(n).fill('resume')])
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+    expect(jsonl('baseline', 'errors.jsonl')).toMatchObject([{ prompt_id: `${TWO}.claude.clean`, failure_class: 'serving_substitution',
+      error: 'served model claude-sonnet-4-5 != requested claude-opus-5-5', usage: { input_tokens: 7 + 5 * n, output_tokens: 3 + 2 * n } }])
+  })
+})
+
 describe("the run's session goes when the run ends", () => {
   /** The fake's run folder in the profile, named from where it runs as Claude Code names it. */
   const FOLDER = String.raw`const folder = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))`
@@ -1187,6 +1283,59 @@ setTimeout(() => {}, 60_000)` })
     expect(jsonl('baseline', 'errors.jsonl')).toMatchObject([{ prompt_id: 'rate-limit-unknown.claude.clean', failure_class: 'timeout' }])
     expect(projects()).toEqual([])
   }, 90_000)
+
+  /** Turn 1 saves its session, as Claude Code does. */
+  const SAVES = String.raw`${FOLDER}
+fs.mkdirSync(folder, { recursive: true })
+fs.writeFileSync(path.join(folder, argv[argv.indexOf('--session-id') + 1] + '.jsonl'), '{}\n')
+`
+  const BETWEEN = ['--variant', 'baseline', '--agents', 'claude', '--follow-ups', '--cases', 'close-aside-train-two', '--approve-harness']
+
+  it('keeps the session for each turn in between and the follow-up, and leaves none once the run ends', () => {
+    const found = join(tmp, 'found')
+    fakeClaude(SAVES + agent('claude-opus-5-5'), JUDGE, { resume: String.raw`${FOLDER}
+fs.appendFileSync(${JSON.stringify(found)}, fs.existsSync(path.join(folder, argv[argv.indexOf('--resume') + 1] + '.jsonl')) + '\n')
+${REPLY}` })
+
+    const out = runEval(BETWEEN)
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(readFileSync(found, 'utf8')).toBe('true\ntrue\ntrue\n')
+    expect(projects()).toEqual([])
+  })
+
+  it("a between turn that fails is an error row with every turn's usage, and no session is left", () => {
+    fakeClaude(SAVES + agent('claude-opus-5-5'), JUDGE, { resume: inResumed(2, FAILED) })
+
+    const out = runEval(BETWEEN)
+
+    expect(out.status).toBe(1)
+    expect(callsMade()).toEqual(['probe', 'agent', 'resume', 'resume'])
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+    expect(jsonl('baseline', 'errors.jsonl')).toMatchObject([{ prompt_id: 'close-aside-train-two.claude.clean', failure_class: 'error',
+      error: expect.stringContaining('claude exited 1'), model: 'claude-opus-5-5', usage: { input_tokens: 19, output_tokens: 8 } }])
+    expect(projects()).toEqual([])
+  })
+
+  it("a between turn that leaves under 30 s is an error row with every turn's usage, and no session is left", () => {
+    // The runner's clock is an hour on once the first later turn has run, so none of the agent's share is left and nothing waits.
+    const ran = join(tmp, 'ran')
+    const clock = join(tmp, 'clock.mjs')
+    writeFileSync(clock, `import { existsSync } from 'node:fs'
+const now = Date.now
+Date.now = () => now() + (existsSync(${JSON.stringify(ran)}) ? 3_600_000 : 0)
+`)
+    fakeClaude(SAVES + agent('claude-opus-5-5'), JUDGE, { resume: `fs.writeFileSync(${JSON.stringify(ran)}, '')\n${REPLY}` })
+
+    const out = runEval(BETWEEN, { NODE_OPTIONS: `--import=${pathToFileURL(clock)}` })
+
+    expect(out.status).toBe(1)
+    expect(callsMade()).toEqual(['probe', 'agent', 'resume'])
+    expect(jsonl('baseline', 'results.jsonl')).toEqual([])
+    expect(jsonl('baseline', 'errors.jsonl')).toMatchObject([{ prompt_id: 'close-aside-train-two.claude.clean', failure_class: 'timeout',
+      error: 'no time left for turn 3', model: 'claude-opus-5-5', usage: { input_tokens: 12, output_tokens: 5 } }])
+    expect(projects()).toEqual([])
+  })
 })
 
 describe("run-eval.mjs a variant's hooks", () => {
@@ -2225,10 +2374,10 @@ fs.appendFileSync(path.join(folder, id + '.jsonl'), JSON.stringify({ type: 'atta
     return { hooks, stop }
   }
 
-  /** Runs the staged Stop hook's command as Claude Code does when a turn ends on an ask, and logs what it printed. */
-  const stopped = (heard: string) => String.raw`const hookFile = path.join('.claude', 'settings.json')
+  /** Runs the staged Stop hook's command as Claude Code does when a turn ends, on an ask unless told, and logs what it printed. */
+  const stopped = (heard: string, message = 'Which flag name do you want?') => String.raw`const hookFile = path.join('.claude', 'settings.json')
 const said = require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command,
-  { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Which flag name do you want?' }), encoding: 'utf8' })
+  { input: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: ${JSON.stringify(message)} }), encoding: 'utf8' })
 fs.appendFileSync(${JSON.stringify(heard)}, said)
 `
 
@@ -2247,12 +2396,12 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
   })
 
   it.each([
-    // What else a candidate's files could change: the command a hook runs outside Claude's sandbox, another answer, or the
-    // reminder of the open cards its Stop answer keeps.
+    // What else a candidate's files could change: the command a hook runs outside Claude's sandbox, another answer, or
+    // whether its Stop answer reminds of the open cards at all.
     ['hooks.json', 'harness device claude stop', 'harness device claude status'],
     ['harness-answers.json', 'load the dial skill', 'load no skill'],
     ['harness-answers.json', '"remind": true,', ''],
-  ])("refuses a candidate whose %s differs from the climb's but for the Stop text (%s)", (name, from, to) => {
+  ])("refuses a candidate whose %s differs from the climb's but for the Stop text and the reminder (%s)", (name, from, to) => {
     stoppedCandidate()
     const file = join(flow, 'v1', name)
     writeFileSync(file, readFileSync(file, 'utf8').replace(from, to))
@@ -2260,7 +2409,81 @@ fs.appendFileSync(${JSON.stringify(heard)}, said)
     const out = runEval(ONE)
 
     expect(out.status).toBe(2)
-    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's reason")
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's reason and remind")
+    expect(callsMade()).toEqual([])
+  })
+
+  /** A candidate that varies the reminder alone (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7): the climb's
+   *  two files with its Stop answer's `remind` as given, and no SKILL.md. */
+  function remindingCandidate(remind: unknown): void {
+    const { hooks } = stoppedCandidate()
+    rmSync(join(flow, 'v1', 'SKILL.md'))
+    const answers: { stop?: true }[] = JSON.parse(readFileSync(join(hooks, 'harness-answers.json'), 'utf8'))
+    writeFileSync(join(flow, 'v1', 'harness-answers.json'), JSON.stringify(answers.map((a) => (a.stop ? { ...a, remind } : a))))
+  }
+
+  /** What the reminder of the seeded card says, with the CLI's words unless others are given. */
+  const reminder = (open = REMIND_OPEN, close = REMIND_CLOSE) => `${open}<id> Waiting · Approve the Friday release window? · Suggest: Friday 10:00${close}`
+  const OPEN = 'Dial, still open: '
+  const CLOSE = '. Close what their last message settled.'
+
+  // The climb's own hooks remind once a run, so the second turn's Stop says nothing.
+  it.each<[string, Remind, string[]]>([
+    ['a max', { max: 3 }, [reminder(), reminder()]],
+    ['a max of 1', { max: 1 }, [reminder()]],
+    ['words', { open: OPEN, close: CLOSE }, [reminder(OPEN, CLOSE)]],
+    ['a max and one of the words', { max: 2, close: CLOSE }, [reminder(REMIND_OPEN, CLOSE), reminder(REMIND_OPEN, CLOSE)]],
+  ])("takes a candidate whose remind has %s, with no new approval, and its runs' Stop prints by it while the base's prints the climb's", (_, remind, expected) => {
+    const heard = join(tmp, 'stop.log')
+    // An answer-one case starts with the seeded card open, which neither turn rings or closes.
+    const args = ['--agents', 'claude', '--follow-ups', '--cases', 'invoice-due-days']
+    fakeClaude(stopped(heard, 'Done.') + REPLY, JUDGE, { probe: STARTED + PROBE, resume: stopped(heard, 'Done.') + REPLY })
+    remindingCandidate(remind)
+    const said = () => readFileSync(heard, 'utf8').trim().split('\n').map((line) => JSON.parse(line).hookSpecificOutput.additionalContext.replace(/[0-9a-f]{8}/, '<id>'))
+
+    const base = runEval(['--variant', 'baseline', ...args, '--approve-harness'])
+
+    expect(base.status, base.stderr).toBe(0)
+    expect(said()).toEqual([reminder()])
+
+    const out = runEval(['--variant', 'v1', ...args])
+
+    expect(out.status, out.stderr).toBe(0)
+    expect(said()).toEqual([reminder(), ...expected])
+    expect(jsonl('v1', 'results.jsonl')).toMatchObject([{ prompt_id: 'invoice-due-days.claude.clean', grade: { reminded: 1 } }])
+    expect(readFileSync(join(flow, 'v1', 'SKILL.md'), 'utf8')).toBe(DIAL_SKILLS.claude)
+  })
+
+  it.each<[string, unknown]>([
+    ['a max of 0', { max: 0 }],
+    ['a max of 4', { max: 4 }],
+    ['a max of 1.5', { max: 1.5 }],
+    ['a max that is no number', { max: '3' }],
+    ['no opening words', { open: '', close: CLOSE }],
+    ['closing words that are none', { open: OPEN, close: ' ' }],
+    ['an unknown key', { max: 3, join: ', ' }],
+    ['no max and no words', {}],
+    ['no reminder', false],
+  ])('refuses a candidate whose remind has %s, before anything runs', (_, remind) => {
+    remindingCandidate(remind)
+
+    const out = runEval(ONE)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain(`${join(flow, 'v1', 'harness-answers.json')} must be JSON: a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }, `
+      + 'remind true or { max? 1 to 3, open?, close? }')
+    expect(callsMade()).toEqual([])
+  })
+
+  it("refuses a candidate that reminds where the climb's own Stop answer does not", () => {
+    remindingCandidate({ max: 3 })
+    const file = join(flow, 'hooks', 'harness-answers.json')
+    writeFileSync(file, readFileSync(file, 'utf8').replace('"remind": true,', ''))
+
+    const out = runEval(ONE)
+
+    expect(out.status).toBe(2)
+    expect(out.stderr).toContain("must be the climb's own, but for the stop answer's reason and remind")
     expect(callsMade()).toEqual([])
   })
 
