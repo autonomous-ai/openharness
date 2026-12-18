@@ -9,6 +9,9 @@ export const CHAT_EVENTS = 'observer_chat_events'
 export const CHAT_SEND = 'observer_chat_send'
 /** Its answer, `{requestId, ok: true}`, or `{requestId, error}`. */
 export const CHAT_SEND_RESULT = 'observer_chat_send_result'
+/** The guest's computer's word that its window dropped a page or push of that Chat for its budget, `{agentId}` and
+ *  nothing else: the phone reads the newest page again. Never the owner's (remoteWindows.ts). */
+export const CHAT_GAP = 'observer_chat_gap'
 
 /** Application extension; the byte-identical E2EE cryptographic core remains unchanged. */
 export const SHARE_REQUEST_TYPES = new Set(['harness_share_list', 'harness_share_invite', 'harness_share_remove',
