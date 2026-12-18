@@ -818,11 +818,15 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     expect(ask.mock.calls.map(([machineId]) => machineId)).toEqual(Array.from({ length: 16 }, (_, n) => `m-${19 - n}`))
     expect(most).toBe(1)
     expect(lines(t.log)).toEqual(['[agent-cleanup] asked 16 other computers which starters stopped: 0 stopped'])
-    // 70 starters on one computer, s69's line the newest: the newest 64 are asked about.
+    // Over the run: the look that passes again asks the other 4 nothing (#5711).
+    await t.cleanup.look()
+    expect(ask).toHaveBeenCalledTimes(16)
+    // 70 starters on one computer, s69's line the newest: the newest 64 are asked about, the other 6 never.
     rmSync(dirname(ledgerPath(dir)), { recursive: true, force: true })
     for (let i = 0; i < 70; i++) started(50 + i, `s${i}`, `k${i}`)
     const many = setup(Array.from({ length: 70 }, (_, i) => far(`k${i}`)))
     await many.cleanup.onCoreReady()
+    await many.cleanup.look()
     expect(asks(many.ask)).toEqual([['m-a', { action: 'starters_live', agentIds: Array.from({ length: 64 }, (_, n) => `s${n + 6}`).sort() }, 10_000]])
   })
 
@@ -841,6 +845,57 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     await blind.cleanup.onCoreReady()
     expect(blind.ask).not.toHaveBeenCalled()
     expect(blind.log).not.toHaveBeenCalled()
+  })
+
+  // linux-e2e 2026-12-18: B's cleanup reached its core 1.2 s before the core had restored its harnesses, found none
+  // from another computer, and asked nothing, ever; the harness whose starter A had closed meanwhile ran on (#5711).
+  it('asks at the next look for a harness restored after the first ask, once, and never for one started or resumed since (#5711)', async () => {
+    started(50, 'lead', 'kid1')
+    started(60, 'later', 'fresh')
+    started(70, 'other', 'resumed')
+    const sessions: RegisteredSession[] = []
+    const ask = vi.fn(async (_machineId: string, payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> =>
+      ({ stopped: (payload.agentIds as string[]).map((agentId) => ({ agentId, at: 100 })) }))
+    const t = setup(sessions, {}, { ask })
+    await t.cleanup.onCoreReady()
+    expect(ask).not.toHaveBeenCalled()
+    // Restored now. `fresh` was started since this run began: its starter's stop is told to this computer as it comes.
+    sessions.push(far('kid1'), row('fresh', { startedBy: 'agent', registeredAt: NOW + MIN }))
+    t.tick()!()
+    await settle()
+    expect(asks(ask)).toEqual([['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000]])
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    // Live only after that look: resumed since, by the person or an agent, and theirs to read.
+    sessions.push(far('resumed'))
+    t.tick()!()
+    await settle()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(t.closeStarted).toHaveBeenCalledTimes(1)
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
+      '[agent-cleanup] closed kid1: the harness that started it on another computer was closed. Its conversation is kept.',
+    ])
+  })
+
+  it('asks nothing for a second harness of a starter already asked, and asks at a look when the core could not say at the first ask (#5711)', async () => {
+    started(50, 'lead', 'kid1')
+    started(51, 'lead', 'kid2')
+    const sessions = [far('kid1')]
+    // The core cannot say which harnesses live as the cleanup first reaches it, and no connection comes after.
+    let listed = false
+    const t = setup(sessions, {}, { refresh: async () => listed })
+    vi.mocked(t.core.agents.live).mockImplementation(() => (listed ? [...sessions] : []))
+    await t.cleanup.onCoreReady()
+    expect(t.ask).not.toHaveBeenCalled()
+    listed = true
+    t.tick()!()
+    await settle()
+    expect(t.ask.mock.calls).toEqual([['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000]])
+    // Restored later still: its starter was asked.
+    sessions.push(far('kid2'))
+    t.tick()!()
+    await settle()
+    expect(t.ask).toHaveBeenCalledTimes(1)
   })
 
   it('asks at the next connection when the core could not say at the first, once however many come (#5693)', async () => {
