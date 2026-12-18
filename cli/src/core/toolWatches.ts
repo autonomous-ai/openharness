@@ -12,11 +12,12 @@ type Frame = { type?: unknown; agentId?: unknown; payload?: unknown }
  *  says a harness works (core/turns/heartbeats.ts), and is told as the `agent_activity` it would be for any other state. */
 const TOLD = new Set(['agent_activity', 'turn_heartbeat', 'turn_ended', 'commander_question', 'commander_question_close', 'agent_synced', 'agent_deleted'])
 
-/** As many harnesses as one agent may have running (agentClient/commands.ts `SPAWN_LIMITS.livePerHarness`). */
-export const TOOL_WATCH_MAX_AGENTS = 8
-/** Watches on this computer, one a connection: above the 40 harnesses it runs (`SPAWN_LIMITS.livePerMachine`), each of
- *  which may be waiting on its own. One more is refused, and its verb looks every 3 s as it did before. */
-export const TOOL_WATCHES_MAX = 64
+/** As many harnesses as a full tab holds (agentClient/deskTab.ts `DESK_MAX_PANES`), so one `harness wait` follows all a
+ *  tab has (#5656). A number of the core's own: toolWatches.spec.ts holds the two equal. */
+export const TOOL_WATCH_MAX_AGENTS = 128
+/** Watches on this computer, one a connection: above the 128 harnesses of a full tab, each of which may be waiting on
+ *  its own (#5656). One more is refused, and its verb looks every 3 s as it did before. */
+export const TOOL_WATCHES_MAX = 160
 const AGENT_ID_MAX = 128
 
 /** What one watch last told of each harness it names, so a fact sent down several paths is told once. */
