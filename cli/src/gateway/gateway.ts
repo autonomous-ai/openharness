@@ -668,7 +668,9 @@ export class RelayGateway implements GatewayPort {
       await this.core.observer(connId, type, (frame.payload ?? {}) as Record<string, unknown>)
       return
     }
-    if (type.startsWith('observer_')) return
+    // Share's own frames reach nothing here but a share window: a connection that asked for one sends its shared agent's
+    // Chat and comments to it (#5676), sealed, through the E2EE gate below; any other is dropped.
+    if (type.startsWith('observer_') && !this.remoteWindows?.holds(connId)) return
     // An app that connects sends its E2EE hello first, before the backend's next `__clients` counts it: live events flow
     // again from that frame on, so it misses nothing it could open. The backend's own frames (connId '' or `__`) and a
     // device's are no app viewing. A reconnecting device's hello, before it is known as one, opens it for a minute.

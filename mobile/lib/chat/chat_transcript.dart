@@ -32,8 +32,18 @@ class ChatItem {
   bool toolError = false;
 }
 
-/// Where a conversation's first read stands.
-enum ChatLoad { idle, loading, loaded, failed }
+/// Where a conversation's first read stands. [unavailable]: the machine cannot give this chat at all (a shared
+/// agent's owner, or the person's own computer carrying it, runs a Harness from before shared chat), so asking again
+/// does not help.
+enum ChatLoad { idle, loading, loaded, failed, unavailable }
+
+/// What a [ChatHistoryReader] throws when the machine cannot give the chat at all, rather than failed this once.
+class ChatUnavailable implements Exception {
+  const ChatUnavailable({this.computer});
+
+  /// The person's own computer whose Harness is too old for it, by its name; null for a shared agent's owner's.
+  final String? computer;
+}
 
 /// What `session_get` answers with: a page of the conversation's events, oldest first.
 typedef ChatHistoryPage = ({
@@ -68,6 +78,10 @@ class ChatConversation extends ChangeNotifier {
 
   final List<ChatItem> items = [];
   ChatLoad load = ChatLoad.idle;
+
+  /// While [load] is [ChatLoad.unavailable]: the person's own computer to update ([ChatUnavailable.computer]), null
+  /// for a shared agent's owner's.
+  String? updateOn;
   bool hasMore = false;
   String? _oldestCursor;
   bool loadingOlder = false;
@@ -85,15 +99,28 @@ class ChatConversation extends ChangeNotifier {
 
   bool _disposed = false;
 
+  /// Moves on at each [forget] and each read of the newest page: a read that went out before it lands nowhere.
+  int _generation = 0;
+
   /// Reads the newest page, once; a failed read can be asked again.
   Future<void> open() async {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
-    load = ChatLoad.loading;
+    await readNewest();
+  }
+
+  /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
+  /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
+  /// and knows only the cursors it handed out.
+  Future<void> readNewest() async {
+    final generation = ++_generation;
+    // A page before an older cursor lands nowhere: this one brings its own.
+    loadingOlder = false;
+    if (load != ChatLoad.loaded) load = ChatLoad.loading;
     _held = [];
     _changed();
     try {
       final page = await read(null);
-      if (_disposed) return;
+      if (_disposed || generation != _generation) return;
       items.clear();
       for (final event in page.events) {
         _apply(event['type'], event['payload'], live: false);
@@ -106,10 +133,11 @@ class ChatConversation extends ChangeNotifier {
       for (final (type, payload) in held) {
         if (!_alreadyAtTail(type, payload)) _apply(type, payload, live: true);
       }
-    } catch (_) {
-      if (_disposed) return;
+    } catch (error) {
+      if (_disposed || generation != _generation) return;
       _held = null;
-      load = ChatLoad.failed;
+      load = error is ChatUnavailable ? ChatLoad.unavailable : ChatLoad.failed;
+      updateOn = error is ChatUnavailable ? error.computer : null;
     }
     _trim();
     _changed();
@@ -118,14 +146,20 @@ class ChatConversation extends ChangeNotifier {
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
   Future<void> loadOlder() async {
     final cursor = _oldestCursor;
-    if (!hasMore || cursor == null || loadingOlder || load != ChatLoad.loaded) {
+    // Not while the newest page is read again ([_held]): it brings a cursor of its own.
+    if (!hasMore ||
+        cursor == null ||
+        loadingOlder ||
+        load != ChatLoad.loaded ||
+        _held != null) {
       return;
     }
     loadingOlder = true;
     _changed();
+    final generation = _generation;
     try {
       final page = await read(cursor);
-      if (_disposed) return;
+      if (_disposed || generation != _generation) return;
       final older = ChatConversation(read: read, streamsText: streamsText);
       for (final event in page.events) {
         older._apply(event['type'], event['payload'], live: false);
@@ -137,9 +171,29 @@ class ChatConversation extends ChangeNotifier {
     } catch (_) {
       // The top stays where it is; scrolling there again asks again.
     } finally {
-      loadingOlder = false;
-      _changed();
+      if (generation == _generation) {
+        loadingOlder = false;
+        _changed();
+      }
     }
+  }
+
+  /// Lets go of everything heard, at once: a shared agent's chat whose access ended is held nowhere. Not disposed, as a
+  /// page may still listen; a read still out lands nowhere.
+  void forget() {
+    _generation++;
+    items.clear();
+    hasMore = false;
+    _oldestCursor = null;
+    loadingOlder = false;
+    _held = null;
+    working = false;
+    workingSince = null;
+    lastTurn = null;
+    lastTurnStopped = false;
+    load = ChatLoad.idle;
+    updateOn = null;
+    _changed();
   }
 
   /// One live event from the machine (`turn_started`, `user_message`, `text_delta`, `tool_start`,
@@ -325,6 +379,10 @@ class ChatConversations {
 
   final Map<String, ChatConversation> _open = {};
 
+  /// Shared agents' conversations, one per agent, in memory only. Held apart from [_open] and not counted in [maxOpen]:
+  /// one's own chats never push one out, and the app's shared windows bound them.
+  final Map<String, ChatConversation> _shared = {};
+
   static String _key(String machineId, String agentId, String sessionId) =>
       '$machineId\u0000$agentId\u0000$sessionId';
 
@@ -387,5 +445,57 @@ class ChatConversations {
     }
   }
 
-  void clear() => _open.clear();
+  /// [agentId]'s shared conversation on [machineId], opened (and its history read through [read]) if it is not already.
+  ChatConversation openShared(
+    String machineId,
+    String agentId,
+    ChatHistoryReader read,
+  ) {
+    final key = _key(machineId, agentId, '');
+    final held = _shared[key];
+    if (held != null) return held;
+    final conversation = ChatConversation(read: read);
+    _shared[key] = conversation;
+    unawaited(conversation.open());
+    return conversation;
+  }
+
+  ChatConversation? sharedOf(String machineId, String agentId) =>
+      _shared[_key(machineId, agentId, '')];
+
+  /// Live events for a shared agent, oldest first — nothing when its chat is not open.
+  void ingestShared(
+    String machineId,
+    String agentId,
+    List<Map<String, dynamic>> events,
+  ) {
+    final conversation = _shared[_key(machineId, agentId, '')];
+    if (conversation == null) return;
+    for (final event in events) {
+      final type = event['type'];
+      final payload = event['payload'];
+      if (type is! String) continue;
+      conversation.ingest(
+        type,
+        payload is Map
+            ? payload.cast<String, dynamic>()
+            : const <String, dynamic>{},
+      );
+    }
+  }
+
+  /// The shared agent's access is gone: its conversation is forgotten, then let go of.
+  void dropShared(String machineId, String agentId) {
+    final key = _key(machineId, agentId, '');
+    _shared[key]?.forget();
+    _shared.remove(key);
+  }
+
+  void clear() {
+    _open.clear();
+    for (final conversation in _shared.values) {
+      conversation.forget();
+    }
+    _shared.clear();
+  }
 }

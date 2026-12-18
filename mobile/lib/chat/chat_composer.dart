@@ -19,7 +19,7 @@ class ChatComposer extends StatefulWidget {
   const ChatComposer({
     super.key,
     required this.onSend,
-    required this.onStop,
+    this.onStop,
     required this.working,
     this.enabled = true,
     this.onAttach,
@@ -33,8 +33,9 @@ class ChatComposer extends StatefulWidget {
   /// Sends the text; false when it did not go, and the text is kept.
   final Future<bool> Function(String text) onSend;
 
-  /// Esc to the agent: what stops a turn in every agent's own terminal.
-  final VoidCallback onStop;
+  /// Esc to the agent: what stops a turn in every agent's own terminal. Null leaves Stop out (a shared agent's
+  /// guest, who cannot key Esc into it), and Send stays in its place while the agent works.
+  final VoidCallback? onStop;
 
   final bool working;
   final bool enabled;
@@ -138,7 +139,7 @@ class _ChatComposerState extends State<ChatComposer> {
     AppTheme.watch(context);
     final typed = _text.text.trim().isNotEmpty;
     final canSend = widget.enabled && !_sending && typed;
-    final stops = widget.working && !typed;
+    final stops = widget.onStop != null && widget.working && !typed;
     final shown = _shown;
     return ColoredBox(
       color: AppPalette.windowBg,
@@ -192,7 +193,10 @@ class _ChatComposerState extends State<ChatComposer> {
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(
-              hintText: 'Ask anything, / for commands',
+              // `/` lists commands only where there are any to list.
+              hintText: widget.commands == null
+                  ? 'Ask anything'
+                  : 'Ask anything, / for commands',
               hintStyle: AppType.body(color: AppPalette.textFaint),
               border: InputBorder.none,
               isDense: true,

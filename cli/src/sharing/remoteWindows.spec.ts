@@ -12,6 +12,7 @@ import { sealTerminalBinary } from '../lib/e2ee/terminalSeal.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
 import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { INPUT_PIECE_BYTES } from './input.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND_RESULT } from './protocol.js'
 import { RELAY_MESSAGES_PER_SECOND } from './relay.js'
 import { RemoteShareWindows, SHARED_WINDOW_OPEN, type RemoteAsker } from './remoteWindows.js'
 
@@ -23,8 +24,8 @@ const STREAM = '00000000-0000-4000-8000-000000000001'
 const owner: RemoteAsker = { accountOwner: true, transport: 'relay' }
 const open = (requestId: unknown, machineId: unknown = 'om', shareId: unknown = 'g1') =>
   ({ type: 'shared_window_open', payload: { requestId, machineId, shareId } })
-/** The relay's own first frame, as relay.ts says a window opened and whether it types. */
-const connected = (readOnly: boolean) => ({ type: 'connected', payload: { machineId: 'om', e2ee: false, readOnly } })
+/** The relay's own first frame, as relay.ts says a window opened, whether it types and whether its owner serves Chat. */
+const connected = (readOnly: boolean, chat = false) => ({ type: 'connected', payload: { machineId: 'om', e2ee: false, readOnly, chat } })
 const spiedSession = () => ({ send: vi.fn(async () => {}), sendBinary: vi.fn(async (_frame: TerminalBinaryClear) => {}), detach: vi.fn() })
 const clear = (kind: TerminalBinaryKind, text: string): TerminalBinaryClear =>
   ({ kind, streamId: STREAM, seq: 1, bytes: Buffer.from(text), compressed: false })
@@ -54,13 +55,13 @@ beforeEach(() => {
   })
 })
 
-/** `connId`'s window, opened on a share the relay says it may type into, or not. */
-async function opened(connId: string, readOnly = false) {
+/** `connId`'s window, opened on a share the relay says it may type into, or not, and whose owner serves Chat, or not. */
+async function opened(connId: string, readOnly = false, chat = false) {
   const session = spiedSession()
   let relay!: Pick<Opening, 'sink' | 'onClosed'>
   acquire.mockImplementationOnce(async (_machineId, _shareId, sink, onClosed) => {
     relay = { sink, onClosed }
-    sink.sendFrame(connected(readOnly))
+    sink.sendFrame(connected(readOnly, chat))
     return session
   })
   await windows.open(connId, open(`r-${connId}`), owner)
@@ -74,8 +75,8 @@ describe("a share window for one of the account's own remote apps", () => {
     await opened('c2', true)
     // The relay's own `connected` is read, never passed on: the app hears the open's answer alone.
     expect(told).toEqual([
-      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }],
-      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: true }],
+      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }],
+      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: true, chat: false }],
     ])
     expect(measured).toEqual(['remote_window_opened', 'remote_window_opened'])
   })
@@ -92,8 +93,30 @@ describe("a share window for one of the account's own remote apps", () => {
     acquire.mockImplementationOnce(async () => spiedSession())
     await windows.open('c2', open('r2'), owner)
     expect(told).toEqual([
-      ['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: true }],
-      ['c2', 'shared_window_open_result', { requestId: 'r2', readOnly: true }],
+      ['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: true, chat: false }],
+      ['c2', 'shared_window_open_result', { requestId: 'r2', readOnly: true, chat: false }],
+    ])
+  })
+
+  // #5676: the phone asks a shared agent's Chat only of a window that says it may. An older computer of the account says
+  // nothing, which the phone reads as no.
+  it("says whether the owner serves Chat, as the relay said it first", async () => {
+    await opened('c1', false, true)
+    await opened('c2', true)
+    const asked = windows.open('c3', open('r3'), owner)
+    openings[0].sink.sendFrame(connected(false))
+    // The owner's frame named as the relay's, handed over with its welcome before the acquire ends, says nothing.
+    openings[0].sink.sendFrame(connected(false, true))
+    openings[0].resolve(spiedSession())
+    await asked
+    // An acquire that never said: no Chat.
+    acquire.mockImplementationOnce(async () => spiedSession())
+    await windows.open('c4', open('r4'), owner)
+    expect(told).toEqual([
+      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: true }],
+      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: true, chat: false }],
+      ['c3', 'shared_window_open_result', { requestId: 'r3', readOnly: false, chat: false }],
+      ['c4', 'shared_window_open_result', { requestId: 'r4', readOnly: true, chat: false }],
     ])
   })
 
@@ -280,7 +303,7 @@ describe("a share window for one of the account's own remote apps", () => {
     await windows.frame('c1', terminalOpen)
     expect(gone.send).not.toHaveBeenCalled()
     await opened('c1')
-    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }])
+    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }])
   })
 
   it('the owner going away closes it with OWNER_OFFLINE, and the connection may open it again', async () => {
@@ -309,8 +332,8 @@ describe("a share window for one of the account's own remote apps", () => {
     fourth.onClosed(4403, 'SHARING_ENDED')
     expect(told).toEqual([
       ['c1', 'shared_window_closed', { code: 'SHARE_UNAVAILABLE' }],
-      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }],
-      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false }],
+      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }],
+      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false, chat: false }],
       ['c1', 'shared_window_closed', { code: 'ACCESS_REMOVED' }],
       ['c2', 'shared_window_closed', { code: 'SHARING_ENDED' }],
     ])
@@ -338,7 +361,7 @@ describe("a share window for one of the account's own remote apps", () => {
     windows.drop('c3')
     await opened('c16')
     expect(acquire).toHaveBeenCalledTimes(17)
-    expect(told.at(-1)).toEqual(['c16', 'shared_window_open_result', { requestId: 'r-c16', readOnly: false }])
+    expect(told.at(-1)).toEqual(['c16', 'shared_window_open_result', { requestId: 'r-c16', readOnly: false, chat: false }])
   })
 
   it('a window that opens after its connection left is let go at once', async () => {
@@ -375,7 +398,7 @@ describe("a share window for one of the account's own remote apps", () => {
     openings[3].reject(new RelayConnectError('SHARING_ENDED', 4403))
     await refused
 
-    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r3', readOnly: true }]])
+    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r3', readOnly: true, chat: false }]])
     expect(shown).toEqual([])
     expect(measured).toEqual(['remote_window_opened'])
   })
@@ -409,7 +432,7 @@ describe("a share window for one of the account's own remote apps", () => {
 
     // The link back, the account's app opens again.
     await opened('c2')
-    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false }]])
+    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false, chat: false }]])
   })
 
   it('the link going takes every window, never its connection: each stays held, and is told once the link is back', async () => {
@@ -456,7 +479,7 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(windows.holds('c1')).toBe(true)
     // And it may open again.
     await opened('c1')
-    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }])
+    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }])
   })
 
   it('measures name no share, machine or connection', async () => {
@@ -809,6 +832,156 @@ describe("a window's share of this computer's backend link", () => {
     }
     expect(heard()).toHaveLength(2)
     expect(measured).toEqual(['remote_window_capped progress'])
+  })
+})
+
+describe("a window's chat budget", () => {
+  // A shared agent's Chat (#5676): its pages and live pushes pass in a budget of their own, and its answers in another,
+  // so a Chat open never darkens the window's terminal, nor its terminal the Chat, nor its pages an answer.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); vi.setSystemTime(0) })
+  afterEach(() => { vi.useRealTimers() })
+
+  const passed = (count: number, send: () => boolean) => {
+    let went = 0
+    for (let index = 0; index < count; index++) if (send()) went++
+    return went
+  }
+  const error = () => ({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_STREAM_NOT_FOUND' } })
+  /** The owner's pages and pushes, by turns. */
+  const CHAT_TYPES = [CHAT_PAGE, CHAT_EVENTS]
+  const chatFrame = (index: number) => ({ type: CHAT_TYPES[index % CHAT_TYPES.length], payload: { requestId: `q${index}`, agentId: 'a1' } })
+  /** The answers to a send or a read, the owner's or the relay's own, by turns. */
+  const ANSWER_TYPES = [CHAT_SEND_RESULT, `${CHAT_READ}_result`]
+  const answer = (index: number, error = 'BUSY') => ({ type: ANSWER_TYPES[index % ANSWER_TYPES.length], payload: { requestId: `s${index}`, error } })
+  const push = { type: CHAT_EVENTS, payload: { agentId: 'a1', events: [{ type: 'text_delta', content: 'new' }] } }
+  /** The phone reads the newest page of its shared agent's Chat. */
+  const read = { type: CHAT_READ, payload: { requestId: 'read', agentId: 'a1' } }
+  const gaps = (connId: string) => told.filter(([to, type]) => to === connId && type === 'observer_chat_gap')
+  /** A page as large as the owner sends one: 256 KiB of event JSON. */
+  const page = { type: CHAT_PAGE, payload: { requestId: 'q', events: [{ type: 'text_delta', content: 'x'.repeat(256 * 1024) }], more: true } }
+
+  it("passes chat frames when the window's other JSON frames spent theirs, and those when chat spent its own", async () => {
+    const { sink } = await opened('c1')
+    let index = 0
+    expect(passed(10, () => sink.sendFrame(error()))).toBe(9)
+    expect(passed(4, () => sink.sendFrame(chatFrame(index++)))).toBe(4)
+    const { sink: other } = await opened('c2')
+    expect(passed(121, () => other.sendFrame(chatFrame(index++)))).toBe(120)
+    expect(passed(9, () => other.sendFrame(error()))).toBe(9)
+  })
+
+  it('passes 120 chat frames a minute, each type counted, and says the 121st once', async () => {
+    const { sink } = await opened('c1')
+    told.length = 0
+    measured.length = 0
+    let index = 0
+    expect(passed(120, () => sink.sendFrame(chatFrame(index++)))).toBe(120)
+    expect(new Set(told.map(([, type]) => type))).toEqual(new Set(CHAT_TYPES))
+    expect(passed(10, () => sink.sendFrame(chatFrame(index++)))).toBe(0)
+    expect(measured).toEqual(['remote_window_capped chat'])
+  })
+
+  it('stops the page past 4 MiB a minute, and passes it in the next', async () => {
+    const { sink } = await opened('c1')
+    measured.length = 0
+    // A 256 KiB page is ~342 KiB on the link once sealed: 11 fit in 4 MiB.
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    expect(measured).toEqual(['remote_window_capped chat'])
+    vi.setSystemTime(60_000)
+    expect(sink.sendFrame(page)).toBe(true)
+  })
+
+  // A send's `ok` is ~150 bytes the phone waits on; a few large pages once spent the one budget, and it was lost.
+  it('passes answers after pages spent the chat budget: 60 a minute and 64 KiB, of their own', async () => {
+    const { sink } = await opened('c1', false, true)
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    told.length = 0
+    let index = 0
+    expect(passed(61, () => sink.sendFrame(answer(index++)))).toBe(60)
+    expect(new Set(told.map(([, type]) => type))).toEqual(new Set(ANSWER_TYPES))
+    // Their bytes bind too: an owner's answer of 4 KiB is ~5.5 KiB on the link once sealed, and 11 fit in 64 KiB.
+    vi.setSystemTime(60_000)
+    expect(passed(20, () => sink.sendFrame(answer(index++, 'x'.repeat(4 * 1024))))).toBe(11)
+    // Pages and pushes have theirs whole meanwhile.
+    expect(passed(11, () => sink.sendFrame(page))).toBe(11)
+  })
+
+  it('a page or push dropped for the budget tells the phone once, as the budget is whole again', async () => {
+    const { session, sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    expect(session.send).toHaveBeenCalledWith(read)
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    vi.advanceTimersByTime(30_000)
+    expect(sink.sendFrame(push)).toBe(false)
+    // Said at once, the phone's read of the newest page would be dropped in the budget still spent.
+    vi.advanceTimersByTime(29_999)
+    expect(gaps('c1')).toEqual([])
+    vi.advanceTimersByTime(1)
+    // To that connection alone, by the gateway's `toClient`, which seals each frame for its session: a type and the
+    // agent the phone read, never a word of the Chat.
+    expect(gaps('c1')).toEqual([['c1', 'observer_chat_gap', { agentId: 'a1' }]])
+    // The phone reads the newest page again, and it passes.
+    expect(sink.sendFrame(page)).toBe(true)
+    // Drops in one minute are told once.
+    expect(passed(16, () => sink.sendFrame(page))).toBe(10)
+    expect(sink.sendFrame(push)).toBe(false)
+    vi.advanceTimersByTime(60_000)
+    expect(gaps('c1')).toHaveLength(2)
+    vi.advanceTimersByTime(600_000)
+    expect(gaps('c1')).toHaveLength(2)
+  })
+
+  it('tells no gap for an answer dropped, a window that read nothing, or one gone; the owner cannot say one', async () => {
+    const { sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    expect(passed(61, () => sink.sendFrame(answer(0)))).toBe(60)
+    // A window whose phone never read has nothing to read again.
+    const { sink: unread } = await opened('c2', false, true)
+    expect(passed(16, () => unread.sendFrame(page))).toBe(11)
+    const { sink: gone } = await opened('c3', false, true)
+    await windows.frame('c3', read)
+    expect(passed(16, () => gone.sendFrame(page))).toBe(11)
+    windows.drop('c3')
+    // The gap is this computer's word: one the owner names goes nowhere.
+    told.length = 0
+    expect(sink.sendFrame({ type: 'observer_chat_gap', payload: { agentId: 'a1', text: PRIVATE } })).toBe(false)
+    vi.advanceTimersByTime(600_000)
+    expect(told).toEqual([])
+  })
+
+  // A failed upload lets its held progress go: the Chat gap the window owes its phone is no part of it.
+  it("tells a gap still owed when a failed upload lets the window's held progress go", async () => {
+    const { sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    for (let index = 0; index < 2; index++) await windows.binary('c1', { ...clear(TerminalBinaryKind.pasteFile, 'chunk'), seq: index })
+    const progressOf = (written: number) =>
+      ({ type: 'terminal_chunked_upload_progress', payload: { streamId: STREAM, bytesWritten: written, totalBytes: 4 } })
+    expect(sink.sendFrame(progressOf(1))).toBe(true)
+    expect(sink.sendFrame(progressOf(2))).toBe(false)
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_CHUNKED_UPLOAD_INVALID' } })
+    vi.advanceTimersByTime(60_000)
+    expect(gaps('c1')).toEqual([['c1', 'observer_chat_gap', { agentId: 'a1' }]])
+  })
+
+  it('keeps the agent read before when a read names no valid agent', async () => {
+    const { sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    await windows.frame('c1', { type: CHAT_READ, payload: { requestId: 'read2', agentId: 42 } })
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    vi.advanceTimersByTime(60_000)
+    expect(gaps('c1')).toEqual([['c1', 'observer_chat_gap', { agentId: 'a1' }]])
+  })
+
+  it("passes no chat frame before the window's open is answered", async () => {
+    const asked = windows.open('c1', open('r1'), owner)
+    openings[0].sink.sendFrame(connected(false))
+    for (const [index, type] of [...CHAT_TYPES, ...ANSWER_TYPES].entries()) {
+      expect(openings[0].sink.sendFrame({ type, payload: { requestId: `q${index}`, agentId: 'a1' } })).toBe(false)
+    }
+    openings[0].resolve(spiedSession())
+    await asked
+    expect(told).toEqual([['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: false, chat: false }]])
   })
 })
 

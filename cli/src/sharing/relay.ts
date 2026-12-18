@@ -9,7 +9,8 @@ import { BACKEND_IDLE_DEADLINE_MS, watchSocketLiveness } from '../lib/wsLiveness
 import { declaredClientQuery } from '../lib/declaredClient.js'
 import { errorKind } from '../lib/log.js'
 import { encodeTerminalLocal, type TerminalBinaryClear } from '../lib/terminalBinary.js'
-import { INPUT_FRAME_MAX_BYTES, INPUT_PIECE_BYTES, inputFrame, inputKind } from './input.js'
+import { chatContentError, INPUT_FRAME_MAX_BYTES, INPUT_PIECE_BYTES, inputFrame, inputKind } from './input.js'
+import { CHAT_READ, CHAT_SEND, CHAT_SEND_RESULT } from './protocol.js'
 
 export interface SharedHarnessReference {
   id: string; agentId: string; name: string; engine: string | null; ownerPublicKey: string; expiresAt: string
@@ -38,21 +39,31 @@ const SHARES_LIST_MS = 60_000
  *  looked. Past it the window does not open. */
 const SHARE_LOOKUPS_MAX = 3
 
-/** The frames a window may send on any share: they read, ack or end a stream, or are its comments and viewers. The
- *  owner repeats this check after decrypting; restricting here too keeps a local client from sending terminal
- *  responses or anything else into an observer stream by accident. */
+/** The frames a window may send on any share: they read, ack or end a stream, are its comments and viewers, or read
+ *  the shared agent's Chat (#5676). The owner repeats this check after decrypting; restricting here too keeps a local
+ *  client from sending terminal responses or anything else into an observer stream by accident. */
 const READ_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack', 'terminal_resync',
-  'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove'])
-/** What Can control adds: the input frames that come as JSON (`input.ts`). Keystrokes, pastes and an upload's chunks
- *  come as binary. */
+  'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove',
+  CHAT_READ])
+/** What Can control adds: the input frames that come as JSON (`input.ts`), a message in the shared agent's Chat among
+ *  them. Keystrokes, pastes and an upload's chunks come as binary. */
 const WRITE_FRAMES = new Set([...READ_FRAMES, 'terminal_resize', 'terminal_scroll', 'terminal_chunked_upload_begin',
-  'terminal_chunked_upload_cancel'])
+  'terminal_chunked_upload_cancel', CHAT_SEND])
 
 /** What leaves one connection in a second, at most: the server closes one past 120, input and acks together. */
 export const RELAY_MESSAGES_PER_SECOND = 60
 /** How many messages, a binary frame's pieces each counted, may be waiting to leave when input comes; past it that
  *  input is refused whole and the window told it failed. 256 pieces are 8 MiB, four seconds at this pace. */
 const QUEUED_INPUT_MAX = 256
+/** The longest id a window names in a Chat request, and the longest request id this relay's own answer carries back: as
+ *  Share takes one (guestStreams.ts). */
+const ID_MAX = 128
+const isId = (value: unknown): value is string => typeof value === 'string' && value.length <= ID_MAX
+/** A JSON frame's JSON, at most. Sealed with its 16-byte tag, in base64 and in `observer_input` with the largest
+ *  counter, 48,128 bytes are 64,282, 1,254 under the server's 64 KiB a message (backend observerWs.ts), past which it
+ *  closes the whole window. A Chat message's own bound (input.ts `CHAT_SEND_MAX_BYTES`) leaves the frame's other fields
+ *  free, and no other frame has one. */
+const FRAME_MAX_BYTES = 47 * 1024
 /** Anything waiting to leave, at most, in messages. Acks and sizes fold into one a stream, scrolls into the one before
  *  them, and the other frames come one a person's action, so only a broken window queues this many; it is closed, as
  *  the server would have closed it. */
@@ -101,6 +112,9 @@ export class HarnessShareRelay {
     let writable = false
     /** The owner's welcome says it reads input. */
     let inputs = false
+    /** The owner's welcome says it serves a shared agent's Chat (#5676). One from before it closes the whole window at
+     *  an unknown frame inside `observer_input`, so neither Chat request leaves without this. */
+    let chats = false
     /** The owner said once that the share changed (`changed`). */
     let rechecked = false
     const queue: Waiting[] = []
@@ -112,8 +126,15 @@ export class HarnessShareRelay {
       if (!taking.delete(requestId)) return
       sink.sendFrame({ type: 'terminal_error', payload: { requestId, code: 'VIEW_ONLY' } })
     }
+    /** A window's request answered here, never sent on: its `<type>_result` with the code, and its request id when it is
+     *  one this relay takes. */
+    const answer = (type: string, requestId: unknown, error: string) =>
+      sink.sendFrame({ type: `${type}_result`, payload: { ...(isId(requestId) ? { requestId } : {}), error } })
+    /** Chat sends queued or sent and not yet answered by the owner, answered here when dropped, as Take control is. */
+    const sending = new Set<unknown>()
+    const unsent = (requestId: unknown) => { if (sending.delete(requestId)) answer(CHAT_SEND, requestId, 'VIEW_ONLY') }
     const detach = () => {
-      detached = true; heartbeat?.stop(); clearTimeout(spacing); queue.length = 0
+      detached = true; heartbeat?.stop(); clearTimeout(spacing); queue.length = 0; sending.clear()
       this.sessions.delete(detach); ws.terminate()
     }
     const failed = () => this.invalidate()
@@ -137,7 +158,7 @@ export class HarnessShareRelay {
         const timeout = setTimeout(() => { reject(new Error('The owner’s machine is not responding.')); detach() }, 15_000)
         const ready = () => {
           settled = true; clearTimeout(timeout)
-          sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false, readOnly: !writable } })
+          sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false, readOnly: !writable, chat: chats } })
           resolve()
         }
         ws.on('error', () => { if (!settled) { clearTimeout(timeout); reject(new Error('Could not connect to the shared harness.')) } })
@@ -165,6 +186,7 @@ export class HarnessShareRelay {
             } else if (frame.type === 'observer_welcome' && !cipher) {
               cipher = recipientHandshake(ephemeral, machineId, shareId, share.ownerPublicKey, frame.payload)
               inputs = frame.payload?.input === true
+              chats = frame.payload?.chat === true
               writable = share.permission === 'write' && inputs
               ready()
             } else if (frame.type === 'observer_input_refused') {
@@ -173,6 +195,7 @@ export class HarnessShareRelay {
               writable = false
               failed()
               for (const requestId of taking) viewOnly(requestId)
+              for (const requestId of sending) unsent(requestId)
             } else if (frame.type === 'observer_closed') {
               failed()
               // A retry is the owner's machine away for now, before admission as after it; one code for the
@@ -196,6 +219,7 @@ export class HarnessShareRelay {
               if (clear.type === 'terminal_ready' || clear.type === 'terminal_error') {
                 taking.delete(payloadOf(clear).requestId)
               }
+              if (clear.type === CHAT_SEND_RESULT) sending.delete(payloadOf(clear).requestId)
               // The owner took Can control back (or the invitation went): what the list said of the share is in doubt,
               // and the window, told by this very frame, reopens read only.
               if (clear.type === 'terminal_closed' && (clear.payload as { code?: unknown } | undefined)?.code === 'WRITE_REMOVED') {
@@ -226,8 +250,9 @@ export class HarnessShareRelay {
       // Input still waiting when the owner took Can control back would only be refused there, and so would the rest of
       // a frame part of which has left: Share drops a frame it holds only part of.
       while (queue[0]?.outer === 'observer_input' && !writable) {
-        const dropped = queue.shift()!
-        if (dropped.frame.type === 'terminal_open') viewOnly(payloadOf(dropped.frame).requestId)
+        const dropped = queue.shift()!, requestId = payloadOf(dropped.frame).requestId
+        if (dropped.frame.type === 'terminal_open') viewOnly(requestId)
+        if (dropped.frame.type === CHAT_SEND) unsent(requestId)
       }
       const next = queue[0]
       if (!next || ws.readyState !== WebSocket.OPEN) return
@@ -256,38 +281,50 @@ export class HarnessShareRelay {
       last.frame = { ...frame, payload: { ...payload, lines: Number(before.lines) + Number(payload.lines) } }
       return true
     }
-    /** `frame` leaves sealed in `outer`, in its turn, or, given `framed`, those bytes in pieces. `refused` is what the
-     *  window is told if it is input refused. */
-    const post = (outer: Outer, frame: Frame, refused?: Record<string, unknown>, framed?: Buffer) => {
+    /** `frame` leaves sealed in `outer`, in its turn, or, given `framed`, those bytes in pieces. `refuse` tells the
+     *  window, for input, that it was refused. */
+    const post = (outer: Outer, frame: Frame, refuse?: () => void, framed?: Buffer) => {
       if (merged(frame)) return
       const left = framed ? Math.ceil(framed.length / INPUT_PIECE_BYTES) : 1
       const waiting = queue.reduce((messages, queued) => messages + queued.left, 0)
-      if (refused && waiting + left > QUEUED_INPUT_MAX) {
-        sink.sendFrame({ type: 'terminal_error', payload: { ...refused, code: 'TERMINAL_INPUT_FAILED' } }); return
-      }
+      if (refuse && waiting + left > QUEUED_INPUT_MAX) { refuse(); return }
       if (waiting + left > QUEUED_MAX) {
         console.log('[sharing] a window sent too many messages: closed')
         onClosed(1008, 'Too many messages for the shared harness.'); detach(); return
       }
       queue.push({ outer, frame, framed, left })
       if (outer === 'observer_input' && frame.type === 'terminal_open') taking.add(payloadOf(frame).requestId)
+      if (frame.type === CHAT_SEND) sending.add(payloadOf(frame).requestId)
       if (!spacing) pump()
     }
     return {
       send: async (frame: Frame) => {
         if (gone()) return
         const type = String(frame.type), payload = (frame.payload ?? {}) as Record<string, unknown>
+        if ((type === CHAT_READ || type === CHAT_SEND) && !chats) {
+          answer(type, payload.requestId, 'UNSUPPORTED'); return
+        }
         const input = inputFrame(type, payload)
         if (input && !writable && type === 'terminal_open') {
           sink.sendFrame({ type: 'terminal_error', payload: { requestId: payload.requestId, code: 'VIEW_ONLY' } }); return
         }
-        if (!(writable ? WRITE_FRAMES : READ_FRAMES).has(type)) {
-          sink.sendFrame({ type: `${type}_result`, payload: { requestId: payload.requestId, error: 'VIEW_ONLY' } }); return
+        if (!(writable ? WRITE_FRAMES : READ_FRAMES).has(type)) { answer(type, payload.requestId, 'VIEW_ONLY'); return }
+        // A Chat request whose ids or content no window sends goes no further (the owner checks its content again), and
+        // nor does any frame the server would close the whole window for.
+        if (type === CHAT_READ || type === CHAT_SEND) {
+          const error = !isId(payload.requestId) || !isId(payload.agentId) ? 'INVALID'
+            : type === CHAT_SEND ? chatContentError(payload.content) : null
+          if (error) { answer(type, payload.requestId, error); return }
         }
+        if (Buffer.byteLength(JSON.stringify(frame)) > FRAME_MAX_BYTES) { answer(type, payload.requestId, 'TOO_LARGE'); return }
         // An open goes as the window sent it: one with no `takeover` key, as every older Desktop opens, is read on the
         // owner's read path, so an old Desktop behind this relay stays read only (#5035, answer 3).
-        if (input) post('observer_input', frame, { streamId: payload.streamId, requestId: payload.requestId })
-        else post('observer_frame', frame)
+        if (!input) { post('observer_frame', frame); return }
+        // A full queue: a Chat send is answered as its own request, and terminal input is told it failed.
+        const refuse = type === CHAT_SEND ? () => answer(type, payload.requestId, 'BUSY')
+          : () => sink.sendFrame({ type: 'terminal_error',
+            payload: { streamId: payload.streamId, requestId: payload.requestId, code: 'TERMINAL_INPUT_FAILED' } })
+        post('observer_input', frame, refuse)
       },
       sendBinary: async (clear: TerminalBinaryClear) => {
         // A read share's window has no bytes to send, and no window sends output up: what it sends goes nowhere.
@@ -299,7 +336,9 @@ export class HarnessShareRelay {
         if (!framed || framed.length > INPUT_FRAME_MAX_BYTES) {
           sink.sendFrame({ type: 'terminal_transport_error', payload: { code: 'TERMINAL_BINARY_REJECTED' } }); return
         }
-        post('observer_input', { type: 'binary' }, { streamId: clear.streamId },
+        const refuse = () => sink.sendFrame({ type: 'terminal_error',
+          payload: { streamId: clear.streamId, code: 'TERMINAL_INPUT_FAILED' } })
+        post('observer_input', { type: 'binary' }, refuse,
           Buffer.from(framed.buffer, framed.byteOffset, framed.byteLength))
       },
       detach,

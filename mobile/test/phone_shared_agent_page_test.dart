@@ -4,14 +4,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/terminal_action_column.dart';
 import 'package:harness_mobile/phone/terminal_input_dock.dart';
 import 'package:harness_mobile/phone/terminal_page.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/shared/theme/app_theme.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import 'sharing/fake_shared_dial.dart' as shared;
@@ -21,15 +26,24 @@ import 'voice_fakes.dart';
 /// The agent page for another account's agent (#5592), control by control as the Desktop's shared
 /// pane offers it (spec, "What another account's agent offers"): `read` watches only; `write`
 /// types, pastes and attaches only while it controls, takes by a tap or ⏎ and never by arriving
-/// or a scroll; neither offers anything that acts on the owner's harness, a mic, a chat or answer
-/// bands. The page runs over the real app, its window carried by the account's own computer `m`
-/// (Task 7's fake dial), the owner's terminal answering behind it.
+/// or a scroll; neither offers anything that acts on the owner's harness, a mic or answer bands.
+/// Both show it as chat too (#5676): its transcript, read through the window, and a composer only
+/// while it may type. The page runs over the real app, its window carried by the account's own
+/// computer `m` (Task 7's fake dial), the owner's terminal answering behind it.
 void main() {
-  Map<String, Object?> grant({String permission = 'write', String? name}) => {
+  // Show chat is remembered per agent: in memory here, and back to the terminal after each test.
+  setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
+  tearDown(() => chatViewStore.setShowsChat('om', 'x', false));
+
+  Map<String, Object?> grant({
+    String permission = 'write',
+    String? name,
+    String engine = 'claude',
+  }) => {
     'id': 'grant-x',
     'agentId': 'x',
     'name': name ?? 'Fix x',
-    'engine': 'claude',
+    'engine': engine,
     'expiresAt': '2027-01-15T00:00:00.000Z',
     'permission': permission,
   };
@@ -52,8 +66,6 @@ void main() {
 
   /// Every row the Desktop never gives another account's agent, whatever its grant.
   const neverRows = [
-    'Show chat',
-    'Show terminal',
     'Copy last reply',
     'Find in terminal',
     'Branches and pull requests',
@@ -141,6 +153,7 @@ void main() {
     String permission = 'write',
     bool relayRead = false,
     String? name,
+    String engine = 'claude',
     String owner = 'Ann',
     bool live = true,
     bool watching = false,
@@ -178,7 +191,7 @@ void main() {
     rig.api.onMachines = () async => [remoteMachine('m')];
     rig.api.onShares = () async => [
       annMac(
-        grant(permission: permission, name: name),
+        grant(permission: permission, name: name, engine: engine),
         owner: owner,
       ),
     ];
@@ -247,6 +260,38 @@ void main() {
     }
   }
 
+  Map<String, dynamic> chatEvent(String type, [String? content]) => {
+    'type': type,
+    'payload': {'content': ?content},
+  };
+
+  /// `Show chat` tapped in the sheet, and the owner's answer to the chat's read: two rows.
+  Future<void> showChat(WidgetTester tester) async {
+    await openSheet(tester);
+    await tester.tap(find.text('Show chat'));
+    // Not settled: the chat's spinner turns until its read is answered.
+    await tester.pump(const Duration(milliseconds: 500));
+    final read = windows.last.requests.lastWhere(
+      (request) => request.type == 'observer_chat_read',
+    );
+    read.answer.complete({
+      'requestId': 'r1',
+      'events': [
+        chatEvent('user_message', 'fix the build'),
+        chatEvent('text_delta', 'Done.'),
+      ],
+      'more': false,
+    });
+    await tester.pump();
+  }
+
+  TextField composerField(WidgetTester tester) => tester.widget<TextField>(
+    find.descendant(
+      of: find.byType(ChatComposer),
+      matching: find.byType(TextField),
+    ),
+  );
+
   testWidgets('read: watch only, every row the Desktop gives a read grant', (
     tester,
   ) async {
@@ -276,6 +321,7 @@ void main() {
 
     await openSheet(tester);
     expect(find.text('Paste from clipboard'), findsNothing);
+    expect(find.text('Show chat'), findsOneWidget);
     expectNoneOf(neverRows);
     await leave(tester);
   });
@@ -311,6 +357,7 @@ void main() {
 
     await openSheet(tester);
     expect(find.text('Paste from clipboard'), findsOneWidget);
+    expect(find.text('Show chat'), findsOneWidget);
     expectNoneOf(neverRows);
     await leave(tester);
   });
@@ -505,6 +552,298 @@ void main() {
     final opens = opensOf(windows.single).length;
     await tapTerminal(tester);
     expect(opensOf(windows.single), hasLength(opens));
+    await leave(tester);
+  });
+
+  // #5676: Chat for another account's agent, as for one's own, with what a guest may do in it.
+  testWidgets(
+    'read: Show chat shows the transcript, and nothing to type with',
+    (tester) async {
+      await openShared(tester, permission: 'read');
+      await showChat(tester);
+
+      expect(find.byType(ChatTranscriptView), findsOneWidget);
+      expect(find.text('fix the build'), findsOneWidget);
+      expect(find.text('Done.'), findsOneWidget);
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(find.byType(TerminalInputDock), findsNothing);
+      expect(find.byType(TerminalActionColumn), findsNothing);
+
+      // Back to the terminal from the same sheet.
+      await openSheet(tester);
+      expect(find.text('Show chat'), findsNothing);
+      await tester.tap(find.text('Show terminal'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ChatTranscriptView), findsNothing);
+      await leave(tester);
+    },
+  );
+
+  // The owner's Share reads only Claude Code's and Codex's turns: another engine's agent has no Chat to show.
+  testWidgets('an engine other than Claude Code and Codex: no Show chat, and '
+      'its terminal though chat was chosen', (tester) async {
+    await chatViewStore.setShowsChat('om', 'x', true);
+    await openShared(tester, engine: 'opencode');
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.byType(TerminalView), findsOneWidget);
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(find.byType(ChatNotice), findsNothing);
+    expect([
+      for (final request in windows.single.requests)
+        if (request.type == 'observer_chat_read') request,
+    ], isEmpty);
+
+    await openSheet(tester);
+    expect(find.text('Show chat'), findsNothing);
+    expect(find.text('Show terminal'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('codex: Show chat', (tester) async {
+    await openShared(tester, engine: 'codex');
+    await openSheet(tester);
+    expect(find.text('Show chat'), findsOneWidget);
+    await leave(tester);
+  });
+
+  testWidgets('write: a composer with no Stop, chip, + or mic, the agent at '
+      'work or not', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+    unawaited(
+      windows.single.event('observer_chat_events', {
+        'agentId': 'x',
+        'events': [chatEvent('turn_started')],
+      }),
+    );
+    await tester.pump();
+
+    final composer = tester.widget<ChatComposer>(find.byType(ChatComposer));
+    expect(composer.working, isTrue);
+    expect(composer.onStop, isNull);
+    expect(composer.onAttach, isNull);
+    expect(composer.model, isNull);
+    expect(composer.onModel, isNull);
+    expect(composer.mic, isNull);
+    expect(composer.commands, isNull);
+    expect(composer.sheetCommands, isEmpty);
+    expect(find.text('Ask anything'), findsOneWidget);
+    expect(find.byTooltip('Stop'), findsNothing);
+    expect(find.byTooltip('Attach'), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
+    expect(find.byType(TerminalActionColumn), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('write: a message goes as the chat\'s send; a refusal flashes '
+      'its words and keeps the text', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+    final conn = windows.single;
+    List<shared.ScriptedRequest> sends() => [
+      for (final request in conn.requests)
+        if (request.type == 'observer_chat_send') request,
+    ];
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'ship it',
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sends().single.payload, {'agentId': 'x', 'content': 'ship it'});
+    sends().single.answer.complete({'requestId': 'r', 'ok': true});
+    await tester.pump();
+    expect(composerField(tester).controller!.text, isEmpty);
+    // Never typed into the terminal.
+    expect(conn.bytes, isEmpty);
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'again',
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    sends().last.answer.completeError(
+      WsRequestFailure(
+        responseType: 'observer_chat_send_result',
+        code: 'VIEW_ONLY',
+      ),
+    );
+    await tester.pump();
+    expect(find.text('✗ View only'), findsOneWidget);
+    // In the chat's own style, not the terminal's line.
+    expect(
+      tester.widget<Text>(find.text('✗ View only')).style?.color,
+      AppPalette.dangerFill,
+    );
+    expect(composerField(tester).controller!.text, 'again');
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('✗ View only'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets("one's own chat: a message that did not go flashes no line over "
+      'it', (tester) async {
+    // Pat's own `a` on `m`, beside the shared one, as chat; its terminal never answers the take.
+    await openShared(tester, live: false);
+    await chatViewStore.setShowsChat('m', 'a', true);
+    addTearDown(() => chatViewStore.setShowsChat('m', 'a', false));
+    unawaited(rig.app.selectAgent('m', 'a'));
+    await tester.pump();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalPage(
+          notifier: rig.app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: voice,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'ship it',
+    );
+    await tester.pump();
+    await tester.tap(find.byTooltip('Send'));
+    // The take waits 6 s for the terminal, then gives up.
+    for (var i = 0; i < 62; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(composerField(tester).controller!.text, 'ship it');
+    expect(find.text('✗ not sent'), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('a question on the screen: read-only in the chat; Answer in '
+      'terminal shows the terminal, and raises no keyboard', (tester) async {
+    await openShared(tester, screen: question);
+    await showChat(tester);
+    // The watcher reads the screen once its output settles.
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Do you want to proceed?'), findsOneWidget);
+    expect(find.text('Answer in terminal'), findsOneWidget);
+    expect(find.text('1. Yes'), findsNothing);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(find.text('Answer in terminal'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(find.byType(TerminalView), findsOneWidget);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(find.text('esc'), findsNothing);
+    expect(windows.single.bytes, isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('access removed with the chat open: its words in the chat\'s '
+      'place, and nothing to type with', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+
+    unawaited(
+      windows.single.event(sharedWindowClosed, {'code': 'ACCESS_REMOVED'}),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byType(ChatNotice),
+        matching: find.text('Access removed'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(find.text('fix the build'), findsNothing);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('the chat opened before its window answers: nothing failed or '
+      'asked; one read once live; away, the cover\'s words', (tester) async {
+    await chatViewStore.setShowsChat('om', 'x', true);
+    await openShared(tester, live: false);
+    List<shared.ScriptedRequest> reads() => [
+      for (final request in windows.last.requests)
+        if (request.type == 'observer_chat_read') request,
+    ];
+    Finder notice(String words) => find.descendant(
+      of: find.byType(ChatNotice),
+      matching: find.text(words),
+    );
+
+    // Its computer still dialled: the chat's spinner, and nothing to retry.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text("Couldn't load the chat."), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    expect(reads(), isEmpty);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
+
+    windows.last.up();
+    await tester.pump();
+    windows.last.answer(readOnly: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(reads(), hasLength(1));
+    reads().single.answer.complete({
+      'requestId': 'r1',
+      'events': [chatEvent('user_message', 'fix the build')],
+      'more': false,
+    });
+    await tester.pump();
+    expect(find.text('fix the build'), findsOneWidget);
+
+    // The owner goes out of reach: the terminal's cover's words, in the chat's place.
+    unawaited(
+      windows.single.event(sharedWindowClosed, {'code': 'OWNER_OFFLINE'}),
+    );
+    await tester.pump();
+    expect(notice(away), findsOneWidget);
+    expect(find.text('fix the build'), findsNothing);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+
+    // None of the account's computers on: its words too.
+    unawaited(windows.single.event('node_status', {'online': false}));
+    await tester.pump();
+    expect(notice('One of your computers must be on'), findsOneWidget);
+    expect(reads(), hasLength(1));
+    await leave(tester);
+  });
+
+  testWidgets('owner away over a screen, the chat open: its words once, in the '
+      'chat\'s place', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+
+    unawaited(
+      windows.single.event(sharedWindowClosed, {'code': 'OWNER_OFFLINE'}),
+    );
+    await tester.pump();
+
+    // The terminal's line under it says nothing over the chat's.
+    expect(find.text(away), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(ChatNotice), matching: find.text(away)),
+      findsOneWidget,
+    );
     await leave(tester);
   });
 

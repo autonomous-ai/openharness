@@ -235,6 +235,191 @@ void main() {
     });
   });
 
+  group("a shared agent's conversation", () {
+    test('is read once, and asked again is the same one', () async {
+      var reads = 0;
+      final conversations = ChatConversations(
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      Future<ChatHistoryPage> read(String? before) async {
+        reads++;
+        return _page([
+          _event('user_message', {'content': 'since the grant'}),
+        ]);
+      }
+
+      final shared = conversations.openShared('m1', 'a1', read);
+      await Future<void>.delayed(Duration.zero);
+      expect(reads, 1);
+      expect(shared.load, ChatLoad.loaded);
+      expect(shared.items.single.text, 'since the grant');
+
+      expect(
+        identical(conversations.openShared('m1', 'a1', read), shared),
+        isTrue,
+      );
+      expect(identical(conversations.sharedOf('m1', 'a1'), shared), isTrue);
+      expect(conversations.sharedOf('m1', 'a2'), isNull);
+      await Future<void>.delayed(Duration.zero);
+      expect(reads, 1);
+    });
+
+    test(
+      'live events arrive as a list, and a turn shows working then not',
+      () async {
+        final conversations = ChatConversations(
+          reader: (machineId, sessionId) =>
+              (_) async => _page([]),
+        );
+        final shared = conversations.openShared(
+          'm1',
+          'a1',
+          (_) async => _page([]),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        conversations.ingestShared('m1', 'a1', [_event('turn_started', {})]);
+        expect(shared.working, isTrue);
+        conversations.ingestShared('m1', 'a1', [
+          _event('text_delta', {'content': 'hi'}),
+        ]);
+        expect(shared.items.map((i) => (i.role, i.text)), [
+          (ChatRole.assistant, 'hi'),
+        ]);
+        expect(shared.working, isTrue);
+        conversations.ingestShared('m1', 'a1', [_event('turn_ended', {})]);
+        expect(shared.working, isFalse);
+
+        // Another agent's events reach no one.
+        conversations.ingestShared('m1', 'a2', [
+          _event('text_delta', {'content': 'not mine'}),
+        ]);
+        expect(shared.items.map((i) => i.text), ['hi']);
+      },
+    );
+
+    test(
+      'dropped, it holds nothing, and later events change nothing',
+      () async {
+        final conversations = ChatConversations(
+          reader: (machineId, sessionId) =>
+              (_) async => _page([]),
+        );
+        final shared = conversations.openShared(
+          'm1',
+          'a1',
+          (_) async => _page(
+            [
+              _event('user_message', {'content': 'secret'}),
+            ],
+            hasMore: true,
+            cursor: 'c1',
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+        var told = 0;
+        shared.addListener(() => told++);
+
+        conversations.dropShared('m1', 'a1');
+        expect(shared.items, isEmpty);
+        expect(shared.hasMore, isFalse);
+        expect(shared.load, ChatLoad.idle);
+        expect(told, greaterThan(0));
+        expect(conversations.sharedOf('m1', 'a1'), isNull);
+
+        conversations.ingestShared('m1', 'a1', [
+          _event('text_delta', {'content': 'after'}),
+        ]);
+        expect(shared.items, isEmpty);
+        // Not disposed: a page still showing it may still listen.
+        expect(() => shared.addListener(() {}), returnsNormally);
+      },
+    );
+
+    test('a read still out when it is dropped lands nowhere', () async {
+      final page = Completer<ChatHistoryPage>();
+      final conversations = ChatConversations(
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final shared = conversations.openShared('m1', 'a1', (_) => page.future);
+      await Future<void>.delayed(Duration.zero);
+
+      conversations.dropShared('m1', 'a1');
+      page.complete(
+        _page([
+          _event('user_message', {'content': 'secret'}),
+        ]),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(shared.items, isEmpty);
+      expect(shared.load, ChatLoad.idle);
+    });
+
+    test(
+      'a read the owner cannot answer is unavailable; any other is failed',
+      () async {
+        final conversations = ChatConversations(
+          reader: (machineId, sessionId) =>
+              (_) async => _page([]),
+        );
+        final old = conversations.openShared(
+          'm1',
+          'a1',
+          (_) async => throw const ChatUnavailable(),
+        );
+        final broken = conversations.openShared(
+          'm1',
+          'a2',
+          (_) async => throw StateError('TIMEOUT'),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        expect(old.load, ChatLoad.unavailable);
+        expect(broken.load, ChatLoad.failed);
+      },
+    );
+
+    test("opening more of one's own chats keeps the shared one", () async {
+      final conversations = ChatConversations(
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final shared = conversations.openShared(
+        'm1',
+        'a1',
+        (_) async => _page([]),
+      );
+      for (var i = 0; i < ChatConversations.maxOpen; i++) {
+        conversations.open('m2', 'own$i', 's$i');
+      }
+      await Future<void>.delayed(Duration.zero);
+
+      expect(identical(conversations.sharedOf('m1', 'a1'), shared), isTrue);
+    });
+
+    test('clear forgets them too', () async {
+      final conversations = ChatConversations(
+        reader: (machineId, sessionId) =>
+            (_) async => _page([]),
+      );
+      final shared = conversations.openShared(
+        'm1',
+        'a1',
+        (_) async => _page([
+          _event('user_message', {'content': 'secret'}),
+        ]),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      conversations.clear();
+      expect(shared.items, isEmpty);
+      expect(conversations.sharedOf('m1', 'a1'), isNull);
+    });
+  });
+
   group('how agents open', () {
     test(
       'terminal until Chat UI is on; one agent can be switched either way',
