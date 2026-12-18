@@ -625,6 +625,10 @@ describe('closing what a starter on another computer started (#5693)', () => {
     const never = setup([far('kid1')], {}, { refresh: async () => sees })
     never.fire()
     await settle()
+    // Another stop meanwhile: the kept one is not taken again with it.
+    say(stopOf('lead2'))
+    never.fire()
+    await settle()
     for (let looks = 0; looks < 3; looks++) {
       never.tick()!()
       await settle()
@@ -633,9 +637,9 @@ describe('closing what a starter on another computer started (#5693)', () => {
     never.tick()!()
     await settle()
     expect(never.closeStarted).not.toHaveBeenCalled()
-    expect(lines(never.log)).toEqual([
+    expect(lines(never.log)).toEqual(Array(2).fill(
       '[agent-cleanup] could not close what 1 stopped starter started (the harness that started it on another computer was closed); the core did not say which harnesses live',
-    ])
+    ))
   })
 
   it('tries a close three times, then says it once', async () => {
