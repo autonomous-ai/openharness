@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { discoverCodexProfiles, resetDiscoveryForTests, type DiscoveryFs } from './codexProfileDiscovery.js'
-import { profileLabel } from './codexProfiles.js'
+import { profileLabel } from './codexHomes.js'
 
 afterEach(() => resetDiscoveryForTests())
 

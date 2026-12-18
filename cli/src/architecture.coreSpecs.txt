@@ -513,8 +513,8 @@ lib/childLocale.spec.ts
 lib/claudeProfiles.test.ts
 lib/closeAgentService.spec.ts
 lib/cloudAgents.spec.ts
+lib/codexHomes.spec.ts
 lib/codexProfileDiscovery.test.ts
-lib/codexProfiles.test.ts
 lib/codexStartupRetry.real.spec.ts
 lib/codexUpdateRestart.real.spec.ts
 lib/commandFailure.spec.ts

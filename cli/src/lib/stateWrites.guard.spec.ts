@@ -32,6 +32,7 @@ const STATE_MODULES: readonly string[] = [
   'lib/uninstall/deps.ts',
   'lib/hostTheme.ts',
   'lib/computerIdentity.ts',
+  'lib/codexHomes.ts',
   'lib/codexProfiles.ts',
   'lib/appModels.ts',
   'lib/localModels.ts',
