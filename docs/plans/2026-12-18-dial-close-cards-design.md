@@ -123,7 +123,7 @@ The extra model rounds a candidate costs are reported beside it. Nothing merges 
 
 **Who reads what.** I write candidates from the design and the train rows, and see val as counts only. A subagent writes
 the held-out cases blind, from sections 1 to 3. I never open them; a fresh reviewer checks them and reports only pass or
-the rule a file breaks. Someone else runs the held-out pass, and the PO reads it.
+the rule a file breaks. Someone else runs the held-out pass, and the leader reads it.
 
 ## 7. Pull requests
 
