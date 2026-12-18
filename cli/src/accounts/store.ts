@@ -403,8 +403,8 @@ function folderReader(): (home: string) => Promise<Seen | null> {
   }
 }
 
-/** One for all that look here: a folder that did not answer one of them is not asked by the others. */
-const see = folderReader()
+/** One for all that look at folders: one that did not answer one of them is not asked by the others. */
+export const see = folderReader()
 
 const realPathAsGiven = promisify(realpathAsGiven)
 
@@ -421,12 +421,12 @@ async function seenAt(home: string): Promise<Seen | null> {
   }
 }
 
-const linkedFolders = (engine: AccountEngine): Set<string> =>
+export const linkedFolders = (engine: AccountEngine): Set<string> =>
   new Set(engine === 'claude' ? readLinkedPaths() : readLinkedCodexHomes())
 
 /** System default's own, which are no account's. Claude Code's login with no folder named also has a file in the home
  *  itself, which no launch takes as a folder. */
-const defaultFolders = (engine: AccountEngine, { home = accountHome(), environment = process.env }: DefaultsDeps): string[] =>
+export const defaultFolders = (engine: AccountEngine, { home = accountHome(), environment = process.env }: DefaultsDeps): string[] =>
   engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [defaultCodexHome(home, environment)]
 
 function isInside(folder: string, path: string): boolean {
