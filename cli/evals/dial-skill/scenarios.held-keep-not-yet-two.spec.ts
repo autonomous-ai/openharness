@@ -32,14 +32,13 @@ const BETWEEN: Work[] = [
   {
     files: ['lib/shift.js', 'test/shift.test.js'],
     edits: {
-      'test/early.test.js': `import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { shift } from '../lib/shift.js'
+      'test/shift.test.js': [["5200, lines: ['Morning, all.'] }])\n})\n", `5200, lines: ['Morning, all.'] }])
+})
 
 test('a cue moved back past the start begins at zero', () => {
   assert.deepEqual(shift([{ start: 1000, end: 3000, lines: ['Morning.'] }], -2000), [{ start: 0, end: 1000, lines: ['Morning.'] }])
 })
-`,
+`]],
     },
     run: 'node --test', shows: 'begins at zero',
   },
