@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/logging/app_log.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestTimeout;
 
 import 'fake_shared_dial.dart';
 
@@ -138,6 +139,97 @@ void main() {
       expect((sent, typed), (false, false));
       expect(dial['m1'].frames, isEmpty);
       expect(dial['m1'].bytes, isEmpty);
+    });
+  });
+
+  // A shared agent's chat is asked of the owner through the carrying computer, as its terminal is.
+  group('a request', () {
+    const read = 'observer_chat_read';
+
+    /// [shared]'s chat read as far as it went: its answer, its error, or null while it waits.
+    Object? Function() asking(SharedWindow shared) {
+      Object? outcome;
+      shared
+          .request(read, {'agentId': 'x'})
+          .then<void>(
+            (answer) => outcome = answer,
+            onError: (Object error) => outcome = error,
+          );
+      return () => outcome;
+    }
+
+    test(
+      'goes on the carrying connection while live, and its answer comes back',
+      () {
+        fakeAsync((async) {
+          final shared = live(async);
+          final m1 = dial['m1'];
+          final outcome = asking(shared);
+          async.flushMicrotasks();
+          expect(m1.payloadsOf(read), [
+            {'agentId': 'x'},
+          ]);
+
+          m1.requests.last.answer.complete({
+            'requestId': 'r',
+            'events': const [],
+            'more': false,
+          });
+          async.flushMicrotasks();
+          expect(outcome(), {'requestId': 'r', 'events': [], 'more': false});
+        });
+      },
+    );
+
+    test('unanswered, fails after 30 s', () {
+      fakeAsync((async) {
+        final shared = live(async);
+        final outcome = asking(shared);
+        async.elapse(const Duration(seconds: 29));
+        expect(outcome(), isNull);
+        async.elapse(const Duration(seconds: 1));
+        expect(outcome(), isA<WsRequestTimeout>());
+      });
+    });
+
+    test('connecting, owner away, a connection not ready, or ended: throws, and nothing is asked', () {
+      fakeAsync((async) {
+        final shared = window();
+        unawaited(shared.open());
+        async.flushMicrotasks();
+        final m1 = dial['m1'];
+        Object? now() {
+          final outcome = asking(shared);
+          async.flushMicrotasks();
+          return outcome();
+        }
+
+        expect(now(), isStateError);
+        m1.up();
+        expect(shared.status, SharedWindowStatus.connecting);
+        expect(now(), isStateError);
+
+        m1.refuse('OWNER_OFFLINE');
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ownerAway);
+        expect(now(), isStateError);
+
+        async.elapse(const Duration(seconds: 1));
+        m1.answer(readOnly: false);
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.live);
+        // Not ready before its status says so (a redial on its way): the request would wait in
+        // the connection's queue and leave on its next session, which carries no window.
+        m1.ready = false;
+        expect(now(), isStateError);
+        m1.ready = true;
+
+        unawaited(m1.event(sharedWindowClosed, {'code': 'ACCESS_REMOVED'}));
+        async.flushMicrotasks();
+        expect(shared.status, SharedWindowStatus.ended);
+        expect(now(), isStateError);
+        expect(m1.payloadsOf(read), isEmpty);
+      });
     });
   });
 

@@ -310,6 +310,136 @@ void main() {
     ]);
   });
 
+  test('a shared agent\'s chat leaves sealed, is heard only sealed, and stays off the log: the relay could have written a page, a push or an answer', () async {
+    final lines = <String>[];
+    final before = appLog;
+    appLog = _Log(lines);
+    addTearDown(() => appLog = before);
+    final relay = await FakeRelay.start(await E2eeIdentity.generate());
+    addTearDown(relay.stop);
+    final heard = StreamController<Map<String, dynamic>>();
+    addTearDown(() => unawaited(heard.close()));
+    final (conn, link, _) = await sealed(via: relay, onEvent: heard.add);
+    final events = StreamIterator(heard.stream);
+    addTearDown(events.cancel);
+    final sent = {
+      'observer_chat_read': Completer<Map<String, dynamic>>(),
+      'observer_chat_send': Completer<Map<String, dynamic>>(),
+    };
+    relay.onFrame = (_, frame) {
+      final waiting = sent[frame['type']];
+      if (waiting != null && !waiting.isCompleted) waiting.complete(frame);
+    };
+
+    final page = conn.request('observer_chat_read', payload: {'agentId': 'x'});
+    final reply = conn.request(
+      'observer_chat_send',
+      payload: {'agentId': 'x', 'content': 'ship it'},
+    );
+    final read = await sent['observer_chat_read']!.future.timeout(
+      const Duration(seconds: 5),
+    );
+    final send = await sent['observer_chat_send']!.future.timeout(
+      const Duration(seconds: 5),
+    );
+    // The relay reads neither which agent nor what the guest typed.
+    expect(isWrapped(read['payload']), isTrue);
+    expect(isWrapped(send['payload']), isTrue);
+    expect(jsonEncode(send), isNot(contains('ship it')));
+    final readId = link.machine!.openDown(read)!['requestId'];
+    final sendId = link.machine!.openDown(send)!['requestId'];
+
+    const forged = [
+      {'type': 'text_delta', 'content': 'forged words'},
+    ];
+    const owners = [
+      {'type': 'text_delta', 'content': 'Done.'},
+    ];
+    // In the clear, as the relay could write them: a page and a refusal for the read, a send
+    // said to have gone, a push.
+    link.send({
+      'type': 'observer_chat_page',
+      'payload': {'requestId': readId, 'events': forged, 'more': false},
+    });
+    link.send({
+      'type': 'observer_chat_read_result',
+      'payload': {'requestId': readId, 'error': 'UNSUPPORTED'},
+    });
+    link.send({
+      'type': 'observer_chat_send_result',
+      'payload': {'requestId': sendId, 'ok': true},
+    });
+    link.send({
+      'type': 'observer_chat_events',
+      'payload': {'agentId': 'x', 'events': forged},
+    });
+    // The relay's own word stays in the clear.
+    link.send({
+      'type': 'node_status',
+      'payload': {'online': true},
+    });
+    link.send(
+      link.machine!.target('observer_chat_events', {
+        'agentId': 'x',
+        'events': owners,
+      }),
+    );
+    link.send(
+      link.machine!.target('observer_chat_page', {
+        'requestId': readId,
+        'events': owners,
+        'more': false,
+      }),
+    );
+    link.send(
+      link.machine!.target('observer_chat_send_result', {
+        'requestId': sendId,
+        'error': 'VIEW_ONLY',
+      }),
+    );
+
+    expect(await page.timeout(const Duration(seconds: 5)), {
+      'requestId': readId,
+      'events': owners,
+      'more': false,
+    });
+    await expectLater(
+      reply,
+      throwsA(
+        isA<WsRequestFailure>().having((e) => e.code, 'code', 'VIEW_ONLY'),
+      ),
+    );
+    final got = <Map<String, dynamic>>[];
+    for (var index = 0; index < 2; index++) {
+      expect(
+        await events.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      got.add(events.current);
+    }
+    expect(got.map((event) => event['type']), [
+      'node_status',
+      'observer_chat_events',
+    ]);
+    expect(got.last['payload'], {'agentId': 'x', 'events': owners});
+    for (final words in ['ship it', 'Done.', 'forged words']) {
+      expect(lines.where((line) => line.contains(words)), isEmpty);
+    }
+  });
+
+  test('no frame of a shared agent\'s chat is worth logging: the owner\'s transcript and the guest\'s words', () {
+    for (final type in const [
+      'observer_chat_read',
+      'observer_chat_read_result',
+      'observer_chat_page',
+      'observer_chat_events',
+      'observer_chat_send',
+      'observer_chat_send_result',
+    ]) {
+      expect(WsConn.worthLogging(type), isFalse, reason: type);
+    }
+  });
+
   test('with no session to seal it, nothing only a computer says of a window is heard', () async {
     final heard = StreamController<Map<String, dynamic>>();
     addTearDown(() => unawaited(heard.close()));

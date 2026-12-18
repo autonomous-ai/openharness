@@ -23,7 +23,9 @@ void main() {
     return file.readAsStringSync();
   }
 
-  /// Quoted names in a declared set/array literal, including typed declarations.
+  /// Quoted names in a declared set/array literal, including typed declarations,
+  /// and the names of the constants it lists (`CHAT_READ`), declared in the same
+  /// file. A spread (`...SHELL_REQUESTS`) is another list, read on its own.
   /// Comments also quote frame names, so exclude them from the contract.
   Set<String> namesIn(String source, String name) {
     final code = source
@@ -36,9 +38,22 @@ void main() {
           r'(?:\s*:[^=]+)?\s*=\s*(?:new Set(?:<[^>]+>)?\(\s*)?\[([\s\S]*?)\]',
     ).firstMatch(code);
     if (declaration == null) throw StateError('could not find $name literal');
+    final listed = declaration[1]!;
+    final constants = RegExp(r'(?<![\w$.])[A-Za-z_$][\w$]*')
+        .allMatches(listed.replaceAll(RegExp(r"'[^']*'"), "''"));
     return {
-      for (final match in RegExp(r"'([a-z0-9_]+)'").allMatches(declaration[1]!))
+      for (final match in RegExp(r"'([a-z0-9_]+)'").allMatches(listed))
         match[1]!,
+      for (final constant in constants)
+        // One this test cannot read fails here, rather than leave its frame out of the contract.
+        RegExp(
+              r'\bconst\s+' +
+                  RegExp.escape(constant[0]!) +
+                  r"(?:\s*:[^=]+)?\s*=\s*'([a-z0-9_]+)'",
+            ).firstMatch(code)?[1] ??
+            (throw StateError(
+              '$name lists ${constant[0]}, which is no frame name declared beside it',
+            )),
     };
   }
 
@@ -48,7 +63,11 @@ void main() {
   /// there; once the CLI lists it, it is checked like any other.
   const awaitingCli = {'pair_plate_get'};
 
-  late Set<String> core, machineRequests, pairRequests, unwrapped;
+  late Set<String> core,
+      machineRequests,
+      pairRequests,
+      shareRequests,
+      unwrapped;
   setUpAll(() {
     core = namesIn(cli('../cli/src/lib/e2ee/core.ts'), 'ENCRYPTED_DOWN_TYPES');
     final frames = cli('../cli/src/lib/e2ee/applicationFrames.ts');
@@ -59,12 +78,16 @@ void main() {
       ...namesIn(relay, 'ROUTE_COMMAND_TYPES'),
     };
     pairRequests = namesIn(relay, 'PAIR_REQUESTS');
+    shareRequests = namesIn(
+      cli('../cli/src/sharing/protocol.ts'),
+      'SHARE_REQUEST_TYPES',
+    );
     unwrapped = {
       ...pairRequests,
       ...core,
       ...machineRequests,
       ...namesIn(frames, 'FLEET_REQUESTS'),
-      ...namesIn(cli('../cli/src/sharing/protocol.ts'), 'SHARE_REQUEST_TYPES'),
+      ...shareRequests,
       ...namesIn(
         cli('../cli/src/messages/wire.ts'),
         'AGENT_MESSAGES_REQUEST_TYPES',
@@ -84,6 +107,17 @@ void main() {
       isEmpty,
     );
   });
+
+  // Read and sent through a shared window (`sharing/shared_window.dart`): the owner's transcript asked
+  // for, and the guest's words.
+  test(
+    'a shared agent\'s chat is asked sealed, by the names the CLI gives it',
+    () {
+      const chat = {'observer_chat_read', 'observer_chat_send'};
+      expect(shareRequests, containsAll(chat));
+      expect(encryptedDownTypes, containsAll(chat));
+    },
+  );
 
   test('a pair frame the phone sends is sealed', () {
     expect(pairRequests, isNotEmpty);
