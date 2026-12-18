@@ -28,6 +28,24 @@ export interface SegmentCounts { segments: number; early: number; retries: numbe
 /** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
 export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 
+/** A recording's peak, RMS, clip share, whether the gate heard speech, its voice and floor, and its gain in dB. */
+export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; voice: number; floor: number; gain: number }
+
+/** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
+ *  spoken (VoiceStream, #5666). */
+export interface VoiceRecording {
+  push(chunk: Buffer): void
+  finish(): Promise<string>
+  abort(): void
+  level(): RecordingLevel
+  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined
+  counts(): SegmentCounts
+}
+
+/** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial
+ *  states. */
+export const recordingRate = (rate: number): number => Math.floor(Math.min(48_000, Math.max(8_000, rate)))
+
 interface Segment { pcm: Buffer; retry: boolean }
 interface Attempt { controller: AbortController; timeout: unknown }
 
@@ -38,7 +56,7 @@ interface Attempt { controller: AbortController; timeout: unknown }
  * misses that wait below about 3 Mbps uplink. Uploaded a segment at a time as it arrives, at most one segment in
  * flight and the tail are left at Done.
  */
-export class VoiceSegments {
+export class VoiceSegments implements VoiceRecording {
   /** Samples in a segment, where the cut window starts, and in a 20 ms frame; bytes in a second. */
   private readonly segmentSamples: number
   private readonly windowStart: number
@@ -70,8 +88,7 @@ export class VoiceSegments {
   private offered = false
 
   constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {
-    // The backend's WAV range; it also bounds the segment count whatever rate the dial states.
-    const rate = Math.floor(Math.min(48_000, Math.max(8_000, options.rate)))
+    const rate = recordingRate(options.rate)
     this.segmentSamples = 60 * rate
     this.windowStart = 55 * rate
     this.frameSamples = Math.floor(rate / 50)
@@ -118,7 +135,7 @@ export class VoiceSegments {
   /** Complete once finish() has been called: the whole recording's peak, RMS and share of samples at full scale and
    *  whether the dial's gate heard speech in it, as the dial sent it; its voice and floor over 20 ms frames
    *  (voiceGain.ts); and the largest gain a segment went up with, in dB. */
-  level(): { peak: number; rms: number; clip: number; heard: boolean; voice: number; floor: number; gain: number } {
+  level(): RecordingLevel {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
 
