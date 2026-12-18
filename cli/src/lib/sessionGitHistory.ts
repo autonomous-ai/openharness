@@ -18,8 +18,12 @@ type Target = Pick<RegisteredSession, 'engine' | 'sessionId' | 'agentId' | 'code
 type Entry = { value: GitHistory; loaded: Promise<void>; saving: Promise<void>; readers: number; writes: number; unread?: true }
 const MAX = 128
 const empty = (): GitHistory => ({ branches: [], pullRequests: [], truncated: false })
-function keyFor(target: Target): string {
-  return createHash('sha256').update(JSON.stringify([target.engine, target.codexHome ?? '',
+/** No home in it (the empty place is where one was): a conversation that moves to another home keeps its history. */
+const keyFor = (target: Target): string => keyIn(target, '')
+/** Where a release before that kept it: under the row's home. */
+const earlierKeyFor = (target: Target): string => keyIn(target, target.codexHome ?? '')
+function keyIn(target: Target, home: string): string {
+  return createHash('sha256').update(JSON.stringify([target.engine, home,
     target.sessionId || target.agentId, target.forkedFrom ? target.registeredAt : null])).digest('hex')
 }
 const label = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 4096 && !/[\x00-\x1f\x7f]/.test(v)
@@ -64,21 +68,30 @@ export class SessionGitHistoryStore {
     let entry = this.entries.get(key)
     if (!entry) {
       entry = { value: empty(), loaded: Promise.resolve(), saving: Promise.resolve(), readers: 0, writes: 0 }
-      const current = entry
-      entry.loaded = (async () => {
-        try {
-          const path = join(this.directory, `${key}.json`)
-          if ((await stat(path)).size > 512 * 1024) return
-          const read = readState(path, 'cache', jsonObject)
-          if (read.state === 'unreadable') current.unread = true
-          if (read.state === 'ok' && valid(read.value)) current.value = read.value
-        } catch { /* Missing history, or a shape `valid` trips on, remains unknown, never a reason to stop a session. */ }
-      })()
+      entry.loaded = this.load(key, earlierKeyFor(target), entry)
       this.entries.set(key, entry)
     }
     entry.readers++
     this.trim()
     return [key, entry]
+  }
+  private async load(key: string, earlierKey: string, entry: Entry): Promise<void> {
+    for (const name of new Set([key, earlierKey])) {
+      try {
+        const path = join(this.directory, `${name}.json`)
+        if ((await stat(path)).size > 512 * 1024) return
+        const read = readState(path, 'cache', jsonObject)
+        if (read.state === 'unreadable') entry.unread = true
+        if (read.state !== 'ok' || !valid(read.value)) return
+        entry.value = read.value
+        // At once, not at the next change: once the row has moved, its earlier name is not known any more.
+        if (name !== key) this.save(key, entry)
+        return
+      } catch (error) {
+        // Missing history, or a shape `valid` trips on, remains unknown, never a reason to stop a session.
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return
+      }
+    }
   }
   async get(target: Target): Promise<GitHistory> {
     const [, entry] = this.entry(target)
