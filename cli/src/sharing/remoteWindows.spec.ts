@@ -836,8 +836,8 @@ describe("a window's share of this computer's backend link", () => {
 })
 
 describe("a window's chat budget", () => {
-  // A shared agent's Chat (#5676): its pages, live pushes and answers pass in a budget of their own, so a Chat open
-  // never darkens the window's terminal, nor its terminal the Chat.
+  // A shared agent's Chat (#5676): its pages and live pushes pass in a budget of their own, and its answers in another,
+  // so a Chat open never darkens the window's terminal, nor its terminal the Chat, nor its pages an answer.
   beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); vi.setSystemTime(0) })
   afterEach(() => { vi.useRealTimers() })
 
@@ -847,9 +847,16 @@ describe("a window's chat budget", () => {
     return went
   }
   const error = () => ({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_STREAM_NOT_FOUND' } })
-  /** Each chat frame the owner or the relay sends a window, by turns. */
-  const CHAT_TYPES = [CHAT_PAGE, CHAT_EVENTS, CHAT_SEND_RESULT, `${CHAT_READ}_result`]
+  /** The owner's pages and pushes, by turns. */
+  const CHAT_TYPES = [CHAT_PAGE, CHAT_EVENTS]
   const chatFrame = (index: number) => ({ type: CHAT_TYPES[index % CHAT_TYPES.length], payload: { requestId: `q${index}`, agentId: 'a1' } })
+  /** The answers to a send or a read, the owner's or the relay's own, by turns. */
+  const ANSWER_TYPES = [CHAT_SEND_RESULT, `${CHAT_READ}_result`]
+  const answer = (index: number, error = 'BUSY') => ({ type: ANSWER_TYPES[index % ANSWER_TYPES.length], payload: { requestId: `s${index}`, error } })
+  const push = { type: CHAT_EVENTS, payload: { agentId: 'a1', events: [{ type: 'text_delta', content: 'new' }] } }
+  /** The phone reads the newest page of its shared agent's Chat. */
+  const read = { type: CHAT_READ, payload: { requestId: 'read', agentId: 'a1' } }
+  const gaps = (connId: string) => told.filter(([to, type]) => to === connId && type === 'observer_chat_gap')
   /** A page as large as the owner sends one: 256 KiB of event JSON. */
   const page = { type: CHAT_PAGE, payload: { requestId: 'q', events: [{ type: 'text_delta', content: 'x'.repeat(256 * 1024) }], more: true } }
 
@@ -884,10 +891,70 @@ describe("a window's chat budget", () => {
     expect(sink.sendFrame(page)).toBe(true)
   })
 
+  // A send's `ok` is ~150 bytes the phone waits on; a few large pages once spent the one budget, and it was lost.
+  it('passes answers after pages spent the chat budget: 60 a minute and 64 KiB, of their own', async () => {
+    const { sink } = await opened('c1', false, true)
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    told.length = 0
+    let index = 0
+    expect(passed(61, () => sink.sendFrame(answer(index++)))).toBe(60)
+    expect(new Set(told.map(([, type]) => type))).toEqual(new Set(ANSWER_TYPES))
+    // Their bytes bind too: an owner's answer of 4 KiB is ~5.5 KiB on the link once sealed, and 11 fit in 64 KiB.
+    vi.setSystemTime(60_000)
+    expect(passed(20, () => sink.sendFrame(answer(index++, 'x'.repeat(4 * 1024))))).toBe(11)
+    // Pages and pushes have theirs whole meanwhile.
+    expect(passed(11, () => sink.sendFrame(page))).toBe(11)
+  })
+
+  it('a page or push dropped for the budget tells the phone once, as the budget is whole again', async () => {
+    const { session, sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    expect(session.send).toHaveBeenCalledWith(read)
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    vi.advanceTimersByTime(30_000)
+    expect(sink.sendFrame(push)).toBe(false)
+    // Said at once, the phone's read of the newest page would be dropped in the budget still spent.
+    vi.advanceTimersByTime(29_999)
+    expect(gaps('c1')).toEqual([])
+    vi.advanceTimersByTime(1)
+    // To that connection alone, by the gateway's `toClient`, which seals each frame for its session: a type and the
+    // agent the phone read, never a word of the Chat.
+    expect(gaps('c1')).toEqual([['c1', 'observer_chat_gap', { agentId: 'a1' }]])
+    // The phone reads the newest page again, and it passes.
+    expect(sink.sendFrame(page)).toBe(true)
+    // Drops in one minute are told once.
+    expect(passed(16, () => sink.sendFrame(page))).toBe(10)
+    expect(sink.sendFrame(push)).toBe(false)
+    vi.advanceTimersByTime(60_000)
+    expect(gaps('c1')).toHaveLength(2)
+    vi.advanceTimersByTime(600_000)
+    expect(gaps('c1')).toHaveLength(2)
+  })
+
+  it('tells no gap for an answer dropped, a window that read nothing, or one gone; the owner cannot say one', async () => {
+    const { sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    expect(passed(61, () => sink.sendFrame(answer(0)))).toBe(60)
+    // A window whose phone never read has nothing to read again.
+    const { sink: unread } = await opened('c2', false, true)
+    expect(passed(16, () => unread.sendFrame(page))).toBe(11)
+    const { sink: gone } = await opened('c3', false, true)
+    await windows.frame('c3', read)
+    expect(passed(16, () => gone.sendFrame(page))).toBe(11)
+    windows.drop('c3')
+    // The gap is this computer's word: one the owner names goes nowhere.
+    told.length = 0
+    expect(sink.sendFrame({ type: 'observer_chat_gap', payload: { agentId: 'a1', text: PRIVATE } })).toBe(false)
+    vi.advanceTimersByTime(600_000)
+    expect(told).toEqual([])
+  })
+
   it("passes no chat frame before the window's open is answered", async () => {
     const asked = windows.open('c1', open('r1'), owner)
     openings[0].sink.sendFrame(connected(false))
-    for (let index = 0; index < CHAT_TYPES.length; index++) expect(openings[0].sink.sendFrame(chatFrame(index))).toBe(false)
+    for (const [index, type] of [...CHAT_TYPES, ...ANSWER_TYPES].entries()) {
+      expect(openings[0].sink.sendFrame({ type, payload: { requestId: `q${index}`, agentId: 'a1' } })).toBe(false)
+    }
     openings[0].resolve(spiedSession())
     await asked
     expect(told).toEqual([['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: false, chat: false }]])
