@@ -764,9 +764,8 @@ that machine: a check only Ken can allow; the leader asks.
 ## Open questions (the plan uses each default until the leader says otherwise)
 
 1. **Retry and Choose folder after a Desktop restart.** The restored record keeps `engine` and `repository` only (spec:
-   no URL, no task), so the start's other choices (permission mode, profile, task) are gone. *Default:* after a restart,
-   Retry sends the engine and `owner/name` (the person's own aliases are still tried), and Choose folder opens with the
-   engine only.
+   no URL, no task), so the start's other choices (permission mode, profile, task) are gone. *Decided:* Retry
+   opens New Harness on the repository and the agent (the spec's Retry), and Choose folder opens with the engine only.
 2. **× on a tile whose machine's CLI is older** (`UNSUPPORTED`: no Cancel). *Default:* × closes the tile and ends its
    follow; the agent, when it starts, is in the machine's list like any agent with no pane.
 3. **A clone cancelled from elsewhere** (another window, the phone): this tile's create ends `CLONE_CANCELLED`.

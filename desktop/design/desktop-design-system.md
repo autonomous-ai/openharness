@@ -543,8 +543,11 @@ this computer included. The rest of the app is used while it clones.
 - Failed: the failure line in place of the line above, two short sentences at
   most (`No access to owner/big-repo on Studio.`, `Could not reach GitHub from
   Studio. Check the connection, then retry.`), then **Choose folder** (neutral)
-  and **Retry** (blue). Retry starts again in the same tile; Choose folder closes
-  it and opens New Harness on Existing folder, with the same machine and agent.
+  and **Retry** (blue). Retry starts again in the same tile on the computer that
+  pressed Start; elsewhere, and after a restart, it opens New Harness on the same
+  machine, repository and agent, and the tile goes once that starts. Choose
+  folder closes it and opens New Harness on Existing folder, with the same
+  machine and agent.
 - The tile is the tab's, on the desk: every computer showing the tab has it at
   the same place, with the same line, numbers and Cancel, and the agent fills it
   there too. Only the computer that pressed Start opens it and brings it to
@@ -557,8 +560,9 @@ this computer included. The rest of the app is used while it clones.
 - **On the phone** the tile is a row of its tab in Find, at its place among the
   tab's harnesses: line 1 the tile's line with `Cancel` at its end, line 2 the
   numbers in metadata type, then a 2-point bar (green on the dim rule) while it
-  clones. Failed: the repository on line 1, the failure line in red on line 2,
-  and `Close`, which takes the tile off the desk. No Retry or Choose folder
+  clones. Failed: the repository on line 1, the failure line in red under it, on
+  up to 3 lines so it reads whole (other rows keep one), and `Close` at the end
+  of line 1, which takes the tile off the desk. No Retry or Choose folder
   there: a start on the phone is its New page. The row becomes the agent's row
   once the agent is made.
 
