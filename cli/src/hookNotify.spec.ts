@@ -3075,6 +3075,18 @@ describe('the hook\'s Harness folder override, with Windows paths', () => {
   })
 })
 
+// The hook keeps its own copy of the registry's check, and each runs here from its text, as homePath above does.
+it.each([['the hook', HOOK], ['the registry', fileURLToPath(new URL('./lib/registry.ts', import.meta.url))]])(
+  'a file is within a folder on its own drive alone, with Windows paths: %s', (_whose, file) => {
+    const source = /^function isWithin\([^]*?\n\}$/m.exec(readFileSync(file, 'utf8'))?.[0].replace(/: (string|boolean)\b/g, '')
+    if (!source) throw new Error('no isWithin')
+    const isWithin = runInNewContext(`(${source})`, { ...win32 }) as (root: string, file: string) => boolean
+    const root = 'C:\\Users\\me\\.claude\\projects'
+    expect([root, `${root}\\-w\\a.jsonl`, 'c:\\users\\me\\.claude\\projects\\-w\\a.jsonl'].map(path => isWithin(root, path))).toEqual([true, true, true])
+    expect(['D:\\Users\\me\\.claude\\projects\\-w\\a.jsonl', '\\\\host\\share\\a.jsonl', 'C:\\Users\\me\\.claude\\a.jsonl'].map(path => isWithin(root, path)))
+      .toEqual([false, false, false])
+  })
+
 describe('hook notify in a Harness pty host pane (Windows)', () => {
   const sessionStart = () => {
     const recordings = JSON.parse(readFileSync(new URL('./lib/__fixtures__/prompt-hooks.json', import.meta.url), 'utf8'))
