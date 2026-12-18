@@ -150,6 +150,9 @@ window the desk reaches first finds it already in a tab. The header says `starte
 it says `forked from` for a fork. Not yet: the phone, and harnesses started by agents outside Harness (no pane to open
 beside), which stay in ⌘O as before.
 
+`harness new --tab "<name>"` opens it in the tab named instead: `new` adds the pane to the desk itself
+(`agentClient/deskTab.ts`), and sends no `parentAgentId`, so no window opens it beside its starter as well.
+
 The task a harness is started with carries one header line, so the new harness knows it is from an agent and not
 the person (the lamp team's tmux paste read as the owner's), and that its answer is read where it is:
 
@@ -270,8 +273,8 @@ Launches cannot wait on the network, so each daemon keeps a copy in its data fol
 Spawning is cheap, so runaway spawning is the risk (the Jev loops cost $60 at one caller), and every harness started
 spends the person's tokens. Every limit refuses with a clear error; nothing is dropped silently.
 
-- Live harnesses started by one harness: 8 (4 from October 12 to November 11; 8 before).
-- Live harnesses started by agents, per machine: 40.
+- A tab holds 128 harnesses, and a full one refuses the start: the starter's own tab, or the one `--tab` names. How many
+  run is not counted, per harness or per machine (until December 18: 8 and 40; #5656).
 - Depth: one level. A harness another agent started may not start harnesses itself (two levels until October 12):
   `A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what
   else is needed.` Told by its line in the record, or by the core's row when the record has none: every frame says
@@ -421,10 +424,9 @@ No core change, no new service.
   `idle` mode it inspects first and refuses on the client, sending no close, while `backgroundCommands` is above 0: the
   daemon's `idle` close keeps its rule for the windows' Close.
 - **`new`**: `lib/newCommand.ts` asks `agentOrigin()` when run from an agent's pane: the limits, the header, the
-  record. The limits count the caller's harnesses on other machines as those machines list them (one closed there
-  frees its place); a machine that cannot be asked has its last day's starts counted. A harness started on another
-  machine is recorded there too (Agent Messages' `started`, from another of the owner's machines only), so its depth
-  and that machine's limits count it; an older daemon there that cannot keep it is said in words. A launch the daemon
+  record. The limits count the caller's starts and its depth, not what runs; a full tab refuses besides. A harness
+  started on another machine is recorded there too (Agent Messages' `started`, from another of the owner's machines
+  only), so its depth is known there; an older daemon there that cannot keep it is said in words. A launch the daemon
   holds is asked after by its creation id for up to a minute, so a held launch is not left running with an agent's
   task and no record. `new` also stopped printing "Created" for a launch the daemon refused or could not confirm.
   Two starts at the same moment from one harness can both pass the limits: they count what was recorded before.

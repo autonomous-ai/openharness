@@ -130,14 +130,16 @@ the answer. For several at once, start each with its own name and wait on all of
 ## Harness's MCP tools
 
 If Harness's MCP server (`harness mcp`) is connected, its tools are the same verbs under the same rules:
-`harness_whoami` (whoami), `harness_list` (ps), `harness_start` (new: task, name, `folder` or `project`, `agent` claude or codex, `machine`),
+`harness_whoami` (whoami), `harness_list` (ps), `harness_start` (new: task, name, `folder` or `project`, `agent` claude or codex, `machine`, `tab`),
 `harness_wait` (up to 120 seconds by default and 600 at most; if they are still working, call it again),
 `harness_read` (show), `harness_close` (close), and `harness_send` (send), offered only inside a harness.
 
 ## Limits and rules
 
-- At most 8 live harnesses of yours, and 20 starts in 10 minutes. A harness another agent started may not start
-  harnesses itself: if you were started by one, do the work yourself, or say in your answer what else is needed.
+- 20 starts in 10 minutes. A tab holds 128 harnesses, and a full one refuses the start: close one of yours in it, or
+  open the new one in another tab with `harness new … --tab "<name>"`.
+- A harness another agent started may not start harnesses itself: if you were started by one, do the work yourself, or
+  say in your answer what else is needed.
   Every limit refuses with a message; do not work around it.
 - Harness cleans up after you: closing a harness closes the harnesses it started, and one another agent started
   is closed once it has sat idle 30 minutes after its last answer, unless the person typed into it. Its
