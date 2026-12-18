@@ -21,7 +21,9 @@
  *   session the agent is in: a cursor names a place in one session, and a Codex `codex:N` reads in any, so one from
  *   another session could page from before the mark. Any other gets an empty page, and the core is never asked.
  */
-import { CHAT_PAGE_MAX_BYTES, NO_CURSOR, chatPage, turnBefore, type ChatEvent, type ChatPage, type Turn } from './chat.js'
+import {
+  CHAT_PAGE_MAX_BYTES, NO_CURSOR, chatPage, markOf as sessionMark, turnBefore, type ChatEvent, type ChatPage, type Turn,
+} from './chat.js'
 import { ChatUnavailable, type ChatLinks, type ChatRequests, type Posted } from './chatLinks.js'
 import type { ChatMark } from './grants.js'
 
@@ -100,6 +102,8 @@ const ENDED: ChatEvent = { type: 'turn_ended', payload: {} }
 export class ShareChat {
   private readonly agents = new Map<string, Followed>()
   private readonly observers = new Map<string, Observer>()
+  /** Each agent's mark read under way, shared by every caller meanwhile. */
+  private readonly marking = new Map<string, Promise<ChatMark | null>>()
   private readonly now: () => number
   private active = 0
   private readonly waiting: (() => void)[] = []
@@ -160,6 +164,17 @@ export class ShareChat {
     }
     // Anything else is a question opened or closed: chatLinks.ts passes nothing more.
     this.ask(agentId, agent)
+  }
+
+  /** Where [agentId]'s transcript stands now, for its grants' marks (chat.ts `markOf`): within the reads' four-at-once
+   *  limit, so marking many grants at once never crowds the daemon, and one read for each agent at a time. */
+  markOf(agentId: string): Promise<ChatMark | null> {
+    let marking = this.marking.get(agentId)
+    if (!marking) {
+      marking = sessionMark(this.requests, this.deps.sessionOf(agentId)).finally(() => this.marking.delete(agentId))
+      this.marking.set(agentId, marking)
+    }
+    return marking
   }
 
   /** A control guest's message, as the owner's apps send one, once a line to the daemon is open and only if [still]
