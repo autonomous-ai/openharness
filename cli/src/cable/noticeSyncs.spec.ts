@@ -172,7 +172,7 @@ describe('NoticeSyncs', () => {
     // Heard from under a session: the sync goes again, within the same minute, with what it holds now.
     h.syncs.alive(B)
     expect(h.to()).toEqual([B, C, B])
-    // Once: an answer of any other kind, or a second word that it is alive, sends nothing more.
+    // Once within its minute: a second word that it is alive, or a resend that failed again, sends nothing more yet.
     h.syncs.alive(B)
     h.asks[2].fail(new Error('timeout'))
     await settled()
@@ -196,6 +196,40 @@ describe('NoticeSyncs', () => {
     unplugged.plug(false)
     unplugged.syncs.alive(B)
     expect(unplugged.to()).toEqual([B])
+  })
+
+  it('keeps a resend that failed on the way owed, sent at an alive a minute on, until a sync answers or is refused (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    // The first resend goes at the first answer, as the session comes up.
+    h.syncs.alive(B)
+    h.asks[1].fail(new Error('notice_post timed out'))
+    await settled()
+    // Failed on the way again: still owed, but not before its minute.
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+    h.at(60_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B, B])
+    // An answer ends it.
+    h.asks[2].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] })
+    await settled()
+    h.at(120_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B, B])
+    // So does a refusal, which a session does not change.
+    const refused = host([machine(B)])
+    refused.syncs.attached()
+    refused.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    refused.syncs.alive(B)
+    refused.asks[1].fail(new Error('NOT_ALLOWED'))
+    await settled()
+    refused.at(60_000)
+    refused.syncs.alive(B)
+    expect(refused.to()).toEqual([B, B])
   })
 
   it('logs every sync\'s outcome, by its kind alone: a replug\'s failure was hidden behind the first one\'s line (#5597)', async () => {
