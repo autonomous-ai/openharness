@@ -520,8 +520,9 @@ export function linesFrom(path: string, from: number): AsyncIterable<string | nu
 export function removePart(to: string): Promise<void>
 ```
 
-- **Code:** one 1 MiB buffer for the module, and one file at a time through it, whoever asks: the switch, a sign-in and
-  the setup wait for each other. `from` is opened for reading only.
+- **Code:** one 1 MiB buffer for the module. One large file at a time goes through it, whoever asks: the switch, a
+  sign-in and the setup wait for each other. Up to four small ones, of 256 KiB at most, go at once, each through its own
+  quarter. `from` is opened for reading only.
 - **Red:** a 100 MB file made in the test arrives whole, no read asks for more than 1 MiB, all into one buffer, and
   other work queued runs between two reads · two copies asked at once run one after the other · `ENOSPC` at the second
   write, and at the sync, leave neither `<to>` nor its part, and reject with that code · an executable file keeps its
