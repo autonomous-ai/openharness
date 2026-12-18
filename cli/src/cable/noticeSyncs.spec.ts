@@ -232,6 +232,32 @@ describe('NoticeSyncs', () => {
     expect(refused.to()).toEqual([B, B])
   })
 
+  it('forgets what a machine that left the linked machines is owed, and owes 16 at most (#5597)', async () => {
+    const list = [machine(B)]
+    const h = host(list)
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    // B left the account's linked machines: its answer sends nothing, nor does it once B is back.
+    list.splice(0, 1, machine(C))
+    h.syncs.alive(B)
+    list.push(machine(B))
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B])
+    // Seventeen owed: the oldest is forgotten.
+    const many = Array.from({ length: 17 }, (_, i) => machine(`machine-${i}`))
+    const full = host(many)
+    full.syncs.attached()
+    many.push(...many.splice(0, 16))
+    full.syncs.online('machine-16')
+    for (const ask of full.asks) ask.fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    many.splice(0, many.length, ...Array.from({ length: 17 }, (_, i) => machine(`machine-${i}`)))
+    full.syncs.alive('machine-0')
+    full.syncs.alive('machine-1')
+    expect(full.to().slice(17)).toEqual(['machine-1'])
+  })
+
   it('logs every sync\'s outcome, by its kind alone: a replug\'s failure was hidden behind the first one\'s line (#5597)', async () => {
     const h = host([machine(B)])
     h.syncs.attached()

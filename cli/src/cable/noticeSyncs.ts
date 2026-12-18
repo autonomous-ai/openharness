@@ -37,10 +37,12 @@ export interface NoticeSyncsDeps {
 export class NoticeSyncs {
   /** When each machine was last asked, only those asked within the minute: no timer, the clock is compared. */
   private readonly sentAt = new Map<string, number>()
-  /** The machines whose last sync failed on the way (no sealed session yet, a timeout), each sent again once when it is
-   *  next heard from: the real pair's first sync went while their session was being made, and was never sent again
-   *  (#5597, the real check). At most the 16 machines synced; a resend that fails is not owed again. */
-  private readonly owed = new Set<string>()
+  /** The machines whose last sync failed on the way (no sealed session yet, a timeout), each sent again when it is next
+   *  heard from: the real pair's first sync went while their session was being made, and was never sent again (#5597,
+   *  the real check). Owed until a sync is answered or refused. The first resend goes at once, as the session that was
+   *  being made comes up; a resend that failed (true here) goes no sooner than a minute after the last send, so a
+   *  machine that answers but cannot take a sync is asked once a minute at most. At most the 16 machines synced. */
+  private readonly owed = new Map<string, boolean>()
 
   constructor(private readonly deps: NoticeSyncsDeps) {}
 
@@ -58,8 +60,18 @@ export class NoticeSyncs {
 
   /** [machineId] answered under a sealed session (the lane's `alive`): a sync it is owed goes now, inside its minute. */
   alive(machineId: string): void {
-    if (!this.owed.delete(machineId) || !this.deps.dialHere()) return
-    if (this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) void this.ask(machineId, false)
+    const resent = this.owed.get(machineId)
+    if (resent === undefined || !this.deps.dialHere()) return
+    if (!this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) {
+      this.owed.delete(machineId)
+      return
+    }
+    const now = this.deps.now()
+    const last = this.sentAt.get(machineId)
+    if (resent && last !== undefined && now - last < NOTICE_SYNC_MS) return
+    this.owed.delete(machineId)
+    this.sentAt.set(machineId, now)
+    void this.ask(machineId, true)
   }
 
   private sync(machineId: string): void {
@@ -70,11 +82,12 @@ export class NoticeSyncs {
     for (const [id, at] of this.sentAt) if (now - at >= NOTICE_SYNC_MS) this.sentAt.delete(id)
     this.sentAt.set(machineId, now)
     this.owed.delete(machineId)
-    void this.ask(machineId, true)
+    void this.ask(machineId, false)
   }
 
-  /** [owe]: a failure on the way is sent again at the machine's next answer; false for that resend itself. */
-  private async ask(machineId: string, owe: boolean): Promise<void> {
+  /** [resend]: whether this is a resend; a failure on the way is owed again either way, a resend's no sooner than its
+   *  minute. */
+  private async ask(machineId: string, resend: boolean): Promise<void> {
     const payload = { kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId) }
     let answer: Record<string, unknown>
     try {
@@ -82,13 +95,20 @@ export class NoticeSyncs {
     } catch (error) {
       const code = codeOrLength(error instanceof Error ? error.message : '')
       // A refusal (an older CLI, not allowed, not linked) is the same at the next answer: only the way is owed again.
-      if (owe && !FAILURE_CODES.has(code)) this.owed.add(machineId)
+      if (!FAILURE_CODES.has(code)) this.owe(machineId, resend)
       return this.failed(FAILURE_CODES.has(code) ? code.toLowerCase() : 'error')
     }
     const read = parseNoticeSyncAnswer(answer, machineId)
     if (!read) return this.failed('unreadable')
     this.deps.log('[device] notice · sync · ok')
     this.deps.apply(machineId, read)
+  }
+
+  private owe(machineId: string, resend: boolean): void {
+    this.owed.delete(machineId)
+    this.owed.set(machineId, resend)
+    // The oldest goes first past the account's linked machines: one that left them is not heard from again.
+    if (this.owed.size > ACCOUNT_MACHINES_MAX) this.owed.delete(this.owed.keys().next().value!)
   }
 
   private failed(kind: string): void {
