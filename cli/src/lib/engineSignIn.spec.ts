@@ -1410,6 +1410,177 @@ describe('a sign-in replaced by another', () => {
   })
 })
 
+describe("a sign-in into an account's folder", () => {
+  const WORK = { engine: 'claude', home: '/accounts/work folder' } as const, TEAM = { engine: 'codex', home: '/accounts/team' } as const
+  const STOPPED = { error: 'SIGN_IN_EXPIRED', detail: "The sign-in stopped on this computer. Open Claude's page again." }
+  const CANCELLED = { ok: true, state: 'cancelled' }
+  const CODE = { code: 'abc#def' }
+
+  let logins: ReturnType<typeof fakeLogin>[]
+  /** What was recorded once signed in, with the environment it was recorded for. */
+  let recorded: unknown[][]
+  let start: ReturnType<typeof vi.fn<(engine: SignInEngine, at?: { home: string }) => EngineLogin>>
+  let replay: ReturnType<typeof vi.fn<(url: string) => Promise<number>>>
+  let signIns: EngineSignIns
+
+  /** The nth login's own page, and what it returns to. */
+  const pageOf = (n: number) => localPageAt(`localhost:${57_001 + n}`)
+  const redirectOf = (n: number) => `http://localhost:${57_001 + n}/callback?code=c&state=s`
+  const phone = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', engine: 'claude', ...sent })
+  const asks = (account: { engine: SignInEngine; home: string }, sent: Record<string, unknown> = {}) =>
+    signIns.read({ operationId: 'op1', account: 'a1', ...sent }, account)
+  const starts = async (account: { engine: SignInEngine; home: string }, sent: Record<string, unknown> = {}): Promise<void> =>
+    expect(await asks(account, { start: true, ...sent })).toEqual({ ok: true, state: 'starting' })
+  /** The login just started prints its page. */
+  const prints = async (): Promise<void> => {
+    const { child } = logins.at(-1)!
+    child.stdout.write(OUTPUT)
+    child.stderr.write(CODEX_OUTPUT)
+    await tick()
+  }
+
+  beforeEach(() => {
+    logins = []
+    recorded = []
+    logged.length = 0
+    start = vi.fn((engine: SignInEngine) => {
+      const login = fakeLogin(engine === 'codex' ? false : pageOf(logins.length))
+      logins.push(login)
+      return engine === 'codex' ? { ...login.login, opens: true as const } : login.login
+    })
+    replay = vi.fn(async () => 200)
+    signIns = new EngineSignIns(start, replay, undefined, (...given) => { recorded.push(['first run', ...given]) },
+      (...given) => { recorded.push(['trust', ...given]) }, (line) => { logged.push(line) })
+  })
+  afterEach(() => { for (const { close } of logins) close(1) })
+
+  it.each([
+    ['Claude Code', WORK, { CLAUDE_CONFIG_DIR: WORK.home }, redirectOf(0), 'http://127.0.0.1:57001/callback?code=c&state=s'],
+    ['Codex', TEAM, { CODEX_HOME: TEAM.home }, 'http://localhost:1455/auth/callback?code=c', 'http://127.0.0.1:1455/auth/callback?code=c'],
+  ])('%s: its login runs with its folder, and what is recorded once signed in is recorded there', async (_, account, environment, callback, replayed) => {
+    await starts(account)
+    expect(start.mock.calls).toEqual([[account.engine, { home: account.home }]])
+    await prints()
+    expect(await asks(account)).toMatchObject({ ok: true, state: 'page' })
+    expect(await asks(account, { callback })).toEqual({ ok: true, state: 'checking' })
+    expect(replay.mock.calls).toEqual([[replayed]])
+    logins[0]!.close(0)
+    expect(await asks(account, { folder: '/projects/a' })).toEqual({ ok: true, state: 'done' })
+    expect(recorded).toEqual([['first run', account.engine, environment], ['trust', account.engine, '/projects/a', environment]])
+  })
+
+  it('the first-run screens of one signed in already are recorded in its folder too', async () => {
+    expect(await asks(WORK, { firstRun: true })).toEqual({ ok: true, state: 'done' })
+    expect(recorded).toEqual([['first run', 'claude', { CLAUDE_CONFIG_DIR: WORK.home }]])
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  // An older Harness reads the engine alone, and would sign System default out: so no request has both, and one read
+  // without its folder, as there, is refused as it is there.
+  it.each<[string, Record<string, unknown>]>([
+    ['to start', { start: true }], ['a look', {}], ['a redirect', { callback: redirectOf(0) }], ['a code', CODE],
+    ['a cancel', { cancel: true }], ['the first run', { firstRun: true }],
+  ])('%s, read without its folder or with an engine beside it, is refused', async (_, sent) => {
+    const request = { operationId: 'op1', account: 'a1', ...sent }
+    for (const answer of [
+      await signIns.read(request), await signIns.read({ ...request, engine: 'claude' }), await signIns.read({ ...request, engine: 'claude' }, WORK),
+    ]) expect(answer).toEqual({ error: 'INVALID_REQUEST' })
+    expect(start).not.toHaveBeenCalled()
+    expect(recorded).toEqual([])
+  })
+
+  it.each<[string, Record<string, unknown>]>([
+    ['a look', {}], ['a redirect', { callback: redirectOf(0) }], ['a code', CODE], ['a one-time code asked for', { device: true }],
+    ['a start that is no `true`', { start: 'true' }], ['a start with a redirect', { start: true, callback: redirectOf(0) }],
+  ])('%s under an id that is not here starts nothing', async (_, sent) => {
+    expect(await asks(WORK, sent)).toEqual(STOPPED)
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('a cancel under an id that is not here starts nothing, also beside `start`', async () => {
+    expect([await asks(WORK, { cancel: true }), await asks(WORK, { start: true, cancel: true })]).toEqual([CANCELLED, CANCELLED])
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('started twice under one id: one login', async () => {
+    const both = await Promise.all([asks(WORK, { start: true }), asks(WORK, { start: true })])
+    expect(both).toEqual([{ ok: true, state: 'starting' }, { ok: true, state: 'starting' }])
+    await prints()
+    expect(await asks(WORK, { start: true })).toEqual({ ok: true, state: 'page', url: pageOf(0), codeUrl: CODE_PAGE })
+    expect(start).toHaveBeenCalledTimes(1)
+  })
+
+  describe('under the same id', () => {
+    const others = [
+      ['another account', (sent: Record<string, unknown>) => asks({ ...WORK, home: '/accounts/other' }, sent)],
+      ["the other engine's account in the same folder", (sent: Record<string, unknown>) => asks({ ...TEAM, home: WORK.home }, sent)],
+      ['the phone', phone],
+    ] as const
+
+    it.each(others)('%s hands its login nothing, and ends nothing', async (_, other) => {
+      await starts(WORK)
+      await prints()
+      await asks(WORK)
+      for (const sent of [{ callback: redirectOf(0) }, CODE]) expect(await other(sent)).toMatchObject({ error: 'SIGN_IN_EXPIRED' })
+      expect(await other({ cancel: true })).toEqual(CANCELLED)
+      expect(replay).not.toHaveBeenCalled()
+      expect(logins[0]!.typed).toEqual([])
+      expect(await asks(WORK)).toEqual({ ok: true, state: 'page', url: pageOf(0), codeUrl: CODE_PAGE })
+    })
+
+    it("the phone's own login is handed nothing by an account", async () => {
+      await phone()
+      expect(start.mock.calls).toEqual([['claude']])
+      await prints()
+      await phone()
+      for (const sent of [{}, { callback: redirectOf(0) }, CODE]) expect(await asks(WORK, sent)).toEqual(STOPPED)
+      expect(replay).not.toHaveBeenCalled()
+      expect(logins[0]!.typed).toEqual([])
+      expect(await phone({ callback: redirectOf(0) })).toEqual({ ok: true, state: 'checking' })
+    })
+
+    it('two accounts beside each other read their own', async () => {
+      const OTHER = { ...WORK, home: '/accounts/other' }
+      await starts(WORK)
+      await prints()
+      await starts(OTHER)
+      await prints()
+      expect([await asks(WORK), await asks(OTHER)]).toEqual([0, 1].map((n) => ({ ok: true, state: 'page', url: pageOf(n), codeUrl: CODE_PAGE })))
+      expect(await asks(WORK, { callback: redirectOf(1) })).toMatchObject({ error: 'NOT_EXPECTED' })
+      expect(await asks(WORK, { callback: redirectOf(0) })).toEqual({ ok: true, state: 'checking' })
+      expect(await phone()).toMatchObject({ error: 'SIGN_IN_BUSY' })
+    })
+  })
+
+  it('says that its login opened the page itself, and never to the phone', async () => {
+    await starts(TEAM)
+    await prints()
+    expect(await asks(TEAM)).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null, opened: true })
+    await phone({ engine: 'codex' })
+    await prints()
+    expect(await phone({ engine: 'codex' })).toEqual({ ok: true, state: 'page', url: CODEX_PAGE, codeUrl: null })
+  })
+
+  it('logs its engine and what failed alone', async () => {
+    await starts(WORK)
+    await prints()
+    await asks(WORK)
+    await asks(WORK, CODE)
+    logins[0]!.close(1)
+    await starts(TEAM, { operationId: 'op2' })
+    logins[1]!.child.stderr.write(codexOutputOf(CODEX_PAGE.replace('1455', '1456')))
+    await tick()
+    start.mockImplementation((_, at) => { throw new Error(`spawn ${at!.home}`) })
+    const refused = await asks(WORK, { start: true, operationId: 'op3' })
+    expect(refused).toEqual({ error: 'ENGINE_LAUNCH_REFUSED', detail: "Harness can't start Claude Code on this computer." })
+    expect(logged).toEqual([
+      '[engine-sign-in] claude did not take it · exit 1',
+      '[engine-sign-in] codex · page refused · redirect',
+      '[engine-sign-in] claude · not started · Error',
+    ])
+  })
+})
+
 describe("Claude Code's first-run screens, recorded as finishing them would", () => {
   const home = () => mkdtempSync(join(tmpdir(), 'engine-first-run-'))
 

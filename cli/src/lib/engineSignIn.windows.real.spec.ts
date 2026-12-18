@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeRoot } from '../testing/removeRoot.js'
-import { EngineSignIns, loopbackRedirectOf, signInPage, startEngineLogin, type EngineLogin } from './engineSignIn.js'
+import { EngineSignIns, loopbackRedirectOf, signInPage, startEngineLogin, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 import { processExists } from './processLiveness.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
@@ -190,6 +190,57 @@ describe.runIf(process.platform === 'win32')('Codex and Claude Code signed in on
       expect(noted(child.pid!, 'code')).toBe('abc#def\n')
       expect(logins).toHaveLength(1)
     })
+
+  // Each under a folder named as a person may name one, which the shim's script is given whole.
+  describe("into an account's folder", () => {
+    /** [script], which first notes the folder [variable] names it. */
+    const notesFolder = (script: string, variable: string): string =>
+      `require('node:fs').writeFileSync(${JSON.stringify(dir)} + '\\\\' + process.pid + '.home', String(process.env.${variable}))\n${script}`
+    const accountSignIns = (): EngineSignIns => new EngineSignIns((engine, at) => {
+      const login = startEngineLogin(engine, undefined, at)
+      logins.push(login)
+      return login
+    }, undefined, undefined, undefined, undefined, undefined, [codexPort])
+    const asksFor = (signIns: EngineSignIns, engine: SignInEngine, home: string) => (sent: Record<string, unknown> = {}) =>
+      signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine, home })
+    const page = (ask: () => Promise<Record<string, unknown>>) => soon(async () => {
+      const answer = await ask()
+      expect(answer).toMatchObject({ state: 'page' })
+      return answer
+    })
+
+    it("Codex starts its login from npm's shim, and says that it opened the page itself", async () => {
+      const home = at('work folder')
+      mkdirSync(home)
+      vi.stubEnv('CODEX_HOME', at('own'))
+      writeFileSync(at('.local', SCRIPT), notesFolder(readFileSync(at('.local', SCRIPT), 'utf8'), 'CODEX_HOME'))
+      const ask = asksFor(accountSignIns(), 'codex', home)
+      expect(await ask({ start: true })).toEqual({ ok: true, state: 'starting' })
+      const answer = await page(ask)
+      const pid = logins[0]!.child.pid!
+      expect(answer).toEqual({ ok: true, state: 'page', url: noted(pid, 'printed'), codeUrl: null, opened: true })
+      expect(noted(pid, 'home')).toBe(home)
+      writeFileSync(at(`${pid}.go`), '')
+      await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+    })
+
+    it("Claude Code starts its login from npm's shim, and its first run is recorded there alone", async () => {
+      const home = at('work folder'), own = at('own')
+      for (const folder of [home, own]) mkdirSync(folder)
+      vi.stubEnv('CLAUDE_CONFIG_DIR', own)
+      mkdirSync(dirname(at('.local', CLAUDE_SCRIPT)), { recursive: true })
+      writeFileSync(at('.local', 'claude.cmd'), readFileSync(at('.local', 'codex.cmd'), 'utf8').replace(SCRIPT, CLAUDE_SCRIPT))
+      writeFileSync(at('.local', CLAUDE_SCRIPT), notesFolder(CLAUDE_FAKE.replace('DIR', () => JSON.stringify(dir)), 'CLAUDE_CONFIG_DIR'))
+      const ask = asksFor(accountSignIns(), 'claude', home)
+      expect(await ask({ start: true })).toEqual({ ok: true, state: 'starting' })
+      expect(await page(ask)).not.toHaveProperty('opened')
+      expect(noted(logins[0]!.child.pid!, 'home')).toBe(home)
+      expect(await ask({ code: 'abc#def' })).toEqual({ ok: true, state: 'checking' })
+      await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+      expect(JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))).toMatchObject({ hasCompletedOnboarding: true })
+      expect([existsSync(join(own, '.claude.json')), existsSync(at('.claude.json'))]).toEqual([false, false])
+    })
+  })
 
   // #5460: today's Claude Code itself, taken as the weekly guard takes it (#5454): its own Windows package from npm, with
   // no install script (the main package's only places this same claude.exe), on the search path where Harness finds it
