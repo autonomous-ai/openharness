@@ -10861,11 +10861,15 @@ class AppNotifier extends ChangeNotifier {
       dial: _sharedWindowDialForTest ?? _dialShared,
       onChanged: () => _sharedWindowChanged(pane, window),
       onFrame: (type, payload) async {
-        if (type != _sharedChatEvents) {
+        if (type != _sharedChatEvents && type != _sharedChatGap) {
           await pane.session?.handleFrame(type, payload);
         } else if (identical(_sharedAgents.of(pane), window)) {
           // The agent's chat, never its terminal's.
-          _ingestSharedChat(pane, payload);
+          if (type == _sharedChatEvents) {
+            _ingestSharedChat(pane, payload);
+          } else {
+            _sharedChatGapped(pane, payload);
+          }
         }
       },
       onBinary: (frame) => _sharedBinary(pane, frame),
@@ -11181,6 +11185,7 @@ class AppNotifier extends ChangeNotifier {
   static const _sharedChatRead = 'observer_chat_read';
   static const _sharedChatSend = 'observer_chat_send';
   static const _sharedChatEvents = 'observer_chat_events';
+  static const _sharedChatGap = 'observer_chat_gap';
 
   /// [pane]'s chat with another account's agent, read and followed through the pane's window and
   /// never the owner's machine: null unless the window is live, as there is nothing to read it on,
@@ -11301,6 +11306,16 @@ class AppNotifier extends ChangeNotifier {
       for (final event in events)
         if (event is Map) event.cast<String, dynamic>(),
     ]);
+  }
+
+  /// The guest's computer dropped a page or a push of [pane]'s agent's chat to the window's budget, and says so at most
+  /// once a minute: its rows may miss what was dropped, so the newest page is read again and replaces them as it
+  /// lands. Another agent's gap, or one for a chat not open, reads nothing.
+  void _sharedChatGapped(TerminalPane pane, Map<String, dynamic> payload) {
+    final agentId = pane.agentId;
+    if (agentId == null || payload['agentId'] != agentId) return;
+    final chat = chatConversations.sharedOf(pane.machineId, agentId);
+    if (chat != null) unawaited(chat.readNewest());
   }
 
   /// [pane]'s window went or ended: its chat, another account's transcript, is let go of at once.
