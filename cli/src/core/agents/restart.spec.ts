@@ -605,6 +605,20 @@ describe('restarting an agent', () => {
       expect(await run.restart('a1')).toEqual(GUEST_HARNESS_REFUSAL)
     })
 
+    // The core keeps an agent whose terminal server ended for a second look (#5708, core/agents/discovery.ts), on the pane
+    // id it had, and a new server numbers its panes from %0 again: a pane of that id is someone else's. Busy until that
+    // look decides it, seconds at most, as for any operation that holds the agent.
+    it('for an agent whose pane ended with its server, touching no pane of its id', async () => {
+      const run = setup(agent())
+      run.deps.agentReconciler.endedWithServer = vi.fn((row: RegisteredSession) => row.agentId === 'a1')
+      expect(await run.restart('a1')).toEqual({ ok: false, error: 'AGENT_BUSY' })
+      expect(run.deps.paneSwapDeps).not.toHaveBeenCalled()
+      expect(restartAgent).not.toHaveBeenCalled()
+      expect(run.tmuxBackend.holdOpen).not.toHaveBeenCalled()
+      expect(run.tmuxBackend.respawn).not.toHaveBeenCalled()
+      expect(run.deps.agentReconciler.holdRoute).not.toHaveBeenCalled()
+    })
+
     it('for an agent held for a service, its launch, now, with nothing of a swap touched', async () => {
       const launched = { ok: true as const, session: agent(), resumed: true }
       const run = setup(agent({ processIdentity: undefined, tmuxPane: '%4' } as Partial<RegisteredSession>), { restartHeld: vi.fn(() => Promise.resolve(launched)) })

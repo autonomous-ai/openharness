@@ -571,6 +571,25 @@ describe('composite terminal reconciliation', () => {
       expect(run.onDiscovered).toHaveBeenCalledExactlyOnceWith(stranger)
     })
 
+    /**
+     * Close, Restart and a model switch act on an agent's pane by its id, which a new server hands out again, and ask
+     * this first (#5708): only an agent the core kept for a second look, and only while it has the process it had then.
+     */
+    it.each([
+      ['kept for a second look', 'soon', false, true],
+      ['not kept', undefined, false, false],
+      ['kept, then running another process', 'soon', true, false],
+    ] as const)('says an agent\'s pane ended with its server only while the core keeps it: %s', async (_, answer, startedAgain, ended) => {
+      const rows: RegisteredSession[] = [{ ...session([panes[0]!]), sessionId: 'conversation' }]
+      const run = serverEnded(rows, answer)
+      await run.reconciler.trigger()
+      expect(run.reconciler.endedWithServer(rows[0]!)).toBe(false)
+      await run.reconciler.trigger()
+      expect(run.onRemoved).toHaveBeenCalledOnce()
+      if (startedAgain) rows[0] = { ...rows[0]!, processIdentity: { ...identity, pid: 500 } }
+      expect(run.reconciler.endedWithServer(rows[0]!)).toBe(ended)
+    })
+
     it('counts a server that is back with the pane as no miss', async () => {
       const run = setup()
       run.inventory({ state: 'available', roots: [], serverGone: true })
