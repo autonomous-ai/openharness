@@ -276,7 +276,12 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       .slice(-TELL_CHILDREN_MAX)
     const computers = [...new Set(lines.map((line) => line.child.machineId).reverse())].slice(0, TELL_COMPUTERS_MAX)
     if (!computers.length) return
-    if (!(await refresh()) || core.agents.live().some((s) => s.agentId === parentId)) return
+    // Told nothing, what it started there runs on until that computer's idle rule or its next start: said, by kind.
+    if (!(await refresh())) {
+      log('[agent-cleanup] told 0 other computers; the core did not say which harnesses live')
+      return
+    }
+    if (core.agents.live().some((s) => s.agentId === parentId)) return
     // Dated after that check, as the core's stop carries no time: a starter resumed meanwhile is live and told nothing,
     // and the other computer closes only what its lines say was started before this.
     const stop = { action: 'starter_stopped', from: { machineId: lines.at(-1)!.by.machineId, agentId: parentId }, at: now() }
