@@ -376,6 +376,23 @@ void main() {
     });
   });
 
+  // #5664 review M3: the machine's Cancel is the kill, then git's close
+  // waited up to 10 s, then the run's end up to 10 s more; a 10 s wait here
+  // gave up first and offered Cancel again while it went on.
+  test('a Cancel waits 30 s for the machine to answer', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      unawaited(f.cancel());
+      async.flushMicrotasks();
+      expect(machine.last.type, 'project_clone_cancel');
+      expect(machine.last.timeout, const Duration(seconds: 30));
+      f.dispose();
+    });
+  });
+
   test('a create refused before any receipt is that failure', () {
     fakeAsync((async) {
       final f = follow()..start();
