@@ -625,19 +625,28 @@ export class HarnessShareOwner {
    * A guest's message in a shared agent's Chat (#5676), sent to the agent as the owner's own apps send one: only while
    * its invitation lets it type (`writes`, asked as for every input frame, so a revoke still waiting its turn refuses
    * it) and it holds control of the pane, as its keys reach the pane only then. Refused by the first of these it fails,
-   * in this order, then for what it says.
+   * in this order, then for what it says. Asked again as the chat line opens: the owner may take any of them away
+   * meanwhile.
    */
   private async chatSend(connId: string, observer: Observer, grant: HarnessGrant | null, p: Payload): Promise<void> {
-    if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, 'NOT_ALLOWED'); return }
-    const refusal = !this.writes(observer, grant) ? 'VIEW_ONLY' : !this.guests.holds(connId) ? 'NOT_HELD'
-      : chatContentError(p.content)
+    const refusal = this.sendRefusal(connId, observer, grant, p.agentId) ?? chatContentError(p.content)
     if (refusal) { this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, refusal); return }
+    // Why the guest could no longer send as the line opened, if it could not (chatLinks.ts `post` asks once).
+    let withdrawn: ChatRefusal | null = null
     // A guest who writes has a tool connection (`writes`), and so a Chat.
-    if (!await this.chat!.send(grant.agentId, p.content as string)) {
-      this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, 'UNAVAILABLE'); return
-    }
+    const posted = await this.chat!.send(grant!.agentId, p.content as string, () => {
+      withdrawn = this.sendRefusal(connId, observer, this.invitation(observer), p.agentId)
+      return withdrawn === null
+    })
+    if (posted !== 'sent') { this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, withdrawn ?? 'UNAVAILABLE'); return }
     this.send(connId, { type: CHAT_SEND_RESULT, payload: { requestId: p.requestId, ok: true } })
     this.measure('share_chat_send')
+  }
+  /** Why the guest on [connId] may not send in [agentId]'s Chat under [grant], as the store holds it now: its window
+   *  closed, not its agent's, view only, or not holding control; null when it may. */
+  private sendRefusal(connId: string, observer: Observer, grant: HarnessGrant | null, agentId: unknown): ChatRefusal | null {
+    return this.observers.get(connId) !== observer || !grant || agentId !== grant.agentId ? 'NOT_ALLOWED'
+      : !this.writes(observer, grant) ? 'VIEW_ONLY' : !this.guests.holds(connId) ? 'NOT_HELD' : null
   }
   /** A refused Chat request: its code to the guest in the answer its request takes, then a count and a line in fixed
    *  words, never what the guest sent. */
