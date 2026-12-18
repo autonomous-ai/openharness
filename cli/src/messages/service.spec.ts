@@ -70,6 +70,8 @@ interface Setup {
   count?: (metric: string) => void
   /** This computer's agents as its own local API lists them, stopped included. */
   ownAgents?: () => Promise<Array<{ id: string; status: string }> | null>
+  /** The account's machines by id and name, as a close's warning names them. */
+  machines?: () => Promise<Array<{ machineId: string; name: string }> | null>
 }
 
 /** The service's clock as a test's setup starts it. */
@@ -119,7 +121,7 @@ function setup(over: Setup = {}) {
     ...(over.count ? { count: over.count } : {}),
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
-    ownAgents: over.ownAgents,
+    ownAgents: over.ownAgents, machines: over.machines,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
@@ -1009,6 +1011,37 @@ describe('whether starters on this computer still run (#5693)', () => {
     start(['m1', 'lead'], ['m2', 'kid'])
     const t = setup({ agents: running, ownAgents: listing([{ id: 'lead', status: 'stopped' }]) })
     expect(await t.ask(live(['lead']), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
+  })
+})
+
+describe('the harnesses a closing agent started (#5704)', () => {
+  const start = (by: [string, string], child: [string, string]) => new Ledger(ledgerPath(root)).append({
+    at: 1, depth: 1, by: { machineId: by[0], agentId: by[1], name: by[1], engine: 'codex' }, child: { machineId: child[0], agentId: child[1], name: child[1] },
+  })
+  /** A harness here an agent started: its row names its starter when that one runs here. */
+  const kid = (agentId: string, parentAgentId?: string) =>
+    ({ ...session(agentId, '%4'), startedBy: 'agent', ...(parentAgentId ? { parentAgentId } : {}) }) as unknown as RegisteredSession
+
+  it('routes children from a pane here and from another computer, with Agent Messages off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    start(['m1', 'lead'], ['m3', 'far'])
+    const t = setup({ agents: [session('lead', '%1', 'codex'), kid('near', 'lead')], machines: async () => [{ machineId: 'm3', name: 'Mac mini' }] })
+    const counted = { here: 1, away: [{ machineId: 'm3', name: 'Mac mini', count: null }], notAsked: [] }
+    expect(await t.ask({ action: 'children', agentIds: ['lead'] }, OWNER_LOCAL)).toEqual(counted)
+    expect(await t.ask({ action: 'children', agentIds: ['lead'] }, OWNER_LAPTOP)).toEqual(counted)
+    expect(await t.ask({ action: 'children', agentIds: ['lead'] }, OWNER_REMOTE)).toMatchObject({ error: 'OWNER_REQUIRED' })
+    // The other computer is asked over its relay: this test's rpc answers what is no count, so it is not asked.
+    expect(await t.ask({ action: 'children', agentIds: ['lead'], away: true }, OWNER_LOCAL))
+      .toEqual({ here: 1, away: [], notAsked: [{ machineId: 'm3', name: 'Mac mini' }] })
+    expect(t.rpcCalls).toEqual([['m3', { action: 'children_live', from: { machineId: 'm1', agentIds: ['lead'] }, agentIds: ['far'] }]])
+  })
+
+  it('refuses children_live from a pane here', async () => {
+    start(['m2', 'lead'], ['m1', 'near'])
+    const t = setup({ agents: [kid('near')] })
+    const asked = { action: 'children_live', from: { machineId: 'm2', agentIds: ['lead'] }, agentIds: ['near'] }
+    expect(await t.ask(asked, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(asked, OWNER_LAPTOP)).toEqual({ live: ['near'] })
   })
 })
 
