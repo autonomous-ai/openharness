@@ -828,6 +828,7 @@ lib/sqliteThread.spec.ts
 lib/startEnvironment.spec.ts
 lib/startIfDown.spec.ts
 lib/startReport.spec.ts
+lib/starterStops.spec.ts
 lib/stopAgentService.spec.ts
 lib/stoppedAgents.spec.ts
 lib/subscriptionModel.spec.ts
