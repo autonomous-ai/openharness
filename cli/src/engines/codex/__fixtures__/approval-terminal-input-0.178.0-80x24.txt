@@ -1,0 +1,50 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                      
+                                                                                
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                      
+                                                                                
+[39m[49m  [38;2;246;226;183mGPT-6.3-Astra default[38;2;156;156;156m · [38;2;171;223;167m<tmp>…
+[39m  [1m[38;2;245;245;245m←[0m[38;2;156;156;156m for agents · [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+
+
+[39m  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+
+[0m  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra
+  performance at a lower cost.
+
+
+[1;2m[38;2;245;245;245m[48;2;60;60;60m› [0m[38;2;245;245;245m[48;2;60;60;60mRun cat and type hi.
+
+
+[38;5;2m[49m✔ [39mYou [1mapproved[0m codex to run [2mcat[0;1m this time
+[0m 
+[1m[38;2;245;245;245m•[0m [1mRunning[0m [38;2;137;180;250mcat
+[39m 
+[48;2;51;51;51m                                                                                
+  [1mWould you like to send input to terminal 21511?[0m[48;2;51;51;51m                               
+                                                                                
+  Environment: [1mlocal[0m[48;2;51;51;51m                                                            
+                                                                                
+  Reason: [3mSend input to an existing terminal. This terminal was launched[0m[48;2;51;51;51m        
+  [3moutside the sandbox, bypassing any managed network proxy. The cwd is its[0m[48;2;51;51;51m      
+  [3mlaunch directory; the terminal's current directory and state may have[0m[48;2;51;51;51m         
+  [3mchanged.[0m[48;2;51;51;51m                                                                      
+                                                                                
+  Input: "hi\n"                                                                 
+                                                                                
+                                                                                
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Yes, proceed ([38;2;59;59;59my[38;2;0;0;46m)                                                           
+[0m[48;2;51;51;51m  2. No, and tell Codex what to do differently ([1m[38;2;245;245;245mesc[0m[48;2;51;51;51m)                            
+                                                                                
+[49m  [2mPress [0;1m[38;2;245;245;245menter[0;2m to confirm or [0;1m[38;2;245;245;245mesc[0;2m to cancel                                       

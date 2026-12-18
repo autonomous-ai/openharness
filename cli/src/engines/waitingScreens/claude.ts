@@ -16,13 +16,18 @@ const FROM_SOURCE = "the Claude Code 2.1.351 binary's strings (#5622)"
 const fromSource = (name: string): Capture => capture(`${ENG}/${name}-2.1.351-from-source.txt`, '2.1.351')
 // #5640's from-source fixtures, built the same way.
 const FROM_SOURCE_5640 = "the Claude Code 2.1.351 binary's strings (#5640)"
+// #5648's, the same way from the linux-x64 package's binary.
+const FROM_SOURCE_5648 = "the Claude Code 2.1.351 linux-x64 binary's strings (#5648)"
 const SHAPES = ['100x30', '80x24', '60x20']
 
 export const CLAUDE_SCREENS: readonly Screen[] = [
   {
     id: 'tool-permission',
     since: '2.1.232',
-    sources: [],
+    // 2.1.351's `A hook run for this remote session requires confirmation` (#5648) is only the notice of a permission ask
+    // a remote session sends its client, which draws this prompt; no title, rows or footer of its own (linux-x64
+    // 103550211, 103550270, 109221281).
+    sources: ['need:51e8d999'],
     outcome: {
       read: 'permission',
       // 2.1.232 by the banner each shows.
@@ -199,7 +204,9 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
   {
     id: 'cross-session-message-held',
     since: '2.1.224',
-    sources: [],
+    // The binary's wait line for this screen (#5648), read as `held_message`: it rings with its kind's fixed line and
+    // carries no sender name or text.
+    sources: ['need:dbcbac90'],
     outcome: { read: 'held_message', captures: sizes('cross-session-held', '2.1.351', SHAPES) },
   },
   // A teammate's prompt in its lead's pane.
@@ -253,7 +260,7 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
       notAWait:
         'the teammate\'s composer stays ready under its `Waiting for team lead approval` box, its turn going on ' +
         '(teammate-network-host-2.1.351-100x30.txt); the approval is answered in the lead\'s pane, which already ' +
-        'rings as an open question with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
+        'rings as an approval with its own title and rows (teammate-network-host-lead-2.1.351-100x30.txt)',
     },
   },
   // Asked in the local pane at `claude --cloud`'s launch, before the cloud session starts; the hooks question is the one
@@ -292,11 +299,30 @@ export const CLAUDE_SCREENS: readonly Screen[] = [
     sources: ['need:5be4ad3a'],
     outcome: { read: 'credits', fromSource: FROM_SOURCE_5640, captures: [fromSource('auto-mode-billing-notice')] },
   },
-  // The five waits below are binary wait lines in 2.1.351 that no capture or fixture reads yet; #5648 reads them. Each is
-  // open, the baseline's own state, not grandfathered.
-  { id: 'computer-use-toggle', since: '2.1.351', sources: ['need:f9c91ac0'], outcome: { open: '#5648' } },
-  { id: 'ultraplan-cloud-choice', since: '2.1.351', sources: ['need:4b74f6bf'], outcome: { open: '#5648' } },
-  { id: 'remote-control-send-choice', since: '2.1.351', sources: ['need:1bb8fc0e'], outcome: { open: '#5648' } },
-  { id: 'cross-session-message-approval', since: '2.1.351', sources: ['need:dbcbac90'], outcome: { open: '#5648' } },
-  { id: 'remote-hook-confirmation', since: '2.1.351', sources: ['need:51e8d999'], outcome: { open: '#5648' } },
+  // Turning computer use on or off, drawn in this session's pane when it is enabled from `/mcp` or a mod asks for it. At
+  // a short pane, its notice (103556053), read whole.
+  {
+    id: 'computer-use-toggle',
+    since: '2.1.351',
+    sources: ['need:f9c91ac0'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5648,
+      captures: [fromSource('computer-use-toggle'), fromSource('computer-use-toggle-too-small')] },
+  },
+  // Ultraplan's choice to run in the cloud, drawn in this session's pane as a prompt runs `/ultraplan`. Read by its title
+  // alone (106323881): its rows are unknown, as `/ultraplan` is held back by a server-side gate and no string names them.
+  {
+    id: 'ultraplan-cloud-choice',
+    since: '2.1.351',
+    sources: ['need:4b74f6bf'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('ultraplan-cloud-choice')] },
+  },
+  // Remote Control's offer when `/send-to-project` finds it off, drawn in this session's pane. Its siblings `confirm:
+  // turning Remote Control on to send`, `choose: the project this session is sent to` and `confirm: the message sent to
+  // the project` (103550169, 103553669, 103553458) are grandfathered with the rest.
+  {
+    id: 'remote-control-send-choice',
+    since: '2.1.351',
+    sources: ['need:1bb8fc0e'],
+    outcome: { read: 'question', fromSource: FROM_SOURCE_5648, captures: [fromSource('remote-control-send-choice')] },
+  },
 ]

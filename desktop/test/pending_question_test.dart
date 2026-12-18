@@ -147,6 +147,15 @@ void main() {
       expect(dialog.multi, isFalse);
       // A reconnect's re-announce keeps the clock and the kind.
       expect(dialog.withSince(DateTime(2027)).dialog, 'account');
+      // Codex's server screens: a line holding an apostrophe (#5623).
+      expect(
+        shape({
+          'requestId': 'd_1',
+          'questions': <dynamic>[],
+          'dialog': 'daemon',
+        })!.line,
+        "Fix Codex's server?",
+      );
       // A question is not a dialog.
       expect(shape(asked()['payload'] as Map<String, dynamic>)!.dialog, isNull);
       for (final payload in <Map<String, dynamic>>[
@@ -159,18 +168,21 @@ void main() {
       }
     });
 
-    // The daemon's devices write the same fourteen lines (cli/src/cable/dialogLines.ts):
+    // The daemon's devices write the same seventeen lines (cli/src/cable/dialogLines.ts):
     // a dial shows one dialog in one set of words, whichever way it heard of it.
-    test('a dialog\'s lines are the CLI\'s, word for word (#5479)', () {
+    // A line holding an apostrophe is double-quoted there (#5623).
+    test('a dialog\'s lines are the CLI\'s, word for word (#5479, #5623)', () {
       final table = File('../cli/src/cable/dialogLines.ts').readAsStringSync();
       final body = RegExp(r'DIALOG_LINES[^{]*\{([^}]*)\}')
           .firstMatch(table)!
           .group(1)!;
       final cli = {
-        for (final m in RegExp(r"(\w+): '([^']*)'").allMatches(body))
-          m.group(1)!: m.group(2)!,
+        for (final m in RegExp(
+          r'''(\w+): (?:'([^']*)'|"([^"]*)")''',
+        ).allMatches(body))
+          m.group(1)!: m.group(2) ?? m.group(3)!,
       };
-      expect(cli, hasLength(14));
+      expect(cli, hasLength(17));
       expect(dialogLines, cli);
     });
 

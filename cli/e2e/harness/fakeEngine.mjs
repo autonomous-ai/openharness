@@ -71,7 +71,8 @@
 // (Claude Code) on an overloaded API, with a StopFailure (`server_error`) and no Stop, `!elicit`
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `ACCOUNT`), `!bypass` (Claude Code) draws the bypass mode warning (see
-// `bypassWarning`), `!queued` (Codex) queues a question under its working line as
+// `bypassWarning`), `!ratelimit` (Codex) ends its turn, then draws 0.178.0's rate-limit nudge (see `rateLimitNudge`),
+// `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
 // in one call (see `QUEUED`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
 // until the test writes `<name>.release` (see the directive), `!exit` ends the process. A task `harness new` started it with is read for its directive below the line
@@ -1327,18 +1328,29 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const ACCOUNT = [' This session belongs to another account', '', ` Started as ${ACCOUNT_EMAIL}`, ` Logged in as ${ACCOUNT_EMAIL}`, '',
     ' ❯ Exit Claude Code', '   Change login', `   Copy to ${ACCOUNT_EMAIL} and continue`,
     `   Continue, and don't ask again for ${ACCOUNT_EMAIL} → ${ACCOUNT_EMAIL}`, '', ' enter to confirm · esc to exit']
-  // `!bypass` (Claude Code): the warning 2.1.351 draws at `--dangerously-skip-permissions` until the person accepts it
-  // (#5622), as its capture holds it, colors kept: read from the file as the directive runs, from its last rule down, the
-  // capture's blank rows under it left out, as they are the pane's.
-  const BYPASS_CAPTURE = new URL('../../src/engines/claude/__fixtures__/bypass-warning-2.1.351-80x24.txt', import.meta.url)
-  const bypassWarning = () => {
-    const rows = readFileSync(BYPASS_CAPTURE, 'utf8').split('\n')
+  // A dialog drawn as its capture holds it, colors kept: read from the file as the directive runs, from the last row
+  // `first` takes (and `above` rows over it) down, the capture's blank rows under it left out, as they are the pane's.
+  // No such row throws: a renamed or redrawn capture fails the test rather than drawing other rows.
+  const captureDialog = (file, first, above = 0) => {
+    const rows = readFileSync(file, 'utf8').split('\n')
     const plain = (row) => row.replace(/\x1b\[[0-9;]*m/g, '').trim()
     while (rows.length && !plain(rows.at(-1))) rows.pop()
-    const lines = rows.slice(rows.findLastIndex((row) => /^─+$/.test(plain(row))))
-    // Its last row leaves its gray on: the composer drawn after it is in the pane's own colors.
+    const at = rows.findLastIndex((row) => first(plain(row)))
+    if (at < above) throw new Error(`fake ${engine}: no dialog in ${file.pathname.split('/').at(-1)}`)
+    const lines = rows.slice(at - above)
+    // Its last row leaves its color on: the composer drawn after it is in the pane's own colors.
     return [...lines.slice(0, -1), `${lines.at(-1)}\x1b[0m`]
   }
+  // `!bypass` (Claude Code): the warning 2.1.351 draws at `--dangerously-skip-permissions` until the person accepts it
+  // (#5622), from its last rule down.
+  const BYPASS_CAPTURE = new URL('../../src/engines/claude/__fixtures__/bypass-warning-2.1.351-80x24.txt',
+    import.meta.url)
+  const bypassWarning = () => captureDialog(BYPASS_CAPTURE, (row) => /^─+$/.test(row))
+  // `!ratelimit` (Codex): the nudge 0.178.0 draws in its composer's place once a turn ends near a rate limit (#5623),
+  // from the padding row over its title down; the capture's conversation above it is the pane's.
+  const RATE_LIMIT_CAPTURE = new URL('../../src/engines/codex/__fixtures__/rate-limit-nudge-0.178.0-80x24.txt',
+    import.meta.url)
+  const rateLimitNudge = () => captureDialog(RATE_LIMIT_CAPTURE, (row) => row === 'Approaching rate limits', 1)
   // Every key a dialog takes, one per line (`question-keys-<engine>` in the test's root): what reached the
   // engine, whoever typed it. A test can arm `question-keys-<engine>.signal`, `{ pid, signal, after, delayMs? }`:
   // once `after` keys in all have reached a dialog, the engine signals that process before it acts on the
@@ -1395,7 +1407,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
       : dialog.kind === 'account' ? [rule, ...ACCOUNT]
-      : dialog.kind === 'bypass' ? dialog.lines
+      : dialog.kind === 'bypass' || dialog.kind === 'ratelimit' ? dialog.lines
       : dialog.kind === 'elicit'
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
           ...['Accept', 'Decline'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
@@ -1511,10 +1523,10 @@ export async function run(engine, config = {}, { native = false } = {}) {
         } else if (key === '\t') { dialog.review = true; dialog.cursor = 0; drawDialog() }
         continue
       }
-      // The account dialog and the bypass warning take only Esc here: their rows are the person's to choose, and no test
-      // chooses one. The real ones exit Claude Code on Esc; these close the dialog and go on, so the test reads the pane
-      // after it.
-      if (dialog.kind === 'account' || dialog.kind === 'bypass') {
+      // The account dialog, the bypass warning and Codex's rate-limit nudge take only Esc here: their rows are the
+      // person's to choose, and no test chooses one. The real Claude Code ones exit on Esc; these close the dialog and
+      // go on, so the test reads the pane after it. Codex's nudge closes on Esc, as its footer's `esc back` says.
+      if (dialog.kind === 'account' || dialog.kind === 'bypass' || dialog.kind === 'ratelimit') {
         if (key === '\x1b') settle(null)
         continue
       }
@@ -2409,13 +2421,26 @@ export async function run(engine, config = {}, { native = false } = {}) {
     if (engine === 'claude' && directive?.[1] === 'bypass') {
       // Drawn a moment into the turn, as `!account`'s dialog is, so the daemon reads it as this turn's. Esc closes it.
       await new Promise((resolve) => setTimeout(resolve, 2_000))
+      const lines = bypassWarning()
       await new Promise((resolve) => {
         eraseComposer()
-        dialog = { kind: 'bypass', lines: bypassWarning(), cursor: 0, drawn: 0, resolve }
+        dialog = { kind: 'bypass', lines, cursor: 0, drawn: 0, resolve }
         drawDialog()
       })
       say('(bypass declined)\r\n')
       await finish('(bypass declined)')
+      return
+    }
+    if (engine === 'codex' && directive?.[1] === 'ratelimit') {
+      // The turn answers and ends first, its Stop hooks then its task_complete, as Codex draws the nudge only once the
+      // turn is over (chatwidget/rate_limits.rs): the daemon reads it in its window after the turn. Esc closes it.
+      await finish(`answer ${turn}: ${prompt}`)
+      const lines = rateLimitNudge()
+      await new Promise((resolve) => {
+        eraseComposer()
+        dialog = { kind: 'ratelimit', lines, cursor: 0, drawn: 0, resolve }
+        drawDialog()
+      })
       return
     }
     if (engine === 'claude' && directive?.[1] === 'elicit') {

@@ -635,7 +635,9 @@ no token has them: ground #121212, text #d0d0d0, the title #f0f0f0 bold, keys
 `AppFont.mono`, 13 points on 20-point lines, the copyright 11. It closes like
 every app dialog: its × or Escape. The × is a dialog's close as the dark theme
 draws it, at rest, hovered and pressed, so it reads on the box in a light theme
-too.
+too. The box is its own Material: its route sits on the app, where Flutter's
+fallback style would underline every line twice in yellow (#5654), so the
+gallery draws it on the app's text style too.
 
 **Pane area scrollbars** (`PaneGrid`; gallery `pane-area`) — a tile never
 shrinks below its floor (pane header and 12 terminal rows; 40 columns too in a

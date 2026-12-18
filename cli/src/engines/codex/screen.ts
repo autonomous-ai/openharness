@@ -3,7 +3,7 @@ import { activity } from './activity.js'
 import type { EngineScreen, PaneTakeover, PaneView } from '../facets/screen.js'
 import { inspectPane, paneModal as readModal, stripAnsi } from '../kit/pane.js'
 import { locateQuestionPane } from '../kit/questionPane.js'
-import { assembleScreen } from '../kit/screen.js'
+import { assembleScreen, personDialogOf } from '../kit/screen.js'
 import { maskPaneView, questionCounter } from '../../lib/paneQuestionMask.js'
 import { composerState } from './composer.js'
 import { isQueuedView, readQueued, withCodexLabels } from './asyncQuestions.js'
@@ -25,8 +25,13 @@ export const screen: EngineScreen = {
   inspect(capture) {
     const pane = inspectRuntimePane(capture)
     const queued = readQueued(capture)
+    const modal = paneModal(capture)
+    // A screen that waits on the person is never a question to offer a dial, a window or the phone: the nudge's
+    // `Switch to …` / `Keep current model` and the daemon mismatch's `Run without daemon` … `Cancel` are the person's
+    // rows, which a Reply or an Allow would pick, and user verification's `Verify and approve` starts a Touch ID check
+    // only the computer can give (#5623).
     return {
-      ...assembleScreen('codex', capture, pane, questionPane(capture), paneModal(capture),
+      ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
       ...(queued && { queued }),
     }
@@ -36,15 +41,47 @@ export const screen: EngineScreen = {
 function takeover(capture: string, currentUi: string): PaneTakeover | null {
   const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
   const bottom = lines.filter(line => line.trim()).slice(-3)
-  const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
-  const shown = (...patterns: RegExp[]) => patterns.every(pattern => lines.findLastIndex(line => pattern.test(line)) > composer)
   if (CODEX_TRANSCRIPT_BROWSING.test(currentUi)) return 'rewind'
   if (CODEX_PAGER_HEADER.test(lines.find((line) => line.trim()) ?? '')) return 'transcript'
   if (bottom.some((line) => CODEX_SEARCH_FOOTER.test(line))) return 'search'
-  if (shown(CODEX_TRUST_QUESTION, CODEX_TRUST_ROW)) return 'trust'
-  if (shown(/^\s*Update available\b/, CODEX_UPDATE_ROW)) return 'update'
-  if (shown(/^\s*[›>]?\s*1\. Try new model\s*$/, /^\s*[›>]?\s*2\. Use existing model\s*$/)) return 'model'
-  if (shown(/^\s*[›>]?\s*1\. Sign in with ChatGPT\s*$/)) return 'sign_in'
+  // An approval or a question, by its own footer: the command or question over it is the agent's, and an `echo` of a
+  // waiting screen's lines read as that screen, its rows dropped (#5623). Of the screens below only user verification
+  // draws that footer, and it is read by its rows.
+  const asked = bottom.some((line) => CODEX_ASKED_FOOTER.test(line))
+  // Below the last composer row: Codex draws each of these in its composer's place, or under the composer it draws
+  // while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's words above it are the
+  // conversation's.
+  const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
+  // Its blank rows dropped once: a pane under a short screen is mostly blank rows, each tried against every line
+  // of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of the update prompt 256 → 110 µs).
+  const kind = waitingScreen(lines.slice(composer + 1).filter(line => line.trim()), asked)
+  // A live composer under them is a draft quoting them, its further rows two columns in under its `›`.
+  return kind && composerState(capture) === 'absent' ? kind : null
+}
+
+/** Which screen that waits on the person these lines (none blank) are, each by any two of its own lines: a pane under
+ *  70 columns wraps a title, a short one cuts it off, and one line alone may be a line of the conversation (#5623).
+ *  One of them is among the last four lines, its rows or footer: with no live composer the last `›` row is the
+ *  person's message in the history, so the agent's reply under it, quoting a screen, comes before the view Codex
+ *  draws at the bottom. */
+function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
+  const last = below.slice(-4)
+  const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
+    && own.some(line => last.some(text => line.test(text)))
+  // Two rows that two other views share one each (an MCP approval's `Cancel this request`, the usage-reset popup's
+  // `Try again`), or that a message or reply over a view may hold loose, name a screen only as its own list: the
+  // first directly over the second, and under them no more than the footer, which wraps at 40 columns.
+  const rows = ([first, second]: RegExp[]) => below.some((text, at) =>
+    at >= below.length - 4 && first.test(text) && second.test(below[at + 1] ?? ''))
+  if (rows(USER_VERIFICATION_ROWS)) return 'verify'
+  if (asked) return null
+  if (anyTwo(USER_VERIFICATION_WAITING)) return 'verify'
+  if (anyTwo(TRUST_LINES)) return 'trust'
+  if (anyTwo(UPDATE_LINES)) return 'update'
+  if (anyTwo(MIGRATION_LINES) || anyTwo(REQUIRED_MIGRATION_LINES) || anyTwo(RATE_LIMIT_NUDGE_LINES)) return 'model'
+  if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
+  if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
+  if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
   return null
 }
 /** The header of Codex's pager over the whole pane, its top row: its transcript (ctrl+t) when it is not
@@ -55,13 +92,120 @@ const CODEX_PAGER_HEADER = /^\/ T R A N S C R I P T(?: \/)*\s*$/
  *  chat_composer/history_search.rs) and through its transcript (`Find: …`, transcript_view/search.rs). */
 const CODEX_SEARCH_FOOTER = /^\s*(?:reverse-i-search:|Find: )/
 
-/** Codex's trust question, as 0.160 words it (onboarding/trust_directory.rs) and as 0.147 did, and 0.165's screen for a folder
- *  its config names untrusted ("Open restricted"), which waited for a person as unseen as the question did (task #3009). */
-const CODEX_TRUST_QUESTION = /Trust this folder\? Codex can read, edit, and run files here|Do you trust the contents of this directory\?|Config, hooks, and exec policies from untrusted folders/
-const CODEX_TRUST_ROW = /^\s*[›>]?\s*1\. (?:Trust and continue|Yes, continue|Open restricted|Open existing task)\s*$/
+/** An approval's footer (bottom_pane/approval_overlay.rs) and a question's, request_user_input's and an MCP server's
+ *  (`enter to submit answer`, `enter to submit | esc to cancel`), at rust-v0.178.0. */
+const CODEX_ASKED_FOOTER = /^\s*Press enter to confirm or esc to cancel\b|\benter to submit\b/
 
-/** Codex's update prompt (update_prompt.rs): its first row runs the update. */
-const CODEX_UPDATE_ROW = /^\s*[›>]?\s*1\. Update now \(runs /
+/** A row of a Codex list, whole: its `›` (`>` in onboarding) and number, or neither when it is disabled, then its
+ *  label, and its description two spaces or more after it. */
+const row = (label: string) => new RegExp(`^\\s*(?:[›>]\\s*)?(?:\\d+\\.\\s*)?${label}(?:\\s{2,}\\S.*)?\\s*$`)
+/** A row whose label a narrow pane wraps, by its start. */
+const rowStart = (label: string) => new RegExp(`^\\s*(?:[›>]\\s*)?(?:\\d+\\.\\s*)?${label}`)
+
+/** Codex's trust question, as 0.160 words it (onboarding/trust_directory.rs) and as 0.147 did, and 0.165's screen for a
+ *  folder its config names untrusted ("Open restricted"), which waited for a person as unseen as the question did (task
+ *  #3009): the question and its first row. */
+const TRUST_LINES = [
+  new RegExp(['Trust this folder\\? Codex can read, edit, and run files here',
+    'Do you trust the contents of this directory\\?',
+    'Config, hooks, and exec policies from untrusted folders'].join('|')),
+  /^\s*[›>]?\s*1\. (?:Trust and continue|Yes, continue|Open restricted|Open existing task)\s*$/,
+]
+/** The update prompt (update_prompt.rs, rust-v0.178.0): `Update available · <from> → <to>`, its release notes, the row
+ *  that runs the update, its last row and its footer. */
+const UPDATE_LINES = [
+  /^\s*Update available\b/,
+  /^\s*Release notes:/,
+  rowStart('Update now \\(runs '),
+  row('Skip until next version'),
+  /^\s*enter continue · esc skip\s*$/,
+]
+/** The model migration's footer: `⌃c` on a Mac, `^c` on Linux, `ctrl+c` on Windows (key_hint.rs), and `confirm` with
+ *  rows, `continue` when the switch is required (model_migration.rs, rust-v0.178.0). */
+const MIGRATION_FOOTER = /^\s*enter\/esc (?:confirm|continue) · (?:⌃|\^|ctrl ?\+ ?)c quit\s*$/
+/** The migration a newer model offers (model_migration.rs): its heading and body when the server sends no markdown of
+ *  its own, its two rows and its footer. */
+const MIGRATION_LINES = [
+  /^\s*Codex just got an upgrade\. Introducing\b/,
+  /^\s*We recommend switching from \S+ to \S+\.\s*$/,
+  /^\s*You can continue using \S+ if you prefer\.\s*$/,
+  row('Try new model'),
+  row('Use existing model'),
+  MIGRATION_FOOTER,
+]
+/** The switch a retired model requires (app/startup_prompts.rs, drawn by model_migration.rs with no rows):
+ *  `GPT-5.4 is no longer available`, `Codex now uses GPT-6 Sol in place of GPT-5.4. Switch to …`, and its footer. */
+const REQUIRED_MIGRATION_LINES = [
+  /^\s*\S.* is no longer (?:available|offered in Codex)\s*$/,
+  /^\s*Codex now uses \S.* in place of\b/,
+  MIGRATION_FOOTER,
+]
+/** The nudge near a rate limit, after a turn (chatwidget/rate_limits.rs, rust-v0.178.0): its title, its question, its
+ *  two rows that keep the model, and a description a pane under 80 columns drops. `Switch to …` alone is any
+ *  reply's. */
+const RATE_LIMIT_NUDGE_LINES = [
+  /^\s*Approaching rate limits\s*$/,
+  /^\s*Switch to \S+ for lower credit usage\?\s*$/,
+  row('Keep current model'),
+  rowStart('Keep current model \\(never show again\\)'),
+  /\bHide future rate limit reminders\b/,
+]
+/** Sign-in (onboarding/auth.rs, rust-v0.178.0): its heading, `Choose how you want to use Codex.` while the Bedrock,
+ *  Google Cloud and gateway wizards are on (0.178.0's default), else the paid-plan one; its rows and their
+ *  descriptions. */
+const SIGN_IN_LINES = [
+  /^\s*Choose how you want to use Codex\.\s*$/,
+  /^\s*Sign in with ChatGPT to use Codex as part of your paid plan\b/,
+  row('Sign in with ChatGPT'),
+  row('Sign in with Device Code'),
+  row('Sign in another way'),
+  /^\s*Usage included with Plus, Pro\b/,
+  /^\s*Sign in from another device with a one-time code\s*$/,
+  /^\s*Use an API key or another provider\s*$/,
+]
+/** User verification, a plugin's request (bottom_pane/user_verification.rs, rust-v0.178.0), its title and body the
+ *  plugin's: its two rows, numbered, their keys as the keymap names them; and once Verify starts the computer's Touch
+ *  ID check, the view that waits on it, with no rows. */
+const USER_VERIFICATION_ROWS = [
+  /^\s*(?:›\s*)?1\.\s*Verify and approve(?: \(\S+\))?\s*$/,
+  /^\s*(?:›\s*)?2\.\s*Cancel this request(?: \(\S+\))?\s*$/,
+]
+const USER_VERIFICATION_WAITING = [/^\s*Waiting for verification…\s*$/, /^\s*Press \S+ to cancel this request\s*$/]
+/** The background server's mismatch (daemon_recovery.rs, rust-v0.178.0), which draws no footer: its two titles, its
+ *  body, and its rows, the restart row unnumbered and `(disabled)` when Codex does not manage the server or a restart
+ *  cannot mend it. */
+const DAEMON_LINES = [
+  /^\s*(?:Background server has incompatible feature settings|Cannot use the background server)\s*$/,
+  /^\s*These settings persist and can disable functionality\b/,
+  /^\s*Restart will use these shared feature settings:\s*$/,
+  row('Run without daemon this time'),
+  row('Restart with these settings(?: \\((?:recommended|disabled)\\))?'),
+]
+/** The failed reconnect to the background server, mid-session (chatwidget/reconnect.rs, rust-v0.178.0), by its two
+ *  rows, numbered and with no description, as a pane that cuts its title and subtitle still draws them. `Try again`
+ *  alone is the usage-reset popup's too (chatwidget/usage.rs), `Exit` with a description is the quit confirm's
+ *  (app/input.rs). */
+const RECONNECT_ROWS = [/^\s*(?:›\s*)?1\.\s*Try again\s*$/, /^\s*(?:›\s*)?2\.\s*Exit\s*$/]
+/** Codex's page on its Windows sandbox, which both sandbox prompts link: alone on its line, or after `Learn more`. */
+const SANDBOX_LINK = /^\s*(?:Learn more )?<https:\/\/developers\.openai\.com\/codex\/windows>\s*$/
+/** The Windows sandbox's setup (chatwidget/windows_sandbox_prompts.rs, rust-v0.178.0): its title, or its organization's
+ *  when the default sandbox is required, its link and its two setup rows, one dropped by a policy. */
+const SANDBOX_LINES = [
+  /^\s*Set up the Codex agent sandbox to protect your files\b/,
+  /^\s*Your organization requires the default Codex agent sandbox to continue\./,
+  SANDBOX_LINK,
+  rowStart('Set up default sandbox\\b'),
+  rowStart('Use non-admin sandbox\\b'),
+]
+/** The same file's prompt once the admin setup failed. */
+const SANDBOX_FALLBACK_LINES = [
+  /^\s*Couldn't set up your sandbox with Administrator\b/,
+  /^\s*You can still use Codex in a non-admin sandbox\./,
+  /^\s*Your organization requires the default sandbox before Codex can continue\./,
+  SANDBOX_LINK,
+  row('Try setting up admin sandbox again'),
+  row('Use Codex with non-admin sandbox'),
+]
 
 const CODEX_TRANSCRIPT_BROWSING = /^\s*Browsing(?: transcript)?(?:\s+·|\s*$)/m
 

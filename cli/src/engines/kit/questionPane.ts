@@ -472,21 +472,30 @@ function dialogAbove(lines: string[], start: number, footer: number): string {
 /**
  * A dialog that asks to RUN or CHANGE something (an approval), whichever parser read it: a framed
  * permission prompt, or a footer dialog whose first row approves, whose rows include a rejection, and
- * which names a command (`$ …`), asks "would you like to run / make …", or carries the title Hermes or
- * Copilot gives an approval that boxes its command with neither: Hermes's `Dangerous Command`, Copilot's
- * `Copilot is attempting to access the following URL:` (words read from lib/__fixtures__/permission-hermes.txt
- * and permission-copilot.txt). What the pair's floor treats as a permission prompt (pair/classify.ts), the
- * screen's `permission_open`, and a question's `permission` notice. A title more than 12 lines above the rows
- * is out of the dialog, so a rule that must never miss an approval also asks offersApproval
+ * which declines by an engine's decline row (`DECLINE_ACTION_RE`), names a command (`$ …`), asks "would you like
+ * to run / make …", or carries the title Hermes or Copilot gives an approval that boxes its command with neither:
+ * Hermes's `Dangerous Command`, Copilot's `Copilot is attempting to access the following URL:` (words read from
+ * lib/__fixtures__/permission-hermes.txt and permission-copilot.txt). What the pair's floor treats as a permission
+ * prompt (pair/classify.ts), the screen's `permission_open`, and a question's `permission` notice. A title more than
+ * 12 lines above the rows is out of the dialog, so a rule that must never miss an approval also asks offersApproval
  * (lib/questionController.ts `keepsIdByWords`).
  */
 export function isApprovalDialog(view: QuestionView): boolean {
   if (view.permission) return true
   if (!offersApproval(view.rows)) return false
+  if (view.rows.some((row) => DECLINE_ACTION_RE.test(row.label))) return true
   const text = view.dialog ?? view.question
   return /(^|\n)\s*\$ /.test(text) || /would you like to (run|make|apply|execute|edit|write)/i.test(text)
     || /(^|\n)\W*Dangerous Command\b/.test(text) || /\bis attempting to [^:\n]{0,60}:/i.test(text)
 }
+
+/** The row by which an engine declines an action it asked to take, `No, and tell <engine> what to do differently`,
+ *  which Claude Code and Copilot draw too. Every approval Codex draws (a command, edits, network access, input to a
+ *  terminal) ends on it, a request for permissions on `No, continue without permissions` (0.178.0 captures, #5623).
+ *  Codex's titles vary (`Do you want to approve network access…`, `Would you like to send input…`, `…grant these
+ *  permissions?`) and sit above the reason the model wrote, which at 60 columns pushes the title past the 12 lines
+ *  read above the rows; the rows are always on screen. */
+const DECLINE_ACTION_RE = /^no, (and tell \S+ what to do differently|continue without permissions)\b/i
 
 /** Match an answer to a row. The device stores option labels in an 80-byte buffer, so a long label comes
  *  back truncated — prefix matches count, in both directions. */

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,11 +26,17 @@ import {
   CLAUDE_PROMPT, CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_EMPTY, CLAUDE_REWIND_LIST, CLAUDE_REWIND_LIST_MESSAGE_FOCUSED,
   CODEX_BROWSING_FULLSCREEN, CODEX_BROWSING_SCROLLBACK, CODEX_PROMPT,
 } from './__fixtures__/rewindPickers.js'
-import { CLAUDE_HISTORY_SEARCH, CLAUDE_TRUST_PROMPT, CODEX_TRANSCRIPT_FIND, CODEX_TRANSCRIPT_OVERLAY, CODEX_UPDATE_PROMPT } from './__fixtures__/takeoverScreens.js'
+import {
+  CLAUDE_HISTORY_SEARCH, CLAUDE_TRUST_PROMPT, CODEX_TRANSCRIPT_FIND, CODEX_TRANSCRIPT_OVERLAY,
+} from './__fixtures__/takeoverScreens.js'
 import {
   CODEX_0160_ADVANCED, CODEX_0160_ALL_MODELS, CODEX_0160_ALL_MODELS_REFRESHED, CODEX_0160_ALL_MODELS_SPACED, CODEX_0160_COMPOSER, CODEX_0160_QUICK_MENU,
   CODEX_0160_REASONING, CODEX_0160_REASONING_SPACED, CODEX_0160_RESERVE, CODEX_0160_RESERVE_REASONING,
 } from './__fixtures__/codexModelPickers.js'
+
+/** Codex 0.178.0's update prompt, as captured (#5623). */
+const UPDATE_0178 =
+  readFileSync(new URL('../engines/codex/__fixtures__/update-prompt-0.178.0-100x30.txt', import.meta.url), 'utf8')
 
 /**
  * Codex's own catalog, where the controller reads the display names its picker shows. Every Codex
@@ -127,7 +134,7 @@ describe('runtime pane parsing', () => {
     expect(paneModal('codex', CODEX_TRANSCRIPT_FIND)).toBe('search')
     expect(inspectRuntimePane('claude', CLAUDE_HISTORY_SEARCH)).toMatchObject({ dialog: true, idle: false })
     expect(paneModal('codex', CODEX_TRANSCRIPT_OVERLAY)).toBe('transcript')
-    expect(paneModal('codex', CODEX_UPDATE_PROMPT)).toBe('update')
+    expect(paneModal('codex', UPDATE_0178)).toBe('update')
     expect(paneModal('claude', CLAUDE_TRUST_PROMPT)).toBe('trust')
     // Codex browsing its transcript in its scrollback mode draws the same header: a rewind picker still.
     expect(paneModal('codex', CODEX_BROWSING_SCROLLBACK)).toBe('rewind')

@@ -80,78 +80,83 @@ class AboutTimBox extends StatelessWidget {
             key: const ValueKey('about-tim'),
             width: 560,
             constraints: const BoxConstraints(minHeight: 460),
-            decoration: BoxDecoration(
+            // The box is its own Material: `showAppDialog` puts it straight on
+            // the app, where Flutter's fallback text style draws every line
+            // with a yellow double underline (#5654), and the ×'s ink needs
+            // one to draw on.
+            child: Material(
               color: ground,
               borderRadius: BorderRadius.circular(grid.AppCard.radius),
-            ),
-            // Centred both ways, each line on its own, as Vim centres its screen.
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 32,
-                    vertical: 28,
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Already rounded with transparent corners: no clip.
-                      Image.asset(
-                        'assets/app_icon.png',
-                        width: 72,
-                        height: 72,
-                        filterQuality: FilterQuality.medium,
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'TIM - Tmux IMproved',
-                        style: _mono(title, weight: FontWeight.bold),
-                      ),
-                      blank,
-                      Text('version $version', style: body),
-                      Text('by autonomous.ai', style: body),
-                      Text(
-                        'Tim runs your coding agents side by side',
-                        style: body,
-                      ),
-                      blank,
-                      Text(
-                        'Your agents, your computer, your logins.',
-                        style: body,
-                      ),
-                      blank,
-                      _rows(table, body),
-                      blank,
-                      Text(
-                        '© 2026 autonomous.ai. All rights reserved.',
-                        style: _mono(copyright, size: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  // A dialog's close (`DesktopDialogHeader`), here in the dark
-                  // theme around it.
-                  child: IconButton(
-                    key: const ValueKey('about-tim-close'),
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.of(context).maybePop(),
-                    icon: const Icon(AppIcons.close, size: 16),
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
+              // Centred both ways, each line on its own, as Vim centres its
+              // screen.
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 32,
+                      vertical: 28,
                     ),
-                    padding: const EdgeInsets.all(8),
-                    visualDensity: VisualDensity.standard,
-                    style: const ButtonStyle(
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Already rounded with transparent corners: no clip.
+                        Image.asset(
+                          'assets/app_icon.png',
+                          width: 72,
+                          height: 72,
+                          filterQuality: FilterQuality.medium,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'TIM - Tmux IMproved',
+                          style: _mono(title, weight: FontWeight.bold),
+                        ),
+                        blank,
+                        Text('version $version', style: body),
+                        Text('by autonomous.ai', style: body),
+                        Text(
+                          'Tim runs your coding agents side by side',
+                          style: body,
+                        ),
+                        blank,
+                        Text(
+                          'Your agents, your computer, your logins.',
+                          style: body,
+                        ),
+                        blank,
+                        _rows(table, body),
+                        blank,
+                        Text(
+                          '© 2026 autonomous.ai. All rights reserved.',
+                          style: _mono(copyright, size: 11),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    // A dialog's close (`DesktopDialogHeader`), here in the dark
+                    // theme around it.
+                    child: IconButton(
+                      key: const ValueKey('about-tim-close'),
+                      tooltip: 'Close',
+                      onPressed: () => Navigator.of(context).maybePop(),
+                      icon: const Icon(AppIcons.close, size: 16),
+                      constraints: const BoxConstraints.tightFor(
+                        width: 32,
+                        height: 32,
+                      ),
+                      padding: const EdgeInsets.all(8),
+                      visualDensity: VisualDensity.standard,
+                      style: const ButtonStyle(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
