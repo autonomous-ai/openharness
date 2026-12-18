@@ -756,8 +756,9 @@ export function createSwitcher(deps: SwitchDeps): {
 
 - **Files:** `src/accounts/folders.ts`, `folders.spec.ts`; `src/config/harnessHome.ts` (the [core
   line](#lines-in-core-files)), `harnessHome.spec.ts`.
-- **Consumes:** `CoreDoor.link`; `AccountStore.add` and `remove`; `prepareSetup`; `createIdentities`; `engineRunner`
-  (`lib/engineCommand.ts`) for the logout: it starts an engine hidden, gives up waiting at its time and never ends one.
+- **Consumes:** `CoreDoor.link` and `endSignIn`; `AccountStore.add` and `remove`; `prepareSetup`; `createIdentities`;
+  `engineRunner` (`lib/engineCommand.ts`) for the logout: it starts an engine hidden, gives up waiting at its time and
+  never ends one.
 - **Produces:**
 
 ```ts
@@ -772,8 +773,11 @@ export function createFolders(deps): {
 }
 ```
 
-- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 30 s. What it
-  says is not taken: the identity is asked afresh, and only `out` removes the account.
+- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 30 s, with no name
+  of `CLAUDE_ENV` in its environment. What it says is not taken: the identity is asked afresh, and `out` removes the
+  account. With a key, in the shell or in the folder's settings, it never says `out`: then `apiKey` removes it too, if the
+  logout ended with 0. `in` and `unknown` keep it, whatever the logout said. A folder that is gone needs no logout. Every
+  sign-in into the folder is ended first, and its process is gone, before the logout starts.
 - **Red:** `make` takes the next free folder under `claude-profiles/` (Codex: `codex-profiles/`), links it and prepares
   the setup; no engine is started · the same `creationId` twice, also both at once: one folder, one account · a link
   that fails leaves no folder: `FAILED` · the 33rd account is `TOO_MANY` · a `\\wsl$\` or `\\wsl.localhost\` path is
@@ -781,7 +785,9 @@ export function createFolders(deps): {
   its id · Harness-made: logout under that folder and no other, then marked removed, every file still there and the
   folder offered again under `Add account`; the person's: marked removed, no logout · a logout that hangs, or exits 0
   with the folder still signed in: `SIGN_OUT_FAILED` once its time is over, and the account stays; one that exits 1 with
-  the folder signed out: removed · the account in use removed: System default · no output of the engine's in the log.
+  the folder signed out: removed · a key in the shell, and one in the folder's `settings.json`: removed after a logout that
+  exits 0, `SIGN_OUT_FAILED` after one that exits 1 · a login finished after the remove was asked: nobody is signed in
+  there · the account in use removed: System default · no output of the engine's in the log.
 - **Depends on:** 2.2, 2.3, 2.10, 2.11, 2.12. **Effort:** high.
 
 ### Task 2.26: Cancel a sign-in (before 2.25)
