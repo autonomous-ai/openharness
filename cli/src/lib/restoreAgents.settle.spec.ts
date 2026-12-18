@@ -264,11 +264,15 @@ describe.each(['claude', 'codex'] as const)('a home still pending: %s', name => 
     })
 
   it('a pane with no engine leaves it stopped in its own home, and starts nothing', async () => {
-    const agentId = await underway(), never = launches()
-    const w = watch({ ...never, probeProcess: async () => null, paneState: async () => ({ dead: false, engineExit: 1 }) })
+    await underway()
+    const never = launches(), ended = gate()
+    const retainStopped = vi.fn(async (_row: RegisteredSession) => { ended.open(); return { state: 'confirmed' as const, entry: null } })
+    const w = watch({ ...never, retainStopped, probeProcess: async () => null, paneState: async () => ({ dead: false, engineExit: 1 }) })
     await restoreAgents(w.deps)
-    await w.finished
-    expect(registry.byAgent(agentId)).toMatchObject({ ...inHome(own(), at(home)), sessionId: id, launch: { state: 'failed', error: 'RESUME_FAILED' } })
+    await Promise.race([ended.reached, w.finished])
+    // With no process on it, a row left failed could be neither restarted nor resumed.
+    expect(retainStopped).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...inHome(own(), at(home)), sessionId: id,
+      launch: expect.objectContaining({ state: 'failed', error: 'RESUME_FAILED' }) }), true, expect.anything())
     for (const launched of Object.values(never)) expect(launched).not.toHaveBeenCalled()
   })
 

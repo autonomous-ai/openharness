@@ -247,6 +247,17 @@ describe('a restart into another home whose core stops in between', () => {
     await goesOn(m, 'a', { launches: launchesSoFar + 1, shells })
   }
 
+  it.each(engines)('%s: killed once the old engine is stopped, before the new one is started: stopped, and opened again in the home it was in', async (engine) => {
+    const m = await moving(engine)
+    m.gate.arm('before', 'respawn')
+    await ask(m)
+    await m.gate.held()
+    pendingOnDisk(m)
+    expect(await enginesRunning(m.d)).toBe(0)
+    await killCore(m)()
+    await opensWhereItWas(m, 1, 1)
+  })
+
   it.each(engines)('%s: killed while the new engine is starting: its first hook settles it in the new home', async (engine) => {
     const m = await moving(engine)
     const starting = engineGate(m, 'startup')
