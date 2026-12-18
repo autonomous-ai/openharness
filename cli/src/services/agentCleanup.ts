@@ -350,15 +350,18 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     }
   }
   /** Closes the harnesses here that a starter on another computer started before it stopped, as [stops] say: by each
-   *  one's latest line, which names its starter, and this computer's own record of which the person typed into. */
-  const closeStoppedElsewhere = async (stops: readonly StarterStop[]): Promise<void> => {
-    if (!stops.length) return
+   *  one's latest line, which names its starter, and this computer's own record of which the person typed into. False:
+   *  the core could not say which harnesses live, and nothing was closed or marked. */
+  const closeStoppedElsewhere = async (stops: readonly StarterStop[]): Promise<boolean> => {
+    if (!stops.length) return true
     const stoppedAt = new Map(stops.map((stop) => [starterKey(stop), stop.at]))
     const latest = new Map(new Ledger(ledgerPath(core.dataDir)).latestLines().map((line) => [line.child.agentId, line]))
+    let blind = false
     await closeTrying(STARTER_CLOSED_ELSEWHERE, async (attempt) => {
       // A core that cannot say marks nothing, and the minute look passes again.
       if (!(await refresh())) {
         startersSeen = null
+        if (attempt === 1) blind = true
         return null
       }
       if (attempt === 1) for (const stop of stops) markHandled(stop)
@@ -370,6 +373,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
         return !!line && line.at < (stoppedAt.get(starterKey(line.by)) ?? 0)
       })
     })
+    return !blind
   }
   /** One read of the starters file: the stops not handled yet close what their starters started here. */
   const pass = async (): Promise<void> => {
@@ -525,19 +529,22 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     return true
   }
   /** Asks each of [computers] which of its starters stopped, one at a time, each waited for ACROSS_MS: what it says
-   *  stopped closes as a told stop does, at the time it gave. One not reached is asked again at the next look while
-   *  looks are left. One line, by kind. */
+   *  stopped closes as a told stop does, at the time it gave. One not reached, or whose answer the core could not say
+   *  which harnesses live to close by, is asked again at the next look while looks are left: set only once this ask
+   *  is done, so no look asks beside it. One line, by kind. */
   const askWhichStopped = async (computers: ReadonlyArray<[string, Set<string>]>, again: boolean): Promise<void> => {
     const stops: StarterStop[] = []
     const reaches: Reach[] = []
-    for (const [machineId, ids] of computers) {
+    for (const [machineId, asked] of computers) {
       try {
-        const answer = await ask(machineId, { action: 'starters_live', agentIds: [...ids] }, ACROSS_MS)
+        const answer = await ask(machineId, { action: 'starters_live', agentIds: [...asked] }, ACROSS_MS)
         if (!Array.isArray(answer.stopped)) {
           reaches.push({ refused: 'INVALID_RESPONSE' })
           continue
         }
         reaches.push('answered')
+        // A copy: the same starters are asked again when the core cannot close by this answer.
+        const ids = new Set(asked)
         for (const entry of answer.stopped) {
           // Only a starter asked of that computer, once, at a time it gave: what it says of any other closes nothing.
           const stop = typeof entry === 'object' ? starterStopOf({ ...entry, machineId }) : null
@@ -547,9 +554,15 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
         reaches.push(reachOf(error))
       }
     }
-    unreached = looksLeft > 0 ? computers.filter((_, i) => reaches[i] === 'unreachable') : []
     log(`[agent-cleanup] asked ${computers.length} other computer${computers.length === 1 ? '' : 's'}${again ? ' again' : ''} which starters stopped: ${stops.length} stopped${unanswered(reaches)}`)
-    await closeStoppedElsewhere(stops)
+    let closed = false
+    try {
+      closed = await closeStoppedElsewhere(stops)
+    } finally {
+      const notClosed = new Set(closed ? [] : stops.map((stop) => stop.machineId))
+      unreached = looksLeft > 0 ? computers.filter(([machineId], i) => reaches[i] === 'unreachable' || notClosed.has(machineId)) : []
+    }
+    if (!closed) log(`[agent-cleanup] closed nothing for ${stops.length} stopped starter${stops.length === 1 ? '' : 's'}; the core did not say which harnesses live`)
   }
   /** At a look, the computers the start's ask did not reach, until each answers or its looks have passed. */
   const askAgain = async (): Promise<void> => {
