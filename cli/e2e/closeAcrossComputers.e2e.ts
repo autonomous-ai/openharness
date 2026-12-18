@@ -65,7 +65,19 @@ describe('closing an agent closes what it started on another computer, end to en
   const start = async (starter: Agent, name: string): Promise<Agent> => {
     const started = await harness(fleet.a.daemon, String(starter.tmuxPane), ['new', 'claude', name, '--machine', 'machine-b', '--name', name, '--', `hello ${name}`])
     expect(started.code, started.out + started.err).toBe(0)
-    return until(`${name} to run on B`, async () => (await list(onB)).find((agent) => agent.name === name && agent.status === 'active') ?? null, 60_000, 500)
+    const child = await until(`${name} to run on B`, async () => (await list(onB)).find((agent) => agent.name === name && agent.status === 'active' && agent.sessionId) ?? null, 60_000, 500)
+    // A row is active from its pane's open, before its start is recorded on B (`started`): a B stopped in between keeps
+    // no line of who started it (run 50343798297 stopped B 59 ms into the create). Wait for B's own line.
+    await until(`B to record who started ${name}`, () => startedOnB(child.id) || null, 30_000, 250)
+    return child
+  }
+  /** Whether B's ledger names a starter on A for [agentId] (agentClient/ledger.ts, `agent-client/started.jsonl`). */
+  const startedOnB = (agentId: string): boolean => {
+    try {
+      return readFileSync(join(fleet.b.daemon.dataDir, 'agent-client', 'started.jsonl'), 'utf8').split('\n').some((line) => {
+        try { const row = JSON.parse(line); return row.child?.agentId === agentId && row.by?.machineId === fleet.a.machineId } catch { return false }
+      })
+    } catch { return false }
   }
   const stateOnB = async (agent: Agent) => (await list(onB)).find((each) => each.id === agent.id)?.status
   /** [agent] closed on A as a pane's close does (`agent_close`). */
