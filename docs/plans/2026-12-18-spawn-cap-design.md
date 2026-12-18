@@ -60,7 +60,7 @@ In a tab this account shares, every harness of the account in it is shared with 
 a new harness in front of other people with no one asked. The apps share one into another account's tab only when a person
 puts it there.
 
-**My pick:** `--tab` refuses a tab shared with another account, either way round, unless the caller is in it. The messages
+So `--tab` refuses a tab shared with another account, either way round, unless the caller is in it (Leader01, 2026-12-18). The messages
 service's `shares` answer says which those are. If it fails, `--tab` is refused; Agent Messages off means no tab is shared.
 
 ## The core's watch bounds
@@ -76,6 +76,35 @@ core review.
   computer without `--tab`, what is left is depth and the rate: up to 120 starts an hour from one agent, with no total.
 - Starts made together can pass the check before their panes are on the desk. The extra ones run, and are in ⌘O.
 
+## Design (docs/feature-design-rules.md)
+
+The one new write is `--tab`'s `pane.add` to the account's desk. The desk, its route and its rules are unchanged.
+
+1. **Growth.** No new kind of record. A pane is the desk's own: added once for each tab, computer and harness, at most 128 a
+   tab and 24 tabs. It leaves as today, when it is closed in an app or the tab is. The pending line's tab id is in the ledger,
+   whose two files of 2 MB are the bound, and the line is asked after for 30 minutes.
+2. **Concurrency.** The backend locks the account's desk by its revision and replays a write that lost a race. `pane.add`
+   twice is once, so a retry is safe. The cap is the backend's: the CLI's check before the start is early, not final, and the
+   write's answer decides.
+3. **Read cost.** One desk read for each start: a few KB here (7 tabs), about 1.4 MB for the fullest desk the route takes.
+   `--tab` adds one write, whose answer is the desk again, and one `shares` read on this computer.
+4. **Scale.** The start rate bounds it: 20 starts in 10 minutes from one agent are 20 reads and 20 writes. The backend's
+   limit for each person is the backstop. The desk route's own measures warn first.
+5. **Compatibility.** Every app shows a pane it did not add, as it does one added on another computer. An older CLI refuses
+   `--tab` as an unknown option and keeps its own limits. An older ledger reader ignores the extra field.
+6. **Migration and rollback.** None: no schema, no backend change. Rolled back, the panes stay ordinary panes.
+7. **Audience.** Who may write: the account signed in on this computer, through the daemon's local door with this user's
+   credential, as the apps do. An agent also needs the person's yes (`agents-start-agents`), checked before anything is read.
+   The desk is the account's alone; a tab shared with another account is refused (above). A refusal lists the account's tab
+   names to the agent that asked, and to no one else.
+8. **Identity.** The desk is the signed-in account's. Signed out, `--tab` is refused.
+9. **Failure.** Each refusal and each failed write is told to the caller in words, with the tab's name, and leaves one line in
+   the daemon's log: `[agent-start]` and a word from a fixed list (`TAB_FULL`, `TAB_UNKNOWN`, `TAB_DOUBLED`, `TAB_SHARED`,
+   `TABS_UNREADABLE`, `PANE_ADDED`, `PANE_NOT_ADDED`). No tab, harness or account, by name or id. The CLI has no log of its
+   own, so it asks the messages service, outside the core, which writes only words on that list. If that ask fails, the start
+   goes on. If the pane was not added, the harness runs and is in ⌘O, and the caller is told so.
+10. **Platforms.** macOS, Linux and Windows: the same local call the CLI makes for `harness settings`.
+
 ## Tests, failing first
 
 1. An agent with 60 live harnesses, on a computer with 200, starts one more.
@@ -86,6 +115,7 @@ core review.
 4. The desk unreadable: starts without `--tab`, refused with it.
 5. `DESK_MAX_PANES` equals the backend's number, and a change to `desk.ts` alone selects the CLI's suite.
 6. Depth and the rate refuse as before.
+7. Each outcome is logged by its word, and a word not on the list, or one from another computer, is refused.
 
 ## Order and platforms
 
