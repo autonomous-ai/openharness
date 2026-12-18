@@ -20866,7 +20866,7 @@ class AppNotifier extends ChangeNotifier {
     _deskRetry = null;
     // Acknowledged (or, on null, refused for good — the daemon lost its
     // session): these ops are no longer pending either way.
-    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
+    _deskSent(batch);
     final doc = DeskDoc.fromJson(raw);
     if (doc == null) {
       appLog.info(
@@ -20886,11 +20886,27 @@ class AppNotifier extends ChangeNotifier {
       for (final clone in tab.clones) clone.key,
   };
 
-  static Set<String> _clonesAddedBy(Iterable<Map<String, dynamic>> ops) => {
-    for (final op in ops)
-      if (op['op'] == 'clone.add')
+  /// The clones [ops] put in a tab and do not take off it again.
+  static Set<String> _clonesAddedBy(Iterable<Map<String, dynamic>> ops) {
+    final added = <(Object?, String)>{};
+    for (final op in ops) {
+      final at = (
+        op['tabId'],
         deskCloneKey('${op['machineId']}', '${op['creationId']}'),
-  };
+      );
+      if (op['op'] == 'clone.add') added.add(at);
+      if (op['op'] == 'clone.remove') added.remove(at);
+    }
+    return {for (final (_, clone) in added) clone};
+  }
+
+  /// [batch] leaves the queue: those ops themselves, not as many from its
+  /// front, for a read during the write may have taken some of them out
+  /// ([_keepCloneTiles]), and what queued behind them is not sent yet.
+  void _deskSent(List<Map<String, dynamic>> batch) {
+    final sent = Set<Map<String, dynamic>>.identity()..addAll(batch);
+    _desk.pending.removeWhere(sent.contains);
+  }
 
   /// The clone tiles [clones] (by key) are ones the desk did not take: each
   /// stays this window's for the run, for its clone runs on and its Cancel
@@ -20927,7 +20943,7 @@ class AppNotifier extends ChangeNotifier {
     List<Map<String, dynamic>> batch,
     int status,
   ) async {
-    _desk.pending.removeRange(0, batch.length.clamp(0, _desk.pending.length));
+    _deskSent(batch);
     _desk.failures = 0;
     _deskRetry?.cancel();
     _deskRetry = null;
