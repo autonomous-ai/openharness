@@ -173,7 +173,10 @@ describe('the Harness Pro\'s apps', () => {
     const pro = await plugged(desk, PRO)
     const named = features(pro)
     expect(named).toEqual(expect.arrayContaining(['apps.switch', 'question.tier', 'resync']))
-    expect(named.length).toBeLessThanOrEqual(11)
+    // The Pro's firmware reads none of the names past 16 (cable_features.c), so the bound is the firmware's, not
+    // today's count: a new feature that still fits must not fail here (#5643 added `ask`).
+    expect(named).toContain('ask')
+    expect(named.length).toBeLessThanOrEqual(16)
     const { ghostty: [g1] } = await threeAgents(d, pro)
     await showing(pro, 'every working 0', (apps) => apps.apps.every((a) => a.working === 0))
     let since = pro.messages.length
