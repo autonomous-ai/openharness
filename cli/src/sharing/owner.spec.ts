@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock, type MockInstance } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { b64e, newEphemeral, newIdentity } from '../lib/e2ee/core.js'
@@ -13,6 +13,7 @@ import { ControlHistoryStore, type ControlEnd } from './controlHistory.js'
 import { GuestStreams } from './guestStreams.js'
 import { INPUT_PIECE_BYTES } from './input.js'
 import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ } from './protocol.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import type { ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
@@ -396,18 +397,59 @@ describe('owner authority and read-only observation', () => {
     const S1 = '11111111-1111-4111-8111-111111111111', S2 = '22222222-2222-4222-8222-222222222222'
     const OPEN = { protocolVersion: 3, agentId: 'agent', cols: 80, rows: 24 }
     type Client = { id: string; cipher: ObserverCipher }
-    /** Share's tool connection as the daemon's side has it; each connection Share opens replaces it. */
-    let link: { daemon: ToolLinkHandlers; send: Mock; sendBinary: Mock; close: Mock }
+    /** A turn of the agent's transcript: `session_get {limit: 1}` pages one turn at a time, newest first
+     *  (lib/transcriptPages.ts), named by its cursor. */
+    type Turn = { cursor: string; events: Array<{ type: string; payload: Record<string, unknown> }> }
+    /** A tool connection Share opened, as the daemon's side has it. A chat line (chatLinks.ts) is answered here, and
+     *  what it carries is kept apart from the write guests' frames. */
+    type FakeLink = { daemon: ToolLinkHandlers; send: Mock; sendBinary: Mock; close: Mock; chat: boolean; watching: string[] }
+    const CHAT_LINE = new Set(['session_get', 'agents_watch'])
+    /** Every tool connection Share opened; `link` is the write guests' own, the last to carry a terminal frame. */
+    let links: FakeLink[], link: FakeLink
+    /** The daemon's transcript of each session, oldest turn first; the `session_get`s asked of it; and those held
+     *  until `release`. */
+    let sessions: Record<string, Turn[]>, asked: Array<Record<string, unknown>>, held: Array<() => void> | null
     let toolLink: Mock<NonNullable<ShareOwnerDeps['toolLink']>>, measure: Mock<NonNullable<ShareOwnerDeps['measure']>>
     let closeGuest: MockInstance<GuestStreams['closeGuest']>
     let history: ControlHistoryStore
+    /** The page the core answers (lib/transcriptPages.ts): the turn before `before`, else the newest. */
+    function pageOf(payload: Record<string, unknown>): Record<string, unknown> {
+      const turns = sessions[payload.sessionId as string] ?? []
+      const before = payload.before as string | undefined
+      const end = before === undefined ? turns.length : turns.findIndex(turn => turn.cursor === before)
+      if (end < 0) return { events: [], hasMore: false, oldestCursor: null, staleCursor: true }
+      if (end === 0) return { events: [], hasMore: false, oldestCursor: before ?? null }
+      const newest = turns[end - 1]
+      return { events: [...newest.events], hasMore: end > 1, oldestCursor: newest.cursor }
+    }
+    function answerChat(conn: FakeLink, type: string, { requestId, ...payload }: Record<string, unknown>) {
+      const answer = (result: Record<string, unknown>) => conn.daemon.frame(`${type}_result`, { ...result, requestId })
+      if (type === 'agents_watch') {
+        conn.watching = payload.agentIds as string[]
+        queueMicrotask(() => answer({ ok: true }))
+        return
+      }
+      asked.push(payload)
+      const go = () => answer(pageOf(payload))
+      if (held) held.push(go)
+      else queueMicrotask(go)
+    }
+    const release = () => { const waiting = held ?? []; held = null; for (const go of waiting) go() }
+    /** The connections write guests' streams went over: chat lines aside. */
+    const guestLinks = () => links.filter(l => !l.chat)
     beforeEach(async () => {
       await owner.stop()
+      links = []; sessions = { s: [] }; asked = []; held = null
       toolLink = vi.fn(async (daemon: ToolLinkHandlers) => {
-        link = { daemon, close: vi.fn(),
-          send: vi.fn((type: string, payload: Record<string, unknown>) => { frames.push({ id: 'link', type, payload }); return true }),
-          sendBinary: vi.fn((bytes: Uint8Array) => { frames.push({ id: 'link', type: 'binary', payload: bytes }); return true }) }
-        return link
+        const conn: FakeLink = { daemon, close: vi.fn(), chat: false, watching: [],
+          send: vi.fn((type: string, payload: Record<string, unknown>) => {
+            if (CHAT_LINE.has(type)) { conn.chat = true; answerChat(conn, type, payload); return true }
+            link = conn
+            frames.push({ id: 'link', type, payload }); return true
+          }),
+          sendBinary: vi.fn((bytes: Uint8Array) => { link = conn; frames.push({ id: 'link', type: 'binary', payload: bytes }); return true }) }
+        links.push(conn)
+        return conn
       })
       measure = vi.fn()
       closeGuest = vi.spyOn(GuestStreams.prototype, 'closeGuest')
@@ -457,7 +499,7 @@ describe('owner authority and read-only observation', () => {
       expect(link.send.mock.calls).toEqual([
         ['terminal_open', expect.objectContaining({ ...guest, takeover: false })],
         ['terminal_open', expect.objectContaining({ ...guest, takeover: true })]])
-      expect(toolLink).toHaveBeenCalledTimes(1)
+      expect(guestLinks()).toHaveLength(1)
       expect(measure.mock.calls).toEqual([['guest_takeover']])
       // The daemon's answer reaches the guest under the guest's own request id; the read path opened nothing.
       link.daemon.frame('terminal_ready', { requestId: link.send.mock.calls[0][1].requestId, streamId: S1, readOnly: true })
@@ -475,7 +517,7 @@ describe('owner authority and read-only observation', () => {
       timeline(ken)
       await keystroke(ken, ready.payload.streamId)
       expect(timeline(ken)).toEqual([])
-      expect(toolLink).not.toHaveBeenCalled()
+      expect(guestLinks()).toEqual([])
       expect(opened[0].handle.writeRaw).not.toHaveBeenCalled()
     })
 
@@ -497,7 +539,7 @@ describe('owner authority and read-only observation', () => {
       await request(ken, 'terminal_open', { ...OPEN, requestId: 'watch', takeover: false })
       expect(read(ken)[0]).toMatchObject({ type: 'terminal_ready', payload: { requestId: 'watch', readOnly: true } })
       expect(opened).toHaveLength(1)
-      expect(toolLink).not.toHaveBeenCalled()
+      expect(guestLinks()).toEqual([])
     })
 
     it('routes a write guest\'s keys to its stream', async () => {
@@ -576,7 +618,7 @@ describe('owner authority and read-only observation', () => {
         expect(frames.at(-1)).toEqual({ id: client.id, type: 'observer_closed', payload: { reason: 'Invalid observer message', retry: false } })
       }
       expect(measure.mock.calls).toEqual(wrong.map(() => ['input_refused_outer']))
-      expect(toolLink).not.toHaveBeenCalled()
+      expect(guestLinks()).toEqual([])
     })
 
     it('refuses input from read, link and derived grants', async () => {
@@ -599,7 +641,7 @@ describe('owner authority and read-only observation', () => {
       await input(diego, 'terminal_open', { ...OPEN, agentId: 'other', requestId: 'other', takeover: true })
       expect(read(diego)).toEqual([{ type: 'terminal_error', payload: { requestId: 'other', code: 'VIEW_ONLY' } }])
       expect(measure.mock.calls).toEqual([...Array(9).fill(['input_refused_read']), ['input_refused_agent']])
-      expect(toolLink).not.toHaveBeenCalled()
+      expect(guestLinks()).toEqual([])
     })
 
     // Review Focus 3: a keystroke behind the owner's switch to Can view is refused, and control is taken back before the
@@ -688,7 +730,7 @@ describe('owner authority and read-only observation', () => {
       await removing
       expect(timeline(dana)).toEqual(['link terminal_close', 'terminal_closed WRITE_REMOVED', 'terminal_error VIEW_ONLY',
         'observer_closed'])
-      expect(toolLink).toHaveBeenCalledTimes(1)
+      expect(guestLinks()).toHaveLength(1)
     })
 
     it('gives write back when a switch to read fails', async () => {
@@ -806,7 +848,7 @@ describe('owner authority and read-only observation', () => {
       for (const type of ['terminal_alive', 'terminal_ack', 'terminal_resync', 'terminal_close']) await request(ken, type, { streamId })
       await keystroke(ken, streamId)
       await owner.receive(ken.id, 'observer_close', {})
-      expect(toolLink).not.toHaveBeenCalled()
+      expect(guestLinks()).toEqual([])
     })
 
     describe('control history', () => {
@@ -869,7 +911,7 @@ describe('owner authority and read-only observation', () => {
         expect(timeline(ken)).toEqual(['terminal_closed'])
         // The guest's next frame opens a new connection, and its next hold is a span of its own.
         await take(ken, S2)
-        expect(toolLink).toHaveBeenCalledTimes(2)
+        expect(guestLinks()).toHaveLength(2)
         expect(history.spans(ken.grant.id).map(span => span.end)).toEqual([null, 'disconnected'])
       })
 
@@ -974,6 +1016,292 @@ describe('owner authority and read-only observation', () => {
         expect(history.has('lost')).toBe(true)
         await vi.advanceTimersByTimeAsync(30_000)
         expect(history.has('lost')).toBe(false)
+      })
+    })
+
+    describe('a shared agent\'s chat (#5676)', () => {
+      type Event = { type: string; payload: Record<string, unknown> }
+      const turn = (cursor: string): Turn => ({ cursor, events: [{ type: 'user_message', payload: { content: `ask ${cursor}` } },
+        { type: 'text_delta', payload: { content: `answer ${cursor}` } }] })
+      /** The agent's session `s` gains [cursors]' turns. */
+      const add = (...cursors: string[]) => { sessions.s.push(...cursors.map(turn)) }
+      /** [cursors]' turns as a guest's Chat holds them. */
+      const of = (...cursors: string[]) => cursors.flatMap(cursor => [`ask ${cursor}`, `answer ${cursor}`])
+      const words = (events: Event[]) => events.map(event => event.type.startsWith('turn_') ? event.type : event.payload.content)
+      const WORKING = { agentId: 'agent', state: 'working' }
+      const EMPTY = { type: CHAT_PAGE, payload: { requestId: 'read', events: [], more: false } }
+      /** A Chat read, sealed as the guest's relay seals it, and every frame the guest got once Share answered it. */
+      async function chatRead(client: Client, payload: Record<string, unknown> = {}) {
+        await request(client, CHAT_READ, { requestId: 'read', agentId: 'agent', ...payload })
+        await vi.advanceTimersByTimeAsync(0)
+        return read(client)
+      }
+      const markOf = (email = 'ken@example.com') => store.all().find(g => g.recipientEmail === email)!.mark
+      /** The chat lines Share holds open. */
+      const openLines = () => links.filter(l => l.chat && !l.close.mock.calls.length)
+      /** The open chat line that watches the agent: the daemon tells the agent's turns on it. */
+      const watcher = () => openLines().find(l => l.watching.includes('agent'))!
+      /** An invitation as the store holds it before Share has marked it. */
+      const unmarked = (agentId = 'agent') => store.invite({ machineId: 'machine', agentId, recipientEmail: 'ken@example.com',
+        name: 'api', engine: 'codex', ownerPublicKey: b64e(identity.pub), expiresAt: new Date(Date.now() + 86400_000).toISOString() })
+
+      it('says chat in its welcome only with a tool connection; without one, a read is unavailable', async () => {
+        await invite()
+        await connect()
+        expect(frames.findLast(f => f.type === 'observer_welcome')!.payload).toMatchObject({ input: true, chat: true })
+        await owner.stop()
+        owner = new HarnessShareOwner({ ...deps, measure })
+        const ken = await connect('ken@example.com', 'observer:plain')
+        expect(frames.findLast(f => f.type === 'observer_welcome')!.payload).not.toHaveProperty('chat')
+        expect(await chatRead(ken)).toEqual([{ type: CHAT_PAGE, payload: { requestId: 'read', error: 'UNAVAILABLE' } }])
+        expect(measure.mock.calls).toEqual([['share_chat_refused']])
+      })
+
+      it('reads only the turns after the grant\'s mark, the one it was taken at left out', async () => {
+        add('c1', 'c2', 'c3')
+        await invite()
+        add('c4', 'c5')
+        const ken = await connect()
+        const [answer, ...rest] = await chatRead(ken)
+        expect(rest).toEqual([])
+        expect(answer).toEqual({ type: CHAT_PAGE, payload: { requestId: 'read', events: expect.any(Array), before: 'c4', more: false } })
+        expect(words(answer.payload.events)).toEqual(of('c4', 'c5'))
+        expect(measure.mock.calls).toEqual([['share_chat_read']])
+      })
+
+      it('refuses a link\'s viewer and another agent, in fixed words', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+        // As services/sharing.ts logs a measure.
+        measure.mockImplementation(name => { console.log(`[share] ${name}`) })
+        try {
+          await invite()
+          const { link: shared } = await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'public' }) as { link: { id: string } }
+          const viewer = await handshake('observer:link', shared.id, { linkId: shared.id, email: '' })
+          const ken = await connect()
+          expect(await chatRead(viewer)).toEqual([{ type: CHAT_PAGE, payload: { requestId: 'read', error: 'NOT_ALLOWED' } }])
+          expect(await chatRead(ken, { requestId: 'typed-request', agentId: 'typed-agent' }))
+            .toEqual([{ type: CHAT_PAGE, payload: { requestId: 'typed-request', error: 'NOT_ALLOWED' } }])
+          const lines = log.mock.calls.map(call => call.join(' '))
+          expect(lines).toEqual(['[share] share_chat_refused', '[share] chat NOT_ALLOWED', '[share] share_chat_refused',
+            '[share] chat NOT_ALLOWED'])
+          for (const line of lines) expect(line).toMatch(/^\[share\] (share_chat_(read|send|refused)|chat [A-Z_]+)$/)
+          expect(asked).toHaveLength(1)
+        } finally { log.mockRestore() }
+      })
+
+      // Review Focus 2: what a read finds is the guest's only while its grant is, as it was read under.
+      it('answers nothing to a read whose grant was removed while it waited', async () => {
+        add('c1')
+        await invite()
+        add('c2')
+        const ken = await connect()
+        held = []
+        await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(held).toHaveLength(1)
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([])
+        expect(openLines()).toEqual([])
+      })
+
+      it('drops a read that waited while its grant was removed and given again', async () => {
+        add('c1')
+        await invite()
+        add('c2')
+        const ken = await connect()
+        held = []
+        await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
+        await vi.advanceTimersByTimeAsync(0)
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        vi.setSystemTime(Date.now() + 1000)
+        const again = invite()
+        await vi.advanceTimersByTimeAsync(0)
+        release()
+        await again
+        await vi.advanceTimersByTimeAsync(0)
+        // The same invitation, marked afresh.
+        expect(store.all()).toEqual([expect.objectContaining({ id: ken.grant.id, mark: { sessionId: 's', cursor: 'c2' } })])
+        expect(read(ken)).toEqual([])
+        expect(openLines()).toEqual([])
+      })
+
+      // The store is the truth: a window whose grant ended and was given again before the clock saw it has a fresh mark,
+      // so it is answered and pushed nothing under the one it read by, and follows nothing until it reads again.
+      it('drops a read and the pushes made under a mark the grant no longer has', async () => {
+        const renew = () => {
+          store.revoke(ken.grant.id, 'machine', 'agent')
+          vi.setSystemTime(Date.now() + 1000)
+          return store.invite({ ...ken.grant, expiresAt: new Date(Date.now() + 86400_000).toISOString() })
+        }
+        add('c1')
+        await invite()
+        add('c2')
+        const ken = await connect()
+        held = []
+        await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
+        await vi.advanceTimersByTimeAsync(0)
+        renew()
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([])
+        expect(openLines()).toEqual([])
+        // Read again, it reads by the grant's new mark, and is followed.
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c2' })
+        add('c3')
+        watcher().daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([{ type: CHAT_EVENTS, payload: { agentId: 'agent',
+          events: [{ type: 'turn_started', payload: {} }, ...turn('c3').events] } }])
+        const line = watcher()
+        const again = renew()
+        store.marked(again.id, again.expiresAt, { sessionId: 's', cursor: 'c3' })
+        add('c4')
+        line.daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(read(ken)).toEqual([])
+        expect(openLines()).toEqual([])
+        const [page] = await chatRead(ken)
+        expect(words(page.payload.events)).toEqual(of('c4'))
+      })
+
+      it('takes a fresh grant\'s mark with one read as it is given, keeps it while it lives, and never publishes it', async () => {
+        add('c1', 'c2', 'c3')
+        await invite()
+        expect(asked).toEqual([{ sessionId: 's', limit: 1 }])
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c3' })
+        add('c4')
+        await invite()
+        await write()
+        expect(asked).toHaveLength(1)
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c3' })
+        // Removed and given again, the guest gets access afresh.
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: store.all()[0].id })
+        vi.setSystemTime(Date.now() + 1000)
+        await invite()
+        expect(asked).toHaveLength(2)
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c4' })
+        const bodies = publish.mock.calls.filter(([method]) => method === 'PUT').map(([, , body]) => body)
+        expect(bodies).toHaveLength(4)
+        for (const body of bodies) expect(body).not.toHaveProperty('mark')
+      })
+
+      it('marks the grants a shared tab\'s roster gives with one read of their agent', async () => {
+        const KEY = 'A'.repeat(43) + '=', TAB = 'a'.repeat(24)
+        add('c1')
+        rosters.mockResolvedValue({ accountId: 'bob', consent: new Set([`${TAB}\nmachine\nagent`]), rosters: [{ sharedTabId: TAB,
+          version: 2, name: 'Launch', owner: { accountId: 'alice', email: 'alice@example.com', machineId: 'alice-mac', machinePublicKey: KEY },
+          leader: null, members: ['bob', 'carol'].map(id => ({ accountId: id, email: `${id}@example.com`, name: id, acceptedAt: '2026-10-15T00:00:00.000Z' })),
+          harnesses: [{ accountId: 'bob', machineId: 'machine', machinePublicKey: KEY, agentId: 'agent', name: 'api', engine: 'codex' }],
+          invites: [] }] })
+        expect(await owner.manage('harness_share_rosters', {})).toEqual({ invited: 2, revoked: 0 })
+        expect(store.all().map(g => g.mark)).toEqual([{ sessionId: 's', cursor: 'c1' }, { sessionId: 's', cursor: 'c1' }])
+        expect(asked).toHaveLength(1)
+      })
+
+      it('marks a grant saved before Chat as Share starts', async () => {
+        add('c1', 'c2')
+        unmarked()
+        const file = join(root, 'grants.json')
+        writeFileSync(file, JSON.stringify(store.all().map(({ mark: _mark, ...old }) => old)))
+        await owner.stop()
+        store = new HarnessGrantStore(file)
+        owner = new HarnessShareOwner({ ...deps, grants: store, toolLink, measure })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c2' })
+      })
+
+      it('leaves unmarked a grant whose agent it cannot resolve, and marks it on its 30 s clock once it can', async () => {
+        add('c1')
+        unmarked('later')
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(asked).toEqual([])
+        expect(markOf()).toBeNull()
+        agents.set('later', { ...agents.get('agent')!, agentId: 'later' })
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+      })
+
+      it('marks a grant read with no mark yet, then pages it', async () => {
+        add('c1', 'c2')
+        unmarked()
+        const ken = await connect()
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c2' })
+        add('c3')
+        const [page] = await chatRead(ken)
+        expect(words(page.payload.events)).toEqual(of('c3'))
+      })
+
+      it('reads every turn of a session that was empty as the agent was shared (A5)', async () => {
+        await invite()
+        expect(markOf()).toEqual({ sessionId: 's', cursor: null })
+        add('c1', 'c2')
+        const ken = await connect()
+        const [page] = await chatRead(ken)
+        expect(page.payload).toEqual({ requestId: 'read', events: expect.any(Array), before: 'c1', more: false })
+        expect(words(page.payload.events)).toEqual(of('c1', 'c2'))
+      })
+
+      // A Codex agent binds its thread only once its first turn has started: a grant given in that moment finds no
+      // session, and that first turn may have begun before the grant (leader, 2026-12-18).
+      it('marks the session a grant that found none meets next at its newest turn, never at its start', async () => {
+        agents.get('agent')!.sessionId = ''
+        await invite()
+        expect(markOf()).toEqual({ sessionId: null, cursor: null })
+        expect(asked).toEqual([])
+        // Bound, and empty: no turn to mark by yet.
+        agents.get('agent')!.sessionId = 's'
+        const ken = await connect()
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toEqual({ sessionId: null, cursor: null })
+        // Its first turn: the mark from then on, for this window and the guest's next.
+        add('c1')
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+        add('c2')
+        const [page] = await chatRead(await connect('ken@example.com', 'observer:again'))
+        expect(words(page.payload.events)).toEqual(of('c2'))
+      })
+
+      it('pushes a window what comes after its read, and nothing once its grant is removed', async () => {
+        add('c1')
+        await invite()
+        const ken = await connect()
+        await chatRead(ken)
+        const line = watcher()
+        add('c2')
+        line.daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([{ type: CHAT_EVENTS, payload: { agentId: 'agent',
+          events: [{ type: 'turn_started', payload: {} }, ...turn('c2').events] } }])
+        await owner.manage('harness_share_remove', { agentId: 'agent', id: ken.grant.id })
+        asked.length = 0
+        add('c3')
+        line.daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(read(ken)).toEqual([])
+        expect(asked).toEqual([])
+        expect(openLines()).toEqual([])
+      })
+
+      it('lets go of a window as it closes, and as the clock closes it expired', async () => {
+        await invite(['ken@example.com', 'diego@example.com'])
+        const ken = await connect(), diego = await connect('diego@example.com', 'observer:diego')
+        await chatRead(ken)
+        expect(openLines()).toHaveLength(1)
+        await owner.receive(ken.id, 'observer_close', {})
+        await vi.advanceTimersByTimeAsync(0)
+        expect(openLines()).toEqual([])
+        await chatRead(diego)
+        expect(openLines()).toHaveLength(1)
+        vi.setSystemTime(Date.now() + 31 * 86400_000)
+        await vi.advanceTimersByTimeAsync(1000)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(frames.findLast(f => f.id === diego.id)?.type).toBe('observer_closed')
+        expect(openLines()).toEqual([])
       })
     })
   })

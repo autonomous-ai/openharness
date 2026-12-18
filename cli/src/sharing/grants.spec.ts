@@ -204,6 +204,30 @@ describe('a grant\'s chat mark', () => {
       expect(f.reopen().all()).toEqual([{ ...grant, mark: null }])
     }
   })
+
+  // A Codex agent binds its thread only once its first turn has started, so a grant given in that moment finds no session.
+  // The session Share meets later is marked at its newest turn, never at its start: that first turn may have begun before
+  // the grant (leader, 2026-12-18).
+  it('marks the session a mark that found none meets, at a turn, under the same checks as marked()', () => {
+    const f = fixture(), grant = f.store.invite(f.input), bob = f.store.invite({ ...f.input, recipientEmail: 'bob@example.test' })
+    const NONE = { sessionId: null, cursor: null }
+    // A grant with no mark yet is marked()'s.
+    expect(f.store.sessionMarked(grant.id, grant.expiresAt, MARK)).toBe(false)
+    f.store.marked(grant.id, grant.expiresAt, NONE)
+    f.store.marked(bob.id, bob.expiresAt, NONE)
+    f.store.revoke(bob.id, 'machine', 'agent')
+    const saved = readFileSync(f.path, 'utf8')
+    for (const [id, expiresAt, mark] of [[grant.id, grant.expiresAt, { sessionId: 's', cursor: null }], [grant.id, grant.expiresAt, NONE],
+      [grant.id, later(grant.expiresAt), MARK], ['missing', grant.expiresAt, MARK], [bob.id, bob.expiresAt, MARK],
+      [grant.id, grant.expiresAt, { sessionId: 's', cursor: 'x'.repeat(257) }]] as const)
+      expect(f.store.sessionMarked(id, expiresAt, mark)).toBe(false)
+    expect(readFileSync(f.path, 'utf8')).toBe(saved)
+    expect(f.store.sessionMarked(grant.id, grant.expiresAt, MARK)).toBe(true)
+    expect(f.reopen().all().find(g => g.id === grant.id)?.mark).toEqual(MARK)
+    // Once it names a session, it is kept.
+    expect(f.store.sessionMarked(grant.id, grant.expiresAt, { sessionId: 's2', cursor: 'c9' })).toBe(false)
+    expect(f.store.all().find(g => g.id === grant.id)?.mark).toEqual(MARK)
+  })
 })
 
 describe('observer grants derived from shared tabs', () => {
