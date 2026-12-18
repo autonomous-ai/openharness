@@ -54,6 +54,9 @@ const OPENCLAW_HOLDS = new Set<string>([...Object.values(OPENCLAW_SCREEN_HOLDS),
 const OTHER_ENGINE_HOLDS = new Set<string>(Object.values(OTHER_ENGINE_STATES))
 /** How long OpenClaw's Gateway is gone before its agent is held: a drop the TUI reconnects from by itself is not. */
 const GATEWAY_HOLD_MS = 10_000
+/** How long a pane is read every 5 s once its Gateway went or came back: GATEWAY_HOLD_MS, and one read more, as the one
+ *  due then may land on the `connecting` of a try. */
+const GATEWAY_FOLLOW_MS = 15_000
 /** Between two `/session` tries on a pane whose history did not load, and how many in a row: OpenClaw's own remedy,
  *  which a load that fails again answers with one more `history failed:` line. */
 const SESSION_RETRY_MS = 20_000
@@ -219,6 +222,32 @@ export function createBinding({
     if (gatewayGone.size >= 256) gatewayGone.clear()
     gatewayGone.set(agentId, Date.now())
     return 0
+  }
+  /**
+   * When each agent's pane was first read with its Gateway gone, or back, agentId → which, and when. Only a pane a drop
+   * was read on has one, until GATEWAY_FOLLOW_MS after its return. A new one first lets go of those whose agent the
+   * registry no longer has, so it holds the live rows' at most.
+   */
+  const gatewayTurns = new Map<string, { back: boolean; at: number }>()
+  /**
+   * Whether the pane's Gateway went or came back within GATEWAY_FOLLOW_MS, as of this pass. Either takes several reads to
+   * settle, the hold above as it goes and two idle reads as it is back (engines/openclaw/live.ts closes a turn its restart
+   * left open), and nothing else brings a pass in a pane nobody views (#5674). Counted from the change alone: an outage
+   * lasts hours, and an idle pane keeps its `gateway reconnected` until it is next redrawn.
+   */
+  const gatewayTurned = (agentId: string, ready: boolean, lost: boolean): boolean => {
+    const now = Date.now()
+    const last = gatewayTurns.get(agentId)
+    // A run, a start or an overlay over the line says neither.
+    if (last ? (ready || lost) && ready !== last.back : lost) {
+      if (!last) for (const id of gatewayTurns.keys()) if (!registry.byAgent(id)) gatewayTurns.delete(id)
+      gatewayTurns.set(agentId, { back: ready, at: now })
+      return true
+    }
+    if (!last) return false
+    if (now - last.at < GATEWAY_FOLLOW_MS) return true
+    if (ready && !lost) gatewayTurns.delete(agentId)
+    return false
   }
   /**
    * The `/session` tries on each agent's pane since its history last failed to load, agentId → how many, when the last,
@@ -612,7 +641,7 @@ export function createBinding({
   const ownTranscript = (engine: 'cursor' | 'grok' | 'agy' | 'copilot', sessionId: string, cwd: string): Promise<string | null> =>
     transcriptOf(engine, engine === 'cursor' ? cursorDataDir() : homes[engine], sessionId, cwd)
   /** Binds the agent [observed] runs as to its session. `soon` when the next pass should come within the activity
-   *  period: a repair still sweeping, an OpenClaw pane that waits. */
+   *  period: a repair still sweeping, an OpenClaw pane that waits, starts, or whose Gateway just went or came back. */
   const bindObservedAgent = async (observed: DiscoveredTerminalAgent): Promise<PassAnswer> => {
     const found = registry.byProcess(observed.engine, observed.processIdentity)
     if (!found || changing(found.agentId) || isRecentlyDeleted(found.agentId)) return
@@ -733,8 +762,9 @@ export function createBinding({
       if (!taskWaits) announceStartingEnd(agent)
       const waiting = taskWaits || input.awaitingConfirmation(agent.agentId) || input.waitsForPane(agent.agentId)
       // A pane that waits is read again within the activity period, not at the backstop: nothing else brings a pass for
-      // what it waits on (#5674).
-      const soon: PassAnswer = waiting || agent.identityHold === OPENCLAW_STATES.boxHeld ? 'soon' : undefined
+      // what it waits on (#5674). Nor for the footer that binds a new one, which its starting minute is given to draw.
+      const starting = Date.now() < (openclawStartingUntil(agent) ?? 0)
+      let soon: PassAnswer = waiting || starting || agent.identityHold === OPENCLAW_STATES.boxHeld ? 'soon' : undefined
       if (agent.sessionId && !soon && !openclawPaneDue(agent.sessionId)) return
       // A first task typed and not confirmed. One the input awaits as typed here is its turn's to confirm: the store, read
       // before the live reader opens that turn, would end the input's wait with OpenClaw at work, and a message waiting
@@ -773,6 +803,7 @@ export function createBinding({
       // Told on every pass, the ones that say a state too: a pass that reads the Gateway gone is what lets the stream
       // close a turn its restart left `running`. A history that did not load is under a status line that says idle.
       const ready = screen.state === 'ready' || screen.state === 'no-history'
+      if (gatewayTurned(agent.agentId, ready, screen.gatewayLost)) soon = 'soon'
       const streamed = !!agent.sessionId && openclawPaneRead(agent.sessionId, { ready, gatewayLost: screen.gatewayLost, running: screen.running }, captured.value, revision)
       // Text in the box that Harness did not type and does not own blocks a message of Harness's: an Enter would send it
       // with the person's, and Harness never clears the person's (decision 1). Only they can, so the agent says so. Told the
@@ -824,7 +855,7 @@ export function createBinding({
         if (stateDir && registry.setOpenclawStateDir(agent.agentId, stateDir) && streamMayDiffer) {
           console.log(`[discovery] ${sid(agent.agentId)} openclaw · state folder changed`)
           await forgetSession(agent.sessionId, { force: true, keepAgent: true, agentId: agent.agentId })
-          return soon
+          return 'soon'
         }
       }
       // The first task is typed once the Gateway answers and the history loaded, into the session the pane shows, and

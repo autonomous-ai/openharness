@@ -26,6 +26,8 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
+import { OPENCLAW_STARTING_MS } from '../../lib/agentFrame.js'
+import { startMarkerMs } from '../../lib/processProof.js'
 import type { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
 import { TERMINAL_SERVER_GONE, type AbsenceReason, type PassAnswer } from '../../lib/terminalAgentReconciler.js'
@@ -149,6 +151,10 @@ export function createDiscoveryHandlers({
     const read = runtime ? await terminals.backendFor(runtime)?.capture(runtime).catch(() => null) : null
     return read?.state === 'succeeded' && readOpenclawScreen(read.value).footer !== null
   }
+  /** What a pass that saw an `openclaw` with no TUI answers: soon within its process's starting minute, in which a TUI
+   *  draws its footer and nothing else brings a pass to a pane nobody views (#5674). Any other command runs on past it. */
+  const openclawMayShow = (observed: DiscoveredTerminalAgent): PassAnswer =>
+    Date.now() < (startMarkerMs(observed.processIdentity.startMarker) ?? 0) + OPENCLAW_STARTING_MS ? 'soon' : undefined
   /*
    * What onObserved does to a row beyond a look, each under its condition. A pass skips an observation that has not
    * changed only once none of them holds for its row (`onUnchanged`), so a write added to onObserved is put under a
@@ -189,7 +195,7 @@ export function createDiscoveryHandlers({
     || codexHomeToLearn(observed, row) || hermesHomeToLearn(observed, row) || unbound(row)
 
   const onDiscovered = async (observed: DiscoveredTerminalAgent): Promise<PassAnswer> => {
-    if (observed.engine === 'openclaw' && !await showsOpenclaw(observed)) return
+    if (observed.engine === 'openclaw' && !await showsOpenclaw(observed)) return openclawMayShow(observed)
     const launching = observed.runtimes
       .map((runtime) => registry.byRuntimeEngine(runtime, observed.engine))
       .find((entry) => entry?.launch?.state !== 'ready')
@@ -238,7 +244,7 @@ export function createDiscoveryHandlers({
     // would make the agent ready again and hide why. A new process in the pane is a new start, confirmed as any.
     if (current.launch?.state === 'failed' && current.launch.error === OPENCLAW_FIRST_TASK.error
       && sameProcessIdentity(current.processIdentity, observed.processIdentity)) return
-    if (observed.engine === 'openclaw' && current.engine !== 'openclaw' && !await showsOpenclaw(observed)) return
+    if (observed.engine === 'openclaw' && current.engine !== 'openclaw' && !await showsOpenclaw(observed)) return openclawMayShow(observed)
     const wasDormant = !current.active
     // Read BEFORE the update, because the update is what overwrites it. `undefined` means the command
     // line says nothing of the grid, which never counts as a move (lib/gridAssignmentWire.ts `gridAssignmentEvidence`).
