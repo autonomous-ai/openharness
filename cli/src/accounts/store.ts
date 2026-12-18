@@ -60,6 +60,9 @@ export interface AccountStore {
   /** Also sets the limits that account is at aside, here alone, each until it ends. False: no such account, or its folder
    *  is gone. */
   use(engine: AccountEngine, id: string): Promise<boolean>
+  /** The person read that System default's account is an added one too, and need not be told again while it is. */
+  dismiss(engine: AccountEngine): Promise<void>
+  isDismissed(engine: AccountEngine): boolean
   /** These two and `setKey` answer the records they changed, for the other computers: a folder nobody has signed in to has
    *  none. Null, and nothing is changed: an id of no account, or System default, which takes no name and no place. */
   order(engine: AccountEngine, ids: readonly string[]): Promise<SharedAccount[] | null>
@@ -115,6 +118,8 @@ interface Folder {
   there: boolean
   inUse?: true
   removed?: true
+  /** System default's: whose it was as the person dismissed that it is an added account too. */
+  dismissed?: string
 }
 
 type Limit = Pick<Cooldown, 'engine' | 'key' | 'window' | 'model' | 'until'>
@@ -213,6 +218,14 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       draft.aside = lastEnding([...others, ...at])
       return true
     }),
+    dismiss: (engine) => change(accounts, (draft) => {
+      const { key } = standard(draft, engine)
+      if (key !== null) standard(draft, engine).dismissed = key
+    }),
+    isDismissed: (engine) => {
+      const { key, dismissed } = standard(accounts.kept(), engine)
+      return key !== null && key === dismissed
+    },
     order: (engine, ids) => change(accounts, (draft) => {
       const added = draft.folders.filter((folder) => folder.engine === engine && isAdded(folder))
       const moved = ids.map((id) => added.find((folder) => folder.id === id))
@@ -537,7 +550,7 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
 }
 
 function folderFrom(entry: unknown): Folder | null {
-  const { id, engine, home, real, made, key, keySince, account, own, linked, there, inUse, removed } = fields(entry)
+  const { id, engine, home, real, made, key, keySince, account, own, linked, there, inUse, removed, dismissed } = fields(entry)
   if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
   if (home !== null && typeof home !== 'string') return null
   const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
@@ -547,6 +560,7 @@ function folderFrom(entry: unknown): Folder | null {
     ...(isKey(account) ? { account } : row ? { own: rowIn(row) } : {}),
     linked: linked === true, there: there === true,
     ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),
+    ...(isKey(dismissed) ? { dismissed } : {}),
   }
 }
 
