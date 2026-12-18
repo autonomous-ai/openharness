@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -15,6 +15,8 @@ import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
 import { Ledger, ledgerPath, type Starter } from '../agentClient/ledger.js'
+import { readStarterStops, starterStopsPath } from '../lib/starterStops.js'
+import { readKeptStarters } from '../lib/keptStarters.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
@@ -67,10 +69,17 @@ interface Setup {
   activity?: Record<string, 'working' | 'idle' | 'unknown'>
   /** The core's counter: none unless a test gives one, as only a core that offers it has one. */
   count?: (metric: string) => void
+  /** This computer's agents as its own local API lists them, stopped included. */
+  ownAgents?: () => Promise<Array<{ id: string; status: string }> | null>
+  /** The account's machines by id and name, as a close's warning names them. */
+  machines?: () => Promise<Array<{ machineId: string; name: string }> | null>
 }
 
+/** The service's clock as a test's setup starts it. */
+const NOW = 1_000_000
+
 function setup(over: Setup = {}) {
-  let clock = 1_000_000
+  let clock = NOW
   const agents = over.agents ?? [session('lead', '%1', 'codex'), session('api', '%2'), session('web', '%3')]
   const tabs = over.tabs ?? [{ id: 'app', name: 'app', panes: [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'api' }, { machineId: 'm2', agentId: 'phone' }] }]
   const directory = { revision: 4, machines: [{ machineId: 'm1', name: 'studio' }, { machineId: 'm2', name: 'laptop' }], tabs }
@@ -113,6 +122,7 @@ function setup(over: Setup = {}) {
     ...(over.count ? { count: over.count } : {}),
   })
   const service = startAgentMessages(core, { stateDir: join(root, 'state'), inboxRoot: join(root, 'inbox-root'), rpc: over.rpc ? over.rpc : rpc, now: () => clock, changed,
+    ownAgents: over.ownAgents, machines: over.machines,
     watchSetting: (_path, heard) => { watchers.add(heard); return () => { watchers.delete(heard) } } })
   // No service outlives its test: one left running pushes, hears and asks during the tests after it.
   onTestFinished(() => service.stop())
@@ -888,6 +898,167 @@ describe('the tell of an agent another agent started, with no starter here', () 
     expect(await t.ask({ action: 'tell', pane: '%1', machine: 'Mac Studio', agentId: 'web', text: 'Builders are done.' })).toMatchObject({ error: 'NOT_YOURS' })
     expect(await t.ask({ action: 'tell', pane: '%1', machine: 'Mac Studio', agentId: 'web', text: 'Yes, go ahead.', reply: true })).toMatchObject({ error: 'NOT_YOURS' })
     expect(t.delivered).toEqual([])
+  })
+})
+
+describe('a starter stopped on another computer (#5693)', () => {
+  // m2 says its agent `lead` stopped: kept for this computer's cleanup, which closes by its own record (lib/starterStops.ts).
+  const stop = (from: unknown = { machineId: 'm2', agentId: 'lead' }, at: unknown = 1000) => ({ action: 'starter_stopped', from, at })
+
+  it('refuses it from a pane here, from a computer naming another, or naming this one', async () => {
+    const count = vi.fn()
+    const t = setup({ count })
+    expect(await t.ask(stop(), OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(stop({ machineId: 'm3', agentId: 'lead' }), OWNER_LAPTOP)).toEqual(NOT_FROM_ASKER)
+    expect(count.mock.calls.filter(([metric]) => metric === 'agent_messages_refused_not_yours')).toHaveLength(1)
+    expect(await t.ask(stop({ machineId: 'm1', agentId: 'lead' }), OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_RECORD' })
+    expect(existsSync(starterStopsPath(root))).toBe(false)
+  })
+
+  it('refuses what is not a stop, and writes nothing', async () => {
+    const t = setup()
+    for (const asked of [{ action: 'starter_stopped', from: { machineId: 'm2', agentId: 'lead' } }, stop(undefined, NaN),
+      stop({ machineId: 'm2', agentId: 'a/b' }), { action: 'starter_stopped', at: 1000 }]) {
+      expect(await t.ask(asked, OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_RECORD' })
+    }
+    expect(existsSync(starterStopsPath(root))).toBe(false)
+  })
+
+  it('keeps the stop for the cleanup and says it heard it, with Agent Messages off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    const t = setup()
+    expect(await t.ask(stop(), OWNER_LAPTOP)).toEqual({ heard: true })
+    expect(readStarterStops(root, NOW)).toEqual([{ machineId: 'm2', agentId: 'lead', at: 1000 }])
+  })
+
+  it('heard twice, keeps one', async () => {
+    const t = setup()
+    expect(await t.ask(stop(), OWNER_LAPTOP)).toEqual({ heard: true })
+    expect(await t.ask(stop(), OWNER_LAPTOP)).toEqual({ heard: true })
+    expect(readStarterStops(root, NOW)).toEqual([{ machineId: 'm2', agentId: 'lead', at: 1000 }])
+  })
+})
+
+describe('whether starters on this computer still run (#5693)', () => {
+  // m2 asks, as its cleanup starts, which agents here that started harnesses there have stopped.
+  const start = (by: [string, string], child: [string, string]) => new Ledger(ledgerPath(root)).append({
+    at: 1, depth: 1, by: { machineId: by[0], agentId: by[1], name: by[1], engine: 'codex' }, child: { machineId: child[0], agentId: child[1], name: child[1] },
+  })
+  const live = (agentIds: unknown) => ({ action: 'starters_live', agentIds })
+  const listing = (rows: Array<{ id: string; status: string }> | null) => vi.fn(async () => rows)
+  /** The core's live agents here: none a starter that stopped, whose row it no longer holds. */
+  const running = [session('api', '%2')]
+
+  it('refuses it from a pane here, and over a link that names no computer', async () => {
+    start(['m1', 'lead'], ['m2', 'kid'])
+    const ownAgents = listing([{ id: 'lead', status: 'stopped' }])
+    const t = setup({ ownAgents })
+    expect(await t.ask(live(['lead']), OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(live(['lead']), OWNER_REMOTE)).toEqual(NOT_FROM_ASKER)
+    // Nor is a list that is not one read.
+    expect(await t.ask(live('lead'), OWNER_LAPTOP)).toMatchObject({ error: 'INVALID_RECORD' })
+    expect(ownAgents).not.toHaveBeenCalled()
+  })
+
+  it('answers only for its own starters of harnesses on the asking computer', async () => {
+    start(['m1', 'lead'], ['m2', 'kid'])
+    start(['m1', 'other'], ['m3', 'kid2'])
+    start(['m2', 'x'], ['m1', 'y'])
+    const ownAgents = listing([{ id: 'lead', status: 'stopped' }, { id: 'other', status: 'stopped' }])
+    const t = setup({ agents: running, ownAgents })
+    expect(await t.ask(live(['lead', 'other', 'x', 'nobody']), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
+    // Asked of none of its own starters there, it does not list its agents.
+    expect(await t.ask(live(['other', 'x', 'nobody']), OWNER_LAPTOP)).toEqual({ stopped: [] })
+    expect(ownAgents).toHaveBeenCalledTimes(1)
+  })
+
+  it('says nothing of a starter that runs, one it keeps no row of, or when it cannot list its agents', async () => {
+    start(['m1', 'lead'], ['m2', 'kid'])
+    const ask = (ownAgents: NonNullable<Setup['ownAgents']>) => setup({ agents: running, ownAgents }).ask(live(['lead']), OWNER_LAPTOP)
+    expect(await ask(listing([{ id: 'lead', status: 'active' }]))).toEqual({ stopped: [] })
+    // A row in another state beside a stopped one: not known to have stopped.
+    expect(await ask(listing([{ id: 'lead', status: 'stopped' }, { id: 'lead', status: 'idle' }]))).toEqual({ stopped: [] })
+    expect(await ask(listing([{ id: 'other', status: 'stopped' }]))).toEqual({ stopped: [] })
+    expect(await ask(listing(null))).toEqual({ stopped: [] })
+    expect(await ask(async () => { throw new Error('DAEMON_UNREACHABLE') })).toEqual({ stopped: [] })
+    // A core still restoring its agents, or slow with many: answered within the asking computer's 10 s.
+    vi.useFakeTimers()
+    let answer: Record<string, unknown> | undefined
+    void ask(() => new Promise(() => {})).then((a) => { answer = a })
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toEqual({ stopped: [] })
+  })
+
+  it('says nothing of a starter its core holds the row of, as for one it restores before its terminal is back', async () => {
+    start(['m1', 'lead'], ['m2', 'kid'])
+    // Each agent keeps the record it resumes from among the stopped ones, and is listed only by that until its terminal
+    // is back: a starter its core is restoring as it starts reads as stopped there.
+    const t = setup({ agents: [session('lead', '%1', 'codex')], ownAgents: listing([{ id: 'lead', status: 'stopped' }]) })
+    expect(await t.ask(live(['lead']), OWNER_LAPTOP)).toEqual({ stopped: [] })
+  })
+
+  it('reads 64 ids at most', async () => {
+    start(['m1', 'lead'], ['m2', 'kid'])
+    start(['m1', 'last'], ['m2', 'kid2'])
+    const t = setup({ agents: running, ownAgents: listing([{ id: 'lead', status: 'stopped' }, { id: 'last', status: 'stopped' }]) })
+    const ids = ['lead', ...Array.from({ length: 63 }, (_, i) => `filler-${i}`), 'last']
+    expect(await t.ask(live(ids), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
+  })
+
+  it('answers with Agent Messages off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    start(['m1', 'lead'], ['m2', 'kid'])
+    const t = setup({ agents: running, ownAgents: listing([{ id: 'lead', status: 'stopped' }]) })
+    expect(await t.ask(live(['lead']), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
+  })
+})
+
+describe('the harnesses a closing agent started (#5704)', () => {
+  const start = (by: [string, string], child: [string, string]) => new Ledger(ledgerPath(root)).append({
+    at: 1, depth: 1, by: { machineId: by[0], agentId: by[1], name: by[1], engine: 'codex' }, child: { machineId: child[0], agentId: child[1], name: child[1] },
+  })
+  /** A harness here an agent started: its row names its starter when that one runs here. */
+  const kid = (agentId: string, parentAgentId?: string) =>
+    ({ ...session(agentId, '%4'), startedBy: 'agent', ...(parentAgentId ? { parentAgentId } : {}) }) as unknown as RegisteredSession
+
+  it('routes children from a pane here and from another computer, with Agent Messages off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    start(['m1', 'lead'], ['m3', 'far'])
+    const t = setup({ agents: [session('lead', '%1', 'codex'), kid('near', 'lead')], machines: async () => [{ machineId: 'm3', name: 'Mac mini' }] })
+    const counted = { here: 1, away: [{ machineId: 'm3', name: 'Mac mini', count: null }], notAsked: [] }
+    expect(await t.ask({ action: 'children', agentIds: ['lead'] }, OWNER_LOCAL)).toEqual(counted)
+    expect(await t.ask({ action: 'children', agentIds: ['lead'] }, OWNER_LAPTOP)).toEqual(counted)
+    expect(await t.ask({ action: 'children', agentIds: ['lead'] }, OWNER_REMOTE)).toMatchObject({ error: 'OWNER_REQUIRED' })
+    // The other computer is asked over its relay: this test's rpc answers what is no count, so it is not asked.
+    expect(await t.ask({ action: 'children', agentIds: ['lead'], away: true }, OWNER_LOCAL))
+      .toEqual({ here: 1, away: [], notAsked: [{ machineId: 'm3', name: 'Mac mini' }] })
+    expect(t.rpcCalls).toEqual([['m3', { action: 'children_live', from: { machineId: 'm1', agentIds: ['lead'] }, agentIds: ['far'] }]])
+  })
+
+  it('refuses children_live from a pane here', async () => {
+    start(['m2', 'lead'], ['m1', 'near'])
+    const t = setup({ agents: [kid('near')] })
+    const asked = { action: 'children_live', from: { machineId: 'm2', agentIds: ['lead'] }, agentIds: ['near'] }
+    expect(await t.ask(asked, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(asked, OWNER_LAPTOP)).toEqual({ live: ['near'] })
+  })
+
+  it('routes keep_children, with Agent Messages off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    start(['m1', 'lead'], ['m3', 'far'])
+    start(['m2', 'boss'], ['m1', 'near'])
+    const t = setup({ agents: [session('lead', '%1', 'codex'), kid('near')], machines: async () => [{ machineId: 'm3', name: 'Mac mini' }] })
+    // The other computer is asked over its relay: this test's rpc answers no keep, so it is named.
+    expect(await t.ask({ action: 'keep_children', agentIds: ['lead'] }, OWNER_LOCAL)).toEqual({ notKept: [{ machineId: 'm3', name: 'Mac mini' }] })
+    expect(t.rpcCalls).toEqual([['m3', { action: 'keep_children', from: { machineId: 'm1', agentIds: ['lead'] } }]])
+    expect(await t.ask({ action: 'keep_children', agentIds: ['lead'] }, OWNER_REMOTE)).toMatchObject({ error: 'OWNER_REQUIRED' })
+    // m2's own keep, for what its boss started here.
+    const asked = { action: 'keep_children', from: { machineId: 'm2', agentIds: ['boss'] } }
+    expect(await t.ask(asked, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(asked, OWNER_LAPTOP)).toEqual({ kept: true })
+    expect(readKeptStarters(root, NOW)).toEqual([{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm2', agentId: 'boss' }])
   })
 })
 

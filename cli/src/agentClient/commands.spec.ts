@@ -1,11 +1,11 @@
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCommand, DEPTH_REFUSAL, EXIT, parseDuration, psCommand, refusalNext, replyCommand, resumeCommand, routeCommand, showCommand, spawnCheck, spawnCount, spawnRefusal, SPAWN_LIMITS, STARTING_MS, step, tellCommand, waitCommand, watchCommand, whoamiCommand, type ClientDeps } from './commands.js'
 import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
-import { refusalOf, type Rpc } from '../messages/rpc.js'
+import { messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
 import type { StartWord } from '../messages/startLog.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
 import { DESK_MAX_PANES, type Added, type DeskDoor, type DeskTab } from './deskTab.js'
@@ -95,6 +95,8 @@ function harness(daemon: FakeDaemon, over: Partial<ClientDeps> & { others?: Reco
     out: (l) => out.push(l), err: (l) => err.push(l),
     now: () => clock, sleep: async (ms) => { clock += ms }, intervalMs: 1_000,
     desk: fakeDesk(null).desk,
+    // The person's close asks first what its harness started (#5704): here, none.
+    record: async (target, payload, ms) => (payload.action === 'children' ? { here: 0, away: [], notAsked: [] } : messagesRpc(target, payload, ms)),
     ...over,
   }
   return { deps, out, err, ledger: new Ledger(ledgerPath(dir)), advance: (ms: number) => { clock += ms } }
@@ -1504,7 +1506,7 @@ describe('harness close', () => {
     }
     d.extra.agent_close = (p) => (p.mode === 'inspect' ? { activity: 'working' } : { error: 'SESSION_NOT_IDLE', activity: 'working' })
     expect(await closes()).toEqual({ code: EXIT.failed, out: [], err: ['kid is working. Wait for it (harness wait kid), or close it anyway with --now.'] })
-    expect(modes()).toEqual(['inspect', 'idle'])
+    expect(modes()).toEqual(['inspect'])
     // An inspect that fails: the close is still sent.
     d.extra.agent_close = (p) => { if (p.mode === 'inspect') throw new Error('gone'); return { closed: true } }
     expect((await closes()).code).toBe(EXIT.ok)
@@ -1530,6 +1532,259 @@ describe('harness close', () => {
     expect(await closeCommand([], h.deps)).toBe(EXIT.usage)
     expect(await closeCommand(['a', 'b'], h.deps)).toBe(EXIT.usage)
     expect(h.err).toContain('Close one harness at a time.')
+  })
+})
+
+describe('harness close: a harness that started harnesses (#5704)', () => {
+  const NONE = { here: 0, away: [], notAsked: [] }
+  const COUNTING = { here: 2, away: [{ machineId: 'm2', name: 'Mac Studio', count: null }], notAsked: [] }
+  const COUNTED = { here: 2, away: [{ machineId: 'm2', name: 'Mac Studio', count: 1 }], notAsked: [] }
+  const LATE = { here: 2, away: [], notAsked: [{ machineId: 'm2', name: 'Mac Studio' }] }
+  type Answer = Record<string, unknown> | (() => Promise<Record<string, unknown>>)
+  const refused = (error: string) => () => Promise.reject(refusalOf({ error }, true))
+  const ADD = 'Add --with-children to close them too, or --only to keep them.'
+  const CLOSED = 'Builder08 on studio: closed. Its conversation is kept; the person can resume it.'
+  const QUESTION = 'Close all, only Builder08, or cancel? [a/o/c] '
+
+  /** The person closes Builder08, here. Its computer answers each ask as [answers] say; [said] is every ask, question and
+   *  close, in order. [reply]: on a terminal, the person's answer. */
+  function person(answers: { children?: Answer; away?: Answer; keep?: Answer; unkeep?: Answer },
+    { reply, ...over }: Parameters<typeof harness>[1] & { reply?: string } = {}) {
+    const d = new FakeDaemon()
+    d.frames = [frame('Builder08', { engine: 'claude' })]
+    const said: string[] = [], questions: string[] = []
+    const asks: Array<{ machineId: string; own?: boolean; payload: Record<string, unknown>; ms?: number }> = []
+    const closing = (p: Record<string, unknown>) => {
+      if (p.mode === 'inspect') return { activity: 'idle' }
+      said.push('agent_close')
+      return { closed: true }
+    }
+    d.extra.agent_close = closing
+    const record: Rpc = async (target, payload, ms) => {
+      asks.push({ machineId: target.machineId, own: target.own, payload, ms })
+      const which = payload.action === 'children' ? (payload.away ? 'away' : 'children') : payload.keep === false ? 'unkeep' : 'keep'
+      said.push(which)
+      const answer = answers[which]
+      if (answer === undefined) throw new Error(`asked ${which}`)
+      return typeof answer === 'function' ? answer() : answer
+    }
+    const terminal = reply === undefined ? {} : { terminal: true, ask: async (q: string) => { questions.push(q); said.push('question'); return reply } }
+    return { d, h: harness(d, { pane: undefined, record, ...terminal, ...over }), said, asks, questions, closing }
+  }
+
+  it('closes as before when it started none, and asks nothing more', async () => {
+    const p = person({ children: NONE }, { reply: 'a' })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    // What the close closes is the harness alone (`closing`); a tab's close on the Desktop names more.
+    expect(p.asks).toEqual([{ machineId: 'm', own: true, payload: { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'] }, ms: 15_000 }])
+    expect(p.questions).toEqual([])
+    expect(p.h.out).toEqual([CLOSED])
+    // A flag changes nothing then.
+    const flagged = person({ children: NONE })
+    expect(await closeCommand(['Builder08', '--only'], flagged.h.deps)).toBe(EXIT.ok)
+    expect(flagged.said).toEqual(['children', 'agent_close'])
+  })
+
+  it('refuses a harness that is not idle before it asks, unless --now', async () => {
+    const cases = [['working', 'working'], ['needs_input', 'waiting for the person'], ['draft', 'working']] as const
+    for (const [activity, said] of cases) {
+      const p = person({ children: COUNTING, away: COUNTED }, { reply: 'a' })
+      p.d.extra.agent_close = (payload) => (payload.mode === 'inspect' ? { activity } : p.closing(payload))
+      expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.failed)
+      expect(p.h.err).toEqual([`Builder08 is ${said}. Wait for it (harness wait Builder08), or close it anyway with --now.`])
+      expect(p.said).toEqual([])
+      expect(p.questions).toEqual([])
+    }
+    const now = person({ children: COUNTING, away: COUNTED, unkeep: { notKept: [] } }, { reply: 'a' })
+    now.d.extra.agent_close = (payload) => (payload.mode === 'inspect' ? { activity: 'working' } : now.closing(payload))
+    expect(await closeCommand(['Builder08', '--now'], now.h.deps)).toBe(EXIT.ok)
+    expect(now.said).toEqual(['children', 'away', 'question', 'unkeep', 'agent_close'])
+  })
+
+  it('on a terminal, says which computers it counts on before it waits for them', async () => {
+    let out = (): string[] => []
+    const atCount: string[] = []
+    const away = () => { atCount.push(...out()); return Promise.resolve(COUNTED) }
+    const p = person({ children: { ...COUNTING, away: [...COUNTING.away, { machineId: 'm3', name: 'Mac mini', count: null }] }, away }, { reply: 'c' })
+    out = () => p.h.out
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(atCount).toEqual(['Counting on Mac Studio, Mac mini…'])
+    // This computer, holding harnesses another computer's agent started (`--machine`), is "here", as its count says it.
+    const mine = person({ children: { ...COUNTING, away: [{ machineId: 'm', name: 'studio', count: null }, ...COUNTING.away] }, away }, { reply: 'c' })
+    out = () => mine.h.out
+    atCount.length = 0
+    expect(await closeCommand(['Builder08'], mine.h.deps)).toBe(EXIT.ok)
+    expect(atCount).toEqual(['Counting here and on Mac Studio…'])
+  })
+
+  it('closes as before when the second count finds none live, and asks nothing', async () => {
+    const empty = { here: 0, away: [{ machineId: 'm2', name: 'Mac Studio', count: null }], notAsked: [] }
+    const closed = { here: 0, away: [{ machineId: 'm2', name: 'Mac Studio', count: 0 }], notAsked: [] }
+    for (const reply of ['c', undefined]) {
+      const p = person({ children: empty, away: closed }, { reply })
+      expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+      expect(p.said).toEqual(['children', 'away', 'agent_close'])
+      expect(p.questions).toEqual([])
+      expect(p.h.out).toEqual(reply === undefined ? [CLOSED] : ['Counting on Mac Studio…', CLOSED])
+    }
+  })
+
+  it('on a terminal: a closes all, o keeps them first, anything else closes nothing', async () => {
+    const all = person({ children: COUNTING, away: COUNTED, unkeep: { notKept: [] } }, { reply: 'a' })
+    expect(await closeCommand(['Builder08'], all.h.deps)).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'away', 'question', 'unkeep', 'agent_close'])
+    expect(all.questions).toEqual([QUESTION])
+    expect(all.h.out).toEqual(['Counting on Mac Studio…', 'It started 3 harnesses: 2 here, 1 on Mac Studio.', CLOSED])
+    expect(all.asks.slice(1).map((a) => a.payload)).toEqual([
+      { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'], away: true }, { action: 'keep_children', agentIds: ['Builder08'], keep: false },
+    ])
+    const only = person({ children: COUNTING, away: COUNTED, keep: { notKept: [] } }, { reply: 'o' })
+    expect(await closeCommand(['Builder08'], only.h.deps)).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'away', 'question', 'keep', 'agent_close'])
+    expect(only.asks[2].payload).toEqual({ action: 'keep_children', agentIds: ['Builder08'] })
+    for (const reply of ['c', '', 'yes']) {
+      const none = person({ children: COUNTING, away: COUNTED }, { reply })
+      expect(await closeCommand(['Builder08'], none.h.deps)).toBe(EXIT.ok)
+      expect(none.said).toEqual(['children', 'away', 'question'])
+      expect(none.h.out).toEqual(['Counting on Mac Studio…', 'It started 3 harnesses: 2 here, 1 on Mac Studio.', 'Nothing was closed.'])
+    }
+  })
+
+  it('off a terminal: refuses with the counts and both flags, exit 5, and closes nothing', async () => {
+    const p = person({ children: COUNTING, away: COUNTED })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.refused)
+    expect(p.h.err).toEqual([`Builder08 started 3 harnesses: 2 here, 1 on Mac Studio. ${ADD}`])
+    expect(p.h.out).toEqual([])
+    expect(p.said).toEqual(['children', 'away'])
+    // A computer that did not answer, or a second answer that failed, is named as not answered.
+    for (const away of [LATE, refused('MESSAGES_UNAVAILABLE')]) {
+      const late = person({ children: COUNTING, away })
+      expect(await closeCommand(['Builder08'], late.h.deps)).toBe(EXIT.refused)
+      expect(late.h.err).toEqual([`Builder08 started 2 harnesses here. Mac Studio did not answer: its harnesses close when it is back, unless you keep them there. ${ADD}`])
+    }
+    // --json is a program's: refused with its code, never a question.
+    const json = person({ children: COUNTING, away: COUNTED }, { reply: 'a' })
+    expect(await closeCommand(['Builder08', '--json'], json.h.deps)).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ error: 'CHILDREN_LIVE', code: 'CHILDREN_LIVE', detail: `Builder08 started 3 harnesses: 2 here, 1 on Mac Studio. ${ADD}` })
+    expect(json.questions).toEqual([])
+    expect(json.said).not.toContain('agent_close')
+  })
+
+  it('--with-children drops any keep first, then closes them; --only keeps them first; both is a usage error', async () => {
+    for (const unkeep of [{ notKept: [] }, refused('MESSAGES_UNAVAILABLE')]) {
+      const all = person({ children: COUNTING, unkeep })
+      expect(await closeCommand(['Builder08', '--with-children'], all.h.deps)).toBe(EXIT.ok)
+      expect(all.said).toEqual(['children', 'unkeep', 'agent_close'])
+      expect(all.asks[1].payload).toEqual({ action: 'keep_children', agentIds: ['Builder08'], keep: false })
+      expect(all.h.out).toEqual([CLOSED])
+    }
+    const only = person({ children: COUNTING, keep: { notKept: [] } })
+    expect(await closeCommand(['Builder08', '--only'], only.h.deps)).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'keep', 'agent_close'])
+    expect(only.h.err).toEqual([])
+    const both = person({ children: COUNTING })
+    expect(await closeCommand(['Builder08', '--only', '--with-children'], both.h.deps)).toBe(EXIT.usage)
+    expect(both.h.err[0]).toBe('Give --with-children or --only, not both.')
+    expect(both.said).toEqual([])
+  })
+
+  it('--only says each computer that did not keep them, and closes nothing when the keep failed here', async () => {
+    const p = person({ children: COUNTING, keep: { notKept: [{ machineId: 'm2', name: 'Mac Studio' }] } })
+    expect(await closeCommand(['Builder08', '--only'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'keep', 'agent_close'])
+    expect(p.h.out).toEqual([CLOSED])
+    expect(p.h.err).toEqual(['Mac Studio did not keep them: they close with Builder08.'])
+    for (const keep of [refused('MESSAGES_UNAVAILABLE'), { notKept: 'm2' }, () => Promise.reject(new Error('gone'))]) {
+      const failed = person({ children: COUNTING, keep })
+      expect(await closeCommand(['Builder08', '--only'], failed.h.deps)).toBe(EXIT.failed)
+      expect(failed.h.err).toEqual(['Could not keep its harnesses. Nothing was closed.'])
+      expect(failed.said).toEqual(['children', 'keep'])
+    }
+  })
+
+  it('an agent closes as before and asks nothing', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead'), frame('kid')]
+    const asks: unknown[] = []
+    const h = harness(d, { record: async (_target, payload) => { asks.push(payload.action); return NONE } })
+    started(h.ledger, 'lead', 'kid')
+    expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
+    expect(asks).toEqual([])
+  })
+
+  it('--machine asks that computer, and says its count on it, not here', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true }, { machineId: 'office-id', label: 'office', status: 'online', current: false }]
+    const office = new FakeDaemon('office-id')
+    office.frames = [frame('Builder08', { engine: 'claude' })]
+    const p = person({ children: { here: 2, away: [{ machineId: 'm', name: 'studio', count: null }], notAsked: [] },
+      away: { here: 2, away: [{ machineId: 'm', name: 'studio', count: 1 }], notAsked: [] } }, { machines, others: { 'office-id': office } })
+    office.extra.agent_close = p.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], p.h.deps)).toBe(EXIT.refused)
+    expect(p.asks[0]).toEqual({ machineId: 'office-id', own: false, payload: { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'] }, ms: 15_000 })
+    expect(p.h.err).toEqual([`Builder08 started 3 harnesses: 2 on office, 1 here. ${ADD}`])
+    expect(p.said).toEqual(['children', 'away'])
+  })
+
+  it('a guest on a computer shared with them (GUEST_NOT_ALLOWED): nothing to count, closes as before; any other refusal still warns', async () => {
+    const machines = async () => [{ machineId: 'm', label: 'studio', status: 'online', current: true },
+      { machineId: 'shared-id', label: 'office', status: 'online', current: false, sharedBy: 'Owner' }]
+    const shared = new FakeDaemon('shared-id')
+    shared.frames = [frame('Builder08', { engine: 'claude' })]
+    // Over the relay: another computer's refusal, told by its code alone.
+    const guest = () => Promise.reject(refusalOf({ error: 'GUEST_NOT_ALLOWED' }, false))
+    const p = person({ children: guest }, { machines, others: { 'shared-id': shared } })
+    shared.extra.agent_close = p.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    expect(p.h.err).toEqual([])
+
+    const owner = () => Promise.reject(refusalOf({ error: 'OWNER_REQUIRED' }, false))
+    const other = person({ children: owner }, { machines, others: { 'shared-id': shared } })
+    shared.extra.agent_close = other.closing
+    expect(await closeCommand(['--machine', 'office', 'Builder08'], other.h.deps)).toBe(EXIT.refused)
+    expect(other.h.err).toEqual([`Could not check what Builder08 started. ${ADD}`])
+    expect(other.said).toEqual(['children'])
+  })
+
+  it('an older computer (UNKNOWN_ACTION): closes as before and asks nothing', async () => {
+    const p = person({ children: refused('UNKNOWN_ACTION') }, { reply: 'c' })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
+    expect(p.said).toEqual(['children', 'agent_close'])
+    expect(p.questions).toEqual([])
+    expect(p.h.out).toEqual([CLOSED])
+  })
+
+  it('the ask failed: on a terminal, "Could not check what it started." and the question', async () => {
+    vi.useFakeTimers()
+    try {
+      const never = () => new Promise<Record<string, unknown>>(() => {})
+      for (const children of [refused('MESSAGES_UNAVAILABLE'), never, () => Promise.reject(new Error('gone')), { here: 'two' }]) {
+        const p = person({ children, unkeep: { notKept: [] } }, { reply: 'a' })
+        const closing = closeCommand(['Builder08'], p.h.deps)
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(await closing).toBe(EXIT.ok)
+        expect(p.h.out).toEqual(['Could not check what it started.', CLOSED])
+        expect(p.questions).toEqual([QUESTION])
+        expect(p.said).toEqual(['children', 'question', 'unkeep', 'agent_close'])
+      }
+    } finally { vi.useRealTimers() }
+  })
+
+  it('the ask failed, off a terminal: refuses CHILDREN_UNCHECKED, exit 5, and closes nothing; --only and --with-children still close', async () => {
+    const p = person({ children: refused('MESSAGES_UNAVAILABLE') })
+    expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.refused)
+    expect(p.h.err).toEqual([`Could not check what Builder08 started. ${ADD}`])
+    expect(p.said).toEqual(['children'])
+    const json = person({ children: refused('MESSAGES_UNAVAILABLE') })
+    expect(await closeCommand(['Builder08', '--json'], json.h.deps)).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ error: 'CHILDREN_UNCHECKED', code: 'CHILDREN_UNCHECKED' })
+    const only = person({ children: refused('MESSAGES_UNAVAILABLE'), keep: { notKept: [] } })
+    expect(await closeCommand(['Builder08', '--only'], only.h.deps)).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'keep', 'agent_close'])
+    const all = person({ children: refused('MESSAGES_UNAVAILABLE'), unkeep: { notKept: [] } })
+    expect(await closeCommand(['Builder08', '--with-children'], all.h.deps)).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'unkeep', 'agent_close'])
   })
 })
 
@@ -1602,6 +1857,54 @@ describe('harness delete', () => {
     expect(agent.requests('agent_purge')).toEqual([])
   })
 
+  it('a running harness that started harnesses: asks the person first, as close does (#5704)', async () => {
+    const STARTED = { here: 2, away: [], notAsked: [] }
+    /** The person deletes [name]; [said] is each ask, question and purge, in order. */
+    const deletes = (name: string, argv: string[], over: Partial<ClientDeps> & { reply?: string } = {}) => {
+      const said: string[] = []
+      const { reply, ...rest } = over
+      const { d } = setupDelete()
+      const purge = d.extra.agent_purge
+      d.extra.agent_purge = (payload) => { said.push(`purge ${String(payload.mode)}`); return purge(payload) }
+      const record: Rpc = async (_target, payload) => {
+        said.push(payload.action === 'children' ? 'children' : payload.keep === false ? 'unkeep' : 'keep')
+        return payload.action === 'children' ? STARTED : { notKept: [] }
+      }
+      const terminal = reply === undefined ? {} : { terminal: true, ask: async () => { said.push('question'); return reply } }
+      const h = harness(d, { pane: undefined, record, ...terminal, ...rest })
+      return { said, h, code: deleteCommand([name, ...argv], h.deps) }
+    }
+    const off = deletes(KID, [])
+    expect(await off.code).toBe(EXIT.refused)
+    expect(off.h.err).toEqual(['kid started 2 harnesses here. Add --with-children to close them too, or --only to keep them.'])
+    expect(off.said).toEqual(['children'])
+    const json = deletes(KID, ['--json'])
+    expect(await json.code).toBe(EXIT.refused)
+    expect(JSON.parse(json.h.out[0])).toMatchObject({ code: 'CHILDREN_LIVE' })
+    expect(json.said).toEqual(['children'])
+    const only = deletes(KID, [], { reply: 'o' })
+    expect(await only.code).toBe(EXIT.ok)
+    expect(only.said).toEqual(['children', 'question', 'keep', 'purge inspect', 'purge delete'])
+    const all = deletes(KID, ['--with-children'])
+    expect(await all.code).toBe(EXIT.ok)
+    expect(all.said).toEqual(['children', 'unkeep', 'purge inspect', 'purge delete'])
+    const cancel = deletes(KID, [], { reply: 'c' })
+    expect(await cancel.code).toBe(EXIT.ok)
+    expect(cancel.h.out.at(-1)).toBe('Nothing was deleted.')
+    expect(cancel.said).toEqual(['children', 'question'])
+    const both = deletes(KID, ['--only', '--with-children'])
+    expect(await both.code).toBe(EXIT.usage)
+    expect(both.said).toEqual([])
+    // A closed harness runs nothing to close, and an agent's harness started none: neither asks.
+    const closed = deletes('old', [])
+    expect(await closed.code).toBe(EXIT.ok)
+    expect(closed.said).toEqual(['purge inspect', 'purge delete'])
+    started(new Ledger(ledgerPath(dir)), 'lead', KID)
+    const agent = deletes(KID, [], { pane: '%lead' })
+    expect(await agent.code).toBe(EXIT.ok)
+    expect(agent.said).toEqual(['purge inspect', 'purge delete'])
+  })
+
   it('says what was kept and why', async () => {
     const { run } = setupDelete({ deleted: true, kept: [{ what: 'engine-store', reason: KEPT }] })
     expect((await run(['claw'])).out).toEqual(['claw on studio: deleted. Everything Harness kept of it is erased.', KEPT])
@@ -1639,7 +1942,7 @@ describe('harness delete', () => {
 
   it('works on this computer only, one harness at a time, and never a cloud one', async () => {
     const { run, requests } = setupDelete()
-    expect(await run(['--machine', 'office', 'kid'])).toMatchObject({ code: EXIT.usage, err: ['harness delete works on this computer only.', expect.stringContaining('Usage: harness delete <name> [--json]')] })
+    expect(await run(['--machine', 'office', 'kid'])).toMatchObject({ code: EXIT.usage, err: ['harness delete works on this computer only.', expect.stringContaining('Usage: harness delete <name> [--with-children | --only] [--json]')] })
     expect((await run([])).err[0]).toBe('Name the harness to delete.')
     expect((await run(['a', 'b'])).err[0]).toBe('Delete one harness at a time.')
     expect(await run(['devin-1'])).toMatchObject({ code: EXIT.usage, err: ["devin-1 runs in its maker's cloud: delete it there.", expect.any(String)] })

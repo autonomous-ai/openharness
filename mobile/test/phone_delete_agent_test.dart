@@ -39,6 +39,10 @@ class _Conn extends WsConn {
           ? {'reviewId': 'review-1'}
           : deleteReply;
     }
+    // It started no harnesses, so Stop and Delete ask as they always have.
+    if (type == 'agent_messages' && payload['action'] == 'children') {
+      return {'here': 0, 'away': <Object>[], 'notAsked': <Object>[]};
+    }
     return {};
   }
 

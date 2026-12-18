@@ -57,8 +57,12 @@ export function runAgentCleanupService(options: AgentCleanupServiceOptions): Ser
   // A stop, which the core holds for this service while its process is down (harnessd/services.ts `hears`).
   const follow = followLink({ running: false })
   const cleanup = (options.create ?? createAgentCleanup)(agentCleanupCoreApi(options.dataDir, () => agents, ask, follow), {
-    // A core that cannot say leaves none: nothing is closed on a list that may be stale.
-    refresh: async () => { agents = agentsIn(await ask('live', {}).catch(() => null)) ?? [] },
+    // A core that cannot say leaves none: nothing is closed on a list that may be stale, and no stop is told.
+    refresh: async () => {
+      const listed = agentsIn(await ask('live', {}).catch(() => null))
+      agents = listed ?? []
+      return listed !== null
+    },
   })
   // What the deleted Swarm left in the data folder goes as this process starts (until 2027-01-14). It never rejects: each
   // name's failure is its own, said in the log.
@@ -85,7 +89,13 @@ export function runAgentCleanupService(options: AgentCleanupServiceOptions): Ser
       // closes with it. Delete on or after 2026-12-18.
       else if (payload.kind === 'closed') follow.heard({ kind: 'agent', event: { kind: 'stopped', agentId: payload.agentId } })
     },
-    onConnected: (connection) => { core = connection },
+    // What another computer told while this process was down is read once the core can say which harnesses live, and
+    // the starters' computers asked once: at the first connection, or the next where the core could say
+    // (services/agentCleanup.ts `onCoreReady`).
+    onConnected: (connection) => {
+      core = connection
+      void cleanup.onCoreReady()
+    },
     onDisconnected: () => { core = null },
   })
   return { stop: () => { cleanup.port.stop(); return service.stop() } }

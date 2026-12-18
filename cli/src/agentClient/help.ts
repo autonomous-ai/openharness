@@ -25,7 +25,8 @@ export function agentsHelp(): string {
     `        ${synopsis(WAIT_USAGE)}`,
     `        ${synopsis(SHOW_USAGE)}`,
     `        ${synopsis(WATCH_USAGE)}   a line each time it changes, for a program that follows it`,
-    `        ${synopsis(CLOSE_USAGE)}`,
+    // The person's flags for what a harness started: an agent's own close asks nothing, so they are not its.
+    `        ${synopsis(CLOSE_USAGE).replace(' [--with-children | --only]', '')}`,
     `        ${synopsis(TELL_USAGE)}   more work for one you started, while the person allows it`,
     `        ${usageLine(SEND_USAGE, 'harness send <name>[,<name>]')}`,
     `        ${usageLine(KEYS_USAGE, 'harness keys <name>')}`,

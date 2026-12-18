@@ -497,6 +497,48 @@ void main() {
     },
   );
 
+  test(
+    'changeAgentStops: only a switch that goes on stops the old run (#5704)',
+    () async {
+      final connection = SwitchConnection();
+      final app = fixture(connection);
+      addTearDown(app.dispose);
+      await app.addAgentToSwarm('m', 'a0');
+      expect(app.changeAgentStops('m', 'a0', 'claude'), isTrue);
+      expect(app.changeAgentStops('m', 'a0', 'codex'), isFalse);
+      expect(app.changeAgentStops('m', 'gone', 'claude'), isFalse);
+
+      // A switch under way: the same one joins it, another is refused.
+      connection.holdClose = Completer<void>();
+      final switching = app.changeAgent('m', 'a0', 'claude');
+      expect(app.changeAgentStops('m', 'a0', 'claude'), isFalse);
+      expect(app.changeAgentStops('m', 'a0', 'opencode'), isFalse);
+      connection.holdClose!.complete();
+      await switching;
+
+      final companion = fixture(SwitchConnection(), companion: true);
+      addTearDown(companion.dispose);
+      expect(companion.changeAgentStops('m', 'a0', 'claude'), isFalse);
+
+      final guest = fixture(SwitchConnection());
+      addTearDown(guest.dispose);
+      final agents = guest.stateOf('m')!.agents;
+      guest.machineStates['m'] = MachineState(
+        const Machine(
+          machineId: 'm',
+          authMode: MachineAuthMode.remote,
+          machineShare: MachineShare(
+            ownerName: 'Dee',
+            ownerEmail: 'dee@acme.io',
+            via: 'email',
+            added: true,
+          ),
+        ),
+      )..agents = agents;
+      expect(guest.changeAgentStops('m', 'a0', 'claude'), isFalse);
+    },
+  );
+
   test('Devices offers every agent while absent from the public catalog', () {
     final connection = SwitchConnection();
     final app = fixture(connection, harnessId: devicesHarnessId);

@@ -64,6 +64,7 @@ import 'agent_model_sections.dart';
 import 'first_task_suggestion.dart';
 import 'welcome/onboarding_copy.dart';
 import 'agent_model_sheet.dart';
+import 'close_children_sheet.dart';
 import 'daemon_chip.dart';
 import 'daemon_scope.dart';
 import 'delete_agent.dart';
@@ -1900,11 +1901,27 @@ class _TerminalPageState extends State<TerminalPage>
         .firstOrNull;
     final engine = agent?.engine;
     if (engine != 'claude' && engine != 'codex') {
-      return widget.notifier.restartAgentWithPermission(
+      // The restart stops it first, and what it started closes with it unless the person keeps
+      // them. Cancel changes nothing, so there is nothing to say.
+      final warned = await warnChildren(
+        context,
+        widget.notifier,
+        widget.machineId,
+        widget.agentId,
+      );
+      if (warned.choice == CloseChildren.cancel || !mounted) return null;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final error = await widget.notifier.restartAgentWithPermission(
         widget.machineId,
         widget.agentId,
         mode,
       );
+      if (error == null && warned.notKept.isNotEmpty) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text(warned.notKept.join('\n'))),
+        );
+      }
+      return error;
     }
     final session = await _sessionForInput(why: 'permission');
     if (session == null) return "Couldn't reach the agent's terminal.";
@@ -4483,6 +4500,14 @@ class _TerminalPageState extends State<TerminalPage>
       ],
     );
     if (picked == null || picked == current || !mounted) return;
+    // The switch stops this agent, and what it started closes with it unless the person keeps them.
+    final warned = await warnChildren(
+      context,
+      widget.notifier,
+      widget.machineId,
+      widget.agentId,
+    );
+    if (warned.choice == CloseChildren.cancel || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final shell = PhoneShellScope.maybeOf(context);
     // A veil for the whole switch, the page held under it: several round trips to the computer,
@@ -4494,8 +4519,10 @@ class _TerminalPageState extends State<TerminalPage>
       widget.agentId,
       picked,
     );
-    final said = result.error ?? result.notice;
-    if (said != null) messenger?.showSnackBar(SnackBar(content: Text(said)));
+    final said = result.error ?? [?result.notice, ...warned.notKept].join('\n');
+    if (said.isNotEmpty) {
+      messenger?.showSnackBar(SnackBar(content: Text(said)));
+    }
     final next = result.agentId;
     if (result.error != null || next == null || next == widget.agentId) {
       // Nothing replaces this page: the veil goes, and a pane that went meanwhile is left as usual.
@@ -4559,14 +4586,27 @@ class _TerminalPageState extends State<TerminalPage>
       enabled: !pending,
       destructive: !queued,
       quiet: true,
-      onTap: () => unawaited(_stopAfter(queued: queued)),
+      onTap: () => unawaited(_stopAfter(agent, queued: queued)),
     );
   }
 
   /// What the queued Stop came to, said once its machine has answered — on the snackbar, as
   /// Restart's answer is.
-  Future<void> _stopAfter({required bool queued}) async {
+  Future<void> _stopAfter(Agent agent, {required bool queued}) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    // The queued Stop closes what it started too, unless the person keeps them; Keep running
+    // closes nothing.
+    var notKept = const <String>[];
+    if (!queued) {
+      final warned = await warnChildren(
+        context,
+        widget.notifier,
+        widget.machineId,
+        widget.agentId,
+      );
+      if (warned.choice == CloseChildren.cancel || !mounted) return;
+      notKept = warned.notKept;
+    }
     final error = queued
         ? await widget.notifier.keepRunning(widget.machineId, widget.agentId)
         : await widget.notifier.stopAfterTask(widget.machineId, widget.agentId);
@@ -4574,7 +4614,11 @@ class _TerminalPageState extends State<TerminalPage>
     messenger?.showSnackBar(
       SnackBar(
         content: Text(
-          error ?? (queued ? 'Keeps running.' : 'Stops after it finishes.'),
+          error ??
+              [
+                queued ? 'Keeps running.' : 'Stops after it finishes.',
+                ...notKept,
+              ].join('\n'),
         ),
       ),
     );
