@@ -277,7 +277,7 @@ export class RemoteShareWindows {
     this.held.delete(connId)
     this.windows.delete(connId)
     this.linkTook.delete(connId)
-    if (window) letGo(window)
+    if (window) ended(window)
     window?.session?.detach()
   }
 
@@ -287,7 +287,7 @@ export class RemoteShareWindows {
     const windows = [...this.windows]
     this.windows.clear()
     for (const [connId, window] of windows) {
-      letGo(window)
+      ended(window)
       this.linkTook.set(connId, window.session ? null : window.requestId)
       this.deps.measure(window.session ? `remote_window_closed ${LINK_GONE}` : `remote_window_refused ${LINK_GONE}`)
       window.session?.detach()
@@ -362,7 +362,7 @@ export class RemoteShareWindows {
       // Heard while it opens: its open's answer says it.
       if (!window.session) { window.ended = code; return }
       this.windows.delete(connId)
-      letGo(window)
+      ended(window)
       window.session.detach()
       this.deps.measure(`remote_window_closed ${code}`)
       this.deps.toClient(connId, SHARED_WINDOW_CLOSED, { code })
@@ -446,11 +446,17 @@ export class RemoteShareWindows {
   }
 }
 
-/** A window's held progress goes nowhere, and its timer with it, and so does a gap it would tell. */
+/** A window's held progress goes nowhere, and its timer with it. */
 const letGo = (window: RemoteWindow): void => {
   clearTimeout(window.timer)
   window.timer = undefined
   window.held = null
+}
+
+/** A window that ended lets go of its held progress, and of a gap it would tell. Only then: an upload that failed lets
+ *  its progress go, but its phone must still hear that its Chat missed a page or push. */
+const ended = (window: RemoteWindow): void => {
+  letGo(window)
   clearTimeout(window.gapTimer)
   window.gapTimer = undefined
 }
