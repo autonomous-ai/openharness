@@ -176,8 +176,10 @@ class ClonePaneFollow extends ChangeNotifier {
         onCreated(answer);
       case 'failed':
         final failed = answer['failure'];
+        // Failed with no failure said: still a failure, shown with its Retry,
+        // never asked again every 10 s forever (#5664 review M7).
         if (failed is! Map || failed['code'] is! String) {
-          _follow(epoch, later: true);
+          _fail('CLONE_FAILED', null);
           return;
         }
         if (failed['code'] == 'CLONE_CANCELLED') {
