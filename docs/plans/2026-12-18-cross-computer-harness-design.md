@@ -135,14 +135,16 @@ above and listed under Found.
 - A: at most 16 computers asked per stop, 10 s each, one at a time; at most 128 children read from the ledger per stop.
   A computer found out of reach is skipped by every stop for the next minute, so a tab of 128 stopping at once does not
   wait 10 s per stop on a computer that is off; its harnesses get the restart check.
-- B: the file keeps at most 64 starters, each for 24 hours, the oldest dropped first. `starters_live` takes at most 64
-  ids. At start, at most 16 computers asked.
+- B: the file keeps at most 64 starters, each for 24 hours from when B heard it, the first heard dropped first.
+  `starters_live` takes at most 64 ids. At start, at most 16 computers asked.
 
 ### Data (feature design rules)
 
-- **Stored:** `agent-cleanup-starters.json` in B's data folder: up to 64 entries of `{ machineId, agentId, at }`, the
-  account's own computers and agents, each kept 24 hours. Written atomically, owner-only (`secureState`'s `cache`
-  class), as `agent-cleanup.json` is. No names, no words of anyone's.
+- **Stored:** `agent-cleanup-starters.json` in B's data folder: up to 64 entries of `{ machineId, agentId, at,
+  heardAt }`, the account's own computers and agents, each kept 24 hours from `heardAt`, B's clock as it heard it: `at`
+  is A's, compared only with A's lines, so a clock that is off on either computer neither drops a stop as it comes nor
+  keeps it longer. Written atomically, owner-only (`secureState`'s `cache` class), as `agent-cleanup.json` is. No
+  names, no words of anyone's.
 - **Synced:** nothing new. The two actions travel the account relay `harness tell` already uses, end to end encrypted.
 - **Exposed:** a computer of the account can tell another that one of its own agents stopped, and ask whether its own
   agents still run. Neither closes anything the receiving computer's own record does not tie to that agent, nor the

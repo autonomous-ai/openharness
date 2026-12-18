@@ -357,9 +357,9 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     10 seconds and never asked again. A computer found out of reach is skipped by every stop for a minute
     (`SKIP_AWAY_MS`): a tab of 128 agents closing at once would otherwise wait 10 seconds a stop on a computer that is
     off. That computer's messages service keeps the stop in `<data>/agent-cleanup-starters.json` (`lib/starterStops.ts`:
-    64 at most, each 24 hours, ids and times only) and closes nothing itself. Its cleanup watches the file and closes
-    by its own ledger and its own record of which harnesses the person joined, only those whose latest line is older
-    than the stop: a line after it is a run the starter began since.
+    64 at most, each 24 hours from when it heard it, ids and times only) and closes nothing itself. Its cleanup watches
+    the file and closes by its own ledger and its own record of which harnesses the person joined, only those whose
+    latest line is older than the stop: a line after it is a run the starter began since.
   - **A computer that was off** heard no stop. Its cleanup asks once, as it first connects to its core
     (`onCoreReady`): each computer a live harness here was started from, 16 at most, is asked which of those starters,
     64 at most, stopped (`starters_live`). That computer answers only for agents its own ledger says started harnesses
