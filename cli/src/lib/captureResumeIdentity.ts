@@ -20,7 +20,7 @@ import { isTerminalEngine } from '../engines/types.js'
 export async function captureResumeIdentity(session: RegisteredSession, platform: NodeJS.Platform = process.platform): Promise<RegisteredSession> {
   // A shell holds no conversation; there is nothing here to capture for it.
   if (isTerminalEngine(session.engine)) return session
-  const options = { codexHome: session.codexHome ?? undefined,
+  const options = { codexHome: session.codexHome ?? undefined, claudeHome: session.claudeHome,
     ...(session.engine === 'pi' ? { cwd: session.cwd ?? undefined } : {}) }
   const keepsFile = engineKeepsTranscriptFile(session.engine)
   const verifiedPath = (id: string, path: string) => {
