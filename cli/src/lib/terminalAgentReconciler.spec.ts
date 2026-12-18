@@ -944,12 +944,14 @@ describe('the schedule', () => {
         expect(onRemoved).toHaveBeenCalledTimes(2)
       })
 
-      it('is forgotten with its row: one under its id again is missed for the first time', async () => {
+      it.each(['later', 'by `onRemoved`, as any other agent\'s'])('is forgotten once its row goes %s: one under its id again is missed for the first time', async (goes) => {
         const { rows, gone, onRemoved } = await kept(row(1))
+        const [back] = rows
+        if (goes !== 'later') onRemoved.mockImplementationOnce(() => { rows.splice(0) })
         gone.add('%1')
         await vi.advanceTimersByTimeAsync(BACKSTOP + 5_000)
         expect(onRemoved).toHaveBeenCalledTimes(1)
-        const [back] = rows.splice(0)
+        rows.splice(0)
         await vi.advanceTimersByTimeAsync(BACKSTOP)
         rows.push(back!)
         await vi.advanceTimersByTimeAsync(BACKSTOP)
