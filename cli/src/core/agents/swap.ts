@@ -12,7 +12,7 @@ import type { ClearBackgroundJob } from '../../engines/facets/backgroundJob.js'
 import { windowsLaunchRefusal } from '../../lib/windows/launch.js'
 import { isWindowsHeldPane, windowsPaneLaunch } from '../../lib/windows/engineStart.js'
 import { mergedLaunchEnv } from './launchEnv.js'
-import type { RegisteredSession } from '../../lib/registry.js'
+import type { ProcessIdentity, RegisteredSession } from '../../lib/registry.js'
 import { AgentRestartCoordinator, type RelaunchArgvOptions, type RestartAgentDeps } from '../../lib/restartAgent.js'
 import { processRows } from '../../lib/terminalAgentDiscovery.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
@@ -68,8 +68,19 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
      *  stopped taking its flag and the caller dropped it (`dropPermissionFlagIfUnsupported`). */
     permissionMode: string | null = session.permissionMode ?? null,
     current?: () => boolean,
+    /** A swap into another home of the engine, its record already written. */
+    into?: {
+      /** The process to stop: the record before the stop leaves none on the row. */
+      process: ProcessIdentity | null
+      /** The row as it is in the home this launch goes to: its history is prepared and its size marks the new engine. */
+      row: RegisteredSession
+      /** Told once, right before anything of the old engine ends (its server's hold on the conversation included). */
+      stopping: () => void
+    },
   ): RestartAgentDeps => {
     const target = { ...session, processIdentity: session.processIdentity && { ...session.processIdentity } }
+    const stopped = into ? { ...target, processIdentity: into.process && { ...into.process } } : target
+    const reopened = into?.row ?? session
     const heldToken = launch.native?.token
     const identity = paneReadIdentity(target)
     const ownsOriginal = () => current?.() !== false && sameRestartTarget(target)
@@ -101,7 +112,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
     return {
       ...(current ? { isCurrent: current } : {}),
       // The history is replaced only while the swap holds, as `restartAgent` judges it (`isCurrent`).
-      prepareResume: async () => { await prepareSessionResume(session, () => current?.() !== false) },
+      prepareResume: async () => { await prepareSessionResume(reopened, () => current?.() !== false) },
       // The conversation the swap meant to reopen: the one a fallback to a fresh start leaves behind.
       keepAbandoned: () => keepAbandonedConversation(session),
       // Only a backend that can refuse is asked (tmux, too old for `-e`); the pty host takes any environment.
@@ -114,11 +125,12 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       },
       terminate: async (checkAfterMs) => {
         if (!ownsOriginal()) return 'not-ours'
+        into?.stopping()
         // A failed native turn can leave the shared app-server holding its writer lock.
         // Release that conversation before stopping its terminal client.
-        await stopNative(target, ownsOriginal)
+        await stopNative(stopped, ownsOriginal)
         if (!ownsOriginal()) return 'not-ours'
-        return terminateDeletedAgent(target, {
+        return terminateDeletedAgent(stopped, {
           checkRuntime: checkPidRuntime,
           kill: signalAgentProcess,
           sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.() }),
@@ -190,9 +202,10 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
           env: { ...process.env, ...launch.env, ...engineLaunchEnv(session.engine, launch.native) } }, line => console.log(`[resume] ${line}`)) } : {}),
       // A file engine only: at a mark Claude Code's and Codex's parser closes the old turn silently, so the next prompt's
       // record, which tells its end today, would not. A store engine's worker reads no bytes to mark.
-      ...(relaunchMarks && isOtherEngine(session.engine) && !keepsStore(session.engine) ? { relaunching: () => {
-        const offset = session.sessionId && session.transcriptPath ? transcriptSize(session.transcriptPath) : null
-        if (offset !== null) relaunchMarks.note(session.sessionId, offset, true)
+      // Into another home, theirs is marked too, as a resume marks it: the attach that follows reads another file.
+      ...(relaunchMarks && (into || isOtherEngine(session.engine) && !keepsStore(session.engine)) ? { relaunching: () => {
+        const offset = reopened.sessionId && reopened.transcriptPath ? transcriptSize(reopened.transcriptPath) : null
+        if (offset !== null) relaunchMarks.note(reopened.sessionId, offset, true)
       } } : {}),
       log: (message) => console.log(message),
     }
