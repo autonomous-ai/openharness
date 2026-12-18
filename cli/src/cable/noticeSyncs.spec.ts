@@ -62,18 +62,6 @@ describe('NoticeSyncs', () => {
     ])
   })
 
-  // The devices name no row until they draw them (#5683 Task 7).
-  it('names no row id while it is not told the rows held', () => {
-    const asks: Record<string, unknown>[] = []
-    const syncs = new NoticeSyncs({
-      machines: () => [machine(B)], dialHere: () => true, held: () => [],
-      ask: (_machineId, payload) => { asks.push(payload); return new Promise(() => {}) },
-      apply: vi.fn(), self: () => SELF, now: () => 0, log: vi.fn(),
-    })
-    syncs.attached()
-    expect(asks).toEqual([{ kind: 'sync', machineId: SELF, held: [], heldRows: [] }])
-  })
-
   it('syncs sixteen machines at most', () => {
     const many = Array.from({ length: 17 }, (_, k) => machine(`machine-${k}`))
     const h = host(many)

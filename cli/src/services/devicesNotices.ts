@@ -32,7 +32,7 @@ export interface DeviceNoticesDeps {
   synced(from: string, sync: NoticeSync): NoticeSyncAnswer
   /** A dial host closes those of the sender's cards (RemoteNotices.close): how many it held. */
   closed(from: string, ids: string[]): number
-  /** The card's home answers a host's Reply or ✕ (answerNotice). */
+  /** The card's or row's home answers a host's Reply, pick or ✕ (answerNotice, answerRow). */
   answered(from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome>
   /** The core's view read again (the devices' `refresh`): what tells a process this computer's machine id. */
   viewed(): Promise<void>
@@ -141,10 +141,7 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
  *  (cable/cableHost.ts replyPin, sendReply). A card no longer held here is answered closed, so the host drops its row;
  *  one held that takes no Reply now (still being sent, a proceeding one) is not sent, and stays there. */
 export async function answerNotice(notices: Pick<Notices, 'open' | 'pin' | 'ignored'>, replies: Pick<ReplySends, 'voice'>,
-  answer: NoticeAnswer): Promise<NoticeAnswerOutcome> {
-  // A pick names a row alone (cable/noticeFrames.ts parseNoticeAnswer), which answerRow answers: no card takes one, so
-  // none is pinned or sent for it.
-  if ('pick' in answer) return { outcome: 'closed' }
+  answer: Exclude<NoticeAnswer, { pick: MenuKey }>): Promise<NoticeAnswerOutcome> {
   const card = notices.open().find(({ id }) => id === answer.id)
   if (!card) return { outcome: 'closed' }
   if ('close' in answer) {

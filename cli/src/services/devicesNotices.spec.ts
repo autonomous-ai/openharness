@@ -262,7 +262,7 @@ describe('answerNotice', () => {
   function desk(pinned: PinAnswer = { ok: true, pin }, sent: SendOutcome = { ok: true }, cards: NeedCard[] = [open]) {
     const notices = { open: vi.fn(() => cards), pin: vi.fn(() => pinned), ignored: vi.fn(() => true) }
     const replies = { voice: vi.fn(async () => sent) }
-    return { notices, replies, answer: (answer: NoticeAnswer) => answerNotice(notices, replies, answer) }
+    return { notices, replies, answer: (answer: Parameters<typeof answerNotice>[2]) => answerNotice(notices, replies, answer) }
   }
 
   // The host drops its row on `closed`: a card gone here is never tried again there (final review).
@@ -270,15 +270,6 @@ describe('answerNotice', () => {
     const { notices, replies, answer } = desk(undefined, undefined, [])
     expect(await answer({ id: ID, reply: 'Yes' })).toEqual({ outcome: 'closed' })
     expect(await answer({ id: ID, close: true })).toEqual({ outcome: 'closed' })
-    expect(notices.ignored).not.toHaveBeenCalled()
-    expect(replies.voice).not.toHaveBeenCalled()
-  })
-
-  // A pick is on a linked computer's menu row (#5683), never on a card: under a card's id it still pins and sends nothing.
-  it('answers closed to a pick, sending nothing', async () => {
-    const { notices, replies, answer } = desk()
-    expect(await answer({ id: ID, pick: 'wait' })).toEqual({ outcome: 'closed' })
-    expect(notices.pin).not.toHaveBeenCalled()
     expect(notices.ignored).not.toHaveBeenCalled()
     expect(replies.voice).not.toHaveBeenCalled()
   })
@@ -409,11 +400,11 @@ describe('laneAsks', () => {
     const posts = new NoticePosts({
       hosts: () => [{ machineId: B, name: 'Studio' }], noDial: () => {}, ask, open: () => [], self: () => SELF, now: () => 0,
       setTimer: (ms, run) => { const timer = setTimeout(run, ms); return { cancel: () => clearTimeout(timer) } },
-      log: (line) => { logs.push(line) },
+      log: (line) => { logs.push(line) }, syncRows: () => ({ rows: [], gone: [] }), rowsPosted: () => {},
     })
     expect(await posts.post(card())).toEqual({ taken: false, limited: false, missed: ['Studio'] })
     const syncs = new NoticeSyncs({
-      machines: () => [{ machineId: B, name: 'Studio' }], dialHere: () => true, held: () => [],
+      machines: () => [{ machineId: B, name: 'Studio' }], dialHere: () => true, held: () => [], heldRows: () => [],
       ask: (machineId, payload, timeoutMs) => ask(machineId, 'notice_post', payload, timeoutMs),
       apply: vi.fn(), self: () => SELF, now: () => 0, log: (line) => { logs.push(line) },
     })

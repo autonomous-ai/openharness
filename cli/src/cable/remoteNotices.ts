@@ -58,8 +58,7 @@ export interface RemoteNoticesDeps {
   /** The machine the fleet places an agent on, or '' for none it knows. */
   machineOf(agentId: string): string
   changed(change: RemoteChange): void
-  /** Optional until the devices draw the rows (#5683 Task 7): until then no computer posts any. */
-  rowsChanged?(change: RemoteRowChange): void
+  rowsChanged(change: RemoteRowChange): void
 }
 
 /** One kind's held items of each machine, its burst and its closes: the cards' and the rows' are apart. */
@@ -191,7 +190,7 @@ export class RemoteNotices {
         if (quota) row.replaces = quota.row
       }
     }
-    if (added.length + changed.length + closed.length > 0) this.deps.rowsChanged?.({ added, rang, changed, closed })
+    if (added.length + changed.length + closed.length > 0) this.deps.rowsChanged({ added, rang, changed, closed })
     return { taken, limited }
   }
 
@@ -219,7 +218,7 @@ export class RemoteNotices {
       } else remember(this.cardShelf, machineId, id, now)
     }
     if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
-    if (closedRows.length > 0) this.deps.rowsChanged?.({ added: [], rang: [], changed: [], closed: closedRows })
+    if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows })
     return closed.length + closedRows.length
   }
 
@@ -248,7 +247,7 @@ export class RemoteNotices {
     if (!row) return undefined
     this.dropRow(row)
     remember(this.rowShelf, row.machineId, row.id, this.deps.now())
-    this.deps.rowsChanged?.({ added: [], rang: [], changed: [], closed: [row] })
+    this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: [row] })
     return row
   }
 
@@ -276,7 +275,7 @@ export class RemoteNotices {
       if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
       const closedRows = this.rowsOf(machineId)
       for (const row of closedRows) this.dropRow(row)
-      if (closedRows.length > 0) this.deps.rowsChanged?.({ added: [], rang: [], changed: [], closed: closedRows })
+      if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows })
     }))
   }
 

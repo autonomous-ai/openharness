@@ -24,8 +24,7 @@ const LOUD: ReadonlySet<string> = new Set()
 /** What each agent's hook says it waits on, each its first prompt. */
 const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
-/** [remoteRows]: the devices tell the account's other computers' own rows (#5683); until they draw them they tell none. */
-function desk(cards: NeedCard[] = [], rules = OFF, remoteRows = true) {
+function desk(cards: NeedCard[] = [], rules = OFF) {
   const state = {
     now: 1_000, clock: CLOCK, uuids: 0, cards, voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
@@ -42,7 +41,7 @@ function desk(cards: NeedCard[] = [], rules = OFF, remoteRows = true) {
   const needs = new Needs({
     cards: () => state.cards,
     remote: () => state.remote,
-    ...(remoteRows && { remoteRows: () => state.remoteRows }),
+    remoteRows: () => state.remoteRows,
     listed: (card) => !state.unlisted.has(card.agentId),
     voice: (agentId) => {
       state.asked.push(agentId)
@@ -1416,13 +1415,6 @@ describe("another computer's own row (#5683)", () => {
     const other = dial(0, true)
     expect(other.marks(both(), 10_000)).toEqual(['r00000002 r t'])
     expect(other.marks(both(), 11_000)).toBeUndefined()
-  })
-
-  it('none while the devices tell no such rows', () => {
-    const { needs, state } = desk([], OFF, false)
-    state.remoteRows = [remoteOf({ id: 's00000001', agentId: 'sh1', engine: 'codex', text: STOPPED_LINE, at: CLOCK, kind: 'pane',
-      act: '', where: 'Harness', takes: true }, 'stopped', 'r00000001')]
-    expect(needs.rows()).toEqual([])
   })
 })
 

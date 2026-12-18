@@ -29,11 +29,10 @@ export interface NoticeSyncsDeps {
   /** RemoteNotices.held: the ids of [machineId]'s cards shown here, at most 40. */
   held(machineId: string): string[]
   /** RemoteNotices.heldRows: the ids of [machineId]'s own rows shown here, at most 40, apart from its cards', as a
-   *  computer older than rows refuses a whole sync naming an id it does not know (#5683). Optional until the devices
-   *  wire it (#5683 Task 7): until then they hold no row. */
-  heldRows?(machineId: string): string[]
+   *  computer older than rows refuses a whole sync naming an id it does not know (#5683). */
+  heldRows(machineId: string): string[]
   ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
-  /** RemoteNotices.post(restored), then close(gone). */
+  /** RemoteNotices.post(restored), then close(gone and goneRows). */
   apply(machineId: string, answer: NoticeSyncAnswer): void
   /** This computer's machine id, which the other computer checks against the sealed session's. */
   self(): string
@@ -105,7 +104,7 @@ export class NoticeSyncs {
   private async ask(machineId: string, resend: boolean, sends: readonly number[]): Promise<void> {
     const late = (): boolean => (this.sends.get(machineId) ?? sends) !== sends
     const payload = {
-      kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId), heldRows: this.deps.heldRows?.(machineId) ?? [],
+      kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId), heldRows: this.deps.heldRows(machineId),
     }
     let answer: Record<string, unknown>
     try {

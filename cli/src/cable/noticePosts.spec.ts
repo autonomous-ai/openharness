@@ -47,7 +47,7 @@ interface Ask {
 }
 
 function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[] = [],
-  rows: Pick<NoticePostsDeps, 'syncRows' | 'rowsPosted'> = {}) {
+  rows: Partial<Pick<NoticePostsDeps, 'syncRows' | 'rowsPosted'>> = {}) {
   const asks: Ask[] = []
   const logs: string[] = []
   const noDial: string[] = []
@@ -66,6 +66,8 @@ function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[]
       return { cancel: () => clearTimeout(timer) }
     },
     log: (line) => logs.push(line),
+    syncRows: () => ({ rows: [], gone: [] }),
+    rowsPosted: () => {},
     ...rows,
   })
   /** The asks of [type] sent to [machineId], in order. */

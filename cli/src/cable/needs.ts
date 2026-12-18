@@ -54,8 +54,8 @@ export interface NeedsDeps {
   cards(): NeedCard[]
   /** The account's other computers' cards shown here, none behind its agent's open question. */
   remote(): RemoteNeed[]
-  /** The account's other computers' own rows shown here (#5683). Optional until the devices draw them (#5683 Task 7). */
-  remoteRows?(): RemoteRowNeed[]
+  /** The account's other computers' own rows shown here (#5683). */
+  remoteRows(): RemoteRowNeed[]
   /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
    *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
   listed(card: NeedCard): boolean
@@ -377,7 +377,7 @@ export class Needs {
   /** Another computer's own rows (#5683), each the row it is there, with the buttons it has there: only where it is
    *  names that computer. Its line is drawn as that computer holds it, already as a dial keeps it. */
   private remoteRows(): NeedRow[] {
-    const needs = this.deps.remoteRows?.() ?? []
+    const needs = this.deps.remoteRows()
     const held = new Map(needs.map((need) => [need.row.row, need]))
     for (const id of this.took.keys()) if (!held.has(id)) this.took.delete(id)
     return needs.map(({ row, machine, newAt }): NeedRow => {

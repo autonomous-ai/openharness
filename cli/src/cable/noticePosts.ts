@@ -35,13 +35,11 @@ export interface NoticePostsDeps {
   now(): number
   setTimer(ms: number, run: () => void): { cancel(): void }
   log(line: string): void
-  /** A host's sync: this computer's rows as its answer carries them, and those of [held] gone here (RowsOut.synced).
-   *  Left out by a caller that posts no rows, as the devices do until they wire rows (#5683): a sync's answer carries
-   *  none. */
-  syncRows?(held: readonly string[]): { rows: NoticeRowCard[]; gone: string[] }
+  /** A host's sync: this computer's rows as its answer carries them, and those of [held] gone here (RowsOut.synced). */
+  syncRows(held: readonly string[]): { rows: NoticeRowCard[]; gone: string[] }
   /** Once a post with rows, after every host answered or failed: a kind per row card in it, and whether any host took
-   *  one of them (the leader's answer 2). Left out as [syncRows] is. */
-  rowsPosted?(kinds: readonly RowKind[], taken: boolean): void
+   *  one of them (the leader's answer 2). */
+  rowsPosted(kinds: readonly RowKind[], taken: boolean): void
 }
 
 /** What a post of rows came to, for RowsOut.answered: [untaken], its rows no host took (a limit, no dial, a failure);
@@ -153,7 +151,7 @@ export class NoticePosts {
       this.held(id).takers.add(sync.machineId)
     }
     // Every row open here goes in the answer (Decision 6): a held one a lost post left stale is refreshed in place.
-    const rows = this.deps.syncRows?.(sync.heldRows) ?? { rows: [], gone: [] }
+    const rows = this.deps.syncRows(sync.heldRows)
     for (const { id } of rows.rows) this.rowPosting(id, 0).takers.add(sync.machineId)
     this.trimRows()
     return {
@@ -194,7 +192,7 @@ export class NoticePosts {
       })))
       .then(() => {
         rows.forEach(({ id }, k) => this.prune(id, held[k], this.rows))
-        if (rows.length > 0) this.deps.rowsPosted?.(rows.map(({ kind }) => kind), taken.size > 0)
+        if (rows.length > 0) this.deps.rowsPosted(rows.map(({ kind }) => kind), taken.size > 0)
         return { untaken: rows.filter(({ id }) => !taken.has(id)).map(({ id }) => id), applied }
       })
   }
