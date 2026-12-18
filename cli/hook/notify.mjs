@@ -2756,12 +2756,14 @@ async function fallbackRegister(input, engine, tmuxPane) {
     if (!tmuxProjection) delete entry.tmuxPane
     if (pending) {
       entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = home
-      // A conversation begun here (`/clear`, src/engines/hooks.ts startsNewConversation) belongs to the home it began in.
-      const began = engine === 'claude' && input.hook_event_name === 'SessionStart' && input.source === 'clear' && existing.sessionId !== sessionId
       const mark = home === pending.home ? pending.conversationHome : existing.claudeConversationHome
-      if (began || mark === undefined) delete entry.claudeConversationHome
+      if (mark === undefined) delete entry.claudeConversationHome
       else entry.claudeConversationHome = mark
     }
+    // A conversation begun here (`/clear`, src/engines/hooks.ts startsNewConversation) belongs to the home it began in. A
+    // resume, a compaction or a fork brings its history, and its mark, with it.
+    if (engine === 'claude' && input.hook_event_name === 'SessionStart' && input.source === 'clear'
+      && existing?.sessionId !== sessionId) delete entry.claudeConversationHome
     if (existingIndex >= 0) sessions[existingIndex] = entry
     else sessions.push(entry)
     if (!process.current()) return
