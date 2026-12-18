@@ -32,10 +32,10 @@ export const DERIVED_DAYS = 30, RENEW_DAYS = 7
  *  observer exists only once opened, and a private link's invitations are never derived, so the open is the one door.
  *  Remove on or after 2026-12-14, when the last of them (DERIVED_DAYS) has expired. */
 const swarmGrant = (grant: Pick<HarnessGrant, 'tab'>): boolean => grant.tab?.startsWith('super:') === true
-/** `chatMark`: the mark its Chat last read by (#5676), which every push to it is checked against. `chatReading`: while
- *  one of its Chat reads is under way. */
-interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null; chatMark?: ChatMark
-  chatReading?: true }
+/** `chatUnder`: the mark its Chat last read by (#5676), and its grant's expiry then, which every push to it is checked
+ *  against (`chatGoesOn`). `chatReading`: while one of its Chat reads is under way. */
+interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null
+  chatUnder?: { mark: ChatMark; expiresAt: string }; chatReading?: true }
 /** What any observer may send that is not input: it reads, acks or ends a stream, is its comments and viewers, or reads
  *  the agent's Chat. */
 const OBSERVER_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack',
@@ -564,8 +564,9 @@ export class HarnessShareOwner {
   }
   /**
    * A guest's Chat read (#5676): a page of the turns after its grant's mark, or why not. The grant is the store's, and is
-   * read again before the answer: one removed meanwhile is answered nothing, and so is one given afresh (a new mark)
-   * under the mark it was read by. `receive` does not wait on it: an observer's frames are handled one at a time
+   * read again before the answer (`chatGoesOn`): a window closed meanwhile is answered nothing, and one whose grant was
+   * removed or given afresh (a new mark) meanwhile is answered unavailable, its page read under a mark the grant no longer
+   * has. `receive` does not wait on it: an observer's frames are handled one at a time
    * (services/sharingProcess.ts), and a read waits on the daemon, behind other guests' reads, which would hold this
    * guest's terminal acks and keys.
    */
@@ -577,21 +578,41 @@ export class HarnessShareOwner {
     // Any other is answered as a cursor Share did not hand is (chatLive.ts): an empty page, the daemon not asked. Read
     // as no `before`, it would be a newest page, and move where the window's live begins.
     if (!handable(before)) { this.chatPage(connId, p.requestId, { events: [], more: false }); return }
-    let mark: ChatMark | null | undefined, page: ChatPage
+    let page: ChatPage
     try {
       if (grant.mark === null || grant.mark.sessionId === null) await this.takeMarks([grant])
-      mark = this.invitation(observer)?.mark
-      if (!mark) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
-      observer.chatMark = mark
-      page = await chat.read(connId, grant.agentId, mark, before)
+      const marked = this.invitation(observer)
+      if (!marked?.mark) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
+      observer.chatUnder = { mark: marked.mark, expiresAt: marked.expiresAt }
+      page = await chat.read(connId, grant.agentId, marked.mark, before)
     } catch {
       // A newest page that failed leaves nothing followed; a page back that failed leaves the window's live as it was.
       if (before === undefined) chat.unfollow(connId)
       this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return
     }
-    const now = this.observers.get(connId) === observer ? this.invitation(observer) : null
-    if (!now?.mark || !sameMark(now.mark, mark)) { chat.unfollow(connId); return }
+    const open = this.observers.get(connId) === observer
+    if (!open || !this.chatGoesOn(observer)) {
+      chat.unfollow(connId)
+      // A guest whose window is still open is told, rather than left waiting for a page that never comes.
+      if (open) this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE')
+      return
+    }
     this.chatPage(connId, p.requestId, page)
+  }
+  /**
+   * Whether a window's Chat goes on under its grant as the store holds it now: under the mark it last read by, or under
+   * the session that another of the guest's windows met for a mark that found none (grants.ts `sessionMarked`), which
+   * becomes this window's mark too. Only under the expiry it read by: a grant removed and given again has another, and a
+   * mark of its own. What the window is pushed still begins where its own Chat did (chatLive.ts, each window's fence), so
+   * it gets nothing from before what it saw.
+   */
+  private chatGoesOn(observer: Observer): boolean {
+    const grant = this.invitation(observer), under = observer.chatUnder
+    if (!grant?.mark || !under) return false
+    if (sameMark(grant.mark, under.mark)) return true
+    if (under.mark.sessionId !== null || grant.expiresAt !== under.expiresAt) return false
+    observer.chatUnder = { mark: grant.mark, expiresAt: grant.expiresAt }
+    return true
   }
   /** A page that answers a guest's Chat read, counted. */
   private chatPage(connId: string, requestId: unknown, page: ChatPage): void {
@@ -624,12 +645,11 @@ export class HarnessShareOwner {
     this.measure('share_chat_refused')
     console.log(`[share] chat ${code}`)
   }
-  /** A live push to a guest's Chat, sent only under the mark its window last read by: a window whose grant is gone, or
-   *  was given afresh, is let go, so nothing under the old mark reaches it, and is followed again as it reads. */
+  /** A live push to a guest's Chat, sent only while its Chat goes on under its grant (`chatGoesOn`): a window whose grant
+   *  is gone, or was given afresh, is let go, so nothing under the old mark reaches it, and is followed again as it reads. */
   private pushChat(connId: string, agentId: string, events: ChatEvent[]): void {
     const observer = this.observers.get(connId)
-    const mark = observer && this.invitation(observer)?.mark
-    if (!mark || !observer.chatMark || !sameMark(mark, observer.chatMark)) { this.chat?.unfollow(connId); return }
+    if (!observer || !this.chatGoesOn(observer)) { this.chat?.unfollow(connId); return }
     this.send(connId, { type: CHAT_EVENTS, payload: { agentId, events } })
   }
   private async ownerPublicKey(): Promise<string> {
