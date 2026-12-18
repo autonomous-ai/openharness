@@ -20706,12 +20706,14 @@ class AppNotifier extends ChangeNotifier {
         'op': 'seed',
         'tabs': [
           for (final t in unknown)
-            t.copyWith(
-              clones: [
-                for (final clone in t.clones)
-                  if (!left.contains(clone.key)) clone,
-              ],
-            ).toJson(),
+            t
+                .copyWith(
+                  clones: [
+                    for (final clone in t.clones)
+                      if (!left.contains(clone.key)) clone,
+                  ],
+                )
+                .toJson(),
         ],
       });
     }
