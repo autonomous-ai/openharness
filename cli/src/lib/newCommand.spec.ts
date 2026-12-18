@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import { machineChoices, newAgentPayload, newCommand, NewUsageError, parseNewArgs, resolveNewMachine, trustAsked, type NewCommandDeps, type NewSocket } from './newCommand.js'
 import { SANDBOXED } from './unreachable.js'
 import { AgentClientError } from '../agentClient/daemon.js'
+import type { Added, DeskDoor, DeskTab } from '../agentClient/deskTab.js'
+import type { LedgerMember } from '../agentClient/ledger.js'
+import type { StartWord } from '../messages/startLog.js'
 
 // POSIX paths, read by POSIX rules wherever the spec runs: on Windows the shell's paths are read as Windows ones.
 const env = { cwd: '/work/repo', home: '/home/me', platform: 'linux' as const }
@@ -29,7 +32,7 @@ describe('harness new: the words', () => {
 
   it('asks nothing: claude, here, on this machine', () => {
     expect(parseNewArgs([], env)).toEqual({
-      agent: 'claude', machine: null, cwd: '/work/repo', projectName: null, mode: null, prompt: null, name: null, repo: null, acuLimit: null, model: null, local: null, programTokenFile: null, json: false,
+      agent: 'claude', machine: null, cwd: '/work/repo', projectName: null, mode: null, prompt: null, name: null, repo: null, acuLimit: null, model: null, tab: null, local: null, programTokenFile: null, json: false,
     })
   })
 
@@ -267,6 +270,23 @@ class FakeSocket extends EventEmitter implements NewSocket {
   close(): void {}
 }
 
+/** The account's desk as `harness new` reaches it, and what was asked of it: unreadable unless it is given [tabs]. */
+function door(tabs: DeskTab[] | null = null, over: { shared?: string[]; added?: Added['state']; steps?: string[] } = {}) {
+  const adds: Array<[string, LedgerMember]> = [], words: StartWord[] = []
+  let reads = 0
+  const fake: DeskDoor = {
+    tabs: async () => { reads++; return tabs },
+    add: async (tabId, pane) => {
+      over.steps?.push('add')
+      adds.push([tabId, pane])
+      return { state: over.added ?? 'added', tab: tabs?.find((each) => each.id === tabId) ?? null }
+    },
+    shared: async () => new Set(over.shared),
+    log: async (word) => { words.push(word) },
+  }
+  return { ...fake, adds, words, read: () => reads }
+}
+
 function deps(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> = {}): NewCommandDeps & { out: string[]; err: string[] } {
   const out: string[] = []
   const err: string[] = []
@@ -281,6 +301,8 @@ function deps(argv: string[], socket: FakeSocket, over: Partial<NewCommandDeps> 
     output: (line) => out.push(line), error: (line) => err.push(line),
     // Never the engines' settings of whoever runs the tests.
     env: { HOME: '/nonexistent/home', CODEX_HOME: '/nonexistent/codex' },
+    // Never the account's own desk.
+    desk: () => door(),
     timeoutMs: 200, out, err, ...over,
   }
 }
@@ -1007,5 +1029,168 @@ describe('harness new: a folder the engine would ask about', () => {
     expect(await newCommand(full)).toBe(0)
     expect(full.out[1]).toBe(`Claude Code will ask the person to trust ${work} before it starts, so it waits for them until they answer `
       + '(harness wait exits 3). For new work, a project name avoids this: harness new owner/kit review -- …')
+  })
+})
+
+describe('harness new: the tab it opens in (#5656)', () => {
+  const LEAD: LedgerMember = { machineId: 'm2', agentId: 'lead' }
+  /** A named tab holding [count] harnesses, [member] among them when given. */
+  const tab = (id: string, name: string, count = 0, member?: LedgerMember): DeskTab => ({ id, name, named: true,
+    panes: Array.from({ length: count }, (_, i) => i === 0 && member ? member : { machineId: 'm2', agentId: `other-${i}` }) })
+  const SOLO = tab('t-solo', 'Solo')
+  /** An agent in a pane here, and the order its start was recorded in. */
+  const inPane = (steps: string[] = []) => ({
+    check: async () => {}, prompt: (text: string) => text, parentAgentId: LEAD.agentId,
+    created: async () => { steps.push('created'); return null },
+    answer: () => ({ effect: 'The person sees it in Harness, beside you.', next: [{ run: 'harness wait gpu', when: 'until it has answered' }] }),
+  })
+  const makes = (agent: Record<string, unknown> = { id: 'a9', name: 'gpu' }) => new FakeSocket((frame) => frame.type === 'agent_create' ? { state: 'created', agent } : null)
+  const createOf = (socket: FakeSocket) => socket.sent.find((frame) => frame.type === 'agent_create')?.payload
+
+  it('refuses a start whose tab is full, before anything is asked of the machine', async () => {
+    const message = '"openharness-01" is full: a tab holds 128 harnesses. Nothing was started.'
+    const full = () => door([tab('t-1', 'openharness-01', 128, LEAD)])
+    const start = async (argv: string[], over: Partial<NewCommandDeps> = {}) => {
+      const desk = full(), socket = makes()
+      const d = deps(['codex', '--name', 'gpu', ...argv], socket, { origin: async () => inPane(), desk: () => desk, ...over })
+      expect(await newCommand(d)).toBe(5)
+      expect(socket.sent).toEqual([])
+      expect(desk.words).toEqual(['TAB_FULL'])
+      return d
+    }
+    const shell = await start([])
+    expect(shell.err).toEqual([message,
+      'Next: harness close <name>  (one in it you are done with)\n  or: harness new … --tab "<name>"  (to start it in another tab)'])
+    expect(shell.out).toEqual([])
+    const json = await start(['--json'])
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: false, error: message, code: 'SPAWN_LIMIT', reason: 'TAB_FULL', next: [
+      { run: 'harness close <name>', when: 'one in it you are done with' },
+      { run: 'harness new … --tab "<name>"', when: 'to start it in another tab' },
+    ] })
+    expect(json.err).toEqual([])
+    const viaMcp = await start([], { env: { HARNESS_VIA_MCP: '1', HOME: '/nonexistent/home', CODEX_HOME: '/nonexistent/codex' } })
+    expect(viaMcp.err[1]).toContain('or: harness_start (tab: "<name>")')
+    // Room for one more: it starts, and the window opens it beside the caller as before.
+    const room = door([tab('t-1', 'openharness-01', 127, LEAD)]), socket = makes()
+    expect(await newCommand(deps(['codex'], socket, { origin: async () => inPane(), desk: () => room }))).toBe(0)
+    expect(createOf(socket)).toMatchObject({ startedBy: 'agent', parentAgentId: 'lead' })
+    expect(room.adds).toEqual([])
+  })
+
+  it('opens it in the tab named, in any case', async () => {
+    const desk = door([tab('t-1', 'openharness-01', 128, LEAD), SOLO]), socket = makes()
+    const d = deps(['codex', '--name', 'gpu', '--tab', 'SOLO', '--', 'train'], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    // Its parent left out: named, a window would open it beside the caller too.
+    expect(createOf(socket)).toMatchObject({ startedBy: 'agent', prompt: 'train' })
+    expect(createOf(socket)).not.toHaveProperty('parentAgentId')
+    expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
+    expect(desk.words).toEqual(['PANE_ADDED'])
+    expect(d.out).toEqual(['gpu on this computer: starting. Codex, in /work/repo.', 'The person sees it in "Solo".',
+      'Next: harness wait gpu  (until it has answered)'])
+    const json = deps(['codex', '--tab', 'solo', '--json'], makes(), { origin: async () => inPane(), desk: () => door([SOLO]) })
+    expect(await newCommand(json)).toBe(0)
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' }, effect: 'The person sees it in "Solo".',
+      next: [{ run: 'harness wait gpu', when: 'until it has answered' }] })
+  })
+
+  it('adds the pane before it records the start', async () => {
+    // A call cut off between the two leaves the start on the pending line, and the caller's next command finishes it.
+    const steps: string[] = []
+    const desk = door([SOLO], { steps })
+    expect(await newCommand(deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => inPane(steps), desk: () => desk }))).toBe(0)
+    expect(steps).toEqual(['add', 'created'])
+  })
+
+  it('says when the tab filled meanwhile, and when the machine gave it no id to add', async () => {
+    const filled = door([SOLO], { added: 'full' })
+    const d = deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => filled })
+    expect(await newCommand(d)).toBe(0)
+    expect(d.out[1]).toBe('gpu runs, but "Solo" filled meanwhile. It is in ⌘O.')
+    expect(filled.words).toEqual(['PANE_NOT_ADDED'])
+    const unnamed = door([SOLO])
+    const none = deps(['codex', '--tab', 'Solo'], makes({ name: 'gpu' }), { origin: async () => inPane(), desk: () => unnamed })
+    expect(await newCommand(none)).toBe(0)
+    expect(none.out[1]).toBe('gpu runs, but Harness could not put it in "Solo". It is in ⌘O.')
+    expect(unnamed.adds).toEqual([])
+    expect(unnamed.words).toEqual(['PANE_NOT_ADDED'])
+  })
+
+  it.each<[string, string, ReturnType<typeof door>, number, StartWord]>([
+    ['unknown', 'nowhere', door([SOLO]), 2, 'TAB_UNKNOWN'],
+    ['doubled', 'Solo', door([SOLO, tab('t-solo-2', 'solo')]), 2, 'TAB_DOUBLED'],
+    ['shared', 'Solo', door([SOLO], { shared: ['t-solo'] }), 5, 'TAB_SHARED'],
+    ['unreadable', 'Solo', door(), 1, 'TABS_UNREADABLE'],
+  ])('refuses a tab %s, starting nothing', async (_why, name, desk, code, word) => {
+    const socket = makes()
+    const d = deps(['codex', '--tab', name], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(code)
+    expect(d.err).toEqual([expect.stringMatching(/ Nothing was started\.$/)])
+    expect(socket.sent).toEqual([])
+    expect(desk.adds).toEqual([])
+    expect(desk.words).toEqual([word])
+  })
+
+  it('tells a program a shared tab is refused for good, with nothing to run next', async () => {
+    const d = deps(['codex', '--tab', 'Solo', '--json'], makes(), { origin: async () => inPane(), desk: () => door([SOLO], { shared: ['t-solo'] }) })
+    expect(await newCommand(d)).toBe(5)
+    expect(JSON.parse(d.out[0]!)).toEqual({ ok: false, code: 'TAB_SHARED', reason: 'TAB_SHARED', next: [],
+      error: '"Solo" is shared with another account. Only the person puts a harness there, in the app. Nothing was started.' })
+  })
+
+  it('starts with no tab named when the desk cannot be read', async () => {
+    const desk = door(), socket = makes()
+    const d = deps(['codex'], socket, { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.read()).toBe(1)
+    expect(createOf(socket)).toMatchObject({ parentAgentId: 'lead' })
+    expect(d.out[1]).toBe('The person sees it in Harness, beside you.')
+    expect(desk.words).toEqual([])
+  })
+
+  it('on another computer: a full tab here refuses nothing, and a tab named gets that computer\'s harness', async () => {
+    const full = door([tab('t-1', 'openharness-01', 128, LEAD)])
+    const far = ['codex', '--machine', 'mini', '/srv/app']
+    expect(await newCommand(deps(far, makes(), { origin: async () => inPane(), desk: () => full }))).toBe(0)
+    expect(full.read()).toBe(0)
+    const desk = door([SOLO])
+    const d = deps([...far, '--tab', 'Solo'], makes(), { origin: async () => inPane(), desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.adds).toEqual([['t-solo', { machineId: 'm1', agentId: 'a9' }]])
+    expect(d.out[1]).toBe('The person sees it in "Solo".')
+  })
+
+  it('for a person: the tab they name takes the place of ⌘O, and with none the desk is never opened', async () => {
+    const desk = door([SOLO])
+    const d = deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => null, desk: () => desk })
+    expect(await newCommand(d)).toBe(0)
+    expect(desk.adds).toEqual([['t-solo', { machineId: 'm2', agentId: 'a9' }]])
+    expect(d.out).toEqual(['Created gpu on this computer in /work/repo.', 'The person sees it in "Solo".'])
+    const json = deps(['codex', '--tab', 'Solo', '--json'], makes(), { desk: () => door([SOLO], { added: 'gone' }) })
+    expect(await newCommand(json)).toBe(0)
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: true, machineId: 'm2', agent: { id: 'a9', name: 'gpu' },
+      effect: 'gpu runs, but "Solo" was closed meanwhile. It is in ⌘O.' })
+    const opened = () => { throw new Error('not reached') }
+    expect(await newCommand(deps(['codex'], makes(), { origin: async () => null, desk: opened }))).toBe(0)
+    // An agent outside Harness has no pane, so no tab of its own to be full.
+    expect(await newCommand(deps(['codex'], makes(), { origin: async () => ({ ...inPane(), parentAgentId: undefined }), desk: opened }))).toBe(0)
+  })
+
+  it('checks the limits first', async () => {
+    const desk = door([SOLO])
+    const check = async () => { throw new AgentClientError('SPAWN_LIMIT', 'You started 20 harnesses in 10 minutes.', 'START_RATE') }
+    expect(await newCommand(deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => ({ ...inPane(), check }), desk: () => desk }))).toBe(5)
+    expect(desk.read()).toBe(0)
+    expect(desk.words).toEqual([])
+  })
+
+  it('takes a tab\'s name after --tab, and asks for it when there is none', async () => {
+    expect(parseNewArgs(['codex', '--tab', ' two words '], env).tab).toBe('two words')
+    for (const argv of [['--tab'], ['--tab', '--json'], ['--tab', ' ']]) {
+      const d = deps(argv, makes())
+      expect(await newCommand(d)).toBe(2)
+      expect(d.err[0]).toBe('--tab needs a value.')
+      expect(d.err.at(-1)).toContain('  --tab <name>   open it in that tab of yours, by its name or the start of its id')
+    }
   })
 })

@@ -123,6 +123,7 @@ describe('harness mcp', () => {
     await answer(call('harness_start', { task: 'train', folder: '/abs', name: 'gpu', agent: 'codex', machine: 'mini' }), d)
     await answer(call('harness_start', { task: 'x', folder: '~/p', name: 'n' }), d)
     await answer(call('harness_start', { task: 'a game', project: 'snake', name: 'game', model: ' haiku ' }), d)
+    await answer(call('harness_start', { task: 'train', project: 'gpu', name: 'gpu', tab: ' Solo ' }), d)
     await answer(call('harness_wait', { names: ['a', ' b ', ''] }), d)
     await answer(call('harness_wait', { names: ['a'], any: true, timeout_seconds: 9999 }), d)
     await answer(call('harness_wait', { names: ['a'], timeout_seconds: 1.5 }), d)
@@ -144,6 +145,7 @@ describe('harness mcp', () => {
       ['new', 'codex', '--machine', 'mini', '/abs', '--name', 'gpu', '--task', 'train'],
       ['new', 'claude', '~/p', '--name', 'n', '--task', 'x'],
       ['new', 'claude', '--model', 'haiku', '--new', 'snake', '--name', 'game', '--task', 'a game'],
+      ['new', 'claude', '--tab', 'Solo', '--new', 'gpu', '--name', 'gpu', '--task', 'train'],
       ['wait', 'a,b', '--timeout', '45s'], ['wait', 'a', '--any', '--timeout', '600s'], ['wait', 'a', '--timeout', '2s'],
       ['show', 'a'], ['show', 'a', '--chars', '99'],
       ['send', 'a', 'also the footer'],
