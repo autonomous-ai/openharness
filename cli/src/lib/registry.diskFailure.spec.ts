@@ -1,12 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import type { DiscoveryDeps } from '../core/agents/discovery.js'
 import { namesTheDisk } from '../harnessd/supervisor.js'
 import { errorKind } from './log.js'
 import type { registry as Registry } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import type { DiscoveredTerminalAgent } from './terminalAgentDiscovery.js'
+import { terminalRouteKey } from './terminalRuntime.js'
 
+/** Opens of the registry's and the names' files, and the images a write began among them, refused ones included. */
+const opened = vi.hoisted(() => ({ files: 0, images: 0 }))
 const refuse = vi.hoisted(() => ({ code: undefined as string | undefined, directorySync: undefined as string | undefined,
   ownModes: undefined as string | undefined, read: undefined as string | undefined }))
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
@@ -14,7 +19,10 @@ const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js')
 vi.mock('node:fs/promises', async original => {
   const actual = await deadline.slowSyncFsPromises(original)
   return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
-    if (refuse.code && /\/(registry|agent-names)\.json\..*\.tmp$/.test(String(args[0]))) {
+    const image = /\/(registry|agent-names)\.json\..*\.tmp$/.test(String(args[0]))
+    if (image) opened.images++
+    if (image || /[\\/](registry|agent-names)\.json$/.test(String(args[0]))) opened.files++
+    if (refuse.code && image) {
       throw Object.assign(new Error(`${refuse.code}: fixture, open '${String(args[0])}'`), { code: refuse.code })
     }
     return actual.open(...args)
@@ -42,7 +50,7 @@ vi.mock('./secureState.js', async original => {
 })
 // Loads the module graph once, before any hook's time limit: cold, it takes seconds on a loaded machine. Each test
 // still imports fresh modules (vi.resetModules), now from the warm transform cache.
-await import('./registry.js')
+await Promise.all([import('./registry.js'), import('./terminalAgentReconciler.js'), import('../core/agents/discovery.js')])
 
 let directory: string
 let registry: typeof Registry
@@ -196,5 +204,125 @@ describe('the own-modes marker', () => {
     fresh.load()
     expect(lines()).toContain('[registry] registry is unreadable; refusing to overwrite it: EACCES')
     expect(await fresh.openProcessAgent(second)).toBeNull()
+  })
+})
+
+// A pass saved every row it saw until #5674, changed or not, and that was the only retry of a write that had failed. A
+// daemon that ends with no flush (a crash, a power cut) restarts from the file alone.
+describe('a write that failed is made again by the next pass, though no agent changed', () => {
+  const plan = { id: '12345678-1234-1234-1234-123456789012', identity: 'fixture-owner', requestedAt: 1790900000000, state: 'waiting' as const }
+  const saved = () => (JSON.parse(readFileSync(join(directory, 'registry.json'), 'utf8')) as Array<Record<string, unknown>>)
+    .find((row) => row.agentId === input.agentId)!
+  const names = () => JSON.parse(readFileSync(join(directory, 'agent-names.json'), 'utf8')) as Record<string, string>
+  const seen: DiscoveredTerminalAgent = { engine: 'claude', cwd: '/work', processIdentity: input.processIdentity, args: '/fixture/claude',
+    resumeSessionId: null, runtimes: [{ backend: 'tmux', paneId: input.tmuxPane }], primaryRuntimeKey: terminalRouteKey({ backend: 'tmux', paneId: input.tmuxPane }) }
+
+  /** The reconciler over the real registry and the real discovery, wired as core/main.ts does, its one agent settled. */
+  async function settled() {
+    const { TerminalAgentReconciler } = await import('./terminalAgentReconciler.js')
+    const { createDiscoveryHandlers } = await import('../core/agents/discovery.js')
+    const handlers = createDiscoveryHandlers({ registry, attach: vi.fn(), bindObservedAgent: async () => {}, bindDue: async () => false,
+      terminals: { backendFor: () => undefined },
+    } as unknown as DiscoveryDeps)
+    const agents = [seen]
+    const onObserved = vi.fn(handlers.onObserved)
+    const reconciler = new TerminalAgentReconciler({ current: () => registry.list(), backends: [], backendOrder: ['tmux'],
+      transaction: (apply) => registry.transaction(apply),
+      probe: async () => ({ processTableAvailable: true, agents: [...agents], ambiguousPlacements: new Set<string>(), targets: [
+        { instanceId: 'tmux:default', result: { state: 'available', roots: [{ runtime: seen.runtimes[0]!, rootPid: 1, cwd: '/work' }] } }] }),
+      ...handlers, onObserved })
+    registry.byAgent(input.agentId)!.sessionId = 'bound-session'
+    await registry.flush()
+    for (let pass = 0; pass < 2; pass++) await reconciler.trigger()
+    onObserved.mockClear()
+    opened.files = opened.images = 0
+    return { reconciler, agents, onObserved }
+  }
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  it.each<[string, (run: Awaited<ReturnType<typeof settled>>) => Promise<unknown>, () => unknown, unknown]>([
+    ['a row saved outside a pass', async () => {
+      refuse.code = 'ENOSPC'
+      registry.setCwd(input.agentId, '/moved')
+      await registry.flush().catch(() => {})
+    }, () => saved().cwd, '/moved'],
+    ['a row the pass itself changed', async (run) => {
+      refuse.code = 'ENOSPC'
+      run.agents[0] = { ...seen, args: '/fixture/claude --dangerously-skip-permissions' }
+      await run.reconciler.trigger()
+    }, () => saved().bypassPermission, true],
+    ['a row whose save found the write queue full', async () => {
+      // Renames whose owner is gone by their turn: they fill the queue and write nothing.
+      const filled = Array.from({ length: 66 }, () => registry.rename(input.agentId, 'Never', { current: () => false }))
+      registry.setCwd(input.agentId, '/moved')
+      await Promise.allSettled(filled)
+    }, () => saved().cwd, '/moved'],
+    ['a name', async () => {
+      await registry.rename(input.agentId, 'Chosen name')
+      refuse.code = 'ENOSPC'
+      registry.inheritName('bound-session', 'next-session')
+      await registry.flush().catch(() => {})
+    }, () => names()['next-session'], 'Chosen name'],
+    // The file holds the close its caller was told had failed: a restart would carry it out.
+    ['a close left unconfirmed after its rename, taken back', async () => {
+      refuse.directorySync = 'EIO'
+      await expect(registry.setClosePlan(input.agentId, plan)).rejects.toBeInstanceOf(AtomicWriteUnconfirmed)
+      expect(saved().closePlan).toEqual(plan)
+    }, () => saved().closePlan, undefined],
+  ])('%s', async (_what, fail, onDisk, want) => {
+    const run = await settled()
+    await fail(run)
+    expect(onDisk()).not.toEqual(want)
+    refuse.code = refuse.directorySync = undefined
+    await run.reconciler.trigger()
+    expect(onDisk()).toEqual(want)
+  })
+
+  it.each<[string, () => void]>([
+    ['nothing was saved', () => {}],
+    ['a save landed', () => { registry.setCwd(input.agentId, '/moved') }],
+    ['a save found nothing to write', () => { registry.updateProcessIdentity(input.agentId, input.processIdentity) }],
+  ])('with nothing unsaved, a pass applies nothing and opens no file: %s', async (_what, save) => {
+    const run = await settled()
+    await registry.transaction(save)
+    opened.files = 0
+    for (let pass = 0; pass < 3; pass++) await run.reconciler.trigger()
+    expect(run.onObserved).not.toHaveBeenCalled()
+    expect(opened.files).toBe(0)
+  })
+
+  it('a registry that may not be written is left alone, and the pass goes on', async () => {
+    const run = await settled()
+    refuse.code = 'ENOSPC'
+    refuse.read = 'EACCES'
+    registry.load()
+    await registry.deleteSavedNames(['gone']).catch(() => {})
+    opened.images = 0
+    await run.reconciler.trigger()
+    expect(run.reconciler.passes).toBe(3)
+    expect(opened.images).toBe(0)
+  })
+
+  it('on a disk that stays broken, each pass tries once and the next comes within the activity period', async () => {
+    const { RECONCILE_ACTIVITY_MS } = await import('./terminalAgentReconciler.js')
+    const timers = deadline.holdRegistryDeadline(REGISTRY_WRITE_DEADLINE_MS, { hold: [RECONCILE_ACTIVITY_MS] })
+    const run = await settled()
+    await run.reconciler.start(30_000)
+    try {
+      refuse.code = 'ENOSPC'
+      registry.setCwd(input.agentId, '/moved')
+      await registry.flush().catch(() => {})
+      opened.images = 0
+      for (let pass = 1; pass <= 3; pass++) {
+        await run.reconciler.trigger()
+        expect(opened.images).toBe(pass)
+      }
+      refuse.code = undefined
+      timers.fire(RECONCILE_ACTIVITY_MS)
+      await vi.waitFor(() => expect(saved().cwd).toBe('/moved'))
+    } finally { run.reconciler.stop() }
   })
 })

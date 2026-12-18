@@ -1360,6 +1360,29 @@ describe('a pass applies only what changed', () => {
     expect(run.onUnchanged).toHaveBeenCalledTimes(1)
   })
 
+  // A settled pass saves nothing of its own, so what a failed write left unsaved is asked for (registry.diskFailure.spec.ts).
+  it('asks once a pass for what is unsaved, inside its transaction, and not after its first batch was refused', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let open = false, refuseNext = false
+    const saveUnsaved = vi.fn(() => { expect(open).toBe(true) })
+    const run = fleet(2, { saveUnsaved, transaction: async (apply) => {
+      open = true
+      try { return await apply() } finally {
+        open = false
+        if (refuseNext) { refuseNext = false; throw new RegistryPersistenceUnavailable('registry storage has no available space (ENOSPC)') }
+      }
+    } } as Partial<Deps>)
+    for (let pass = 1; pass <= 2; pass++) {
+      await run.reconciler.trigger()
+      expect(saveUnsaved).toHaveBeenCalledTimes(pass)
+    }
+    refuseNext = true
+    await run.reconciler.trigger()
+    expect(saveUnsaved).toHaveBeenCalledTimes(2)
+    await run.reconciler.trigger()
+    expect(saveUnsaved).toHaveBeenCalledTimes(3)
+  })
+
   it('a pass that throws memoizes nothing: the next pass applies again', async () => {
     const run = fleet(2)
     await run.reconciler.trigger()
