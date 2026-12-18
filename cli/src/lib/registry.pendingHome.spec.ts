@@ -460,6 +460,17 @@ it('a publication that comes after the hook keeps the conversation the hook name
     .toMatchObject({ state: 'confirmed', entry: { sessionId: next, codexHome: homeB, transcriptPath } })
 })
 
+it('a publication back to the default that comes after the hook keeps them too', async () => {
+  const next = '44444444-4444-4444-8444-444444444444', transcriptPath = join(dirname(at('claude', homeA)), `${next}.jsonl`)
+  writeFileSync(transcriptPath, '{}\n')
+  const { registry, homeFacts } = lib, row = await moved(), facts = homeFacts(row, null, at('claude', homeA))
+  await registry.beginHomeRestart(row.agentId, token, facts)
+  await registry.confirmLaunch(row.agentId, { processIdentity: newProcess })
+  expect(await hook('claude', transcriptPath, { sessionId: next })).not.toBeNull()
+  expect(await registry.confirmLaunch(row.agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } }))
+    .toMatchObject({ state: 'confirmed', entry: { sessionId: next, claudeHome: null, transcriptPath } })
+})
+
 it('the old facts are accepted over the row the old engine\'s hook settled while they waited', async () => {
   const { registry } = lib, { agentId } = await found('codex'), { post } = await hookServer()
   const settling = held(), hooked = post('codex', homeA)
