@@ -3174,29 +3174,29 @@ export class CableSession {
   }
 
   /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
-   *  sendTurn, and answered `ask.done`. Taken only as `{t, agent, ask}`, after a welcome that named `ask`, for an agent of
+   *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken: a double tap types it once.
    *  Refused before that welcome, from a dial not told, or of another shape, it is answered nothing, as the dial asked
    *  nothing this session reads. Each is counted by the host with no id: never the agent, its name or the words. */
   private async ask(msg: Message): Promise<void> {
-    const { agent, ask } = msg
+    const { agentId, ask } = msg
     const kind = ask === 'status' || ask === 'needs' ? ask : undefined
-    if (!kind || typeof agent !== 'string' || Object.keys(msg).length !== 3 || !this.asksOn) {
+    if (!kind || typeof agentId !== 'string' || Object.keys(msg).length !== 3 || !this.asksOn) {
       this.host.asked?.(kind, 'refused')
       return
     }
     const now = performance.now()
     for (const [id, at] of this.askedAt) if (now - at >= ASK_REPEAT_MS) this.askedAt.delete(id)
     let ok = false
-    if (this.lastRing.some((a) => a.id === agent) && !this.askedAt.has(agent)) {
-      this.askedAt.set(agent, now)
+    if (this.lastRing.some((a) => a.id === agentId) && !this.askedAt.has(agentId)) {
+      this.askedAt.set(agentId, now)
       try {
-        const sent = await this.host.sendTurn(agent, ASK_PROMPTS[kind], undefined, this.tell)
+        const sent = await this.host.sendTurn(agentId, ASK_PROMPTS[kind], undefined, this.tell)
         ok = !sent || sent.ok
       } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) }
     }
     this.host.asked?.(kind, ok ? 'sent' : 'refused')
-    await this.send({ t: 'ask.done', agent, ask: kind, ok })
+    await this.send({ t: 'ask.done', agentId, ask: kind, ok })
   }
 
   /** The presses refused as too fast at [now], by [asks], are answered once, with the dial's rows, when their second ends
