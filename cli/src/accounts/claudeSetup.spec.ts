@@ -130,6 +130,13 @@ describe('settings', () => {
     expect(logged.join('\n')).not.toContain('made-up-value')
   })
 
+  it('bring the counts Claude Code names in tokens: they are numbers, and nothing else of such a name comes', async () => {
+    const counts = { MAX_THINKING_TOKENS: '31999', CLAUDE_CODE_MAX_OUTPUT_TOKENS: '64000', MAX_MCP_OUTPUT_TOKENS: 25000 }
+    theirs({ env: { ...counts, MY_TOKENS: 'made-up-value', SOME_TOKENS: '123-456', GITHUB_TOKEN: '31999', DB_PASSWORD: '123456', MAX_TOKENS_KEY: '1' } })
+    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    expect(here()).toEqual({ env: counts })
+  })
+
   it('with a key in a hook or a rule come without that one, by count', async () => {
     theirs({
       hooks: { Stop: [line('say done'), line('curl -H "Authorization: Bearer made-up-value" https://chat.invalid')], PreToolUse: [line('TOKEN=$(cat token) check')] },
