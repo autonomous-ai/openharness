@@ -133,6 +133,16 @@ person.
 - **Desktop:** one map entry, on every platform.
 - **Backend:** names only.
 
+## On the person's other computers (AGENTS.md 14)
+
+- **Where the reading runs:** the agent's own computer reads its pane. The `safety` line goes from there to every dial
+  of the account (#5597's fleet) and to the Desktop on each computer, which all show the same line.
+- **Answered on the computer:** means in the agent's terminal, which the person can open from any of their computers
+  in Harness. The dial can't answer it from any computer, for the reasons above.
+- **What can't:** a computer that is off can't tell its stop. Its cards close on the other dials after a minute lost.
+- **The phone:** keeps no map of dialog lines for any kind, unlike the Desktop. Whether it names this line is outside
+  this item and noted for the leader.
+
 ## Left to the builder
 
 - Exact regexes and the order inside `takeover()`.
