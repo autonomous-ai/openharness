@@ -22,10 +22,11 @@ interface Span { start: number; end: number }
 /** A header and its fields; or, with no path, the fields above the first header. */
 interface Block extends Span { path: readonly string[] }
 
-const COPIED = ['AGENTS.md', 'skills', 'prompts']
+const COPIED = ['AGENTS.md', 'AGENTS.override.md', 'rules', 'skills', 'prompts']
 
-/** The skills Codex puts in each folder at its start; and a clone's git config, whose address can hold a token. */
-const STAYS = /^skills\/\.system(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
+/** The skills Codex puts in each folder at its start; Harness's own rules (engines/codex/hookContract.ts), which it writes
+ *  in each itself; and a clone's git config, whose address can hold a token. */
+const STAYS = /^rules\/harness\.rules$|^skills\/\.system(?:\/|$)|(?:^|\/)\.git\/(?:modules\/.+\/)?config(?:\.worktree)?$/
 
 /** What names another provider, address, sign-in or place for Codex's records than the account's own. A provider that
  *  nothing names does nothing, so none comes. `profile` picks one of `profiles`, whose provider can be another. */

@@ -615,7 +615,7 @@ export function dropParts(files: SessionFiles): Promise<void>
 - **Files:** `src/accounts/codexSetup.ts`, `codexSetup.spec.ts`.
 - **Consumes:** `setup.ts`; `withoutReviewRecords`, `headers`, `tomlKey` (`hookReview.ts`).
 - **Produces:** `codexSetup`, the engine part `prepareSetup` calls.
-- **Red:** `AGENTS.md`, `skills`, `prompts` as 2.10's files · `config.toml` merges by top-level key and table;
+- **Red:** `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills`, `prompts` as 2.10's files · `config.toml` merges by top-level key and table;
   `projects` (folder trust), hook review records, Harness's own tables, `experimental_bearer_token` and header tables
   are left out · comments and tables the account wrote itself stay.
 - **Depends on:** 2.10. **Effort:** high.

@@ -437,7 +437,8 @@ account folder would bring the agent back without them, and its subagents on oth
 - **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
   about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
   Harness answers no such question for the person, and never writes to the project.
-- Codex: the same for `config.toml`, `AGENTS.md`, `skills` and `prompts`.
+- Codex: the same for `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills` and `prompts`. Another model
+  provider never comes: it would take the account off its subscription.
 
 ### The accounts screen
 
