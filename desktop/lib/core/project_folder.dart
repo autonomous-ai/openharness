@@ -5,8 +5,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'repository_clone.dart';
 import 'git_worktree.dart';
+import 'github_repository.dart';
 
 /// Why a project folder could not be prepared, in words for the person.
 class ProjectFolderException implements Exception {
@@ -218,11 +218,12 @@ class ProjectFolderRequest {
   /// names remote projects the same way (cli/src/lib/agentNames.ts).
   Future<String> prepareLocal({
     String? projectHome,
-    RepositoryClone Function()? createClone,
     String label = 'harness',
     DateTime Function()? now,
-    void Function(String alias)? onClonedVia,
   }) async {
+    // A repository is its machine's to clone, this computer's included
+    // (#5664): nothing here prepares one.
+    assert(repository == null, 'a repository start prepares no folder here');
     final home = maybeHomeDir();
     if (projectHome == null && (home == null || !p.isAbsolute(home))) {
       throw const ProjectFolderException(
@@ -243,12 +244,6 @@ class ProjectFolderRequest {
         );
       }
       await root.create(recursive: true);
-      if (repository case final repo?) {
-        final clone = createClone?.call() ?? RepositoryClone();
-        final folder = await clone.run(repo, root.path);
-        if (clone.clonedVia case final alias?) onClonedVia?.call(alias);
-        return folder;
-      }
       if (folderName case final named?) {
         // A name somebody chose is never quietly changed: an existing folder
         // is theirs to pick as an existing project, as a clone's is.

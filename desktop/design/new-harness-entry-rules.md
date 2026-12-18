@@ -371,10 +371,10 @@ not a guarantee about every possible external machine or agent failure.
 - `test/generated_project_launch_test.dart` and
   `test/new_harness_project_context_test.dart`: generated versus edited names,
   collisions, delayed replies, and machine-specific project choices.
-- `test/project_exists_test.dart` and `test/repository_clone_test.dart`: an
-  explicit name's existing folder offered and used only when chosen, on this
-  computer and another machine, and a clone reusing a checkout of the same
-  repository. `cli/src/lib/projectFolder.spec.ts` covers the daemon's side.
+- `test/project_exists_test.dart`: an explicit name's existing folder offered
+  and used only when chosen, on this computer and another machine.
+  `cli/src/lib/projectFolder.spec.ts` covers the daemon's side, a clone reusing
+  a checkout of the same repository included.
 - `integration_test/native_workspace_e2e_test.dart`: native onboarding,
   Cmd-T/Cmd-Shift-P creation, edited defaults, Store product switching for Open/Try,
   the Models menu, and terminal input immediately after starting without a

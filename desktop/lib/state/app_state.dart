@@ -379,10 +379,6 @@ class AgentCreationAttempt {
   String? get agentId => _agentId;
   String? _outcome;
   String? _preparedFolder;
-
-  /// The SSH alias this attempt's own clone went through, until its harness
-  /// starts and the person is told.
-  String? _clonedVia;
   ProjectFolderRequest? _projectFolder;
 
   /// The worktree this computer made for this attempt, set only where it is
@@ -15180,24 +15176,7 @@ class AppNotifier extends ChangeNotifier {
   Future<String> prepareLocalProjectFolder(
     ProjectFolderRequest request, {
     String label = 'harness',
-  }) async {
-    String? via;
-    final folder = await request.prepareLocal(
-      label: label,
-      onClonedVia: (alias) => via = alias,
-    );
-    if (via case final alias?) rememberClonedVia(folder, alias);
-    return folder;
-  }
-
-  @visibleForTesting
-  void rememberClonedVia(String folder, String alias) =>
-      _clonedViaFolders[folder] = alias;
-
-  /// A folder this computer's own clone reached through an SSH alias, until
-  /// its creation takes it. Kept by folder, it outlived a creation that failed,
-  /// and a later start in that folder announced a clone it never made.
-  final _clonedViaFolders = <String, String>{};
+  }) => request.prepareLocal(label: label);
 
   /// The alias a machine's own clone went through (cli launches.ts
   /// `clonedVia`), when it names a safe one.
@@ -15777,11 +15756,6 @@ class AppNotifier extends ChangeNotifier {
                     engineIdentity(dshId).label)
               : engineIdentity(choices['engine'] as String?).label,
         );
-        if (preparedBefore == null) {
-          creation._clonedVia = _clonedViaFolders.remove(
-            creation._preparedFolder,
-          );
-        }
         if (preparedBefore == null && project.createsWorktree) {
           creation._worktreeMadeHere = (
             folder: creation._preparedFolder!,
@@ -16090,8 +16064,7 @@ class AppNotifier extends ChangeNotifier {
     creation._complete(null);
     if (_disposed || machineStates[machineId] != machine) return null;
     creation._agentId = agent.id;
-    _announceClonedVia(creation._clonedVia ?? _clonedViaOf(result));
-    creation._clonedVia = null;
+    _announceClonedVia(_clonedViaOf(result));
     if (choices['prompt'] case final String prompt
         when prompt.trim().isNotEmpty) {
       _firstMessages[(machineId, agent.id)] = prompt;
