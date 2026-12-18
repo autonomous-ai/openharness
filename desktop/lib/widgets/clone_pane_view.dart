@@ -49,10 +49,12 @@ class ClonePaneView extends StatelessWidget {
         : switch (phase) {
             // Waiting draws nothing that moves: it may wait a long while.
             ClonePhase.waiting => null,
+            // Done draws a still spinner, as waiting draws nothing that
+            // moves: the agent may take a while to start (#5664 review M11).
             ClonePhase.done => const SizedBox(
               width: 18,
               height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
+              child: CircularProgressIndicator(value: 0.75, strokeWidth: 2),
             ),
             ClonePhase.receiving || ClonePhase.resolving
                 when supportsCancel && progress?.percent != null =>
