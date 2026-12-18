@@ -241,8 +241,8 @@ void main() {
   ) async {
     final app = createApp();
     await seedPreviews(app);
-    // The question goes; an engine's own dialog takes its place. The daemon
-    // sends its kind, never its words, so there is no body to draw.
+    // The question goes; an engine's own dialog takes its place. An older
+    // daemon sends its kind alone, so the body reads Needs you (#5694).
     await app.handleEventForTest('m', {
       'type': 'commander_question_close',
       'payload': {'agentId': 'a2', 'sessionId': 'session-a2', 'requestId': 'q'},
