@@ -304,6 +304,16 @@ export class TerminalAgentReconciler {
     return this.trigger()
   }
 
+  /**
+   * Whether [row]'s pane is known to have ended with its server (`ended`): the core kept it for a second look, and it has
+   * the process it had then. A pane of its id is a new server's, someone else's, so nothing closes or respawns it for
+   * [row] (#5708).
+   */
+  endedWithServer(row: RegisteredSession): boolean {
+    const processKey = currentProcessKey(row)
+    return row.runtimes.some((runtime) => this.ended.get(`${row.agentId}\u0000${terminalPlacementKey(runtime)}`) === processKey)
+  }
+
   /** Hide an explicitly deleted process until an authoritative scan proves that process exited. */
   suppress(session: Pick<RegisteredSession, 'engine' | 'processIdentity'>): void {
     if (session.processIdentity) this.suppressed.add(processIdentityKey(session.engine, session.processIdentity))

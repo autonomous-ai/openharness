@@ -58,7 +58,8 @@ export interface RetargetDeps {
   acquireTerminalControl: (id: string, opts?: { forAnswer?: boolean }) => (() => void) | null
   relaunchOverrides: LaunchHelpers['relaunchOverrides']
   downgradedPermission: LaunchHelpers['downgradedPermission']
-  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'>
+  /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   restartJobs: PaneSwap['restartJobs']
   paneSwapDeps: PaneSwap['paneSwapDeps']
   liveBypassPermission: PaneSwap['liveBypassPermission']
@@ -111,6 +112,9 @@ export function createAgentRetargeter({
     // validate, and respawning over a pane whose occupant we cannot identify is how you replace
     // something that was not ours.
     if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    // Nor while its pane is one that ended with its server, until the core's second look (core/agents/discovery.ts): a
+    // new server numbers its panes from %0 again, so one of its id is someone else's (#5708).
+    if (agentReconciler.endedWithServer?.(session)) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
     // Leaving for a grid is the LAST moment this agent's own model is observable: once the pane is on
     // the grid, the engine reports the grid's model and the previous choice exists nowhere. So it is
     // read now and kept, and a later move back returns the person to it rather than to whatever

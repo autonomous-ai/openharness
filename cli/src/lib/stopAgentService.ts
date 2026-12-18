@@ -29,6 +29,9 @@ export interface StopAgentServiceDeps {
     holdRoute(route: string): void
     releaseRoute(route: string): void
     nudge(): void
+    /** `TerminalAgentReconciler.endedWithServer`: such a pane is closed already, and one of its id is someone else's.
+     *  Absent, none is known to have ended. */
+    endedWithServer?(session: RegisteredSession): boolean
   }
   forgetSession(agentId: string, options: { force: true; captured?: RegisteredSession; authority?: RegistryAuthority }): Promise<void>
   markDeleted(agentId: string): void
@@ -211,7 +214,10 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
         }
         // Every pane on its own backend: tmux's as before, a pty host's through the host, whose kill ends the pane's
         // whole process group (a Job object on Windows), so nothing the stopped harness started keeps running there.
-        const panes = await Promise.allSettled(s.runtimes.flatMap(runtime => {
+        // None of a row whose pane ended with its server, kept for the core's second look (#5708): that pane is closed
+        // already, and a new server numbers its panes from %0 again, so one of its id is someone else's.
+        const ended = agentReconciler.endedWithServer?.(s)
+        const panes = await Promise.allSettled((ended ? [] : s.runtimes).flatMap(runtime => {
           const terminal = backendFor(runtime)
           return terminal ? [terminal.kill(runtime, () => {
             // tmux's notification gate can wait after the preceding check.
@@ -222,7 +228,7 @@ export function createStopAgentService(deps: StopAgentServiceDeps) {
         }))
         if (nativeIdentityError) throw nativeIdentityError
         if (panes.some(result => result.status !== 'fulfilled' || result.value.state !== 'succeeded')
-          || ((isTerminalEngine(s.engine) || guest) && !panes.length)) {
+          || (!ended && (isTerminalEngine(s.engine) || guest) && !panes.length)) {
           throw new AgentStopError('Could not confirm that the harness stopped. Its saved conversation is safe. Try stopping again.')
         }
         if (guest && !await guestLeft(sessionId, s)) {
