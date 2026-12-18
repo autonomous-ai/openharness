@@ -72,7 +72,7 @@ person.
 - **In every list,** as #5623 added `daemon`, `sandbox` and `verify`:
   - facets, kit, worker, `messageHolds.ts` and `dialogLines.ts`;
   - the usage contract and its byte-identical backend copy;
-  - the Desktop map;
+  - the Desktop's and the phone's tests that read the table;
   - `docs/cli.md` and `docs/product-measurement.md` (18 kinds).
 - **Measure:** `dial_needs_dialog_safety`, the kind alone.
 
@@ -130,7 +130,7 @@ person.
 
 - **CLI:** readers on macOS, Linux and Windows, which read the same pane text.
 - **Captures:** from macOS.
-- **Desktop:** one map entry, on every platform.
+- **Desktop and phone:** no change: each shows the line the daemon sends.
 - **Backend:** names only.
 
 ## On the person's other computers (AGENTS.md 14)
@@ -141,8 +141,8 @@ person.
 - **Answered on the computer:** means in the agent's terminal, which the person can open from any of their computers
   in Harness. The dial can't answer it from any computer, for the reasons above.
 - **What can't:** a computer that is off can't tell its stop.
-- **The phone:** keeps no map of dialog lines for any kind, unlike the Desktop. Whether it names this line is outside
-  this item and noted for the leader.
+- **The phone:** keeps no map of dialog lines, nor does the Desktop: the daemon sends each dialog's line with it
+  (#5694), and both show it.
 
 ## Left to the builder
 
