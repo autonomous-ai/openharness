@@ -152,14 +152,20 @@ export type Refused = { word: Exclude<StartWord, 'PANE_ADDED' | 'PANE_NOT_ADDED'
 const refused = (word: Refused['word'], why: string): Refused => ({ word, message: `${why} Nothing was started.` })
 
 /**
- * The tab to add a new harness's pane to, or why it may not start. Null is none to add: with no tab [asked] the app
- * opens it beside [caller], so it is refused only when that is known to have no room. [local]: it starts on this
- * computer; one started on another opens beside no one.
+ * The tab to add a new harness's pane to, or why it may not start. Null is none to add. With no tab [asked], one started
+ * on this computer ([local]) is opened beside [caller] by the windows, which its start names its parent to, so it is
+ * refused only when that is known to have no room. One started on another computer has no such window there: it goes
+ * in the first tab showing [caller] that has room, as a tab named does.
  */
 export async function pickTab(door: DeskDoor, ask: { asked: string | null; caller: LedgerMember | null; local: boolean }): Promise<{ tab: DeskTab | null } | Refused> {
   const { asked, caller } = ask
+  if (asked === null && caller && !ask.local) {
+    const showing = (await door.tabs() ?? []).filter((tab) => shows(tab, caller))
+    const room = showing.find((tab) => !isFull(tab))
+    return room ? { tab: room } : showing.length ? refused('TAB_FULL', fullLine(showing)) : { tab: null }
+  }
   if (asked === null) {
-    const full = caller && ask.local ? fullTabs(await door.tabs() ?? [], caller) : []
+    const full = caller ? fullTabs(await door.tabs() ?? [], caller) : []
     return full.length ? refused('TAB_FULL', fullLine(full)) : { tab: null }
   }
   const tabs = await door.tabs()

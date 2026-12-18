@@ -251,8 +251,8 @@ auto|ask|plan|full`, `--name`, `--new [name]` and `--json` are the rest. There i
 `--tab "<name>"` opens it in that tab of yours, by the tab's name or the start of its id (8 characters or more); a tab
 you never named is found by its id only. It is refused, with nothing started, when no tab or several have that name,
 the tab is full (a tab holds 128 harnesses), or the tab is shared with another account and the agent asking is not in
-it. With no `--tab`, a harness an agent starts on its own computer opens beside it, and is refused when that tab is
-full.
+it. With no `--tab`, a harness an agent starts opens in the agent's tab, on this computer or another (`--machine`): the
+first tab showing the agent that has room. It is refused when every such tab is full.
 
 `harness ps`, `show`, `wait`, `watch` and `close` take `--machine <name>` too, to read, wait for or close a
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
