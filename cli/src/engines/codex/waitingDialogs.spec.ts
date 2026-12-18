@@ -318,6 +318,8 @@ describe('the screens Codex waits on the person at', () => {
   const recourse = own('safety-recourse-0.178.0-100x30.txt')
   const wrappedAt40: [RegExp, string[]] = [/^\s*You can choose a rewrite to start/,
     ['  You can choose a rewrite to start a', '  new chat with your earlier context:']]
+  const wrappedAt36: [RegExp, string[]] = [/^\s*You can choose a rewrite to start/,
+    ['  You can choose a rewrite to', '  start a new chat with your', '  earlier context:']]
   const noFeedback: [RegExp, string[]] = [/^\s*4\. Give feedback/, []]
   it.each([
     ['its title wrapped as Codex wraps it at 40 columns', replaced(recourse, [wrappedAt40])],
@@ -334,6 +336,8 @@ describe('the screens Codex waits on the person at', () => {
     ])],
     ['no Give feedback row', replaced(recourse, [noFeedback])],
     ['no Give feedback row and its title wrapped at 40 columns', replaced(recourse, [wrappedAt40, noFeedback])],
+    ['its title wrapped as Codex wraps it at 36 columns', replaced(recourse, [wrappedAt36])],
+    ['no Give feedback row and its title wrapped at 36 columns', replaced(recourse, [wrappedAt36, noFeedback])],
   ])('reads the safety recourse with %s as the safety dialog', (_variant, capture) => {
     expectWaiting(capture, 'safety', 'safety_open')
   })
