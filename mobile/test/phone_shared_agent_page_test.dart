@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_composer.dart';
+import 'package:harness_mobile/chat/chat_view.dart';
+import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/core/models.dart';
 import 'package:harness_mobile/phone/terminal_action_column.dart';
 import 'package:harness_mobile/phone/terminal_input_dock.dart';
@@ -12,6 +15,7 @@ import 'package:harness_mobile/phone/voice_input_controller.dart';
 import 'package:harness_mobile/sharing/shared_window.dart';
 import 'package:harness_mobile/terminal/terminal_binary.dart';
 import 'package:harness_mobile/terminal/terminal_session.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestFailure;
 import 'package:xterm/xterm.dart' show TerminalView;
 
 import 'sharing/fake_shared_dial.dart' as shared;
@@ -21,10 +25,15 @@ import 'voice_fakes.dart';
 /// The agent page for another account's agent (#5592), control by control as the Desktop's shared
 /// pane offers it (spec, "What another account's agent offers"): `read` watches only; `write`
 /// types, pastes and attaches only while it controls, takes by a tap or ⏎ and never by arriving
-/// or a scroll; neither offers anything that acts on the owner's harness, a mic, a chat or answer
-/// bands. The page runs over the real app, its window carried by the account's own computer `m`
-/// (Task 7's fake dial), the owner's terminal answering behind it.
+/// or a scroll; neither offers anything that acts on the owner's harness, a mic or answer bands.
+/// Both show it as chat too (#5676): its transcript, read through the window, and a composer only
+/// while it may type. The page runs over the real app, its window carried by the account's own
+/// computer `m` (Task 7's fake dial), the owner's terminal answering behind it.
 void main() {
+  // Show chat is remembered per agent: in memory here, and back to the terminal after each test.
+  setUp(() => chatViewStore.storageForTest = MemoryKeyValueStore());
+  tearDown(() => chatViewStore.setShowsChat('om', 'x', false));
+
   Map<String, Object?> grant({String permission = 'write', String? name}) => {
     'id': 'grant-x',
     'agentId': 'x',
@@ -52,8 +61,6 @@ void main() {
 
   /// Every row the Desktop never gives another account's agent, whatever its grant.
   const neverRows = [
-    'Show chat',
-    'Show terminal',
     'Copy last reply',
     'Find in terminal',
     'Branches and pull requests',
@@ -247,6 +254,38 @@ void main() {
     }
   }
 
+  Map<String, dynamic> chatEvent(String type, [String? content]) => {
+    'type': type,
+    'payload': {'content': ?content},
+  };
+
+  /// `Show chat` tapped in the sheet, and the owner's answer to the chat's read: two rows.
+  Future<void> showChat(WidgetTester tester) async {
+    await openSheet(tester);
+    await tester.tap(find.text('Show chat'));
+    // Not settled: the chat's spinner turns until its read is answered.
+    await tester.pump(const Duration(milliseconds: 500));
+    final read = windows.last.requests.lastWhere(
+      (request) => request.type == 'observer_chat_read',
+    );
+    read.answer.complete({
+      'requestId': 'r1',
+      'events': [
+        chatEvent('user_message', 'fix the build'),
+        chatEvent('text_delta', 'Done.'),
+      ],
+      'more': false,
+    });
+    await tester.pump();
+  }
+
+  TextField composerField(WidgetTester tester) => tester.widget<TextField>(
+    find.descendant(
+      of: find.byType(ChatComposer),
+      matching: find.byType(TextField),
+    ),
+  );
+
   testWidgets('read: watch only, every row the Desktop gives a read grant', (
     tester,
   ) async {
@@ -276,6 +315,7 @@ void main() {
 
     await openSheet(tester);
     expect(find.text('Paste from clipboard'), findsNothing);
+    expect(find.text('Show chat'), findsOneWidget);
     expectNoneOf(neverRows);
     await leave(tester);
   });
@@ -311,6 +351,7 @@ void main() {
 
     await openSheet(tester);
     expect(find.text('Paste from clipboard'), findsOneWidget);
+    expect(find.text('Show chat'), findsOneWidget);
     expectNoneOf(neverRows);
     await leave(tester);
   });
@@ -505,6 +546,151 @@ void main() {
     final opens = opensOf(windows.single).length;
     await tapTerminal(tester);
     expect(opensOf(windows.single), hasLength(opens));
+    await leave(tester);
+  });
+
+  // #5676: Chat for another account's agent, as for one's own, with what a guest may do in it.
+  testWidgets(
+    'read: Show chat shows the transcript, and nothing to type with',
+    (tester) async {
+      await openShared(tester, permission: 'read');
+      await showChat(tester);
+
+      expect(find.byType(ChatTranscriptView), findsOneWidget);
+      expect(find.text('fix the build'), findsOneWidget);
+      expect(find.text('Done.'), findsOneWidget);
+      expect(find.byType(ChatComposer), findsNothing);
+      expect(find.byType(TerminalInputDock), findsNothing);
+      expect(find.byType(TerminalActionColumn), findsNothing);
+
+      // Back to the terminal from the same sheet.
+      await openSheet(tester);
+      expect(find.text('Show chat'), findsNothing);
+      await tester.tap(find.text('Show terminal'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(ChatTranscriptView), findsNothing);
+      await leave(tester);
+    },
+  );
+
+  testWidgets('write: a composer with no Stop, chip, + or mic, the agent at '
+      'work or not', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+    unawaited(
+      windows.single.event('observer_chat_events', {
+        'agentId': 'x',
+        'events': [chatEvent('turn_started')],
+      }),
+    );
+    await tester.pump();
+
+    final composer = tester.widget<ChatComposer>(find.byType(ChatComposer));
+    expect(composer.working, isTrue);
+    expect(composer.onStop, isNull);
+    expect(composer.onAttach, isNull);
+    expect(composer.model, isNull);
+    expect(composer.onModel, isNull);
+    expect(composer.mic, isNull);
+    expect(composer.commands, isNull);
+    expect(composer.sheetCommands, isEmpty);
+    expect(find.byTooltip('Stop'), findsNothing);
+    expect(find.byTooltip('Attach'), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
+    expect(find.byType(TerminalActionColumn), findsNothing);
+    await leave(tester);
+  });
+
+  testWidgets('write: a message goes as the chat\'s send; a refusal flashes '
+      'its words and keeps the text', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+    final conn = windows.single;
+    List<shared.ScriptedRequest> sends() => [
+      for (final request in conn.requests)
+        if (request.type == 'observer_chat_send') request,
+    ];
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'ship it',
+    );
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    expect(sends().single.payload, {'agentId': 'x', 'content': 'ship it'});
+    sends().single.answer.complete({'requestId': 'r', 'ok': true});
+    await tester.pump();
+    expect(composerField(tester).controller!.text, isEmpty);
+    // Never typed into the terminal.
+    expect(conn.bytes, isEmpty);
+
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatComposer),
+        matching: find.byType(TextField),
+      ),
+      'again',
+    );
+    await tester.tap(find.byTooltip('Send'));
+    await tester.pump();
+    sends().last.answer.completeError(
+      WsRequestFailure(
+        responseType: 'observer_chat_send_result',
+        code: 'VIEW_ONLY',
+      ),
+    );
+    await tester.pump();
+    expect(find.text('✗ View only'), findsOneWidget);
+    expect(composerField(tester).controller!.text, 'again');
+    await leave(tester);
+  });
+
+  testWidgets('a question on the screen: read-only in the chat; Answer in '
+      'terminal shows the terminal, and raises no keyboard', (tester) async {
+    await openShared(tester, screen: question);
+    await showChat(tester);
+    // The watcher reads the screen once its output settles.
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Do you want to proceed?'), findsOneWidget);
+    expect(find.text('Answer in terminal'), findsOneWidget);
+    expect(find.text('1. Yes'), findsNothing);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(find.text('Answer in terminal'));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(find.byType(TerminalView), findsOneWidget);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(find.text('esc'), findsNothing);
+    expect(windows.single.bytes, isEmpty);
+    await leave(tester);
+  });
+
+  testWidgets('access removed with the chat open: its words in the chat\'s '
+      'place, and nothing to type with', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+
+    unawaited(
+      windows.single.event(sharedWindowClosed, {'code': 'ACCESS_REMOVED'}),
+    );
+    await tester.pump();
+
+    expect(
+      find.descendant(
+        of: find.byType(ChatNotice),
+        matching: find.text('Access removed'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(ChatTranscriptView), findsNothing);
+    expect(find.text('fix the build'), findsNothing);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
     await leave(tester);
   });
 
