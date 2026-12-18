@@ -16745,6 +16745,7 @@ describe("a Pro's ask", () => {
     ['no ask', { agentId: AGENT.id }, undefined],
     ['no agentId', { ask: 'needs' }, 'needs'],
     ['an agentId that is no string', { agentId: 7, ask: 'status' }, 'status'],
+    ['an agentId past 64 B', { agentId: 'a'.repeat(65), ask: 'status' }, 'status'],
   ])('with %s is refused unanswered, and types nothing', async (_, frame, kind) => {
     const { host, port, counted } = await pro()
     port.say({ t: 'ask', ...frame })
