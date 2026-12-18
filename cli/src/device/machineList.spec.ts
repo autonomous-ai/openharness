@@ -443,6 +443,26 @@ describe('MachineListCache dial', () => {
     expect(cache.find('a')).not.toHaveProperty('dial')
   })
 
+  it('reads again after a read that began before a live row said a dial, which would undo it (#5597)', async () => {
+    vi.useFakeTimers({ now: 1_000_000 })
+    try {
+      let release!: () => void
+      const answers = [async () => { await new Promise<void>((resolve) => { release = resolve }); return { status: 200, body: { machines: [row({ machineId: 'a' })] } } },
+        ok([row({ machineId: 'a', dial: true })])]
+      const fetch = vi.fn(() => answers.shift()!())
+      const cache = new MachineListCache(fetch, () => 'zzzz', () => {}, DIR())
+      cache.adopt({ machines: [row({ machineId: 'a' })] })
+      const before = cache.refresh()
+      vi.advanceTimersByTime(10)
+      cache.applyLive([{ machineId: 'a', online: true, dial: true }])
+      release()
+      await before
+      await vi.advanceTimersByTimeAsync(0)
+      expect(dials(cache)).toEqual(['a'])
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
   it('tells a change of the dial set once', () => {
     const cache = new MachineListCache(ok([]), () => 'zzzz', () => {}, DIR())
     let told = 0

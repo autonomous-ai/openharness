@@ -258,6 +258,61 @@ describe('NoticeSyncs', () => {
     expect(full.to().slice(17)).toEqual(['machine-1'])
   })
 
+  it('sends a replug inside the minute at the first alive after it, once (#5597)', async () => {
+    const answer = { post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] }
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].answer(answer)
+    await settled()
+    // Unplugged and in again, twice, inside B's minute: B is asked nothing before it is over.
+    h.at(10_000)
+    h.syncs.attached()
+    h.syncs.attached()
+    h.at(59_999)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B])
+    h.at(60_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+    h.asks[1].answer(answer)
+    await settled()
+    // Once: nothing was dropped since.
+    h.at(120_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+  })
+
+  it('owes nothing when nothing was dropped, and sends nothing once the dial is gone again (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    // Still in flight, and then answered, a minute on: no event came meanwhile.
+    h.at(60_000)
+    h.syncs.alive(B)
+    h.asks[0].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] })
+    await settled()
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B])
+    const unplugged = host([machine(B)])
+    unplugged.syncs.attached()
+    unplugged.at(10_000)
+    unplugged.syncs.attached()
+    unplugged.plug(false)
+    unplugged.at(60_000)
+    unplugged.syncs.alive(B)
+    expect(unplugged.to()).toEqual([B])
+  })
+
+  it('still sends a sync that failed at the next alive when a replug came inside its minute (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.at(1_000)
+    h.syncs.attached()
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+  })
+
   it('logs every sync\'s outcome, by its kind alone: a replug\'s failure was hidden behind the first one\'s line (#5597)', async () => {
     const h = host([machine(B)])
     h.syncs.attached()

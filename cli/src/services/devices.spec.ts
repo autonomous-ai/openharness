@@ -32884,27 +32884,33 @@ describe('the cards between computers of one account', () => {
     expect(asked).toEqual([])
   })
 
-  it('answers no dial at once against an old backend, with no lane and no read loop', async () => {
-    vi.useFakeTimers()
-    const { listener, requests, core } = await home([], { now: () => Date.now() })
-    const { machines } = seen.fleet!.deps
-    // The fleet's own read when the list is shown stale: at most once in 45 s (fleet.ts readList).
-    seen.fleet!.answers.readList = () => { void machines.refresh({ maxAgeMs: 45_000 }) }
-    await vi.advanceTimersByTimeAsync(46_000)
-    const reads = () => vi.mocked(core.account.machines).mock.calls.length
-    const before = reads()
-    const sync = () => requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)
-    // A dial host's sync wakes it over the lane it already holds: answered, and the list read once.
-    expect(await sync()).toMatchObject({ ok: true, gone: [] })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(reads()).toBe(before + 1)
-    // The old backend's rows say no dial still.
+  // The real pair's replug: B had read its list a moment before, as A's dial was out, and a read asked by A's sync was
+  // skipped for that, so `notify` on B answered `no dial` from then on.
+  it('holds the lane and posts at a dial host\'s sync, though its list was just read as no dial, reading no list (#5597)', async () => {
+    const { listener, requests, core } = await home([])
+    const asked = hostsTake((_, id) => took(id))
     expect(listener.notice(ASK)).toEqual({ result: 'no dial' })
-    await vi.advanceTimersByTimeAsync(10_000)
+    vi.mocked(core.account.machines).mockClear()
+    seen.fleet!.calls.length = 0
+    const sync = () => requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)
+    expect(await sync()).toMatchObject({ ok: true, gone: [] })
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([['laneForSend', [true]], ['laneEstablish', [B]]])
+    expect(await listener.notice(ASK)).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    expect(posts(asked)).toHaveLength(1)
+    // Its next sync says nothing new.
     expect(await sync()).toMatchObject({ ok: true })
-    await vi.advanceTimersByTimeAsync(0)
-    expect(reads()).toBe(before + 1)
-    expect(fleetCalls('laneForSend').filter(([, [hold]]) => hold === true)).toEqual([])
+    expect(fleetCalls('laneForSend')).toHaveLength(1)
+    expect(fleetCalls('readList')).toEqual([])
+    expect(core.account.machines).not.toHaveBeenCalled()
+  })
+
+  it('lets the lane go when an old backend\'s list, whose rows never say a dial, is read after a sync', async () => {
+    const { listener, requests } = await home([])
+    await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)
+    seen.fleet!.calls.length = 0
+    await seen.fleet!.deps.machines.refresh()
+    expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]])
+    expect(listener.notice(ASK)).toEqual({ result: 'no dial' })
   })
 
   it('rings its own dial and posts too; the same need again posts nothing', async () => {
