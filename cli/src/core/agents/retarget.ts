@@ -91,7 +91,8 @@ export function createAgentRetargeter({
     grid = grid && structuredClone(grid)
     const captureAuthority = () => {
       const owns = authority(session.agentId)
-      return () => !!registry.byAgent(session.agentId) && owns()
+      // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
+      return () => !!registry.byAgent(session.agentId) && owns() && !agentReconciler.endedWithServer?.(session)
     }
     let current = captureAuthority()
     let nativeEffect: 'none' | 'uncertain' | 'applied' = 'none'

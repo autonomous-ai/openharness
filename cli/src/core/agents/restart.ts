@@ -225,7 +225,9 @@ export function createAgentRestarter({
     const { backend, runtime } = place
     const target = structuredClone(session)
     const operation = () => operationCurrent() && terminals.backendFor(runtime) === backend
+    // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
     const current = () => operation() && sameRestartTarget(target) && matchesLaunchReceipt(registry.byAgent(target.agentId), target)
+      && !agentReconciler.endedWithServer?.(target)
     const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' } as const
     if (!current()) return changed
     // A folder on a computer that does not answer would hold the core in the synchronous check below: asked first, bounded.
