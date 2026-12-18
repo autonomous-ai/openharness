@@ -351,6 +351,31 @@ void main() {
     });
   });
 
+  // #5664 review I4: a Cancel that found no clone yet (the create still held
+  // before its clone was admitted) left Cancel and × dead for the rest of
+  // the clone.
+  test('a Cancel that found no clone can be pressed again', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      unawaited(f.cancel());
+      async.flushMicrotasks();
+      machine.last.answer.complete({'cancelled': false});
+      async.flushMicrotasks();
+      expect(f.cancelling, isFalse);
+      unawaited(f.cancel());
+      async.flushMicrotasks();
+      expect(
+        machine.types.where((t) => t == 'project_clone_cancel'),
+        hasLength(2),
+      );
+      expect(f.cancelling, isTrue);
+      f.dispose();
+    });
+  });
+
   test('a create refused before any receipt is that failure', () {
     fakeAsync((async) {
       final f = follow()..start();
