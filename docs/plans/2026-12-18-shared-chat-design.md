@@ -96,10 +96,10 @@ History events carry no time, so the grant marks where the agent's transcript st
   - **An empty session** (the agent was shared before its first prompt): the mark is the session's start, so the guest
     reads every turn of that session. The same holds when the agent had no session when the grant began.
   - **Only the agent's current session is shown.** The mark's session, once the agent has moved on, is not.
-  - **In a later session** (the agent's current session is not the mark's): it shows from its start only if it holds
-    none of the mark's session's turns. Any path that starts a session with older turns copied in (a resume, restart,
-    move or restore) makes that session live-only: the guest gets no history from it, only what comes live after the
-    window opens. The builder checks each of those paths and tests each (leader, 2026-12-18).
+  - **In a later session** (the agent's current session is not the mark's): it is live-only, for every engine: the
+    guest gets no history from it, only what comes live after the window opens. Even a session that began empty (a
+    `/clear`, a Codex agent's first thread) is live-only, as the agent's row cannot tell it from a resume whose start
+    was lost, which holds older turns (leader, 2026-12-18).
   - **No cursor:** when the agent's engine gives none, the guest gets no Chat history and no live: Share tells what is
     new by the cursor alone. Claude Code and Codex give cursors (leader, 2026-12-18).
 - **Grants saved before this release** have no `mark`. The release takes one at its first load of the file, and saves
@@ -257,7 +257,7 @@ Reviewed revision: this file, 2026-12-18. Reviewer: the leader. Each line: answe
   - a revoke mid-read sends nothing;
   - the mark is set and kept as Design says, an empty session's mark is its start, and an engine with no cursor gives
     no history and no live;
-  - each resume, restart, move and restore path that copies older turns gives a live-only session;
+  - every later session is live-only, a `/clear` and a Codex first thread included;
 - **Guest's computer:** the relay and window allowlists pass the new frames, and the chat budget holds.
 - **Phone:** a Flutter click-through test for both grants. It opens a shared agent, switches to Chat, reads it, sends
   with control, and is refused with view only. Revoke closes the Chat and drops it from memory.
@@ -275,4 +275,3 @@ does not change.
 - The exact frame names, as long as each hop's allowlist names them.
 - The size of the window's chat budget, from the pacing above.
 - The exact page read Share takes for the mark, and how it walks pages back to the mark across sessions.
-- Which session paths copy older turns in, found by tracing resume, restart, move and restore, each tested.
