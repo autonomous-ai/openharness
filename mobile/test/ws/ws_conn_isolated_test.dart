@@ -310,7 +310,7 @@ void main() {
     ]);
   });
 
-  test('a shared agent\'s chat leaves sealed, is heard only sealed, and stays off the log: the relay could have written a page, a push or an answer', () async {
+  test('a shared agent\'s chat leaves sealed, is heard only sealed, and stays off the log: the relay could have written a page, a push, an answer or a gap', () async {
     final lines = <String>[];
     final before = appLog;
     appLog = _Log(lines);
@@ -373,6 +373,11 @@ void main() {
       'type': 'observer_chat_events',
       'payload': {'agentId': 'x', 'events': forged},
     });
+    // A gap would read the newest page again, each time the relay said so.
+    link.send({
+      'type': 'observer_chat_gap',
+      'payload': {'agentId': 'x'},
+    });
     // The relay's own word stays in the clear.
     link.send({
       'type': 'node_status',
@@ -384,6 +389,7 @@ void main() {
         'events': owners,
       }),
     );
+    link.send(link.machine!.target('observer_chat_gap', {'agentId': 'x'}));
     link.send(
       link.machine!.target('observer_chat_page', {
         'requestId': readId,
@@ -410,7 +416,7 @@ void main() {
       ),
     );
     final got = <Map<String, dynamic>>[];
-    for (var index = 0; index < 2; index++) {
+    for (var index = 0; index < 3; index++) {
       expect(
         await events.moveNext().timeout(const Duration(seconds: 5)),
         isTrue,
@@ -420,8 +426,10 @@ void main() {
     expect(got.map((event) => event['type']), [
       'node_status',
       'observer_chat_events',
+      'observer_chat_gap',
     ]);
-    expect(got.last['payload'], {'agentId': 'x', 'events': owners});
+    expect(got[1]['payload'], {'agentId': 'x', 'events': owners});
+    expect(got.last['payload'], {'agentId': 'x'});
     for (final words in ['ship it', 'Done.', 'forged words']) {
       expect(lines.where((line) => line.contains(words)), isEmpty);
     }
@@ -435,6 +443,7 @@ void main() {
       'observer_chat_events',
       'observer_chat_send',
       'observer_chat_send_result',
+      'observer_chat_gap',
     ]) {
       expect(WsConn.worthLogging(type), isFalse, reason: type);
     }

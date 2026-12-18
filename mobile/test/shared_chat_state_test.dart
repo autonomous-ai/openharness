@@ -538,6 +538,49 @@ void main() {
     });
   });
 
+  // The guest's computer dropped a page or a push of this window's chat to its budget, and says so
+  // at most once a minute: the rows may miss what was dropped, so the newest page is read again.
+  test('a gap: the newest page read again, its rows kept until it lands; '
+      'another agent\'s gap, or one for a chat not open, reads nothing', () {
+    fakeAsync((async) {
+      final rig = phone(async, grants: [grant('x'), grant('y')]);
+      final pane = openShared(rig, async);
+      final window = windows.single;
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
+      answerRead(async, window, page, more: true, before: 'c1');
+
+      unawaited(window.event('observer_chat_gap', {'agentId': 'y'}));
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read'), hasLength(1));
+
+      // Agent y's pane, its chat never opened.
+      openShared(rig, async, agentId: 'y');
+      final other = windows.last;
+      unawaited(other.event('observer_chat_gap', {'agentId': 'y'}));
+      async.flushMicrotasks();
+      expect(asked(other, 'observer_chat_read'), isEmpty);
+      expect(rig.app.chatConversations.sharedOf('om', 'y'), isNull);
+
+      unawaited(window.event('observer_chat_gap', {'agentId': 'x'}));
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read'), hasLength(2));
+      expect(asked(window, 'observer_chat_read').last.payload, {
+        'agentId': 'x',
+      });
+      expect(chat.load, ChatLoad.loaded);
+      expect(rows(chat), ['fix the build', 'Done.']);
+
+      answerRead(async, window, [
+        ...page,
+        event('text_delta', {'content': 'Shipped.'}),
+      ]);
+      expect(rows(chat), ['fix the build', 'Done.', 'Shipped.']);
+      expect(chat.hasMore, isFalse);
+      rig.app.dispose();
+    });
+  });
+
   // Each open of the window is a new observer on the owner's machine: it follows the chat only from
   // a read of its own, and knows only the cursors it handed out itself.
   group('the window open again: the newest page read again', () {
