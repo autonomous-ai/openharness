@@ -703,6 +703,25 @@ describe('cooldowns', () => {
     expect(await store.endCooldown('claude', W, 'seven_day', undefined, now)).toBeNull()
   })
 
+  it('all that are held, for another computer, are with the ended ones, each until its time', async () => {
+    const week = cooldown(X, { window: 'seven_day', until: NOW + 2 * HOUR })
+    const store = await started()
+    expect(store.held(now)).toEqual([])
+    await store.cool([cooldown(W), week], now)
+    await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 1)
+    expect(store.limits(now)).toEqual([week])
+    expect(store.held(now)).toEqual([week, cooldown(W, { ended: NOW + 1 })])
+    // Set aside here alone: the others are told of it all the same.
+    link('claude', folder('a'))
+    await store.look()
+    await store.setKey(id(store, 'a'), X)
+    await store.use('claude', id(store, 'a'))
+    expect(store.cooldowns(now)).toEqual([])
+    expect(opened().held(now)).toEqual([week, cooldown(W, { ended: NOW + 1 })])
+    expect(store.held(NOW + HOUR)).toEqual([week])
+    expect(store.held(NOW + 2 * HOUR)).toEqual([])
+  })
+
   it("two models' weeks on one account: a reading with room for one ends that one, and the other stays", async () => {
     const opus = cooldown(W, { window: 'model', model: 'Opus' }), sonnet = cooldown(W, { window: 'model', model: 'Sonnet' })
     const store = await started()
