@@ -82,7 +82,7 @@ describe('the clones a machine runs', () => {
 
   it('another repository into the same folder is refused', async () => {
     const { clones, run } = setup()
-    void clones.prepare(job('repo', 'acme'))
+    void caught(clones.prepare(job('repo', 'acme')))
     await settle()
     expect(await caught(clones.prepare(job('repo', 'other')))).toMatchObject({ code: 'PROJECT_EXISTS' })
     expect(run).toHaveBeenCalledOnce()
@@ -243,7 +243,14 @@ describe('the clones a machine runs', () => {
     expect(answered).toEqual(ended)
     answered = null
     void clones.watch('/p/repo', ended.revision, {}).then(answer => { answered = answer })
-    await vi.advanceTimersByTimeAsync(40_000)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(answered).toEqual(ended)
+    // At 60 s it is gone, and a held watch hears so.
+    answered = null
+    void clones.watch('/p/repo', ended.revision, {}).then(answer => { answered = answer })
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(answered).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
     expect(answered).toEqual({ revision: 0, clone: null })
   })
 
