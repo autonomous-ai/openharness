@@ -158,8 +158,8 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 
 // ---- The Needs you card screen (ph_need.c) ----
 // Drawn by ph_render instead of the top frame while nav->card.up (mockup v3, frame 1). The page's row: its 44 px engine
-// logo and name (ph_sb_32, y 24..80, centred in the room from x 40 to 16 px short of k/N, or of Dismiss with one page, a
-// long name cut to it; the name row's hit x 40..524), k/N (ph_sb_26, muted, on the name's row ending 16 px before
+// logo at x 40 and the name after it (ph_sb_32, y 24..80; left, not centred: Diego, 12-18), cut to the room up to 16 px
+// short of k/N, or of Dismiss with one page; the name row's hit x 40..524), k/N (ph_sb_26, muted, on the name's row ending 16 px before
 // Dismiss) when total >= 2, Dismiss (#5603: a pill 156 x 56 at 540, 24 in Clarify's colours, `Dismiss` in ph_sb_26;
 // its hit the pill), the daemon's line at y 100..146 when
 // needs.line_id is the row's (the letter then from 146, window 372), the letter (the slot's whole text once held, laid out
