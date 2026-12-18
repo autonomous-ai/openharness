@@ -33264,6 +33264,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   const PRO = { product: 'harness', proto: 3, fw: '0.1.19', board: 'pro', swarms: 'members-v1', appFilter: 'v1', needs: 'v1', needsPick: 'v1' }
   const ROUND = { product: 'harness', proto: 3, fw: '0.1.6', appFilter: 'v1', questionTier: 'v1', needs: 'v1' }
   const HELD = 'Not sent. Answer on the computer.'
+  const TRUST = 'Trust this folder?'
+  const OPEN_SCAN_MS = 60_000
   type Payload = Record<string, unknown>
   type Asked = { type: string; payload: Payload }
   type LaneAnswer = { ok: true; answer: unknown } | { ok: false; error: string }
@@ -33338,11 +33340,17 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     vi.setSystemTime(NOON_UTC)
   })
 
+  /** What a computer's devices are started with beside the pair's own. */
+  type Over = (machineId: string) => Parameters<typeof start>[0]
+  const onB = (over: Parameters<typeof start>[0]): Over => (machineId) => machineId === B ? over : {}
+
   let pairs = 0
   /** A (machine-1) with [dials], a Pro that picks and a round dial unless said, and B (machine-b) with none, each pinning
    *  the other, A shown with a dial on both lists unless [listed] says. Each is in Needs you mode, and each one's notice_*
    *  requests are the other's to answer. */
-  const pair = async ({ dials = [PRO, ROUND], listed = [A] }: { dials?: ReadonlyArray<Record<string, unknown>>; listed?: string[] } = {}): Promise<Pair> => {
+  const pair = async ({ dials = [PRO, ROUND], listed = [A], over = () => ({}) }: {
+    dials?: ReadonlyArray<Record<string, unknown>>; listed?: string[]; over?: Over
+  } = {}): Promise<Pair> => {
     const root = dataDir
     const folder = join(root, `pair-${++pairs}`)
     let withDial = listed
@@ -33376,7 +33384,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     const boot = async (side: Side) => {
       const listener = fakeListener()
       dataDir = side.folder
-      const started = start({ core: side.core, listen: listener.listen, log: (line) => { side.logs.push(line) },
+      const started = start({ ...over(side.machineId), core: side.core, listen: listener.listen, log: (line) => { side.logs.push(line) },
         peers: { get: (machineId) => machineId === other(side).machineId ? { machineId, pub: 'pub', label: NAMES[machineId], linkedAt: 1 } : null } })
       dataDir = root
       Object.assign(side, { started, listener, host: seen.host, dial: seen.dial, cable: seen.cable, fleet: seen.fleet })
@@ -33436,9 +33444,9 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   type Step = (p: Pair, on: Side) => unknown
   /** Runs [steps] on a fresh pair, once with the need made on A and once on B. Gives A's two dials' last rows, by twin,
    *  after each step. */
-  const parity = async (steps: readonly Step[]): Promise<{ local: Seen[]; remote: Seen[] }> => {
+  const parity = async (steps: readonly Step[], over?: Over): Promise<{ local: Seen[]; remote: Seen[] }> => {
     const run = async (which: 'a' | 'b') => {
-      const p = await pair()
+      const p = await pair({ over })
       const after: Seen[] = []
       for (const step of steps) {
         await step(p, p[which])
@@ -33486,6 +33494,168 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       [expect.objectContaining({ kind: 'pane', act: '', text: 'Choose a Claude account', ring: true })], [], [],
       [expect.objectContaining({ kind: 'pane', act: '', text: 'Trust this folder?', ring: true })], []])
     expect(remote).toEqual(local)
+  })
+
+  // No hook tells of it: the dialog look reads its terminal after each open scan (#5624), on A under A's dial and on B under
+  // the lane held for it.
+  it('a startup dialog outside a pane: made, and closed by its agent\'s first hook, as if its agent ran on A', async () => {
+    const reads: Record<string, ReturnType<typeof fakeReads>> = {}
+    const made: Step = async (_p, on) => {
+      reads[on.machineId].add(4242)
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+    }
+    const closed: Step = (_p, on) => on.started.port.observed({
+      engine: 'claude', sessionId: 'sess-1', event: 'session-start', cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: {},
+    })
+    const { local, remote } = await parity([made, closed], (machineId) => ({ dialogs: (reads[machineId] = fakeReads()).reads }))
+    expect(local.map(({ pro }) => pro)).toEqual([[expect.objectContaining({ kind: 'pane', act: '', text: TRUST, ring: true })], []])
+    expect(remote).toEqual(local)
+  })
+
+  // The design, On B 2, with the open scan and herdr's source for full parity (the leader's option 2, 2026-12-18). With no
+  // dial plugged in on A, what is read is B's alone.
+  describe('the open scan, herdr\'s source and the dialog look under the lane', () => {
+    const scansAndLooks = (asked: { processes: number }) => [readers.scans, asked.processes]
+
+    it('start with the lane, a scan and its look each minute, and stop with it', async () => {
+      const { asked, reads } = fakeReads()
+      const p = await pair({ dials: [], listed: [], over: onB({ dialogs: reads }) })
+      await p.listed(A)
+      expect(scansAndLooks(asked)).toEqual([1, 1])
+      expect(watched.calls).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      expect(scansAndLooks(asked)).toEqual([3, 3])
+      await p.listed()
+      expect(watched.stopped).toBe(1)
+      await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+      expect(scansAndLooks(asked)).toEqual([3, 3])
+      expect(watched.calls).toHaveLength(1)
+    })
+
+    it('stop as the devices do', async () => {
+      const { asked, reads } = fakeReads(4545)
+      const p = await pair({ dials: [], over: onB({ dialogs: reads }) })
+      expect(ownRows(p.b)).toHaveLength(1)
+      await p.b.started.port.stop()
+      expect(watched.stopped).toBe(1)
+      expect(ownRows(p.b)).toEqual([])
+      await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+      expect(scansAndLooks(asked)).toEqual([1, 1])
+    })
+
+    it('with no dial anywhere none of them runs', async () => {
+      const { asked, reads } = fakeReads(4545)
+      const p = await pair({ dials: [], listed: [], over: onB({ dialogs: reads }) })
+      await vi.advanceTimersByTimeAsync(5 * OPEN_SCAN_MS)
+      expect(scansAndLooks(asked)).toEqual([0, 0])
+      expect([watched.calls, herdrCalls, ownRows(p.b)]).toEqual([[], [], []])
+    })
+
+    // The others are read for a dial in front of them.
+    it('start alone: no other app\'s source does before a dial is attached here', async () => {
+      const store = { ...emptyClaudeStore, folders: vi.fn(emptyClaudeStore.folders) }
+      const p = await pair({ dials: [], over: onB({
+        orca: { ...orca, platform: 'darwin', onPath: (name: string) => `/opt/${name}/bin/${name}` },
+        cmux: { ...noCmux, binary: () => '/opt/cmux/bin/cmux' }, claudeAppStore: store,
+      }) })
+      await vi.advanceTimersByTimeAsync(2 * OPEN_SCAN_MS)
+      expect(readers.scans).toBe(3)
+      // The folders watched for a socket (herdr's, Herdr Core's, cmux's) and for a store (opencode's, the Claude app's), and
+      // the reads of those two.
+      const started = () => [watched.calls.length, watchedFolders.calls.length, opencodeCalls.length, store.folders.mock.calls.length]
+      expect(started()).toEqual([1, 0, 0, 0])
+      await p.plug(p.b, [PRO])
+      await settle()
+      expect(started()).toEqual([3, 2, 1, 1])
+    })
+
+    it('take the process list the scan read, kept no longer than the lane', async () => {
+      const { asked, table, reads: { processes: _, ...reads } } = fakeReads(4545)
+      readers.listProcesses.mockImplementation(async () => table)
+      readers.lists = 1
+      const p = await pair({ dials: [], over: onB({ dialogs: reads }) })
+      expect(asked.reads).toEqual(['%4545'])
+      await p.listed()
+      // A read of the machine's processes with no dial anywhere, as a Clarify's look asks one.
+      await (readers.open!.view as () => ProcessView)().list()
+      // The next lane's scan answers from a look before it: the look has no list, and reads nothing.
+      await p.listed(A)
+      expect(readers.scans).toBe(2)
+      expect(asked.reads).toEqual(['%4545'])
+    })
+
+    it('close the look\'s rows on the dial host as the lane closes, let go once they are', async () => {
+      const { add, reads } = fakeReads()
+      const p = await pair({ over: onB({ dialogs: reads }) })
+      add(4545)
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+      expect(onlyRow(p.pro)).toMatchObject({ kind: 'pane', text: TRUST, where: 'tmux · Studio' })
+      stopTurn(p.b)
+      await settle()
+      const rung = ringsOn(p.pro)
+      const holds = () => p.b.fleet.calls.filter(([name]) => name === 'laneForSend').map(([, [hold]]) => hold)
+      let answer = (): void => {}
+      const answered = new Promise<void>((resolve) => { answer = resolve })
+      p.b.way = async (_ask, go) => { const told = await go(); await answered; return told }
+      await p.listed()
+      expect(ownRows(p.b).map(({ text }) => text)).toEqual([STOPPED_LINE])
+      // Its other rows stay there for the next lane, as they do.
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial).map(({ text }) => text)).toEqual([STOPPED_LINE])
+      expect(ringsOn(p.pro)).toBe(rung)
+      expect(holds().at(-1)).toBe(true)
+      answer()
+      await settle()
+      expect(holds().at(-1)).toBe(false)
+    })
+
+    it('go on under a dial that attaches here and back under the lane, one scan a minute, no row closed and herdr never started again', async () => {
+      const { asked, reads } = fakeReads(4545)
+      const p = await pair({ dials: [], over: onB({ dialogs: reads }) })
+      expect(ownRows(p.b)).toHaveLength(1)
+      const [{ id }] = ownRows(p.b)
+      await vi.advanceTimersByTimeAsync(30_000)
+      const [own] = await p.plug(p.b, [PRO])
+      // One of its own, as any dial that comes: an agent started in the last minute is on its first list.
+      await eventually(() => expect(scansAndLooks(asked)).toEqual([2, 2]))
+      await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+      expect(scansAndLooks(asked)).toEqual([5, 5])
+      await p.unplug(p.b, [own])
+      expect(p.b.fleet.calls.filter(([name]) => name === 'laneForSend').at(-1)).toEqual(['laneForSend', [true]])
+      await vi.advanceTimersByTimeAsync(3 * OPEN_SCAN_MS)
+      expect(scansAndLooks(asked)).toEqual([8, 8])
+      expect(ownRows(p.b).map((row) => row.id)).toEqual([id])
+      expect(said(p.b, '[dialogs] closed')).toEqual([])
+      expect([watched.calls.length, watched.stopped]).toEqual([1, 0])
+    })
+
+    it('a dial that attaches here as herdr first answers the lane waits for its list, and looks for a herdr installed since', async () => {
+      const subs: HerdrSubscriber[] = []
+      let land = (_answer: HerdrAnswer): void => {}
+      const client: HerdrClient = {
+        ...herdr,
+        socketStamp: () => '1:1',
+        subscribe: (_entries, to) => { subs.push(to); return { close: () => {} } },
+        request: () => new Promise((resolve) => { land = resolve }),
+      }
+      const p = await pair({ dials: [], over: onB({ herdr: client }) })
+      expect(subs).toHaveLength(1)
+      subs[0].started()
+      let greeted = false
+      void Promise.resolve(p.b.host.watching!(true)).then(() => { greeted = true })
+      await settle()
+      expect(greeted).toBe(false)
+      land({ ok: true, result: { type: 'agent_list', agents: [] } })
+      await eventually(() => expect(greeted).toBe(true))
+      await p.stop()
+
+      let installed = false
+      const later = await pair({ dials: [], over: onB({ orca: { ...orca, onPath: ((name: string) => name === 'herdr' && !installed ? null : `/opt/${name}`) as typeof orca.onPath } }) })
+      await vi.advanceTimersByTimeAsync(OPEN_SCAN_MS)
+      expect(watched.calls).toEqual([])
+      installed = true
+      await later.plug(later.b, [PRO])
+      expect(watched.calls).toHaveLength(1)
+    })
   })
 
   it('a row made once the lane is held rings once on each dial, where its agent is, and one made before it is quiet', async () => {
