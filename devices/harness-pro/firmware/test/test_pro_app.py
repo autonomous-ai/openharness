@@ -4515,6 +4515,33 @@ static void no_ask_while_a_voice_waits(void) {
     CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
 }
 
+// The hold follows every refusal of the voice gate (block_reason), the app's own as the glue's: none on a terminal pane
+// nor on an agent whose computer is to be linked, where a tap records nothing and says why.
+static void asks_follow_the_voice_gate(void) {
+    setup();
+    cable_machine_t m[1];
+    memset(m, 0, sizeof m);
+    snprintf(m[0].id, sizeof m[0].id, "m-link"); snprintf(m[0].name, sizeof m[0].name, "Pc"); snprintf(m[0].state, sizeof m[0].state, "needs-link");
+    pro_app_machines(m, 1, "m-link");
+    static pro_agent_row_t rows[3];
+    rows[0] = (pro_agent_row_t){"a1", "Alpha", "claude", "m-ok", "Mac", NULL, 0};
+    rows[1] = (pro_agent_row_t){"a2", "Bravo", "terminal", "m-ok", "Mac", NULL, 0};
+    rows[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-link", "Pc", NULL, 0};
+    pro_app_agents(rows, 3, false, true);
+    pro_app_asks_on(true);
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1") && hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    expect(swipe_next(), POD_FX_AGENT_OPEN, "a2");
+    CHECK(!strcmp(cur(), "a2") && !strcmp(pro_app_voice_block_reason("a2"), "Choose an agent pane."));
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    nav_act(POD_A_TABS);
+    tap(POD_A_OPEN_TAB, 1);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(!strcmp(cur(), "a3") && !strcmp(pro_app_voice_block_reason("a3"), "Link this computer in Harness."));
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+}
+
 static void actions_not_sent_say_so(void) {
     setup();
     now += 5000;
@@ -4764,7 +4791,8 @@ int main(int argc, char **argv) {
         {"actions_not_sent_say_so", actions_not_sent_say_so},
         {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
         {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
-        {"no_ask_while_a_voice_waits", no_ask_while_a_voice_waits}, {"asks_count_failures", asks_count_failures},
+        {"no_ask_while_a_voice_waits", no_ask_while_a_voice_waits},
+        {"asks_follow_the_voice_gate", asks_follow_the_voice_gate}, {"asks_count_failures", asks_count_failures},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
