@@ -1022,6 +1022,8 @@ bool pro_app_sleep(pro_sleep_t why)
     if (dark) {
         span_end(false);
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
+        // A touch not yet built is not timed across the dark: nothing is built while dark (#5473).
+        s_touch_us = 0;
         // The clock is the lit glass's. Left up in the dark, a row that comes to wait would replace it and light the
         // glass (pod_ui_needs_take), which only a row that may take the screen does; what lights it again ends it anyway.
         // Stale at once: the wake draws the screen under it, never the clock's last frame until its next tick.
@@ -1271,7 +1273,9 @@ bool pro_app_take_scene(ht_scene_t *scene)
     const int64_t asked = esp_timer_get_time();
     pro_app_lock();
     const int64_t got = esp_timer_get_time();
-    if (s_dirty) {   // R9; the hits stay in s_pod.frame for the touch task
+    // Dark, nothing is built (#5473): the scene stays dirty and the first lit pass builds it once, so a dark Pro does no
+    // scene work for each cable update. A touch on dark glass only wakes it: the hits of the last lit frame are not used.
+    if (s_dirty && !pro_app_asleep()) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
@@ -1406,7 +1410,7 @@ static void render_task(void *arg)
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         last_words_phase(LW_RENDER, "render");
         pro_app_tick();
-        const bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
+        bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
         uint32_t wake_ms = pro_app_next_wake_ms();
         const int64_t wake_at = esp_timer_get_time() + (int64_t)wake_ms * 1000;
         const bool on = !pro_app_asleep();
@@ -1419,6 +1423,9 @@ static void render_task(void *arg)
         }
         // A touch or power wake can arrive after `on` was sampled; keep its repaint request until an awake pass.
         const bool force = on && atomic_exchange(&s_force_frame, false);
+        // A wake that landed after take_scene found the glass dark and built nothing (#5473): build now, so the first lit
+        // frame is the scene of now, never the last one lit before the dark.
+        if (force && !fresh) fresh = pro_app_take_scene(&s_scene[front ^ 1]);
         if (on && (fresh || force)) {
             if (!fresh) s_scene[front ^ 1] = s_scene[front];
             const int64_t started = esp_timer_get_time();

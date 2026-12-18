@@ -4459,6 +4459,23 @@ static void render_runs(int passes) {
     if (!setjmp(RENDER_OUT)) RENDER_TASK(NULL);
 }
 
+// A dark glass builds no scene (#5473): a cable update while dark only marks it, and the first lit pass builds it once.
+static void dark_builds_no_scene(void) {
+    static ht_scene_t scene;
+    setup();
+    pro_app_take_scene(&scene);   // whatever setup left
+    pro_app_host_sleep();
+    CHECK(pro_app_asleep());
+    pro_app_take_scene(&scene);   // the sleep's own change, if any
+    pro_app_turn("a1", "started", "Working", 0);
+    pro_app_turn("a1", "activity", "Editing", 0);
+    CHECK(!pro_app_take_scene(&scene));   // dark: nothing built
+    CHECK(!pro_app_take_scene(&scene));
+    pro_app_wake(PRO_WAKE_TOUCH);
+    CHECK(pro_app_take_scene(&scene));    // lit: the changes are built, once
+    CHECK(!pro_app_take_scene(&scene) && LOCK_DEPTH == 0);
+}
+
 static void heartbeat_reads_the_supply_once(void) {
     pro_app_start();
     CHECK(RENDER_TASK);
@@ -4515,7 +4532,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
         {"card_drag_never_fires_a_button", card_drag_never_fires_a_button},
         {"needs_text_keeps_its_ellipsis", needs_text_keeps_its_ellipsis},
-        {"field_measures", field_measures}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once},
+        {"field_measures", field_measures}, {"dark_builds_no_scene", dark_builds_no_scene}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once},
         {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
         {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
         {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
