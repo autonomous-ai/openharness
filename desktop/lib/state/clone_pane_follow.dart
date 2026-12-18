@@ -114,9 +114,11 @@ class ClonePaneFollow extends ChangeNotifier {
     final epoch = _epoch;
     final Map<String, dynamic> answer;
     try {
+      // The machine answers once git is killed and closed (up to 10 s), and
+      // its run has ended (up to 10 s more).
       answer = await request('project_clone_cancel', {
         'repositoryUrl': clone.repositoryUrl,
-      }, const Duration(seconds: 10));
+      }, const Duration(seconds: 30));
     } catch (_) {
       // Not sent, or not known to be: Cancel can be pressed again.
       if (_current(epoch)) {
