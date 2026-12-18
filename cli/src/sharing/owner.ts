@@ -41,6 +41,9 @@ const OBSERVER_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'term
   CHAT_READ])
 /** The longest `before` a Chat read keeps: a cursor longer than a mark holds is none Share handed (chat.ts). */
 const CHAT_BEFORE_MAX = 256
+/** Whether a Chat read's `before` is one Share could have handed: none, or a cursor of 1-256 characters. */
+const handable = (before: unknown): before is string | undefined =>
+  before === undefined || typeof before === 'string' && before.length >= 1 && before.length <= CHAT_BEFORE_MAX
 const sameMark = (a: ChatMark, b: ChatMark): boolean => a.sessionId === b.sessionId && a.cursor === b.cursor
 /** Why a Chat request was refused, in the fixed words a guest's phone knows. */
 type ChatRefusal = 'NOT_ALLOWED' | 'VIEW_ONLY' | 'NOT_HELD' | 'INVALID' | 'TOO_LARGE' | 'UNAVAILABLE'
@@ -561,7 +564,10 @@ export class HarnessShareOwner {
     const grant = this.invitation(observer), chat = this.chat
     if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'NOT_ALLOWED'); return }
     if (!chat) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
-    const before = typeof p.before === 'string' && p.before.length >= 1 && p.before.length <= CHAT_BEFORE_MAX ? p.before : undefined
+    const before = p.before
+    // Any other is answered as a cursor Share did not hand is (chatLive.ts): an empty page, the daemon not asked. Read
+    // as no `before`, it would be a newest page, and move where the window's live begins.
+    if (!handable(before)) { this.chatPage(connId, p.requestId, { events: [], more: false }); return }
     let mark: ChatMark | null | undefined, page: ChatPage
     try {
       if (grant.mark === null || grant.mark.sessionId === null) await this.takeMarks([grant])
@@ -576,7 +582,11 @@ export class HarnessShareOwner {
     }
     const now = this.observers.get(connId) === observer ? this.invitation(observer) : null
     if (!now?.mark || !sameMark(now.mark, mark)) { chat.unfollow(connId); return }
-    this.send(connId, { type: CHAT_PAGE, payload: { requestId: p.requestId, events: page.events,
+    this.chatPage(connId, p.requestId, page)
+  }
+  /** A page that answers a guest's Chat read, counted. */
+  private chatPage(connId: string, requestId: unknown, page: ChatPage): void {
+    this.send(connId, { type: CHAT_PAGE, payload: { requestId, events: page.events,
       ...(page.before === undefined ? {} : { before: page.before }), more: page.more } })
     this.measure('share_chat_read')
   }
