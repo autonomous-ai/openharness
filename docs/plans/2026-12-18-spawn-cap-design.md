@@ -33,10 +33,12 @@ No new setting.
 With `--tab` the CLI adds the pane itself once the harness exists: one `pane.add` through this computer's daemon
 (`POST /api/desk/ops`), the same write the apps make. Every window then shows it. The start leaves out `parentAgentId`, or a
 Desktop could also open it beside the caller. Cost: its pane does not say "Started by <name>". Its task still does, and the
-depth limit holds, because `startedBy: 'agent'` is still sent.
+depth limit holds, because `startedBy: 'agent'` is still sent. Closing its starter still closes it: the cleanup
+(`services/agentCleanup.ts`) finds its starter in the ledger.
 
 If the engine is still installing, there is no harness to add yet. The tab is kept on the ledger's pending line, and the pane
-is added when the caller's next command finds the harness started, where its start is recorded today.
+is added when the caller's next command finds the harness started, where its start is recorded today. Another agent's
+command only records who started it, as it could not tell the caller that the tab filled.
 
 ## How the CLI knows a tab is full
 
@@ -66,6 +68,9 @@ service's `shares` answer says which those are, in a new field, `deskTabs`: toda
 another of its computers. If it fails, `--tab` is refused. Agent Messages off means no tab is shared, as this computer's saved
 setting says: the service's `MESSAGES_OFF` is also its answer while it is starting or signed out.
 
+It is asked again just before the pane is added, up to half an hour later for an engine that had to be installed. A tab
+shared meanwhile does not get the harness: it runs and is in ⌘O, and the caller is told so.
+
 ## The core's watch bounds
 
 `cli/src/core/toolWatches.ts`: `TOOL_WATCH_MAX_AGENTS` 8 → 128, so one `harness wait` follows a full tab by push, held to
@@ -90,8 +95,8 @@ The one new write is `--tab`'s `pane.add` to the account's desk. The desk, its r
    twice is once, so a retry is safe. The cap is the backend's: the CLI's check before the start is early, not final, and the
    write's answer decides.
 3. **Read cost.** One desk read for each start: a few KB here (7 tabs), about 1.4 MB for the fullest desk the route takes.
-   `--tab` adds one write, whose answer is the desk again, and, for a tab the caller is not in, one `shares`
-   read, which is two backend reads.
+   `--tab` adds one write, whose answer is the desk again, and one `shares` read before it, which is two backend reads. A
+   tab the caller is not in is asked about before the start too. Several pending starts share one read and one write.
 4. **Scale.** The start rate bounds it: 20 starts in 10 minutes from one agent are 20 reads and 20 writes. The backend's
    limit for each person is the backstop. The desk route's own measures warn first.
 5. **Compatibility.** Every app shows a pane it did not add, as it does one added on another computer. An older CLI refuses
