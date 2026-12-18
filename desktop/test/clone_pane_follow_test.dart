@@ -216,24 +216,67 @@ void main() {
     });
   }
 
-  test('pending goes back to watching', () {
+  test('pending while the clone runs goes back to watching', () {
     fakeAsync((async) {
       final f = follow()..start();
       async.flushMicrotasks();
       machine.last.answer.complete({'state': 'pending'});
       async.flushMicrotasks();
-      machine.last.answer.complete(_watch(3, 'done'));
-      async.flushMicrotasks();
-      machine.last.answer.complete({
-        'creationId': 'creation-1',
-        'state': 'pending',
-      });
+      machine.last.answer.complete(_watch(3, 'receiving', percent: 5));
       async.flushMicrotasks();
       expect(machine.last.type, 'project_clone_watch');
       expect(machine.last.payload['after'], 3);
       f.dispose();
     });
   });
+
+  // #5664 review I2: the agent starts a moment after the clone's end, so the
+  // status asked at `done` reads `pending`; a watch of a clone that cannot
+  // change again was held its full 20 s before the tile filled.
+  for (final end in ['done', 'failed', 'cancelled', null]) {
+    test('pending after the end (${end ?? 'clone: null'}) asks the status '
+        'again within a second, backing off, and never watches again', () {
+      fakeAsync((async) {
+        final f = follow()..start();
+        async.flushMicrotasks();
+        machine.last.answer.complete({'state': 'pending'});
+        async.flushMicrotasks();
+        // The clone was seen, so a later `clone: null` is its end.
+        machine.last.answer.complete(_watch(2, 'receiving', percent: 90));
+        async.flushMicrotasks();
+        machine.last.answer.complete(_watch(end == null ? 0 : 3, end));
+        async.flushMicrotasks();
+        expect(machine.last.type, 'agent_create_status');
+        final watches = machine.types.where((t) => t == 'project_clone_watch');
+        final watched = watches.length;
+        for (final gap in const [500, 1000, 2000, 4000, 10000, 10000]) {
+          machine.last.answer.complete({
+            'creationId': 'creation-1',
+            'state': 'pending',
+          });
+          async.flushMicrotasks();
+          final before = machine.asked.length;
+          async.elapse(Duration(milliseconds: gap - 1));
+          expect(machine.asked.length, before, reason: 'not before $gap ms');
+          async.elapse(const Duration(milliseconds: 1));
+          expect(machine.asked.length, before + 1);
+          expect(machine.last.type, 'agent_create_status');
+        }
+        expect(
+          machine.types.where((t) => t == 'project_clone_watch').length,
+          watched,
+        );
+        machine.last.answer.complete({
+          'creationId': 'creation-1',
+          'state': 'created',
+          'agent': {'id': 'a1', 'engine': 'codex'},
+        });
+        async.flushMicrotasks();
+        expect(created, hasLength(1));
+        f.dispose();
+      });
+    });
+  }
 
   test('created hands the answer over and ends the follow', () {
     fakeAsync((async) {
