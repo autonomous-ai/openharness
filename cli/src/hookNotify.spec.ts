@@ -2447,7 +2447,9 @@ describe('hook notify, a row with a home pending', () => {
       schemaVersion: 2, active: true, agentId: 'agent-moved', sessionId: ID, boundAt: 0, engine: 'claude', gateway: null, grid: null,
       codexHome: null, claudeHome: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%7' }],
       primaryRuntimeKey: 'tmux\u0000%7', tmuxPane: '%7', source: 'resume', title: null, model: null, cliVersion: null,
-      processIdentity: found, registeredAt: 1, updatedAt: 0, touchedAt: 0, lastHookAt: 0, lastTranscriptAt: 1, resumeOnly: true,
+      // On Linux the hook also keeps the process's start in ticks, read from /proc.
+      processIdentity: { ...found, ...(process.platform === 'linux' ? { startTicks: 12345 } : {}) },
+      registeredAt: 1, updatedAt: 0, touchedAt: 0, lastHookAt: 0, lastTranscriptAt: 1, resumeOnly: true,
       transcriptPath: path, launch: { state: 'ready' }, hermesHome: null,
     }], null, 2))
   }, hookCase(1))
