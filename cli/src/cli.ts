@@ -2920,6 +2920,9 @@ if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
 // environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
 commandProcessTable(cmd)
 
+/** The desk through the daemon `harness new` starts on, at the port it runs on now. */
+const newCommandDesk = () => deskDoor({ ...whereFor(undefined), port: daemonPort() })
+
 switch (cmd) {
   case 'privacy':
     privacyCommand(args[0], flags.includes('--json')).catch(onError)
@@ -3121,7 +3124,7 @@ switch (cmd) {
       output: (line) => console.log(line),
       error: (line) => console.error(line),
       origin: () => agentOrigin(),
-      desk: () => deskDoor(whereFor(sendPane(process.env))),
+      desk: newCommandDesk,
     }).then((code) => { process.exitCode = code }).catch(onError)
     break
   case 'ensure': {
@@ -3139,7 +3142,7 @@ switch (cmd) {
           daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
           connect: (url, headers) => new NewCommandSocket(url, { headers }),
           output: (line) => lines.push(line), error: (line) => lines.push(line),
-          desk: () => deskDoor(whereFor(sendPane(process.env))),
+          desk: newCommandDesk,
         })
         return { code, lines }
       },

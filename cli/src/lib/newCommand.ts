@@ -813,8 +813,9 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           }
         }
       }
-      // In its tab before the start is recorded: cut off between the two, one that was pending is still on its line,
-      // and the caller's next command finishes it.
+      // Recorded before its pane is added: cut off between the two, it is still its starter's and may start none itself.
+      const warning = await origin?.created(machineId, agent, creationId)
+      if (warning) deps.error(warning)
       let seen: string | null = null
       if (desk && picked.tab) {
         const id = typeof agent.id === 'string' ? agent.id : ''
@@ -823,8 +824,6 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         if (!added) await desk.log('PANE_NOT_ADDED')
         seen = placedLine(added ?? { state: 'failed', tab: null }, String(agent.name ?? agent.id ?? 'The harness'), tabWord(picked.tab))
       }
-      const warning = await origin?.created(machineId, agent, creationId)
-      if (warning) deps.error(warning)
       // An agent is told it is starting (never that its task is done), what changed, and what to run next.
       const told = origin?.answer(agent, { local, machine: args.machine })
       const effect = seen ?? told?.effect
