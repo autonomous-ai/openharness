@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/widgets/agent_drag.dart' show PaneCloseButton;
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -248,6 +250,110 @@ void main() {
       app.panes.where((pane) => pane.machineId == 'm' && pane.clone == null),
       hasLength(1),
     );
+  });
+
+  group('Cancel', () {
+    late _SlowCloneMachine machine;
+    late AppNotifier app;
+    late TerminalPane other;
+
+    Future<TerminalPane> started(WidgetTester tester) async {
+      machine = _SlowCloneMachine();
+      app = createApp(connectionForTest: (_) => machine);
+      other = app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _startFromRepository(tester);
+      return app.panes.singleWhere((pane) => pane.clone != null);
+    }
+
+    List<Map<String, dynamic>> cancels() => [
+      for (final (type, payload) in machine.asked)
+        if (type == 'project_clone_cancel') payload,
+    ];
+
+    /// The machine stops the clone: its create ends cancelled.
+    Future<void> cancelledThere(WidgetTester tester) async {
+      final (payload, clone) = machine.clones.last;
+      clone.complete({
+        'creationId': payload['creationId'],
+        'state': 'failed',
+        'failure': {'code': 'CLONE_CANCELLED'},
+      });
+      await tester.pump();
+      await tester.pump();
+    }
+
+    Finder close(TerminalPane tile) => find.descendant(
+      of: find.byKey(ValueKey('pane-frame:${tile.id}')),
+      matching: find.byType(PaneCloseButton),
+    );
+
+    testWidgets('stops the clone and closes the tile', (tester) async {
+      final tile = await started(tester);
+      await tester.tap(find.byKey(const Key('clone-pane-cancel')));
+      await tester.pump();
+      expect(cancels(), [
+        {'repositoryUrl': 'https://github.com/owner/big-repo.git'},
+      ]);
+      expect(app.panes, contains(tile), reason: 'open until the create ends');
+      await cancelledThere(tester);
+      expect(app.panes, isNot(contains(tile)));
+      expect(app.focusedPane, same(other));
+      expect(find.textContaining('Cloning owner/big-repo'), findsNothing);
+    });
+
+    testWidgets('× cancels the same way, with no dialog', (tester) async {
+      final tile = await started(tester);
+      await tester.tap(close(tile));
+      await tester.pump();
+      expect(cancels(), hasLength(1));
+      expect(find.byType(Dialog), findsNothing);
+      await cancelledThere(tester);
+      expect(app.panes, isNot(contains(tile)));
+    });
+
+    testWidgets('a double Cancel sends one request', (tester) async {
+      final tile = await started(tester);
+      await tester.tap(find.byKey(const Key('clone-pane-cancel')));
+      await tester.pump();
+      await tester.tap(close(tile));
+      await tester.pump();
+      expect(cancels(), hasLength(1));
+    });
+
+    testWidgets('a clone cancelled elsewhere closes the tile', (tester) async {
+      final tile = await started(tester);
+      await cancelledThere(tester);
+      expect(cancels(), isEmpty);
+      expect(app.panes, isNot(contains(tile)));
+    });
+
+    testWidgets('× with an older CLI closes the tile and ends its follow', (
+      tester,
+    ) async {
+      final tile = await started(tester);
+      final (payload, clone) = machine.clones.single;
+      clone.complete({'creationId': payload['creationId'], 'state': 'pending'});
+      await tester.pump();
+      machine.watches.single.$2.completeError(
+        const WsRequestFailure(
+          responseType: 'project_clone_watch_result',
+          code: 'UNSUPPORTED',
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const Key('clone-pane-cancel')), findsNothing);
+      await tester.tap(close(tile));
+      await tester.pump();
+      expect(cancels(), isEmpty);
+      expect(app.panes, isNot(contains(tile)));
+      expect(app.cloneFollow(tile.id), isNull);
+    });
   });
 }
 
