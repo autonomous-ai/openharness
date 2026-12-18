@@ -193,7 +193,10 @@ class _ChatComposerState extends State<ChatComposer> {
             textCapitalization: TextCapitalization.sentences,
             style: AppType.body(color: AppPalette.textPrimary),
             decoration: InputDecoration(
-              hintText: 'Ask anything, / for commands',
+              // `/` lists commands only where there are any to list.
+              hintText: widget.commands == null
+                  ? 'Ask anything'
+                  : 'Ask anything, / for commands',
               hintStyle: AppType.body(color: AppPalette.textFaint),
               border: InputBorder.none,
               isDense: true,

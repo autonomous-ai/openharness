@@ -595,6 +595,7 @@ void main() {
     expect(composer.mic, isNull);
     expect(composer.commands, isNull);
     expect(composer.sheetCommands, isEmpty);
+    expect(find.text('Ask anything'), findsOneWidget);
     expect(find.byTooltip('Stop'), findsNothing);
     expect(find.byTooltip('Attach'), findsNothing);
     expect(find.byType(TerminalInputDock), findsNothing);
