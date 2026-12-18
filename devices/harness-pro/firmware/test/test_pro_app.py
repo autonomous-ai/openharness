@@ -4494,9 +4494,10 @@ static void asks_count_failures(void) {
           !strcmp(LOGS.line[2], "W: ask: failed (no answer)"));
 }
 
-// A voice's result is its own screen's alone: the error of a voice sent earlier, coming while the ask's sending screen
-// is up, neither ends that screen nor puts its words over it.
-static void voice_error_spares_the_ask(void) {
+// No ask while a voice is out: a sent voice whose screen went (POD_SENT_WAIT_MS) still waits for its result, and the pet
+// takes no hold until that comes, so the voice's result is never over an ask's screen. Its result, an error too, offers
+// the hold again.
+static void no_ask_while_a_voice_waits(void) {
     to_agent(0);   // a1 works
     pro_app_asks_on(true);
     expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
@@ -4504,14 +4505,14 @@ static void voice_error_spares_the_ask(void) {
     now += POD_SENT_WAIT_MS;   // no turn: the voice screen goes, its result still to come
     render();
     CHECK(top() == POD_V_AGENT && V.open && V.waiting);
-    const pod_hit_t *pet = hit(POD_A_PET, 0);
-    CHECK(pet);
-    hold_still(pet->x + pet->w / 2, pet->y + pet->h / 2, POD_ASK_HOLD_MS);
-    tap(POD_A_ASK, 0);
-    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
     pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed");
     render();
-    CHECK(LOCK_DEPTH == 0 && !V.open && top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    CHECK(LOCK_DEPTH == 0 && !V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Voice failed"));
+    CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
 }
 
 static void actions_not_sent_say_so(void) {
@@ -4763,7 +4764,7 @@ int main(int argc, char **argv) {
         {"actions_not_sent_say_so", actions_not_sent_say_so},
         {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
         {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
-        {"voice_error_spares_the_ask", voice_error_spares_the_ask}, {"asks_count_failures", asks_count_failures},
+        {"no_ask_while_a_voice_waits", no_ask_while_a_voice_waits}, {"asks_count_failures", asks_count_failures},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
