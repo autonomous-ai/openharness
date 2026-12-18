@@ -266,6 +266,45 @@ describe('a pane read from its launch until it binds (#5650)', () => {
         expect(vi.getTimerCount()).toBe(0)
       })
 
+      it('two joins before its read give it one read', async () => {
+        const t = await heldPastCap()
+        const read = t.reads.length
+        t.watcher.clientCame()
+        t.watcher.clientCame()
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read + 1)
+      })
+
+      it('a join whose read finds no client to tell spends none and leaves no clock; the next client gives it its read', async () => {
+        const t = await heldPastCap()
+        const read = t.reads.length
+        t.watcher.reset()
+        t.state.device = false
+        await t.advance(15 * MINUTE)
+        expect(t.reads).toHaveLength(read)
+        expect(vi.getTimerCount()).toBe(0)
+        t.state.device = true
+        t.watcher.clientCame()
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read + 1)
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('an answer past its cap reads its own pane alone', async () => {
+        const t = launching('claude')
+        const other = { ...t.row, agentId: 'a2', primaryRuntimeKey: 'tmux:%2' } as RegisteredSession
+        const get = t.deps.getSession
+        t.deps.getSession = (id) => id === 'a2' ? other : get(id)
+        t.state.screen = CLAUDE_TRUST_PROMPT
+        t.watcher.readLaunch(t.row)
+        t.watcher.readLaunch(other)
+        await t.advance(90 * MINUTE)
+        const read = t.reads.length
+        t.watcher.noteAnswered('a2', dialogRequestId('a2', 'trust'))
+        await t.advance(60 * MINUTE)
+        expect(t.reads.slice(read).map((one) => one.target)).toEqual(['a2'])
+      })
+
       it('nothing held past its cap: a join reads nothing', async () => {
         const t = launching('codex')
         t.watcher.readLaunch(t.row)

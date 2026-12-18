@@ -129,18 +129,33 @@ All of it is in the watcher (`lib/questionController.ts`) and its wiring (`core/
 4. **A dialog shows.** It is held as a kept question is today: read every 30 s for at most 30 min (`slowRead`). Two
    misses close it (`onQuestionGone`), and the back-off starts again at step 0, as #5644 does.
 5. **Stop.** A launch is read once, up to its cap. Only its row going ends it early.
-   - **Cap:** no launch read begins 60 min (`LAUNCH_READ_MS`) after `startedAt`, on any path. The check sits in `tick`,
-     where every read begins:
+   - **Cap:** no launch read begins on a clock 60 min (`LAUNCH_READ_MS`) after `startedAt`, on any path. The check sits
+     in `tick`, where every read begins:
      - a window opened by a client coming (`clientCame`), a device joining (`reset`) or an answer (`noteAnswered`);
      - a dialog's slow reads;
      - a due read.
 
      Such a window costs one 1.5 s tick, once: the key is then neither `unread` nor `kept`, so nothing opens it again.
-     `backOff` also checks the cap, so no step past it is scheduled. Past the cap, a dialog the read holds is no longer
-     read, but it is still told to every client that attaches: the cable dial and a window by `openQuestionFrames`, the
-     phones by `reannounceRemote`, and a device that joins through the backend (a Wi-Fi device) by `reset`, which tells
-     it again from what is held, under the id it rang with, with no read. A `reset` also caps a read past its cap that
-     no tick has seen yet. The bind hands the dialog over, or its row going closes it. The record stays as `cap`.
+     `backOff` also checks the cap, so no step past it is scheduled. Past the cap, a dialog the read holds is still told
+     to every client that attaches: the cable dial and a window by `openQuestionFrames`, the phones by
+     `reannounceRemote`, and a device that joins through the backend (a Wi-Fi device) by `reset`, which tells it again
+     from what is held, under the id it rang with. A `reset` also caps a read past its cap that no tick has seen yet.
+   - **One read a join past the cap** (`readPastCap`, leader's decision on review finding N2). With nothing reading it,
+     a held screen's close was never seen: Codex's update screen skipped in the pane with no prompt yet kept Needs you
+     on until the bind or the row went. So a dialog or question held past the cap gets one read, on the normal path
+     (the shared clock's tick, the capture and the engine's reader), when a client comes (`clientCame`), a device joins
+     (`reset`) or an answer goes in (`noteAnswered`):
+     - only while the launch holds something (`lastId` under its key); with nothing held, a join reads nothing;
+     - one read a join: a one-read window, which ends at the next tick, unwatched and never kept for slow reads, so no
+       clock or timer is left. A read that finds no client to tell is dropped, not left waiting in `unread`;
+     - still drawn: nothing changes, and it is not rung again (a `reset` told it already, and the read finds it as held);
+     - gone: it closes through `noteGone` on that one read. The two-miss rule is there so a capture taken mid-repaint
+       closes nothing, with the next read to confirm it; past the cap no next read comes, and one miss left unconfirmed
+       would keep Needs you on, the bug itself. A misread close is set right at the next join, whose read finds the
+       screen and rings it again under the same id;
+     - an answered question still drawn after its one read closes at the window's end, as an answered one does today.
+
+     The bind hands the dialog over, or its row going closes it. The record stays as `cap`.
    - **Bind:** the read ends at the bind. The record stays as `bound` while its agent runs, so if the same launch is
      unbound later (`confirmSessionUnbound`, a steal, a lost transcript), nothing starts again.
      - The first `watch(sessionId)` of an agent that has a launch key under its agent id hands that key over before any
@@ -195,8 +210,8 @@ screen is about 12 KB.
 |---|---|---|
 | Bound and idle, from its bind | 7 reads (attach window), then 0 | the same, 0 more |
 | Unbound, no dialog | 0 reads | 7 in the first 10.5 s, then at +1, +3, +7, +15, +31 min: **12 reads**, then 0 (cap 60 min) |
-| Unbound, at a dialog | 0 reads, no ring | the window, then one read per 30 s for ≤30 min (≤60), and none past 60 min from its launch; then none until the bind, whatever client comes or device joins |
-| Unbound, no client from its launch | 0 | no read. The window's 1.5 s clock runs for `NO_CLIENT_MS` (10 min, 400 ticks), as an attach's window with no client does today; then nothing. A client that comes within the cap gets one window; one past it, none |
+| Unbound, at a dialog | 0 reads, no ring | the window, then one read per 30 s for ≤30 min (≤60), and none on a clock past 60 min from its launch; then one read for each client that comes, device that joins or answer that goes in, until the bind |
+| Unbound, no client from its launch | 0 | no read. The window's 1.5 s clock runs for `NO_CLIENT_MS` (10 min, 400 ticks), as an attach's window with no client does today; then nothing. A client that comes within the cap gets one window; one past it, none, or one read if a dialog is held |
 | Unbound, no client at a due read | 0 | no read and no clock: the key waits for a client, which gets one window within the cap, none past it |
 | Clock wakeups, unbound | 0 | 23 in its first hour (measured on fake timers): the window's 8 ticks, 2 ticks for each of the 5 due reads (the read, then its window's end), and 5 timeouts; none between reads, none after. Panes launched together share them: 10 cost the same 23 |
 | Memory | none | ≤256 launch records (agent id, key, launch, step, two times), one per agent running here: a record stays, ended, while its agent runs, and goes with it |
@@ -239,7 +254,7 @@ screen is about 12 KB.
    | Created | the first look at an unbound row |
    | Updated | each read, each back-off step |
    | Ended, kept while its agent runs | bind (`bound`) or cap (`cap`) |
-   | Deleted | its agent ends (`agentEnded`), its row gone at a read, a stop or a due read, its agent's next launch (`replaced`), past 256 (`evicted`), `stopAll`, or the core's restart (rebuilt at the restore's look) |
+   | Deleted | while it reads: its row gone at a read, a stop or a due read. Reading or ended (`cap`, `bound`): its agent ends (`agentEnded`), its agent's next launch (`replaced`), past 256 (`evicted`), `stopAll`, or the core's restart (rebuilt at the restore's look). A stop skips an ended record, so a `cap` or `bound` one goes only by those |
 
    The question state moved by a hand-over keeps its existing lifecycle.
 2. **Concurrency.** There is one writer: the watcher, on the core's event loop. A read that races a bind is dropped
@@ -282,12 +297,14 @@ screen is about 12 KB.
 - **No new file in the core's process.** `architecture.coreFiles.txt` is unchanged. `BACK_OFF_MIN` moves into a file
   the core already loads, and the import points from the component (devices) to the core, not the other way.
 - **Timers:** one new `setTimeout` for all launches. There is no new `setInterval`, and the shared clock runs only for
-  the window and for due reads, and for one tick when a window opens past the cap.
+  the window and for due reads, for one tick when a window opens past the cap, and for two ticks (the read and its
+  window's end) for a join's one read of a dialog held past the cap.
 - **Bounds:**
   - `LAUNCHES_MAX` 256;
   - `LAUNCH_READ_MS` 60 min;
   - ≤12 reads per launch without a dialog;
-  - the existing slow-read bounds with one.
+  - the existing slow-read bounds with one, and past the cap one read per join (a client, a device or an answer) while
+    a dialog is held: no clock, and none with nothing held.
 - **The hand-over:** one dialog, one request id, one ring across the bind. A close always goes out under the id it was
   opened with.
 - **Reads only Harness's own registered panes.** Nothing is typed, and the text is not kept.
@@ -298,7 +315,9 @@ The core changes:
   - the launch schedule and its timer (new, private);
   - `rekey` (new, private);
   - `watch` (hand-over on the first watch of a session key);
-  - `tick` (the cap; the end of a launch window leads to the back-off; a bound due read hands over);
+  - `tick` (the cap; the end of a launch window leads to the back-off; a bound due read hands over; a join's one read
+    past the cap, whose miss closes at once and whose window's end keeps nothing);
+  - `readPastCap` (new, private), called from `clientCame` (so `reset` too) and `noteAnswered`;
   - `stop` (a launch ends only when its row is gone; else it goes on at its next step);
   - `agentGone` (new: its agent ended, its record goes);
   - `heldRequestId` (an approval rung before the bind keeps its id while its body is the same);
@@ -329,10 +348,12 @@ Red first, at the layer where the behaviour lives:
      start one.
   9. A gone row drops its record. Past `LAUNCHES_MAX`, the oldest is dropped.
   10. A dialog that closes restarts the back-off at step 0.
-  11. Past its cap, no read begins: a client that comes hours on (from the first window or a due read with no
-      client), a device that joins or a window that comes while a dialog is held, or a dialog drawn late, whose slow
-      reads stop at the cap. A dialog held past the cap is told again, unread, to a device that joins. A capped read
-      holding a dialog still hands it over at the bind.
+  11. Past its cap, no read begins on a clock: a client that comes hours on (from the first window or a due read with
+      no client), or a dialog drawn late, whose slow reads stop at the cap. A capped read holding a dialog still hands
+      it over at the bind. A dialog held past the cap gets one read a join (N2): its screen gone, a client's coming
+      closes it once; still there, a device's join reads it once, tells it again under the same id and rings nothing
+      new; many joins, one read each and no clock left; two joins before the read, one read; a read with no client to
+      tell is dropped; an answer past the cap reads its own pane once and sees its close; nothing held, no read.
   12. Once a launch: a Stop on a resumed pane not bound yet goes on to its cap with no restart. A bind then an unbind
       starts nothing. `agentGone` drops the record, whether it is reading, capped or bound.
   13. Each part of the hand-over: the turn end's read of a moved dialog (`idKey`); `rekey` moving `misses`, `kept`,
