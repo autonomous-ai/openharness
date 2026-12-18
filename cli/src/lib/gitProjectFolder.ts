@@ -125,10 +125,10 @@ export async function prepareGitFolder(
       staging = await mkdtemp(join(root, '.harness-clone-'))
       try {
         await (options.clone ?? cloneRepository)(used, join(staging, 'checkout'))
-        if (index > 0) logAttempt(repository.owner, repository.name, used, 'cloned')
+        if (index > 0) logAttempt(used, 'cloned')
         break
       } catch (error) {
-        logAttempt(repository.owner, repository.name, used, error instanceof ProjectFolderError ? error instanceof RepositoryAccessError ? 'refused' : error.code : 'failed')
+        logAttempt(used, error instanceof ProjectFolderError ? error instanceof RepositoryAccessError ? 'refused' : error.code : 'failed')
         // Only a refusal or an untrusted host key is worth another way in: a network failure or a timeout would fail every
         // one of them. An alias may carry its own HostKeyAlias, and https never looks at ssh's keys.
         if (error instanceof RepositoryHostKeyError) hostKeyFailure ??= error
@@ -188,11 +188,12 @@ export function gitProjectFolderOf(value: unknown): GitProjectFolder | null {
   return { source: 'worktree', ...branch, ...(v.existingBranch === true ? { existingBranch: true } : {}), ...(v.placeholder === true ? { placeholder: true } : {}) }
 }
 
-/** One line per clone attempt that failed, or that worked after another had: which way in (https, ssh, or the alias) and
- *  how it ended. Never git's own words, which may quote a credential helper. */
-function logAttempt(owner: string, name: string, url: string, outcome: string): void {
-  const via = url.startsWith('https://') ? 'https' : url.startsWith('git@github.com:') ? 'ssh' : `ssh alias ${parseGitHubRepository(url)?.alias}`
-  console.info(`[project] clone ${owner}/${name} over ${via}: ${outcome}`)
+/** One line per clone attempt that failed, or that worked after another had: which way in (https, ssh, or an alias) and
+ *  how it ended. Never git's own words, which may quote a credential helper, nor the repository or the alias's name: both
+ *  are the person's, and the daemon's log is read by whoever helps them (#5664). */
+function logAttempt(url: string, outcome: string): void {
+  const via = url.startsWith('https://') ? 'https' : url.startsWith('git@github.com:') ? 'ssh' : 'ssh alias'
+  console.info(`[project] clone over ${via}: ${outcome}`)
 }
 
 /** Every branch a fetch sees, as a full clone's `origin` has: a single-branch clone writes only its own. */
