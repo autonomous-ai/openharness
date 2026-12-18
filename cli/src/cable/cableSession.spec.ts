@@ -16793,6 +16793,21 @@ describe("a Pro's ask", () => {
     expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
+  // A dial that loops costs a few answers a second: past them, an ask is counted and answered nothing, as needs.text's.
+  it('a burst is answered four a second, and the rest counted refused and answered nothing', async () => {
+    const { host, port, counted } = await pro()
+    for (let i = 0; i < 20; i++) port.say({ t: 'ask', agentId: 'gone-1', ask: 'status' })
+    for (let i = 0; i < 20; i++) await settle()
+    expect(answers(port)).toHaveLength(4)
+    expect(counted).toEqual(Array(20).fill(['status', 'refused']))
+    vi.advanceTimersByTime(1_000)
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    for (let i = 0; i < 20; i++) await settle()
+    expect(answers(port)).toHaveLength(5)
+    expect(answers(port).at(-1)).toEqual({ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: true })
+    expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, STATUS, undefined, TELL]])
+  })
+
   // Words refused reached no one, so a tap again is taken; words thrown on their way may have, so it is not.
   it.each<[string, () => Promise<SendOutcome>, boolean]>([
     ['refused is typed', async () => ({ ok: false, message: 'Payroll secrets did not answer.' }), true],
