@@ -40,6 +40,7 @@ import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { LaunchAuthority, LaunchPreparation } from '../../lib/launchPreparation.js'
 import { createPendingLaunches, type PreparedCreation } from './pendingLaunches.js'
 import type { GuestCreate } from './guestCreate.js'
+import type { HomeAsk } from './restartHome.js'
 import { accountHome } from '../../lib/accountHome.js'
 
 /** Creates an agent (core/agents/create.ts). The orchestrator creates through the same one. */
@@ -51,8 +52,9 @@ export type ForkAgent = NonNullable<BackendSocket['onForkAgent']>
  *  agentId and (best-effort) resuming the same engine session. `resumed` says whether the relaunch
  *  actually resumed the prior conversation or had to fall back to a fresh one (core/agents/restart.ts). `launchArgs` are
  *  the owner's new launch words (an empty list clears them): the relaunch is built with them and saves them on the record
- *  only once the engine is back, so a refused or failed restart saves nothing. */
-export type RestartAgent = (agentId: string, launchArgs?: string[]) => Promise<
+ *  only once the engine is back, so a refused or failed restart saves nothing. `ask`: the home to bring it back in, with the
+ *  same conversation (core/agents/restartHome.ts). */
+export type RestartAgent = (agentId: string, launchArgs?: string[], ask?: HomeAsk) => Promise<
   { ok: true; session: RegisteredSession; resumed: boolean }
   | { ok: false; error: string; detail?: string; reason?: string }
 >

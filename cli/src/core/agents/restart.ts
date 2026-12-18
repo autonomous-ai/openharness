@@ -23,6 +23,7 @@ import type { HeldRestart } from './heldLaunches.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
 import type { RestartAgent } from './launches.js'
+import type { createHomeRestart } from './restartHome.js'
 import type { PaneSwap } from './swap.js'
 import { moveHeldLine } from '../../lib/hostMove/moveAgent.js'
 import { guardHold, legacyNativeHold } from '../../lib/restoreAgents.js'
@@ -151,13 +152,15 @@ export interface RestartDeps {
   moveHeld?: (agentId: string) => boolean
   /** The held passes, asked to try that agent again (core/agents/heldLaunches.ts `startAgain`). */
   startAgain?: (agentId: string) => void
+  /** A restart that names a home, from where this one would look at the engine (core/agents/restartHome.ts). */
+  homeRestart: Pick<ReturnType<typeof createHomeRestart>, 'run'>
 }
 
 export function createAgentRestarter({
   native: inspectNative,
   restartJobs, registry, purgeBusy, stopJobs, pinnedControls, terminals, sameRestartTarget, agentReconciler,
   terminalHintMachineName, announceSession, refreshGridAssignment, relaunchOverrides, downgradedPermission,
-  liveBypassPermission, paneSwapDeps, restartHeld, moveHeld, startAgain,
+  liveBypassPermission, paneSwapDeps, restartHeld, moveHeld, startAgain, homeRestart,
 }: RestartDeps) {
   /**
    * Web or device restarted an agent (`agent_restart`): exit the live engine process and relaunch it in
@@ -181,9 +184,9 @@ export function createAgentRestarter({
    * [launchArgs] are the owner's new launch words: the relaunch is built with them as its source and the row keeps them
    * only once the engine is back, so any refusal or failure before that leaves the flags that last worked. Another ask
    * with other words is refused while this one runs (`restartJobs.run`'s variant), so the row is never left with words
-   * a different launch used.
+   * a different launch used. [ask], a home to come back in, is told apart the same way.
    */
-  const restartAgentHandler: RestartAgentHandler = (agentId, launchArgs) => restartJobs.run(registry.resolve(agentId)?.agentId ?? agentId, async (operationCurrent) => {
+  const restartAgentHandler: RestartAgentHandler = (agentId, launchArgs, ask) => restartJobs.run(registry.resolve(agentId)?.agentId ?? agentId, async (operationCurrent) => {
     if (purgeBusy(agentId) || stopJobs.has(agentId) || pinnedControls.has(agentId)) return { ok: false, error: 'AGENT_BUSY' }
     // A pane a stopped move left may still run this conversation's engine: neither a swap nor a held launch starts
     // another beside it (core/main.ts, `removeOrphanMovePanes`).
@@ -195,6 +198,10 @@ export function createAgentRestarter({
     let session = registry.resolve(agentId)
     if (!session) return { ok: false, error: 'AGENT_NOT_FOUND' }
     if (session.guest) return GUEST_HARNESS_REFUSAL
+    // Below, a held harness's restart is its launch, in its old home, and a terminal's is a fresh shell: neither is what was asked.
+    if (ask && (session.launch?.state === 'held' || isTerminalEngine(session.engine))) {
+      return { ok: false, error: 'HOME_UNSUPPORTED', detail: 'Only a running Claude Code or Codex restarts into another home.' }
+    }
     // A fresh launch would drop a native first launch's first prompt or fork. One the guard held starts again from
     // its receipt, so its restart is that recovery, now (`restartHeld`); one without that proof keeps today's refusal.
     // One 0.6.86 or older held has that proof in its words: its restore re-reads the held shell and marks it (or fails
@@ -254,6 +261,7 @@ export function createAgentRestarter({
       }
     }
     if (!session.processIdentity) return { ok: false, error: 'NO_ACTIVE_PROCESS' }
+    if (ask) return homeRestart.run(session, place, ask, operation)
 
     // The relaunch runs the engine's command again, so an engine uninstalled since the agent started
     // cannot come back. Asked anyway, the swap killed the working agent and gave up twenty seconds
@@ -324,6 +332,6 @@ export function createAgentRestarter({
     } finally {
       releaseRoute()
     }
-  }, 'restart', launchArgs && JSON.stringify(launchArgs))
+  }, 'restart', ask ? JSON.stringify(ask) : launchArgs && JSON.stringify(launchArgs))
   return restartAgentHandler
 }

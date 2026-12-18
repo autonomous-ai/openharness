@@ -33,8 +33,7 @@ import { commitRelaunchedEngine, type RelaunchCommitDeps } from './restart.js'
 import type { PaneSwap } from './swap.js'
 
 type LaunchHelpers = ReturnType<typeof createLaunchHelpers>
-/** [reason]: what keeps the harness from being restarted now, or which home it runs in after a failure. */
-type Refusal = Extract<RestartAgentReply, { ok: false }> & { reason?: string }
+type Refusal = Extract<RestartAgentReply, { ok: false }>
 
 /** [home]: a home as its engine's list spells it, `null` the machine's default. The conversation is the one that was
  *  copied: its id, and its transcript's size then. [endBackground]: running background commands may end. */
