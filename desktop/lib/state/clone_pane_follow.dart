@@ -18,8 +18,9 @@ typedef CloneFailure = ({String code, String? detail, bool accessDenied});
 
 /// One clone tile's follow of its start (#5664, the plan's "Desktop's
 /// follow"): the create, with the status beside it until the machine says it
-/// holds the start ([onHeld]), then `project_clone_watch` with the last revision,
-/// then `agent_create_status` once the clone ends. An answer it cannot use is
+/// holds the start ([onHeld]), then `project_clone_watch` with the last revision
+/// (the status still beside it when neither was answered), then
+/// `agent_create_status` once the clone ends. An answer it cannot use is
 /// asked again after [retryAfter], never at once, so a bad answer cannot
 /// loop at network speed. Everything it asks and waits for ends at [dispose].
 class ClonePaneFollow extends ChangeNotifier {
@@ -56,7 +57,9 @@ class ClonePaneFollow extends ChangeNotifier {
   bool supportsCancel = true;
 
   int? _revision;
-  Timer? _timer;
+
+  /// The next watch and the next status, while they wait.
+  Timer? _watchTimer, _statusTimer;
 
   /// The epoch whose create has not answered: a status asked meanwhile may
   /// have reached the machine first.
@@ -81,8 +84,9 @@ class ClonePaneFollow extends ChangeNotifier {
     Duration(seconds: 4),
   ];
 
-  /// The epoch whose watch is in flight: one watch at a time.
-  int? _watchingIn;
+  /// The epochs whose watch and status are in flight: one watch at a time, and
+  /// no status beside the watch while another is out.
+  int? _watchingIn, _askingIn;
 
   /// Bumped when the follow ends or starts over: an answer to an older
   /// request finds it changed and is dropped.
@@ -212,6 +216,9 @@ class ClonePaneFollow extends ChangeNotifier {
   /// The machine holds this start.
   void _held() {
     if (clone.onDesk != CloneOnDesk.notYet) return;
+    _statusTimer?.cancel();
+    _statusTimer = null;
+    _statusAsked = 0;
     clone
       ..onDesk = CloneOnDesk.ready
       ..replaces = null;
@@ -281,22 +288,34 @@ class ClonePaneFollow extends ChangeNotifier {
   }
 
   /// Goes on following: the watch, or the status alone for a machine that
-  /// cannot be watched or a clone that has ended.
+  /// cannot be watched or a clone that has ended. A watch never says that the
+  /// machine holds the start, so until it has, the status is asked beside it.
   void _follow(int epoch, {bool later = false}) {
     if (!supportsCancel) {
-      _later(epoch, _status);
-    } else if (_cloneOver) {
+      _statusLater(epoch, after: retryAfter);
+      return;
+    }
+    if (_cloneOver) {
       _statusLater(epoch);
-    } else if (later) {
-      _later(epoch, _watch);
-    } else {
+      return;
+    }
+    if (clone.onDesk == CloneOnDesk.notYet &&
+        _askingIn != epoch &&
+        _statusTimer == null) {
+      _statusLater(epoch);
+    }
+    if (!later) {
       _watch(epoch);
+    } else if (_watchingIn != epoch) {
+      _watchTimer?.cancel();
+      _watchTimer = Timer(retryAfter, () => _watch(epoch));
     }
   }
 
   Future<void> _watch(int epoch) async {
     if (_watchingIn == epoch) return;
     _watchingIn = epoch;
+    _watchTimer?.cancel();
     final Map<String, dynamic> answer;
     try {
       answer = await request('project_clone_watch', {
@@ -355,11 +374,17 @@ class ClonePaneFollow extends ChangeNotifier {
 
   Future<void> _status(int epoch) async {
     final creating = _creatingIn == epoch;
+    _askingIn = epoch;
+    _statusTimer?.cancel();
+    _statusTimer = null;
     final Map<String, dynamic> answer;
     try {
-      answer = await request('agent_create_status', {
-        'creationId': clone.creationId,
-      }, const Duration(seconds: 10));
+      answer =
+          await request('agent_create_status', {
+            'creationId': clone.creationId,
+          }, const Duration(seconds: 10)).whenComplete(() {
+            if (_askingIn == epoch) _askingIn = null;
+          });
     } catch (_) {
       if (_current(epoch)) _follow(epoch, later: true);
       return;
@@ -371,34 +396,25 @@ class ClonePaneFollow extends ChangeNotifier {
       return;
     }
     // Asked before the create was there, so not the machine's last word: asked
-    // again while the create is out. Once that answers, it goes on from there.
+    // again until the create is answered. It goes on from that answer.
     if (creating && answer['state'] == 'missing') {
-      if (_creatingIn == epoch) _statusLater(epoch);
+      if (_creatingIn == epoch || clone.onDesk == CloneOnDesk.notYet) {
+        _statusLater(epoch);
+      }
       return;
     }
     _settle(epoch, answer);
   }
 
-  /// Asks the status again after the next of [_statusGaps], then every
-  /// [retryAfter].
-  void _statusLater(int epoch) {
-    final gap = _statusAsked < _statusGaps.length
+  /// Asks the status again [after] a while: the next of [_statusGaps], then
+  /// every [retryAfter].
+  void _statusLater(int epoch, {Duration? after}) {
+    after ??= _statusAsked < _statusGaps.length
         ? _statusGaps[_statusAsked]
         : retryAfter;
     _statusAsked++;
-    _later(epoch, _status, after: gap);
-  }
-
-  void _later(
-    int epoch,
-    Future<void> Function(int epoch) ask, {
-    Duration? after,
-  }) {
-    _timer?.cancel();
-    _timer = Timer(after ?? retryAfter, () {
-      _timer = null;
-      if (_current(epoch)) unawaited(ask(epoch));
-    });
+    _statusTimer?.cancel();
+    _statusTimer = Timer(after, () => _status(epoch));
   }
 
   /// The machine says the agent was made, but its answer holds none this app
@@ -421,8 +437,9 @@ class ClonePaneFollow extends ChangeNotifier {
   /// Stops every timer and drops every answer still to come.
   void _end() {
     _epoch++;
-    _timer?.cancel();
-    _timer = null;
+    _watchTimer?.cancel();
+    _statusTimer?.cancel();
+    _statusTimer = null;
   }
 
   @override

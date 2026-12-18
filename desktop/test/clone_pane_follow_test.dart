@@ -670,7 +670,10 @@ void main() {
   ]) {
     test('$name of the status changes nothing', () {
       fakeAsync((async) {
-        final f = follow()..resume();
+        // A start made elsewhere is the desk's already.
+        final f = follow()
+          ..clone.onDesk = CloneOnDesk.held
+          ..resume();
         async.flushMicrotasks();
         machine.last.answer.completeError(error);
         async.flushMicrotasks();

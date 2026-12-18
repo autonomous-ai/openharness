@@ -255,7 +255,9 @@ The core's create goes on by itself once `prepareFolder` answers (`launches.ts:1
   clone running, the tile keeps its numbers and Cancel. Once the clone is over, or unknown there, the follow ends with
   its line, with Retry (the phone: Close), and asks nothing more. A clone that ended cancelled closes the tile:
   nothing started from it.
-- No answer (offline, a timeout, an error) changes nothing; it is asked again after 10 s.
+- No answer (offline, a timeout, an error) changes nothing; it is asked again after 10 s. Until the machine has said it
+  holds the start, the Desktop that pressed Start asks at the gaps above instead, beside the watch: a clone seen running
+  does not say it.
 
 `unconfirmed` never turns into `created`. The core writes a start's result once, against a claim only the process that
 made it can complete, and never runs a claimed start again; the old core has exited before the next one starts
@@ -293,8 +295,9 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
 - **Start** (the Desktop that pressed it): its tile is placed and focused as today. The projection writes `clone.add`
   only once the machine has said it holds the start: any answer to the create, or to the status asked right beside it,
   that names a state other than `missing`. So whoever sees an entry and asks gets a true answer, and an older answer
-  can't end a new entry. Until then, and for a start that never reached the machine or that it refused, the tile is
-  this window's alone, with its line and Retry. Only this Desktop opens the tile and brings it to front.
+  can't end a new entry. Neither answered (the connection dropped, or a busy machine), the status is asked until it
+  says so, so the tile is on every screen once the machine is back. Until then, and for a start that never reached the
+  machine or that it refused, the tile is this window's alone, with its line and Retry. Only this Desktop opens the tile and brings it to front.
 - **No client writes `clone.add` otherwise.** The phone never does. A Desktop that joins the desk again leaves out of
   its seed a tile the desk held before: the entry left meanwhile, so the tile goes too.
 - **Every other Desktop** gets the entry with the desk's next document (`desk_changed`): the tile arrives in the tab
@@ -587,8 +590,8 @@ Logs:
   phone's writes on one desk, every request, read and write answered in a random order, some lost, on fixed seeds (those
   that failed before included). Then the writes stop, every Desktop shows the desk in its order, no agent is lost or
   doubled, and no window closed a tab nobody closed there.
-- **The follow** (`desktop/test/clone_pane_follow_test.dart`): the status beside the create and its gaps; `unconfirmed`
-  while the clone runs, at each of its ends, and with none.
+- **The follow** (`desktop/test/clone_pane_follow_test.dart`): the status beside the create and its gaps, and beside the
+  watch when neither was answered; `unconfirmed` while the clone runs, at each of its ends, and with none.
 - **The phone** (`mobile/test/clone_row_test.dart`): the tab in Find shows the clone's row with its numbers; Cancel
   stops it; the row becomes the agent's once made, and an agent moved meanwhile is not put back. A failed row's whole line at 390 points, with Close; 21 clones, 19
   followed, Cancel on the others. `missing` and `unconfirmed` end in their lines and stay until Close; Close while the
