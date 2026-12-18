@@ -7,7 +7,9 @@
  *   started it, closes the harnesses it started on this machine at once, working or not (`now`): nobody reads what an
  *   orphan does, and one that keeps working spends tokens for no one. It hears each stop as every service that follows
  *   agents does, once the stop is done (`CoreApi.agents.follow`, `stopped`), held for it while its process is down. Each
- *   other computer of the person's it started harnesses on is told the stop, and closes them by its own record (#5693).
+ *   other computer of the person's it started harnesses on is told the stop, and closes them by its own record (#5693):
+ *   here, a stop another computer told is in `<data>/agent-cleanup-starters.json` (lib/starterStops.ts), and what that
+ *   starter started here before it closes the same way.
  * - **When idle.** A harness another agent started that has sat `IDLE_CLOSE_MS` after its last answer is closed, once
  *   its screen says it is idle (`idle`): never one that works, waits for the person or holds a draft. Looked at every
  *   `LOOK_EVERY_MS`, by when its conversation last moved (`CoreApi.agents.lastActivity`), so a look costs no screen
@@ -25,9 +27,9 @@
  * answer. One that had not started a conversation has none to keep, and its line says so. One line in the log for each
  * close.
  */
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { Ledger, ledgerPath } from '../agentClient/ledger.js'
+import { Ledger, ledgerPath, type LedgerMember } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
 import type { AgentCleanupPort, CoreApi, CorePorts } from '../core/api.js'
 import { backgroundSaid } from '../lib/backgroundSaid.js'
@@ -35,7 +37,9 @@ import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
+import { ensureStarterStops, readStarterStops, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 import { messagesRpc, RefusedError } from '../messages/rpc.js'
+import { watchSettingFile } from '../messages/settingWatch.js'
 import { removeSwarmLeftovers } from './swarmLeftovers.js'
 
 /** How long a harness another agent started may sit idle after its last answer before it is closed. */
@@ -60,6 +64,9 @@ export const ACROSS_MS = 10_000
 /** How long a computer found out of reach is skipped by every stop: its harnesses get the restart check. A tab of 128
  *  agents closing at once would otherwise wait 10 s a stop on a computer that is off (the leader, 2026-12-18). */
 export const SKIP_AWAY_MS = 60_000
+/** The stops another computer told that are remembered as handled, the newest: the starters file's 64, and the start's
+ *  ask of 16 computers for 64 starters each. */
+export const HANDLED_MAX = 1_088
 
 /** How long a delete's erase waits for the ledger's lock: a writer holds it for one appended line. The wait blocks this
  *  process, which the edge host's other services share, so it is a quarter of a second and not the ledger's own two:
@@ -81,6 +88,8 @@ export interface AgentCleanupDeps {
   every?: (ms: number, look: () => void) => () => void
   /** Waits [ms] before a starter's harnesses are tried again. */
   wait?: (ms: number) => Promise<void>
+  /** Calls [changed] whenever the file at [path] may have changed; returns how to stop. */
+  watch?: (path: string, changed: () => void) => () => void
   /** How long a delete's erase waits for the ledger's lock (`FORGET_LOCK_WAIT_MS`). */
   forgetLockWaitMs?: number
 }
@@ -94,6 +103,20 @@ function readJoined(file: string): Map<string, number> | null {
   const saved = (read.value as { joined?: Record<string, unknown> }).joined ?? {}
   return new Map(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
 }
+
+/** The starters file as one look sees it; null when it is not there or cannot be looked at: a throw in the minute's
+ *  timer would end the edge host. */
+function fileKey(file: string): string | null {
+  try {
+    const stats = statSync(file, { bigint: true })
+    return `${stats.ino}:${stats.size}:${stats.mtimeNs}`
+  } catch {
+    return null
+  }
+}
+
+/** One starter, whichever computer it runs on: agent ids hold no '/'. */
+const starterKey = (starter: LedgerMember): string => `${starter.machineId}/${starter.agentId}`
 
 /** How a request to another computer went. */
 type Reach = 'answered' | 'unreachable' | { refused: string }
@@ -113,6 +136,7 @@ const incarnation = (s: RegisteredSession): string => `${s.agentId}|${s.processI
 /** A harness in the log: its id, as its name and title hold the person's words. */
 const label = (s: RegisteredSession): string => s.agentId.slice(0, 8)
 const STARTER_CLOSED = 'the harness that started it was closed'
+const STARTER_CLOSED_ELSEWHERE = 'the harness that started it on another computer was closed'
 
 export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const now = deps.now ?? Date.now
@@ -123,7 +147,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const ask = deps.ask ?? ((machineId: string, payload: Record<string, unknown>, timeoutMs: number) =>
     messagesRpc({ port: env.PORT, dataDir: core.dataDir, machineId }, payload, timeoutMs))
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((done) => { setTimeout(done, ms).unref() }))
+  const watch = deps.watch ?? watchSettingFile
   const file = joinedPath(core.dataDir)
+  const startersFile = starterStopsPath(core.dataDir)
   const saved = readJoined(file)
   // Kept in memory this run, and never written over the file it could not read.
   const joined = saved ?? new Map<string, number>()
@@ -141,6 +167,15 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const cascading = new Set<string>()
   /** Until when each computer found out of reach is skipped by every stop (SKIP_AWAY_MS). */
   const away = new Map<string, number>()
+  /** Each stop another computer told, by its starter, at the time it was handled: a harness the person resumed to read
+   *  it is not closed again when another stop rewrites the file. */
+  const handled = new Map<string, number>()
+  /** The starters file as the last pass read it, for the minute look; null once a pass could not close by it. */
+  let startersSeen: string | null = null
+  /** The pass running over the starters file, and whether a change was heard since it began. */
+  let passing: Promise<void> | null = null
+  let owed = false
+  let ready = false
   let looking = false
   let stopped = false
 
@@ -189,27 +224,33 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     const line = ledger.all().findLast((row) => row.child.agentId === s.agentId)
     return !!line && line.by.agentId === parentId && line.by.machineId === line.child.machineId
   }
-  const closeOrphans = async (parentId: string, ledger: Ledger): Promise<void> => {
+  /** Closes now the harnesses [pick] gives at each try (none: nothing to close), tried again a moment later when one
+   *  would not close, and said once the tries are spent. */
+  const closeTrying = async (why: string, pick: (attempt: number) => Promise<RegisteredSession[] | null>): Promise<void> => {
     for (let attempt = 1; ; attempt++) {
-      await refresh()
-      const live = core.agents.live()
-      // Its starter is back (resumed while this notice was held, or between tries): its harnesses are its again.
-      if (live.some((s) => s.agentId === parentId)) return
-      const orphans = live.filter((s) => !joined.has(s.agentId) && startedFrom(ledger, parentId, s))
+      const orphans = await pick(attempt)
+      if (!orphans) return
       const left: Array<[RegisteredSession, AgentCloseResult]> = []
       // One at a time: each close saves a screen and stops a process, and a starter may have several.
       for (const s of orphans) {
-        const result = await close(s, 'now', STARTER_CLOSED)
+        const result = await close(s, 'now', why)
         if (!result.closed) left.push([s, result])
       }
       if (!left.length || stopped) return
       if (attempt >= CASCADE_TRIES) {
-        for (const [s, result] of left) failed(s, STARTER_CLOSED, result)
+        for (const [s, result] of left) failed(s, why, result)
         return
       }
       await wait(CASCADE_RETRY_MS)
     }
   }
+  const closeOrphans = (parentId: string, ledger: Ledger): Promise<void> => closeTrying(STARTER_CLOSED, async () => {
+    await refresh()
+    const live = core.agents.live()
+    // Its starter is back (resumed while this notice was held, or between tries): its harnesses are its again.
+    if (live.some((s) => s.agentId === parentId)) return null
+    return live.filter((s) => !joined.has(s.agentId) && startedFrom(ledger, parentId, s))
+  })
 
   /** Tells each other computer [parentId] started harnesses on that it stopped, by each child's latest line, which names
    *  its starter. That computer closes them by its own record, as only it knows which of them the person typed into
@@ -240,6 +281,62 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     }
     const told = reaches.filter((reach) => reach === 'answered').length
     log(`[agent-cleanup] told ${told} other computer${told === 1 ? '' : 's'}${unanswered(reaches)}`)
+  }
+
+  const markHandled = (stop: StarterStop): void => {
+    // Marked last, kept last: the oldest goes first.
+    const key = starterKey(stop)
+    handled.delete(key)
+    handled.set(key, stop.at)
+    for (const oldest of handled.keys()) {
+      if (handled.size <= HANDLED_MAX) break
+      handled.delete(oldest)
+    }
+  }
+  /** Closes the harnesses here that a starter on another computer started before it stopped, as [stops] say: by each
+   *  one's latest line, which names its starter, and this computer's own record of which the person typed into. */
+  const closeStoppedElsewhere = async (stops: readonly StarterStop[]): Promise<void> => {
+    if (!stops.length) return
+    const stoppedAt = new Map(stops.map((stop) => [starterKey(stop), stop.at]))
+    const latest = new Map(new Ledger(ledgerPath(core.dataDir)).latestLines().map((line) => [line.child.agentId, line]))
+    await closeTrying(STARTER_CLOSED_ELSEWHERE, async (attempt) => {
+      // A core that cannot say marks nothing, and the minute look passes again.
+      if (!(await refresh())) {
+        startersSeen = null
+        return null
+      }
+      if (attempt === 1) for (const stop of stops) markHandled(stop)
+      return core.agents.live().filter((s) => {
+        // Its row names a starter only when it runs here (the core drops another computer's).
+        if (s.startedBy !== 'agent' || s.parentAgentId || joined.has(s.agentId)) return false
+        const line = latest.get(s.agentId)
+        // A line after the stop is a run its starter began since. Both times are the starter's computer's clock.
+        return !!line && line.at < (stoppedAt.get(starterKey(line.by)) ?? 0)
+      })
+    })
+  }
+  /** One read of the starters file: the stops not handled yet close what their starters started here. */
+  const pass = async (): Promise<void> => {
+    const seen = fileKey(startersFile)
+    const stops = readStarterStops(core.dataDir, now())
+    if (!stops) return
+    startersSeen = seen
+    await closeStoppedElsewhere(stops.filter((stop) => stop.at > (handled.get(starterKey(stop)) ?? 0)))
+  }
+  /** The starters file may have changed: one pass at a time, and one more after it for a change heard meanwhile. */
+  const heard = (): Promise<void> => {
+    owed = true
+    passing ??= (async () => {
+      try {
+        while (owed) {
+          owed = false
+          await pass()
+        }
+      } catch (error) {
+        log(`[agent-cleanup] could not close what a starter on another computer started: ${errorKind(error)}`)
+      } finally { passing = null }
+    })()
+    return passing
   }
 
   /** One look at the harnesses agents started: each quiet for IDLE_CLOSE_MS is closed if it is idle. */
@@ -293,8 +390,19 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     return () => clearInterval(timer)
   })
   const unschedule = every(LOOK_EVERY_MS, () => {
+    // A watch can miss a change (one made as it re-armed, a file it could not watch), and a pass the core could not
+    // answer closed nothing: the file's look says to read it again.
+    if (fileKey(startersFile) !== startersSeen) void heard()
     void look().catch((error: unknown) => log(`[agent-cleanup] a look failed: ${errorKind(error)}`))
   })
+
+  // Made before the first stop, so it can be watched from then: the messages service writes it as a stop arrives.
+  try {
+    ensureStarterStops(core.dataDir)
+  } catch (error) {
+    log(`[agent-cleanup] could not make the starters file: ${errorKind(error)}`)
+  }
+  const unwatch = watch(startersFile, () => { void heard() })
 
   // A harness closed or stopped (`agent_close`, Stop Harness, a purge): the harnesses it started close too. It follows no
   // agent as it runs: the looks above ask for the live ones.
@@ -330,13 +438,23 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       stopped = true
       unschedule()
       unfollow?.()
+      unwatch()
     },
   }
-  return { port, look, closeStartedBy }
+  /** Once, as the cleanup first reaches its core: what another computer told while it was down. A second call does nothing. */
+  const onCoreReady = async (): Promise<void> => {
+    if (ready) return
+    ready = true
+    await heard()
+  }
+  return { port, look, closeStartedBy, onCoreReady }
 }
 
 export function startAgentCleanup(core: CoreApi, ports: CorePorts): void {
-  ports.agentCleanup = createAgentCleanup(core, {}).port
+  const cleanup = createAgentCleanup(core, {})
+  ports.agentCleanup = cleanup.port
+  // In the core's own process its core is there from the start.
+  void cleanup.onCoreReady()
   // What the deleted Swarm left in the data folder goes as the edge host starts, out of the core's way (until 2027-01-14).
   // It never rejects: each name's failure is its own, said in the log.
   void removeSwarmLeftovers({ dataDir: core.dataDir, log: (line) => console.log(`[agent-cleanup] ${line}`) })
