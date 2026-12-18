@@ -115,6 +115,31 @@ describe('the Luna Reserve upsell (#5653)', () => {
     ['the usage-limit form', usageLimit],
     ['the usage-limit form, its CTAs worded as an approval', replaced(usageLimit, [
       [/^\s*› 1\. Add credits\s*$/, ['› 1. Continue with credits', '  2. Cancel']]])],
+    // Any width a client opens, 40 columns up: a pane under 53 columns wraps the footer, one under 74 the usage-limit
+    // form's description, and the server may send three CTAs.
+    ['the Luna Reserve form wrapped at 40 columns', replaced(upsell, [
+      [/You’re now using Luna/, ['  You’re now using Luna, a faster', '  model for simpler tasks.']],
+      [/Add credits or upgrade/, ['  Add credits or upgrade to continue', '  using the most advanced models.']],
+      [/Press enter to confirm/, ['  Press enter to confirm or esc to', '  continue working']],
+    ])],
+    ['the Luna Reserve form wrapped at 52 columns, one CTA', replaced(upsell, [
+      [/You’re now using Luna/, ['  You’re now using Luna, a faster model for', '  simpler tasks.']],
+      [/Add credits or upgrade/, ['  Add credits or upgrade to continue using the', '  most advanced models.']],
+      [/^\s*1\. Add credits\s*$/, ['› 1. Add credits']], [/^\s*› 2\. Upgrade\s*$/, []],
+      [/^\s*3\. Continue with Luna Reserve/, ['  2. Continue with Luna Reserve']],
+      [/Press enter to confirm/, ['  Press enter to confirm or esc to continue', '  working']],
+    ])],
+    ['the usage-limit form wrapped at 40 columns, its CTAs worded as an approval', replaced(usageLimit, [
+      [/Your included usage/, ['  Your included usage is exhausted.', '  Choose an option below to continue.']],
+      [/^\s*› 1\. Add credits\s*$/, ['› 1. Yes, add credits', '  2. No, keep waiting']],
+    ])],
+    ['the usage-limit form wrapped at 60 columns, its CTAs worded as an approval', replaced(usageLimit, [
+      [/Your included usage/, ['  Your included usage is exhausted. Choose an option below', '  to continue.']],
+      [/^\s*› 1\. Add credits\s*$/, ['› 1. Yes, add credits', '  2. No, keep waiting']],
+    ])],
+    ['the usage-limit form with three CTAs worded as an approval', replaced(usageLimit, [
+      [/^\s*› 1\. Add credits\s*$/, ['› 1. Yes, add credits', '  2. Yes, upgrade', '  3. No, keep waiting']],
+    ])],
   ])('offers no row of the upsell with %s', (_, capture) => {
     const reading = screen.inspect(capture)
     expect(reading).toMatchObject({ question: null, dialog: null })
@@ -131,6 +156,15 @@ describe('the Luna Reserve upsell (#5653)', () => {
       .toMatchObject({ dialog: null, messageHold: 'question_open', question: { kind: 'question' } })
     const idle = replaced(own('codex-0.178.0-idle-100x30.txt'), [[/^─{3,}\s*$/, [...quoted, '', '─'.repeat(100)]]])
     expect(screen.inspect(idle)).toMatchObject({ question: null, dialog: null, messageHold: null })
+  })
+
+  // The plan prompt ends in the picker's footer as the usage-limit form does: a plan quoting the upsell over it is
+  // still the plan, its rows the dial's.
+  it('reads the plan prompt under a plan quoting the upsell as the plan prompt', () => {
+    const plan = replaced(own('plan-implementation-0.178.0-100x30.txt'),
+      [[/^\s*• Fix the bug/, ['  • Fix the bug', ...quoted.map(line => `    ${line.trim()}`)]]])
+    expect(screen.inspect(plan))
+      .toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question' } })
   })
 })
 
