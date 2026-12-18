@@ -158,10 +158,11 @@ may lack symbolicated stacks until the matching symbols are supplied.
 | `1.0.13 (90)` | — | Uploaded outside this record: App Store Connect refused 90 as already used on 2026-12-16. Do not reuse 90 on either store |
 | `1.0.13 (91)` | 2026-12-16 | TestFlight. The phone app is **Tim**: its name and logo B on iOS and Android (#5407, #5456). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49. Built from `main` at `6c238cc7dd` |
 | `1.0.13 (92)` | 2026-12-17 | TestFlight. Tim's framed icon (#5626). Signed and uploaded with the Xcode account (no API key on this Mac); WebRTC's dSYM missing, as with 49 and 91. Built from `main` at `2001bde1c1` |
-| `1.0.14 (93)` | 2026-12-18 | Submitted for App Review as 1.0.14, released after approval. Same code as TestFlight 1.0.13 (92), only the version bumped; the listing's old Harness-logo screenshot removed (#5611). Built from `main` at `2001bde1c1` |
+| `1.0.14 (93)` | 2026-12-18 | Submitted for App Review as 1.0.14, manual release: it waits after approval until Diego and Ken release it. Same code as TestFlight 1.0.13 (92), only the version bumped; the listing's old Harness-logo screenshot removed (#5611). Built from `main` at `2001bde1c1` |
+| `1.0.15 (94)` | 2026-12-18 | TestFlight only. Shared tabs on the phone (#5627); its phone side needs the new CLI on the owner's computer. Signed and uploaded with the Xcode account. Built from `main` at `6b8a8b9797` |
 
-`pubspec.yaml` is at `1.0.14+93`, the last build uploaded to App Store Connect: **bump the `+N` before the next upload.**
-Build 93 (1.0.14) is the last build on the App Store; 90 was used outside this record. Do not upload 93 or anything below
+`pubspec.yaml` is at `1.0.15+94`, the last build uploaded to App Store Connect: **bump the `+N` before the next upload.**
+Build 94 (1.0.15) is the last build in App Store Connect; 90 was used outside this record. Do not upload 94 or anything below
 it again. Check App Store Connect before uploading if another release has happened meanwhile.
 
 ### Why the app is iPhone-only
