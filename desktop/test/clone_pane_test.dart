@@ -340,6 +340,52 @@ void main() {
       expect(app.panes, isNot(contains(tile)));
     });
 
+    // #5664 review M4: a tile hidden while its clone goes on would start an
+    // agent nobody sees, whichever way it left.
+    testWidgets('closing its tab stops the clone', (tester) async {
+      machine = _SlowCloneMachine();
+      app = createApp(connectionForTest: (_) => machine);
+      app.adoptSessionForTest(terminal('a0', []));
+      app.newSwarm(name: 'Clone');
+      await mount(tester, app);
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _startFromRepository(tester);
+      final tab = app.activeSwarmId;
+      expect(app.activeSwarm.panes.single.clone, isNotNull);
+      await chord(tester, LogicalKeyboardKey.keyW);
+      await tester.pumpAndSettle();
+      expect(app.swarms.map((each) => each.id), isNot(contains(tab)));
+      expect(cancels(), [
+        {'repositoryUrl': 'https://github.com/owner/big-repo.git'},
+      ]);
+    });
+
+    testWidgets('another agent dropped on it stops the clone', (tester) async {
+      final tile = await started(tester);
+      app.machineStates['m']!
+        ..nodeOnline = true
+        ..agents = [
+          ...app.machineStates['m']!.agents,
+          const Agent(
+            id: 'dropped',
+            name: 'Dropped',
+            engine: 'codex',
+            terminalAvailable: true,
+          ),
+        ];
+      await app.assignAgentToPane(tile.id, 'm', 'dropped');
+      await tester.pump();
+      await _settleResizes(tester);
+      expect(app.panes, isNot(contains(tile)));
+      expect(cancels(), [
+        {'repositoryUrl': 'https://github.com/owner/big-repo.git'},
+      ]);
+    });
+
     testWidgets('× with an older CLI closes the tile and ends its follow', (
       tester,
     ) async {
