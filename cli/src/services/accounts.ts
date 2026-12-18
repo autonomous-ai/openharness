@@ -42,6 +42,8 @@ const ownAccount = (asker: Asker): boolean => asker.owner && (asker.local || ask
 export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' | 'open'>, Pick<FoldersDeps, 'env' | 'identities'> {
   /** Every agent of this computer, the stopped ones too. */
   rows(): Promise<readonly AgentView[]>
+  /** Once the daemon takes requests. */
+  connected: Promise<void>
   door: CoreDoor
   home: string
   now(): number
@@ -56,7 +58,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     now = Date.now, home = accountHome(), door = createCoreDoor(),
     env = async () => ({ ...process.env, ...await warmLoginShellEnvironment() }),
     identities = createIdentities({ readText: settingsThere, env }),
-    rows = async () => core.agents.all(),
+    rows = async () => core.agents.all(), connected = Promise.resolve(),
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
@@ -205,6 +207,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   void (async () => {
     await store.look()
+    await connected
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await exchange.ask()
   })().catch((error) => log(`folders not looked at · ${errorKind(error)}`))
 
