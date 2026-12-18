@@ -58,7 +58,7 @@ function signedIn({ claude = SIGNED_IN, codex = 0, read = CODEX_READ, env = {} }
 } = {}) {
   const says = { claude: claude as Record<string, unknown> | string | null, codex, read, now: 1_000_000 }
   const runs: Array<{ engine: string; args: readonly string[]; env: NodeJS.ProcessEnv }> = []
-  const reads: Array<string | undefined> = []
+  const reads: Array<string | undefined> = [], asked: Array<boolean | undefined> = []
   const run = vi.fn<EngineStatusRun>(async (engine, args, under) => {
     runs.push({ engine, args, env: under })
     if (engine === 'codex') return says.codex === null ? null : { code: says.codex, stdout: '' }
@@ -68,9 +68,9 @@ function signedIn({ claude = SIGNED_IN, codex = 0, read = CODEX_READ, env = {} }
   })
   const identities = createIdentities({
     readText, run, now: () => says.now, env: async () => ({ HOME: root, ...env }),
-    codex: async ({ codexHome }) => { reads.push(codexHome); return says.read },
+    codex: async ({ codexHome, fresh }) => { reads.push(codexHome); asked.push(fresh); return says.read },
   })
-  return { says, run, runs, reads, read: identities.read }
+  return { says, run, runs, reads, asked, read: identities.read }
 }
 
 describe('who a Claude Code folder is signed in as', () => {
@@ -257,6 +257,14 @@ describe('when the engine is asked', () => {
     says.now += 60_000
     await read(work)
     expect(runs).toHaveLength(4)
+  })
+
+  // Codex's app-server answers are kept a minute of their own (lib/codexRateLimits.ts): the account before a sign-in.
+  it('a fresh read of Codex passes its kept answer by', async () => {
+    const work = added('codex', folder('codex')), { read, asked } = signedIn()
+    await read(work)
+    await read(work, true)
+    expect(asked).toEqual([false, true])
   })
 
   it('again when the clock was set back', async () => {

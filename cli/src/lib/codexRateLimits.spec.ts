@@ -567,6 +567,43 @@ describe('how many readers there are', () => {
     expect(fourth.starts).toEqual([])
   })
 
+  describe('asked afresh, after a sign-in', () => {
+    const OTHER = { ...ANSWER, accountId: 'acct-other' }
+    const asOther = { id: 2, result: { ...LIMITS, accountId: 'acct-other' } }
+    const fresh = (codex: { start: (options: EngineStart) => EngineProcess }) =>
+      readCodexRateLimits({ codexHome: '/fixture/one', start: codex.start, codexPath: CODEX, fresh: true })
+
+    it('an answer kept from before is not given, and the new one is kept', async () => {
+      const first = fakeStart(answering()), second = fakeStart(answering(asOther)), third = fakeStart(answering())
+      await read(first)
+      await first.end()
+      expect(await fresh(second)).toEqual(OTHER)
+      expect(await read(third)).toEqual(OTHER)
+      expect(third.starts).toEqual([])
+    })
+
+    it('a read already under way may be the old account\'s: another starts, and the old one\'s late answer is not kept', async () => {
+      const first = fakeStart(), second = fakeStart(answering(asOther)), third = fakeStart(answering())
+      const old = read(first)
+      await advance(SECOND)
+      expect(await fresh(second)).toEqual(OTHER)
+      first.say(INITIALIZED)
+      first.say(ANSWERED)
+      expect(await old).toEqual(ANSWER)
+      expect(await read(third)).toEqual(OTHER)
+      expect(third.starts).toEqual([])
+    })
+
+    it('with two in the home already, it is busy and starts none', async () => {
+      const first = fakeStart(answering()), second = fakeStart(), third = fakeStart(answering(asOther))
+      await read(first)
+      await advance(MINUTE)
+      void read(second)
+      expect(await fresh(third)).toEqual(busy(T0))
+      expect(third.starts).toEqual([])
+    })
+  })
+
   it('at most 8 are left, and each is said', async () => {
     const left = (pid: number) => `[usage] codex read left running 60 s after its input closed · pid ${pid}`
     const [first, ...others] = Array.from({ length: 8 }, (_, n) => fakeStart(n === 0 ? undefined : answering(), 101 + n))
