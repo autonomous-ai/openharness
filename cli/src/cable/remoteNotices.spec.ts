@@ -235,7 +235,7 @@ describe('RemoteNotices', () => {
     expect(remote.held(M1)).toEqual([])
     expect(remote.held(M2)).toEqual(['0000000c'])
 
-    // Back, it posts them again restored: shown, with no second ring (the PO's note 3).
+    // Back, it posts them again restored: shown, with no second ring.
     expect(remote.post(M1, post(M1, [card('0000000a'), card('0000000b')], true))).toEqual({ taken: ['0000000a', '0000000b'], limited: [] })
     expect(changes.at(-1)).toEqual({ rang: [], shown: [shown({ id: '0000000a' }), shown({ id: '0000000b' })], closed: [] })
 

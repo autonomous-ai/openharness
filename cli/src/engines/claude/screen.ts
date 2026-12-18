@@ -43,7 +43,7 @@ interface WalkedChoice {
 const walkedRow = (label: string, drawn = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) =>
   ({ label, drawn: new RegExp(`^\\s*(?:([❯›>])\\s*)?${drawn}(?: {2,}\\S.*)?\\s*$`) })
 /** A row answered on the computer (facets/screen.ts `onComputer`): one that installs software or changes a lasting
- *  setting. A dial answers only a one-session allow or a decline (the PO's rule on #5647, #5640). */
+ *  setting. A dial answers only a one-session allow or a decline (#5647, #5640). */
 const onComputer = (label: string) => ({ ...walkedRow(label), onComputer: true as const })
 
 const WALKED_CHOICES: readonly WalkedChoice[] = [
