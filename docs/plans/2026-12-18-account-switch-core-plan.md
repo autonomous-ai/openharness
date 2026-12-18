@@ -19,7 +19,7 @@ account screen", "The switch" step 5 and the cases the core owns; and Builder07'
 
 ## Global Constraints
 
-- **Commands** run from `cli/` with `PATH=/Users/macken/harnesses/node-v24.22.3-darwin-arm64/bin:$PATH`. A spec: `npx
+- **Commands** run from `cli/` with the managed Node (24.22.3) first on PATH. A spec: `npx
   vitest run <file>`. An e2e: `npx vitest run --config vitest.e2e.config.ts <file>`.
 - **A restart without `home` does not change:** same order, same writes, same answers. No existing expectation in
   `restart.spec.ts`, `restartAgent.spec.ts`, `swap.spec.ts` or `launchRequests.golden.spec.ts` is edited. One that must

@@ -111,8 +111,8 @@ function entries(folder: string): string[] {
   }
 }
 
-/** The inherited CLAUDE_CONFIG_DIR, conventional `~/.claude-*` folders and Orca's per-profile homes and Desktop's own: by
- *  name, with no look at any of them. */
+/** The inherited CLAUDE_CONFIG_DIR, conventional `~/.claude-*` folders, and the homes another app and Desktop make for each profile.
+ *  By name, with no look at any of them. */
 function named(home: string, environment: NodeJS.ProcessEnv): string[] {
   const found: string[] = []
   const inherited = environment.CLAUDE_CONFIG_DIR

@@ -18,7 +18,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
 
 ## Global Constraints
 
-- **Commands** run from `cli/` with `PATH=/Users/macken/harnesses/node-v24.22.3-darwin-arm64/bin:$PATH`. A spec: `npx
+- **Commands** run from `cli/` with the managed Node (24.22.3) first on PATH. A spec: `npx
   vitest run <file>`. An e2e: `npx vitest run --config vitest.e2e.config.ts <file>`. Desktop, from `desktop/`: `flutter
   test test/<file>`. Phone, from `mobile/`: `env -u TMUX flutter test test/<file>`.
 - **One pull request a part**, each complete: red tests, docs, and the design doc with its gallery, in the same one.
