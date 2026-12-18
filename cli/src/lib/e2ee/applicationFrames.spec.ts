@@ -41,3 +41,14 @@ describe('a clone followed from its pane', () => {
     }
   })
 })
+
+describe("a shared agent's Chat", () => {
+  // A guest's read and send ride the sealed guest path; every client seals them as it seals shared_window_open.
+  it('seals the chat requests down and the send result up', () => {
+    for (const type of ['observer_chat_read', 'observer_chat_send']) {
+      expect(encryptDownFrame(type), type).toBe(true)
+      expect(encryptDownFrameFor(type, { strictDown: false }), type).toBe(true)
+    }
+    expect(encryptRpcResult('observer_chat_send_result')).toBe(true)
+  })
+})

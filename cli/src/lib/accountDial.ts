@@ -6,7 +6,9 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from '
 
 import type { ListedMachine } from '../device/machineList.js'
 import { machineListCachePath } from '../device/machineList.js'
+import { DeviceLogStore } from './e2ee/deviceLogStore.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
+import { TrustGroupStore } from './e2ee/trustGroup.js'
 
 /** The most machines a notice is offered to or a dial host syncs: every one is a sealed request. */
 export const ACCOUNT_MACHINES_MAX = 16
@@ -39,18 +41,112 @@ export function linkedIn(peers: Pick<MachinePeerStore, 'get'>): (machineId: stri
   }
 }
 
-/** The account's dial hosts as `machines.json` in [dataDir] names them. Anything but a regular file of 1 MiB at most
- *  that parses reads as none. */
-export function readAccountDialHosts(dataDir: string, linked = linkedIn(new MachinePeerStore())): AccountMachine[] {
+/** Why a machine of the account holds no pin here. Every computer puts its key in the account's device log at sign-in,
+ *  and each pins the others from it with no step by the person (e2ee/deviceLogSyncer.ts): `not_yet`, its key is not in
+ *  the log this computer verified, or is and was not adopted yet; `frozen`, the log froze here as the server served one
+ *  that does not match; `suspended`, a fork suspended its key; `removed`, its key was taken out of the trust group, which
+ *  its next sign-in undoes, being newer (e2ee/trustGroup.ts `remove`); `unpaired`, `harness unpair` blocked it here, which
+ *  only linking it again lifts (e2ee/groupSyncer.ts `linked`). */
+export type NotLinkedReason = 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired'
+
+/** What the device log and the trust group say, as `notLinkedReason` reads them. */
+export interface TrustRead {
+  frozen: boolean
+  /** The log's active keys, each with its machine. */
+  members: Array<{ pub: string; machineId: string }>
+  suspended: string[]
+  blocked: string[]
+  /** The keys taken out of the trust group and not back in it. */
+  removed: string[]
+}
+
+/** Why [machineId] holds no pin here, in `deviceLogSyncer.trustFromLog`'s order. [read] null: no log here to read. */
+export function notLinkedReason(machineId: string, read: TrustRead | null): NotLinkedReason {
+  if (read === null) return 'not_yet'
+  if (read.frozen) return 'frozen'
+  const pub = read.members.find((m) => m.machineId === machineId)?.pub
+  if (pub === undefined) return 'not_yet'
+  if (read.suspended.includes(pub)) return 'suspended'
+  if (read.blocked.includes(pub)) return 'unpaired'
+  if (read.removed.includes(pub)) return 'removed'
+  return 'not_yet'
+}
+
+/** This computer's device log and trust group, read once; null when there is no log, or either cannot be read. */
+export function readTrust(): TrustRead | null {
+  try {
+    const file = new DeviceLogStore().read()
+    if (!file.state) return null
+    const group = new TrustGroupStore()
+    const roster = group.read()
+    const inGroup = new Set(roster.members.map((m) => m.pub))
+    return {
+      frozen: file.frozen !== null,
+      members: Object.values(file.state.active).map(({ pub, machineId }) => ({ pub, machineId })),
+      suspended: file.suspended ?? [],
+      blocked: [...group.blocked()],
+      removed: roster.removed.map((t) => t.pub).filter((pub) => !inGroup.has(pub)),
+    }
+  } catch {
+    return null
+  }
+}
+
+export interface UnlinkedDial extends AccountMachine { reason: NotLinkedReason }
+
+/** What `machines.json` says of the account's dials: the linked machines with one, those with one this computer holds no
+ *  pin for and why, and whether this computer has one. */
+export interface AccountDials { hosts: AccountMachine[]; unlinked: UnlinkedDial[]; here: boolean }
+
+/** The account's dials as `machines.json` in [dataDir] names them. Anything but a regular file of 1 MiB at most that
+ *  parses reads as none. [why] is asked only of a dial host with no pin, the log read once for all of them. */
+export function readAccountDials(dataDir: string, linked = linkedIn(new MachinePeerStore()),
+  why?: (machineId: string) => NotLinkedReason): AccountDials {
+  const none = { hosts: [], unlinked: [], here: false }
   const text = readListFile(machineListCachePath(dataDir))
-  if (text === null) return []
+  if (text === null) return none
   let parsed: unknown
-  try { parsed = JSON.parse(text) } catch { return [] }
+  try { parsed = JSON.parse(text) } catch { return none }
   const machines = (parsed as { machines?: unknown } | null)?.machines
-  if (!Array.isArray(machines)) return []
+  if (!Array.isArray(machines)) return none
   const rows = machines.filter((m): m is ListedMachine =>
     typeof m === 'object' && m !== null && typeof m.machineId === 'string' && m.machineId !== '' && typeof m.name === 'string')
-  return accountDialHosts(rows, linked)
+  const dialed = rows.filter((m) => m.dial === true)
+  const unlinked = linkedMachines(dialed, (machineId) => !linked(machineId))
+  let trust: TrustRead | null | undefined
+  const reasonOf = why ?? ((machineId: string) => notLinkedReason(machineId, trust === undefined ? (trust = readTrust()) : trust))
+  return {
+    hosts: accountDialHosts(rows, linked),
+    unlinked: unlinked.map((m) => ({ ...m, reason: reasonOf(m.machineId) })),
+    here: dialed.some((m) => m.local),
+  }
+}
+
+/** A dial on a computer that holds no pin here: a card cannot be sealed for it, so it rings nothing. The person is told
+ *  which, why and what helps, when no dial here or pinned can take a card: a line for each reason, a frozen list and a
+ *  suspended key in one, as one review fixes both (#5597). Null otherwise. */
+export function notLinkedLine(dials: AccountDials): string | null {
+  if (dials.here || dials.hosts.length > 0 || dials.unlinked.length === 0) return null
+  const of = (reasons: NotLinkedReason[]) => dials.unlinked.filter((m) => reasons.includes(m.reason)).map((m) => m.name)
+  const lines: string[] = []
+  const yet = of(['not_yet'])
+  if (yet.length === 1) lines.push(`no dial: ${yet[0]} is not trusted here yet; it will be once both are signed in and online`)
+  else if (yet.length > 1) lines.push(`no dial: ${yet.join(', ')} are not trusted here yet; they will be once all are signed in and online`)
+  const review = of(['frozen', 'suspended'])
+  if (review.length > 0) {
+    lines.push(`no dial: ${review.join(', ')} ${review.length === 1 ? 'is' : 'are'} not trusted here: your device list changed; `
+      + 'review it with harness devices rebaseline')
+  }
+  const removed = of(['removed'])
+  if (removed.length === 1) lines.push(`no dial: ${removed[0]} was removed from your devices; sign in on ${removed[0]} again to add it back`)
+  else if (removed.length > 1) lines.push(`no dial: ${removed.join(', ')} were removed from your devices; sign in on each again to add them back`)
+  // `harness link connect` takes the computer's id: one is named whole, so the command runs as it is printed.
+  const unpaired = dials.unlinked.filter((m) => m.reason === 'unpaired')
+  if (unpaired.length === 1) lines.push(`no dial: ${unpaired[0].name} was unpaired here; link it again with harness link connect ${unpaired[0].machineId}`)
+  else if (unpaired.length > 1) {
+    lines.push(`no dial: ${unpaired.map((m) => m.name).join(', ')} were unpaired here; link each again with harness link connect <its id>`)
+  }
+  return lines.join('\n')
 }
 
 function readListFile(path: string): string | null {

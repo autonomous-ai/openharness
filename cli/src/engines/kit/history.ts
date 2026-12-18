@@ -16,5 +16,11 @@ export async function pagedHistory(session: TranscriptSession, { limit, before }
   const events = replay(found.lines)
   await enrich?.(events, session.transcriptPath)
   if (limit && before && events[events.length - 1]?.type === 'done') events.pop()
-  return { events, timestamp, ...(limit || found.hasMore ? { hasMore: found.hasMore, oldestCursor: found.oldestCursor } : {}) }
+  return {
+    events, timestamp, ...(limit || found.hasMore ? { hasMore: found.hasMore, oldestCursor: found.oldestCursor } : {}),
+    // A paged read whose page was cut inside a turn too long for one page says so: its cursor names no turn's start,
+    // so a reader that pages a turn at a time (Share's chat, sharing/chat.ts) must not take it for one (#5676). The
+    // whole thread's answer keeps the shape it always had.
+    ...(limit && found.clipped ? { clipped: true as const } : {}),
+  }
 }

@@ -1,7 +1,7 @@
 // A Pro's Talk turn streamed to the backend as it is spoken, through the session (#5666, design §5.1, §5.2, §5.6): which
 // turns stream, the `voice.partial` frames the Pro is sent, and what reaches the agent. The stream itself is
 // voiceStream.spec.ts's.
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,9 +10,13 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer, type RawData, type WebSocket as ServerSocket } from 'ws'
 
 vi.mock('../lib/voiceRouter.js', () => ({ routeVoiceTask: vi.fn() }))
+// The real host's dial reads where the backend is from here: the gate's tests point it at their own.
+vi.mock('../config/env.js', async (original) => ({ env: { ...(await original<typeof import('../config/env.js')>()).env } }))
 
 import { heardClip } from './__fixtures__/heardClip.js'
 import { CableDecoder, CableType, encodeCableFrame } from './cableFrame.js'
+import { DaemonCableHost, VOICE_STREAM_FILE, type CableHostWiring } from './cableHost.js'
+import { env } from '../config/env.js'
 import { CableSession, type CableAgent, type CableHost, type CablePort } from './cableSession.js'
 import { DialLog } from './dialLog.js'
 import type { Transcription } from './voiceSegments.js'
@@ -414,5 +418,71 @@ describe('a Talk turn to an agent on another computer', () => {
     const finals = (port: LoopbackPort) => port.voice().filter((m) => m.t !== 'voice.partial')
     expect(finals(stream.t.port)).toEqual(finals(batch.t.port))
     expect(finals(stream.t.port)).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'r1', agentName: 'Release notes', text: said })])
+  })
+})
+
+// A temporary test gate (#5666): streaming stays off until the daemon's data folder holds the pro-voice-stream file, and
+// each Talk turn looks for it, so it is turned on and off with no restart. The tests above hand the session a dial of
+// their own, as if the file were there; these go through the real host's gate.
+describe('the pro-voice-stream file', () => {
+  async function gated() {
+    const file = join(mkdtempSync(join(tmpdir(), 'cable-stream-file-')), VOICE_STREAM_FILE)
+    const hostLines: string[] = []
+    const real = new DaemonCableHost({
+      log: (line: string) => hostLines.push(line), accessToken: async () => 'test-access-token', signedIn: () => true,
+      environment: () => 'prod', sessions: () => [], displayName: () => '', voiceStreamFile: file,
+    } as unknown as CableHostWiring)
+    const t = await talk({ voiceStreamDial: (lang, sampleRate) => real.voiceStreamDial(lang, sampleRate) })
+    const before = env.BACKEND_WS_URL
+    env.BACKEND_WS_URL = new URL(t.backend.url).origin
+    onTestFinished(() => { env.BACKEND_WS_URL = before })
+    const streamOn = () => hostLines.filter((line) => line === 'cable: voice stream on (pro-voice-stream file)')
+    return { ...t, file, streamOn }
+  }
+
+  it('none: a Pro that says voiceStream v1 talks in segments, with no socket and no partial', async () => {
+    const { port, backend, transcribe, greet, begin, speak, end, answered, streamOn } = await gated()
+    await greet(STREAM_HELLO)
+    begin({ agentId: 'a1' }); speak(); end()
+    await answered()
+    expect(backend.peers).toEqual([])
+    expect(port.partials()).toEqual([])
+    expect(transcribe).toHaveBeenCalledTimes(1)
+    expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'fix the login screen' })])
+    expect(streamOn()).toEqual([])
+  })
+
+  it('put there between two turns, the next streams; taken away, the next is today\'s again', async () => {
+    const { port, backend, transcribe, greet, speak, file, streamOn } = await gated()
+    const answers = () => port.voice().filter((m) => m.t !== 'voice.partial')
+    const turn = (uploadId: string) => port.say({ t: 'voice.begin', uploadId, lang: 'en', sr: 16000, agentId: 'a1' })
+    await greet(STREAM_HELLO)
+
+    turn('u1'); speak(); port.say({ t: 'voice.end', uploadId: 'u1' })
+    await vi.waitFor(() => expect(answers()).toHaveLength(1))
+    expect(backend.peers).toEqual([])
+
+    writeFileSync(file, '')
+    turn('u2')
+    await vi.waitFor(() => expect(backend.peers).toHaveLength(1))
+    const peer = backend.peers[0]!
+    peer.say({ type: 'ready', model: 'nova-3' })
+    speak()
+    peer.say({ type: 'partial', text: 'streamed words', final: true, start: 0, end: 0.4 })
+    await vi.waitFor(() => expect(port.partials()).toHaveLength(1))
+    port.say({ t: 'voice.end', uploadId: 'u2' })
+    await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+    peer.say({ type: 'done', text: 'streamed words', ms: 150 })
+    await vi.waitFor(() => expect(answers()).toHaveLength(2))
+    expect(answers()[1]).toEqual(expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'streamed words' }))
+    expect(streamOn()).toHaveLength(1)
+
+    rmSync(file)
+    turn('u3'); speak(); port.say({ t: 'voice.end', uploadId: 'u3' })
+    await vi.waitFor(() => expect(answers()).toHaveLength(3))
+    expect(backend.peers).toHaveLength(1)
+    expect(port.partials()).toHaveLength(1)
+    expect(transcribe).toHaveBeenCalledTimes(2)
+    expect(streamOn()).toHaveLength(1)
   })
 })

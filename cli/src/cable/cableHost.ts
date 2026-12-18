@@ -15,6 +15,7 @@
 // port across the service link. It keeps a router of its own for this computer alone, and uses it
 // whenever the fleet cannot answer — off, or its call failed — as the dial did before the fleet was a
 // service. Its tests give it a bare fleet to route over by itself.
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 
@@ -81,6 +82,10 @@ export interface RecentTurn {
   fullText?: string
 }
 
+/** A temporary test gate (#5666): a Pro's Talk turn streams only while this file is in the daemon's data folder. The
+ *  pull request that turns streaming on for everyone deletes it. */
+export const VOICE_STREAM_FILE = 'pro-voice-stream'
+
 export interface CableHostWiring {
   /** The live agents the apps are shown, and the name they show for each: the router this host keeps for
    *  this computer reads them (the core's `agents.advertised` and `agents.displayName`). */
@@ -107,6 +112,9 @@ export interface CableHostWiring {
   accessToken?: (opts?: { force?: boolean; failedToken?: string }) => Promise<string>
   /** The account's environment, which the transcriber checks the upload against. */
   environment?: () => string
+  /** The pro-voice-stream file in the daemon's data folder (VOICE_STREAM_FILE): a Pro's Talk turn streams only while it
+   *  is there. Absent, none does. */
+  voiceStreamFile?: string
   /** For the devices' tests: the transcriber in place of the backend's, so a capture is turned to text with nothing posted. */
   transcribe?: (pcm: Buffer, sampleRate: number, lang: string, signal?: AbortSignal) => Promise<string>
   /** A dial is on the wire on this computer, or none is any more: the core streams the turn cards and
@@ -2065,9 +2073,14 @@ export class DaemonCableHost implements CableHost {
    * URL. None while signed out, whose segments say to sign in, or with the devices' tests' transcriber.
    */
   voiceStreamDial(lang: string, sampleRate: number): VoiceStreamDial | undefined {
+    // A temporary test gate (#5666): off until the pro-voice-stream file is in the data folder, looked for at each Talk
+    // turn so it holds with no restart; any error reads as off. The pull request that turns streaming on for everyone
+    // deletes it.
+    if (!this.wiring.voiceStreamFile || !existsSync(this.wiring.voiceStreamFile)) return undefined
     const accessToken = this.wiring.accessToken
     if (this.wiring.transcribe || !accessToken || this.wiring.signedIn?.() === false) return undefined
     const query = new URLSearchParams({ lang, sr: String(sampleRate), autonomousEnv: this.wiring.environment?.() ?? '' })
+    this.wiring.log('cable: voice stream on (pro-voice-stream file)')
     return { url: `${env.BACKEND_WS_URL.replace(/\/$/, '')}${VOICE_STREAM_PATH}?${query}`, token: accessToken }
   }
 

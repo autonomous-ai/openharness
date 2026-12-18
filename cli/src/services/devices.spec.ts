@@ -17496,7 +17496,7 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
         return { add, asked, reads, table }
       }
 
-      // The PO's first (2026-12-17): an agent a hook or the scan lists costs no read, at work or idle. The fourth process,
+      // An agent a hook or the scan lists costs no read, at work or idle. The fourth process,
       // which no list holds, shows the look ran.
       it('a listed agent outside a pane gets 0 reads: one hooked and working, one hooked and idle, one found by the scan and idle', async () => {
         const [WORKING, IDLE, SCANNED, UNLISTED] = [4242, 4343, 4444, 4545]

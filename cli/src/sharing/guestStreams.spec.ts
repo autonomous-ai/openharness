@@ -623,6 +623,25 @@ describe("write guests' streams on the tool connection", () => {
     expect(t.control.mock.calls[1][0]).not.toHaveProperty('by')
   })
 
+  // A guest's Chat message goes only while it holds control (owner.ts `chatSend`, #5676).
+  it('says whether a guest holds control now', async () => {
+    const t = setup()
+    expect(t.guests.holds(A)).toBe(false)
+    await ready(t, A, dana, 'w1', S1, { readOnly: true })
+    expect(t.guests.holds(A)).toBe(false)
+    await ready(t, A, dana, 'r1', S2)
+    expect(t.guests.holds(A)).toBe(true)
+    expect(t.guests.holds(B)).toBe(false)
+    // Released.
+    await t.guests.frame(A, dana, 'terminal_close', { streamId: S2 }, false)
+    expect(t.guests.holds(A)).toBe(false)
+    // Taken by the owner.
+    await ready(t, A, dana, 'r2', S3, { takeover: true })
+    expect(t.guests.holds(A)).toBe(true)
+    t.link().daemon.frame('terminal_closed', { streamId: S3, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+    expect(t.guests.holds(A)).toBe(false)
+  })
+
   it("keeps a guest's span through its own reopen", async () => {
     const t = setup()
     const daemon = () => t.link().daemon

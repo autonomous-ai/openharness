@@ -23,6 +23,7 @@ import 'package:harness_mobile/chat/agent_settings_sheet.dart';
 import 'package:harness_mobile/chat/chat_attach_sheet.dart';
 import 'package:harness_mobile/chat/chat_composer.dart';
 import 'package:harness_mobile/chat/chat_mic_button.dart';
+import 'package:harness_mobile/chat/chat_transcript.dart' show ChatLoad;
 import 'package:harness_mobile/chat/chat_view.dart';
 import 'package:harness_mobile/chat/chat_view_store.dart';
 import 'package:harness_mobile/chat/engine_sign_in.dart';
@@ -103,6 +104,10 @@ import 'voice_input_controller.dart';
 @visibleForTesting
 bool showsAsChat(Agent? agent) =>
     agent != null && agent.engine != null && agent.engine != 'terminal';
+
+/// The engines another account's agent shows as chat for: the owner's Share reads only their turns, and refuses the
+/// rest (#5676).
+const _sharedChatEngines = {'claude', 'codex'};
 
 /// The chip in Chat UI's composer: the engine as people know it, then the model and effort the daemon saw it running
 /// (`Claude Opus 5.5 · Medium`) — read the way the desktop reads it — or the grid model it was moved to.
@@ -641,6 +646,31 @@ class _TerminalPageState extends State<TerminalPage>
     _questionWatcher?.attach(session?.terminal);
   }
 
+  /// Reads another account's agent's terminal for a question, for its chat's card alone (#5676).
+  ///
+  /// ⚠️ **Not [_questionWatcher].** A guest answers in the terminal, as on the Desktop: this one raises no
+  /// keyboard, tells the daemon nothing and gives no key hints. Held only while the shared chat shows.
+  QuestionPaneWatcher? _sharedQuestionWatcher;
+  QuestionEngine? _sharedQuestionEngine;
+
+  void _syncSharedQuestionWatcher(String? engineId, TerminalSession? session) {
+    final engine = questionEngineOf(engineId);
+    if (engine != _sharedQuestionEngine) {
+      _sharedQuestionEngine = engine;
+      _sharedQuestionWatcher?.removeListener(_onSharedQuestion);
+      _sharedQuestionWatcher?.dispose();
+      _sharedQuestionWatcher = engine == null
+          ? null
+          : (QuestionPaneWatcher(engine: engine)
+              ..addListener(_onSharedQuestion));
+    }
+    _sharedQuestionWatcher?.attach(session?.terminal);
+  }
+
+  void _onSharedQuestion() {
+    if (mounted) setState(() {});
+  }
+
   /// The agent just asked something, or stopped asking.
   ///
   /// ⚠️ **Raising the keyboard is the whole feature, and it must happen at
@@ -1031,6 +1061,8 @@ class _TerminalPageState extends State<TerminalPage>
     );
     _questionWatcher?.removeListener(_onQuestionPane);
     _questionWatcher?.dispose();
+    _sharedQuestionWatcher?.removeListener(_onSharedQuestion);
+    _sharedQuestionWatcher?.dispose();
     _elicitationPress.cancel();
     _cancelSettle();
     _searchHoldTimer?.cancel();
@@ -1737,8 +1769,8 @@ class _TerminalPageState extends State<TerminalPage>
   /// conversation to show: a shell has none, and an agent whose engine has not named its session yet
   /// has nothing to read.
   bool get _showsChat {
-    // The Desktop's shared pane has no chat (#5592, Decision 12).
-    if (_shared || !chatViewStore.showsChat(widget.machineId, widget.agentId)) {
+    // Another account's agent too (#5676): its chat is read through its window ([AppNotifier.sharedChat]).
+    if (!chatViewStore.showsChat(widget.machineId, widget.agentId)) {
       return false;
     }
     final agent = widget.notifier
@@ -1747,8 +1779,13 @@ class _TerminalPageState extends State<TerminalPage>
         .where((a) => a.id == widget.agentId)
         .firstOrNull;
     // No session is no reason for a terminal: an agent nobody has talked to yet shows an empty chat.
-    return showsAsChat(agent);
+    return _chatFor(agent);
   }
+
+  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads.
+  bool _chatFor(Agent? agent) =>
+      showsAsChat(agent) &&
+      (!_shared || _sharedChatEngines.contains(agent!.engine));
 
   void _setShowsChat(bool chat) => unawaited(
     chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
@@ -1763,6 +1800,21 @@ class _TerminalPageState extends State<TerminalPage>
       return false;
     }
     return session.sendComposerText(text);
+  }
+
+  /// A message from another account's agent's chat: sent through its window as its chat's send, never typed into
+  /// the terminal, once this phone controls the terminal, as a typed key needs. False keeps the text, and the
+  /// refusal's words flash.
+  Future<bool> _sendSharedChat(String text) async {
+    final session = await _sessionForInput(why: 'chat');
+    final pane = widget.notifier.paneOfAgent(widget.machineId, widget.agentId);
+    if (session == null || pane == null) {
+      if (mounted) _flash('✗ not sent', error: true);
+      return false;
+    }
+    final refused = await widget.notifier.sendSharedChat(pane, text);
+    if (refused != null && mounted) _flash(refused, error: true);
+    return refused == null;
   }
 
   String? _chatModelOnScreen(Agent? agent) =>
@@ -1973,7 +2025,8 @@ class _TerminalPageState extends State<TerminalPage>
   // The page follows the Desktop's shared pane (`desktop/lib/sharing/shared_harness_panel.dart`)
   // control by control, with its words: watching for a read grant; for write, typing, pasting and
   // attaching only while it controls, taken by a tap or ⏎ and never by arriving or a scroll. Nothing
-  // that acts on the owner's harness, no mic, no chat, no answer bands.
+  // that acts on the owner's harness, no mic, no answer bands. Its chat (#5676) is the transcript, and
+  // a composer only while it may type.
 
   /// Whether this page shows another account's agent. Its pane too, not the shares alone: the last
   /// grant on the owner's machine taken back takes the machine out of the shares, and the page
@@ -2035,6 +2088,9 @@ class _TerminalPageState extends State<TerminalPage>
 
   /// The Desktop's line for a shared terminal whose owner is out of reach.
   static const _ownerAwayLine = 'Waiting for the owner to reconnect.';
+
+  /// What a shared terminal says when none of the account's computers can carry it (Decision 13).
+  static const _noComputerLine = 'One of your computers must be on';
 
   /// A hardware key on a write grant's terminal another app holds, as the Desktop's pane takes it:
   /// ⏎ takes the terminal; any other typed key goes nowhere, and the line says so. ⌘ and ⌃ chords
@@ -2134,7 +2190,7 @@ class _TerminalPageState extends State<TerminalPage>
     // None of the account's computers can carry it (Decision 13): the offline state, and the one
     // thing that brings it back. It opens by itself on the machine list's push or the way back.
     SharedWindowStatus.noComputer => const _MachineAway(
-      title: 'One of your computers must be on',
+      title: _noComputerLine,
       line: 'this opens by itself when it’s back',
     ),
     SharedWindowStatus.ownerAway => const _MachineAway(title: _ownerAwayLine),
@@ -2142,6 +2198,18 @@ class _TerminalPageState extends State<TerminalPage>
     SharedWindowStatus.ended => const SizedBox.shrink(),
     _ => _Attaching(key: _skeletonKey),
   };
+
+  /// What stands in another account's agent's chat's place while its window is not live, and there is nothing to
+  /// read it on (#5676): what [_sharedCover] says in the terminal's, in Chat's own style, and [ended]'s words once the
+  /// share ended.
+  static Widget _sharedChatCover(SharedWindowStatus? status, String? ended) =>
+      switch (status) {
+        SharedWindowStatus.noComputer => const ChatNotice(_noComputerLine),
+        SharedWindowStatus.ownerAway => const ChatNotice(_ownerAwayLine),
+        SharedWindowStatus.ended =>
+          ended == null ? const SizedBox.shrink() : ChatNotice(ended),
+        _ => const Center(child: CircularProgressIndicator.adaptive()),
+      };
 
   /// What the bar says of another account's agent, most urgent first (desktop `SharedPaneStatus`).
   static _SharedState _sharedStateOf(
@@ -3012,19 +3080,36 @@ class _TerminalPageState extends State<TerminalPage>
     final navigationBar = _navigationBar;
     // This agent as chat: its conversation over the terminal, which stays attached under it — the
     // open question is read off the terminal's screen and its answer keyed into it.
-    final chat = agent != null && !agentGone && _showsChat
-        ? widget.notifier.chatConversations.open(
+    // Another account's agent's comes through its window, and is null while the window is not live: what the window
+    // says takes the chat's place then ([sharedChatCover]).
+    final showsChat = agent != null && !agentGone && _showsChat;
+    final chat = !showsChat
+        ? null
+        : shared
+        ? (pane == null ? null : widget.notifier.sharedChat(pane))
+        : widget.notifier.chatConversations.open(
             widget.machineId,
             widget.agentId,
             agent.sessionId,
             streamsText: agent.engine == 'opencode' || agent.engine == 'kilo',
-          )
+          );
+    final sharedChatCover = showsChat && shared && chat == null
+        ? _sharedChatCover(sharedStatus, _facts?.sharedEnded)
         : null;
+    // A guest types in it only while its window is live and it may type; a switch to view keeps the rows.
+    final sharedChatWritable =
+        sharedStatus == SharedWindowStatus.live && !sharedViewOnly;
+    // A guest's question is answered in the terminal: its chat shows it, read only.
+    _syncSharedQuestionWatcher(
+      shared && chat != null ? agent?.engine : null,
+      session,
+    );
     // Signed out there, the agent waits on its engine's first-run screens, which a chat cannot show: Sign in instead,
-    // with the composer and the chip off (Pixel, 2026-11-26).
+    // with the composer and the chip off (Pixel, 2026-11-26). Never another account's: its owner signs in.
     // Read live, by the builders below as well: the page is not built again when the engines are read again, and once
     // Codex was signed in, Sign in stayed until the page was opened again (Pixel, 2026-11-26).
     bool signedOutNow() =>
+        !shared &&
         chat != null &&
         agent != null &&
         widget.notifier.engineSignedOut(widget.machineId, agent);
@@ -3034,6 +3119,7 @@ class _TerminalPageState extends State<TerminalPage>
     // way never redraws for the terminal's output.
     final firstRunSession =
         !signedOut &&
+            !shared &&
             chat != null &&
             chat.items.isEmpty &&
             agent?.engine == 'claude'
@@ -3064,8 +3150,9 @@ class _TerminalPageState extends State<TerminalPage>
     // the engines were read again.
     Listenable withSignIn(Listenable listenable) =>
         signIn == null ? listenable : Listenable.merge([listenable, signIn]);
-    // The chip's sheet opens on a list already here: asked once per agent, as its chat first shows.
-    if (chat != null) {
+    // The chip's sheet opens on a list already here: asked once per agent, as its chat first shows. A guest has no
+    // chip.
+    if (chat != null && !shared) {
       widget.notifier.prefetchAgentModelChoices(
         widget.machineId,
         widget.agentId,
@@ -3450,6 +3537,17 @@ class _TerminalPageState extends State<TerminalPage>
                                         },
                                       ),
                                     )
+                                  else if (chat != null && shared)
+                                    Positioned.fill(
+                                      child: ChatTranscriptView(
+                                        conversation: chat,
+                                        topInset: 72,
+                                        question: _sharedQuestionWatcher?.view,
+                                        questionReadOnly: true,
+                                        onAnswerInTerminal: () =>
+                                            _setShowsChat(false),
+                                      ),
+                                    )
                                   else if (chat != null)
                                     Positioned.fill(
                                       child: ChatTranscriptView(
@@ -3464,6 +3562,35 @@ class _TerminalPageState extends State<TerminalPage>
                                         ),
                                         onAnswerInTerminal: () =>
                                             _setShowsChat(false),
+                                      ),
+                                    )
+                                  else if (sharedChatCover != null)
+                                    Positioned.fill(
+                                      child: ColoredBox(
+                                        color: AppPalette.windowBg,
+                                        child: sharedChatCover,
+                                      ),
+                                    ),
+                                  // A shared chat's message that did not go says why, at the chat's foot over its
+                                  // composer, in Chat's own style: the line above the mic is not drawn over a chat
+                                  // ([_flash]). One's own keeps the words in its composer, and says nothing.
+                                  if (chat != null && shared)
+                                    Positioned(
+                                      left: 0,
+                                      right: 0,
+                                      bottom: 0,
+                                      child: ListenableBuilder(
+                                        listenable: _barMessage,
+                                        builder: (context, _) {
+                                          final message = _barMessage.value;
+                                          return message == null
+                                              ? const SizedBox.shrink()
+                                              : IgnorePointer(
+                                                  child: ChatFlash(
+                                                    message.text,
+                                                  ),
+                                                );
+                                        },
                                       ),
                                     ),
                                   // The mic and Search, floating in the
@@ -3507,7 +3634,22 @@ class _TerminalPageState extends State<TerminalPage>
                           // its field has one, at the terminal's foot while not.
                           if (session != null && _find != null)
                             TerminalFindBar(find: _find!, onClose: _closeFind)
-                          else if (chat != null)
+                          // Another account's: the message alone. Nothing stops, configures, speaks to or
+                          // attaches to the owner's agent.
+                          else if (chat != null && shared && sharedChatWritable)
+                            ListenableBuilder(
+                              listenable: chat,
+                              // An owner's or a carrying computer from before shared chat takes no message
+                              // either: nothing to type under its notice.
+                              builder: (context, _) =>
+                                  chat.load == ChatLoad.unavailable
+                                  ? const SizedBox.shrink()
+                                  : ChatComposer(
+                                      working: chat.working,
+                                      onSend: _sendSharedChat,
+                                    ),
+                            )
+                          else if (chat != null && !shared)
                             ListenableBuilder(
                               // The terminal's redraws too only while the chip reads OpenCode's footer: a rebuild of
                               // the composer per chunk drawn is a cost no other agent pays.
@@ -3576,8 +3718,11 @@ class _TerminalPageState extends State<TerminalPage>
                                 );
                               },
                             )
-                          // Nothing to type with on an agent this account may only watch.
-                          else if (session != null && !sharedViewOnly)
+                          // Nothing to type with on an agent this account may only watch, nor under its chat.
+                          else if (session != null &&
+                              !sharedViewOnly &&
+                              chat == null &&
+                              sharedChatCover == null)
                             TerminalInputDock(
                               session: session,
                               keyboardUp: _keyBarUp,
@@ -3708,8 +3853,12 @@ class _TerminalPageState extends State<TerminalPage>
                     // ⚠️ No `[42/1380]` at the top right while reading back, by the owner's
                     // call (2026-09-27): "we don't need the scrolling indicator". The history
                     // scrolls like any list; scrolling down is the way back to the stream.
-                    // The line above the mic: what is going on, in a few words — see [_statusLine].
-                    if (!_ownsInput && _find == null && chat == null)
+                    // The line above the mic: what is going on, in a few words — see [_statusLine]. Not over a chat, nor
+                    // over what stands in a shared one's place.
+                    if (!_ownsInput &&
+                        _find == null &&
+                        chat == null &&
+                        sharedChatCover == null)
                       Positioned(
                         left: 0,
                         right: 0,
@@ -3908,42 +4057,42 @@ class _TerminalPageState extends State<TerminalPage>
     if (!shared && AppNotifier.changeAgentTarget(agent) != null) {
       unawaited(widget.notifier.probeEngines(widget.machineId));
     }
-    // Another account's agent: only Paste, while this phone controls it. Nothing that reads or
-    // changes the owner's harness, as the Desktop's shared pane offers none (#5592).
-    final agentRows = shared
-        ? [if (session != null && session.acceptsInput) _pasteAction(session)]
-        : [
-            // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
-            if (_showsChat)
-              PhoneSheetAction(
-                icon: LucideIcons.squareTerminal300,
-                label: 'Show terminal',
-                onTap: () => _setShowsChat(false),
-              )
-            else if (showsAsChat(agent))
-              PhoneSheetAction(
-                icon: LucideIcons.messagesSquare300,
-                label: 'Show chat',
-                onTap: () => _setShowsChat(true),
-              ),
-            // First, because it is the one used mid-conversation: iOS has no paste gesture on a
-            // terminal (long-press is selection there), and the soft keyboard has no paste key.
-            // Hidden rather than dimmed while the stream is read-only: reclaiming is the header's
-            // job, and a paste that silently goes nowhere is worse than no row.
-            if (session != null && session.acceptsInput) _pasteAction(session),
-            // Beside Paste, its other half. Copying reads and sends nothing, so it is offered on a
-            // terminal only being watched too — but only while there is a reply on it to copy.
-            if (session != null && hasLastReply(session))
-              _copyReplyAction(session),
-            // The desktop's ⌘F. Only with a terminal on screen to search.
-            if (session != null)
-              PhoneSheetAction(
-                icon: LucideIcons.textSearch300,
-                label: 'Find in terminal',
-                onTap: _openFind,
-              ),
-            ..._agentActions(agent),
-          ];
+    // Another account's agent: chat or terminal, and Paste while this phone controls it. Nothing
+    // else that reads or changes the owner's harness, as the Desktop's shared pane offers none
+    // (#5592).
+    final agentRows = [
+      // This agent as chat or as its terminal, whatever Settings ▸ Chat UI says for the rest.
+      if (_showsChat)
+        PhoneSheetAction(
+          icon: LucideIcons.squareTerminal300,
+          label: 'Show terminal',
+          onTap: () => _setShowsChat(false),
+        )
+      else if (_chatFor(agent))
+        PhoneSheetAction(
+          icon: LucideIcons.messagesSquare300,
+          label: 'Show chat',
+          onTap: () => _setShowsChat(true),
+        ),
+      // First, because it is the one used mid-conversation: iOS has no paste gesture on a
+      // terminal (long-press is selection there), and the soft keyboard has no paste key.
+      // Hidden rather than dimmed while the stream is read-only: reclaiming is the header's
+      // job, and a paste that silently goes nowhere is worse than no row.
+      if (session != null && session.acceptsInput) _pasteAction(session),
+      if (!shared) ...[
+        // Beside Paste, its other half. Copying reads and sends nothing, so it is offered on a
+        // terminal only being watched too — but only while there is a reply on it to copy.
+        if (session != null && hasLastReply(session)) _copyReplyAction(session),
+        // The desktop's ⌘F. Only with a terminal on screen to search.
+        if (session != null)
+          PhoneSheetAction(
+            icon: LucideIcons.textSearch300,
+            label: 'Find in terminal',
+            onTap: _openFind,
+          ),
+        ..._agentActions(agent),
+      ],
+    ];
     Route<void>? shown;
     final closed = showPhoneSheet(
       context,

@@ -100,12 +100,15 @@ export function historyEvent(value: unknown): value is HistoryAnswer['events'][n
  * event among thousands, and the whole page refused for it would show the window nothing.
  */
 export function checkedHistory(value: unknown): { answer: HistoryAnswer; dropped: number } | null {
-  if (!(record(value) && Object.keys(value).every(key => ['events', 'timestamp', 'hasMore', 'oldestCursor', 'staleCursor', 'truncated'].includes(key))
+  // `clipped` is a page cut inside a turn (kit/history.ts): its cursor names no turn's start, which a reader paging a
+  // turn at a time must know before it takes the cursor for one.
+  if (!(record(value) && Object.keys(value).every(key => ['events', 'timestamp', 'hasMore', 'oldestCursor', 'staleCursor', 'truncated', 'clipped'].includes(key))
     && typeof value.timestamp === 'string' && Number.isFinite(Date.parse(value.timestamp)) && Array.isArray(value.events)
     && (value.hasMore === undefined || typeof value.hasMore === 'boolean')
     && (value.oldestCursor === undefined || value.oldestCursor === null || typeof value.oldestCursor === 'string')
     && (value.staleCursor === undefined || value.staleCursor === true)
-    && (value.truncated === undefined || value.truncated === true))) return null
+    && (value.truncated === undefined || value.truncated === true)
+    && (value.clipped === undefined || value.clipped === true))) return null
   const events = value.events.filter(historyEvent)
   return { answer: { ...value, events } as HistoryAnswer, dropped: value.events.length - events.length }
 }
