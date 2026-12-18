@@ -94,12 +94,12 @@ function heldBy(hold: MessageHold): string {
   return HELD_LINES.screen
 }
 
-/** The toast for words the core refused (sendTold): an agent or its engine gone before the paste is gone; words typed,
- *  their Enter withheld, are in its prompt box, and none; any other refusal (a screen open, a draft, a queue full or
- *  expired) refused. */
+/** The toast for words the core refused (sendTold): an agent or its engine gone before the paste (`stopped`: a restart
+ *  started none again) is gone; words typed, their Enter withheld, are in its prompt box, and none; any other refusal (a
+ *  screen open, a draft, a queue full or expired) refused. */
 function refusedLine(name: string, reason?: string): ToastLine | undefined {
   if (reason === 'enter_withheld') return undefined
-  return reason === 'agent_gone' || reason === 'runtime_gone_pre_paste' ? { kind: 'gone', name } : { kind: 'refused', app: 'harness' }
+  return reason === 'agent_gone' || reason === 'runtime_gone_pre_paste' || reason === 'stopped' ? { kind: 'gone', name } : { kind: 'refused', app: 'harness' }
 }
 
 export class PaneDelivery {
