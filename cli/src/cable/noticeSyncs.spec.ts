@@ -37,6 +37,9 @@ function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<
   return { syncs, asks, apply, log, to, at: (ms: number) => { at = ms }, plug: (on: boolean) => { dial = on } }
 }
 
+/** B's answer with nothing to show or close. */
+const OK = { post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] }
+
 /** An answer is read a few microtasks after its promise settles. */
 const settled = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve() }
 
@@ -85,21 +88,17 @@ describe('NoticeSyncs', () => {
     expect(h.to()).toEqual([B, B])
   })
 
-  it('syncs each machine within its own minute when a dial is plugged in again and again', () => {
-    const h = host([machine(B), machine(C)])
-    h.syncs.online(B)
-    h.at(30_000)
+  it('counts each machine\'s syncs apart: one at its bound holds no other back', () => {
+    const list = [machine(B)]
+    const h = host(list)
+    for (const s of [0, 1, 2]) { h.at(s * 1000); h.syncs.attached() }
+    list.push(machine(C))
+    h.at(3_000)
     h.syncs.attached()
-    expect(h.to()).toEqual([B, C])
-    h.at(45_000)
+    expect(h.to()).toEqual([B, B, B, C])
+    h.at(4_000)
     h.syncs.attached()
-    expect(h.to()).toEqual([B, C])
-    h.at(61_000)
-    h.syncs.attached()
-    expect(h.to()).toEqual([B, C, B])
-    h.at(91_000)
-    h.syncs.attached()
-    expect(h.to()).toEqual([B, C, B, C])
+    expect(h.to()).toEqual([B, B, B, C, C])
   })
 
   it('sends nothing with no dial here, or to an unlinked machine', () => {
@@ -142,7 +141,7 @@ describe('NoticeSyncs', () => {
     k.fail('UNSUPPORTED') // not an Error: no code to trust
     await settled()
     expect(h.apply).not.toHaveBeenCalled()
-    // One line a sync, at most one a minute for each of 16 machines: the second of a kind is the one a replug's was.
+    // One line a sync, at most three a minute for each of 16 machines: the second of a kind is the one a replug's was.
     expect(h.log.mock.calls.map(([line]) => line.slice('[device] notice · sync · '.length))).toEqual([
       'unreadable', 'unreadable', 'unsupported', 'unsupported', 'not_allowed', 'error', 'error', 'unreadable', 'error',
     ])
@@ -256,6 +255,173 @@ describe('NoticeSyncs', () => {
     full.syncs.alive('machine-0')
     full.syncs.alive('machine-1')
     expect(full.to().slice(17)).toEqual(['machine-1'])
+  })
+
+  it('asks at once at a replug inside the minute, which changes what that machine heard', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].answer(OK)
+    await settled()
+    h.at(1_000)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B, B])
+    // It told B all there is: none is owed.
+    h.asks[1].answer(OK)
+    await settled()
+    h.at(61_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+  })
+
+  it('sends a coming online inside the minute at the first alive after it, once (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].answer(OK)
+    await settled()
+    h.at(10_000)
+    h.syncs.online(B)
+    h.syncs.online(B)
+    h.at(59_999)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B])
+    h.at(60_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+    h.asks[1].answer(OK)
+    await settled()
+    // Once: nothing was dropped since.
+    h.at(120_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+  })
+
+  it('asks three times in any minute at a cable that flaps, then once more when the minute is over, and no more', async () => {
+    const h = host([machine(B)])
+    const at: number[] = []
+    const seen = (now: number) => {
+      for (const ask of h.asks.slice(at.length)) { at.push(now); ask.answer(OK) }
+    }
+    for (let now = 0; now <= 240_000; now += 1_000) {
+      h.at(now)
+      // Ten replugs in 20 s; B is heard from every 5 s.
+      if (now < 20_000 && now % 2_000 === 0) h.syncs.attached()
+      if (now % 5_000 === 0) h.syncs.alive(B)
+      seen(now)
+      await settled()
+    }
+    expect(at).toEqual([0, 2_000, 4_000, 65_000])
+  })
+
+  // B is heard from every 5 s of the dial's ticks (services/fleetRouter.spec.ts), so this is the longest B waits to be told.
+  it.each([
+    ['the second in a minute', [0, 1], 1],
+    ['the third in a minute', [0, 1, 59_999], 59_999],
+    ['the fourth in a minute', [0, 1, 2, 3], 64_999],
+    ['a minute after three', [0, 1, 2, 60_002], 60_002],
+  ])('a replug, %s, is told by its bound', (_, plugs, told) => {
+    const h = host([machine(B)])
+    let at = 0
+    for (at of plugs) { h.at(at); h.syncs.attached() }
+    for (let heard = 4_999; h.to().length < plugs.length && heard <= 120_000; heard += 5_000) {
+      h.at(at = heard)
+      h.syncs.alive(B)
+    }
+    expect(h.to()).toHaveLength(plugs.length)
+    expect(at).toBe(told)
+  })
+
+  it('counts a resend among the three: one at the bound goes once the minute lets it', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.syncs.alive(B)
+    h.at(1_000)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B, B, B])
+    h.asks[2].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.at(59_999)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B, B])
+    h.at(60_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B, B, B])
+  })
+
+  it('lets a sync out as the cable was pulled add and undo nothing once a later one went', async () => {
+    const replugged = () => {
+      const h = host([machine(B)])
+      h.syncs.attached()
+      h.at(1_000)
+      h.syncs.attached()
+      expect(h.to()).toEqual([B, B])
+      return h
+    }
+    /** Heard from now and a minute on: what is owed goes. */
+    const heard = (h: ReturnType<typeof host>) => {
+      h.syncs.alive(B)
+      h.at(61_000)
+      h.syncs.alive(B)
+      return h.to().length
+    }
+    // It fails late: after the later one was answered, and while that one waits.
+    const answered = replugged()
+    answered.asks[1].answer(OK)
+    await settled()
+    answered.asks[0].fail(new Error('notice_post timed out'))
+    await settled()
+    expect(heard(answered)).toBe(2)
+    const waiting = replugged()
+    waiting.asks[0].fail(new Error('notice_post timed out'))
+    await settled()
+    expect(heard(waiting)).toBe(2)
+    // It answers late: its cards are older than the later one's, so they are not shown again.
+    const late = replugged()
+    late.asks[1].answer(OK)
+    await settled()
+    late.asks[0].answer({ post: { ...OK.post, cards: [card('0000000b')] }, gone: ['0000000a'] })
+    await settled()
+    expect(late.apply.mock.calls).toEqual([[B, OK]])
+    expect(late.log.mock.calls).toEqual([['[device] notice · sync · ok'], ['[device] notice · sync · late']])
+    // Nor does it answer for the later one, which failed.
+    const failed = replugged()
+    failed.asks[1].fail(new Error('E2EE_SESSION_GONE'))
+    failed.asks[0].answer(OK)
+    await settled()
+    failed.syncs.alive(B)
+    expect(failed.to()).toEqual([B, B, B])
+  })
+
+  it('owes nothing when nothing was dropped, and sends nothing once the dial is gone again (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    // Still in flight, and then answered, a minute on: no event came meanwhile.
+    h.at(60_000)
+    h.syncs.alive(B)
+    h.asks[0].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] })
+    await settled()
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B])
+    const unplugged = host([machine(B)])
+    unplugged.syncs.attached()
+    unplugged.at(10_000)
+    unplugged.syncs.online(B)
+    unplugged.plug(false)
+    unplugged.at(60_000)
+    unplugged.syncs.alive(B)
+    expect(unplugged.to()).toEqual([B])
+  })
+
+  it('still sends a sync that failed at the next alive when that machine came online inside its minute (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.at(1_000)
+    h.syncs.online(B)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
   })
 
   it('logs every sync\'s outcome, by its kind alone: a replug\'s failure was hidden behind the first one\'s line (#5597)', async () => {

@@ -25,12 +25,14 @@ interface Ask {
 function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[] = []) {
   const asks: Ask[] = []
   const logs: string[] = []
+  const noDial: string[] = []
   const state = { hosts }
   const posts = new NoticePosts({
     hosts: () => state.hosts,
     ask: (machineId, type, payload, timeoutMs) => new Promise((resolve, reject) => {
       asks.push({ machineId, type, payload, timeoutMs, answer: resolve, fail: reject })
     }),
+    noDial: (machineId) => noDial.push(machineId),
     open: () => open,
     self: () => SELF,
     now: () => Date.now(),
@@ -50,7 +52,7 @@ function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[]
     void posts.post(c).then((result) => { seen.result = result })
     return seen
   }
-  return { posts, asks, logs, state, to, closes, post }
+  return { posts, asks, logs, noDial, state, to, closes, post }
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0)
@@ -73,7 +75,7 @@ describe('NoticePosts', () => {
     t.to(A.machineId)[0].answer(took(ID))
     await flush()
     // D has not answered: the take is enough, with no wait for the rest of the 3 s, and C's limit no longer counts.
-    expect(seen.result).toEqual({ taken: true, limited: false, missed: ['Desk'], stale: false })
+    expect(seen.result).toEqual({ taken: true, limited: false, missed: ['Desk'] })
     expect(t.posts.lastTakenAt()).toBe(START + 500)
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -87,7 +89,7 @@ describe('NoticePosts', () => {
     await vi.advanceTimersByTimeAsync(2_999)
     expect(seen.result).toBeUndefined()
     await vi.advanceTimersByTimeAsync(1)
-    expect(seen.result).toEqual({ taken: false, limited: false, missed: ['Studio', 'Laptop', 'Desk'], stale: false })
+    expect(seen.result).toEqual({ taken: false, limited: false, missed: ['Studio', 'Laptop', 'Desk'] })
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -99,16 +101,21 @@ describe('NoticePosts', () => {
     t.to(C.machineId)[0].answer({ taken: [], limited: [], dial: true })
     await flush()
     // Every host answered: no wait for the rest of the 3 s.
-    expect(seen.result).toEqual({ taken: false, limited: true, missed: ['Laptop'], stale: false })
+    expect(seen.result).toEqual({ taken: false, limited: true, missed: ['Laptop'] })
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('says the list is stale when a host answers it has no dial', async () => {
-    const t = setup()
+  it('names each host that answers it has no dial, one heard after another took the card too', async () => {
+    const t = setup([A, C, D])
     const seen = t.post()
     t.to(A.machineId)[0].answer({ taken: [], limited: [], dial: false })
-    await vi.advanceTimersByTimeAsync(3_000)
-    expect(seen.result).toEqual({ taken: false, limited: false, missed: ['Studio', 'Laptop'], stale: true })
+    t.to(C.machineId)[0].answer(took(ID))
+    await flush()
+    expect(seen.result).toMatchObject({ taken: true, missed: ['Studio', 'Desk'] })
+    expect(t.noDial).toEqual([A.machineId])
+    t.to(D.machineId)[0].answer({ taken: [], limited: [], dial: false })
+    await flush()
+    expect(t.noDial).toEqual([A.machineId, D.machineId])
   })
 
   it('closes a card at a host that takes it after a no dial', async () => {
@@ -148,7 +155,7 @@ describe('NoticePosts', () => {
     const seen = alone.post()
     await flush()
     expect(alone.asks).toEqual([])
-    expect(seen.result).toEqual({ taken: false, limited: false, missed: [], stale: false })
+    expect(seen.result).toEqual({ taken: false, limited: false, missed: [] })
     expect(vi.getTimerCount()).toBe(0)
 
     const others = Array.from({ length: 17 }, (_, k) => ({ machineId: `machine-${k}`, name: `Mac ${k}` }))
@@ -248,7 +255,7 @@ describe('NoticePosts', () => {
     t.to(D.machineId)[0].fail(new Error('NOT_ALLOWED'))
     t.to(E.machineId)[0].answer({ error: 'NOT_ALLOWED' })
     await flush()
-    expect(seen.result).toEqual({ taken: false, limited: false, missed: ['Studio', 'Laptop', 'Desk', 'Mini'], stale: false })
+    expect(seen.result).toEqual({ taken: false, limited: false, missed: ['Studio', 'Laptop', 'Desk', 'Mini'] })
     expect(t.posts.lastTakenAt()).toBeUndefined()
     // None holds it: a close goes to the hosts the list names now, and no other.
     t.state.hosts = []
