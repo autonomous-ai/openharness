@@ -23,6 +23,9 @@ class _CloneConn extends PagerConn {
   final statuses = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
   final watches = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
 
+  /// The machine never answers a Cancel.
+  bool silent = false;
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -38,6 +41,8 @@ class _CloneConn extends PagerConn {
       case 'project_clone_watch':
         watches.add((Map.of(payload), held));
         return held.future;
+      case 'project_clone_cancel' when silent:
+        return Future.error(TimeoutException(type));
       case 'project_clone_cancel':
         return Future.value({'cancelled': true});
     }
@@ -53,14 +58,17 @@ class _CloneConn extends PagerConn {
 
 final _creationId = 'c1'.padRight(32, '0');
 
-DeskCloneRef _clone(String creationId, {String name = 'big-repo'}) =>
-    DeskCloneRef(
-      machineId: 'm',
-      creationId: creationId,
-      repository: 'owner/$name',
-      engine: 'claude',
-      index: 1,
-    );
+DeskCloneRef _clone(
+  String creationId, {
+  String name = 'big-repo',
+  String machineId = 'm',
+}) => DeskCloneRef(
+  machineId: machineId,
+  creationId: creationId,
+  repository: 'owner/$name',
+  engine: 'claude',
+  index: 1,
+);
 
 DeskTab _work(List<DeskCloneRef> clones) => DeskTab(
   id: 't1',
@@ -388,6 +396,57 @@ void main() {
     );
     final agent = search.rows.firstWhere((row) => row.entry?.agent.id == 'a');
     expect(words(find.text(agent.title)).maxLines, 1);
+    await _close(tester);
+  });
+
+  testWidgets('a machine that is offline: Close takes the tile off the desk; '
+      'back, the row has its Cancel again', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    expect(find.text('Cancel'), findsOneWidget);
+    void online(bool value) {
+      app.stateOf('m')!.nodeOnline = value;
+      app.notifyListeners();
+    }
+
+    online(false);
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsOneWidget);
+    expect(find.text('Cancel'), findsNothing);
+    expect(find.text('Close'), findsOneWidget);
+    online(true);
+    await tester.pump();
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(find.text('Close'), findsNothing);
+    online(false);
+    await tester.pump();
+    await _closeRow(tester, app);
+    expect(conn.asked.where((a) => a.$1 == 'project_clone_cancel'), isEmpty);
+    await _close(tester);
+  });
+
+  testWidgets('a Cancel its machine never answers becomes Close', (
+    tester,
+  ) async {
+    final (app, conn, _) = await _find(tester);
+    conn.silent = true;
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsOneWidget);
+    expect(deskApiOf(app).written, isEmpty);
+    await _closeRow(tester, app);
+    await _close(tester);
+  });
+
+  testWidgets('a clone of a machine this phone does not have closes', (
+    tester,
+  ) async {
+    final (app, _, _) = await _find(
+      tester,
+      clones: [_clone(_creationId, machineId: 'gone')],
+    );
+    expect(find.text('Cancel'), findsNothing);
+    await _closeRow(tester, app);
     await _close(tester);
   });
 

@@ -14,6 +14,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/widgets/agent_drag.dart' show PaneCloseButton;
 import 'package:harness/widgets/agent_picker.dart';
 import 'package:harness/ws/ws_conn.dart' show WsRequestFailure;
 
@@ -861,6 +862,51 @@ void main() {
       // Asked again, later: the computer may be back.
       await tester.pump(const Duration(seconds: 10));
       expect(mb.watches, hasLength(1));
+    });
+  }
+
+  for (final (why, offline, error) in <(String, bool, Object)>[
+    ('is offline', true, TimeoutException('cancel')),
+    ('never answers', false, TimeoutException('cancel')),
+    (
+      'answers that it could not',
+      false,
+      const WsRequestFailure(
+        responseType: 'project_clone_cancel_result',
+        code: 'SERVICE_UNAVAILABLE',
+      ),
+    ),
+  ]) {
+    final closes = error is TimeoutException;
+    testWidgets("× on a clone tile whose computer $why "
+        '${closes ? 'takes it off the desk' : 'leaves it, to press again'}', (
+      tester,
+    ) async {
+      final desk = _BoundedDesk();
+      final (:a, :b, ma: _, :mb, :tabId) = await _cloningOnTwo(tester, desk);
+      if (offline) b.machineStates['m']!.nodeOnline = false;
+      mb.cancelFails = error;
+      await mount(tester, b);
+      final tile = _cloneTile(b, tabId)!;
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(ValueKey('pane-frame:${tile.id}')),
+          matching: find.byType(PaneCloseButton),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpWidget(const SizedBox());
+      await _sync(tester, b);
+      await _sync(tester, a);
+      expect(desk.tab(tabId)!.clones, closes ? isEmpty : hasLength(1));
+      expect(_order(b, tabId), ['a0', if (!closes) 'clone']);
+      expect(_order(a, tabId), ['a0', if (!closes) 'clone']);
+      if (closes) {
+        expect(b.cloneFollow(tile.id), isNull);
+      } else {
+        expect(b.cloneFollow(tile.id)!.cancelling, isFalse);
+      }
     });
   }
 

@@ -32,6 +32,9 @@ class SlowCloneMachine extends WsConn {
   bool holdsEarly = false;
   final early = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
 
+  /// How a Cancel fails, while set: refused, or never answered.
+  Object? cancelFails;
+
   /// Every request, in order.
   final asked = <(String, Map<String, dynamic>)>[];
 
@@ -73,6 +76,9 @@ class SlowCloneMachine extends WsConn {
       final status = Completer<Map<String, dynamic>>();
       statuses.add((Map.of(payload), status));
       return status.future;
+    }
+    if (type == 'project_clone_cancel' && cancelFails != null) {
+      return Future.error(cancelFails!);
     }
     return switch (type) {
       'engines_probe' => Future.value({'engines': []}),
