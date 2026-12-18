@@ -595,6 +595,15 @@ void main() {
     expect(tile.agentId, 'big');
     expect(app.panes.first, same(tile));
   });
+
+  for (final thisComputer in [false, true]) {
+    testWidgets(
+      'a person clones a large repository on '
+      '${thisComputer ? 'this computer' : 'another machine'}, works '
+      'elsewhere meanwhile, cancels, retries a failure and chooses a folder',
+      (tester) => _clickThrough(tester, thisComputer: thisComputer),
+    );
+  }
 }
 
 /// New Harness from a GitHub repository, as a person picks it, then Start.
@@ -614,4 +623,198 @@ Future<void> _startFromRepository(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 400));
+}
+
+/// The whole clone pane as a person uses it, with a slow fake repository:
+/// the machine answers each held watch with the script's next step.
+Future<void> _clickThrough(
+  WidgetTester tester, {
+  required bool thisComputer,
+}) async {
+  final machine = _SlowCloneMachine();
+  final app = createApp(
+    connectionForTest: (_) => machine,
+    // This computer clones in its daemon too: the app prepares nothing.
+    prepareFolder: (request) =>
+        fail('the app prepared ${request.payload} itself'),
+  );
+  app.machineStates['m']!.localOnly = thisComputer;
+  // Tab 1 holds the work; the clone starts in tab 2.
+  final typed = <TerminalBinaryFrame>[];
+  final other = app.adoptSessionForTest(terminal('a0', typed));
+  app.newSwarm(name: 'Clone');
+  await mount(tester, app);
+  addTearDown(() async {
+    machine.endClones();
+    await tester.pumpWidget(const SizedBox());
+    app.dispose();
+  });
+
+  var revision = 0;
+  // The machine's next answer to the watch it holds.
+  Future<void> step(
+    String phase, [
+    Map<String, Object> numbers = const {},
+  ]) async {
+    final (_, watch) = machine.watches.last;
+    expect(watch.isCompleted, isFalse, reason: 'the tile is watching');
+    watch.complete({
+      'revision': ++revision,
+      'clone': {'repository': 'owner/big-repo', 'phase': phase, ...numbers},
+    });
+    // The answer, then the frame it asks for: with nothing on screen
+    // moving (a still bar), no frame is due when the answer lands.
+    await tester.pump();
+    await tester.pump();
+  }
+
+  // The machine answers the create as it does after 5 s: still going.
+  Future<void> pending() async {
+    final (payload, create) = machine.clones.last;
+    create.complete({'creationId': payload['creationId'], 'state': 'pending'});
+    await tester.pump();
+  }
+
+  Finder words(String text) => find.text(text);
+
+  // Start: New Harness closes at once, and the tile follows the clone.
+  await _startFromRepository(tester);
+  final create = machine.clones.single.$1;
+  expect(create['projectSource'], 'remote');
+  expect(create.containsKey('cwd'), isFalse);
+  expect(find.byKey(const ValueKey('create-agent-submit')), findsNothing);
+  final tile = app.panes.singleWhere((pane) => pane.clone != null);
+  await pending();
+  await step('waiting', {'ahead': 1});
+  expect(words('Waiting to clone owner/big-repo'), findsOneWidget);
+  expect(words('1 ahead'), findsOneWidget);
+  await step('connecting');
+  expect(words('Cloning owner/big-repo'), findsOneWidget);
+  await step('receiving', {
+    'percent': 10,
+    'bytes': 270000000,
+    'secondsLeft': 600,
+  });
+  expect(words('10% · 270 MB · 10m left'), findsOneWidget);
+
+  // Meanwhile the person works in the other tab, and comes back.
+  await chord(tester, LogicalKeyboardKey.digit1);
+  expect(app.activeSwarm.panes, contains(other));
+  await tester.tap(find.byKey(ValueKey('pane-frame:${other.id}')));
+  await tester.pump();
+  await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+  await tester.pump();
+  expect(typed.single.bytes, [27, 91, 66]);
+  await step('receiving', {
+    'percent': 48,
+    'bytes': 1300000000,
+    'secondsLeft': 120,
+  });
+  await tester.pump(kDoubleTapTimeout);
+  await chord(tester, LogicalKeyboardKey.digit2);
+  expect(app.activeSwarm.panes, contains(tile));
+  expect(words('48% · 1.3 GB · 2m left'), findsOneWidget);
+
+  // Cancel: the machine stops the clone, and the tile goes.
+  await tester.tap(find.byKey(const Key('clone-pane-cancel')));
+  await tester.pump();
+  expect(
+    machine.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+    hasLength(1),
+  );
+  final (_, status) = machine.statuses.last;
+  status.complete({
+    'creationId': create['creationId'],
+    'state': 'failed',
+    'failure': {'code': 'CLONE_CANCELLED'},
+  });
+  await tester.pump();
+  await tester.pump();
+  expect(app.panes, isNot(contains(tile)));
+  expect(find.textContaining('owner/big-repo'), findsNothing);
+
+  // Start again: the disk is full; Choose folder opens New Harness on
+  // Existing folder instead.
+  await _startFromRepository(tester);
+  final second = app.panes.singleWhere((pane) => pane.clone != null);
+  final (secondCreate, refused) = machine.clones.last;
+  refused.complete({
+    'creationId': secondCreate['creationId'],
+    'state': 'failed',
+    'failure': {'code': 'CLONE_DISK_FULL'},
+  });
+  await tester.pump();
+  expect(
+    words("Test host's disk is full. Free some space, then retry."),
+    findsOneWidget,
+  );
+  await tester.tap(find.byKey(const Key('clone-pane-choose-folder')));
+  await tester.pumpAndSettle();
+  expect(app.panes, isNot(contains(second)));
+  expect(
+    tester
+        .widget<AppChoiceTile>(
+          find.byKey(const Key('new-agent-project-browse')),
+        )
+        .selected,
+    isTrue,
+  );
+  await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pumpAndSettle();
+
+  // A third start: GitHub is out of reach, so the line says so; Retry, and
+  // the agent fills the same tile.
+  await _startFromRepository(tester);
+  final again = app.panes.singleWhere((pane) => pane.clone != null);
+  final (failedCreate, failing) = machine.clones.last;
+  failing.complete({
+    'creationId': failedCreate['creationId'],
+    'state': 'failed',
+    'failure': {
+      'code': 'CLONE_UNREACHABLE',
+      'detail': 'Could not reach GitHub.',
+    },
+  });
+  await tester.pump();
+  expect(
+    words(
+      'Could not reach GitHub from Test host. Check the connection, then '
+      'retry.',
+    ),
+    findsOneWidget,
+  );
+  await tester.tap(find.byKey(const Key('clone-pane-retry')));
+  await tester.pump();
+  final retried = machine.clones.last.$1;
+  expect(retried['creationId'], isNot(failedCreate['creationId']));
+  expect(retried['repositoryUrl'], failedCreate['repositoryUrl']);
+  await pending();
+  await step('receiving', {
+    'percent': 90,
+    'bytes': 2400000000,
+    'secondsLeft': 30,
+  });
+  expect(words('90% · 2.4 GB · 1m left'), findsOneWidget);
+  await step('resolving', {'percent': 95, 'bytes': 2600000000});
+  expect(words('Resolving · 95%'), findsOneWidget);
+  await step('done', {'bytes': 2600000000});
+  expect(find.textContaining('Starting'), findsOneWidget);
+  // Done: the tile asks how the start went, and the agent fills it.
+  final (asked, started) = machine.statuses.last;
+  expect(asked, {'creationId': retried['creationId']});
+  started.complete({
+    'creationId': retried['creationId'],
+    'state': 'created',
+    'agent': {
+      'id': 'big',
+      'name': 'big-repo',
+      'engine': retried['engine'],
+      'terminalAvailable': true,
+    },
+  });
+  await tester.pump();
+  await tester.pump();
+  expect(app.panes.singleWhere((pane) => pane.id == again.id), same(again));
+  expect(again.agentId, 'big');
+  expect(again.clone, isNull);
 }
