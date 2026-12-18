@@ -23,8 +23,11 @@ import { registry, type ProcessIdentity, type RegisteredSession } from '../../li
 import type { RestartAgentDeps, RestartAgentReply } from '../../lib/restartAgent.js'
 import { createRetainExitedSession } from '../../lib/retainExitedSession.js'
 import { stoppedAgents } from '../../lib/stoppedAgents.js'
+import { SessionInputController } from '../../lib/sessionInput.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalPaneRead } from '../../lib/terminalTypes.js'
+import { readInlineScreen } from '../../testing/inlineScreen.js'
+import { inlineSubmission } from '../../testing/inlineSubmission.js'
 import { createConnectorsLink, SYNC_WAIT_MS } from '../connectorsLink.js'
 import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
@@ -550,6 +553,7 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
       refuseQueued: (id: string) => { if (gate.holding(id)) calls.push('refuse'); return gate.refuseQueued(id) },
     },
     agentReconciler: { holdRoute: vi.fn(() => () => { calls.push('route') }) },
+    inputUnderWay: vi.fn((_agentId: string) => false),
     attachSession: vi.fn(async (_row: RegisteredSession) => { calls.push('attach'); return true }),
     announceSession: vi.fn(), refreshGridAssignment: vi.fn(), startAgain: vi.fn(),
     retainExitedSession: vi.fn(createRetainExitedSession({
@@ -785,6 +789,50 @@ describe('the hold', () => {
       expect(agent.delivered).toEqual(['old'])
       expect(calls).not.toContain('record on disk')
       expectUntouched(agent)
+    })
+
+    // Past the gate before it closed: the gate counts only what comes in the hold, so where it waits is asked.
+    describe('with input already on its way,', () => {
+      /** The messages' own controller over this agent's gate. A message typed into its pane waits there for [lands]. */
+      const inputOf = (agent: Awaited<ReturnType<typeof running>>) => {
+        let lands!: () => void
+        const landed = new Promise<void>((resolve) => { lands = resolve })
+        const input = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission, moveGate: agent.gate,
+          getSession: () => agent.row(), validateRuntime: async () => true, sendKey: async () => true, onError: vi.fn(),
+          inject: async () => { await landed; agent.delivered.push(computer.engine?.startMarker); return true } })
+        agent.deps.inputUnderWay.mockImplementation((id) => input.underWay(id))
+        return { input, lands }
+      }
+
+      it.each<[string, Moment | null]>([['after the restart\'s answer', null], ['as the harness is looked at', 'look']])(
+        'a message typed %s', async (_when, moment) => {
+          const agent = await running('claude'), { input, lands } = inputOf(agent)
+          input.submit(agent.agentId, 'sent before the restart')
+          if (moment) agent.during[moment] = async () => { lands(); await until(() => agent.delivered.length > 0) }
+          expect(await agent.run()).toEqual({ ok: false, error: 'SESSION_NOT_IDLE', reason: 'used', detail: expect.any(String) })
+          lands()
+          await until(() => agent.delivered.length > 0)
+          input.forget(agent.agentId)
+          expect(agent.delivered).toEqual(['old'])
+          expect(calls).not.toContain('record on disk')
+          expectUntouched(agent)
+        })
+
+      it('a caller that holds its pane: its question being answered, the model picker', async () => {
+        const agent = await running('claude'), { input } = inputOf(agent)
+        const letGo = input.acquireControl(agent.agentId)!
+        expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'used' })
+        expectUntouched(agent)
+        letGo()
+        expect(await agent.run()).toMatchObject({ ok: true })
+      })
+
+      it('a write that begins once it was looked at, and ended by the stop', async () => {
+        const agent = await running('claude')
+        agent.during.record = () => { agent.deps.inputUnderWay.mockReturnValueOnce(true) }
+        expect(await agent.run()).toMatchObject({ error: 'SESSION_NOT_IDLE', reason: 'used' })
+        expectUntouched(agent)
+      })
     })
 
     it.each<Moment>(['record', 'arm'])('a turn that begins and ends between the look and the stop, at the %s', async (moment) => {

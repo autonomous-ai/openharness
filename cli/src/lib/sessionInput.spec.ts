@@ -4084,6 +4084,71 @@ describe('pending input belongs to its original agent state', () => {
   })
 })
 
+// What a restart into another home asks as its hold begins: the gate counts only what comes after that.
+describe('input on its way into an agent\'s pane', () => {
+  afterEach(() => vi.useRealTimers())
+  /** One of Claude Code's, whose messages land when [land] lets them and whose cancel's key when [pressed] does. */
+  const fixture = () => {
+    let land!: () => void, press!: () => void
+    const landed = new Promise<void>(resolve => { land = resolve }), pressed = new Promise<void>(resolve => { press = resolve })
+    const typed: string[] = []
+    const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
+      getSession: id => ['s1', 'h1'].includes(id) ? session('claude') : undefined, validateRuntime: async () => true,
+      inject: async (_id, text) => { await landed; typed.push(text); return true },
+      sendKey: async () => { await pressed; return true }, onError: vi.fn() })
+    return { controller, land, press, typed }
+  }
+
+  it('is none for an agent nothing was sent to, a turn of its own running or not', () => {
+    const { controller } = fixture()
+    expect(controller.underWay('h1')).toBe(false)
+    controller.setTurnOpen('s1', true)
+    expect(controller.underWay('h1')).toBe(false)
+    expect(controller.underWay('another')).toBe(false)
+    controller.forget('s1')
+  })
+
+  it.each([['its own id', 'h1'], ['its session\'s', 's1']])('is a message sent by %s, until its turn starts', async (_by, id) => {
+    vi.useFakeTimers()
+    const { controller, land, typed } = fixture()
+    controller.submit(id, 'hello')
+    expect(controller.underWay('h1')).toBe(true)
+    land()
+    await vi.advanceTimersByTimeAsync(0)
+    // Typed, and its Enter can be pressed again until a turn takes it.
+    expect([typed, controller.underWay('h1')]).toEqual([['hello'], true])
+    controller.onTurnStarted(id, 'hello')
+    controller.onTurnEnded(id)
+    expect(controller.underWay('h1')).toBe(false)
+    controller.forget(id)
+  })
+
+  it('is a control, until its caller lets go', () => {
+    const { controller } = fixture()
+    const release = controller.acquireControl('h1', { forAnswer: true })!
+    expect(controller.underWay('h1')).toBe(true)
+    release()
+    expect(controller.underWay('h1')).toBe(false)
+    controller.forget('h1')
+  })
+
+  it('is a cancel\'s key, and the message it holds until it is typed', async () => {
+    vi.useFakeTimers()
+    const { controller, land, press, typed } = fixture()
+    land()
+    controller.cancel('h1')
+    expect(controller.underWay('h1')).toBe(true)
+    controller.submit('h1', 'sent meanwhile')
+    press()
+    await vi.advanceTimersByTimeAsync(0)
+    expect([typed, controller.underWay('h1')]).toEqual([[], true])
+    await vi.advanceTimersByTimeAsync(250)
+    expect([typed, controller.underWay('h1')]).toEqual([['sent meanwhile'], true])
+    controller.forget('h1')
+    expect(controller.underWay('h1')).toBe(false)
+  })
+})
+
 describe('while the agent changes host', () => {
   it('refuses messages and control after the transient hold is removed from an uncertain move', async () => {
     let refused = false

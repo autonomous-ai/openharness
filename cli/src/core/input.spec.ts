@@ -865,6 +865,24 @@ describe('createInput', () => {
     expect(released).toEqual(['input', 'terminal', 'input'])
   })
 
+  it('says input is on its way into a pane for a control held on it, a Device\'s write and a client\'s keys, and for no other pane', async () => {
+    const inputs = createInput(deps().deps)
+    expect(inputs.underWay('a1')).toBe(false)
+    const release = inputs.acquireTerminalControl('a1', { forAnswer: true })!
+    expect([inputs.underWay('a1'), inputs.underWay('cx')]).toEqual([true, false])
+    release()
+    expect(inputs.underWay('a1')).toBe(false)
+    let pressed!: () => void
+    const keys = inputs.deviceInput.exclusiveWrite('a1', Date.now() + 8_000, () => new Promise<void>((resolve) => { pressed = resolve }))
+    expect([inputs.underWay('a1'), inputs.underWay('cx')]).toEqual([true, false])
+    pressed()
+    await keys
+    expect(inputs.underWay('a1')).toBe(false)
+    inputs.deviceInput.submit('a1', 'from the lamp', 'lamp-1')
+    expect(inputs.underWay('a1')).toBe(true)
+    inputs.deviceInput.forget('a1')
+  })
+
   // Found in review: the row let a taken first task go after the turn's frame was pushed from the row still holding it,
   // and nothing pushed the agent again: it read starting through its whole first turn.
   it('ends a turn that takes a first task with the agent pushed, no longer starting', async () => {
