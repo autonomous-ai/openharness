@@ -60,7 +60,7 @@ describe('workspaces frame facts', () => {
     expect(service.publish.mock.calls[0]![1]).toMatchObject({ project: { kind: 'git', ...project }, gitContext: { ...context, history, version: { epoch: expect.any(String), revision: 1 } } })
   })
 
-  it('coalesces repeated observations and preserves the fifteen-second refresh without a timer', async () => {
+  it('coalesces repeated observations, and a look after REFRESH_MS reads again', async () => {
     const now = vi.spyOn(Date, 'now').mockReturnValue(1_000)
     const service = setup(), source = row()
     service.hear({ kind: 'running', session: source })
@@ -81,11 +81,19 @@ describe('workspaces frame facts', () => {
     const service = setup()
     service.hear({ kind: 'running', session: row() })
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
+    // One still being read as the clock ticks is not read again behind itself.
+    const held = deferred<typeof project>()
+    reads.project.mockReturnValueOnce(held.promise)
+    service.hear({ kind: 'running', session: row({ agentId: 'b' }) })
     await vi.advanceTimersByTimeAsync(REFRESH_MS)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
-    expect(reads.project).toHaveBeenCalledTimes(2)
-    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    expect(reads.project).toHaveBeenCalledTimes(3)
+    held.resolve(project)
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(3))
+    expect(reads.project).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(5))
+    expect(reads.project).toHaveBeenCalledTimes(5)
   })
 
   it('runs no timer with no entry, and none after stop()', () => {

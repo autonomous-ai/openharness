@@ -6,7 +6,11 @@ import { sessionGitContext, SessionGitContextReader } from '../lib/sessionGitCon
 import { sessionGitHistory } from '../lib/sessionGitHistory.js'
 import { describeScmProject } from '../scm/scmProjects.js'
 
-const CAPACITY = 512, CONCURRENCY = 4, REFRESH_MS = 15_000
+const CAPACITY = 512, CONCURRENCY = 4
+/** How often an agent's repository is read again with no change of its own: a commit, a branch or a pull request moves
+ *  no agent's view. The core's look at every agent every 5 s once paced it; since #5674 the core tells this follower only
+ *  a view that changed (core/agentLife.ts), so this clock is its own. */
+export const REFRESH_MS = 15_000
 const STALE = Symbol('stale workspace observation')
 const identity = (session: AgentView): string => JSON.stringify([
   session.frameEpoch, session.cwd, session.agentId, session.sessionId, session.engine,
@@ -17,6 +21,16 @@ type Entry = { source: AgentView; identity: string; at: number; queued: boolean;
 export function startWorkspaceFrames(core: CoreApi) {
   const entries = new Map<string, Entry>(), contexts = new SessionGitContextReader()
   let stopped = false, running = 0, limited = false
+  let clock: ReturnType<typeof setInterval> | undefined
+  const refreshAll = (): void => {
+    for (const entry of entries.values()) if (!entry.running) entry.queued = true
+    drain()
+  }
+  /** The refresh clock runs only while there is an entry to refresh. */
+  const keepClock = (): void => {
+    if (entries.size && !clock) { clock = setInterval(refreshAll, REFRESH_MS); clock.unref() }
+    else if (!entries.size && clock) { clearInterval(clock); clock = undefined }
+  }
   const current = (entry: Entry): boolean => {
     if (stopped || entries.get(entry.source.agentId) !== entry) return false
     const session = core.agents.byAgent(entry.source.agentId)
@@ -74,6 +88,7 @@ export function startWorkspaceFrames(core: CoreApi) {
       // Followed views may be reused by a caller; capture authority and observation identity now.
       const source = { ...session, ...(session.forkedFrom ? { forkedFrom: { ...session.forkedFrom } } : {}) }
       entries.set(source.agentId, { source, identity: key, at: 0, queued: true, running: false })
+      keepClock()
       // The old directory/conversation is no longer a fact about this view. Restore the launch
       // placeholder while the next inspection runs, including when that inspection later fails.
       if (previous) core.agents.publishFrame?.(source, {})
@@ -83,13 +98,13 @@ export function startWorkspaceFrames(core: CoreApi) {
   }
   const unfollow = core.agents.follow?.(event => {
     if (event.kind === 'running') schedule(event.session)
-    else if (event.kind === 'ended' || event.kind === 'purged') entries.delete(event.agentId)
+    else if (event.kind === 'ended' || event.kind === 'purged') { entries.delete(event.agentId); keepClock() }
   }, { each: true, frames: true })
   return {
     refresh(session: AgentView): void {
       const entry = entries.get(session.agentId)
       if (entry && identity({ ...session, frameEpoch: entry.source.frameEpoch }) === entry.identity) schedule(entry.source, true)
     },
-    stop(): void { stopped = true; unfollow?.(); entries.clear() },
+    stop(): void { stopped = true; unfollow?.(); entries.clear(); keepClock() },
   }
 }

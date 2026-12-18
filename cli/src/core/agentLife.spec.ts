@@ -46,16 +46,17 @@ describe('what happens to agents, for the services that follow them', () => {
     hub.running(agent('new', { gridLaunch: override }))
     disconnect()
     const end = connect(true)
+    // A follower of every agent hears an unchanged one no more, and a changed one again.
     hub.running(keyed)
-    hub.running(keyed)
+    hub.running(agent('keyed', { gridLaunch: override, title: 'Renamed' }))
     end()
     const all = [...received, ...notify.mock.calls]
     expect(JSON.stringify(all)).not.toContain('gridLaunch')
     expect(JSON.stringify(all)).not.toContain(override.apiKey)
     expect(keyed.gridLaunch).toBe(override)
     expect(plain.gridLaunch).toBe(override)
-    if (mode === 'process') expect(notify).toHaveBeenCalledTimes(3)
-    else expect(received).toHaveLength(7)
+    if (mode === 'process') expect(notify).toHaveBeenCalledTimes(2)
+    else expect(received).toHaveLength(6)
   })
 
   it('does not read credential fields for unobserved, filtered or already-known scans', () => {
@@ -268,7 +269,7 @@ describe('what happens to agents, for the services that follow them', () => {
       hub.running(agent('a1', { title: 'Fix the build' }))
       hub.ended('a1')
       hub.running(agent('a1', { title: 'Fix the build' }))
-      const told = toldTo(notify, 'workspaces').map((frame) => (frame.payload as { event: AgentLife }).event)
+      const told = notify.mock.calls.map(([, frame]) => ((frame as { payload: { event: AgentLife } }).payload.event))
       expect(told.map((event) => event.kind === 'running' ? `running ${event.session.title ?? ''}` : event.kind))
         .toEqual(['running Fix the build', 'ended', 'running Fix the build'])
     })
