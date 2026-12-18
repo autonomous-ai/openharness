@@ -11,6 +11,8 @@ let home = ''
 const machineId = 'machine-1'
 // A read of this path fails, as EMFILE (too many open files) does for a moment.
 const failing = vi.hoisted(() => ({ read: '' }))
+/** Each path looked at. */
+const looked = vi.hoisted(() => ({ at: [] as string[] }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
@@ -18,6 +20,9 @@ vi.mock('node:fs', async original => {
       if (failing.read && args[0] === failing.read) throw Object.assign(new Error('EMFILE: fixture'), { code: 'EMFILE' })
       return actual.readFileSync(...args)
     }) as typeof actual.readFileSync,
+    statSync: ((...args: Parameters<typeof actual.statSync>) => { looked.at.push(String(args[0])); return actual.statSync(...args) }) as typeof actual.statSync,
+    realpathSync: Object.assign((...args: Parameters<typeof actual.realpathSync>) => { looked.at.push(String(args[0])); return actual.realpathSync(...args) },
+      { native: actual.realpathSync.native }),
   }
 })
 
@@ -303,6 +308,32 @@ describe('profileHome', () => {
     expect(claudeHomeListed(join(own, '..', '..', 'elsewhere'), machineId, options)).toBe(false)
     expect(claudeHomeListed(home, machineId, options)).toBe(false)
     expect(claudeHomeListed(join(home, 'not-listed'), machineId, options)).toBe(false)
+  })
+
+  // One on a volume that is gone would hold the core for as long as the system waits for it, whichever home was asked for.
+  it('looks at the home asked about alone, never at another linked or found one', async () => {
+    const { claudeHomeListed, linkClaudeProfile } = await loadModule()
+    const linked = join(home, 'linked'), other = join(home, 'other'), found = join(home, '.claude-found'), inherited = join(home, 'inherited')
+    for (const folder of [linked, other, found, inherited]) account(folder, {})
+    for (const folder of [linked, other]) linkClaudeProfile(folder, machineId)
+    const options = { home, environment: { CLAUDE_CONFIG_DIR: inherited } }
+    for (const [asked, listed] of [[linked, true], [found, true], [inherited, true], [join(home, 'not-listed'), false]] as const) {
+      looked.at = []
+      expect(claudeHomeListed(asked, machineId, options), asked).toBe(listed)
+      expect([linked, other, found, inherited].filter((folder) => folder !== asked && looked.at.some((path) => path.startsWith(folder))), asked).toEqual([])
+    }
+  })
+
+  it('takes no linked or found claudeHome that is gone, holds no Claude files or is the machine\'s own home, nor a link to a listed one', async () => {
+    const { claudeHomeListed, linkClaudeProfile } = await loadModule()
+    const work = join(home, 'work'), gone = join(home, 'gone'), bare = join(home, '.claude-bare'), self = join(home, 'self'), alias = join(home, 'alias')
+    for (const folder of [work, gone]) { account(folder, {}); linkClaudeProfile(folder, machineId) }
+    rmSync(gone, { recursive: true, force: true })
+    mkdirSync(bare)
+    symlinkSync(home, self, 'junction'); linkClaudeProfile(self, machineId)
+    symlinkSync(work, alias, 'junction')
+    for (const refused of [gone, bare, self, alias]) expect(claudeHomeListed(refused, machineId, { home, environment: {} }), refused).toBe(false)
+    expect(claudeHomeListed(work, machineId, { home, environment: {} })).toBe(true)
   })
 })
 
