@@ -295,6 +295,18 @@ describe('PtyHostBackend pane records', () => {
     expect(backend.known({ ...PANE, paneId: '%7' })).toBeUndefined()
   })
 
+  // The host sends these for every pane, viewed or not: what stands in for output a client would have seen (#5674).
+  it('tells onPaneEvent for an exit and a title notice of any pane', async () => {
+    const { backend, emit } = await ready({ create: { state: 'ok', value: { pane: '%1' } } })
+    const told = vi.fn()
+    backend.onPaneEvent = told
+    await backend.create({ command: ['sh'] })
+    emit({ event: 'exit', pane: '%1', status: 0 })
+    emit({ event: 'exit', pane: '%7', status: 0 })
+    emit({ event: 'title', pane: '%7', title: 't' })
+    expect(told).toHaveBeenCalledTimes(3)
+  })
+
   it('a release the harness changed before sends nothing', async () => {
     const { backend, calls } = await ready()
     await backend.releaseHold(PANE, () => false)

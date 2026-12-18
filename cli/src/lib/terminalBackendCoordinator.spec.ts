@@ -320,6 +320,41 @@ describe('TerminalBackendCoordinator', () => {
     expect(submit.mock.calls.map((call) => (call as unknown[])[2])).toEqual([options, options, options])
   })
 
+  // What Harness types can start or stop an engine in a pane nobody views: discovery looks within 5 s (#5674).
+  it('tells onWrite before each write it dispatches, and not for a read', async () => {
+    const log: string[] = []
+    const dispatched = (op: string) => vi.fn(async () => {
+      log.push(op)
+      return { state: 'succeeded' as const, dispatch: 'executed' as const }
+    })
+    const terminal = backend('tmux:default', dispatched('submit'))
+    terminal.typeLiteral = dispatched('type')
+    terminal.sendKey = dispatched('key')
+    terminal.capture = vi.fn(async () => ({ state: 'succeeded' as const, value: 'screen' }))
+    const coordinator = new TerminalBackendCoordinator([terminal], ['tmux'], { onWrite: () => log.push('told') })
+    const current = session()
+    const acquired = await coordinator.acquireLease(current)
+    if (acquired.state !== 'succeeded') throw new Error('no lease')
+
+    await coordinator.capture(current)
+    await coordinator.captureLease(acquired.value)
+    await coordinator.validateLease(acquired.value, current)
+    expect(log).toEqual([])
+
+    await coordinator.submitText(current, 'hello')
+    await coordinator.typeLiteral(current, 'hello')
+    await coordinator.sendKey(current, 'enter')
+    await coordinator.sendLegacyKey(current, 'Enter')
+    await coordinator.typeLiteralLease(acquired.value, 'hello')
+    await coordinator.submitTextLease(acquired.value, 'hello')
+    await coordinator.submitTextForLease(current, acquired.value, 'hello')
+    await coordinator.sendLegacyKeyLease(acquired.value, 'Enter')
+    expect(log).toEqual([
+      'told', 'submit', 'told', 'type', 'told', 'key', 'told', 'key',
+      'told', 'type', 'told', 'submit', 'told', 'submit', 'told', 'key',
+    ])
+  })
+
   it('keeps an active lease valid when the backends are replaced by the same instance', async () => {
     const tmuxBackend = backend('tmux:default', vi.fn())
     const coordinator = new TerminalBackendCoordinator([tmuxBackend], ['tmux'])
