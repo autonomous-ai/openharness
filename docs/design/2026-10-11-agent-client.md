@@ -404,9 +404,11 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     could not tell, and each close as any other, `the harness that started it on another computer was closed`.
     For the person's close, by kind and count only, no names and no ids:
     `[messages] children: 3 here, 1 away, 0 not asked` once a warning, `[messages] keep_children: only, 2 here, 1 not
-    kept` (or `all`) once a choice, `[agent-cleanup] kept 3 as the person's` for a cascade that kept some, and
-    `[agent-cleanup] could not read which harnesses the person kept; closed none` for one that could not read the kept
-    file and tries again; the apps log `children: all`, `only` or `cancel` once a warning, and `children ask: <kind>`
+    kept` (or `all`) once a choice, `[agent-cleanup] kept 3 as the person's` for a cascade that kept some,
+    `[agent-cleanup] could not forget which harnesses the person kept: <kind>` for one that kept them but could not
+    take the entries it used out of the kept file (they lapse within 24 hours), and `[agent-cleanup] could not read
+    which harnesses the person kept; closed none` once, for one that could not read the kept file at any of its tries;
+    the apps log `children: all`, `only` or `cancel` once a warning, and `children ask: <kind>`
     (`old`, `unavailable`, `timeout`, `error`) for an ask that failed. `harness close` keeps no log: the person sees its
     outcome.
   - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
