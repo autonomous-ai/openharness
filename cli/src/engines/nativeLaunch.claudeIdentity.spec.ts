@@ -70,3 +70,26 @@ it('asks no version of another engine', async () => {
   await inspectNativeLaunch('codex', { permissionMode: 'auto' })
   expect(fixture.calls).not.toContainEqual(['--version'])
 })
+
+// The account screen Claude Code shows for a conversation of another account (2.1.351): answered already for one
+// Harness moved to another home, and asked as ever for any other.
+it.each([['the default home', null], ['a named home', '/fixture/home-a']])('marks the launch of a conversation that belongs to %s and runs in another', async (_from, claudeConversationHome) => {
+  fixture.version = '2.1.351 (Claude Code)\n'
+  const { inspectNativeLaunch } = await import('./nativeLaunch.js')
+  const result = await inspectNativeLaunch('claude', { claudeHome: '/fixture/home-b', claudeConversationHome })
+  if (!result.ok) throw Error(result.detail)
+  expect(result.launch.movedConversation).toEqual({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
+  // `environment` holds locations, and stays with the pane after the launch.
+  expect(result.launch.environment).toEqual({ HOME: '/fixture/home', PATH: '/fixture/bin', CLAUDE_CONFIG_DIR: '/fixture/home-b' })
+})
+
+it('marks no launch without it, and no other engine\'s with it', async () => {
+  fixture.version = '2.1.351 (Claude Code)\n'
+  const { inspectNativeLaunch } = await import('./nativeLaunch.js')
+  for (const [engine, source] of [['claude', { claudeHome: '/fixture/home-b' }], ['codex', { claudeConversationHome: null }]] as const) {
+    const result = await inspectNativeLaunch(engine, source)
+    if (!result.ok) throw Error(result.detail)
+    expect(result.launch).not.toHaveProperty('movedConversation')
+    expect(JSON.stringify(result.launch.environment)).not.toContain('ACCOUNT_DIALOG')
+  }
+})

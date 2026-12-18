@@ -791,6 +791,30 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
     expect(engineLaunchEnv('claude', native, 'darwin')).toBeUndefined()
   })
 
+  describe('a conversation moved to another home (nativeLaunch.ts `movedConversation`)', () => {
+    const own: NativeLaunch = { token: '0f0e0d0c-0b0a-4908-8706-050403020100', opencodeMajor: null,
+      environment: { CLAUDE_CONFIG_DIR: '/homes/b' }, proofs: [],
+      current: () => true, prepareHooks: async () => true, permission: async () => 'supported' }
+    const moved: NativeLaunch = { ...own, movedConversation: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } }
+
+    it.runIf(process.platform !== 'win32')('has its variable exported once by the launch script, after the home, and nothing else changes', () => {
+      const script = (native: NativeLaunch): string => launchScriptOf(buildEngineLaunchArgv('claude', { native, resumeSessionId: 'abc' }, '/bin/zsh'))
+      const home = "export CLAUDE_CONFIG_DIR='/homes/b'\n", line = "export CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG='1'\n"
+      expect(script(moved).split(line)).toHaveLength(2)
+      expect(script(moved)).toContain(home + line)
+      // A launch without the mark is the same bytes without that line: it neither sets nor clears the person's own.
+      expect(script(own)).toBe(script(moved).replace(line, ''))
+      expect(script(own)).not.toContain('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG')
+    })
+
+    it('has it in the pane\'s environment on Windows, where no script exports it', () => {
+      const marker = { [NATIVE_LAUNCH_MARKER]: own.token }
+      expect(engineLaunchEnv('claude', moved, 'win32', {})).toEqual({ ...marker, CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
+      expect(engineLaunchEnv('claude', own, 'win32', {})).toEqual(marker)
+      for (const platform of ['darwin', 'linux'] as const) expect(engineLaunchEnv('claude', moved, platform, {})).toBeUndefined()
+    })
+  })
+
   describe('on Windows, which has no POSIX shell (lib/windows/engineStart.ts)', () => {
     const POSIX_ONLY = /^(?:\/bin\/(?:sh|dash|bash|zsh)|\/usr\/bin\/env)$/
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
