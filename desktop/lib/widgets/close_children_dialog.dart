@@ -303,67 +303,71 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
       inputFocus: _keys,
       accept: () => unawaited(_closeAll()),
       cancel: _cancel,
-      child: DesktopPromptSurface(
-        body: DesktopPromptScrollBody(
-          controller: _body,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                single
-                    ? 'Close ${widget.parents.single.$2.displayName}?'
-                    : 'Close ${widget.parents.length} harnesses?',
-                style: DesktopChrome.heading(),
-              ),
-              if (line.isNotEmpty) ...[
-                const SizedBox(height: DesktopChrome.groupGap),
-                Text(line, style: DesktopChrome.text(size: 13)),
-              ],
-              for (final computer in total.notAsked) ...[
-                const SizedBox(height: 8),
+      // A click outside is a Cancel too: held with it.
+      child: PopScope(
+        canPop: !_busy,
+        child: DesktopPromptSurface(
+          body: DesktopPromptScrollBody(
+            controller: _body,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
                 Text(
-                  notAnsweredLine(computer.name),
-                  style: DesktopChrome.text(
-                    size: 13,
-                    color: DesktopChrome.muted,
+                  single
+                      ? 'Close ${widget.parents.single.$2.displayName}?'
+                      : 'Close ${widget.parents.length} harnesses?',
+                  style: DesktopChrome.heading(),
+                ),
+                if (line.isNotEmpty) ...[
+                  const SizedBox(height: DesktopChrome.groupGap),
+                  Text(line, style: DesktopChrome.text(size: 13)),
+                ],
+                for (final computer in total.notAsked) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    notAnsweredLine(computer.name),
+                    style: DesktopChrome.text(
+                      size: 13,
+                      color: DesktopChrome.muted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          footer: _error == null
+              ? null
+              : Semantics(
+                  liveRegion: true,
+                  child: DesktopPromptMessage(
+                    _error!,
+                    color: Theme.of(context).colorScheme.error,
                   ),
                 ),
-              ],
-            ],
-          ),
-        ),
-        footer: _error == null
-            ? null
-            : Semantics(
-                liveRegion: true,
-                child: DesktopPromptMessage(
-                  _error!,
-                  color: Theme.of(context).colorScheme.error,
-                ),
+          actions: [
+            Tooltip(
+              message:
+                  'Cancel · ${terminalPromptHint(context, 'picker.cancel', 'esc')}',
+              child: TextButton(
+                onPressed: _busy ? null : _cancel,
+                child: const Text('Cancel'),
               ),
-        actions: [
-          Tooltip(
-            message:
-                'Cancel · ${terminalPromptHint(context, 'picker.cancel', 'esc')}',
-            child: TextButton(
-              onPressed: _busy ? null : _cancel,
-              child: const Text('Cancel'),
             ),
-          ),
-          TextButton(
-            onPressed: _busy ? null : () => unawaited(_only()),
-            child: Text(onlyLabel),
-          ),
-          Tooltip(
-            message:
-                'Close all · ${terminalPromptHint(context, 'picker.accept', 'enter')}',
-            child: FilledButton(
-              onPressed: _busy ? null : () => unawaited(_closeAll()),
-              style: grid.dangerButtonStyle(),
-              child: const Text('Close all'),
+            TextButton(
+              onPressed: _busy ? null : () => unawaited(_only()),
+              child: Text(onlyLabel),
             ),
-          ),
-        ],
+            Tooltip(
+              message:
+                  'Close all · ${terminalPromptHint(context, 'picker.accept', 'enter')}',
+              child: FilledButton(
+                onPressed: _busy ? null : () => unawaited(_closeAll()),
+                style: grid.dangerButtonStyle(),
+                child: const Text('Close all'),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
