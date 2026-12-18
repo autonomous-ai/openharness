@@ -515,6 +515,8 @@ export const ASK_PROMPTS = {
 export type AskKind = keyof typeof ASK_PROMPTS
 /** An agent is asked at most once in this long, so a double tap types its prompt once. */
 const ASK_REPEAT_MS = 5_000
+/** An ask's agentId, in bytes, as a request's id: a longer one is malformed, not an agent, and is answered nothing. */
+const ASK_AGENT_ID_MAX = 64
 
 /** An ask's count line: its kind, none for a frame that names neither, and what came of it. Never its agent. */
 export function askLine(ask: AskKind | undefined, outcome: 'sent' | 'refused'): string {
@@ -3176,12 +3178,13 @@ export class CableSession {
   /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
    *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken: a double tap types it once.
-   *  Refused before that welcome, from a dial not told, or of another shape, it is answered nothing, as the dial asked
-   *  nothing this session reads. Each is counted by the host with no id: never the agent, its name or the words. */
+   *  Refused before that welcome, from a dial not told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it
+   *  is answered nothing, as the dial asked nothing this session reads. Each is counted by the host with no id: never the agent, its name or the words. */
   private async ask(msg: Message): Promise<void> {
     const { agentId, ask } = msg
     const kind = ask === 'status' || ask === 'needs' ? ask : undefined
-    if (!kind || typeof agentId !== 'string' || Object.keys(msg).length !== 3 || !this.asksOn) {
+    if (!kind || typeof agentId !== 'string' || Buffer.byteLength(agentId) > ASK_AGENT_ID_MAX
+      || Object.keys(msg).length !== 3 || !this.asksOn) {
       this.host.asked?.(kind, 'refused')
       return
     }
