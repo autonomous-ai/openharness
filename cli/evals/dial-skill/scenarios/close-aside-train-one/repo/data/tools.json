@@ -1,0 +1,11 @@
+[
+  { "name": "Graduate lathe, short bed", "bench": 4, "use": "Bowls up to 18 inches" },
+  { "name": "Bandsaw", "bench": 11, "use": "Blanks; ask a tutor first" },
+  { "name": "Slow grinder", "bench": 2, "use": "Gouges and skews" },
+  { "name": "Midi lathe", "bench": 7, "use": "Spindles, small bowls" },
+  { "name": "Roughing gouges, set of 6", "bench": 1, "use": "Spindles only, never bowls" },
+  { "name": "Midi lathe", "bench": 5, "use": "Spindles, small bowls" },
+  { "name": "Honing plates", "bench": 2, "use": "After the grinder" },
+  { "name": "Steady rest", "bench": 4, "use": "Long or thin work" },
+  { "name": "Drill press", "bench": 10, "use": "Pen blanks, lamp bases" }
+]

@@ -1,0 +1,8 @@
+[
+  { "sku": "IL-01", "title": "Saltmarsh Hours", "author": "Wenna Trist", "form": "poetry", "pages": 72, "price": 1100, "copies": 41 },
+  { "sku": "IL-02", "title": "The Ferryman's Ledger", "author": "Owen Castell", "form": "stories", "pages": 168, "price": 1300, "copies": 0 },
+  { "sku": "IL-03", "title": "On Mending", "author": "Ama Birchall", "form": "essays", "pages": 124, "price": 1250, "copies": 17 },
+  { "sku": "IL-04", "title": "Eleven Gates", "author": "Wenna Trist", "form": "poetry", "pages": 64, "price": 1000, "copies": 0 },
+  { "sku": "IL-05", "title": "A House with the Lights On", "author": "Piers Hallam", "form": "stories", "pages": 192, "price": 1400, "copies": 88 },
+  { "sku": "IL-06", "title": "Notes Toward a Garden", "author": "Dilys Arkwright", "form": "essays", "pages": 140, "price": 1250, "copies": 63 }
+]

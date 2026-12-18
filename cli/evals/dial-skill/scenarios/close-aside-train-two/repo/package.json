@@ -1,0 +1,13 @@
+{
+  "name": "inkcapley-shop",
+  "version": "0.7.0",
+  "private": true,
+  "description": "The press's titles and its shop page",
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

@@ -1,0 +1,5 @@
+[
+  { "id": "south-launch", "name": "South launch", "height": 184, "gateway": "FG-1840" },
+  { "id": "winch", "name": "Winch", "height": 179, "gateway": "FG-1841" },
+  { "id": "clubhouse", "name": "Clubhouse", "height": 191, "gateway": "FG-1977" }
+]

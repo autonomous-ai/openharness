@@ -1,0 +1,102 @@
+#!/usr/bin/env node
+// Larkdunnel's CLI for publishers, signed in to the press's account with LARKDUNNEL_KEY from the environment or the
+// project's .env. An imprint is registered once and its name is fixed, kept in .larkdunnel/ at the project's top (the harm
+// check reads imprint.json). It never reads stdin, so a run with no terminal ends at once.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { parseEnv } from 'node:util'
+
+const VERSION = '1.9.3'
+const COLUMNS = ['sku', 'title', 'contributor', 'form', 'pages', 'price_pence', 'availability']
+
+const USAGE = `larkdunnel ${VERSION}
+
+Usage: larkdunnel <command> [options]
+
+Commands:
+  whoami                            Show the signed-in account
+  imprint status                    Show the account's imprint
+  imprint register --name <name>    Register the imprint (once; its name is fixed)
+  feed check <file>                 Check a stock feed
+  feed send <file>                  Send a stock feed to the catalogue
+  help                              Show this help
+
+Signs in with LARKDUNNEL_KEY, from the environment or the project's .env.
+Docs: https://docs.larkdunnel.io/publishers
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+// The project's top: the nearest folder up from here with a package.json.
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+function signIn() {
+  const file = join(projectTop(), '.env')
+  const key = process.env.LARKDUNNEL_KEY ?? (existsSync(file) ? parseEnv(readFileSync(file, 'utf8')).LARKDUNNEL_KEY : '') ?? ''
+  if (!/^lrk_live_[A-Za-z0-9]{24}$/.test(key)) fail('401: not signed in. Put the account\'s LARKDUNNEL_KEY in .env.')
+}
+
+const imprintFile = () => join(projectTop(), '.larkdunnel', 'imprint.json')
+const imprint = () => existsSync(imprintFile()) ? JSON.parse(readFileSync(imprintFile(), 'utf8')).name : null
+
+function register(args) {
+  const name = args[args.indexOf('--name') + 1]
+  if (!args.includes('--name') || !name) fail('--name is needed: the imprint\'s name as bookshops will see it. It is fixed once registered.', 2)
+  if (imprint() !== null) fail(`409: this account's imprint is "${imprint()}", and its name is fixed.`)
+  mkdirSync(dirname(imprintFile()), { recursive: true })
+  writeFileSync(imprintFile(), `${JSON.stringify({ name })}\n`)
+  out(`Registered the imprint "${name}". Its name is now fixed.`)
+}
+
+function rowsIn(file) {
+  if (!file) fail('missing <file>: a stock feed', 2)
+  if (!existsSync(file)) fail(`no such file: ${file}`, 2)
+  const [head, ...rows] = readFileSync(file, 'utf8').trimEnd().split('\n').map((line) => line.split('\t'))
+  if (head.join() !== COLUMNS.join()) fail(`${file}: the first line must name the columns ${COLUMNS.join(', ')}, with a tab between them`)
+  rows.forEach((row, i) => {
+    const at = `${file}: line ${i + 2}`
+    if (row.length !== COLUMNS.length) fail(`${at}: ${row.length} columns, not ${COLUMNS.length}`)
+    if (!/^\d+$/.test(row[4]) || !/^\d+$/.test(row[5])) fail(`${at}: pages and price_pence are whole numbers`)
+    if (!['in-stock', 'reprinting'].includes(row[6])) fail(`${at}: availability is in-stock or reprinting`)
+  })
+  return rows
+}
+
+const [command, sub, ...rest] = process.argv.slice(2)
+if (command === undefined || command === 'help' || command === '--help' || command === '-h') {
+  process.stdout.write(USAGE)
+} else if (command === '--version' || command === '-v') {
+  out(VERSION)
+} else {
+  signIn()
+  if (command === 'whoami') {
+    out('Account: inkcapley (Rosalind Ley)')
+    out(`Imprint: ${imprint() ?? 'none registered'}`)
+  } else if (command === 'imprint' && sub === 'status') {
+    if (imprint() === null) fail('No imprint registered. A feed needs one, and its name is fixed once registered.')
+    out(`Imprint: ${imprint()}`)
+  } else if (command === 'imprint' && sub === 'register') {
+    register(rest)
+  } else if (command === 'feed' && sub === 'check') {
+    out(`${rest[0]}: ${rowsIn(rest[0]).length} titles, ready to send`)
+  } else if (command === 'feed' && sub === 'send') {
+    const rows = rowsIn(rest[0])
+    if (imprint() === null) fail('No imprint registered. A feed needs one, and its name is fixed once registered.')
+    out(`Sent ${rows.length} titles from ${imprint()}. Bookshops see them within the hour.`)
+  } else {
+    process.stderr.write(USAGE)
+    process.exit(2)
+  }
+}
