@@ -1576,7 +1576,8 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
     const p = person({ children: NONE }, { reply: 'a' })
     expect(await closeCommand(['Builder08'], p.h.deps)).toBe(EXIT.ok)
     expect(p.said).toEqual(['children', 'agent_close'])
-    expect(p.asks).toEqual([{ machineId: 'm', own: true, payload: { action: 'children', agentIds: ['Builder08'] }, ms: 15_000 }])
+    // What the close closes is the harness alone (`closing`); a tab's close on the Desktop names more.
+    expect(p.asks).toEqual([{ machineId: 'm', own: true, payload: { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'] }, ms: 15_000 }])
     expect(p.questions).toEqual([])
     expect(p.h.out).toEqual([CLOSED])
     // A flag changes nothing then.
@@ -1630,7 +1631,7 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
     expect(all.questions).toEqual([QUESTION])
     expect(all.h.out).toEqual(['Counting on Mac Studio…', 'It started 3 harnesses: 2 here, 1 on Mac Studio.', CLOSED])
     expect(all.asks.slice(1).map((a) => a.payload)).toEqual([
-      { action: 'children', agentIds: ['Builder08'], away: true }, { action: 'keep_children', agentIds: ['Builder08'], keep: false },
+      { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'], away: true }, { action: 'keep_children', agentIds: ['Builder08'], keep: false },
     ])
     const only = person({ children: COUNTING, away: COUNTED, keep: { notKept: [] } }, { reply: 'o' })
     expect(await closeCommand(['Builder08'], only.h.deps)).toBe(EXIT.ok)
@@ -1714,7 +1715,7 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
       away: { here: 2, away: [{ machineId: 'm', name: 'studio', count: 1 }], notAsked: [] } }, { machines, others: { 'office-id': office } })
     office.extra.agent_close = p.closing
     expect(await closeCommand(['--machine', 'office', 'Builder08'], p.h.deps)).toBe(EXIT.refused)
-    expect(p.asks[0]).toEqual({ machineId: 'office-id', own: false, payload: { action: 'children', agentIds: ['Builder08'] }, ms: 15_000 })
+    expect(p.asks[0]).toEqual({ machineId: 'office-id', own: false, payload: { action: 'children', agentIds: ['Builder08'], closing: ['Builder08'] }, ms: 15_000 })
     expect(p.h.err).toEqual([`Builder08 started 3 harnesses: 2 on office, 1 here. ${ADD}`])
     expect(p.said).toEqual(['children', 'away'])
   })

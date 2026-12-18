@@ -177,6 +177,22 @@ describe('children: what a closing agent started, here and on each other compute
     expect([m2.length, m2[0], m2[63]]).toEqual([64, 'c110', 'c47'])
   })
 
+  it('counts no child the close closes too, here or on another computer, of the first 128 closing', async () => {
+    const ask = vi.fn(async () => ({ live: ['k1', 'k2'] }))
+    const { children } = make({ ask })
+    // A tab closed with lead: kidHere, k1 on m2 and k3 on m3 close with it.
+    const closing = ['lead', 'kidHere', 'k1', 'k3']
+    expect(await children({ agentIds: ['lead'], closing }, PERSON))
+      .toEqual({ here: 1, away: [{ machineId: 'm2', name: 'Mac Studio', count: null }], notAsked: [] })
+    expect(await children({ agentIds: ['lead'], closing, away: true }, PERSON))
+      .toEqual({ here: 1, away: [{ machineId: 'm2', name: 'Mac Studio', count: 1 }], notAsked: [] })
+    // m2 is asked of k2 alone, so an older computer counts no closing one either; m3 is not asked.
+    expect(ask.mock.calls).toEqual([['m2', { action: 'children_live', from: { machineId: 'm1', agentIds: ['lead'] }, agentIds: ['k2'] }, 4_000]])
+    const fillers = Array.from({ length: 128 }, (_, i) => `f${i}`)
+    expect((await children({ agentIds: ['lead'], closing: [...fillers, 'kidHere'] }, PERSON)).here).toBe(2)
+    await expect(children({ agentIds: ['lead'], closing: 'kidHere' }, PERSON)).rejects.toMatchObject({ code: 'INVALID_RECORD' })
+  })
+
   it('refuses one who is not the person', async () => {
     const { children } = make()
     for (const asker of [GUEST, RELAY_ONLY]) {
