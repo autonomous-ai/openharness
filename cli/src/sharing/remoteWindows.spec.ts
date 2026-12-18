@@ -949,6 +949,15 @@ describe("a window's chat budget", () => {
     expect(told).toEqual([])
   })
 
+  it('keeps the agent read before when a read names no valid agent', async () => {
+    const { sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    await windows.frame('c1', { type: CHAT_READ, payload: { requestId: 'read2', agentId: 42 } })
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    vi.advanceTimersByTime(60_000)
+    expect(gaps('c1')).toEqual([['c1', 'observer_chat_gap', { agentId: 'a1' }]])
+  })
+
   it("passes no chat frame before the window's open is answered", async () => {
     const asked = windows.open('c1', open('r1'), owner)
     openings[0].sink.sendFrame(connected(false))
