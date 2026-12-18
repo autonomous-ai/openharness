@@ -285,7 +285,7 @@ describe('stage', () => {
   it("starts none of git's background upkeep, by its own commits, the agent's or a push to its origin", () => {
     for (const s of [fixture(true), { ...fixture(true), author: { name: 'Mara Lind', email: 'mara@example.com' } }]) {
       const st = staging('claude', { skill: true }, s)
-      expect(execFileSync('/usr/bin/git', ['config', '--get', 'maintenance.auto'], { cwd: st.repo, env: st.env, encoding: 'utf8' })).toBe('false\n')
+      expect(git(st, 'config', '--get', 'maintenance.auto')).toBe('false\n')
     }
   })
 
