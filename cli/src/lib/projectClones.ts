@@ -106,6 +106,9 @@ function took(ms: number): { bucket: string; words: string } {
 }
 
 const cancelledError = () => new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
+/** A clone the service's stop ended: not the person's Cancel, which closes its pane, but a failure to retry (#5664 review
+ *  M1). The core reads this code as its own "did not answer" (core/workspacesLink.ts). */
+const restartedError = () => new ProjectFolderError('SERVICE_UNAVAILABLE', 'Harness restarted while cloning. Retry.')
 
 export function createProjectClones(deps: {
   run: (job: CloneJob, progress: (update: CloneProgressUpdate) => void) => CloneRun
@@ -183,13 +186,13 @@ export function createProjectClones(deps: {
       count('clone_ok'); count(`clone_ok_${duration.bucket}`); count(`clone_via_${outcome.ok.via}`)
       log(`[project] clone ok over ${outcome.ok.via === 'alias' ? 'ssh alias' : outcome.ok.via} in ${duration.words}`)
       entry.resolve({ cwd: outcome.ok.cwd, ...(outcome.ok.alias ? { alias: outcome.ok.alias } : {}) })
-    } else if (entry.cancelling) {
+    } else if (entry.cancelling && !stopped) {
       entry.phase = 'cancelled'
       count('clone_cancelled')
       log('[project] clone cancelled')
       entry.reject(cancelledError())
     } else {
-      const error = outcome.error instanceof ProjectFolderError ? outcome.error
+      const error = stopped ? restartedError() : outcome.error instanceof ProjectFolderError ? outcome.error
         : new ProjectFolderError('CLONE_FAILED', 'Could not clone the repository. Check the URL and connection, then retry.')
       const kind = failureKind(error)
       entry.phase = 'failed'
@@ -291,7 +294,7 @@ export function createProjectClones(deps: {
     /** The folder [job] clones into, once its clone ends: this start's clone, or the one already running there. */
     async prepare(job: CloneJob): Promise<Outcome> {
       await ready
-      if (stopped) throw cancelledError()
+      if (stopped) throw restartedError()
       return admit(job)
     },
 
@@ -319,7 +322,7 @@ export function createProjectClones(deps: {
 
     cancel,
 
-    /** The service stopping: every clone cancelled, every watch answered. */
+    /** The service stopping: every clone stopped and failed SERVICE_UNAVAILABLE, every watch answered. */
     async stop(): Promise<void> {
       stopped = true
       await Promise.all([...clones.keys()].map(cancel))
