@@ -121,6 +121,11 @@ class SharedWindow {
   String? get endedText => _endedText;
   String? _endedText;
 
+  /// The opens this window has had, counted: each is a new observer on the owner's machine, which follows a shared
+  /// agent's chat only from a read of its own (#5676).
+  int get opens => _opens;
+  int _opens = 0;
+
   /// When the carrying connection last heard from its computer: a terminal's open watchdog reads it.
   DateTime? get lastHeardAt => _conn?.lastHeardFromMachineAt;
 
@@ -359,6 +364,7 @@ class SharedWindow {
     _awayWaits = 0;
     // Anything but the computer's plain word that it may type reads.
     _mayType = grant.canWrite && !_writeRemoved && answer['readOnly'] == false;
+    _opens++;
     // A round ends once a computer carries it: should this one go, the others are worth asking again.
     _tried
       ..clear()

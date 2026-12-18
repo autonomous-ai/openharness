@@ -91,16 +91,25 @@ class ChatConversation extends ChangeNotifier {
 
   bool _disposed = false;
 
-  /// Moves on at each [forget]: a read that went out before it lands nowhere.
+  /// Moves on at each [forget] and each read of the newest page: a read that went out before it lands nowhere.
   int _generation = 0;
 
   /// Reads the newest page, once; a failed read can be asked again.
   Future<void> open() async {
     if (load == ChatLoad.loading || load == ChatLoad.loaded) return;
-    load = ChatLoad.loading;
+    await readNewest();
+  }
+
+  /// Reads the newest page, whatever was read before: the rows held stay until it lands, and it replaces them. A
+  /// shared agent's chat asks it at each open of its window, whose observer follows it only from a read of its own
+  /// and knows only the cursors it handed out.
+  Future<void> readNewest() async {
+    final generation = ++_generation;
+    // A page before an older cursor lands nowhere: this one brings its own.
+    loadingOlder = false;
+    if (load != ChatLoad.loaded) load = ChatLoad.loading;
     _held = [];
     _changed();
-    final generation = _generation;
     try {
       final page = await read(null);
       if (_disposed || generation != _generation) return;
@@ -128,7 +137,12 @@ class ChatConversation extends ChangeNotifier {
   /// Reads the page before the oldest one held, for a reader scrolled to the top.
   Future<void> loadOlder() async {
     final cursor = _oldestCursor;
-    if (!hasMore || cursor == null || loadingOlder || load != ChatLoad.loaded) {
+    // Not while the newest page is read again ([_held]): it brings a cursor of its own.
+    if (!hasMore ||
+        cursor == null ||
+        loadingOlder ||
+        load != ChatLoad.loaded ||
+        _held != null) {
       return;
     }
     loadingOlder = true;

@@ -10891,12 +10891,11 @@ class AppNotifier extends ChangeNotifier {
         } else {
           _reopenSharedPane(pane);
         }
-        // Its chat's read failed while the window was away: once more, now it can be asked.
         final agentId = pane.agentId;
         final chat = agentId == null
             ? null
             : chatConversations.sharedOf(pane.machineId, agentId);
-        if (chat?.load == ChatLoad.failed) unawaited(chat!.open());
+        if (chat != null) _followSharedChat(window, chat);
       case SharedWindowStatus.ended:
         terminal?.transportLost(window.endedText!);
         _dropSharedChat(pane);
@@ -11194,13 +11193,35 @@ class AppNotifier extends ChangeNotifier {
         window.status == SharedWindowStatus.ended) {
       return null;
     }
+    final held = chatConversations.sharedOf(pane.machineId, agentId);
+    if (held != null) return held;
     final engine = window.grant.engine;
-    return chatConversations.openShared(
+    final chat = chatConversations.openShared(
       pane.machineId,
       agentId,
       (before) => _readSharedChat(window, agentId, before),
       streamsText: engine == 'opencode' || engine == 'kilo',
     );
+    // Read as it opens, on this open if the window is live.
+    if (window.status == SharedWindowStatus.live) {
+      _sharedChatReadOn[chat] = window.opens;
+    }
+    return chat;
+  }
+
+  /// The open of its window ([SharedWindow.opens]) each shared chat last read its newest page on.
+  final _sharedChatReadOn = Expando<int>('sharedChatReadOn');
+
+  /// [chat]'s newest page read again as [window] opens again, whatever was read before: each open is a new observer on
+  /// the owner's machine, which follows the chat only from a read of its own and knows only the cursors it handed
+  /// out. A change on the same open (`WRITE_REMOVED`) reads nothing.
+  void _followSharedChat(SharedWindow window, ChatConversation chat) {
+    if (window.status != SharedWindowStatus.live ||
+        _sharedChatReadOn[chat] == window.opens) {
+      return;
+    }
+    _sharedChatReadOn[chat] = window.opens;
+    unawaited(chat.readNewest());
   }
 
   /// A page of [agentId]'s chat, asked of its owner through [window]. An owner's computer, or a
