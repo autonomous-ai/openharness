@@ -1339,6 +1339,49 @@ describe('owner authority and read-only observation', () => {
           expect(read(ken)).toEqual([pushed('c2')])
         })
 
+        // Where a window's Chat began is the grant's mark from then on: the guest's next window begins there too.
+        it('saves where a push first meets the session on the grant at once, and the window goes on', async () => {
+          const ken = await readWithNoSession()
+          expect(await chatRead(ken)).toEqual([EMPTY])
+          await starts('c1')
+          expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+          read(ken)
+          await starts('c2')
+          expect(read(ken)).toEqual([pushed('c2')])
+          const [page] = await chatRead(await connect('ken@example.com', 'observer:again'))
+          expect(words(page.payload.events)).toEqual(of('c2'))
+        })
+
+        it('saves where a read first meets the session on the grant, and answers that read', async () => {
+          const ken = await readWithNoSession()
+          held = []
+          await request(ken, CHAT_READ, { requestId: 'read', agentId: 'agent' })
+          await vi.advanceTimersByTimeAsync(0)
+          // The read's mark, taken first, finds the session empty; its page finds the agent's first turn.
+          held.shift()!()
+          await vi.advanceTimersByTimeAsync(0)
+          add('c1')
+          release()
+          await vi.advanceTimersByTimeAsync(0)
+          expect(read(ken)).toEqual([EMPTY])
+          expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+          await starts('c2')
+          expect(read(ken)).toEqual([pushed('c2')])
+        })
+
+        // A window under a grant since removed and given again read under another grant: its mark is not the new one's.
+        it('saves nothing on a grant given afresh where a window of the old one began', async () => {
+          const ken = await readWithNoSession()
+          expect(await chatRead(ken)).toEqual([EMPTY])
+          store.revoke(ken.grant.id, 'machine', 'agent')
+          vi.setSystemTime(Date.now() + 1000)
+          const again = store.invite({ ...ken.grant, expiresAt: new Date(Date.now() + 86400_000).toISOString() })
+          // Given while the agent had no session again.
+          store.marked(again.id, again.expiresAt, { sessionId: null, cursor: null })
+          await starts('c1')
+          expect(markOf()).toEqual({ sessionId: null, cursor: null })
+        })
+
         it('goes on pushing the window that read first, once another window marks it', async () => {
           const ken = await readWithNoSession()
           expect(await chatRead(ken)).toEqual([EMPTY])
