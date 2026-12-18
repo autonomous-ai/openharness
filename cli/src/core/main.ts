@@ -2034,6 +2034,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     runtimeProfiles,
     watcher,
     stopHeartbeat,
+    refuseHeld: (agentId) => moveGate.refuseQueued(agentId),
     input,
     deviceInput,
     ended: agentEnded,

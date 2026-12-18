@@ -46,6 +46,8 @@ export interface ForgetDeps {
   runtimeProfiles: Pick<RuntimeProfileManager, 'forget'>
   watcher: Pick<Watcher, 'removeSession'>
   stopHeartbeat: (sessionId: string) => void
+  /** The gate that holds an agent's input while it restarts or moves: what waits there goes back to who sent it. */
+  refuseHeld?: (agentId: string) => Promise<void>
   input: Pick<SessionInputController, 'forget'>
   deviceInput: Pick<AutonomousDeviceInput, 'forget'>
   /** The agent no longer runs here: its DSH viewer and its browser let go (core/main.ts `agentEnded`). */
@@ -68,7 +70,7 @@ export interface ForgetOptions {
 
 export function createForgetSession({
   registry, stoppedAgents, syncRecapPool, normalizers, forgetAttach, turnStartedAt, prompts, neverFoldedHistory, replayedFirstTurn, relaunchMarks,
-  clearAgyIdleWatch, cursorDiscovery, runtimeProfiles, watcher, stopHeartbeat, input,
+  clearAgyIdleWatch, cursorDiscovery, runtimeProfiles, watcher, stopHeartbeat, refuseHeld, input,
   deviceInput, ended, mirror, clients, onRemoved, owners, shortTurns,
 }: ForgetDeps) {
   /** Release a mutable session binding, or remove the process-owned agent everywhere. */
@@ -137,6 +139,8 @@ export function createForgetSession({
       stopHeartbeat(sessionId)
       mirror.forget(sessionId)
     }
+    // First: forgotten, what was sent is dropped, and the gate has no one left to tell.
+    if (!opts.keepAgent) await refuseHeld?.(announceId)
     input.forget(announceId)
     deviceInput.forget(announceId)
     if (!opts.keepAgent) { ended(announceId); onRemoved?.(announceId); prompts.delete(announceId) }
