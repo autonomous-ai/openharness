@@ -45,8 +45,11 @@ export interface ReconcilePassDeps {
   sessions(): readonly RegisteredSession[]
   /** An agent's frame, as its sync sends it. */
   project(session: RegisteredSession): Promise<AgentFrame>
-  /** What the pass drains that no push carried: config files, transcripts to EOF, pane footers, titles. */
+  /** What the pass drains that no push carried: config files, transcripts to EOF, pane footers. */
   read(): Promise<void>
+  /** Asks for a discovery pass, which reads the titles and sends each name it changes. Nobody waits on it: it can fail,
+   *  or take as long as a tmux that hangs (#5674). */
+  look(): void
   /** Read once the reads are done: whether a (re)connect asked, while or before this pass ran, for every agent. */
   announceAll(): boolean
   /** Every agent, with its name, to the app and the dial (a client that reconnected needs them all). */
@@ -66,6 +69,7 @@ export async function reconcilePass(deps: ReconcilePassDeps): Promise<void> {
     Promise.resolve().then(() => deps.project(session)).then((frame) => JSON.stringify(frame), () => null)
   const before = new Map(await Promise.all(deps.sessions().map(async (session) => [session.agentId, await frameOf(session)] as const)))
   await deps.read()
+  deps.look()
   const sessions = deps.sessions()
   const after = await Promise.all(sessions.map(frameOf))
   // Asked once nothing is awaited any more: a (re)connect while this pass projected finds it running, and is

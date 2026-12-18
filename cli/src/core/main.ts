@@ -2803,9 +2803,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
           await watcher.pollAll()
           await Promise.all(registry.advertised().map(session => runtimeProfiles.capturePane(session, captureTerminal, 120, true)))
         })
-        // The titles, as a discovery pass reads them.
-        await agentReconciler.trigger()
       },
+      look: () => agentReconciler.nudge(),
       announceAll: () => {
         const all = reconcileNeedsDeviceAnnouncement
         reconcileNeedsDeviceAnnouncement = false
