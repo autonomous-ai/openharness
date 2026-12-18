@@ -584,6 +584,11 @@ void cable_link_replug(void)
     const usb_serial_jtag_pull_override_vals_t off = { .dp_pu = false, .dm_pu = false, .dp_pd = false, .dm_pd = false };
     usb_serial_jtag_ll_phy_enable_pull_override(&off);
     vTaskDelay(pdMS_TO_TICKS(REPLUG_LOW_MS));
+    // Back to the PHY's reset values before handing the pulls back: turning the override off keeps the bits as last
+    // written, and on the P4 a D+ pull-up left off is no device on the bus until a power-on, since a restart keeps
+    // them too (#5655).
+    const usb_serial_jtag_pull_override_vals_t on = { .dp_pu = true, .dm_pu = false, .dp_pd = false, .dm_pd = false };
+    usb_serial_jtag_ll_phy_enable_pull_override(&on);
     usb_serial_jtag_ll_phy_disable_pull_override();
 }
 
