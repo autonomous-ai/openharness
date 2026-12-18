@@ -231,16 +231,17 @@ describe('closing the harnesses a closed harness started', () => {
     expect(timed.closeStarted).toHaveBeenCalledTimes(CASCADE_TRIES)
   })
 
+  /** The cleanup on a core that cannot say at the refreshes [blind] says, which then lists none, as in the cleanup's own
+   *  process (services/agentCleanupProcess.ts). */
+  const blindAt = (sessions: RegisteredSession[], refuse: Record<string, AgentCloseResult>, blind: (refresh: number) => boolean) => {
+    let answers = true
+    let refreshes = 0
+    const t = setup(sessions, {}, { refuse, refresh: async () => (answers = !blind(++refreshes)) })
+    vi.mocked(t.core.agents.live).mockImplementation(() => (answers ? [...sessions] : []))
+    return t
+  }
+
   it('keeps one that would not close when the core cannot say at its retry, closes it at the next look, and else says it by count (#5693)', async () => {
-    /** The cleanup on a core that cannot say at the refreshes [blindAt] says, which then lists none, as in the
-     *  cleanup's own process (services/agentCleanupProcess.ts). */
-    const blindAt = (sessions: RegisteredSession[], refuse: Record<string, AgentCloseResult>, blind: (refresh: number) => boolean) => {
-      let answers = true
-      let refreshes = 0
-      const t = setup(sessions, {}, { refuse, refresh: async () => (answers = !blind(++refreshes)) })
-      vi.mocked(t.core.agents.live).mockImplementation(() => (answers ? [...sessions] : []))
-      return t
-    }
     const refuse: Record<string, AgentCloseResult> = { b: { error: 'CLOSE_FAILED' } }
     const back = blindAt([kid('a'), kid('b')], refuse, (refresh) => refresh === 2)
     back.stopped('lead')
@@ -265,6 +266,33 @@ describe('closing the harnesses a closed harness started', () => {
     expect(gone.closeStarted.mock.calls).toEqual([['a', 'now']])
     expect(gone.log.mock.calls).toEqual([
       ['[agent-cleanup] could not close 1 harness (the harness that started it was closed); the core did not say which harnesses live'],
+    ])
+  })
+
+  it('keeps a stop the core cannot say of at its first try for the next looks, closes there once it can, and else says it by count (#5693)', async () => {
+    // The core cannot say as the stop comes, and can at the next look.
+    const later = blindAt([kid('a')], {}, (refresh) => refresh === 1)
+    later.stopped('lead')
+    await settle()
+    expect(later.closeStarted).not.toHaveBeenCalled()
+    later.tick()!()
+    await settle()
+    expect(later.closeStarted.mock.calls).toEqual([['a', 'now']])
+    // Not within its tries: said once they are spent, by its starter as no harness was known, and not tried once it can.
+    let blind = true
+    const never = blindAt([kid('a')], {}, () => blind)
+    never.stopped('lead')
+    await settle()
+    for (let looks = 0; looks < 3; looks++) {
+      never.tick()!()
+      await settle()
+    }
+    blind = false
+    never.tick()!()
+    await settle()
+    expect(never.closeStarted).not.toHaveBeenCalled()
+    expect(never.log.mock.calls).toEqual([
+      ['[agent-cleanup] could not close what 1 stopped starter started (the harness that started it was closed); the core did not say which harnesses live'],
     ])
   })
 })
@@ -579,7 +607,7 @@ describe('closing what a starter on another computer started (#5693)', () => {
     expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now'], ['kid2', 'now']])
   })
 
-  it('marks nothing while the core cannot say, and closes once it can', async () => {
+  it('keeps a stop the core cannot say of for the next looks, closes by it there once it can, and else says it by count (#5693)', async () => {
     started(STOP - 5 * MIN, 'lead', 'kid1')
     let answers = false
     const t = setup([far('kid1')], {}, { refresh: async () => answers })
@@ -587,11 +615,27 @@ describe('closing what a starter on another computer started (#5693)', () => {
     t.fire()
     await settle()
     expect(t.closeStarted).not.toHaveBeenCalled()
-    // Nothing changed in the file since: the minute look passes again, as the last pass could not close by it.
     answers = true
     t.tick()!()
     await settle()
     expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    // Not within its tries: said once they are spent, by its starter as no harness was known, and not closed by once it
+    // can, as the file says nothing new.
+    let sees = false
+    const never = setup([far('kid1')], {}, { refresh: async () => sees })
+    never.fire()
+    await settle()
+    for (let looks = 0; looks < 3; looks++) {
+      never.tick()!()
+      await settle()
+    }
+    sees = true
+    never.tick()!()
+    await settle()
+    expect(never.closeStarted).not.toHaveBeenCalled()
+    expect(lines(never.log)).toEqual([
+      '[agent-cleanup] could not close what 1 stopped starter started (the harness that started it on another computer was closed); the core did not say which harnesses live',
+    ])
   })
 
   it('tries a close three times, then says it once', async () => {
@@ -871,33 +915,29 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     expect(lines(t.log).at(-1)).toBe('[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped')
   })
 
-  it('says an answer the core could not close by, and asks that computer again at the next look (#5693)', async () => {
+  it('keeps an answer the core could not close by for the next look, and closes by it there without asking again (#5693)', async () => {
     started(50, 'lead', 'kid1')
-    // The core cannot say which harnesses live from the first answer until the second ask.
+    // The core cannot say which harnesses live from the answer until the next look.
     let answers = true
     const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => {
-      answers = ask.mock.calls.length > 1
+      answers = false
       return { stopped: [{ agentId: 'lead', at: 100 }] }
     })
     const t = setup([far('kid1')], {}, { ask, refresh: async () => answers })
     await t.cleanup.onCoreReady()
     expect(t.closeStarted).not.toHaveBeenCalled()
+    answers = true
     t.tick()!()
     await settle()
-    expect(asks(ask)).toEqual([
-      ['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000],
-      ['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000],
-    ])
+    expect(ask).toHaveBeenCalledTimes(1)
     expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
     expect(lines(t.log)).toEqual([
       '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
-      '[agent-cleanup] closed nothing for 1 stopped starter; the core did not say which harnesses live',
-      '[agent-cleanup] asked 1 other computer again which starters stopped: 1 stopped',
       '[agent-cleanup] closed kid1: the harness that started it on another computer was closed. Its conversation is kept.',
     ])
   })
 
-  it('counts the stopped starters of an answer the core could not close by (#5693)', async () => {
+  it('says by count the stopped starters of an answer the core never could close by, once its tries are spent (#5693)', async () => {
     started(50, 'lead', 'kid1')
     started(60, 'lead2', 'kid2')
     // The core says which harnesses live for the start's ask, then no more.
@@ -908,10 +948,15 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     })
     const t = setup([far('kid1'), far('kid2')], {}, { ask, refresh: async () => answers })
     await t.cleanup.onCoreReady()
+    for (let looks = 0; looks < 3; looks++) {
+      t.tick()!()
+      await settle()
+    }
     expect(t.closeStarted).not.toHaveBeenCalled()
+    expect(ask).toHaveBeenCalledTimes(1)
     expect(lines(t.log)).toEqual([
       '[agent-cleanup] asked 1 other computer which starters stopped: 2 stopped',
-      '[agent-cleanup] closed nothing for 2 stopped starters; the core did not say which harnesses live',
+      '[agent-cleanup] could not close what 2 stopped starters started (the harness that started it on another computer was closed); the core did not say which harnesses live',
     ])
   })
 
