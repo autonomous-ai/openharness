@@ -6,7 +6,8 @@
  *   line by `powershell.exe -NoProfile -Command`. Both with no window.
  * - Codex's native child, which its npm wrapper starts, is this file again, so that its hooks run the same way.
  * - Each launch is noted as it starts, one JSON line in `starts` (the config's): who it is, and of its environment only the
- *   values of [NAMED] and the names of those that hold the folder [homes], the made-up homes'. No other value is written.
+ *   values of [NAMED] and the names of those whose value has the folder name of [homes], the made-up homes', however the
+ *   path to it is spelled. No other value is written.
  *
  * Off Windows the notes and the exec form are the same, and a hook's line still goes to `/bin/sh`.
  */
@@ -44,13 +45,20 @@ function hookProgram(line) {
 }
 
 function noteStart(engine, { starts, homes }) {
-  const names = Object.entries(process.env).filter(([, value]) => value.toLowerCase().includes(homes.toLowerCase())).map(([name]) => name)
+  const folder = basename(homes).toLowerCase()
+  const names = Object.entries(process.env).filter(([, value]) => value.toLowerCase().includes(folder)).map(([name]) => name)
   fs.writeFileSync(starts, `${JSON.stringify({ engine, pid: process.pid, args: process.argv.slice(2), cwd: process.cwd(),
     pane: process.env.HARNESS_PANE ?? process.env.TMUX_PANE ?? null,
     env: Object.fromEntries(NAMED.map((name) => [name, process.env[name] ?? null])), homeNames: names.sort() })}\n`, { flag: 'a' })
 }
 
-async function start(engine, config, native) {
+/** Codex names a moved home by its real path (fakeEngine.mjs), so the root it must be in is named the same way then: the two
+ *  differ where the way to the temporary folder goes through a link. */
+const rootAsCodexNamesIt = (engine, config) => engine === 'codex' && process.env.CODEX_HOME && process.env.CODEX_HOME !== config.codexHome
+  ? { ...config, root: fs.realpathSync(config.root) } : config
+
+async function start(engine, given, native) {
+  const config = rootAsCodexNamesIt(engine, given)
   const { readFileSync, appendFileSync } = fs, { spawn } = childProcess
   fs.readFileSync = (file, ...rest) => {
     const read = readFileSync(file, ...rest)

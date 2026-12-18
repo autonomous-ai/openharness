@@ -89,7 +89,7 @@ async function windowsBed(): Promise<HomeBed> {
         config = {
           port: 0, root, dataDir: join(profile, '.harness', 'data'), claudeProjectsDir: join(profile, '.claude', 'projects'),
           codexHome: join(profile, '.codex'), hookLog: join(root, 'fake-engine-hooks.log'),
-          starts: join(root, 'engine-starts'), homes: join(profile, 'homes'),
+          starts: join(root, 'engine-starts'), homes: join(profile, 'made-up-homes'),
         }
         mkdirSync(config.homes)
         writeFileSync(configFile, JSON.stringify(config))

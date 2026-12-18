@@ -8,7 +8,7 @@
  * the panes' screens and the daemon's log: the tester sends that back.
  */
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { expect, it, onTestFailed } from 'vitest'
 import { sid } from '../../src/lib/log.js'
@@ -22,7 +22,7 @@ type Row = Record<string, any>
 export interface NotedEngineConfig extends EngineConfig {
   /** The file each launch is noted in. */
   starts: string
-  /** The folder the made-up homes are in. */
+  /** The folder the made-up homes are in, with a name no other path has. */
   homes: string
 }
 
@@ -65,6 +65,10 @@ const homeVariable = (engine: HomeEngine) => engine === 'claude' ? 'CLAUDE_CONFI
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true } catch { return false } }
 const tail = (text: string, lines: number): string => text.split(/\r?\n/).slice(-lines).join('\n')
 const read = (file: string): string => existsSync(file) ? readFileSync(file, 'utf8') : ''
+
+/** [folder] as the file system names it: the daemon and Codex may name a home by its real path, and Windows has short names and
+ *  ignores case. Null for none. */
+const real = (folder: string | null | undefined): string | null => folder ? realpathSync.native(folder) : null
 
 /** One harness of [engine] on the default home A, and the home B it can go to. */
 class Check {
@@ -132,7 +136,8 @@ class Check {
     }, 30_000, 50)
   }
 
-  /** Copied as the accounts service copies it: once the daemon calls the harness idle. */
+  /** Copied as the accounts service copies it: once the daemon calls the harness idle. Every restart is asked after this: a hook
+   *  of the turn before can still be held, and a restart is refused until it is let go (SESSION_NOT_IDLE, `unknown`). */
   async copy(from: Home, to: Home): Promise<number> {
     const { sessionId, createdAt } = await this.row()
     let last: unknown
@@ -159,7 +164,7 @@ class Check {
     const row = await this.row()
     expect(row).toMatchObject({ id: this.agentId, sessionId: this.sessionId, status: 'active' })
     // The machine's default: Codex's row names it, Claude Code's does not.
-    expect(row[homeField(this.engine)] ?? null).toBe(at.home ?? (this.engine === 'codex' ? at.files : null))
+    expect(real(row[homeField(this.engine)])).toBe(real(at.home ?? (this.engine === 'codex' ? at.files : null)))
     await this.attached()
     return now
   }
@@ -168,14 +173,14 @@ class Check {
   homeIs(start: Start, at: Home): void {
     expect(start.env.CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG).toBe(this.engine === 'claude' ? '1' : null)
     if (at.home) {
-      expect(start.env[homeVariable(this.engine)]).toBe(at.home)
+      expect(real(start.env[homeVariable(this.engine)])).toBe(real(at.home))
       expect(start.homeNames).toEqual([homeVariable(this.engine)])
       return
     }
     expect(start.homeNames, 'variables that still hold a made-up home').toEqual([])
     // The daemon under test has a CODEX_HOME of its own, the default one, which its panes inherit: that or none.
     if (this.engine === 'claude') expect(start.env.CLAUDE_CONFIG_DIR).toBeNull()
-    else expect([null, at.files]).toContain(start.env.CODEX_HOME)
+    else expect([null, real(at.files)]).toContain(real(start.env.CODEX_HOME))
   }
 
   /** A message is answered on [at], and only there. */
@@ -204,8 +209,8 @@ export function homeRestartCases(engine: HomeEngine, on: () => HomeBed): void {
     m.step('the restart into B')
     const bytes = await m.copy(m.a, m.b)
     const there = await m.ask(m.b, bytes, randomUUID())
-    expect(there, JSON.stringify(there)).toMatchObject({ state: 'created', resumed: true,
-      agent: { id: m.agentId, sessionId: m.sessionId, [homeField(engine)]: m.b.home } })
+    expect(there, JSON.stringify(there)).toMatchObject({ state: 'created', resumed: true, agent: { id: m.agentId, sessionId: m.sessionId } })
+    expect(real(there.agent[homeField(engine)])).toBe(real(m.b.home))
     m.step('the engine on B')
     await m.runsOn(m.b, 2)
     expect(alive(first.pid)).toBe(false)
