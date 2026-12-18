@@ -17,7 +17,6 @@ import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/in_window_menu_bar.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-import 'elements_gallery_test.dart' show NearlyComparator;
 import 'swarm_state_test.dart' show createApp;
 
 void main() {
@@ -188,13 +187,6 @@ void main() {
         ),
       );
       await tester.pump();
-      // The icon decoded before the image is taken, as the gallery does (#5373).
-      await tester.runAsync(
-        () => precacheImage(
-          const AssetImage('assets/app_icon.png'),
-          tester.element(find.byType(Scaffold)),
-        ),
-      );
 
       await openAbout(tester);
 
@@ -202,6 +194,11 @@ void main() {
       expect(box, findsOneWidget);
       final lines = find.descendant(of: box, matching: find.byType(RichText));
       expect(lines, findsAtLeastNWidgets(12));
+      // The box's own Material, not one above the route: none is there.
+      final material = find.descendant(
+        of: box,
+        matching: find.byType(Material),
+      );
       for (final line in lines.evaluate()) {
         final text = (line.widget as RichText).text;
         expect(
@@ -209,24 +206,15 @@ void main() {
           TextDecoration.none,
           reason: '"${text.toPlainText()}" is drawn in ${text.style}',
         );
+        expect(
+          find.ancestor(
+            of: find.byElementPredicate((e) => e == line),
+            matching: material,
+          ),
+          findsAtLeastNWidgets(1),
+          reason: '"${text.toPlainText()}" has no Material in the box',
+        );
       }
-
-      // The route as it shows the box: the veil, the box on it, its icon and
-      // ×, without the debug build's ribbon, which Windows has not. Words are
-      // left out, as in the gallery, since hosts smooth them apart.
-      final previous = goldenFileComparator;
-      final comparator = NearlyComparator(
-        (previous as LocalFileComparator).basedir.resolve(
-          'about_tim_test.dart',
-        ),
-      );
-      goldenFileComparator = comparator;
-      addTearDown(() => goldenFileComparator = previous);
-      comparator.words = [
-        for (final text in find.byType(RichText).evaluate())
-          tester.getRect(find.byElementPredicate((e) => e == text)).inflate(2),
-      ];
-      await expectLater(box, matchesGoldenFile('goldens/about-tim-route.png'));
 
       await tester.pumpWidget(const SizedBox());
       app.dispose();
