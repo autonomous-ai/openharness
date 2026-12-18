@@ -214,7 +214,7 @@ export async function place(door: DeskDoor, puts: readonly Put[]): Promise<Added
 /** Where the harness [called] is now. [tab] is its tab as `tabWord` gives it, or `its tab`. */
 export function placedLine(added: Added, called: string, tab: string): string {
   switch (added.state) {
-    case 'added': return `The person sees it in ${tab}.`
+    case 'added': return `It is in ${tab}.`
     case 'full': return `${called} runs, but ${tab} filled meanwhile. It is in ⌘O.`
     case 'gone': return `${called} runs, but ${tab} was closed meanwhile. It is in ⌘O.`
     case 'shared': return `${called} runs, but ${tab} is shared with another account. It is in ⌘O.`

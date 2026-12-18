@@ -707,7 +707,7 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     // open it beside that one as well.
     const solo = await harness(A.d, String(out.tmuxPane), ['new', 'claude', 'kid', '--name', 'kid', '--tab', 'SOLO', '--', 'hello'])
     expect(solo.code, JSON.stringify(solo)).toBe(0)
-    expect(solo.out).toContain('The person sees it in "Solo".')
+    expect(solo.out).toContain('It is in "Solo".')
     const kid = await started('kid')
     expect(kid).toMatchObject({ startedBy: 'agent', parentAgentId: null })
     expect(await deskNow()).toEqual({ app: [lead.id], solo: [out.id, kid.id] })
@@ -724,7 +724,7 @@ describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('shared tabs across accou
     // From the lead, which is in that tab already, it opens there.
     const own = await harness(A.d, String(lead.tmuxPane), ['new', 'claude', 'mate', '--name', 'mate', '--tab', 'app', '--', 'hello'])
     expect(own.code, JSON.stringify(own)).toBe(0)
-    expect(own.out).toContain('The person sees it in "app".')
+    expect(own.out).toContain('It is in "app".')
     const mate = await started('mate')
     expect(await deskNow()).toEqual({ app: [lead.id, mate.id], solo: [out.id, kid.id] })
 

@@ -239,7 +239,7 @@ export function placedLine(added: Added, called: string, tab: string): string
 | `TABS_UNREADABLE` | `Harness could not read your tabs. Try again in a moment. Nothing was started.` Shares: `Harness could not tell whether "x" is shared with another account. Try again in a moment. Nothing was started.` |
 
 `placedLine`, with `called` the harness and `tab` the tab as `tabWord` gives it or `its tab`:
-added `The person sees it in "X".`; full `gpu runs, but "X" filled meanwhile. It is in ⌘O.`; gone
+added `It is in "X".`; full `gpu runs, but "X" filled meanwhile. It is in ⌘O.`; gone
 `gpu runs, but "X" was closed meanwhile. It is in ⌘O.`; failed `gpu runs, but Harness could not put it in "X". It is in ⌘O.`
 
 - [ ] **Step 1: The red tests** in `deskTab.spec.ts`, with a fake `fetch` as `settings.spec.ts` has, a fake `open`, and a door of
@@ -307,7 +307,7 @@ it('holds the number the backend holds', () => {
     `--json`: `{ ok: false, error, code: 'SPAWN_LIMIT', reason: 'TAB_FULL', next }`. At 127 it starts.
   - `opens it in the tab named, in any case`: `--tab SOLO`: exit 0; the `agent_create` payload has `startedBy: 'agent'` and no
     `parentAgentId`; `adds` is `[['t-solo', { machineId: 'm2', agentId: 'a9' }]]`; the effect line is
-    `The person sees it in "Solo".` and not `beside you`; `words` is `['PANE_ADDED']`. `--json` has it as `effect`.
+    `It is in "Solo".` and not `beside you`; `words` is `['PANE_ADDED']`. `--json` has it as `effect`.
   - `records the start before it adds the pane`: `add` pushes `'add'` and `created` pushes `'created'` to one list, which is
     `['created', 'add']`.
   - `says when the tab filled meanwhile`: `add` answers `full`: exit 0, `gpu runs, but "Solo" filled meanwhile. It is in ⌘O.`,
@@ -317,7 +317,7 @@ it('holds the number the backend holds', () => {
   - `starts with no tab named when the desk cannot be read`: exit 0 and `parentAgentId: 'lead'` as before.
   - `on another computer`: without `--tab` a full tab here refuses nothing and the desk is not read; with it, the pane has that
     computer's id.
-  - `for a person`: no origin, `--tab Solo`: the pane is added and `The person sees it in "Solo".` takes the place of
+  - `for a person`: no origin, `--tab Solo`: the pane is added and `It is in "Solo".` takes the place of
     `Open it in Harness with ⌘O.`
   - `checks the limits first`: a `check` that refuses is never followed by a desk read.
   - `--tab` alone: exit 2, `--tab needs a value.`
@@ -442,7 +442,7 @@ pane. Its backend needs `HARNESS_E2E_SERVICES_DIR`, so GitHub skips it and it ru
   (`named('alice', 'newtab')`, `named('bob', 'newtab')`, added to `startRealBackend`). After `sharedPair`: turn
   `agentsStartAgents` on, rename `app` with `nameIsCustom`, create a named tab `Solo` (id `solo`) holding a second harness of
   Alice's, `out`. Then:
-  - from `out`, `new claude kid --name kid --tab SOLO -- hello`: exit 0, `The person sees it in "Solo".`; `GET /api/desk` has kid
+  - from `out`, `new claude kid --name kid --tab SOLO -- hello`: exit 0, `It is in "Solo".`; `GET /api/desk` has kid
     once, in `solo`; its frame has `startedBy: 'agent'` and `parentAgentId: null`
   - from `out`, `--tab app`: exit 5, `"app" is shared with another account`; `agents_list` is no longer than before
   - from the lead, which is in `app`, `--tab app`: exit 0, and the desk has it in `app`
