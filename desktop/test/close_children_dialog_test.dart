@@ -3,6 +3,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
@@ -564,6 +565,34 @@ void main() {
       'Linux box did not keep them: they close with Fix login.',
     ]);
   });
+
+  testWidgets(
+    'a long name is cut with an ellipsis: Only stays one line, in the row of '
+    'Cancel and Close all',
+    (tester) async {
+      final daemon = _Daemon()..children = (_) async => _counted(2);
+      final app = _app({'m': daemon});
+      final long = _agent(
+        'l1',
+        'a-harness-whose-name-runs-on-far-past-any-button-in-the-dialog',
+      );
+
+      await _warn(tester, app, [('m', long)]);
+      final label = 'Only ${long.displayName}';
+      final text = tester.renderObject<RenderParagraph>(find.text(label));
+      expect(text.didExceedMaxLines, isTrue);
+      expect(text.overflow, TextOverflow.ellipsis);
+      final cancel = tester.getRect(_button('Cancel'));
+      final only = tester.getRect(_button(label));
+      final closeAll = tester.getRect(_button('Close all'));
+      expect(only.height, cancel.height);
+      expect([only.top, closeAll.top], [cancel.top, cancel.top]);
+      expect(
+        [cancel.right <= only.left, only.right <= closeAll.left],
+        [isTrue, isTrue],
+      );
+    },
+  );
 
   testWidgets('each choice is logged once by kind, with no name', (
     tester,

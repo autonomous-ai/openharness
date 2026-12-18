@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/auth/auth_session.dart';
 import 'package:harness_mobile/core/config.dart';
@@ -290,6 +291,22 @@ void main() {
 
     expect(find.text('Close Fix login?'), findsOneWidget);
     expect(find.text('Only Fix login'), findsOneWidget);
+  });
+
+  testWidgets('a long name is cut with an ellipsis, so Only stays one line', (
+    tester,
+  ) async {
+    const long =
+        'a-harness-whose-name-runs-on-far-past-the-edge-of-any-phone-held-in-a-hand';
+    final (_, conn) = await pump(tester, name: long);
+    conn.answers['agent_messages'] = (payload) =>
+        payload['action'] == 'children' ? counted(2) : {'notKept': <Object>[]};
+    await hold(tester, 'Stop Harness…');
+
+    final only = tester.renderObject<RenderParagraph>(find.text('Only $long'));
+    expect(only.maxLines, 1);
+    expect(only.didExceedMaxLines, isTrue);
+    expect(only.overflow, TextOverflow.ellipsis);
   });
 
   testWidgets('the page that opened it goes: the sheet goes with it, and '
