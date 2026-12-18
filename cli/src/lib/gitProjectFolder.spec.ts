@@ -562,6 +562,26 @@ describe('the project clone of a large repository', () => {
       { timeout: 5000, interval: 20 })
   }, 20_000)
 
+  // #5664 review M3: a Cancel during `connecting` waited out the probe (up to 15 s), past the Desktop's own wait.
+  it('a Cancel while a way in is asked ends the run at once, and stops the probe\'s git', async () => {
+    const probing = vi.fn()
+    const run = cloneRun({ destination: join(root, 'repo'), repository: 'o/repo', url: 'https://github.com/o/repo.git' }, () => {},
+      { probe: () => { probing(); return new Promise<void>(() => {}) } })
+    await vi.waitFor(() => expect(probing).toHaveBeenCalled())
+    const asked = Date.now()
+    await run.stop()
+    await expect(run.done).rejects.toMatchObject({ code: 'CLONE_CANCELLED' })
+    expect(Date.now() - asked).toBeLessThan(1000)
+
+    const git = await fakeGit('sleep 30', 'ls-remote')
+    const abort = new AbortController()
+    const probe = probeWayIn('https://github.com/owner/repo.git', { git, signal: abort.signal }).catch((error: unknown) => error)
+    const pid = await vi.waitFor(async () => Number(await readFile(join(root, 'pid'), 'utf8')), { timeout: 5000, interval: 20 })
+    abort.abort()
+    expect(await probe).toMatchObject({ code: 'CLONE_CANCELLED' })
+    await vi.waitFor(() => expect(groupRunning(pid)).toBe(false), { timeout: 5000, interval: 50 })
+  }, 20_000)
+
   it('a scanner holding a file is waited out', async () => {
     const checkout = join(root, 'staging', 'checkout'), destination = join(root, 'repo')
     await mkdir(checkout, { recursive: true })
