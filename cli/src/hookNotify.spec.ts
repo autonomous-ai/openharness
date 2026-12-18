@@ -2162,8 +2162,8 @@ describe('hook notify, a row with a home pending', () => {
   const homeOf = { claude: 'claudeHome', codex: 'codexHome' } as const
 
   function world(engine: Engine) {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), 'adapter-hook-pending-')))
-    tmpDirs.push(dir)
+    // Short enough for the daemon's socket beside its data.
+    const dir = realpathSync(shortHome())
     const dataDir = join(dir, 'data'), registry = join(dataDir, 'registry.json')
     mkdirSync(dataDir, { mode: 0o700 })
     const home = (name: string) => join(dir, name)
@@ -2172,7 +2172,7 @@ describe('hook notify, a row with a home pending', () => {
       const path = engine === 'claude' ? join(from, 'projects', 'demo', `${id}.jsonl`)
         : join(from, 'sessions', '2026', '12', '18', `rollout-2026-12-18T10-00-00-${id}.jsonl`)
       mkdirSync(dirname(path), { recursive: true })
-      writeFileSync(path, engine === 'claude' ? '{}\n' : `${JSON.stringify({ type: 'session_meta', payload: { id } })}\n`)
+      writeFileSync(path, engine === 'claude' ? '{}\n' : `${JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/tmp/demo', source: 'cli' } })}\n`)
       return path
     }
     const row = (fields: Record<string, unknown>) => ({
@@ -2310,18 +2310,78 @@ describe('hook notify, a row with a home pending', () => {
     expect(w.rows()[0]).not.toHaveProperty('claudeConversationHome')
   }, hookCase(1))
 
-  it('another conversation on that pane, or a pending home no core wrote, is a new agent as before', async () => {
-    const w = world('claude'), other = '019f8dae-e5f4-7c11-90d1-600854063b2e', was = w.transcript(w.home('default'))
-    w.save({ transcriptPath: was, launch: launch(w.home('b'), w.transcript(w.home('b'))) })
-    await w.hook(null, w.transcript(w.home('default'), other), { session_id: other })
-    expect(w.rows()).toHaveLength(1)
-    expect(w.rows()[0].sessionId).toBe(other)
-    expect(w.rows()[0].agentId).not.toBe('agent-moved')
+  it('a pending home no core wrote is a new agent as before', async () => {
+    const w = world('claude'), was = w.transcript(w.home('default'))
     w.save({ transcriptPath: was, launch: launch('b', was) })
     await w.hook(null, was)
     expect(w.rows()).toHaveLength(1)
     expect(w.rows()[0].agentId).not.toBe('agent-moved')
-  }, hookCase(2))
+  }, hookCase(1))
+
+  // One table of facts for both who settle a pending home: the hook on its own with the daemon down, and the registry, by
+  // the same hook, with it up.
+  describe('is settled the same with the daemon down and with it up', () => {
+    const OTHER = '019f8dae-e5f4-7c11-90d1-600854063b2e'
+    type World = ReturnType<typeof world>
+    /** The row's own home, the one pending, the one the engine runs in (null: the default, which Codex does not name),
+     *  the conversation and the path its hook says; and where that leaves the row, `'pending'` when nothing changes. */
+    interface Facts { own: string | null; to: string | null; from: string | null; id?: string; path: string; leaves: string | null }
+    const engines = ['claude', 'codex'] as const
+    const both = (what: string, facts: (w: World) => Facts) => engines.map((engine) => [what, engine, facts] as const)
+
+    /** What a hook settles of each row. */
+    const settled = (engine: Engine, rows: Array<Record<string, unknown>>) => rows.map((row) => ({ agentId: row.agentId, sessionId: row.sessionId,
+      home: row[homeOf[engine]] ?? null, transcriptPath: row.transcriptPath, pending: (row.launch as { home?: unknown } | undefined)?.home ?? null }))
+
+    /** The same hook to a daemon that is up: it finds the engine by its pane first, as discovery does. */
+    async function up(w: World, engine: Engine, { from, path, id = ID }: Facts) {
+      vi.stubEnv('ADAPTER_DATA_DIR', w.dataDir)
+      vi.stubEnv('CLAUDE_PROJECTS_DIR', join(w.home('default'), 'projects')); vi.stubEnv('CODEX_HOME', w.home('default'))
+      vi.resetModules()
+      onTestFinished(() => { vi.unstubAllEnvs(); vi.resetModules() })
+      const { registry } = await import('./lib/registry.js'), { startHookServer } = await import('./hookServer.js')
+      registry.load()
+      await registry.openProcessAgent({ engine, tmuxPane: '%7', cwd: '/tmp/demo',
+        processIdentity: { pid: 7001, executable: engine, startMarker: 'Mon Aug 10 10:00:01 2026' } })
+      const bound = vi.fn(), held = vi.fn(), log = vi.spyOn(console, 'log')
+      onTestFinished(() => { log.mockRestore() })
+      const port = 10, started = await startHookServer(0, { onRegistered: bound, onSessionEnd: () => {}, onAdmissionHeld: held },
+        { socketPath: socketPathIn(w.dataDir, localSocketName(port)) })
+      servers.push(started.server); pipeServers.push(() => started.localSocket!.close())
+      await w.hook(from, path, { session_id: id }, { port })
+      // The hook leaves before a slow daemon is done with it: bound, held or ignored, each is said.
+      await vi.waitFor(() => expect(bound.mock.calls.length + held.mock.calls.length
+        + log.mock.calls.filter(([line]) => /^\[hooks\] .* ignored/.test(String(line))).length).toBeGreaterThan(0), { timeout: 10_000 })
+      await registry.flush()
+      return settled(engine, w.rows())
+    }
+
+    it.each([
+      ...both('from the new home', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: w.home('b') })),
+      ...both('from the home it had', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') })),
+      ...both('from a home that is neither', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('c'), path: w.transcript(w.home('c')), leaves: 'pending' })),
+      ...both('another conversation, from the new home', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('b'), id: OTHER, path: w.transcript(w.home('b'), OTHER), leaves: w.home('b') })),
+      ...both('another conversation, from the home it had', (w) => (
+        { own: null, to: w.home('b'), from: null, id: OTHER, path: w.transcript(w.home('default'), OTHER), leaves: null })),
+      ...both('another conversation, from a home that is neither', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('c'), id: OTHER, path: w.transcript(w.home('c'), OTHER), leaves: 'pending' })),
+    ])('%s: %s', async (_what, engine, facts) => {
+      const w = world(engine), { own, to, ...said } = facts(w), id = said.id ?? ID
+      const was = w.transcript(own ?? w.home('default')), pending = launch(to, w.transcript(to ?? w.home('default')))
+      const save = () => w.save({ [homeOf[engine]]: own, transcriptPath: was, launch: pending })
+      // Claude Code's homes are all ones the daemon knows.
+      createHomeAdopter(join(w.dataDir, 'engine-homes.json')).adopt({ claude: [own, to].filter((home) => home !== null), codex: [] })
+      save()
+      await w.hook(said.from, said.path, { session_id: id })
+      const down = settled(engine, w.rows())
+      save()
+      expect(await up(w, engine, { own, to, ...said })).toEqual(down)
+      expect(down).toEqual([said.leaves === 'pending'
+        ? { agentId: 'agent-moved', sessionId: ID, home: own, transcriptPath: was, pending: pending.home }
+        : { agentId: 'agent-moved', sessionId: id, home: said.leaves, transcriptPath: said.path, pending: null }])
+    }, hookCase(2))
+  })
 
   // Moved and settled before the daemon stopped: the row has its mark, and nothing pending.
   describe('a row whose conversation belongs to another home', () => {
