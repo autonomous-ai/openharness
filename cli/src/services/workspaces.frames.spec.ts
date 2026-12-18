@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, type AgentLife, type AgentView } from '../core/api.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { REFRESH_MS } from './workspaceFrames.js'
 import { startWorkspaces } from './workspaces.js'
 
 const reads = vi.hoisted(() => ({ project: vi.fn(), describe: vi.fn(), context: vi.fn(), get: vi.fn(), observe: vi.fn(), rename: vi.fn(async (): Promise<string | null> => null) }))
@@ -71,6 +72,37 @@ describe('workspaces frame facts', () => {
     service.hear({ kind: 'running', session: source })
     await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
     expect(service.publish.mock.calls[1]![1]).toEqual(service.publish.mock.calls[0]![1])
+  })
+
+  // The core tells this follower an agent only when its view changed (core/agentLife.ts), so its own clock reads a
+  // repository's commits, branches and pull requests again, as each look of the core's 5 s scan once did (#5674).
+  it('refreshes an agent\'s git facts every REFRESH_MS with no new look from the core', async () => {
+    vi.useFakeTimers()
+    const service = setup()
+    service.hear({ kind: 'running', session: row() })
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledOnce())
+    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(2))
+    expect(reads.project).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    await vi.waitFor(() => expect(service.publish).toHaveBeenCalledTimes(3))
+  })
+
+  it('runs no timer with no entry, and none after stop()', () => {
+    vi.useFakeTimers()
+    const service = setup()
+    const base = vi.getTimerCount()
+    service.hear({ kind: 'running', session: row({ agentId: 'a' }) })
+    service.hear({ kind: 'running', session: row({ agentId: 'b' }) })
+    expect(vi.getTimerCount()).toBe(base + 1)
+    service.hear({ kind: 'ended', agentId: 'a' })
+    expect(vi.getTimerCount()).toBe(base + 1)
+    service.hear({ kind: 'purged', agentId: 'b', sessionIds: ['s'] })
+    expect(vi.getTimerCount()).toBe(base)
+    service.hear({ kind: 'running', session: row({ agentId: 'a' }) })
+    expect(vi.getTimerCount()).toBe(base + 1)
+    service.ports.workspaces!.stop()
+    expect(vi.getTimerCount()).toBe(base)
   })
 
   it.each([{ cwd: '/fixture/other' }, { sessionId: 'next' }, { frameEpoch: 'core:2' }])('revokes older async work after %j changes', async change => {
