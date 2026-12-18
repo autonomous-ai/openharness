@@ -38,7 +38,7 @@
 import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { launchedGrid, type GridAssignment } from './gridAssignmentWire.js'
 import type { LaunchOverrides } from './launchOverrides.js'
-import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, RegistryOwnershipChanged, settledAs, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
+import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { TerminalDispatchControl, TerminalRuntimeRef } from './terminalTypes.js'
 import type { WindowsPaneLaunch } from './windows/engineStart.js'
@@ -960,6 +960,15 @@ async function watchRestoredPane(
     if (!current()) return false
     if (entry.resumeOnly) {
       fail('RESUME_FAILED', `${engine} could not resume the saved conversation. See the terminal output, or start a new conversation separately.`)
+      // A restart into another home, cut short once its old engine was stopped: its record took the process off the row, and
+      // a failed row with none can be neither restarted nor resumed. It ends as a stopped harness, in the home it was in.
+      const row = deps.registry.byAgent(agentId)
+      if (pendingHome(entry) && row && deps.retainStopped) {
+        const pane = await deps.paneState(runtime)
+        await deps.retainStopped({ ...row }, pane !== 'gone' && (pane === 'unknown' || !pane.dead), { current: restoreOwner(deps, row), refresh: async () => {
+          if (await deps.probeProcess(runtime, engine)) throw new IdentityReadUnavailable('the previous engine is not confirmed stopped')
+        } })
+      }
       return false
     }
     if (!mayRetryFresh) {
