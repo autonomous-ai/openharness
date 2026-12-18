@@ -552,16 +552,19 @@ export class HarnessShareOwner {
     if (!chat) return
     const byAgent = new Map<string, HarnessGrant[]>()
     for (const grant of grants) byAgent.set(grant.agentId, [...byAgent.get(grant.agentId) ?? [], grant])
-    await Promise.all([...byAgent].map(async ([agentId, theirs]) => {
-      if (!this.deps.resolveAgent(agentId)) return
-      const mark = await chat.markOf(agentId).catch(() => null)
-      if (!mark) return
-      for (const grant of theirs) {
-        if (grant.mark === null) this.deps.grants.marked(grant.id, grant.expiresAt, mark)
-        // Every other grant here found no session: sessionMarked checks it again.
-        else this.deps.grants.sessionMarked(grant.id, grant.expiresAt, mark)
-      }
-    }))
+    await Promise.all([...byAgent].map(([agentId, theirs]) =>
+      this.deps.resolveAgent(agentId) ? this.markAgent(chat, agentId, theirs).catch(ignore) : undefined))
+  }
+  /** One read of where [agentId]'s transcript stands now, the mark of each of [theirs]; none while its newest turn has no
+   *  cursor (A6), and a read that fails throws. */
+  private async markAgent(chat: ShareChat, agentId: string, theirs: readonly HarnessGrant[]): Promise<void> {
+    const mark = await chat.markOf(agentId)
+    if (!mark) return
+    for (const grant of theirs) {
+      if (grant.mark === null) this.deps.grants.marked(grant.id, grant.expiresAt, mark)
+      // Every other grant here found no session: sessionMarked checks it again.
+      else this.deps.grants.sessionMarked(grant.id, grant.expiresAt, mark)
+    }
   }
   /** The grants still to mark (saved before Chat, whose agent Share could not resolve, or whose mark found no session),
    *  one pass at a time: as Share starts, and every 30 s. A guest's open windows go on under the session it marks
@@ -589,9 +592,10 @@ export class HarnessShareOwner {
     if (!handable(before)) { this.chatPage(connId, p.requestId, { events: [], more: false }); return }
     let page: ChatPage
     try {
-      if (grant.mark === null || grant.mark.sessionId === null) await this.takeMarks([grant])
+      if (grant.mark === null || grant.mark.sessionId === null) await this.markAgent(chat, grant.agentId, [grant])
       const marked = this.invitation(observer)
-      if (!marked?.mark) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
+      // No mark while the agent's newest turn has no cursor (A6): there is nothing to show yet, which is no failure.
+      if (!marked?.mark) { this.chatPage(connId, p.requestId, { events: [], more: false }); return }
       observer.chatUnder = { mark: marked.mark, expiresAt: marked.expiresAt }
       page = await chat.read(connId, grant.agentId, marked.mark, before)
     } catch {
