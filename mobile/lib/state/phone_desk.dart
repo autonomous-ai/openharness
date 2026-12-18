@@ -528,12 +528,19 @@ class PhoneDesk {
     _queue(ops);
   }
 
+  /// How long [fillClone] waits for the desk.
+  static const _fillReadWait = Duration(seconds: 5);
+
   /// A clone tile's agent is made (#5664): in every tab that holds the tile,
   /// the agent takes its place, the clone leaving first, in one write. The
   /// window or phone that learns it first writes it; the same write from
-  /// another is the same ops again.
-  void fillClone(DeskCloneRef clone, String agentId) {
+  /// another is the same ops again. The desk is read first: filled already,
+  /// and the agent moved or closed since, it would be put back by a phone
+  /// that was in a pocket. One that does not answer holds up no agent.
+  Future<void> fillClone(DeskCloneRef clone, String agentId) async {
     if (!_state.enabled) return;
+    await _read(first: false).timeout(_fillReadWait, onTimeout: () {});
+    if (_disposed || !_state.enabled) return;
     final pane = DeskPaneRef(machineId: clone.machineId, agentId: agentId);
     final ops = <Map<String, dynamic>>[];
     for (final tab in _state.synced) {

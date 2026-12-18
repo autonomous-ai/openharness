@@ -1016,7 +1016,7 @@ class AppNotifier extends ChangeNotifier {
       return;
     }
     _upsertAgent(machine, agent, json: json);
-    _desk.fillClone(clone, agent.id);
+    unawaited(_desk.fillClone(clone, agent.id));
     notifyListeners();
   }
 

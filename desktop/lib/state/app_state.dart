@@ -16267,6 +16267,9 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
+  /// How long a fill waits for the desk it reads first.
+  static const _fillReadWait = Duration(seconds: 5);
+
   /// The agent a clone tile's start made goes into that same tile: same id,
   /// same place, nothing reshuffled. What any start does with its agent
   /// happens here too.
@@ -16281,7 +16284,6 @@ class AppNotifier extends ChangeNotifier {
     }
     final machine = machineStates[clone.machineId];
     final raw = answer['agent'];
-    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
     Agent? read;
     try {
       if (raw is Map) read = Agent.fromJson(Map<String, dynamic>.from(raw));
@@ -16293,7 +16295,6 @@ class AppNotifier extends ChangeNotifier {
       _cloneFollows[pane.id]?.unusable();
       return;
     }
-    _cloneFollows.remove(pane.id)?.dispose();
     if (clone.choices['prompt'] case final String prompt
         when prompt.trim().isNotEmpty) {
       _firstMessages[(clone.machineId, agent.id)] = prompt;
@@ -16315,10 +16316,21 @@ class AppNotifier extends ChangeNotifier {
       }
       harnessStats.onAgentSpawned();
     }
-    if (tab == null) {
+    // Another screen may have filled the tile already, and the person moved
+    // or closed the agent since: this window, asleep meanwhile, would put it
+    // back. So the desk is read first, where it holds the tile. One that does
+    // not answer holds up no agent.
+    if (clone.onDesk == CloneOnDesk.held) {
+      await _deskFetch().timeout(_fillReadWait, onTimeout: () {});
+    }
+    if (_disposed) return;
+    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+    // Gone, filled by that read, or another start's by now (a Retry).
+    if (tab == null || !identical(pane.clone, clone)) {
       notifyListeners();
       return;
     }
+    _cloneFollows.remove(pane.id)?.dispose();
     // The tab shows the agent already: the clone came back to the desk after
     // another screen filled it (its add sent again, the first answer lost).
     // Only the clone goes: a tab holding one agent twice has two orders, and
