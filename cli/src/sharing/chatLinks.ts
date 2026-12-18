@@ -21,7 +21,8 @@ export const CHAT_REQUEST_TIMEOUT_MS = 20_000
 export class ChatUnavailable extends Error {}
 
 export interface ChatRequests {
-  request(type: string, payload: Payload): Promise<Payload>
+  /** [within]: the most the caller waits for the answer, in ms (a page's deadline); else CHAT_REQUEST_TIMEOUT_MS. */
+  request(type: string, payload: Payload, within?: number): Promise<Payload>
 }
 
 export interface ChatLinksDeps {
@@ -60,9 +61,9 @@ export class ChatLinks implements ChatRequests {
 
   /** Answered by the reply that carries its id, whatever the reply's type; ChatUnavailable on a timeout, a lost line,
    *  no line or a stop. */
-  request(type: string, payload: Payload): Promise<Payload> {
+  request(type: string, payload: Payload, within?: number): Promise<Payload> {
     if (this.stopped) return Promise.reject(new ChatUnavailable('Share stopped.'))
-    return this.ask(this.anyLink(), type, payload)
+    return this.ask(this.anyLink(), type, payload, within)
   }
 
   /** A frame the daemon gives no answer to (`message`): true once it is on a line. */
@@ -161,12 +162,12 @@ export class ChatLinks implements ChatRequests {
     })
   }
 
-  private ask(link: Link, type: string, payload: Payload): Promise<Payload> {
+  private ask(link: Link, type: string, payload: Payload, within = CHAT_REQUEST_TIMEOUT_MS): Promise<Payload> {
     return new Promise((resolve, reject) => {
       const requestId = this.nextId()
       // An answered request's timer is cleared (`settle`), so one that fires finds its request still waiting.
       const timer = setTimeout(() => this.settle(requestId)!.reject(new ChatUnavailable('Harness did not answer in time.')),
-        CHAT_REQUEST_TIMEOUT_MS)
+        within)
       this.pending.set(requestId, { link, resolve, reject, timer })
       link.waiting.add(requestId)
       void link.opened.then(() => {

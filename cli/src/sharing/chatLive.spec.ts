@@ -630,6 +630,33 @@ describe('following a shared agent live', () => {
     await Promise.all([...pages, late])
     expect(t.links.asked).toHaveLength(4)
     expect(vi.getTimerCount()).toBe(0)
+
+    // The page that left the line took no slot with it: four reads go at once again.
+    t.links.hold()
+    const again = [1, 2, 3, 4].map((n) => t.chat.read(`g${n}`, `a${n}`, mark(`s${n}`, null)))
+    await settle()
+    expect(t.links.outstanding).toBe(CHAT_READS_AT_ONCE)
+    t.links.release()
+    await Promise.all(again)
+  })
+
+  it('keeps a push read waiting for its slot however long the pages before it take: it has no deadline', async () => {
+    const sessions = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`s${n}`, turns(`c${n}-`, 1)]))
+    const t = setup(sessions, Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`a${n}`, `s${n}`])))
+    await t.chat.read('g5', 'a5', mark('s5', null))
+    t.clear()
+    t.links.hold()
+    const pages = [1, 2, 3, 4].map((n) => t.chat.read(`g${n}`, `a${n}`, mark(`s${n}`, null)))
+    await settle()
+    say(sessions.s5[0], 'more')
+    t.chat.heard('a5', 'agent_activity', { agentId: 'a5', state: 'working' })
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(t.links.asked).toHaveLength(4)
+    t.links.release()
+    await Promise.all(pages)
+    await settle()
+    expect(t.pushes('g5')).toEqual([['turn_started', 'more']])
+    expect(t.links.within.at(-1)).toBeUndefined()
   })
 
   it('sends a message to the agent and says whether it went', async () => {

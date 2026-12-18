@@ -83,8 +83,9 @@ export function toolSummary(input: unknown): string {
  * an empty page with no more behind it. A page with no events but turns behind it is a turn all the same: taken for the
  * session's start, it would make a mark from which the guest reads every turn before the grant.
  */
-export async function turnBefore(requests: ChatRequests, sessionId: string, before?: string): Promise<Turn | null | typeof NO_CURSOR> {
-  const reply = await requests.request('session_get', { sessionId, limit: 1, ...(before === undefined ? {} : { before }) })
+export async function turnBefore(requests: ChatRequests, sessionId: string, before?: string,
+  within?: number): Promise<Turn | null | typeof NO_CURSOR> {
+  const reply = await requests.request('session_get', { sessionId, limit: 1, ...(before === undefined ? {} : { before }) }, within)
   // The daemon's code is not said: the guest is told only that Chat is unavailable.
   if (reply.error) throw new ChatUnavailable('Harness could not read the history.')
   const events: unknown[] = Array.isArray(reply.events) ? reply.events : []
@@ -124,7 +125,16 @@ export async function chatPage(requests: ChatRequests,
   let more = false
   let reachedStart = false
   for (let asked = before, first = true; ; asked = oldest, first = false) {
-    const turn = await turnBefore(requests, sessionId, asked)
+    let turn: Turn | null | typeof NO_CURSOR
+    try {
+      // Each read gets only what is left of the page's time (A2), its wait for a read slot counted (chatLive.ts).
+      turn = await turnBefore(requests, sessionId, asked, CHAT_PAGE_DEADLINE_MS - (now() - started))
+    } catch (error) {
+      // A later read that fails or runs out of time ends the page with the turns it has; with none, the page fails.
+      if (first) throw error
+      more = true
+      break
+    }
     if (turn === NO_CURSOR) {
       if (first) return { events: [], more: false }
       break

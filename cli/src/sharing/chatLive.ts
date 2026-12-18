@@ -100,7 +100,7 @@ export class ShareChat {
   private readonly waiting: (() => void)[] = []
   private stopped = false
   /** Every history read Share makes for Chat, CHAT_READS_AT_ONCE at a time. */
-  private readonly requests: ChatRequests = { request: (type, payload) => this.limited(type, payload) }
+  private readonly requests: ChatRequests = { request: (type, payload, within) => this.limited(type, payload, within) }
 
   constructor(private readonly deps: ShareChatDeps) {
     this.now = deps.now ?? Date.now
@@ -201,8 +201,8 @@ export class ShareChat {
   private async pageAndNewest(at: Parameters<typeof chatPage>[1]): Promise<[ChatPage, Turn | null | typeof NO_CURSOR]> {
     let first: Promise<Payload> | undefined
     const page = await chatPage({
-      request: (type, payload) => {
-        const reply = this.requests.request(type, payload)
+      request: (type, payload, within) => {
+        const reply = this.requests.request(type, payload, within)
         first ??= reply
         return reply
       },
@@ -335,17 +335,31 @@ export class ShareChat {
     return run
   }
 
-  private async limited(type: string, payload: Payload): Promise<Payload> {
+  private async limited(type: string, payload: Payload, within?: number): Promise<Payload> {
+    const asked = this.now()
     if (this.active < CHAT_READS_AT_ONCE) this.active++
-    else await new Promise<void>((resolve) => this.waiting.push(resolve))
+    else await this.slot(within)
     try {
-      return await this.deps.links.request(type, payload)
+      // The wait for a slot is part of the time the caller gave (a page's deadline).
+      return await this.deps.links.request(type, payload, within === undefined ? undefined : within - (this.now() - asked))
     } finally {
       // The slot goes straight to the next read waiting for one.
       const next = this.waiting.shift()
       if (next) next()
       else this.active--
     }
+  }
+
+  /** The next read slot to come free: refused once [within] passes first, the read leaving the line. */
+  private slot(within: number | undefined): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const take = () => { clearTimeout(timer); resolve() }
+      const timer = within === undefined ? undefined : setTimeout(() => {
+        this.waiting.splice(this.waiting.indexOf(take), 1)
+        reject(new ChatUnavailable('Harness did not answer in time.'))
+      }, within)
+      this.waiting.push(take)
+    })
   }
 }
 
