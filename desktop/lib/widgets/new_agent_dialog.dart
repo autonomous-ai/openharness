@@ -766,6 +766,36 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         return;
       }
     }
+    // The choices as they are now: a clone can end long after this form.
+    final notifier = widget.notifier;
+    final machineId = _machineId;
+    final model = terminal ? null : widget.initialDraft?.model;
+    final worktree =
+        _sameGitProject && widget.initialDraft?.worktreePreference != null
+        ? widget.initialDraft!.worktreePreference
+        : project?.gitSource != null
+        ? project!.createsWorktree
+        : null;
+    String? started(String agentId, String? folder) {
+      unawaited(
+        notifier.agentPreference.remember(
+          choice,
+          harnessId: harness,
+          setup: LaunchSetup(
+            engine: engine,
+            harnessId: harness,
+            permissionMode: permissionMode ?? kDefaultPermissionMode,
+            model: model,
+            profile: engine == 'codex' && model == null ? profile : null,
+            profileMachineId: machineId,
+          ),
+          worktree: worktree,
+        ),
+      );
+      return null;
+    }
+
+    _creation?.onStarted = started;
     final error = await widget.notifier.createAgent(
       _machineId,
       engine: engine,
@@ -786,29 +816,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
       prompt: _firstPrompt,
       attempt: _creation,
     );
-    if (error == null && _creation?.agentId != null) {
-      unawaited(
-        widget.notifier.agentPreference.remember(
-          choice,
-          harnessId: harness,
-          setup: LaunchSetup(
-            engine: engine,
-            harnessId: harness,
-            permissionMode: permissionMode ?? kDefaultPermissionMode,
-            model: terminal ? null : widget.initialDraft?.model,
-            profile: engine == 'codex' && widget.initialDraft?.model == null
-                ? profile
-                : null,
-            profileMachineId: _machineId,
-          ),
-          worktree:
-              _sameGitProject && widget.initialDraft?.worktreePreference != null
-              ? widget.initialDraft!.worktreePreference
-              : project?.gitSource != null
-              ? project!.createsWorktree
-              : null,
-        ),
-      );
+    if (error == null) {
+      if (_creation?.agentId case final agentId?) started(agentId, null);
     }
     if (!mounted) return;
     if (error != null) {

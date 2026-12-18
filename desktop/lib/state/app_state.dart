@@ -378,6 +378,11 @@ class AgentCreationAttempt {
   final bool background;
   String? _agentId;
   String? get agentId => _agentId;
+
+  /// What the form does once the agent exists. A start from a repository
+  /// answers before that: its clone tile takes this along (null here from then
+  /// on) and runs it. For any other start the form runs it itself.
+  AgentStarted? onStarted;
   String? _outcome;
   String? _preparedFolder;
   ProjectFolderRequest? _projectFolder;
@@ -16192,8 +16197,10 @@ class AppNotifier extends ChangeNotifier {
         split: split,
         placement: placement,
         startedHere: true,
+        onStarted: creation.onStarted,
       ),
     );
+    creation.onStarted = null;
     final insertion = split == null
         ? target.panes.length
         : split.paneIds.indexOf(split.paneId) + 1;
@@ -16247,6 +16254,48 @@ class AppNotifier extends ChangeNotifier {
     _followWaitingClones();
   }
 
+  /// This window's starts whose tile went another way before their machine
+  /// answered here: the desk filled it (another Desktop or the phone heard
+  /// first) or took it away. Each is followed on, with no tile, for what
+  /// follows the start ([ClonePane.onStarted]).
+  final _startsOffTile = <ClonePaneFollow>{};
+
+  /// [pane]'s tile needs its follow no more. One with [ClonePane.onStarted]
+  /// still to run asks its machine on: the desk does not say which start an
+  /// agent came from, and another's would be handed the person's files.
+  void _leaveCloneFollow(TerminalPane pane) {
+    final follow = _cloneFollows.remove(pane.id);
+    if (follow == null) return;
+    if (follow.clone.onStarted == null || !follow.following) {
+      follow.dispose();
+      return;
+    }
+    _startsOffTile.add(follow);
+    follow.resume();
+  }
+
+  /// Ends the follows with no tile: [machineId]'s, or every one.
+  void _endStartsOffTile([String? machineId]) {
+    _startsOffTile.removeWhere((follow) {
+      if (machineId != null && follow.clone.machineId != machineId) {
+        return false;
+      }
+      follow.dispose();
+      return true;
+    });
+  }
+
+  /// Does what follows [clone]'s start, once, now [agent] exists.
+  void _runStarted(ClonePane clone, Agent agent) {
+    final started = clone.onStarted;
+    clone.onStarted = null;
+    final problem = started?.call(agent.id, agent.project?.cwd);
+    if (problem == null) return;
+    _lastError = 'Chat started. $problem';
+    _lastErrorRetryable = false;
+    notifyListeners();
+  }
+
   /// The most clone tiles one window follows at once: 3 running and 16
   /// waiting is the most one machine takes. A tile past it shows its line
   /// with no numbers, and its Cancel still works, until one ends.
@@ -16256,18 +16305,23 @@ class AppNotifier extends ChangeNotifier {
   /// false), always; one made elsewhere (another computer, or before a
   /// restart) is asked about, within [cloneFollowsMax].
   void _followClone(TerminalPane pane, {bool resume = false}) {
-    final follow = ClonePaneFollow(
-      clone: pane.clone!,
+    final clone = pane.clone!;
+    late final ClonePaneFollow follow;
+    follow = ClonePaneFollow(
+      clone: clone,
       request: (type, payload, timeout) =>
           _conn(pane.machineId)
               .request(type, payload: payload, timeout: timeout),
       // The desk takes the tile now: an add, or a Retry's change of start.
       onHeld: _persistLayout,
       onCreated: (answer) {
+        _startsOffTile.remove(follow);
         _followWaitingClones();
-        unawaited(_cloneCreated(pane, answer));
+        unawaited(_cloneCreated(pane, clone, answer));
       },
       onCancelled: () {
+        // Its tile may hold another start's agent by now.
+        if (_startsOffTile.remove(follow)) return;
         _followWaitingClones();
         final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
         if (tab == null) return;
@@ -16280,9 +16334,11 @@ class AppNotifier extends ChangeNotifier {
     );
     // A failure ends its follow too: the next tile waiting is followed.
     follow.addListener(() {
-      if (follow.failure != null) _followWaitingClones();
+      if (follow.failure == null) return;
+      _startsOffTile.remove(follow);
+      _followWaitingClones();
     });
-    _cloneFollows.remove(pane.id)?.dispose();
+    _leaveCloneFollow(pane);
     _cloneFollows[pane.id] = follow;
     if (!resume) {
       follow.start();
@@ -16310,16 +16366,13 @@ class AppNotifier extends ChangeNotifier {
 
   /// The agent a clone tile's start made goes into that same tile: same id,
   /// same place, nothing reshuffled. What any start does with its agent
-  /// happens here too.
+  /// happens here too, whether or not [pane] still waits for [clone].
   Future<void> _cloneCreated(
     TerminalPane pane,
+    ClonePane clone,
     Map<String, dynamic> answer,
   ) async {
-    final clone = pane.clone;
-    if (_disposed || clone == null) {
-      _cloneFollows.remove(pane.id)?.dispose();
-      return;
-    }
+    if (_disposed) return;
     final machine = machineStates[clone.machineId];
     final raw = answer['agent'];
     Agent? read;
@@ -16330,7 +16383,7 @@ class AppNotifier extends ChangeNotifier {
     // The follow stays until the agent is placed: with none to place, the
     // tile shows why, with Retry (#5664 review M6).
     if (machine == null || agent == null) {
-      _cloneFollows[pane.id]?.unusable();
+      if (identical(pane.clone, clone)) _cloneFollows[pane.id]?.unusable();
       return;
     }
     if (clone.choices['prompt'] case final String prompt
@@ -16358,13 +16411,14 @@ class AppNotifier extends ChangeNotifier {
     // or closed the agent since: this window, asleep meanwhile, would put it
     // back. So the desk is read first, where it holds the tile. One that does
     // not answer holds up no agent.
-    if (clone.onDesk == CloneOnDesk.held) {
+    if (identical(pane.clone, clone) && clone.onDesk == CloneOnDesk.held) {
       await _deskFetch().timeout(_fillReadWait, onTimeout: () {});
     }
     if (_disposed) return;
     final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
     // Gone, filled by that read, or another start's by now (a Retry).
     if (tab == null || !identical(pane.clone, clone)) {
+      _runStarted(clone, agent);
       notifyListeners();
       return;
     }
@@ -16379,6 +16433,7 @@ class AppNotifier extends ChangeNotifier {
     if (there != null) {
       if (tab.focusedPaneId == pane.id) tab.focusedPaneId = there.id;
       await closePane(pane.id, swarmId: tab.id, keepTab: true);
+      _runStarted(clone, agent);
       return;
     }
     final firstAgent = tab.panes.every((p) => p.agentId == null);
@@ -16396,6 +16451,7 @@ class AppNotifier extends ChangeNotifier {
     if (tab.focusedPaneId == pane.id) machine.activeAgentId = agent.id;
     _persistLayout();
     _syncViewerPane(machine, agent);
+    _runStarted(clone, agent);
     notifyListeners();
     if (tab == activeSwarm) {
       await _attachSession(pane, intent: AttachIntent.person);
@@ -16495,6 +16551,7 @@ class AppNotifier extends ChangeNotifier {
           }
           closing.add(_detachSession(pane, sendClose: true));
         }
+        _endStartsOffTile(machineId);
         _clearMachineActivity(edit.machine);
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
@@ -20512,6 +20569,7 @@ class AppNotifier extends ChangeNotifier {
 
   Future<void> _closeAllPanes({bool persist = true}) async {
     final open = allPanes.toList();
+    _endStartsOffTile();
     for (final swarm in swarms) {
       swarm.panes.clear();
       swarm.focusedPaneId = null;
@@ -21314,7 +21372,7 @@ class AppNotifier extends ChangeNotifier {
             : leaving.where((p) => p.machineId == ref.machineId).firstOrNull;
         if (filling != null) {
           leaving.remove(filling);
-          _cloneFollows.remove(filling.id)?.dispose();
+          _leaveCloneFollow(filling);
           filling
             ..clone = null
             ..agentId = ref.agentId;
@@ -21497,6 +21555,7 @@ class AppNotifier extends ChangeNotifier {
             when clone.onDesk != CloneOnDesk.held) {
           _stopLeavingClone(pane);
         }
+        _leaveCloneFollow(pane);
         unawaited(_detachSession(pane, sendClose: true));
       }
     }
@@ -23462,6 +23521,7 @@ class AppNotifier extends ChangeNotifier {
       follow.dispose();
     }
     _cloneFollows.clear();
+    _endStartsOffTile();
     _closeOwnerMemories();
     _agentDownloadsTick?.cancel();
     agentPrefetch?.close();

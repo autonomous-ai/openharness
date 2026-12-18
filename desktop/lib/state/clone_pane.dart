@@ -34,6 +34,11 @@ const _wirePhases = {
 /// not written again.
 enum CloneOnDesk { notYet, ready, held, refused }
 
+/// What New Harness does once its start made an agent, given that agent's id
+/// and folder: the choices it remembers, the files and the task it hands over,
+/// the Finder it opens. Returns what went wrong, or null.
+typedef AgentStarted = String? Function(String agentId, String? folder);
+
 /// A tile that stands for a start from a repository before its agent exists:
 /// the tile's own record, so the agent fills the same tile when the clone
 /// ends. [choices] are `createAgent`'s ([startedHere]); [split] and
@@ -50,6 +55,7 @@ class ClonePane {
     this.attempt = 1,
     this.startedHere = false,
     this.onDesk = CloneOnDesk.notYet,
+    this.onStarted,
   });
 
   /// This window pressed Start: it announces and counts what the start made,
@@ -72,6 +78,11 @@ class ClonePane {
   final HarnessPlacement? placement;
   int attempt;
   CloneOnDesk onDesk;
+
+  /// What follows this window's start, once its agent exists; a Retry keeps
+  /// it. Never on the desk: it holds the person's files and task. Null once
+  /// run, and for a tile from the desk.
+  AgentStarted? onStarted;
 
   /// The start a Retry replaced, whose entry keeps this tile's place on the
   /// desk until the computer holds the new one: the two change in one write.

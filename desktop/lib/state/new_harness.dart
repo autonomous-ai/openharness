@@ -4250,9 +4250,44 @@ class NewHarnessController extends ChangeNotifier {
       profileMachineId: _machineId,
     );
     // Working in a picked worktree says nothing about the next harness's.
-    final launchedWorktree =
-        _recoveredWorktreePreference ??
-        (choosesBranch && !inWorktree ? worktree : null);
+    final launchedWorktree = worktreeToRemember;
+    // The choices as they are now: a clone can end long after this box.
+    final machineId = _machineId;
+    final finder = isFinder;
+    final report = attachments?.onDeliveryProblem;
+    String? started(String agentId, String? folder) {
+      if (files.isNotEmpty) {
+        unawaited(
+          deliverAttachedTask(
+            app,
+            machineId: machineId,
+            agentId: agentId,
+            files: files,
+            task: firstMessage,
+          ).then((problem) {
+            if (problem != null) report?.call(problem);
+          }),
+        );
+      }
+      if (finder) {
+        final problem = folder == null
+            ? 'The chat has no folder for the Finder to show.'
+            : app.openFinderBeside(machineId, agentId, folder);
+        if (problem != null) return problem;
+      }
+      // A Finder's chat is remembered as its agent; the Finder itself is not.
+      unawaited(
+        app.agentPreference.remember(
+          choice,
+          harnessId: harness,
+          setup: launchSetup,
+          worktree: launchedWorktree,
+        ),
+      );
+      return null;
+    }
+
+    attempt.onStarted = started;
     final failure = await app.createAgent(
       _machineId,
       engine: base,
@@ -4289,30 +4324,19 @@ class NewHarnessController extends ChangeNotifier {
       attempt: attempt,
     );
     // Before the disposed check: on an empty tab the new pane replaces this
-    // box as soon as it opens, disposing it while createAgent returns — and
-    // the files still have to follow the harness there.
-    if (failure == null && files.isNotEmpty) {
-      _deliverFiles(attempt.agentId, files, firstMessage);
-    }
-    if (failure == null && isFinder && attempt.agentId != null) {
-      final root = attempt.preparedFolder ?? folder;
-      final problem = root == null
-          ? 'The chat has no folder for the Finder to show.'
-          : app.openFinderBeside(_machineId, attempt.agentId!, root);
-      if (problem != null) return _fail('Chat started. $problem');
-    }
-    // Creation can replace an embedded form before this future returns. Save
-    // the confirmed choices even if that form has already been disposed. A
-    // Finder's chat is remembered as its agent; the Finder itself is not.
-    if (failure == null && attempt.agentId != null) {
-      unawaited(
-        app.agentPreference.remember(
-          choice,
-          harnessId: harness,
-          setup: launchSetup,
-          worktree: worktreeToRemember,
-        ),
-      );
+    // box as soon as it opens, disposing it while createAgent returns, and
+    // what follows the start still has to run.
+    if (failure == null) {
+      // Handed over: a box still open must not send them again.
+      if (files.isNotEmpty && !_disposed) attachments?.clear();
+      if (attempt.agentId case final agentId?) {
+        final problem = started(agentId, attempt.preparedFolder ?? folder);
+        if (problem != null) return _fail('Chat started. $problem');
+      } else if (files.isNotEmpty && attempt.onStarted != null) {
+        report?.call(
+          'The harness started without its files. Attach them in its pane.',
+        );
+      }
     }
     if (_disposed) return NewHarnessOutcome.failed;
     if (failure != null) {
@@ -4374,34 +4398,6 @@ class NewHarnessController extends ChangeNotifier {
     busy = false;
     status = null;
     return NewHarnessOutcome.created;
-  }
-
-  /// Hands a created harness its files and then its task, detached from this
-  /// box, which may already be gone ([deliverAttachedTask]).
-  void _deliverFiles(
-    String? agentId,
-    List<HarnessAttachment> files,
-    String task,
-  ) {
-    final report = attachments?.onDeliveryProblem;
-    if (!_disposed) attachments?.clear();
-    if (agentId == null) {
-      report?.call(
-        'The harness started without its files. Attach them in its pane.',
-      );
-      return;
-    }
-    unawaited(
-      deliverAttachedTask(
-        app,
-        machineId: _machineId,
-        agentId: agentId,
-        files: files,
-        task: task,
-      ).then((problem) {
-        if (problem != null) report?.call(problem);
-      }),
-    );
   }
 
   NewHarnessOutcome _fail(String message) {

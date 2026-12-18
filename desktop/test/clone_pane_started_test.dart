@@ -191,7 +191,8 @@ void main() {
     expect(session.calls, _delivered);
     expect(problems, isEmpty);
 
-    final next = NewHarnessController(app, machineId: 'm');
+    final next = NewHarnessController(app, machineId: 'm')
+      ..useDesktopChoices(true);
     await tester.pump();
     expect((next.engine, next.mode), ('claude', 'full'));
     next.dispose();

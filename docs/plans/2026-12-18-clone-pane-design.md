@@ -220,6 +220,7 @@ dialog.
   pressed Start. A tile that came from the desk (another Desktop, or after a restart) has the repository and the agent
   alone, never the task or the model: there Retry opens New Harness on those two, so the person sees what will start and
   can type the task again. Its Start takes the failed tile away; closed without a start, the tile stays.
+  The files and the task of a start are in its window's memory alone: after a Desktop restart mid-clone they are gone.
 - `Choose folder` closes the tile and opens New Harness on the same machine, engine and task, with Local folder chosen,
   placed where the tile was.
 
@@ -258,6 +259,13 @@ The core's create goes on by itself once `prepareFolder` answers (`launches.ts:1
 - No answer (offline, a timeout, an error) changes nothing; it is asked again after 10 s. Until the machine has said it
   holds the start, the Desktop that pressed Start asks at the gaps above instead, beside the watch: a clone seen running
   does not say it.
+
+**What follows the start.** The form is gone before the agent exists, so it hands its tile what it does once there is
+one: remember the agent, mode and worktree choice for the next New Harness, send the attached files and then the task,
+open the Finder beside its chat. The window that pressed Start runs it once, with the choices made then, when the
+machine names the agent of that start; a Retry in the tile keeps it, and a cancelled or failed clone runs nothing. When
+another Desktop or the phone fills the tile first, or the tile has gone, that window asks `agent_create_status` on
+without a tile: the desk does not say which start an agent came from, and the files must not reach another's.
 
 `unconfirmed` never turns into `created`. The core writes a start's result once, against a claim only the process that
 made it can complete, and never runs a claimed start again; the old core has exited before the next one starts
