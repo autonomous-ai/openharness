@@ -39,11 +39,31 @@ static void shipped(const uint8_t *cfg)
     CHECK(!gt911_config_has(cfg, &GT911_TUNING));
 }
 
-// What the Pro writes: the hardware team's numbers.
+// What the Pro writes: the hardware team's numbers, with the report period kept at the shipped 10 ms (#5613: at 5 ms
+// the report reads timed out about once a minute, against none before).
 static void the_tuning(void)
 {
     CHECK(GT911_TUNING.touch_level == 35 && GT911_TUNING.leave_level == 20);
-    CHECK(GT911_TUNING.shake == 0 && GT911_TUNING.report == 0 && GT911_TUNING.idle_s == 15);
+    CHECK(GT911_TUNING.shake == 0 && GT911_TUNING.report == 5 && GT911_TUNING.idle_s == 15);
+}
+
+// A chip 0.1.56 tuned holds a 5 ms report period: the next open writes it back to 10 ms, the rest as it is.
+static void a_chip_at_5_ms_goes_back_to_10(const uint8_t *shipped_cfg)
+{
+    uint8_t cfg[GT911_CONFIG_LEN];
+    memcpy(cfg, shipped_cfg, sizeof cfg);
+    cfg[TOUCH_LEVEL] = 35;
+    cfg[LEAVE_LEVEL] = 20;
+    cfg[SHAKE] = 0x00;
+    cfg[IDLE] = 0x0F;
+    cfg[REPORT] = 0x00;
+    cfg[CHECKSUM] = gt911_config_checksum(cfg);
+    uint8_t before[GT911_CONFIG_LEN];
+    memcpy(before, cfg, sizeof before);
+    CHECK(!gt911_config_has(cfg, &GT911_TUNING));
+    CHECK(gt911_config_tune(cfg, &GT911_TUNING));
+    CHECK(cfg[REPORT] == 0x05 && gt911_config_checksum(cfg) == cfg[CHECKSUM] && cfg[FRESH] == 1);
+    for (int i = 0; i < CHECKSUM; i++) if (i != REPORT) CHECK(cfg[i] == before[i]);   // only the period moves
 }
 
 // Tuned once: the five values, a checksum the chip takes, Config_Fresh, and nothing else changed.
@@ -54,7 +74,7 @@ static void tuned_once(const uint8_t *shipped_cfg)
     CHECK(gt911_config_tune(cfg, &GT911_TUNING));
     CHECK(gt911_config_has(cfg, &GT911_TUNING));
     CHECK(cfg[TOUCH_LEVEL] == 35 && cfg[LEAVE_LEVEL] == 20);
-    CHECK(cfg[SHAKE] == 0x00 && cfg[IDLE] == 0x0F && cfg[REPORT] == 0x00);
+    CHECK(cfg[SHAKE] == 0x00 && cfg[IDLE] == 0x0F && cfg[REPORT] == 0x05);
     CHECK(gt911_config_checksum(cfg) == cfg[CHECKSUM] && cfg[FRESH] == 1);
     for (int i = 0; i < CHECKSUM; i++) {
         if (i == SHAKE || i == TOUCH_LEVEL || i == LEAVE_LEVEL || i == IDLE || i == REPORT) continue;
@@ -75,10 +95,10 @@ static void high_nibbles_kept(const uint8_t *shipped_cfg)
     memcpy(cfg, shipped_cfg, sizeof cfg);
     cfg[SHAKE] = 0xA3;
     cfg[IDLE] = 0x53;
-    cfg[REPORT] = 0xC5;
+    cfg[REPORT] = 0xC0;
     cfg[CHECKSUM] = gt911_config_checksum(cfg);
     CHECK(gt911_config_tune(cfg, &GT911_TUNING));
-    CHECK(cfg[SHAKE] == 0xA0 && cfg[IDLE] == 0x5F && cfg[REPORT] == 0xC0);
+    CHECK(cfg[SHAKE] == 0xA0 && cfg[IDLE] == 0x5F && cfg[REPORT] == 0xC5);
 }
 
 // A block misread (its checksum wrong) is left alone: writing it back would put the misread bytes in the chip.
@@ -100,6 +120,7 @@ int main(int argc, char **argv)
     read_shipped(argv[1], cfg);
     shipped(cfg);
     the_tuning();
+    a_chip_at_5_ms_goes_back_to_10(cfg);
     tuned_once(cfg);
     high_nibbles_kept(cfg);
     misread_left_alone(cfg);
