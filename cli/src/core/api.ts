@@ -708,6 +708,8 @@ export const CONNECTORS_REQUESTS = ['connectors'] as const
 /** Sharing this machine with other accounts, and adding machines shared with this one, in the edge host
  *  (services/sharedMachines.ts). */
 export const SHARED_MACHINES_REQUESTS = ['shared_machines', 'guest_folders'] as const
+/** Workspaces (services/workspaces.ts): a repository's clone followed and cancelled from the pane it starts in. */
+export const WORKSPACES_REQUESTS = ['project_clone_watch', 'project_clone_cancel'] as const
 
 /** What the core asks to start a guest's harness: whose (the email the gateway named the session by), which
  *  engine, and whether it works without asking for each command. */
