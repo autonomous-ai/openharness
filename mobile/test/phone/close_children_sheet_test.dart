@@ -100,11 +100,14 @@ void main() {
   List<Map<String, dynamic>> asks(ScriptedConn conn) =>
       conn.payloadsOf('agent_messages');
 
-  testWidgets('Stop of a harness that started none, or on an older computer: '
-      'the Stop confirmation as before', (tester) async {
+  testWidgets('Stop of a harness that started none, on an older computer, or '
+      'by a guest (GUEST_NOT_ALLOWED): the Stop confirmation as before', (
+    tester,
+  ) async {
     for (final answer in <Map<String, dynamic> Function(Object?)>[
       (_) => counted(0),
       (_) => throw refusal('UNKNOWN_ACTION'),
+      (_) => throw refusal('GUEST_NOT_ALLOWED'),
     ]) {
       final (app, conn) = await pump(tester);
       conn.answers['agent_messages'] = answer;
@@ -295,6 +298,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(conn.asked, isNot(contains('agent_delete')));
     expect(conn.asked, isNot(contains('agent_close')));
+  });
+
+  testWidgets('any other refusal (OWNER_REQUIRED): the sheet with no count', (
+    tester,
+  ) async {
+    final (_, conn) = await pump(tester);
+    conn.answers['agent_messages'] = (_) => throw refusal('OWNER_REQUIRED');
+
+    await hold(tester, 'Stop Harness…');
+
+    expect(find.text('Close Builder08?'), findsOneWidget);
+    expect(find.text('Could not check what it started.'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(conn.asked, ['agent_messages']);
   });
 
   testWidgets('each other computer\'s count fills in', (tester) async {

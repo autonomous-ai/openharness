@@ -172,6 +172,16 @@ void main() {
     expect(log.lines, ['warn close children ask: old']);
   });
 
+  test('a guest on a shared computer (GUEST_NOT_ALLOWED) gives null, logged '
+      'as children ask: guest', () async {
+    final app = await rig();
+    app.conn('m').answers['agent_messages'] = (_) =>
+        throw refusal('GUEST_NOT_ALLOWED');
+
+    expect(await app.app.childrenOf('m', ['lead']), isNull);
+    expect(log.lines, ['warn close children ask: guest']);
+  });
+
   test('MESSAGES_UNAVAILABLE, no answer in 15 s or another error gives an '
       'unchecked answer, logged by kind', () async {
     final app = await rig();
