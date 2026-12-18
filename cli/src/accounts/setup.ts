@@ -1,0 +1,341 @@
+/**
+ * The person's own setup in an account's folder: what they have in System default comes to each folder Harness made, so an
+ * agent there works as it does in the other. What the account changed or deleted itself stays as it left it: Harness
+ * writes a file or a key only where what is there is what it last wrote, by the hashes it keeps in
+ * `accounts-setup/<id>.json`, which hold no content. What each engine has to bring, and what never comes (a key, a
+ * sign-in, Harness's own hooks), is its own part's to say: claudeSetup.ts.
+ */
+import { createHash } from 'node:crypto'
+import type { Stats } from 'node:fs'
+import { lstat, mkdir, readdir, realpath, stat } from 'node:fs/promises'
+import { dirname, join, posix, relative, sep } from 'node:path'
+import { openTranscript } from '../engines/kit/transcriptOpen.js'
+import { errorKind } from '../lib/log.js'
+import { staysInside, within } from '../lib/pathContainment.js'
+import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
+import { claudeSetup } from './claudeSetup.js'
+import { copyFile, readSettings, removePart } from './files.js'
+import type { Account, AccountEngine } from './types.js'
+
+/** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
+export interface EngineSetup {
+  /** Copied file by file, in this order: what is past the limits is the last of it. */
+  copied: readonly string[]
+  /** What below them stays behind. */
+  stays(path: string): boolean
+  /** Merged by key once the files are there, in this order. */
+  merged: readonly MergedFile[]
+}
+
+export interface MergedFile {
+  name: string
+  /** Where the person has it: not always in System default's folder. */
+  from(source: string, env: NodeJS.ProcessEnv): string
+  /** What of the person's [text] may come, as text, by a key of this part's own making; and how much held a key or a
+   *  token, so it doesn't. */
+  theirs(text: string, folders: SetupFolders): { keys: Map<string, string>; withKey: number }
+  /** The account's own file, null when it has none. */
+  open(text: string | null): OpenFile
+}
+
+export interface OpenFile {
+  at(key: string): string | undefined
+  put(key: string, value: string): void
+  text(): string
+}
+
+/** System default's folder as it is named and as it really is, and the account's. */
+export interface SetupFolders { source: string; real: string; home: string }
+
+export interface SetupDeps {
+  dataDir: string
+  /** What a session launches with: it says where System default keeps its files. */
+  env: NodeJS.ProcessEnv
+  /** Injected, so a spec makes no 10,000 files. */
+  most?: { files: number; bytes: number }
+}
+
+/** `changed`: files and keys written. `left`: what System default has that could not come. */
+export interface SetupResult { changed: number; left: number }
+
+const PARTS: Partial<Record<AccountEngine, EngineSetup>> = { claude: claudeSetup }
+
+const MB = 1024 * 1024
+const MOST = { files: 10_000, bytes: 200 * MB }
+const TRIES = 3
+/** The hash of what the account had before Harness wrote there. Nothing has it, so nothing is written over that. */
+const OWN = ''
+/** Why a server, a setting or a rule stays behind, in the log's words. */
+const WITH_KEY = 'with a key'
+const FULL = new Set(['ENOSPC', 'EDQUOT'])
+const NOTHING_THERE = new Set(['ENOENT', 'ENOTDIR', 'ELOOP'])
+
+/** `size` and `time`: the source's as it was last looked at, so it is not opened again until they change. `begun`: to be
+ *  written by a call that has not ended, so what is there may be Harness's with no hash of it kept yet. */
+interface Looked { size: number; time: number; begun?: true }
+interface FileRecord extends Looked { hash?: string }
+interface KeysRecord extends Looked { withKey: number; hashes: Map<string, string> }
+interface SetupRecord { files: Map<string, FileRecord>; merged: Map<string, KeysRecord> }
+
+interface Found { path: string; from: string; size: number; time: number }
+/** `cut`: the call before this one ended before it said what it wrote. */
+interface ToCopy extends Found { cut: boolean }
+interface ToMerge { file: MergedFile; from: string; look: Looked; cut: boolean }
+
+const running = new Map<string, Promise<SetupResult>>()
+
+/**
+ * Brings [account]'s folder up to what the person has in [source], System default's folder. Nothing is opened for a
+ * folder the person made. One run an account: a second call is answered by the one under way. Rejects when the disk is
+ * full, with the system's code, and when its record can't be read; any other file's failure is counted in `left`.
+ */
+export function prepareSetup(account: Account, source: string, deps: SetupDeps): Promise<SetupResult> {
+  const part = PARTS[account.engine]
+  if (!account.made || account.home === null || !part) return Promise.resolve({ changed: 0, left: 0 })
+  const under = running.get(account.id)
+  if (under) return under
+  const run = bringSetup(account.id, account.engine, account.home, part, source, deps).finally(() => running.delete(account.id))
+  running.set(account.id, run)
+  return run
+}
+
+async function bringSetup(id: string, engine: AccountEngine, home: string, part: EngineSetup, source: string,
+  { dataDir, env, most = MOST }: SetupDeps): Promise<SetupResult> {
+  const started = performance.now()
+  const [real, realHome] = [await realFolder(source), await realFolder(home)]
+  if (real === null || realHome === null) return { changed: 0, left: 0 }
+  const paths: SetupFolders = { source, real, home }
+  const recordFile = join(dataDir, 'accounts-setup', `${id}.json`)
+  const record: SetupRecord = requireState(recordFile, parseRecord, 'cache') ?? { files: new Map(), merged: new Map() }
+  const left = new Map<string, number>()
+  let changed = 0
+
+  const leave = (why: string, count = 1): void => { if (count) left.set(why, (left.get(why) ?? 0) + count) }
+  /** One file's failure leaves that file out. On a full disk every next one fails too, and the person can act on it. */
+  const failed = (error: unknown): void => {
+    if (FULL.has(codeOf(error))) throw error
+    leave(errorKind(error))
+  }
+
+  const found = await filesOf({ part, source, real, above: [real, realHome], most, leave, failed })
+  const files: ToCopy[] = found.flatMap((file) => {
+    const was = record.files.get(file.path)
+    return sameLook(was, file) ? [] : [{ ...file, cut: was?.begun === true }]
+  })
+  const merges: ToMerge[] = []
+  for (const file of part.merged) {
+    const from = file.from(source, env)
+    try {
+      const there = await thereOrNot(stat(from))
+      if (!there) continue
+      const [was, look] = [record.merged.get(file.name), { size: there.size, time: there.mtimeMs }]
+      if (was && sameLook(was, look)) leave(WITH_KEY, was.withKey)
+      else merges.push({ file, from, look, cut: was?.begun === true })
+    } catch (error) { failed(error) }
+  }
+  const here = new Set(found.map(({ path }) => path))
+  const gone = [...record.files].filter(([path, was]) => was.begun && !here.has(path))
+
+  if (files.length || merges.length || gone.length) {
+    // A folder Harness filled that isn't there any more was the account's to delete, so what is new in it stays behind too.
+    const filled = new Set([...record.files].flatMap(([path, { hash }]) => hash === undefined ? [] : [posix.dirname(path)]))
+    const folders = new Map([['.', true]])
+
+    /** Whether Harness may write in [folder], made if it isn't there. A link or a file there is the account's own. */
+    async function isOpen(folder: string): Promise<boolean> {
+      const known = folders.get(folder)
+      if (known !== undefined) return known
+      let open = await isOpen(posix.dirname(folder))
+      if (open) {
+        const there = await thereOrNot(lstat(join(home, folder)))
+        open = there ? there.isDirectory() : part.copied.includes(folder) || !filled.has(folder)
+        if (open && !there) await mkdir(join(home, folder), { recursive: true, mode: 0o700 })
+      }
+      folders.set(folder, open)
+      return open
+    }
+
+    async function bringFile({ path, from, size, time, cut }: ToCopy): Promise<void> {
+      const was = record.files.get(path)?.hash
+      const to = join(home, path)
+      let hash = was ?? OWN
+      if (await isOpen(posix.dirname(path))) {
+        if (cut) await removePart(to)
+        const there = await hashThere(to)
+        if (there === was) {
+          // not a state file: the person's own, whole or not at all
+          hash = (await copyFile(from, to)).sha256
+          changed++
+        } else if (cut && there === await hashOf(from)) hash = there
+      }
+      record.files.set(path, { hash, size, time })
+    }
+
+    async function bringKeys({ file, from, look, cut }: ToMerge): Promise<void> {
+      const was = record.merged.get(file.name)!.hashes
+      const to = join(home, file.name)
+      const { keys, withKey } = file.theirs(await readSettings(from), paths)
+      const done = (hashes: Map<string, string>): void => {
+        record.merged.set(file.name, { ...look, withKey, hashes })
+        leave(WITH_KEY, withKey)
+      }
+      for (let tried = 1; ; tried++) {
+        const before = await thereOrNot(lstat(to))
+        if (before && !before.isFile() || !await isOpen(posix.dirname(file.name))) return done(was)
+        const text = before ? await readSettings(to) : null
+        const open = file.open(text)
+        const hashes = new Map(was)
+        let put = 0
+        for (const [key, value] of keys) {
+          const [last, next, at] = [was.get(key), sha256(value), open.at(key)]
+          const there = at === undefined ? undefined : sha256(at)
+          if (there !== last) {
+            hashes.set(key, cut && there === next ? next : last ?? OWN)
+          } else if (there !== next) {
+            open.put(key, value)
+            hashes.set(key, next)
+            put++
+          }
+        }
+        if (!put) return done(hashes)
+        // An engine running in the folder writes these too. What it wrote since the read is read again, not lost.
+        if (text === (await thereOrNot(lstat(to)) ? await readSettings(to) : null)) {
+          await atomicWriteFileAsync(to, open.text(), 'cache', { mode: before ? before.mode & 0o777 : 0o600, durable: true })
+          changed += put
+          return done(hashes)
+        }
+        if (tried === TRIES) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' })
+      }
+    }
+
+    // Said before the first is written: cut short from here on, the next call knows which may be Harness's.
+    for (const { path, size, time } of files) record.files.set(path, { ...record.files.get(path), size, time, begun: true })
+    for (const { file, look } of merges) {
+      record.merged.set(file.name, { ...look, begun: true, withKey: 0, hashes: record.merged.get(file.name)?.hashes ?? new Map() })
+    }
+    // Every plugin's update is a new folder. What is in System default no more is forgotten once it outweighs what is.
+    if (record.files.size > 2 * most.files) for (const path of record.files.keys()) if (!here.has(path)) record.files.delete(path)
+    await saveRecord(recordFile, record)
+    try {
+      for (const [path, { hash, size, time }] of gone) {
+        await removePart(join(home, path)).catch(failed)
+        if (hash === undefined) record.files.delete(path)
+        else record.files.set(path, { hash, size, time })
+      }
+      for (const file of files) await bringFile(file).catch(failed)
+      for (const merge of merges) await bringKeys(merge).catch(failed)
+    } finally { await saveRecord(recordFile, record) }
+  }
+
+  const count = [...left.values()].reduce((sum, some) => sum + some, 0)
+  if (changed || count) {
+    const why = count ? ` · left out ${count} (${[...left].map(([kind, some]) => `${kind} ${some}`).join(', ')})` : ''
+    console.log(`[accounts] ${engine} setup · changed ${changed}${why} · ${Math.round(performance.now() - started)} ms`)
+  }
+  return { changed, left: count }
+}
+
+/** Every file of [part]'s in System default, links followed, until it is past [most]. */
+async function filesOf({ part, source, real, above, most, leave, failed }: {
+  part: EngineSetup; source: string; real: string; above: readonly string[]; most: { files: number; bytes: number }
+  leave(why: string): void; failed(error: unknown): void
+}): Promise<Found[]> {
+  const merged = new Set(part.merged.map(({ name }) => name))
+  const stays = (path: string): boolean => merged.has(path) || part.stays(path)
+  const found: Found[] = []
+  let [folders, bytes] = [0, 0]
+
+  /** Whether a link to [target] leads back to what System default's folder doesn't bring: its login is in there. */
+  function leadsBack(target: string): boolean {
+    const inside = relative(real, target)
+    if (!staysInside(inside)) return false
+    const names = inside.split(sep)
+    return !part.copied.includes(names[0]) || stays(names.join('/'))
+  }
+
+  /** False once it is past the files it may look at. */
+  async function visit(path: string, target: string, link: boolean, above: readonly string[]): Promise<boolean> {
+    if (stays(path)) return true
+    const from = join(source, path)
+    try {
+      const there = await stat(from)
+      if (link) target = await realpath(from)
+      if (link && leadsBack(target)) return true
+      if (there.isFile()) {
+        if (found.length === most.files) return past()
+        if (bytes + there.size > most.bytes) leave(`past ${most.bytes / MB} MB`)
+        else {
+          bytes += there.size
+          found.push({ path, from, size: there.size, time: there.mtimeMs })
+        }
+      } else if (there.isDirectory()) {
+        // A folder in itself, by a link, has no end; and one that System default or the account is in holds their logins.
+        if (above.some((folder) => within(target, folder))) return true
+        if (++folders > most.files) return past()
+        const entries = (await readdir(from, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : 1)
+        for (const entry of entries) {
+          if (!await visit(`${path}/${entry.name}`, join(target, entry.name), entry.isSymbolicLink(), [...above, target])) return false
+        }
+      }
+    } catch (error) {
+      if (!NOTHING_THERE.has(codeOf(error))) failed(error)
+    }
+    return true
+  }
+  function past(): false {
+    leave(`past ${most.files} files`)
+    return false
+  }
+
+  for (const path of part.copied) if (!await visit(path, join(real, path), true, above)) break
+  return found
+}
+
+function parseRecord(text: string): SetupRecord {
+  const { files, merged } = jsonObject(text) as unknown as { files: Record<string, FileRecord>; merged: Record<string, Omit<KeysRecord, 'hashes'> & { hashes: Record<string, string> }> }
+  return {
+    files: new Map(Object.entries(files)),
+    merged: new Map(Object.entries(merged).map(([name, { hashes, ...look }]) => [name, { ...look, hashes: new Map(Object.entries(hashes)) }])),
+  }
+}
+
+async function saveRecord(file: string, { files, merged }: SetupRecord): Promise<void> {
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+  await atomicWriteJsonAsync(file, {
+    files: Object.fromEntries(files),
+    merged: Object.fromEntries([...merged].map(([name, { hashes, ...look }]) => [name, { ...look, hashes: Object.fromEntries(hashes) }])),
+  }, 'cache', { durable: true })
+}
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+async function hashOf(path: string): Promise<string> {
+  const file = await openTranscript(path)
+  try {
+    const hash = createHash('sha256')
+    for await (const piece of file.createReadStream({ autoClose: false })) hash.update(piece as Buffer)
+    return hash.digest('hex')
+  } finally { await file.close() }
+}
+
+/** Undefined: nothing is there. Null: a link or a folder, the account's own whatever it holds. */
+async function hashThere(path: string): Promise<string | undefined | null> {
+  const there = await thereOrNot(lstat(path))
+  return !there ? undefined : there.isFile() ? hashOf(path) : null
+}
+
+async function realFolder(path: string): Promise<string | null> {
+  return (await thereOrNot(stat(path)))?.isDirectory() ? realpath(path) : null
+}
+
+const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code ?? ''
+
+function thereOrNot(asked: Promise<Stats>): Promise<Stats | undefined> {
+  return asked.catch((error) => {
+    if (NOTHING_THERE.has(codeOf(error))) return undefined
+    throw error
+  })
+}
+
+const sameLook = (was: Looked | undefined, now: { size: number; time: number }): boolean =>
+  was !== undefined && !was.begun && was.size === now.size && was.time === now.time
