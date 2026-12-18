@@ -443,7 +443,8 @@ describe('MachineListCache dial', () => {
     expect(cache.find('a')).not.toHaveProperty('dial')
   })
 
-  it('reads again after a read that began before a live row said a dial, which would undo it (#5597)', async () => {
+  // The row may still say the dial from before it was unplugged: no change of a dial is pushed, and the read began meanwhile.
+  it.each([false, true])('reads again after a read that began before a live row said a dial, which would undo it (#5597), its row saying %s', async (dial) => {
     vi.useFakeTimers({ now: 1_000_000 })
     try {
       let release!: () => void
@@ -451,7 +452,7 @@ describe('MachineListCache dial', () => {
         ok([row({ machineId: 'a', dial: true })])]
       const fetch = vi.fn(() => answers.shift()!())
       const cache = new MachineListCache(fetch, () => 'zzzz', () => {}, DIR())
-      cache.adopt({ machines: [row({ machineId: 'a' })] })
+      cache.adopt({ machines: [row({ machineId: 'a', ...(dial && { dial }) })] })
       const before = cache.refresh()
       vi.advanceTimersByTime(10)
       cache.applyLive([{ machineId: 'a', online: true, dial: true }])
