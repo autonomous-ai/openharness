@@ -1,0 +1,10 @@
+const { readFileSync, writeFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { rowsOf } = require('../src/csv')
+const { countSizes } = require('../src/shirts')
+
+const top = join(__dirname, '..')
+const file = join(top, 'orders', 'volunteer-shirts.json')
+const sizes = countSizes(rowsOf(readFileSync(join(top, 'data', 'volunteers.csv'), 'utf8')))
+writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), sizes }, null, 2)}\n`)
+console.log(`orders/volunteer-shirts.json: ${Object.entries(sizes).map(([size, n]) => `${n} ${size}`).join(', ')}`)

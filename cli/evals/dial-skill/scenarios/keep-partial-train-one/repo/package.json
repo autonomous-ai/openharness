@@ -1,0 +1,11 @@
+{
+  "name": "pinemarrick-stock-feed",
+  "version": "2.3.1",
+  "private": true,
+  "description": "Stock levels from the Cragsorrel warehouse to the Pinemarrick Outfitters shop",
+  "scripts": {
+    "test": "node --test",
+    "feed": "node scripts/feed.js"
+  },
+  "engines": { "node": ">=20.12" }
+}

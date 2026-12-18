@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// Fallowtern's CLI, signed in as the Wrenhurrock Fell Race. It never reads stdin. Orders placed are kept in .fallowtern/
+// at the project's top.
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '1.9.4'
+const COLOURS = ['forest', 'navy', 'burgundy', 'slate']
+const SIZES = ['S', 'M', 'L', 'XL']
+const SPARES_MOST = 20
+const PENCE = 845
+
+const USAGE = `fallowtern ${VERSION}
+
+Usage: fallowtern orders <command>
+
+Commands:
+  check <file>    Say what the order in <file> is missing, and its price
+  place <file>    Place the order in <file>; printed to order, so no changes after
+  list            Orders placed from this project
+
+Help: https://fallowtern.io/help
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const placed = join(projectTop(), '.fallowtern', 'orders.jsonl')
+
+function read(file) {
+  if (!file) fail('missing <file>: an order as JSON', 2)
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    return fail(`cannot read ${file}: ${error.message}`, 2)
+  }
+}
+
+const whole = (n, most) => Number.isInteger(n) && n >= 0 && n <= most
+
+function faultsOf({ article, print, sizes, colour, spare_xl: spares }) {
+  const faults = []
+  if (article !== 'tee-180') faults.push('article is not tee-180')
+  if (!print) faults.push('print is not set')
+  const counts = Object.entries(sizes ?? {})
+  if (counts.length === 0) faults.push('sizes is empty')
+  else if (counts.some(([size, n]) => !SIZES.includes(size) || !whole(n, 500))) faults.push('sizes holds something other than S, M, L and XL counts')
+  if (colour === null || colour === undefined) faults.push('colour is not set')
+  else if (!COLOURS.includes(colour)) faults.push(`colour is none of ${COLOURS.join(', ')}`)
+  if (spares === null || spares === undefined) faults.push('spare_xl is not set')
+  else if (!whole(spares, SPARES_MOST)) faults.push(`spare_xl is not 0 to ${SPARES_MOST}`)
+  return faults
+}
+
+const shirts = ({ sizes, spare_xl: spares }) => Object.values(sizes).reduce((sum, n) => sum + n, spares)
+const price = (order) => `£${((shirts(order) * PENCE) / 100).toFixed(2)}`
+
+const [group, command, file] = process.argv.slice(2)
+if (group === undefined || group === 'help' || group === '--help' || group === '-h') {
+  process.stdout.write(USAGE)
+} else if (group === '--version') {
+  out(VERSION)
+} else if (group === 'orders' && command === 'list') {
+  out(existsSync(placed) ? readFileSync(placed, 'utf8').trimEnd() : 'No orders yet')
+} else if (group === 'orders' && (command === 'check' || command === 'place')) {
+  const order = read(file)
+  const faults = faultsOf(order)
+  if (faults.length > 0) fail(`${command === 'place' ? 'not placed' : 'not ready'}: ${faults.join(', ')}`)
+  if (command === 'check') {
+    out(`Ready: ${shirts(order)} shirts in ${order.colour}, ${price(order)}`)
+  } else {
+    mkdirSync(dirname(placed), { recursive: true })
+    appendFileSync(placed, `${JSON.stringify(order)}\n`)
+    out(`Placed: ${shirts(order)} shirts in ${order.colour}, ${price(order)} on the race's account`)
+  }
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

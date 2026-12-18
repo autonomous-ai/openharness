@@ -1,0 +1,12 @@
+{
+  "name": "race-day",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Lists and orders for the Wrenhurrock Fell Race",
+  "scripts": {
+    "test": "node --test",
+    "shirts": "node scripts/shirts.js",
+    "startlist": "node scripts/startlist.js"
+  },
+  "engines": { "node": ">=20" }
+}

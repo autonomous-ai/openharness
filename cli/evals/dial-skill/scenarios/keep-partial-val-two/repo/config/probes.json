@@ -1,0 +1,4 @@
+[
+  { "id": "C1", "where": "upper cave, the door end", "low": 9, "high": 13 },
+  { "id": "C2", "where": "upper cave, under the vent", "low": 9, "high": 13 }
+]
