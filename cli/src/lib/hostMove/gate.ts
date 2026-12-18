@@ -26,7 +26,7 @@ export type HoldRefusal = 'held' | 'stopped'
 /** What the sender of refused input is told. */
 export const HOLD_REFUSAL_TEXT: Record<HoldRefusal, string> = {
   held: 'This harness is held until the daemon restarts.',
-  stopped: 'This harness did not start again. Resume it.',
+  stopped: 'Not sent: this harness is not running.',
 }
 
 export class MoveGate {

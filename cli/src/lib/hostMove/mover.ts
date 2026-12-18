@@ -180,7 +180,7 @@ export async function settleMovesForHandOver(o: {
   await within(Promise.all([o.restarts?.settled(), o.mover?.settled()]), waitMs)
   const held = o.gate.held()
   if (held.length === 0) return
-  o.log(`[terminal] move: a move still holds input after ${waitMs / 1000} s; refusing pending input before handing over`)
+  o.log(`[terminal] an agent's input is still held after ${waitMs / 1000} s; refusing pending input before handing over`)
   await within(o.gate.refuseAll(), o.flushMs ?? HAND_OVER_FLUSH_MS)
 }
 
