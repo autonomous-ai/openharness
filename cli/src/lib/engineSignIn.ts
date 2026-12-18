@@ -24,6 +24,9 @@
  * later; until then a third is refused while the second may not be ended either. Older and not being taken, it is ended at
  * once: it renews only at its start, and it would hold its port. It stays tied (lib/tied.ts): on a restart within those
  * 60 s the renewal can be cut.
+ *
+ * A cancel ends a sign-in by the same rule: at once, or at its 60 s for a Claude Code that is younger. One being taken is
+ * too late to cancel, and goes on.
  */
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -281,12 +284,15 @@ interface Job {
 
 const NOT_DELIVERED: Json = { error: 'NOT_DELIVERED', detail: 'The engine on this computer did not take the sign-in. Try again.' }
 const BUSY: Json = { error: 'SIGN_IN_BUSY', detail: 'Too many sign-ins. Try again in a minute.' }
+const CANCELLED: Json = { ok: true, state: 'cancelled' }
 
 const awake = (then: () => void, ms: number): AwakeTimeout => awakeTimeout(then, ms, { tickMs: 1_000 })
 /** One that a signal ended has no exit code. `over` alone is not enough: it waits for the output's end. */
 const runs = ({ over, login: { child } }: Job): boolean => !over && child.exitCode === null && child.signalCode === null
 /** A Claude Code whose sign-in is being taken: it stays so until its process ends. */
 const beingTaken = ({ engine, result }: Job): boolean => engine === 'claude' && result.state === 'checking'
+/** It stays so however its process ends, unless that says it is signed in: its browser finished it all the same. */
+const cancelled = ({ result }: Job): boolean => result === CANCELLED
 
 /** How long after its printed page Claude's localhost one may still be on its way from BROWSER. */
 export const LOCAL_PAGE_WAIT_MS = 3_000
@@ -309,10 +315,11 @@ export class EngineSignIns {
     private readonly codexPorts?: readonly number[],
   ) {}
 
-  /** `engine_sign_in` {operationId, engine, callback?, code?, folder?}: starts the sign-in of [engine] under a new id;
-   *  hands it the redirect the phone caught ([callback]) or the code Claude's page showed ([code]); answers how it goes:
-   *  `starting`, `page` with its `url` (and `codeUrl`), `checking`, `done`, or an error. Once `done`, [folder], the
-   *  harness's own folder, is trusted where Harness made it ([trustHarnessFolder]). */
+  /** `engine_sign_in` {operationId, engine, callback?, code?, cancel?, folder?}: starts the sign-in of [engine] under a
+   *  new id; hands it the redirect the phone caught ([callback]) or the code Claude's page showed ([code]), or cancels it
+   *  ([cancel]), which starts none; answers how it goes: `starting`, `page` with its `url` (and `codeUrl`), `checking`,
+   *  `done`, `cancelled`, or an error. Once `done`, [folder], the harness's own folder, is trusted where Harness made it
+   *  ([trustHarnessFolder]). */
   async read(input: Json): Promise<Json> {
     const answer = await this.answer(input)
     if (answer.state === 'done' && typeof input.folder === 'string') {
@@ -334,6 +341,7 @@ export class EngineSignIns {
     }
     if (typeof input.operationId !== 'string' || !OPERATION_ID.test(input.operationId)) return { error: 'INVALID_REQUEST' }
     let job = this.job?.id === input.operationId ? this.job : this.beside.get(input.operationId)
+    if (input.cancel === true) return job ? this.cancel(job) : CANCELLED
     if (!job) {
       // A redirect or a code for a sign-in no longer here (stopped as this computer's connection dropped): a new one would
       // never take it, so the phone is told to open the sign-in page again.
@@ -394,6 +402,16 @@ export class EngineSignIns {
     return true
   }
 
+  /** Cancels [job], unless it has ended or is being taken. Answers how it stands. */
+  private cancel(job: Job): Json {
+    if (job.over || beingTaken(job)) return job.result
+    job.result = CANCELLED
+    // Its 60 s are awake time, and its 15 minutes are not: spent by a sleep, they would end it at the wake.
+    clearTimeout(job.timer)
+    if (!job.renews) this.end(job)
+    return job.result
+  }
+
   /** Ends [job], which is then no longer beside. */
   private end(job: Job): void {
     clearTimeout(job.timer)
@@ -442,7 +460,7 @@ export class EngineSignIns {
       }, ENGINE_SIGN_IN_MS),
       renews: engine === 'codex' ? null : awake(() => {
         job.renews = null
-        if (this.beside.has(id) && !beingTaken(job)) this.end(job)
+        if ((this.beside.has(id) || cancelled(job)) && !beingTaken(job)) this.end(job)
       }, RENEWS_MS) }
     const ended = (): void => {
       job.over = true
@@ -474,6 +492,7 @@ export class EngineSignIns {
     child.stdin?.on('error', () => { /* it exited before reading the code */ })
     child.on('error', () => {
       ended()
+      if (cancelled(job)) return
       job.result = { error: 'ENGINE_UNAVAILABLE', detail: lineOf(ENGINE_SIGN_IN_LINES, `${engine}NotInstalled`) }
     })
     child.on('close', (status) => {
@@ -485,7 +504,7 @@ export class EngineSignIns {
         job.result = { ok: true, state: 'done' }
         return
       }
-      if (job.result.error) return
+      if (job.result.error || cancelled(job)) return
       if (job.undelivered) { job.result = NOT_DELIVERED; return }
       // A fixed line, never its last line: the output mixes in other programs' words, which the phone would show as
       // the engine's (#5366). The exit code goes in the log.
