@@ -470,6 +470,8 @@ Each is a test that fails first, in the part that owns it.
 | Room against no reading | Room first |
 | A spent reading, old, its reset ahead | Skipped |
 | The destination reached its limit since the choice was shown | Skipped before the copy; the next account, or the second line |
+| The 5-hour limit, the weekly limit | Each read from the stop and from the usage reading, each with its own reset |
+| Both spent | The account cools down until the later reset; the 5-hour reset alone does not bring it back |
 | A model's weekly limit | Blocks only agents on that model |
 | Every account at its limit | The second line, first reset named |
 | The limit quoted in an answer, or in old scrollback | Nothing |

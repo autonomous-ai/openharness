@@ -318,15 +318,15 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   answers with each, and what Claude Code writes is the fixture. **A type the code doesn't know** is never the whole
   account's: the stop's own words are read by `quotaStop`, and count when they name a model or a window. When they name
   neither, `stop` is null, so it rings as today, and the log says `limit type not known`, without the type.
-- **Red:** Claude's line above is a `five_hour` stop with its reset in ms; `seven_day`, and the model's from the capture
-  · an unknown type with `You've hit your Opus limit` is Opus's, with `You've hit your limit` null · the
-  `system`/`turn_duration` line and the lines without a `uuid` after it leave the stop standing · Codex's
-  `usage_limit_exceeded`, its window and reset from the `token_count` before it, the spent one of the two · the same
-  without the typed fields, by words; a `usage limit` there with no window is the five-hour one when its reset is within
-  5 hours or not named, else the weekly · credits, spend and team stops have `quota` and `stop: null` · the sentence
-  inside an answer, a tool result, or an earlier turn is null · a user line after the stop makes `stopIn` null and
-  `askedSince` true · a stop with no reset keeps `resetsAt: null` · the id is the same on a second read and holds no
-  agent id.
+- **Red:** Claude's line above is a `five_hour` stop with its reset in ms · the same line with `seven_day` is a
+  `seven_day` stop with its own reset, days away · the model's from the capture · an unknown type with `You've hit your
+  Opus limit` is Opus's, with `You've hit your limit` null · the `system`/`turn_duration` line and the lines without a
+  `uuid` after it leave the stop standing · Codex's `usage_limit_exceeded`, its window and reset from the `token_count`
+  before it, the spent one of the two · the same without the typed fields, by words; a `usage limit` there with no
+  window is the five-hour one when its reset is within 5 hours or not named, else the weekly · credits, spend and team
+  stops have `quota` and `stop: null` · the sentence inside an answer, a tool result, or an earlier turn is null · a
+  user line after the stop makes `stopIn` null and `askedSince` true · a stop with no reset keeps `resetsAt: null` · the
+  id is the same on a second read and holds no agent id.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.6: When a transcript is read
@@ -366,10 +366,13 @@ export function nextAccount(from: { key: string | null; model: string | null },
 ```
 
 - **Red**, one named test a row: a stop before the person's pick, one handled, one whose reset is past: no · no reset: 5
-  hours · signed out, unknown, API key, missing, cooling, and the same key in another folder are skipped · a reading
-  with room (59 minutes old, or its window's reset past) goes before none and one 61 minutes old, each group in the
-  person's order · a spent reading of yesterday with its reset ahead is skipped · Opus's week blocks an agent on Opus
-  and not one on Sonnet · every account blocked: `firstReset` is the soonest · System default is a destination.
+  hours · **a 5-hour stop cools the account until the 5-hour reset, and a weekly stop until the weekly one**, one test
+  each · both spent, by two stops or by one reading: two cooldowns, the account is blocked past the 5-hour reset and
+  free at the weekly one, and its `firstReset` is the weekly one · signed out, unknown, API key, missing, cooling, and
+  the same key in another folder are skipped · a reading with room (59 minutes old, or its window's reset past) goes
+  before none and one 61 minutes old, each group in the person's order · a spent reading of yesterday with its reset
+  ahead is skipped · Opus's week blocks an agent on Opus and not one on Sonnet · every account blocked: `firstReset` is
+  the soonest · System default is a destination.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.24: One file, in pieces (before 2.8)
@@ -1341,6 +1344,7 @@ list again on each final diff.
 | Room against no reading | 2.7 |
 | A spent reading, old, its reset ahead | 2.4, 2.7 |
 | The destination reached its limit since the choice was shown | 2.13, 2.19 |
+| The 5-hour and the weekly limit, each with its reset; both spent | 2.4, 2.5, 2.7 |
 | A model's weekly limit | 2.5, 2.7, 5.3 |
 | Every account at its limit | 2.7, 2.23, 3.3, 4.6 |
 | The limit quoted in an answer, or in old scrollback | 2.5 |
