@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ENUMERATION_ATTEMPTS } from '../engines/kit/nativeFiles.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import type { RegisteredSession } from './registry.js'
 
 const fault = vi.hoisted(() => ({ beforeVerify: undefined as (() => void) | undefined, captures: 0,
   onDirectoryOpen: undefined as (() => void) | undefined }))
@@ -156,4 +157,42 @@ it.each(['healthy', 'unreadable', 'changed-at-commit'] as const)('stages a regis
   writeFileSync(file, JSON.stringify({ codex: [moved] }))
   registry.load()
   expect(registry.list().every(row => row.sessionId && !row.identityHold)).toBe(true)
+})
+
+it.each([null, 'home-a'])('carries the home a conversation belongs to through a hook: %s', async name => {
+  root = mkdtempSync(join(tmpdir(), 'registry-conversation-home-'))
+  vi.stubEnv('ADAPTER_DATA_DIR', root)
+  vi.stubEnv('CLAUDE_PROJECTS_DIR', join(root, 'projects'))
+  const sessionId = 'aaaaaaaa-1111-4222-8333-000000000001', project = join(root, 'projects', 'fixture')
+  mkdirSync(project, { recursive: true })
+  writeFileSync(join(project, `${sessionId}.jsonl`), '{}\n')
+  vi.resetModules()
+  const { registry } = await import('./registry.js')
+  registry.load()
+  const processIdentity = { pid: 101, executable: '/fixture/claude', startMarker: 'fixture-101' }
+  await registry.openProcessAgent({ agentId: 'fixture', engine: 'claude', tmuxPane: '%1', processIdentity })
+  const mark = name && join(root, name)
+  registry.byAgent('fixture')!.claudeConversationHome = mark
+  const bound = await registry.register({ engine: 'claude', sessionId, transcriptPath: join(project, `${sessionId}.jsonl`),
+    cwd: root, tmuxPane: '%1', processIdentity })
+  expect(bound?.entry).toMatchObject({ agentId: 'fixture', sessionId, claudeConversationHome: mark })
+  await registry.flush()
+})
+
+it('marks a Claude Code conversation that leaves its home, until it is back, and never a Codex one', async () => {
+  const { homeFacts } = await import('./registry.js')
+  const row = (over: Partial<RegisteredSession>) => ({ engine: 'claude', claudeHome: null, ...over }) as RegisteredSession
+  const path = '/fixture/projects/p/s.jsonl'
+  // From the default home to B: it belongs to the default.
+  expect(homeFacts(row({}), '/b', path)).toEqual({ home: '/b', transcriptPath: path, conversationHome: null })
+  expect(homeFacts(row({ claudeHome: undefined }), '/b', path)).toEqual({ home: '/b', transcriptPath: path, conversationHome: null })
+  // From B to C: it still does.
+  const inB = row({ claudeHome: '/b', claudeConversationHome: null })
+  expect(homeFacts(inB, '/c', path)).toEqual({ home: '/c', transcriptPath: path, conversationHome: null })
+  // Back in the default, it is in its own home.
+  expect(homeFacts(inB, null, path)).toEqual({ home: null, transcriptPath: path })
+  // One that began in A.
+  expect(homeFacts(row({ claudeHome: '/a' }), null, path)).toEqual({ home: null, transcriptPath: path, conversationHome: '/a' })
+  expect(homeFacts(row({ claudeConversationHome: '/a' }), '/a', path)).toEqual({ home: '/a', transcriptPath: path })
+  expect(homeFacts(row({ engine: 'codex', codexHome: '/a' }), '/b', path)).toEqual({ home: '/b', transcriptPath: path })
 })

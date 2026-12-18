@@ -422,3 +422,48 @@ it('retains exit ownership after its write deadline until an active cleanup sett
     expect(settled).toBe(false)
   } finally { release(); await accepted; await exitFlush }
 })
+
+/** The row as a daemon started now reads it back from disk. */
+async function reloaded() {
+  await registry.flush()
+  vi.resetModules()
+  registry = (await import('./registry.js')).registry
+  registry.load()
+  return registry.byAgent(input.agentId)!
+}
+
+it.each(['starting', 'ready'] as const)('keeps a pending home and the conversation\'s own across a restart: %s', async state => {
+  const home = { home: join(directory, 'home-b'), transcriptPath: join(directory, 'home-b', 'projects', 'p', 's.jsonl') }
+  const launch = { state, ...(state === 'starting' ? { nativeToken: plan.id } : {}), home: { ...home, conversationHome: null } }
+  registry.byAgent(input.agentId)!.claudeConversationHome = join(directory, 'home-a')
+  registry.setLaunch(input.agentId, launch)
+  const row = await reloaded()
+  expect(row.launch).toEqual(launch)
+  expect(row.claudeConversationHome).toBe(join(directory, 'home-a'))
+  // The machine's default is a home as any other, and a conversation in its own home has no mark.
+  row.claudeConversationHome = null
+  registry.setLaunch(input.agentId, { state, home: { home: null, transcriptPath: home.transcriptPath } })
+  const again = await reloaded()
+  expect(again.launch).toEqual({ state, home: { home: null, transcriptPath: home.transcriptPath } })
+  expect(again.claudeConversationHome).toBeNull()
+})
+
+it.each([
+  ['no folder', 'home-b'], ['a relative home', { home: 'home-b' }], ['no home', { home: undefined }], ['a home of another type', { home: 7 }],
+  ['a relative transcript', { transcriptPath: 'projects/p/s.jsonl' }], ['no transcript', { transcriptPath: undefined }],
+  ['a relative home of the conversation', { conversationHome: 'home-a' }],
+])('drops a malformed pending home and a relative mark, and keeps the row: %s', async (_case, wrong) => {
+  const good = { home: join(directory, 'home-b'), transcriptPath: join(directory, 'home-b', 'projects', 'p', 's.jsonl') }
+  const saved = { ...rows()[0], claudeConversationHome: 'home-a',
+    launch: { state: 'starting', nativeToken: plan.id, home: typeof wrong === 'string' ? wrong : { ...good, ...wrong } } }
+  const { strictPersistedRow } = await import('./registry.js')
+  const strict = strictPersistedRow(saved)
+  expect(strict).toMatchObject({ agentId: input.agentId, launch: { state: 'starting', nativeToken: plan.id } })
+  expect(strict!.launch).not.toHaveProperty('home')
+  expect(strict).not.toHaveProperty('claudeConversationHome')
+  writeFileSync(join(directory, 'registry.json'), JSON.stringify([saved]), { mode: 0o600 })
+  registry.load()
+  const row = registry.byAgent(input.agentId)!
+  expect(row.launch).toEqual({ state: 'starting', nativeToken: plan.id })
+  expect(row).not.toHaveProperty('claudeConversationHome')
+})

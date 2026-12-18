@@ -7,7 +7,7 @@ import { env } from '../config/env.js'
 import {
   adoptEngineHomes, adoptHomes, claudeProjectsRoots, codexHomeRoots, launchClaudeConfigDir, launchCodexHome, launchHomeOf, movedEngineHomes, movedHomes,
   ownHomeOf, profileEnvironment, resetEngineHomes, sessionClaudeHome, sessionCodexHome, sessionFolderOf, sessionRoots,
-  confirmHomes, durableEngineHomes, nativeSessionRoots, recoverEngineHomes, engineHomeSnapshot,
+  confirmHomes, durableEngineHomes, nativeSessionRoots, recoverEngineHomes, engineHomeSnapshot, homeHolding, transcriptIn,
 } from './engineHomes.js'
 
 // The login shell's environment, as the daemon captured it at start-up: none, unless a test says so.
@@ -258,6 +258,47 @@ describe('the homes the person moved', () => {
     // An agent launched on its own profile is given it by the variable that moves its engine's home.
     expect([profileEnvironment('codex', profile), profileEnvironment('claude', profile), profileEnvironment('pi', profile)])
       .toEqual([{ CODEX_HOME: profile }, undefined, undefined])
+  })
+
+  it('names the home that holds a transcript, a named one before the default, whose homes the adopted ones are too', () => {
+    const a = join(root, 'a'), a2 = join(root, 'a-2'), b = join(root, 'b')
+    adoptEngineHomes({ CLAUDE_CONFIG_DIR: a, CODEX_HOME: a }, defaults)
+    const inA = join(a, 'projects', 'p', 's.jsonl'), rollout = join(a, 'sessions', '2026', '12', '18', 'rollout-s.jsonl')
+    expect(homeHolding('claude', inA, [null, a])).toBe(a)
+    expect(homeHolding('claude', inA, [a, null])).toBe(a)
+    expect(homeHolding('claude', inA, [null, b])).toBeNull()
+    expect(homeHolding('claude', join(env.CLAUDE_PROJECTS_DIR, 'p', 's.jsonl'), [b, null])).toBeNull()
+    expect(homeHolding('codex', rollout, [null, a])).toBe(a)
+    expect(homeHolding('codex', join(env.CODEX_HOME, 'sessions', 'rollout-s.jsonl'), [a, null])).toBeNull()
+    // Neither: another home, one whose name only begins the same, the home's other folders, the sessions folder itself.
+    expect(homeHolding('claude', inA, [b])).toBeUndefined()
+    expect(homeHolding('claude', join(a2, 'projects', 'p', 's.jsonl'), [null, a])).toBeUndefined()
+    expect(homeHolding('claude', join(a, 'projects-2', 's.jsonl'), [null, a])).toBeUndefined()
+    expect(homeHolding('claude', join(a, 'projects'), [null, a])).toBeUndefined()
+    expect(homeHolding('claude', rollout, [null, a])).toBeUndefined()
+    // An engine that keeps no sessions folder has no home that holds one.
+    expect(homeHolding('pi', inA, [null, a])).toBeUndefined()
+  })
+
+  it('takes another case and either separator as the same folder on Windows alone', () => {
+    const home = 'C:\\Users\\Someone\\claude-b'
+    expect(homeHolding('claude', 'c:/users/someone/CLAUDE-B/projects/p/s.jsonl', [home], 'win32')).toBe(home)
+    expect(homeHolding('claude', 'C:\\Users\\Someone\\claude-b-2\\projects\\p\\s.jsonl', [home], 'win32')).toBeUndefined()
+    expect(homeHolding('claude', 'D:\\Users\\Someone\\claude-b\\projects\\p\\s.jsonl', [home], 'win32')).toBeUndefined()
+    expect(homeHolding('claude', '/homes/B/projects/p/s.jsonl', ['/homes/b'], 'linux')).toBeUndefined()
+  })
+
+  it('finds a transcript\'s place in another home', () => {
+    const rest = ['Dự án của tôi', 'phiên 1.jsonl']
+    expect(transcriptIn(join(root, 'nhà cũ', 'projects', ...rest), join(root, 'nhà cũ'), join(root, 'home b')))
+      .toBe(join(root, 'home b', 'projects', ...rest))
+    expect(transcriptIn('/a/sessions/2026/12/18/rollout-s.jsonl', '/a', '/b', 'linux')).toBe('/b/sessions/2026/12/18/rollout-s.jsonl')
+    expect(transcriptIn('c:/users/someone/a/projects/Dự án/s.jsonl', 'C:\\Users\\Someone\\A', 'D:\\b', 'win32')).toBe('D:\\b\\projects\\Dự án\\s.jsonl')
+    // Not in the sessions folder: an archived rollout, another home's, one whose name only begins the same.
+    expect(transcriptIn('/a/archived_sessions/rollout-s.jsonl', '/a', '/b', 'linux')).toBeNull()
+    expect(transcriptIn('/a-2/sessions/rollout-s.jsonl', '/a', '/b', 'linux')).toBeNull()
+    expect(transcriptIn('/a/sessions', '/a', '/b', 'linux')).toBeNull()
+    expect(transcriptIn('D:\\a\\projects\\p\\s.jsonl', 'C:\\a', 'C:\\b', 'win32')).toBeNull()
   })
 
   it('Claude settings follow the bound home or current shell, with the settings default separate from folder trust', () => {
