@@ -102,6 +102,24 @@ describe('closing the harnesses a closed harness started', () => {
     expect(sessions.map((s) => s.agentId)).toEqual(['other', 'mine'])
   })
 
+  // `harness new --tab` gives the core no starter, so no window opens the new one beside it: only the ledger says whose it is.
+  it('closes one it started in another tab too, which only the ledger says it started (#5656)', async () => {
+    const ledger = new Ledger(ledgerPath(dir))
+    const startedBy = (by: string, agentId: string) => ledger.append({ at: NOW, depth: 1, by: { machineId: 'm1', agentId: by, name: by, engine: 'claude' },
+      child: { machineId: 'm1', agentId, name: agentId } })
+    startedBy('lead', 'elsewhere')
+    startedBy('someone', 'theirs')
+    startedBy('lead', 'joined')
+    const alone = { parentAgentId: undefined }
+    const sessions = [kid('elsewhere', alone), kid('theirs', alone), kid('unknown', alone), kid('joined', alone), row('mine')]
+    const { cleanup, stopped, closeStarted } = setup(sessions)
+    cleanup.port.typed('joined')
+    stopped('lead')
+    await settle()
+    expect(closeStarted.mock.calls).toEqual([['elsewhere', 'now']])
+    expect(sessions.map((s) => s.agentId)).toEqual(['theirs', 'unknown', 'joined', 'mine'])
+  })
+
   // The core says when the record a close saved holds no conversation (lib/closeAgentService.ts `withoutConversation`):
   // the line said "Its conversation is kept." of a Codex that never bound one (docs/plans/2026-11-16-codex-help-race-design.md).
   it('says none was kept of one that had not started a conversation, and that it is kept of any other', async () => {

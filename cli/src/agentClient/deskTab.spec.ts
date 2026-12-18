@@ -95,6 +95,16 @@ describe('the tab a harness opens in', () => {
     expect(findTabs(tabs, ' ')).toEqual([])
   })
 
+  it('finds a tab by the name a refusal shows it by, and tells two that read the same apart by id', async () => {
+    // An emoji joined by a zero-width character, as a person names a tab: shown without it, the name typed back was unknown.
+    const joined = tab(FIRST, '\u{1f468}\u200d\u{1f4bb} dev')
+    expect(findTabs([joined], '\u{1f468}\u200d\u{1f4bb} dev')).toEqual([joined])
+    expect(findTabs([joined], tabWord(joined).slice(1, -1))).toEqual([joined])
+    // Another account's tab can be named as one of the person's, but for a character no one sees.
+    const twin = tab(SECOND, 'solo\u200b')
+    expect(findTabs([tab(FIRST, 'solo'), twin], 'solo')).toHaveLength(2)
+  })
+
   it('is full only when every tab showing the caller is', () => {
     const room = tab('a', 'a', panes(DESK_MAX_PANES - 1, CALLER)), full = tab('b', 'b', panes(DESK_MAX_PANES, CALLER))
     const elsewhere = tab('c', 'c', panes(DESK_MAX_PANES))
