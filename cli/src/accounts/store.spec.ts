@@ -10,7 +10,7 @@ import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { NAME_MAX, SHARED_MAX } from './shared.js'
-import { createAccountStore, LOOK_MS, readAccountKeys, type AccountStore } from './store.js'
+import { createAccountStore, LOOK_MS, readAccountFolder, readAccountKeys, type AccountStore } from './store.js'
 import type { AccountEngine, Cooldown, Heard, SharedAccount, UsageWindow } from './types.js'
 
 /** A folder on a volume that does not answer: a look at it ends when [answer] is called. */
@@ -984,5 +984,92 @@ describe('the two files', () => {
     writeFileSync(file(), '{"half')
     expect(readAccountKeys(data)).toEqual({})
     expect(readFileSync(file(), 'utf8')).toBe('{"half')
+  })
+})
+
+describe("an account's folder, read from the files for its sign-in", () => {
+  const read = (account: string) => readAccountFolder(data, account, { home, environment })
+
+  it("is each added account's, with its engine, by the very text it was linked by", async () => {
+    symlinkSync(folder('really'), join(home, 'a link'), 'junction')
+    link('codex', folder('x'))
+    const store = await started('a', 'a link')
+    expect(await read(id(store, 'a'))).toEqual({ engine: 'claude', home: join(home, 'a') })
+    expect(await read(id(store, 'a link'))).toEqual({ engine: 'claude', home: join(home, 'a link') })
+    expect(await read(id(store, 'x', 'codex'))).toEqual({ engine: 'codex', home: join(home, 'x') })
+  })
+
+  it("is none for System default, an id nobody has, and one read before any account is kept", async () => {
+    expect(await read(profileId(MACHINE, 'claude', folder('a')))).toBeNull()
+    const store = await started('a')
+    await store.setKey(defaultId(), X)
+    for (const account of [defaultId(), defaultId('codex'), 'default', keyOf(1), '']) expect(await read(account)).toBeNull()
+  })
+
+  it('is none once it is removed, until it is added again', async () => {
+    const store = await started('a'), a = id(store, 'a')
+    await store.remove(a)
+    expect(await read(a)).toBeNull()
+    await store.add('claude', join(home, 'a'))
+    expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') })
+  })
+
+  // Each since the store last looked: what it kept of the folder still says that it is there.
+  describe('changed since the last look', () => {
+    it('is none for a folder that is gone, or a file in its place', async () => {
+      const a = id(await started('a'), 'a')
+      rmSync(join(home, 'a'), { recursive: true })
+      expect(await read(a)).toBeNull()
+      writeFileSync(join(home, 'a'), '')
+      expect(await read(a)).toBeNull()
+    })
+
+    it('is none for a link that now leads to another folder', async () => {
+      symlinkSync(folder('one'), join(home, 'a link'), 'junction')
+      const a = id(await started('a link'), 'a link')
+      unlinkSync(join(home, 'a link'))
+      symlinkSync(folder('two'), join(home, 'a link'), 'junction')
+      expect(await read(a)).toBeNull()
+    })
+
+    it("is none for a folder that became System default's own", async () => {
+      link('codex', folder('x'))
+      const store = await started('a', 'b')
+      const [a, b, x] = [id(store, 'a'), id(store, 'b'), id(store, 'x', 'codex')]
+      symlinkSync(join(home, 'a'), join(home, '.claude'), 'junction')
+      expect(await read(a)).toBeNull()
+      environment = { CLAUDE_CONFIG_DIR: join(home, 'b'), CODEX_HOME: join(home, 'x') }
+      expect([await read(b), await read(x)]).toEqual([null, null])
+      expect(await read(a)).not.toBeNull()
+    })
+
+    it('is none for one that is linked no more', async () => {
+      const a = id(await started('a'), 'a')
+      rmSync(CLAUDE_LINKED)
+      expect(await read(a)).toBeNull()
+    })
+  })
+
+  it('is none while the accounts cannot be read, and leaves their file as it is', async () => {
+    const a = id(await started('a'), 'a')
+    writeFileSync(file(), '{"half')
+    expect(await read(a)).toBeNull()
+    expect(readFileSync(file(), 'utf8')).toBe('{"half')
+  })
+
+  // A sign-in's screen asks every 2 s, and each question holds one of the process's few file threads.
+  it('is none after its time for a folder that does not answer, which is not asked again until it has', async () => {
+    const a = id(await started('a'), 'a')
+    silent.folder = join(home, 'a')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const asked = read(a)
+    await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await asked).toBeNull()
+    expect(await read(a)).toBeNull()
+    expect(silent.looks).toBe(1)
+    silent.folder = ''
+    silent.answer()
+    await vi.waitFor(async () => expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') }))
   })
 })
