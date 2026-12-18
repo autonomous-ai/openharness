@@ -201,6 +201,15 @@ static void nav_test_live_words(void) {
     act(POD_A_TALK, 0, 9500);
     N.live.n = 0;
     CHECK(!pod_nav_live_final(&N, "up2", "Hi.", 9600) && !N.live.final);
+    // an ask's sending screen (#5643) is Talk with no voice: the last Talk's words never show on it, and no partial lands
+    pod_nav_talk_over(&N);
+    act(POD_A_TALK, 0, 9700);
+    pod_nav_live_bind(&N, "up3");
+    CHECK(pod_nav_live(&N, "up3", 1, "words of a voice", 5, false));
+    pod_nav_talk_over(&N);
+    pod_nav_ask_sent(&N, 9800);
+    CHECK(top()->view == POD_V_TALK && N.sending && N.live.n == 0 && N.live.text[0] == 0 && N.live.upload[0] == 0);
+    CHECK(!pod_nav_live(&N, "up3", 2, "late", 0, false));
 }
 
 static void leave_case(pod_action_t a, int want_depth, const char *want_agent) {

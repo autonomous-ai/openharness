@@ -317,6 +317,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
             if (n->sending) break;   // already sent: no second recording
             n->sending = true;       // stay on the voice screen; pod_nav_flip_recaps releases it
             n->sent_seen = false;
+            n->asked = false;
             n->send_started_ms = now_ms;
             set_id(n->sent_agent, f->agent);
             return out_fx(POD_FX_VOICE_END, f->agent);
@@ -394,6 +395,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_SEND:
     case POD_A_RECAP_TEXT:
     case POD_A_NEED_BAND:
+    case POD_A_PET:
+    case POD_A_ASK:
         break;
     }
     return out_none();
@@ -412,6 +415,19 @@ void pod_nav_talk_over(pod_nav_t *n) {
     if (f->view != POD_V_TALK) return;
     n->sending = false;
     f->view = n->talk_prev == POD_V_RECAP ? POD_V_RECAP : POD_V_AGENT;
+}
+
+void pod_nav_ask_sent(pod_nav_t *n, uint32_t now_ms) {
+    if (!n->depth) return;
+    pod_frame_t *f = &n->stack[n->depth - 1];
+    if (f->view != POD_V_AGENT && f->view != POD_V_RECAP) return;
+    n->talk_prev = f->view;
+    f->view = POD_V_TALK;
+    n->sending = n->asked = true;
+    n->sent_seen = false;
+    memset(&n->live, 0, sizeof n->live);   // no voice: the last Talk's words never show on it (#5666)
+    n->talk_started_ms = n->send_started_ms = now_ms;
+    set_id(n->sent_agent, f->agent);
 }
 
 void pod_nav_unsend(pod_nav_t *n) {

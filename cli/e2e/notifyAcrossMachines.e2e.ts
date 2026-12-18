@@ -8,17 +8,20 @@
  *   and `--done` on B closes another;
  * - B gone a minute closes its cards on A with no ring, and B back brings them again with no second ring;
  * - with no dial anywhere, or an old backend, `notify` on B answers `no dial` at once, and B holds no send-only lane;
- * - an account with no dial reads no machine list at idle, and nor does a B woken by A's sync, past the sync's one read.
+ * - an account with no dial reads no machine list at idle, and nor does a B woken by A's sync, past the sync's one read;
+ * - B's devices that start knowing A's dial, as after any restart, hold the lane once they reach the core, and a replug of
+ *   A's dial syncs B again, both ends logging it (#5597, the real check).
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { MIN_CLAUDE } from '../src/devices/claudePlugin.js'
 import { LocalClient } from './harness/client.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
-import type { DialMessage, FakeDial } from './harness/fakeDial.js'
+import { FakeDial, type DialMessage } from './harness/fakeDial.js'
 import { fileBundle } from './harness/fileBundle.js'
 import { startFleet, type Fleet, type FleetOptions } from './harness/fleet.js'
 
@@ -290,6 +293,47 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     await needsRow(needs, (each) => each.agentId === agentId && each.text === waiting(LINE), 'B\'s card back as a row', backNeeds, 90_000)
     expect(rang(dial, agentId, back)).toEqual([])
     expect(anyRowRang(needs, backNeeds)).toEqual([])
+  }, 300_000)
+
+  it('holds B\'s lane when its devices start knowing A\'s dial, and syncs B again at a replug (#5597, the real check)', async () => {
+    const f = await fresh()
+    const { a, b } = f
+    await attached(f)
+    const firstSync = Date.now()
+    const count = (d: IsolatedDaemon, line: string) => d.log().split('\n').filter((each) => each.includes(line)).length
+    // B's Desktop lists the machines: machines.json now names A's dial, as the real B's did at its devices' next start.
+    await listMachines(b.daemon)
+    const rows = JSON.parse(readFileSync(join(b.daemon.dataDir, 'machines.json'), 'utf8')).machines as Array<{ machineId: string; dial?: boolean }>
+    expect(rows.find((row) => row.machineId === a.machineId)?.dial).toBe(true)
+
+    // B's devices start again, as after a crash or an update: they hold the lane before they reach the core, whose token
+    // it reads. The real B's first hold failed there, and nothing held it again.
+    const [before] = b.daemon.servicePids('devices')
+    process.kill(before)
+    await until('B\'s devices back', () => b.daemon.servicePids('devices').some((pid) => pid !== before) || null, 60_000, 200)
+    await until('B to hold its send-only lane to A again', () => f.backend.lanes(b.machineId).some((lane) => lane.sendOnly) || null, 30_000, 200)
+    const plain = outsider(b.daemon)
+    const since = f.dial!.messages.length
+    const shown = await notify(b.daemon, plain.caller, plain.cwd, [LINE])
+    expect(shown, shown.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
+    await f.dial!.next((m) => m.t === 'question' && JSON.stringify(m).includes(LINE), 30_000, 'B\'s card on A', since)
+
+    // A replug past A's minute for B syncs B again: the real replug logged nothing on either end.
+    const answered = count(b.daemon, '[device] notice · sync · answered')
+    const ok = count(a.daemon, '[device] notice · sync · ok')
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 61_000 - (Date.now() - firstSync))))
+    // Unplugged as the person pulls it (harness/desk.ts unplug), and the same dial in again: a port that opens anew.
+    await writeFile(join(a.daemon.root, 'dials.json'), '[]')
+    await f.dial!.close()
+    const again = await FakeDial.open()
+    try {
+      await writeFile(join(a.daemon.root, 'dials.json'), JSON.stringify([{ serial: 'E2E-DIAL', path: again.path }]))
+      await again.greet()
+      await until('B to answer the replug\'s sync', () => count(b.daemon, '[device] notice · sync · answered') > answered || null, 30_000, 200)
+      await until('A to log it ok', () => count(a.daemon, '[device] notice · sync · ok') > ok || null, 30_000, 200)
+    } finally {
+      await again.close()
+    }
   }, 300_000)
 
   it('answers no dial at once, with no dial anywhere or an old backend', async () => {

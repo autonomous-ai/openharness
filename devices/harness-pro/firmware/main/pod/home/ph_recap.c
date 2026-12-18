@@ -128,7 +128,10 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     if (!a) return;
     const pod_unread_t *u = pod_model_unread_find(m, a->id);
     const bool failed = pod_model_turn_failed(m, a);
-    const unsigned fill = failed ? 0xF3D9DA : PH_LETTER, ink = failed ? 0x9B5A5F : PH_LETTER_INK, fade = failed ? 0xC9A0A4 : PH_LETTER_MORE;   // the Notices letter's paper
+    const bool asks = f->asks >= POD_ASKS_OPEN;   // the open asks take the name's place, and the bubble dims behind them
+    const unsigned keep = asks ? PH_ASKS_DIM : 100;   // of each of its colours over the ground
+    const unsigned fill = ph_mix(failed ? 0xF3D9DA : PH_LETTER, BG, keep), ink = ph_mix(failed ? 0x9B5A5F : PH_LETTER_INK, BG, keep),
+                   fade = ph_mix(failed ? 0xC9A0A4 : PH_LETTER_MORE, BG, keep);   // the Notices letter's paper
 
     story_text(s_new, sizeof s_new, a, u);
     if (s_rows < 0 || strcmp(s_agent, a->id) || strcmp(s_new, s_text)) {   // wrap only when the agent or its text changed
@@ -199,6 +202,11 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
     if (pod_pet_for(a->engine)) pod_pet_draw_flat(s, PET_X, pet_y, PET_SIDE, a->engine, scene, now_ms, 0, BG, 8);   // the black ground is clear of the pet: each frame is resampled once
     else ph_card_art(s, PET_X + PET_SIDE / 2, pet_y + PET_SIDE / 2, 72, m, a, BG, now_ms);
 
+    const ph_pet_t pet = {PET_X, pet_y, PET_SIDE, PET_SIDE, true};   // the small pet's asks (ph_asks)
+    if (asks) {
+        ph_asks(f, pet);
+        return;
+    }
     char name[HT_TEXT_BYTES];   // one line, control characters as spaces, cut with an ellipsis before the right margin
     snprintf(name, sizeof name, "%s", a->name);
     for (char *c = name; *c; c++) if ((unsigned char)*c < 0x20) *c = ' ';
@@ -214,4 +222,5 @@ void ph_view_recap(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uin
         }
     }
     ph_text(s, NAME_X, pet_y + PET_SIDE / 2, max_w + 2, &ph_sb_34, PH_ROOM_INK, name);   // the name centred on the pet
+    ph_asks(f, pet);   // on: its hold's hit
 }

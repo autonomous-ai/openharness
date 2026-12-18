@@ -130,6 +130,13 @@ void pro_app_needs_text(const char *id, const char *text);
 // `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
+// ---- the two asks (#5643, cable.md) ----
+// Whether the welcome lists `ask`: the pet's hold opens Status and Needs me (pod_ui_asks_on). Called on every welcome,
+// a keepalive one too.
+void pro_app_asks_on(bool on);
+// `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
+void pro_app_ask_done(const char *agent, const char *ask, bool ok);
+
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
 void pro_app_wall(uint32_t epoch_s, int offset_min);

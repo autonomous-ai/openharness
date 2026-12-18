@@ -128,6 +128,7 @@ bool pro_cable_needs_ignore_supported(void) { return false; }
 bool pro_cable_needs_ignore(const char *id) { CHECK(LOCK_DEPTH == 0); (void)id; return true; }
 bool pro_cable_needs_pick(const char *id, const char *key) { CHECK(LOCK_DEPTH == 0); (void)id; (void)key; return true; }
 bool pro_cable_clarify(const char *id, const char *request) { CHECK(LOCK_DEPTH == 0); (void)id; (void)request; return true; }
+bool pro_cable_ask(const char *agent, const char *ask) { CHECK(LOCK_DEPTH == 0); (void)agent; (void)ask; return true; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
 void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us, 0, CABLE_SENDERS * sizeof max_us[0]); }
@@ -408,6 +409,25 @@ static void no_turn_start_still_times_out(void) {
     CHECK(pro_voice_open() && !U.notice_on);
     now += 1000; pro_app_tick();
     CHECK(!pro_voice_open() && CAB.cancels == 1 && U.notice_on && !strcmp(U.notice, "No response yet. Check Harness on your computer."));
+}
+// #5643: no ask while a voice is out. A sent voice whose screen went still waits for its result: the pet takes no hold,
+// so the 65 s wait's "No response yet" is never over an ask's screen. Once that wait ends, the hold is offered again.
+static void no_ask_while_the_reply_waits(void) {
+    situation(); to_agent(0);
+    pro_app_asks_on(true);
+    render();
+    CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    press(); mic_opens();
+    tap(POD_A_TALK, 0); sender_done();
+    CHECK(pro_voice_waiting() && top() == POD_V_TALK && U.nav.sending);
+    now += POD_SENT_WAIT_MS; pro_app_tick(); render();   // no turn: the sending screen gives way, the reply still awaited
+    CHECK(top() == POD_V_AGENT && pro_voice_waiting());
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    now += 65000 - POD_SENT_WAIT_MS - 1000; pro_app_tick(); render();
+    CHECK(pro_voice_waiting() && !hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    now += 1000; pro_app_tick(); render();
+    CHECK(!pro_voice_open() && U.notice_on && !strcmp(U.notice, "No response yet. Check Harness on your computer."));
+    CHECK(top() == POD_V_AGENT && hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
 }
 static void library_only_after_message_view(void) {   // a notice on screen (the old MESSAGE view) strands nothing
     situation(); to_agent(0);
@@ -919,6 +939,7 @@ int main(int argc, char **argv) {
         {"reply_reached", reply_reached}, {"reply_unheard", reply_unheard}, {"reply_error", reply_error},
         {"button_cancels_reply", button_cancels_reply}, {"aside_under_reply", aside_under_reply},
         {"tick_before_begin", tick_before_begin}, {"no_turn_start_still_times_out", no_turn_start_still_times_out},
+        {"no_ask_while_the_reply_waits", no_ask_while_the_reply_waits},
         {"turn_start_ends_lost_result", turn_start_ends_lost_result},
         {"late_result_after_turn_start", late_result_after_turn_start},
         {"reply_turn_start_ends_lost_result", reply_turn_start_ends_lost_result},

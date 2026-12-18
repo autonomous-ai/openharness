@@ -233,6 +233,15 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     unlock_redraw(revision);
 }
 
+// The pet's asks (#5643) are the Pro's: the Max draws no pet to hold, sends no `ask`, and has no answer to show.
+void pro_app_asks_on(bool on) { (void)on; }
+void pro_app_ask_done(const char *agent, const char *ask, bool ok)
+{
+    (void)agent;
+    (void)ask;
+    (void)ok;
+}
+
 void pro_app_set_brightness(uint8_t level)
 {
     pro_display_set_brightness(level);
@@ -752,13 +761,14 @@ static void card_act(pod_action_t action, const char *row)
     case POD_FX_CLARIFY: clarify(out.agent, out.row); break;
     case POD_FX_NEEDS_PICK: pick_send(out.row, out.agent); break;
     // ✕ has none (it sets aside: NEEDS_IGNORE is the Pro's ✕); Reply's voice is max_feed_reply's and its send Talk's;
-    // the card picks no app.
+    // the card picks no app and asks nothing (ASK is the Pro's pet).
     case POD_FX_NONE:
     case POD_FX_VOICE_BEGIN:
     case POD_FX_VOICE_END:
     case POD_FX_VOICE_ABORT:
     case POD_FX_APP_PICK:
-    case POD_FX_NEEDS_IGNORE: break;
+    case POD_FX_NEEDS_IGNORE:
+    case POD_FX_ASK: break;
     }
 }
 

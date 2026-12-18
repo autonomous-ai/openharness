@@ -123,10 +123,10 @@ describe('NoticeSyncs', () => {
     expect(h.apply.mock.calls).toEqual([
       [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] }],
     ])
-    expect(h.log).not.toHaveBeenCalled()
+    expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok']])
   })
 
-  it('ignores an answer it cannot read, and an older CLI\'s, logging the kind once', async () => {
+  it('ignores an answer it cannot read, and an older CLI\'s, logging each by its kind', async () => {
     const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
     const h = host(names.map((n) => machine(`machine-${n}`)))
     h.syncs.attached()
@@ -142,11 +142,9 @@ describe('NoticeSyncs', () => {
     k.fail('UNSUPPORTED') // not an Error: no code to trust
     await settled()
     expect(h.apply).not.toHaveBeenCalled()
-    expect(h.log.mock.calls).toEqual([
-      ['[device] notice · sync · unreadable'],
-      ['[device] notice · sync · unsupported'],
-      ['[device] notice · sync · not_allowed'],
-      ['[device] notice · sync · error'],
+    // One line a sync, at most one a minute for each of 16 machines: the second of a kind is the one a replug's was.
+    expect(h.log.mock.calls.map(([line]) => line.slice('[device] notice · sync · '.length))).toEqual([
+      'unreadable', 'unreadable', 'unsupported', 'unsupported', 'not_allowed', 'error', 'error', 'unreadable', 'error',
     ])
     // Nothing is tried again.
     expect(h.asks).toHaveLength(9)
@@ -161,6 +159,120 @@ describe('NoticeSyncs', () => {
     await vi.advanceTimersByTimeAsync(20_000)
     await settled()
     expect(h.apply).toHaveBeenCalledOnce()
+  })
+
+  it('sends a sync that failed again once that machine answers under a session, once (#5597, the real check)', async () => {
+    // The real pair: A synced the Mac Studio while their sealed session was still being made, the frame was dropped, and
+    // the session was up 1.7 s later with nothing sent again, so B never heard of A's dial.
+    const h = host([machine(B), machine(C)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    expect(h.to()).toEqual([B, C])
+    // Heard from under a session: the sync goes again, within the same minute, with what it holds now.
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, C, B])
+    // Once within its minute: a second word that it is alive, or a resend that failed again, sends nothing more yet.
+    h.syncs.alive(B)
+    h.asks[2].fail(new Error('timeout'))
+    await settled()
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, C, B])
+    // A machine whose sync went through, or failed for a reason a session does not change, is not asked again.
+    h.asks[1].answer({ post: { kind: 'post', machineId: C, restored: true, cards: [] }, gone: [] })
+    await settled()
+    h.syncs.alive(C)
+    const refused = host([machine(B)])
+    refused.syncs.online(B)
+    refused.asks[0].fail(new Error('NOT_ALLOWED'))
+    await settled()
+    refused.syncs.alive(B)
+    expect([h.to(), refused.to()]).toEqual([[B, C, B], [B]])
+    // Nor with no dial here any more, nor once it left the account's linked machines.
+    const unplugged = host([machine(B)])
+    unplugged.syncs.attached()
+    unplugged.asks[0].fail(new Error('NOT_CONNECTED'))
+    await settled()
+    unplugged.plug(false)
+    unplugged.syncs.alive(B)
+    expect(unplugged.to()).toEqual([B])
+  })
+
+  it('keeps a resend that failed on the way owed, sent at an alive a minute on, until a sync answers or is refused (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    // The first resend goes at the first answer, as the session comes up.
+    h.syncs.alive(B)
+    h.asks[1].fail(new Error('notice_post timed out'))
+    await settled()
+    // Failed on the way again: still owed, but not before its minute.
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B])
+    h.at(60_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B, B])
+    // An answer ends it.
+    h.asks[2].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] })
+    await settled()
+    h.at(120_000)
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B, B, B])
+    // So does a refusal, which a session does not change.
+    const refused = host([machine(B)])
+    refused.syncs.attached()
+    refused.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    refused.syncs.alive(B)
+    refused.asks[1].fail(new Error('NOT_ALLOWED'))
+    await settled()
+    refused.at(60_000)
+    refused.syncs.alive(B)
+    expect(refused.to()).toEqual([B, B])
+  })
+
+  it('forgets what a machine that left the linked machines is owed, and owes 16 at most (#5597)', async () => {
+    const list = [machine(B)]
+    const h = host(list)
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    // B left the account's linked machines: its answer sends nothing, nor does it once B is back.
+    list.splice(0, 1, machine(C))
+    h.syncs.alive(B)
+    list.push(machine(B))
+    h.syncs.alive(B)
+    expect(h.to()).toEqual([B])
+    // Seventeen owed: the oldest is forgotten.
+    const many = Array.from({ length: 17 }, (_, i) => machine(`machine-${i}`))
+    const full = host(many)
+    full.syncs.attached()
+    many.push(...many.splice(0, 16))
+    full.syncs.online('machine-16')
+    for (const ask of full.asks) ask.fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    many.splice(0, many.length, ...Array.from({ length: 17 }, (_, i) => machine(`machine-${i}`)))
+    full.syncs.alive('machine-0')
+    full.syncs.alive('machine-1')
+    expect(full.to().slice(17)).toEqual(['machine-1'])
+  })
+
+  it('logs every sync\'s outcome, by its kind alone: a replug\'s failure was hidden behind the first one\'s line (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.at(60_000)
+    h.syncs.attached()
+    h.asks[1].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.syncs.alive(B)
+    h.asks[2].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] })
+    await settled()
+    expect(h.log.mock.calls.map(([line]) => line)).toEqual([
+      '[device] notice · sync · error', '[device] notice · sync · error', '[device] notice · sync · ok',
+    ])
   })
 
   it('keeps no timer', async () => {
