@@ -1,0 +1,210 @@
+// A clone tile on the desk shows on the phone too (#5664, AGENTS.md 14): in
+// Find, with its tab picked, a row at the tile's place says what the clone is
+// doing, with its numbers and Cancel; once its agent is made, the row is the
+// agent's, in the same place.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/phone/phone_search_controller.dart';
+import 'package:harness_mobile/phone/phone_search_results.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/state/desk_sync.dart';
+
+import 'agent_pager_fixture.dart';
+import 'desk_fixture.dart';
+
+/// Machine `m`, cloning for a start a Desktop made: each status and watch
+/// is held until the test answers it.
+class _CloneConn extends PagerConn {
+  final asked = <(String, Map<String, dynamic>)>[];
+  final statuses = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
+  final watches = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) {
+    asked.add((type, Map.of(payload)));
+    final held = Completer<Map<String, dynamic>>();
+    switch (type) {
+      case 'agent_create_status':
+        statuses.add((Map.of(payload), held));
+        return held.future;
+      case 'project_clone_watch':
+        watches.add((Map.of(payload), held));
+        return held.future;
+      case 'project_clone_cancel':
+        return Future.value({'cancelled': true});
+    }
+    return super.request(type, payload: payload, timeout: timeout);
+  }
+
+  void end() {
+    for (final (_, held) in [...statuses, ...watches]) {
+      if (!held.isCompleted) held.completeError(TimeoutException('ended'));
+    }
+  }
+}
+
+final _creationId = 'c1'.padRight(32, '0');
+
+DeskCloneRef _clone(String creationId) => DeskCloneRef(
+  machineId: 'm',
+  creationId: creationId,
+  repository: 'owner/big-repo',
+  engine: 'claude',
+  index: 1,
+);
+
+DeskTab _work(List<DeskCloneRef> clones) => DeskTab(
+  id: 't1',
+  name: 'Work',
+  nameIsCustom: true,
+  panes: const [
+    DeskPaneRef(machineId: 'm', agentId: 'a'),
+    DeskPaneRef(machineId: 'm', agentId: 'b'),
+  ],
+  clones: clones,
+);
+
+Future<(AppNotifier, _CloneConn, PhoneSearchController)> _find(
+  WidgetTester tester,
+) async {
+  final conn = _CloneConn();
+  final app = (await tester.runAsync(
+    () => deskApp(
+      conn,
+      opensTerminals: false,
+      tabs: [
+        _work([_clone(_creationId)]),
+      ],
+    ),
+  ))!;
+  final search = PhoneSearchController(notifier: app, modes: false);
+  addTearDown(() async {
+    conn.end();
+    await tester.pumpWidget(const SizedBox());
+    // Opening Find reaches the machines: let its timers run out.
+    await tester.pump(const Duration(seconds: 30));
+    search.dispose();
+    app.dispose();
+  });
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: PhoneSearchResults(notifier: app, controller: search),
+      ),
+    ),
+  );
+  await tester.pump();
+  // The person picks the tab.
+  await tester.tap(find.text('Work'));
+  await tester.pump();
+  return (app, conn, search);
+}
+
+double _top(WidgetTester tester, Finder finder) => tester.getTopLeft(finder).dy;
+
+void main() {
+  testWidgets('the tab shows the clone at its place with its numbers; Cancel '
+      'stops it and the row goes', (tester) async {
+    final (app, conn, search) = await _find(tester);
+    final row = find.text('Cloning owner/big-repo');
+    expect(row, findsOneWidget);
+    // Between the tab's first and second harness, where the Desktop has it.
+    final rows = [
+      for (final row in search.rows)
+        if (row.entry case final entry?
+            when entry.agent.id == 'a' || entry.agent.id == 'b')
+          (entry.agent.id, row.title),
+    ]..sort((x, y) => x.$1.compareTo(y.$1));
+    final first = find.text(rows.first.$2).first;
+    final second = find.text(rows.last.$2).first;
+    expect(_top(tester, row), greaterThan(_top(tester, first)));
+    expect(_top(tester, row), lessThan(_top(tester, second)));
+
+    // The phone asks how the start goes, then follows the clone.
+    expect(conn.statuses.single.$1, {'creationId': _creationId});
+    conn.statuses.single.$2.complete({
+      'creationId': _creationId,
+      'state': 'pending',
+    });
+    await tester.pump();
+    expect(conn.watches.single.$1, {'repositoryUrl': 'owner/big-repo'});
+    conn.watches.single.$2.complete({
+      'revision': 3,
+      'clone': {
+        'repository': 'owner/big-repo',
+        'phase': 'receiving',
+        'percent': 48,
+        'bytes': 1300000000,
+        'secondsLeft': 120,
+      },
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('48% · 1.3 GB · 2m left'), findsOneWidget);
+
+    // Cancel: the machine stops it, and the row leaves the tab everywhere.
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    final cancel = conn.asked.where((a) => a.$1 == 'project_clone_cancel');
+    expect(cancel.single.$2, {'repositoryUrl': 'owner/big-repo'});
+    conn.statuses.last.$2.complete({
+      'creationId': _creationId,
+      'state': 'failed',
+      'failure': {'code': 'CLONE_CANCELLED'},
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    expect(deskApiOf(app).written, [
+      {
+        'op': 'clone.remove',
+        'tabId': 't1',
+        'machineId': 'm',
+        'creationId': _creationId,
+      },
+    ]);
+    expect(app.deskTabs.single.clones, isEmpty);
+  });
+
+  testWidgets('once its agent is made, the row is the agent\'s, at the same '
+      'place', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    expect(find.text('Cloning owner/big-repo'), findsOneWidget);
+    conn.statuses.single.$2.complete({
+      'creationId': _creationId,
+      'state': 'created',
+      'agent': {
+        'id': 'big',
+        'name': 'big-repo',
+        'engine': 'claude',
+        'terminal': {'available': true},
+      },
+    });
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    expect(find.textContaining('big-repo'), findsOneWidget);
+    expect(deskApiOf(app).written, [
+      {
+        'op': 'clone.remove',
+        'tabId': 't1',
+        'machineId': 'm',
+        'creationId': _creationId,
+      },
+      {
+        'op': 'pane.add',
+        'tabId': 't1',
+        'machineId': 'm',
+        'agentId': 'big',
+        'index': 1,
+      },
+    ]);
+    expect(app.deskTabs.single.panes.map((p) => p.agentId), ['a', 'big', 'b']);
+  });
+}
