@@ -326,6 +326,29 @@ describe('createDialCodexPluginSetup', () => {
     for (const home of [a, b]) expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
   })
 
+  // A dial elsewhere seen while the start's pass runs (#5597): the pass asked then runs once more after it.
+  it('a pass asked while one runs runs once more after it, and serves the homes as they are then', async () => {
+    const r = rig()
+    const a = codexHome(), b = codexHome()
+    for (const home of [a, b]) r.options.set(home, { bin: binary() })
+    r.state.homes = [a]
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => { open = resolve })
+    const setup = r.make({ codex: async (home) => {
+      await gate
+      return r.fake(home).run
+    } })
+    const first = setup.pass()
+    // The first pass waits on its lookup, its homes read.
+    await settled()
+    const second = setup.pass()
+    r.state.homes = [a, b]
+    open()
+    await Promise.all([first, second])
+    expect(r.state.recorded).toEqual({ [a]: VERSION, [b]: VERSION })
+    expect(r.fake(b).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
+  })
+
   it('trust is written after the install and again after an update', async () => {
     const r = rig()
     const home = codexHome('model = "gpt-5"\n')
@@ -2525,8 +2548,8 @@ describe('createDialCodexPluginSetup', () => {
   it.each<[string, (r: ReturnType<typeof rig>, home: string) => void, DialCodexVersion]>([
     ['under MIN_CODEX', (r, home) => { r.options.set(home, { version: '0.171.9' }) }, 'below_min'],
     ['MIN_CODEX', () => {}, 'known'],
-    ['a patch of the newest verified minor', (r, home) => { r.options.set(home, { version: '0.174.2' }) }, 'known'],
-    ['above it', (r, home) => { r.options.set(home, { version: '0.175.0' }) }, 'newer'],
+    ['a patch of the newest verified minor', (r, home) => { r.options.set(home, { version: '0.178.2' }) }, 'known'],
+    ['above it', (r, home) => { r.options.set(home, { version: '0.179.0' }) }, 'newer'],
     ['no codex', (r) => { r.state.found = false }, 'unknown'],
     ['a --version that fails', (r, home) => { r.options.set(home, { fail: ['--version'] }) }, 'unknown'],
     ['a --version that hangs', (r, home) => { r.options.set(home, { instead: { '--version': LEFT } }) }, 'unknown'],
@@ -2570,7 +2593,7 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [home]
     r.options.set(home, options)
     expect(await r.toldVersions()).toEqual(['known'])
-    options.version = '0.175.0'
+    options.version = '0.179.0'
     const at = new Date(Date.UTC(2021, 0, 1))
     utimesSync(bin, at, at)
     expect(await r.toldVersions()).toEqual(['newer'])

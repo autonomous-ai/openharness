@@ -1,0 +1,50 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[38;5;174m▎[39m [1mAuto[0m [1mmode[0m [1mis[0m [1mnow[0m [1mClaude[0m [1mCode's[0m [1mdefault[0m [1mpermission[0m [1mmode.
+[0m[38;5;174m▎[39m [38;5;248mAuto[39m [38;5;248mmode[39m [38;5;248mlets[39m [38;5;248mClaude[39m [38;5;248mhandle[39m [38;5;248mpermission[39m [38;5;248mprompts[39m [38;5;248mautomatically.[39m [38;5;248mClaude[39m [38;5;248mchecks
+[38;5;174m▎[39m [38;5;248meach[39m [38;5;248mtool[39m [38;5;248mcall[39m [38;5;248mfor[39m [38;5;248mrisky[39m [38;5;248mactions[39m [38;5;248mand[39m [38;5;248mprompt[39m [38;5;248minjection[39m [38;5;248mbefore[39m [38;5;248mexecuting,[39m [38;5;248mruns
+[38;5;174m▎[39m [38;5;248mthe[39m [38;5;248mones[39m [38;5;248mit[39m [38;5;248massesses[39m [38;5;248mas[39m [38;5;248mlower-risk,[39m [38;5;248mand[39m [38;5;248mblocks[39m [38;5;248mthe[39m [38;5;248mrest.
+[38;5;174m▎[39m [38;5;248m]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes]8;;\
+
+[48;5;236m❯[39m [38;5;231m/auto-mode-setup[39m 
+[38;5;248m[49m [39m [38;5;248m⎿[39m [38;5;248m [39mGathering data and drafting your auto-mode setup; back soon
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;153mReview proposed auto-mode setup
+[0m[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[38;5;174m▎[39m [1mAuto[0m [1mmode[0m [1mis[0m [1mnow[0m [1mClaude[0m [1mCode's[0m [1mdefault[0m [1mpermission[0m [1mmode.
+[0m[38;5;174m▎[39m [38;5;248mAuto[39m [38;5;248mmode[39m [38;5;248mlets[39m [38;5;248mClaude[39m [38;5;248mhandle[39m [38;5;248mpermission[39m [38;5;248mprompts[39m [38;5;248mautomatically.[39m [38;5;248mClaude[39m [38;5;248mchecks
+[38;5;174m▎[39m [38;5;248meach[39m [38;5;248mtool[39m [38;5;248mcall[39m [38;5;248mfor[39m [38;5;248mrisky[39m [38;5;248mactions[39m [38;5;248mand[39m [38;5;248mprompt[39m [38;5;248minjection[39m [38;5;248mbefore[39m [38;5;248mexecuting,[39m [38;5;248mruns
+[38;5;174m▎[39m [38;5;248mthe[39m [38;5;248mones[39m [38;5;248mit[39m [38;5;248massesses[39m [38;5;248mas[39m [38;5;248mlower-risk,[39m [38;5;248mand[39m [38;5;248mblocks[39m [38;5;248mthe[39m [38;5;248mrest.
+[38;5;174m▎[39m [38;5;248m]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes]8;;\
+
+[48;5;236m❯[39m [38;5;231m/auto-mode-setup[39m 
+[38;5;248m[49m [39m [38;5;248m⎿[39m [38;5;248m [39mGathering data and drafting your auto-mode setup; back soon
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;153mReview rules that skip checks
+
+[0m  [38;5;248mThese permissions.allow entries in your user[39m [38;5;248msettings are broad enough that 
+[39m  [38;5;248mauto[39m [38;5;248mmode[39m [38;5;248meither[39m [38;5;248mignores[39m [38;5;248mthem[39m [38;5;248mat[39m [38;5;248mruntime,[39m [38;5;248mor[39m [38;5;248mauto-approves[39m [38;5;248mdestructive
+[39m  [38;5;248mcommands[39m [38;5;248mwith[39m [38;5;248mno[39m [38;5;248mcheck.[39m [38;5;248mRemoving[39m [38;5;248mone[39m [38;5;248mmeans[39m [38;5;248mmatching[39m [38;5;248mcommands[39m [38;5;248mprompt[39m [38;5;248magain
+[39m  [38;5;248moutside[39m [38;5;248mauto[39m [38;5;248mmode[39m [38;5;248mtoo.
+
+[39m   · Bash(rm -rf:*)
+
+  [38;5;248mRemoved[39m [38;5;248mentries[39m [38;5;248mcan[39m [38;5;248mbe[39m [38;5;248mrestored[39m [38;5;248mby[39m [38;5;248mre-adding[39m [38;5;248mthem[39m [38;5;248mverbatim.[39m [38;5;248mYour[39m [38;5;248msetup[39m [38;5;248mis
+[39m  [38;5;248msaved[39m [38;5;248meither[39m [38;5;248mway.
+
+[39m  [38;5;153m❯[39m [38;5;153mRemove[39m [38;5;153mthem[39m [38;5;153mall
+[39m    Pick which to remove
+    Leave them
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mskip
+

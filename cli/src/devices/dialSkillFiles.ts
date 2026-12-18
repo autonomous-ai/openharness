@@ -3,7 +3,7 @@
 // the command wrote into, the Orca homes its `enable` turned Claude Code's plugin on in (`pluginHomes`), and that an
 // `orca enable` (or 0.1.9's connect) set Orca's own plugin up (`orcaConnected`); its one writer is that command, and
 // the devices service leaves what it removed alone. dial-setup.json is the devices service's own record of a dial's
-// setup: a dial attached here once, the CLI versions that last set Claude Code's plugin and Harness's extension in VS
+// setup: a dial attached here once, another machine of the account showed one (`accountDial`), the CLI versions that last set Claude Code's plugin and Harness's extension in VS
 // Code and in Cursor up, the version of Orca's plugin that last set it up or found it removed (`orca`) and the one held
 // for asking more access than Harness approves (`orcaHeld`), the skills folders it wrote into, and the Orca homes it
 // turned Claude Code's plugin on in (`pluginHomes`), and the CLI version that last set Harness Device's plugin up in
@@ -50,11 +50,12 @@ export interface DialSkillHomes { claude: string[]; codex: string[] }
 /** What `harness device <engine|vscode|cursor|orca> disable` removed; a key is absent when it removed nothing. */
 export interface DialRemoved { claude?: true; codex?: true; vscode?: true; cursor?: true; orca?: true }
 
-/** [orca]: the version of Orca's plugin that last set it up or found it removed; [orcaHeld]: the one held for asking
- *  more access. [pluginHomes]: the Orca homes the devices turned Claude Code's plugin on in, by real path.
+/** [accountDial]: another machine of the account showed a dial, so Claude Code and Codex are set up here as for a dial
+ *  attached here; nothing clears it. [orca]: the version of Orca's plugin that last set it up or found it removed;
+ *  [orcaHeld]: the one held for asking more access. [pluginHomes]: the Orca homes the devices turned Claude Code's plugin on in, by real path.
  *  [codexPlugin]: a Codex home's real path to the CLI version that last set Harness Device's plugin up there, or to
  *  CODEX_NOT_SET_UP; absent when empty. */
-export interface DialSetupRecord { dial: boolean; plugin?: string; vscode?: string; cursor?: string; orca?: string; orcaHeld?: string; homes: DialSkillHomes; pluginHomes: string[]; codexPlugin?: Record<string, string> }
+export interface DialSetupRecord { dial: boolean; accountDial?: true; plugin?: string; vscode?: string; cursor?: string; orca?: string; orcaHeld?: string; homes: DialSkillHomes; pluginHomes: string[]; codexPlugin?: Record<string, string> }
 
 /** A file read: [unread] when it is there but could not be read (EACCES, EIO, EMFILE), so it reads as empty, and
  *  nothing may be written from that read: it would lose what the file holds. */
@@ -264,6 +265,7 @@ const setupOf = (value: unknown): DialSetupRecord => {
   const codexPlugin = codexPluginOf(file.codexPlugin)
   return {
     dial: file.dial === true,
+    ...(file.accountDial === true ? { accountDial: true as const } : {}),
     ...(typeof file.plugin === 'string' && VERSION.test(file.plugin) ? { plugin: file.plugin } : {}),
     ...(typeof file.vscode === 'string' && VERSION.test(file.vscode) ? { vscode: file.vscode } : {}),
     ...(typeof file.cursor === 'string' && VERSION.test(file.cursor) ? { cursor: file.cursor } : {}),

@@ -810,7 +810,14 @@ class _Gallery extends StatelessWidget {
           section(
             'about',
             'About box: TIM - Tmux IMproved, its rows from the shortcut table',
-            [const AboutTimBox(version: '1.4.77')],
+            [
+              // On the app's own text style, as its route puts it, not the
+              // gallery's Material, which hid #5654's underlines.
+              DefaultTextStyle(
+                style: DefaultTextStyle.of(context).style,
+                child: const AboutTimBox(version: '1.4.77'),
+              ),
+            ],
           ),
           section('browser-setup', 'Set up Browser', [
             const SizedBox(

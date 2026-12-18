@@ -420,8 +420,10 @@ interface Entry {
    *  daemon, true for one), and the latest hook of that caller, placed by its hints should the lookup say no daemon (none
    *  for the scan's). While `is` is not false, no hint, tty or process of that caller places it. */
   served?: { pid: number; is?: boolean | null; hook?: ObservedHookEvent }
-  /** When several TUIs all in one app placed a Codex server's session at that app with no tab (Served.clients), their
-   *  processes: the tick takes it off that app once one of them exits, as that one may have been its client. */
+  /** The TUIs that may be a Codex server's session's client (Served.clients): several all in one app that placed it at
+   *  that app with no tab, the one in a multiplexer, those found with no app, or those still running when one exited.
+   *  Placed at an app by them, the tick takes it off that app once one of them exits, as that one may have been its
+   *  client; the dialog look reads none of them (listedPids). */
   servedClients?: readonly ServedClient[]
   /** The multiplexer's pane a Codex server's answer placed its TUI at (Served.pane): a daemon answered is not asked
    *  again, while each hook clears the place a rest and a tap show (ingest), so it is put back from here (askServed). */
@@ -593,6 +595,31 @@ export class ObservedSource implements HostSource {
       if (!this.live(e)) return { ...e.agent, ended: true, ...(paneKeys.length && { paneKeys }) }
       return paneKeys.length ? { ...e.agent, paneKeys } : { ...e.agent }
     })
+  }
+
+  /** Every listed agent's process, its latest hook's caller, and the client it is seen through, an ended one's too, as a
+   *  process whose session ended may start the next: the dialog look reads none of them, so a listed agent costs no read
+   *  of its screen (#5624). A session Codex's daemon runs names the daemon alone, so its client TUI, on the terminal, is
+   *  its: the one TUI, the TUIs all in one app, one in tmux or herdr and the multiplexer's client it is seen through, or
+   *  the TUIs that may be it, found with no app or running on once one exited (Entry.servedClients). */
+  listedPids(): ReadonlySet<number> {
+    const pids = new Set<number>()
+    for (const e of this.entries.values()) {
+      pids.add(e.pid)
+      if (e.caller !== undefined) pids.add(e.caller)
+      if (e.outer?.pid !== undefined) pids.add(e.outer.pid)
+      for (const client of e.servedClients ?? []) pids.add(client.pid)
+    }
+    return pids
+  }
+
+  /** A Codex session whose caller's first served lookup runs: it may be one Codex's daemon runs, whose client TUI is not
+   *  known yet, so any Codex on a terminal may be that listed agent, and the dialog look reads none while one is (#5624).
+   *  Bound to the lookup: its answer gives the TUIs it found (codexServed), and an idle session may send no hook to ask
+   *  again, so one that failed or found none is not waited on: its TUI may be read as an outside Codex then. */
+  codexClientUnknown(): boolean {
+    for (const e of this.entries.values()) if (e.served && e.served.is === undefined) return true
+    return false
   }
 
   onChange(listener: () => void): () => void {
@@ -2911,7 +2938,8 @@ export class ObservedSource implements HostSource {
         this.remove(e)
         changed = true
       } else if (outer && e.outer === outer && this.servedBy(e) && table.size && clients.some((client) => !running(client, table))) {
-        this.placeServed(e, {})
+        // Those still running may be its client yet: kept, so the dialog look reads none of them (#5624).
+        this.placeServed(e, { clients: clients.filter((client) => running(client, table)) })
         changed = true
       }
     }

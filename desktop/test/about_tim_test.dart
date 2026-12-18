@@ -169,6 +169,58 @@ void main() {
     }),
   );
 
+  // A route sits on the app itself, where Flutter's fallback text style draws
+  // every line with a yellow double underline unless the box brings its own
+  // (#5654): Tim 1.4.80 shipped that way. So the box is opened as a person
+  // opens it, never inside a test's Scaffold.
+  testWidgets(
+    'About Tim, opened from the menu, draws its text in its own style',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final app = createApp()..status = AppStatus.authenticated;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWithValue(app)],
+          child: HarnessApp(authenticatedScreen: (_) => menu()),
+        ),
+      );
+      await tester.pump();
+
+      await openAbout(tester);
+
+      final box = find.byKey(const ValueKey('about-tim'));
+      expect(box, findsOneWidget);
+      final lines = find.descendant(of: box, matching: find.byType(RichText));
+      expect(lines, findsAtLeastNWidgets(12));
+      // The box's own Material, not one above the route: none is there.
+      final material = find.descendant(
+        of: box,
+        matching: find.byType(Material),
+      );
+      for (final line in lines.evaluate()) {
+        final text = (line.widget as RichText).text;
+        expect(
+          text.style?.decoration ?? TextDecoration.none,
+          TextDecoration.none,
+          reason: '"${text.toPlainText()}" is drawn in ${text.style}',
+        );
+        expect(
+          find.ancestor(
+            of: find.byElementPredicate((e) => e == line),
+            matching: material,
+          ),
+          findsAtLeastNWidgets(1),
+          reason: '"${text.toPlainText()}" has no Material in the box',
+        );
+      }
+
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
+  );
+
   // The box is dark in both themes, so its × has to read on #121212 while the
   // app is light too: hovered and pressed, not only at rest.
   testWidgets('the close control reads on the dark box in a light theme', (

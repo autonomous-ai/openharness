@@ -196,7 +196,7 @@ import { createAgentRestarter } from './agents/restart.js'
 import { createHostMove, moveWaitingArgv } from './agents/hostMove.js'
 import { createAgentLifecycle, createPurgeRequest, createStopRequest } from './agents/lifecycle.js'
 import { createAgentLife } from './agentLife.js'
-import { createAgentClosing, createCloseRequests } from './agents/close.js'
+import { createAgentClosing, createCloseRequests, showsBeforeConversation } from './agents/close.js'
 import { answerConversationQuery, conversationReads } from './conversationQueries.js'
 import { createLaunchRequests } from './agents/launches.js'
 import { createAgentList } from './agents/list.js'
@@ -1104,10 +1104,11 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // Models (services/models.ts), started below: what an agent's frame says of its grid, from memory.
   gridAnnotationRef = (grid) => (ports.models ?? MODELS_OFF).annotation(grid)
   // A look at a live agent, for the services that follow agents (core/agentLife.ts): a create, a fork, a resume, a
-  // start's restore, every scan.
-  const agentHere = (s: RegisteredSession): void => agentLife.running(s)
-  // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit.
-  const agentEnded = (agentId: string): void => { agentLife.ended(agentId); quietTitles.ended(agentId) }
+  // start's restore, every scan. One not bound yet has its pane read from its launch (#5650).
+  const agentHere = (s: RegisteredSession): void => { agentLife.running(s); questionWatcher.readLaunch(s) }
+  // Every way an agent stops running here passes through this: a stop or other forget, and an engine's own exit. Its
+  // launch read's record goes with it (#5650).
+  const agentEnded = (agentId: string): void => { agentLife.ended(agentId); quietTitles.ended(agentId); questionWatcher.agentGone(agentId) }
 
   // The folders agents work in: branch names and unused worktrees (services/workspaces.ts), started below.
   const syncTerminalTitles = async (): Promise<void> => {
@@ -3009,7 +3010,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     markDeleted,
     clearDeleted,
     stopNative: (session, current, confirmUnused) => nativeControls.stop(session, current, confirmUnused),
-    atFolderTrust: async (session) => (await screens.read(session, await captureTerminal(session.agentId, 80)))?.messageHold === 'trust_open',
+    // The close's own test, from the reading's flag: a delete reads an unused chat at any screen drawn before a
+    // conversation as having none, as it read one at the trust question, with no dialog kind named here (#5640).
+    atFolderTrust: (session) => showsBeforeConversation(screens.read, captureTerminal, session),
     atEmptyComposer: async (session) => {
       const reading = await screens.read(session, await captureTerminal(session.agentId, 80))
       return !!reading && !reading.busy && !reading.question && reading.messageHold === null && reading.teamHold === null

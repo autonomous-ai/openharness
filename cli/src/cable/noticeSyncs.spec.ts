@@ -1,0 +1,178 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AccountMachine } from '../lib/accountDial.js'
+import { NoticeSyncs, type NoticeSyncsDeps } from './noticeSyncs.js'
+
+const SELF = 'machine-self'
+const B = 'machine-b'
+const C = 'machine-c'
+const AGENT = '3f2a9c1e-7b4d-4e8a-9c2b-1d5e6f7a8b9c'
+
+const machine = (machineId: string): AccountMachine => ({ machineId, name: machineId.toUpperCase() })
+const card = (id: string) =>
+  ({ id, kind: 'waiting', line: 'Waiting · Merge it?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: true } })
+
+interface Ask {
+  machineId: string; payload: Record<string, unknown>; timeoutMs: number
+  answer(payload: Record<string, unknown>): void; fail(error: unknown): void
+}
+
+/** A dial host whose linked machines are [machines]; each ask waits until the test answers it. */
+function host(machines: AccountMachine[], opts: { dial?: boolean; held?: Record<string, string[]> } = {}) {
+  let at = 0
+  let dial = opts.dial ?? true
+  const asks: Ask[] = []
+  const apply = vi.fn<NoticeSyncsDeps['apply']>()
+  const log = vi.fn<(line: string) => void>()
+  const syncs = new NoticeSyncs({
+    machines: () => machines,
+    dialHere: () => dial,
+    held: (machineId) => opts.held?.[machineId] ?? [],
+    ask: (machineId, payload, timeoutMs) => new Promise((answer, fail) => { asks.push({ machineId, payload, timeoutMs, answer, fail }) }),
+    apply,
+    self: () => SELF,
+    now: () => at,
+    log,
+  })
+  const to = (): string[] => asks.map(({ machineId }) => machineId)
+  return { syncs, asks, apply, log, to, at: (ms: number) => { at = ms }, plug: (on: boolean) => { dial = on } }
+}
+
+/** An answer is read a few microtasks after its promise settles. */
+const settled = async (): Promise<void> => { for (let i = 0; i < 5; i++) await Promise.resolve() }
+
+describe('NoticeSyncs', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    expect(vi.getTimerCount()).toBe(0)
+    vi.useRealTimers()
+  })
+
+  it('syncs each linked machine when a dial attaches, naming the ids it holds', () => {
+    const h = host([machine(B), machine(C)], { held: { [B]: ['0000000a', '0000000b'] } })
+    h.syncs.attached()
+    expect(h.asks.map(({ machineId, payload }) => ({ machineId, payload }))).toEqual([
+      { machineId: B, payload: { kind: 'sync', machineId: SELF, held: ['0000000a', '0000000b'] } },
+      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: [] } },
+    ])
+  })
+
+  it('syncs sixteen machines at most', () => {
+    const many = Array.from({ length: 17 }, (_, k) => machine(`machine-${k}`))
+    const h = host(many)
+    h.syncs.attached()
+    expect(h.to()).toEqual(many.slice(0, 16).map(({ machineId }) => machineId))
+  })
+
+  it('syncs a machine that comes online', () => {
+    const h = host([machine(B), machine(C)], { held: { [C]: ['0000000c'] } })
+    h.syncs.online(C)
+    expect(h.asks.map(({ machineId, payload }) => ({ machineId, payload }))).toEqual([
+      { machineId: C, payload: { kind: 'sync', machineId: SELF, held: ['0000000c'] } },
+    ])
+  })
+
+  it('syncs a machine at most once a minute, however often it flaps', async () => {
+    const h = host([machine(B)])
+    for (const s of [0, 10, 20, 30, 50]) {
+      h.at(s * 1000)
+      h.syncs.online(B)
+      // The minute counts from the send, whatever came back: a failed sync is not tried again sooner.
+      if (s === 10) { h.asks[0].fail(new Error('UNSUPPORTED')); await settled() }
+    }
+    expect(h.to()).toEqual([B])
+    h.at(61_000)
+    h.syncs.online(B)
+    expect(h.to()).toEqual([B, B])
+  })
+
+  it('syncs each machine within its own minute when a dial is plugged in again and again', () => {
+    const h = host([machine(B), machine(C)])
+    h.syncs.online(B)
+    h.at(30_000)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B, C])
+    h.at(45_000)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B, C])
+    h.at(61_000)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B, C, B])
+    h.at(91_000)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B, C, B, C])
+  })
+
+  it('sends nothing with no dial here, or to an unlinked machine', () => {
+    const h = host([machine(B)], { dial: false })
+    h.syncs.attached()
+    h.syncs.online(B)
+    expect(h.asks).toEqual([])
+    // Nothing sent, so B's minute has not started: the dial's attach syncs it at once.
+    h.plug(true)
+    h.syncs.attached()
+    expect(h.to()).toEqual([B])
+    h.syncs.online('machine-unlinked')
+    expect(h.to()).toEqual([B])
+  })
+
+  it('applies a valid answer: the restored cards shown, the gone ids closed', async () => {
+    const h = host([machine(B)], { held: { [B]: ['0000000a'] } })
+    h.syncs.online(B)
+    h.asks[0].answer({ requestId: 'r1', post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] })
+    await settled()
+    expect(h.apply.mock.calls).toEqual([
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] }],
+    ])
+    expect(h.log).not.toHaveBeenCalled()
+  })
+
+  it('ignores an answer it cannot read, and an older CLI\'s, logging the kind once', async () => {
+    const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
+    const h = host(names.map((n) => machine(`machine-${n}`)))
+    h.syncs.attached()
+    const [b, c, d, e, f, g, i, j, k] = h.asks
+    b.answer({ post: { kind: 'post', machineId: C, restored: true, cards: [] }, gone: [] }) // another machine's cards
+    c.answer({ post: { kind: 'post', machineId: C, restored: false, cards: [] }, gone: [] }) // cards that would ring
+    d.fail(new Error('UNSUPPORTED')) // an older CLI's core
+    e.fail(new Error('UNSUPPORTED'))
+    f.fail(new Error('NOT_ALLOWED')) // that computer has no pin for this one
+    g.fail(new Error('notice_post timed out'))
+    i.fail(new Error('words another computer wrote, /Users/someone'))
+    j.answer({})
+    k.fail('UNSUPPORTED') // not an Error: no code to trust
+    await settled()
+    expect(h.apply).not.toHaveBeenCalled()
+    expect(h.log.mock.calls).toEqual([
+      ['[device] notice · sync · unreadable'],
+      ['[device] notice · sync · unsupported'],
+      ['[device] notice · sync · not_allowed'],
+      ['[device] notice · sync · error'],
+    ])
+    // Nothing is tried again.
+    expect(h.asks).toHaveLength(9)
+  })
+
+  it('waits 25 s for an answer from a computer whose devices start', async () => {
+    const h = host([machine(B)])
+    h.syncs.online(B)
+    expect(h.asks[0].timeoutMs).toBe(25_000)
+    // B's core starts its devices on demand, up to 20 s, before they answer.
+    setTimeout(() => { h.asks[0].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] }) }, 20_000)
+    await vi.advanceTimersByTimeAsync(20_000)
+    await settled()
+    expect(h.apply).toHaveBeenCalledOnce()
+  })
+
+  it('keeps no timer', async () => {
+    const h = host([machine(B), machine(C)])
+    h.syncs.attached()
+    h.at(61_000)
+    h.syncs.online(B)
+    expect(h.asks).toHaveLength(3)
+    expect(vi.getTimerCount()).toBe(0)
+    h.asks[0].fail(new Error('UNSUPPORTED'))
+    h.asks[1].answer({})
+    await settled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})

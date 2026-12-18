@@ -149,10 +149,6 @@
    "sha256": "8e2959eeaddaf11c916b71fdaecd0109b8415859ed5d20aaa2d582b8548930f2"
   },
   {
-   "id": "lib/__fixtures__/takeoverScreens.ts#CLAUDE_MCP_SERVER_PROMPT",
-   "sha256": "ed074b0312e4b2ebdef97508791159e44b8ad92fdf5d72752185958de1e35cca"
-  },
-  {
    "id": "lib/__fixtures__/takeoverScreens.ts#CLAUDE_SIGN_IN",
    "sha256": "ae42c5c8b3cacdd12ded224aa93b41fcdeadd246345c89e2ce1d43c606af85f5"
   },
@@ -163,14 +159,6 @@
   {
    "id": "lib/__fixtures__/takeoverScreens.ts#CODEX_HISTORY_SEARCH",
    "sha256": "b2039589d847292e1f9daff5e574d65f39bdf6a773bfd594c8164723fd1e14aa"
-  },
-  {
-   "id": "lib/__fixtures__/takeoverScreens.ts#CODEX_MODEL_MIGRATION",
-   "sha256": "a91ebeb573b15cd6be2446f15a2fdc9a304b82b7225d6faeb5330f0b1ca6a21d"
-  },
-  {
-   "id": "lib/__fixtures__/takeoverScreens.ts#CODEX_SIGN_IN",
-   "sha256": "83a88009b17bc209656bc7635e9f3e7f4f4760c73a5bbafa4bd34ef2c72c3c28"
   },
   {
    "id": "lib/__fixtures__/takeoverScreens.ts#CODEX_TRANSCRIPT_FIND",
@@ -187,10 +175,6 @@
   {
    "id": "lib/__fixtures__/takeoverScreens.ts#CODEX_TRUST_PROMPT_0147",
    "sha256": "9208928d57ae94488b3c3806641d5e88312e4d959689ac9671c9406e98907dee"
-  },
-  {
-   "id": "lib/__fixtures__/takeoverScreens.ts#CODEX_UPDATE_PROMPT",
-   "sha256": "34d5d22ea0c2c358f60ef3c34d8ad24464555b266d5b4fd03a4a10dce97906a0"
   },
   {
    "id": "lib/__fixtures__/rewindPickers.ts#CLAUDE_PROMPT",
@@ -4419,22 +4403,6 @@
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "2980d78697bbe5db"
   },
-  "lib/__fixtures__/takeoverScreens.ts#CLAUDE_MCP_SERVER_PROMPT": {
-   "opencode": "d5d8c52354c94cfe",
-   "cursor": "d5d8c52354c94cfe",
-   "kilo": "2980d78697bbe5db",
-   "devin": "2980d78697bbe5db",
-   "hermes": "2980d78697bbe5db",
-   "amp": "2980d78697bbe5db",
-   "agy": "2980d78697bbe5db",
-   "grok": "d5d8c52354c94cfe",
-   "copilot": "d5d8c52354c94cfe",
-   "commandcode": "2980d78697bbe5db",
-   "muse": "2980d78697bbe5db",
-   "pi": "d5d8c52354c94cfe",
-   "openclaw": "d5d8c52354c94cfe",
-   "terminal": "2980d78697bbe5db"
-  },
   "lib/__fixtures__/takeoverScreens.ts#CLAUDE_SIGN_IN": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
@@ -4482,38 +4450,6 @@
    "pi": "d5d8c52354c94cfe",
    "openclaw": "d5d8c52354c94cfe",
    "terminal": "2980d78697bbe5db"
-  },
-  "lib/__fixtures__/takeoverScreens.ts#CODEX_MODEL_MIGRATION": {
-   "opencode": "d5d8c52354c94cfe",
-   "cursor": "d5d8c52354c94cfe",
-   "kilo": "d5d8c52354c94cfe",
-   "devin": "d5d8c52354c94cfe",
-   "hermes": "d5d8c52354c94cfe",
-   "amp": "d5d8c52354c94cfe",
-   "agy": "d5d8c52354c94cfe",
-   "grok": "d5d8c52354c94cfe",
-   "copilot": "d5d8c52354c94cfe",
-   "commandcode": "d5d8c52354c94cfe",
-   "muse": "d5d8c52354c94cfe",
-   "pi": "d5d8c52354c94cfe",
-   "openclaw": "d5d8c52354c94cfe",
-   "terminal": "d5d8c52354c94cfe"
-  },
-  "lib/__fixtures__/takeoverScreens.ts#CODEX_SIGN_IN": {
-   "opencode": "d5d8c52354c94cfe",
-   "cursor": "d5d8c52354c94cfe",
-   "kilo": "d5d8c52354c94cfe",
-   "devin": "d5d8c52354c94cfe",
-   "hermes": "d5d8c52354c94cfe",
-   "amp": "d5d8c52354c94cfe",
-   "agy": "d5d8c52354c94cfe",
-   "grok": "d5d8c52354c94cfe",
-   "copilot": "d5d8c52354c94cfe",
-   "commandcode": "d5d8c52354c94cfe",
-   "muse": "d5d8c52354c94cfe",
-   "pi": "d5d8c52354c94cfe",
-   "openclaw": "d5d8c52354c94cfe",
-   "terminal": "d5d8c52354c94cfe"
   },
   "lib/__fixtures__/takeoverScreens.ts#CODEX_TRANSCRIPT_FIND": {
    "opencode": "d5d8c52354c94cfe",
@@ -4566,22 +4502,6 @@
   "lib/__fixtures__/takeoverScreens.ts#CODEX_TRUST_PROMPT_0147": {
    "opencode": "d5d8c52354c94cfe",
    "cursor": "d5d8c52354c94cfe",
-   "kilo": "d5d8c52354c94cfe",
-   "devin": "d5d8c52354c94cfe",
-   "hermes": "d5d8c52354c94cfe",
-   "amp": "d5d8c52354c94cfe",
-   "agy": "d5d8c52354c94cfe",
-   "grok": "d5d8c52354c94cfe",
-   "copilot": "d5d8c52354c94cfe",
-   "commandcode": "d5d8c52354c94cfe",
-   "muse": "d5d8c52354c94cfe",
-   "pi": "d5d8c52354c94cfe",
-   "openclaw": "d5d8c52354c94cfe",
-   "terminal": "d5d8c52354c94cfe"
-  },
-  "lib/__fixtures__/takeoverScreens.ts#CODEX_UPDATE_PROMPT": {
-   "opencode": "d5d8c52354c94cfe",
-   "cursor": "2980d78697bbe5db",
    "kilo": "d5d8c52354c94cfe",
    "devin": "d5d8c52354c94cfe",
    "hermes": "d5d8c52354c94cfe",

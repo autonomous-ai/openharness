@@ -1,0 +1,30 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[2m[39m▎[0m [38;5;248mDebug[39m [38;5;248mmode[39m [38;5;248menabled[39m [38;5;248m·[39m [38;5;248mlogging[39m [38;5;248mto
+[2m[39m▎[0m [38;5;248m<home>/debug.log
+
+[48;5;236m❯ [38;5;231mDO:mcp__tickets__list_tickets {}[39m                                                                  
+
+[38;5;248m[49m⏺[39m Calling tickets… [38;5;248m(ctrl+o to expand)[39m                                                               
+                                                                                                  
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  [1mAsk[0m[38;5;248m · [39mMCP              
+
+  MCP server "tickets" needs you to sign in to use this tool. Sign in now?
+  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mNot now[39m                                                                                      
+       [38;5;248mThe[39m [38;5;248mtool[39m [38;5;248mcall[39m [38;5;248mfails.[39m [38;5;248mYou can sign in later with /mcp
+[39m    [38;5;248m2.[39m Sign in with browser
+       [38;5;248mClears[39m [38;5;248many[39m [38;5;248msaved[39m [38;5;248msign-in[39m [38;5;248mfor[39m [38;5;248mthis[39m [38;5;248mserver,[39m [38;5;248mopens[39m [38;5;248mits[39m [38;5;248msign-in[39m [38;5;248mpage,[39m [38;5;248mthen[39m [38;5;248mretries[39m [38;5;248mthe[39m [38;5;248mtool
+[39m       [38;5;248mcall
+[39m    [38;5;248m3.[39m [38;5;248mType[39m [38;5;248msomething[39m [38;5;248melse
+
+[39m  [38;5;248m↑/↓[39m [38;5;248mto[39m [38;5;248mnavigate[39m [38;5;248m·[39m [38;5;248menter[39m [38;5;248mto[39m [38;5;248mselect[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+
+
+
+
+
+
+

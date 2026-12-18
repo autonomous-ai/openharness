@@ -101,8 +101,17 @@ BaseType_t xTaskCreate(TaskFunction_t f, const char *n, uint32_t s, void *a, uns
 const char *esp_err_to_name(esp_err_t e) { (void)e; return "err"; }
 void usb_serial_jtag_vfs_use_driver(void) {}
 void usb_serial_jtag_vfs_use_nonblocking(void) {}
-void usb_serial_jtag_ll_phy_enable_pull_override(const usb_serial_jtag_pull_override_vals_t *v) { (void)v; }
-void usb_serial_jtag_ll_phy_disable_pull_override(void) {}
+// The P4 v3 PHY's CONF0 bits, as the LL writes them: D+'s pull-up is on at reset; the override only switches who
+// drives the pulls, and turning it off leaves the bits as last written (#5655).
+static struct { bool dp_pullup, dp_pulldown, dm_pullup, dm_pulldown, override; } conf0 = { .dp_pullup = true };
+static bool replug_went_low;
+void usb_serial_jtag_ll_phy_enable_pull_override(const usb_serial_jtag_pull_override_vals_t *v)
+{
+    conf0.dp_pullup = v->dp_pu; conf0.dp_pulldown = v->dp_pd; conf0.dm_pullup = v->dm_pu; conf0.dm_pulldown = v->dm_pd;
+    conf0.override = true;
+    if (!v->dp_pu) replug_went_low = true;
+}
+void usb_serial_jtag_ll_phy_disable_pull_override(void) { conf0.override = false; }
 void vTaskDelay(TickType_t t) { (void)t; }
 void vTaskDelete(TaskHandle_t t) { (void)t; }
 
@@ -527,6 +536,17 @@ static void away_measure(void)
     current = &other_handle;
 }
 
+// The self re-plug drops D+ for a moment and then leaves the PHY as it found it: D+'s pull-up on, nothing pulled down,
+// the override off. A pull-up left off is a Pro gone from the bus until a power-on, since a restart keeps CONF0
+// (#5655: the hub reset, the re-plug, then "Check the USB cable." all night).
+static void replug_restores_the_pullup(void)
+{
+    replug_went_low = false;
+    cable_link_replug();
+    CHECK(replug_went_low);
+    CHECK(conf0.dp_pullup && !conf0.dp_pulldown && !conf0.dm_pullup && !conf0.dm_pulldown && !conf0.override);
+}
+
 int main(void)
 {
     // The link as it starts, its room semaphore what cable_link_start makes; the queue's lock told from the port's.
@@ -545,6 +565,7 @@ int main(void)
     second_waiter_wakes_for_room();
     voice_keeps_its_own_path();
     send_times_measured();
+    replug_restores_the_pullup();
 
     // The minute's longest write to the port, from asking for the TX lock to the write done, then 0 for the next (#5478).
     // Since #5475 the writers are cable_tx (each queued frame, written as the sender drains) and the voice path.

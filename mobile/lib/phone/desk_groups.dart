@@ -26,6 +26,7 @@ class DeskGroup {
     required this.id,
     required this.name,
     required this.entries,
+    this.coming = false,
   });
 
   /// The desk's id for the tab, or null for the single group a phone with no
@@ -38,6 +39,11 @@ class DeskGroup {
   final List<AgentEntry> entries;
 
   bool get isEmpty => entries.isEmpty;
+
+  /// Whether an agent of the tab is on a machine still on its way
+  /// ([AppNotifier.deskPaneComing]): an empty group is then loading, not
+  /// unreachable.
+  final bool coming;
 
   bool holds(AgentRef agent) => entries.any(
     (entry) =>
@@ -84,6 +90,7 @@ List<DeskGroup> deskGroups(AppNotifier notifier, List<AgentEntry> visible) {
         id: tab.id,
         name: names[tab.id] ?? Swarm.defaultName,
         entries: [for (final pane in tab.panes) ?byKey[pane.key]],
+        coming: tab.panes.any(notifier.deskPaneComing),
       ),
   ];
 }
@@ -100,10 +107,16 @@ class DeskTabFilter {
     required this.id,
     required this.name,
     required this.places,
+    required this.coming,
   });
 
   final String id;
   final String name;
+
+  /// Whether an agent on the tab is on a machine still on its way
+  /// ([AppNotifier.deskPaneComing]): the tab is loading, so its chip is not
+  /// dimmed and an empty list under it says nothing yet.
+  final bool coming;
 
   /// Every agent on the tab, reachable or not: its [DeskPaneRef.key] to its
   /// place in [DeskTab.panes]. The place is the desktop's order, which Find
@@ -142,6 +155,7 @@ List<DeskTabFilter> deskTabFilters(AppNotifier notifier) {
         name: names[tab.id] ?? Swarm.defaultName,
         // The desk keeps each pane once (`DeskTab.fromJson`), so each key has one place.
         places: {for (final (i, pane) in tab.panes.indexed) pane.key: i},
+        coming: tab.panes.any(notifier.deskPaneComing),
       ),
   ];
 }

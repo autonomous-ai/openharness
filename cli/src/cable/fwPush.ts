@@ -57,8 +57,15 @@ export function isP4Board(board: string | undefined | null): board is P4Board {
 export function otaKeyForBoard(hw: string | undefined | null): string | null {
   if (!hw) return CIRCLE_OTA_KEY
   switch (hw) {
+    // Every name the dial firmware gives its board (board_table.c): the touch chip that answered at boot, or
+    // none, and whether the PMIC did. One S3 image runs them all and detects the board itself, so each is the
+    // dial (#5669: a dial that read `notouch` was offered nothing and stayed on 0.1.0).
+    case 'cst9217':
     case 'cst9217+axp2101':
     case 'cst816s':
+    case 'cst816s+axp2101':
+    case 'notouch':
+    case 'notouch+axp2101':
       return CIRCLE_OTA_KEY
     case 'harness-pro':
       return PRO_OTA_KEY

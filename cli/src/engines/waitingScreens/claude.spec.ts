@@ -10,6 +10,12 @@ it(`Claude Code ${NEWEST_VERIFIED_CLAUDE} has every waiting screen read`, () => 
   expect(verifyProblems('claude', NEWEST_VERIFIED_CLAUDE, CLAUDE_SCREENS, readSnapshots('claude'), WAITING_SCREENS_BASELINE.claude, readCapture)).toEqual([])
 })
 
+// #5640 and #5648 read the last screens #5622 left open: an open screen is the baseline's own state, which the check
+// lets pass, so this is what holds the ledger to having none.
+it('leaves no Claude Code screen open', () => {
+  expect(CLAUDE_SCREENS.filter((screen) => 'open' in screen.outcome).map((screen) => screen.id)).toEqual([])
+})
+
 it('a version past the baseline with a bullet no screen maps does not count as verified', () => {
   const base = readSnapshots('claude').find((snapshot) => snapshot.version === WAITING_SCREENS_BASELINE.claude)!
   const next: Snapshot = {

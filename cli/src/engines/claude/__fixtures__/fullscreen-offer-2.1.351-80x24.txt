@@ -1,0 +1,24 @@
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude[0m [1mCode[0m [38;5;248mv2.1.351
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet[39m [38;5;248m5.5[39m [38;5;248m·[39m [38;5;248mClaude[39m [38;5;248mAPI
+[38;5;174m ▝▝[39m   [38;5;174m▝▝[39m   [38;5;248m~/work
+
+[38;5;174m▎[39m [1mAuto[0m [1mmode[0m [1mis[0m [1mnow[0m [1mClaude[0m [1mCode's[0m [1mdefault[0m [1mpermission[0m [1mmode.
+[0m[38;5;174m▎[39m [38;5;248mAuto[39m [38;5;248mmode[39m [38;5;248mlets[39m [38;5;248mClaude[39m [38;5;248mhandle[39m [38;5;248mpermission[39m [38;5;248mprompts[39m [38;5;248mautomatically.[39m [38;5;248mClaude[39m [38;5;248mchecks
+[38;5;174m▎[39m [38;5;248meach[39m [38;5;248mtool[39m [38;5;248mcall[39m [38;5;248mfor[39m [38;5;248mrisky[39m [38;5;248mactions[39m [38;5;248mand[39m [38;5;248mprompt[39m [38;5;248minjection[39m [38;5;248mbefore[39m [38;5;248mexecuting,[39m [38;5;248mruns
+[38;5;174m▎[39m [38;5;248mthe[39m [38;5;248mones[39m [38;5;248mit[39m [38;5;248massesses[39m [38;5;248mas[39m [38;5;248mlower-risk,[39m [38;5;248mand[39m [38;5;248mblocks[39m [38;5;248mthe[39m [38;5;248mrest.
+[38;5;174m▎[39m [38;5;248m]8;id=awvmy8;https://code.claude.com/docs/en/permission-modes\https://code.claude.com/docs/en/permission-modes]8;;\
+
+[38;5;153m────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;153mTry[0m [1m[38;5;153mthe[0m [1m[38;5;153mnew[0m [1m[38;5;153mfullscreen[0m [1m[38;5;153mrenderer?
+
+[0m  [38;5;248m·[39m [38;5;248mFlicker-free[39m [38;5;248moutput:[39m [38;5;248mno[39m [38;5;248mmore[39m [38;5;248mflashing[39m [38;5;248mduring[39m [38;5;248mlong[39m [38;5;248mresponses
+[39m  [38;5;248m·[39m [38;5;248mMouse[39m [38;5;248msupport:[39m [38;5;248mclick[39m [38;5;248mto[39m [38;5;248mmove[39m [38;5;248myour[39m [38;5;248mcursor[39m [38;5;248mor[39m [38;5;248mexpand[39m [38;5;248mresults
+[39m  [38;5;248m·[39m [38;5;248mSelected[39m [38;5;248mtext[39m [38;5;248mauto-copies[39m [38;5;248mto[39m [38;5;248myour[39m [38;5;248mclipboard
+
+[39m  [38;5;153m❯[39m [38;5;248m1.[39m [38;5;153mYes,[39m [38;5;153mtry[39m [38;5;153mit
+[39m    [38;5;248m2.[39m Not now
+
+  [38;5;248menter[39m [38;5;248mto[39m [38;5;248mconfirm[39m [38;5;248m·[39m [38;5;248mesc[39m [38;5;248mto[39m [38;5;248mcancel
+
+
+

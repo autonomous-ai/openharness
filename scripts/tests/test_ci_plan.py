@@ -446,9 +446,12 @@ class SelectionTests(unittest.TestCase):
         for path in ["desktop/lib/measurement/setup_transport.dart"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("backend", path))
-        for path in ["backend/src/lib/deviceAckCore.ts"]:
+        # remoteWindows.spec.ts imports terminalRelay.ts: its window bound fails when the relay's buckets change.
+        for path in ["backend/src/lib/deviceAckCore.ts", "backend/src/lib/terminalRelay.ts"]:
             with self.subTest(path=path):
                 self.assertTrue(planner.reads("cli", path))
+                self.assertTrue(planner.reads("windows-e2e", path))
+                self.assertIn("cli", planner.select([path])[0])
 
     def test_every_desktop_file_the_phone_tests_read_selects_mobile(self):
         # The phone's tests name what they read as '../desktop/<path>', or an import of '../../desktop/<path>'.
@@ -2331,6 +2334,11 @@ class GitPlanTests(unittest.TestCase):
         counts, counts_file = "cli/src/cable/dialUsage.ts", "cli/src/cable/dialUsageFile.ts"
         stop, observed = "cli/src/deviceClaude/stop.ts", "cli/src/cable/hosts/observed.ts"
         watch = "cli/src/devices/client.ts"
+        # A card between two computers of one account (#5597): the frames, the host's cards, the home's posts, the
+        # syncs, the devices' requests, who the dial hosts are, and the lane and fleet that carry it.
+        between = ("cli/src/cable/noticeFrames.ts", "cli/src/cable/remoteNotices.ts", "cli/src/cable/noticePosts.ts",
+                   "cli/src/cable/noticeSyncs.ts", "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts",
+                   "cli/src/device/deviceLink.ts", "cli/src/services/fleet.ts", "cli/src/device/deviceFleet.ts")
         # The listener's client side, which the watch's notify, the `notify` command and a stop's report ask through,
         # its path, and the `harness device` command that runs `notify`, `claude stop` and `codex stop`.
         asks, socket, device = ("cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts",
@@ -2339,10 +2347,12 @@ class GitPlanTests(unittest.TestCase):
         other = "cli/src/cable/dialText.ts"
         adapter = "cli/src/cable/hosts/orca.ts"
         notify, rows, usage = "cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts"
+        across = "cli/e2e/notifyAcrossMachines.e2e.ts"
         stop_look, hardware = "cli/e2e/deviceStopLook.e2e.ts", "cli/e2e/hardwareWatch.e2e.ts"
-        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, stop_look, hardware, *planner.LINUX_E2E_ORCA_FILES,
-                     *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice, command, sends, rules, mode, listener,
-                     counts, counts_file, stop, observed, watch, asks, socket, device, other, adapter):
+        for path in (planner.LINUX_E2E_CANARY, notify, rows, usage, across, stop_look, hardware,
+                     *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES, notices, needs, devices, limits, kept, voice,
+                     command, sends, rules, mode, listener, counts, counts_file, stop, observed, watch, asks, socket,
+                     device, *between, other, adapter):
             self.write(path)
         self.hints({})
         self.base = self.commit()
@@ -2361,23 +2371,26 @@ class GitPlanTests(unittest.TestCase):
         # whose report reaches the devices through the listener, and observed.ts holds that stop and a yes's
         # continuation, and runs the dial app eval's files too, as the hosts' folder. The watch, the `notify` command
         # and a stop's report each reach the listener through its client side and path (the path runs the dial app
-        # eval's files too: the app eval's test has it); `harness device` runs `notify` and the stops.
+        # eval's files too: the app eval's test has it); `harness device` runs `notify` and the stops. A card between
+        # two computers is a card too: what carries it runs all four.
+        cards = (notify, rows, usage, across)
         cases = [(changed, deleted, files)
-                 for path, files in ((notices, cli(notify, rows, usage)), (needs, cli(rows)),
-                                     (devices, cli(notify, rows, usage, stop_look, hardware, *APP_EVAL_FILES)),
-                                     (limits, cli(notify, rows, usage)), (kept, cli(notify, rows, usage)),
-                                     (command, cli(notify, rows, usage)), (voice, cli(rows)), (sends, cli(rows)),
-                                     (rules, cli(rows, *APP_EVAL_FILES)), (mode, cli(notify, rows, usage, hardware)),
-                                     (listener, cli(notify, rows, usage, hardware, stop_look, *APP_EVAL_FILES)),
+                 for path, files in ((notices, cli(*cards)), (needs, cli(rows)),
+                                     (devices, cli(*cards, stop_look, hardware, *APP_EVAL_FILES)),
+                                     (limits, cli(*cards)), (kept, cli(*cards)),
+                                     (command, cli(*cards)), (voice, cli(rows)), (sends, cli(rows)),
+                                     (rules, cli(rows, *APP_EVAL_FILES)), (mode, cli(*cards, hardware)),
+                                     (listener, cli(*cards, hardware, stop_look, *APP_EVAL_FILES)),
                                      (counts, cli(usage)), (counts_file, cli(usage)), (stop, cli(stop_look)),
                                      (observed, cli(stop_look, *APP_EVAL_FILES)), (watch, cli(hardware)),
-                                     (asks, cli(notify, rows, usage, stop_look, hardware)),
-                                     (socket, cli(notify, rows, usage, stop_look, hardware, *APP_EVAL_FILES)),
-                                     (device, cli(notify, rows, usage, stop_look)))
+                                     (asks, cli(*cards, stop_look, hardware)),
+                                     (socket, cli(*cards, stop_look, hardware, *APP_EVAL_FILES)),
+                                     (device, cli(*cards, stop_look)),
+                                     *((path, cli(*cards)) for path in between))
                  for changed, deleted in (((path,), ()), ((), (path,)))]
         # Beside the PR's own files; deviceNotify, an Orca file too, once.
         cases += [((needs, "cli/e2e/a.e2e.ts"), (), cli(rows, "cli/e2e/a.e2e.ts")),
-                  ((notices, adapter), (), cli(notify, rows, usage, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
+                  ((notices, adapter), (), cli(*cards, *planner.LINUX_E2E_ORCA_FILES, *APP_EVAL_FILES))]
         for changed, deleted, files in cases:
             with self.subTest(changed=changed, deleted=deleted):
                 self.git("checkout", "-q", "--detach", self.base)
@@ -2400,7 +2413,7 @@ class GitPlanTests(unittest.TestCase):
         for changed, missing in ((devices, notify), (devices, rows), (devices, usage), (needs, rows), (limits, usage),
                                  (voice, rows), (sends, rows), (counts, usage), (devices, stop_look), (mode, hardware),
                                  (stop, stop_look), (devices, hardware), (watch, hardware), (asks, hardware),
-                                 (asks, notify), (device, stop_look)):
+                                 (asks, notify), (device, stop_look), (between[1], across)):
             with self.subTest(changed=changed, missing=missing):
                 self.git("checkout", "-q", "--detach", self.base)
                 self.write(changed, "changed")

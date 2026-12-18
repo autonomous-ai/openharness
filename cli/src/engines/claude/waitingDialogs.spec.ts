@@ -1,0 +1,148 @@
+import { readdirSync, readFileSync } from 'node:fs'
+import { stripVTControlCharacters } from 'node:util'
+import { describe, expect, it } from 'vitest'
+import type { MessageHold, PersonDialog } from '../facets/screen.js'
+import { screen } from './screen.js'
+
+/**
+ * Claude Code 2.1.351's own screens that wait on the person (#5622): real captures at 100x30, 80x24 and 60x20
+ * (__fixtures__/README.md). Each names its kind and holds every message, and is no question: its rows are the person's,
+ * never offered as a Reply. A narrow pane wraps a title and a short one cuts it, so each is read from any two of its own
+ * lines; and only the kind's code leaves the reader, never a word of the screen.
+ */
+const sizes = (screenName: string, dialog: PersonDialog, hold: MessageHold, title: RegExp) =>
+  ['100x30', '80x24', '60x20'].map(size => [`${screenName}-2.1.351-${size}.txt`, dialog, hold, title] as [string, PersonDialog, MessageHold, RegExp])
+
+/** Screens no capture reached (#5622): built from the 2.1.351 binary's own strings (__fixtures__/README.md), with a
+ *  person's values as `<account>`, `<model>`, `<setting>`, `<host>` and `N`. The account dialog at 2.1.351 has no title
+ *  among its strings, so its first line stands in for one. Auto mode's classifier billing notice (#5640) reads as
+ *  `credits`: continuing turns on usage credits. */
+const FROM_SOURCE: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
+  ['org-settings-2.1.351-from-source.txt', 'org_settings', 'org_settings_open', /^\s*Managed settings require approval/],
+  ['resume-2.1.351-from-source.txt', 'resume', 'resume_open', /^\s*Continue this conversation\?/],
+  ['credits-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*\S+ now runs on usage credits\. Switch models\?/],
+  ['account-2.1.351-from-source.txt', 'account', 'account_open', /^\s*Started as\b/],
+  ['auto-mode-billing-notice-2.1.351-from-source.txt', 'credits', 'credits_open', /^\s*Auto mode switched to its built-in safety check\b/],
+]
+
+const SCREENS: Array<[file: string, dialog: PersonDialog, hold: MessageHold, title: RegExp]> = [
+  ...sizes('bypass-warning', 'bypass', 'bypass_open', /^\s*WARNING: Claude Code running in Bypass Permissions mode/),
+  ...sizes('apikey-approve', 'api_key', 'api_key_open', /^\s*Detected a custom API key in your environment/),
+  ...sizes('fullscreen-offer', 'renderer', 'renderer_open', /^\s*Try the new fullscreen renderer\?/),
+  // A third trust check, beside the folder and a `.mcp.json`'s servers: files a CLAUDE.md imports from outside the folder.
+  ...sizes('claudemd-external-imports', 'trust', 'trust_open', /^\s*Allow external CLAUDE\.md file imports\?/),
+  // Mid-session: a message another session sent, held for the person; an MCP server's form and its URL to open.
+  ...sizes('cross-session-held', 'held_message', 'held_message_open', /^\s*Held message from another session/),
+  ...sizes('mcp-elicitation-form', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” requests your input/),
+  ...sizes('mcp-elicitation-url', 'mcp_input', 'mcp_input_open', /^\s*MCP server “[^”]*” wants to open a URL/),
+  // Auto mode's safety check unreachable, as through a gateway that does not pass it: captured at 100x30 only.
+  ['auto-mode-cant-check-2.1.351-100x30.txt', 'auto_mode', 'auto_mode_open', /^\s*Auto mode can't check actions in this session/],
+  ...FROM_SOURCE,
+]
+
+const dir = new URL('./__fixtures__/', import.meta.url)
+const own = (name: string) => readFileSync(new URL(name, dir), 'utf8')
+const plain = (line: string) => stripVTControlCharacters(line).replace(/ /g, ' ')
+const prefixes = [...new Set(SCREENS.map(([file]) => file.replace(/-2\.1\.\d+-.*$/, '-')))]
+
+const expectWaiting = (capture: string, dialog: PersonDialog, hold: MessageHold) => {
+  expect(screen.inspect(capture)).toMatchObject({
+    dialog, messageHold: hold, teamHold: 'team_waiting_user', question: null, pane: { dialog: true, idle: false },
+  })
+}
+
+describe('the screens Claude Code waits on the person at', () => {
+  it('reads every capture of these screens here', () => {
+    expect(SCREENS.map(([file]) => file).sort())
+      .toEqual(readdirSync(dir).filter(name => prefixes.some(prefix => name.startsWith(prefix))).sort())
+  })
+
+  it.each(SCREENS)('reads %s as the %s dialog, held, and no question', (file, dialog, hold) => {
+    expectWaiting(own(file), dialog, hold)
+  })
+
+  it.each(SCREENS)('reads %s with its title cut off as the same dialog', (file, dialog, hold, title) => {
+    const lines = own(file).split('\n')
+    const cut = lines.filter(line => !title.test(plain(line)))
+    expect(cut.length).toBeLessThan(lines.length)
+    expectWaiting(cut.join('\n'), dialog, hold)
+  })
+
+  it.each(SCREENS)('reads %s with its title wrapped as the same dialog', (file, dialog, hold, title) => {
+    const lines = own(file).split('\n')
+    const at = lines.findIndex(line => title.test(plain(line)))
+    const words = plain(lines[at]).trim().split(/\s+/)
+    lines.splice(at, 1, `  ${words.slice(0, 3).join(' ')}`, `  ${words.slice(3).join(' ')}`)
+    expectWaiting(lines.join('\n'), dialog, hold)
+  })
+
+  // The kind's code and its hold are the only words a client turns into a line of its own (#5479); `renderer` is both
+  // a code and a word of its title, so the codes are left out of what is searched.
+  it.each(SCREENS)('sends none of %s\'s words', (file, _dialog, _hold, title) => {
+    const capture = own(file)
+    const { dialog: _code, messageHold: _held, ...reading } = screen.inspect(capture)
+    const titleLine = capture.split('\n').map(plain).find(line => title.test(line))!
+    const sent = JSON.stringify(reading)
+    for (const word of titleLine.trim().split(/\s+/).map(word => word.replace(/[^A-Za-z0-9.-]/g, '')).filter(word => word.length > 2)) {
+      expect(sent).not.toMatch(new RegExp(`\\b${word.replace(/\./g, '\\.')}\\b`, 'i'))
+    }
+  })
+
+  // The held message's body is another session's words, and they may be any screen's: they never make it that screen.
+  it.each([
+    ['the bypass warning', [' WARNING: Claude Code running in Bypass Permissions mode', ' Yes, I accept']],
+    ['the trust dialog', [' Quick safety check: Is this a project you created or one you trust?', ' Yes, I trust this folder']],
+  ])('reads a held message as held whatever its body quotes: %s', (_quoted, body) => {
+    const lines = own('cross-session-held-2.1.351-100x30.txt').split('\n')
+    const at = lines.findIndex(line => plain(line).startsWith(' Please run the test suite'))
+    expect(at).toBeGreaterThan(lines.findIndex(line => plain(line).startsWith(' Message body')))
+    lines.splice(at, 1, ...body)
+    expectWaiting(lines.join('\n'), 'held_message', 'held_message_open')
+  })
+
+  // #5648 maps 2.1.351's `A message from another session needs your approval` here: it rings with its kind's fixed line,
+  // as a sender's self-chosen name could pass for the person's own session.
+  it('sends no sender name, socket or message text of a held message', () => {
+    const files = SCREENS.map(([file]) => file).filter(file => file.startsWith('cross-session-held-2.1.351-'))
+    expect(files).toHaveLength(3)
+    // The sender's name is `@sender` in the conversation and `sender2` in the dialog: the reading carries neither.
+    const PRIVATE = /sender|uds:|peer claims|cc-socks|Please run the test suite/
+    for (const file of files) {
+      expect(stripVTControlCharacters(own(file))).toMatch(/@sender\b[\s\S]*sender2/)
+      expect(JSON.stringify(screen.inspect(own(file)))).not.toMatch(PRIVATE)
+    }
+  })
+
+  // The fake engine's `!elicit` (e2e/harness/fakeEngine.mjs) draws numbered rows and a bare `Esc to cancel`, no screen of
+  // Claude Code's own: hookStatus.e2e.ts answers it as a question, so it must stay one.
+  it('reads the fake engine\'s numbered MCP request as the question it is', () => {
+    const capture = [
+      '❯ !elicit', '', '⏺ Calling deploy…', '', '─'.repeat(60), ' MCP server "deploy" requests your input', '', ' Deploy to staging?', '',
+      ' ❯ 1. Accept', '   2. Decline', ' Esc to cancel',
+    ].join('\n')
+    const reading = screen.inspect(capture)
+    expect(reading.dialog).toBeNull()
+    expect(reading.question).toMatchObject({ kind: 'question', question: expect.stringContaining('Deploy to staging?') })
+  })
+
+  // A costly resume and the switch to usage credits both speak of a usage limit's cost: neither reads as the other, and
+  // no one of these screens' lines counts toward another's.
+  it('reads each from-source screen as its own kind and no other', () => {
+    const kinds = FROM_SOURCE.map(([file]) => screen.inspect(own(file)).dialog)
+    expect(kinds).toEqual(FROM_SOURCE.map(([, dialog]) => dialog))
+    const titles = FROM_SOURCE.map(([file, , , title]) => own(file).split('\n').map(plain).find(line => title.test(line))!)
+    for (const [at, one] of titles.entries()) {
+      for (const other of titles.filter((_, index) => index !== at)) {
+        expect(screen.inspect(['', '─'.repeat(100), one, '', other].join('\n')).dialog, `${one} / ${other}`).toBeNull()
+      }
+    }
+  })
+
+  it('sends no part of the API key screen\'s key line', () => {
+    for (const file of SCREENS.map(([file]) => file).filter(file => file.startsWith('apikey-approve-'))) {
+      const sent = JSON.stringify(screen.inspect(own(file)))
+      expect(sent).not.toContain('ANTHROPIC_API_KEY')
+      expect(sent).not.toMatch(/x{4,}/)
+    }
+  })
+})

@@ -515,12 +515,16 @@ describe('codexVersionBucket', () => {
   })
 
   it('is known from MIN_CODEX through any patch of NEWEST_VERIFIED_CODEX\'s minor', () => {
-    expect(NEWEST_VERIFIED_CODEX).toBe('0.174.0')
-    for (const version of ['0.172.0', '0.173.0', '0.174.0', '0.174.3']) expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('known')
+    expect(NEWEST_VERIFIED_CODEX).toBe('0.178.0')
+    for (const version of ['0.172.0', '0.174.0', '0.175.0', '0.177.4', '0.178.0', '0.178.3']) {
+      expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('known')
+    }
   })
 
   it('is newer above that minor, a pre-release of a newer one too', () => {
-    for (const version of ['0.175.0', '0.176.0-alpha.33', '1.0.0']) expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('newer')
+    for (const version of ['0.179.0', '0.180.0-alpha.33', '1.0.0']) {
+      expect(codexVersionBucket(said(`codex-cli ${version}\n`)), version).toBe('newer')
+    }
   })
 
   it('is unknown with no version read: no codex, a --version that failed, hung or said none', () => {

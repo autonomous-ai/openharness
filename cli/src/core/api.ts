@@ -1469,11 +1469,14 @@ export interface WindowFocus {
 }
 
 
-/** The Devices tab (services/devices.ts): the devices on this computer, and a device's settings. Only
- *  the owner, on this computer or through the owner's own app, may manage them. */
+/** The devices' requests (services/devices.ts): the Devices tab's, the devices on this computer and a device's settings,
+ *  which only the owner, on this computer or through the owner's own app, may manage; a window's frames; and the cards
+ *  between the account's computers. */
 export const DEVICES_REQUESTS = ['harness_devices_list', 'harness_device_settings', 'pet_preview', 'pet_apply', 'pet_reset', 'pet_status',
   // A window's frames they answer (`SERVICE_WS_FRAMES`): ⌘K's, and its answer to a spoken task.
-  'devices_ws'] as const
+  'devices_ws',
+  // The cards between the account's computers (services/devicesNotices.ts): from another of them alone, sealed.
+  'notice_post', 'notice_answer', 'notice_close'] as const
 
 /**
  * The core's calls into the devices: what the windows on this computer said that the dial follows, the

@@ -216,12 +216,14 @@ describe('recipient relay', () => {
     const { pending } = await begin()
     pending.catch(() => {}) // afterEach closes the relay, which rejects this handshake
     state.liveness.onIdle(80_000)
-    expect(log).toHaveBeenCalledWith('[sharing] machine no traffic for 80s — terminating')
+    expect(log).toHaveBeenCalledWith('[sharing] a shared harness\'s link: no traffic for 80s — terminating')
     // A wake can end the socket too, and never reaches onIdle (wsLiveness.ts, the wake branch).
     state.liveness.onWake(90_000, true)
-    expect(log).toHaveBeenCalledWith('[sharing] machine woke after 90s asleep — giving up on the link')
+    expect(log).toHaveBeenCalledWith('[sharing] a shared harness\'s link woke after 90s asleep — giving up on the link')
     state.liveness.onWake(50_000, false)
-    expect(log).toHaveBeenCalledWith('[sharing] machine woke after 50s asleep — re-probing')
+    expect(log).toHaveBeenCalledWith('[sharing] a shared harness\'s link woke after 50s asleep — re-probing')
+    // Fixed words: never the owner's machine, nor a part of its id (#5592 security review).
+    expect(log.mock.calls.flat().join('\n')).not.toMatch(/machine/)
     log.mockRestore()
   })
 

@@ -150,10 +150,11 @@ export class HarnessShareRelay {
           if (!detached) onClosed(ended ? 4403 : 1012, ended ? 'SHARING_ENDED' : 'OWNER_OFFLINE')
         })
         // Without onIdle this closed the shared harness as a bare `1012 OWNER_OFFLINE` with
-        // nothing in the log to say the watcher was the one that gave up.
+        // nothing in the log to say the watcher was the one that gave up. Fixed words: the owner's machine is another
+        // account's, and no part of its id is logged here (#5592 security review).
         ws.on('open', () => { heartbeat = watchSocketLiveness(ws, {
-          onIdle: (idleMs) => console.log(`[sharing] ${machineId.slice(0, 8)} no traffic for ${Math.round(idleMs / 1000)}s — terminating`),
-          onWake: (sleptMs, givingUp) => console.log(`[sharing] ${machineId.slice(0, 8)} woke after ${Math.round(sleptMs / 1000)}s asleep — ${givingUp ? 'giving up on the link' : 're-probing'}`),
+          onIdle: (idleMs) => console.log(`[sharing] a shared harness's link: no traffic for ${Math.round(idleMs / 1000)}s — terminating`),
+          onWake: (sleptMs, givingUp) => console.log(`[sharing] a shared harness's link woke after ${Math.round(sleptMs / 1000)}s asleep — ${givingUp ? 'giving up on the link' : 're-probing'}`),
           peerGivesUpAfterMs: BACKEND_IDLE_DEADLINE_MS,
         }) })
         ws.on('message', raw => {

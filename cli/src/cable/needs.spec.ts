@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { dialText } from './dialText.js'
 import {
-  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow,
+  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow, type RemoteNeed,
 } from './needs.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
+import type { RemoteCard } from './remoteNotices.js'
 
 const CLOCK = 1_700_000_000_000
 const card = (over: Partial<NeedCard> = {}): NeedCard => ({
@@ -30,9 +31,12 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     unlisted: new Set<string>(),
     /** The rows an answer is on its way for (Notices.claimed). */
     claimed: new Set<string>(),
+    /** The account's other computers' cards shown here (#5597). */
+    remote: [] as RemoteNeed[],
   }
   const needs = new Needs({
     cards: () => state.cards,
+    remote: () => state.remote,
     listed: (card) => !state.unlisted.has(card.agentId),
     voice: (agentId) => {
       state.asked.push(agentId)
@@ -129,6 +133,38 @@ describe("a card's row", () => {
   it("a card's row carries its whole text as the desk keeps it", () => {
     const full = `  one\n \ud83d two ${'x'.repeat(1_000)}`
     expect(desk([card({ full })]).row().full).toBe(full)
+  })
+})
+
+// #5597: a dial host's card from another computer of the account (cable/remoteNotices.ts).
+describe("another computer's card's row", () => {
+  const remoteCard = (over: Partial<RemoteCard> = {}): RemoteCard => ({
+    row: 'r0a1b2c3d', machineId: 'machine-b', id: '0a1b2c3d', kind: 'waiting', line: 'Waiting · Deploy?', agentId: 'n00000001',
+    agent: { id: '3f2a9c1e-7b4d-4e8a-9c2b-1d5e6f7a8b9c', name: 'api', engine: 'claude', pane: false }, sound: true, at: CLOCK,
+    ...over,
+  })
+
+  it("makes a row of another machine's card with Reply, no Clarify, and where it is", () => {
+    const { needs, state } = desk([], ON)
+    state.remote = [
+      { card: remoteCard({ full: 'Waiting · Deploy? The whole of it.' }), machine: 'Studio', newAt: 1_000 },
+      { card: remoteCard({ row: 'r0a1b2c3e', id: '0a1b2c3e', at: CLOCK + 1, agent: { id: 'a9', name: 'web', pane: true } }),
+        machine: 'A machine named at length' },
+      { card: remoteCard({ row: 'r0a1b2c3f', id: '0a1b2c3f', at: CLOCK + 2, kind: 'proceeding', line: 'Proceeding · Tests' }),
+        machine: 'Studio' },
+    ]
+    expect(needs.rows()).toEqual([
+      { id: 'r0a1b2c3d', agentId: 'n00000001', engine: 'claude', text: 'Waiting · Deploy?', at: CLOCK, kind: 'card', act: 'v',
+        where: 'api · Studio', newAt: 1_000, takes: true, full: 'Waiting · Deploy? The whole of it.' },
+      // Where it is, cut at the dial's 23 bytes, on a whole letter; an agent no engine names has none.
+      { id: 'r0a1b2c3e', agentId: 'n00000001', engine: '', text: 'Waiting · Deploy?', at: CLOCK + 1, kind: 'card', act: 'v',
+        where: dialText('web · A machine named at length', 23), takes: true },
+      { id: 'r0a1b2c3f', agentId: 'n00000001', engine: 'claude', text: 'Proceeding · Tests', at: CLOCK + 2, kind: 'card', act: '',
+        where: '', takes: false },
+    ])
+    // Its words go to its own computer: no route here is asked.
+    expect(state.asked).toEqual([])
+    expect(state.askedClarify).toEqual([])
   })
 })
 

@@ -43,6 +43,7 @@ import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
+import { REMOTE_ROW_ID } from './remoteNotices.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
 import { maskSecrets } from '../lib/secretMask.js'
@@ -565,13 +566,14 @@ export interface CableHost {
   /** Async for an agent outside Harness, whose source answers only once the words are delivered or refused. [tell] is the
    *  dial told later what came of words held for a busy agent. */
   sendTurn(agentId: string, text: string, what?: SendKind, tell?: DeviceTell): void | SendOutcome | Promise<void | SendOutcome>
-  stopTurn(agentId: string): void
+  /** False when refused: nothing was sent, and the dial is told. */
+  stopTurn(agentId: string): boolean | Promise<boolean>
   /**
    * The user answered a `question`. `answers` is keyed by the QUESTION keys the daemon itself asked with
    * and travels verbatim, but for half an emoji the dial read as '?', put back — re-deriving it, or keying it by the
    * requestId, is how a rename at either end becomes an answer nobody gave.
    */
-  answer(agentId: string, requestId: string, answers: Record<string, string>): void
+  answer(agentId: string, requestId: string, answers: Record<string, string>): boolean | Promise<boolean>
   answerReviewed?(answer: ReviewedAnswer): Promise<AnswerReceipt>
   canSpeakQuestion?(agentId: string): boolean
   /** What the dial may do with an agent of the machine list, as letters of s v f a; undefined (an older host, a
@@ -584,6 +586,9 @@ export interface CableHost {
   routeMayCome?(agentId: string, opts?: { apps?: boolean }): boolean
   /** The app or terminal that agent runs in (`orca`, `ghostty`, …), for the words of a refusal. */
   hostOf?(agentId: string, opts?: { apps?: boolean }): string | undefined
+  /** Whether that agent runs in another app or terminal, held in the machine list or heard on this computer: asked
+   *  whatever the dial's tab, where hostOf names no app on a window's. */
+  runsOutside?(agentId: string): boolean
   /** The dial is on that agent: its finished answer counts as seen. */
   markSeen?(agentId: string, opts?: { apps?: boolean }): void
   /** A rest of the dial on that agent switches its app's pane, or on tmux's or herdr's page brings its app: the session
@@ -2364,11 +2369,23 @@ export class CableSession {
         if (this.link === link) await this.send({ t: 'visit.state', requestId, visitId, ...result })
         return
       }
-      case 'turn.send':
-        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next frame.
-        if (str('agentId') && str('text')) void Promise.resolve(this.host.sendTurn(str('agentId')!, str('text')!, undefined, this.tell))
+      case 'turn.send': {
+        const agentId = str('agentId'), text = str('text')
+        if (!agentId || !text) return
+        // Not awaited: the dial asks for no answer, and a send that waits on its agent must not hold the next
+        // frame. Told only the router's refusal, the one outcome with a `reason` for a Harness agent (#5598): its
+        // words went nowhere and the dial took them for sent. The pane delivery's has a `message` alone: its
+        // `unknown` may be in the pane, where "Not sent" would have them said twice, and a held refusal has a line
+        // of its own (paneDelivery.ts). Decided before the words go, as voice's: an agent that leaves the list while
+        // its source refuses them is still another app's. A window's tab names no app (hostOf), yet the dial may hold
+        // an outside agent from the machine list, whose send answers with its source's reason: the host is asked too.
+        const outside = this.outsideHarness(agentId) || this.host.runsOutside?.(agentId) === true
+        void Promise.resolve(this.host.sendTurn(agentId, text, undefined, this.tell))
+          .then((sent) => sent && !sent.ok && sent.reason !== undefined && !outside
+            ? this.notAnswered(agentId) : undefined)
           .catch((error) => this.log(`cable: turn.send → failed · ${errorKind(error)}`))
         return
+      }
       case 'turn.stop': {
         const agentId = str('agentId')
         if (!agentId) return
@@ -2376,7 +2393,7 @@ export class CableSession {
           await this.toast({ kind: 'stop_in_app', app: this.hostId(agentId) })
           return
         }
-        this.host.stopTurn(agentId)
+        if (!await this.host.stopTurn(agentId)) await this.notAnswered(agentId)
         return
       }
       case 'draft.command': {
@@ -2442,7 +2459,7 @@ export class CableSession {
           if (requestId.startsWith(SHOWN_ONLY_PREFIX)) return
           const asked = asAsked(this.questionInbox.asked(agentId, requestId), flat)
           if (!asked) { await this.toast({ kind: 'answer_here' }); return }
-          this.host.answer(agentId, requestId, asked)
+          if (!await this.host.answer(agentId, requestId, asked)) await this.notAnswered(agentId)
         }
         return
       }
@@ -2484,8 +2501,9 @@ export class CableSession {
         if ('replyId' in msg) {
           const id = str('replyId'), to = str('agentId')
           const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
-          // A card's id, or a quota stop's row's (#5343), whose words go as they are.
-          const pinned = id && (NOTICE_CARD_ID.test(id) || QUOTA_ROW_ID.test(id)) && to && alone ? this.host.replyPin?.(id, to) : undefined
+          // A card's id, a quota stop's row's (#5343), whose words go as they are, or another computer's card's row (#5597).
+          const pinned = id && (NOTICE_CARD_ID.test(id) || QUOTA_ROW_ID.test(id) || REMOTE_ROW_ID.test(id)) && to && alone
+            ? this.host.replyPin?.(id, to) : undefined
           if (!pinned?.ok) {
             this.voice = null
             this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT,
@@ -5013,6 +5031,14 @@ export class CableSession {
   /** A listed line, never text: the dial, the Pro and the Max show the same words (toastLine.ts, #5364). */
   async toast(line: ToastLine): Promise<void> {
     await this.send({ t: 'toast', text: toastText(line) })
+  }
+
+  /** Words, a Stop or an answer the router refused: its agent's machine could not be reached (#5598). An agent the host
+   *  cannot describe (the fleet off) is named by the ring the dial holds; one the ring lacks too is refused by Harness,
+   *  never "Not sent:  did not answer." with no name (#5598 review). */
+  private notAnswered(agentId: string): Promise<void> {
+    const name = this.whoIs(agentId).name || this.lastRing.find((a) => a.id === agentId)?.name
+    return this.toast(name ? { kind: 'no_answer', name } : { kind: 'refused', app: 'harness' })
   }
 
   /** A hand turned the dial to `agentId`: a turn still resting on another agent ends there, and this one rests if a rest

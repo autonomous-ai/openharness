@@ -3,6 +3,9 @@
  * by the command's own environment, and the devices' answer printed (docs/plans/2026-11-22-needs-you-notify-design.md).
  * The devices are a spy: the listener's side is in services/devices.spec.ts.
  */
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { composeNotice, NOTICE_FULL, NOTICE_LIST_ANSWER_MAX } from '../lib/dialNotice.js'
 import { formatAge, NOTICE_USAGE, noticeCaller, runNotice, type NoticeDeps } from './notice.js'
@@ -277,5 +280,111 @@ describe('--list and --done', () => {
 
   it('formatAge: seconds under a minute, minutes under an hour, else hours', () => {
     expect([0, 59, 60, 3599, 3600, 86_399].map(formatAge)).toEqual(['0s', '59s', '1m', '59m', '1h', '23h'])
+  })
+})
+
+describe('a dial elsewhere (#5597)', () => {
+  const HOST = { machineId: 'm-studio', name: 'Mac Studio' }
+  type Answer = Record<string, unknown> | number | null
+  /** The devices' listener answers [answers] in turn, each a null with `no listener` until one is not. */
+  function listener(...answers: Answer[]) {
+    return vi.fn(async (_message: unknown, options?: { why?: (reason: string) => void }) => {
+      const answer = answers.length > 1 ? answers.shift() as Answer : answers[0]
+      if (answer === null) options?.why?.('no listener')
+      return answer
+    })
+  }
+
+  it('wakes the devices for a dial elsewhere, then shows the card', async () => {
+    const ask = listener(null, { result: 'shown', id: '3f9a1c2e' })
+    const wake = vi.fn(async () => true)
+    const hosts = vi.fn(() => [HOST])
+    expect(await notify(['Q'], null, { env: CLAUDE, ask, wake, hosts })).toMatchObject({ code: 0, out: ['shown 3f9a1c2e'], err: [] })
+    expect(wake.mock.calls).toEqual([[5_000]])
+    expect(ask.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
+      { type: 'notice', text: 'Q', engine: 'claude', sessionId: 'sess-1' },
+      { type: 'notice', text: 'Q', engine: 'claude', sessionId: 'sess-1' },
+    ])
+    // --list and --done never wake the devices.
+    for (const words of [['--list'], ['--done', 'all']]) {
+      const quiet = vi.fn(async () => true)
+      expect(await notify(words, null, { env: CLAUDE, ask: listener(null), wake: quiet, hosts }), JSON.stringify(words))
+        .toMatchObject({ code: 0, out: [], err: [] })
+      expect(quiet).not.toHaveBeenCalled()
+    }
+  })
+
+  it('says the devices did not start in 5 s', async () => {
+    const said = 'harness device notify: devices did not start in 5 s'
+    // No wake within 5 s: the notice is not asked again.
+    const once = listener(null, { result: 'shown' })
+    expect(await notify(['Q'], null, { ask: once, wake: async () => false, hosts: () => [HOST] }))
+      .toMatchObject({ code: 0, out: ['no dial'], err: [said] })
+    expect(once).toHaveBeenCalledTimes(1)
+    // Woken, and still no listener.
+    const twice = listener(null)
+    expect(await notify(['Q', '--json'], null, { ask: twice, wake: async () => true, hosts: () => [HOST] }))
+      .toMatchObject({ code: 0, out: ['{"result":"no dial"}'], err: [said] })
+    expect(twice).toHaveBeenCalledTimes(2)
+  })
+
+  it('answers no dial at once with no dial elsewhere, or a list with no dial flag', async () => {
+    const wake = vi.fn(async () => true)
+    expect(await notify(['Q'], null, { ask: listener(null), wake, hosts: () => [] })).toMatchObject({ code: 0, out: ['no dial'], err: [] })
+    // An old backend's rows carry no dial: machines.json read as it is, with no host in it.
+    const dataDir = mkdtempSync(join(tmpdir(), 'notice-'))
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [
+      { machineId: 'm-studio', name: 'Mac Studio', state: 'ready', authMode: 'remote', local: false },
+    ] }))
+    const ask = listener(null)
+    expect(await notify(['Q'], null, { dataDir, ask, wake })).toMatchObject({ code: 0, out: ['no dial'], err: [] })
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(wake).not.toHaveBeenCalled()
+    // Another null than no listener is no reason to wake: the devices run.
+    const hosts = vi.fn(() => [HOST])
+    expect(await notify(['Q'], null, { wake, hosts }, 'timeout before headers (5004 ms)')).toMatchObject({ out: ['no dial'] })
+    expect(hosts).not.toHaveBeenCalled()
+    expect(wake).not.toHaveBeenCalled()
+  })
+
+  it('names each host that did not answer', async () => {
+    const missed = ['Mac Studio', 'MacBook Pro']
+    expect(await notify(['Q'], { result: 'no dial', missed })).toMatchObject({ code: 0, out: ['no dial'], err: [
+      'harness device notify: Mac Studio did not answer',
+      'harness device notify: MacBook Pro did not answer',
+    ] })
+    // Only with no dial.
+    for (const result of ['shown', 'limited', 'not needed']) {
+      expect(await notify(['Q'], { result, missed }), result).toMatchObject({ code: 0, out: [result], err: [] })
+    }
+  })
+
+  it("waits 5 s for a notice's answer", async () => {
+    const ask = vi.fn(async () => ({ result: 'shown' }))
+    await notify(['Q'], null, { ask })
+    expect((ask.mock.calls[0] as unknown[])[1]).toMatchObject({ timeoutMs: 5_000 })
+    // The other asks stay as they are.
+    const at = { env: CLAUDE, ask: vi.fn(async () => ({ cards: [] })) }
+    await notify(['--list'], null, at)
+    await notify(['--done', 'all'], null, at)
+    expect(at.ask.mock.calls).toEqual([
+      [{ type: 'noticeList', engine: 'claude', sessionId: 'sess-1' }, { maxBytes: NOTICE_LIST_ANSWER_MAX }],
+      [{ type: 'noticeDone', engine: 'claude', sessionId: 'sess-1', id: 'all' }],
+    ])
+  })
+
+  it('ignores a missed list past its bounds', async () => {
+    const name = (i: number) => `machine ${i}`
+    // Seventeen names: the list is ignored.
+    expect(await notify(['Q'], { result: 'no dial', missed: Array.from({ length: 17 }, (_, i) => name(i)) }))
+      .toMatchObject({ code: 0, out: ['no dial'], err: [] })
+    for (const missed of ['Mac Studio', { 0: 'Mac Studio' }, 7, null]) {
+      expect(await notify(['Q'], { result: 'no dial', missed }), JSON.stringify(missed)).toMatchObject({ code: 0, out: ['no dial'], err: [] })
+    }
+    // A name that is not a string of 1 to 64 letters on one line is left out; sixteen are all named.
+    const sixteen = Array.from({ length: 16 }, (_, i) => name(i))
+    expect((await notify(['Q'], { result: 'no dial', missed: sixteen })).err).toHaveLength(16)
+    expect(await notify(['Q'], { result: 'no dial', missed: ['x'.repeat(65), '', 7, 'a\nb', 'x'.repeat(64)] }))
+      .toMatchObject({ code: 0, out: ['no dial'], err: [`harness device notify: ${'x'.repeat(64)} did not answer`] })
   })
 })

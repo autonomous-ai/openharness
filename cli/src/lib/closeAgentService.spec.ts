@@ -11,6 +11,8 @@ import { env } from '../config/env.js'
 import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import { findResumedTranscript } from './sessionRepair.js'
+import { showsBeforeConversation } from '../core/agents/close.js'
+import { readInlineScreen } from '../testing/inlineScreen.js'
 import { piSessionFolder } from '../engines/repairIdentities.js'
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES } from '../engines/openclaw/contract.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
@@ -712,6 +714,33 @@ describe('a close of a harness still starting', () => {
     expect(await service.request(request('idle'))).toEqual({ error: 'SESSION_NOT_IDLE', activity: 'needs_input' })
     expect(await service.request(request('now'))).toEqual({ closed: true, withoutConversation: true })
     expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+  // Claude Code 2.1.351's screens drawn before any conversation, one of each kind, read from its pane as the core reads
+  // it (#5640): a chat held at its bypass warning, say, was refused every close as the folder's trust alone was read.
+  const startScreen = (file: string) => readFileSync(new URL(`../engines/claude/__fixtures__/${file}`, import.meta.url), 'utf8')
+  const pastItsStart = (fixture: string) => {
+    time = row.registeredAt + 18 * 60_000
+    Object.assign(row, { engine: 'claude', launch: { state: 'ready' } })
+    vi.mocked(deps.stop).mockImplementation(async (id, options) => {
+      if (!options.withoutConversation) throw held()
+      options.withoutConversation()
+      ;(await removeRegistryAgent(registry, id))
+    })
+    deps.atStartupQuestion = s => showsBeforeConversation(readInlineScreen, async () => fixture, s)
+    service = new CloseAgentService(deps)
+  }
+  it.each([
+    'trust-2.1.351-100x30.txt', 'bypass-warning-2.1.351-100x30.txt', 'apikey-approve-2.1.351-100x30.txt',
+    'org-settings-2.1.351-from-source.txt', 'fullscreen-offer-2.1.351-100x30.txt',
+  ])('past its start, held at %s, is closed now without one (#5640)', async file => {
+    pastItsStart(startScreen(file))
+    expect(await service.request(request('now'))).toEqual({ closed: true, withoutConversation: true })
+    expect(registry.byAgent(row.agentId)).toBeUndefined()
+  })
+  it('past its start, held at a message another session sent, is not closed that way (#5640)', async () => {
+    pastItsStart(startScreen('cross-session-held-2.1.351-100x30.txt'))
+    expect(await service.request(request('now'))).toMatchObject({ error: 'IDENTITY_UNAVAILABLE' })
+    expect(registry.byAgent(row.agentId)).toBeDefined()
   })
   it('never lets a conversation go that way, whatever its screen shows', async () => {
     time = row.registeredAt + 18 * 60_000

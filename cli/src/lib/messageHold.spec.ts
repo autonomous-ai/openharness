@@ -11,7 +11,15 @@ import { inspectCloseActivity } from './closeAgentService.js'
 import { CODEX_PARAGRAPH_DRAFT } from './__fixtures__/codexParagraphDraft.js'
 
 const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`, import.meta.url), 'utf8')
+/** Claude Code 2.1.351 asking about the one server a project's `.mcp.json` names, as captured (#5622). */
+const CLAUDE_MCP_APPROVE = readFileSync(new URL('../engines/claude/__fixtures__/mcp-approve-one-2.1.351-100x30.txt', import.meta.url), 'utf8')
 const RULE = '─'.repeat(100)
+/** Codex 0.178.0's update, model and sign-in screens, as captured (#5623). */
+const codexCapture = (name: string) =>
+  readFileSync(new URL(`../engines/codex/__fixtures__/${name}-0.178.0-100x30.txt`, import.meta.url), 'utf8')
+const UPDATE_0178 = codexCapture('update-prompt')
+const MODEL_MIGRATION_0178 = codexCapture('model-migration')
+const SIGN_IN_0178 = codexCapture('sign-in')
 
 /**
  * Claude Code's transcript view (ctrl+o), as 2.1.289 draws it: the conversation, its prompt hidden, and
@@ -139,19 +147,14 @@ describe('what a message is not typed into', () => {
 describe('the engines\' own screens that take the composer\'s place', () => {
   it('holds a message back from each one, where its Enter would do something else or it would be lost', () => {
     const expected: Record<keyof typeof TAKEOVER, MessageHold> = {
-      CODEX_UPDATE_PROMPT: 'update_prompt_open',
       CODEX_TRUST_PROMPT: 'trust_open',
       CODEX_TRUST_PROMPT_0147: 'trust_open',
-      CODEX_MODEL_MIGRATION: 'model_prompt_open',
-      CODEX_SIGN_IN: 'sign_in_open',
       CODEX_HISTORY_SEARCH: 'search_open',
       CODEX_TRANSCRIPT_FIND: 'search_open',
       CODEX_TRANSCRIPT_OVERLAY: 'transcript_open',
       CLAUDE_HISTORY_SEARCH: 'search_open',
       CLAUDE_HISTORY_SEARCH_NO_MATCH: 'search_open',
       CLAUDE_TRUST_PROMPT: 'trust_open',
-      // A question about trusting what the folder brings: held, and the person answers it.
-      CLAUDE_MCP_SERVER_PROMPT: 'trust_open',
       CLAUDE_SIGN_IN: 'sign_in_open',
       CLAUDE_ACCOUNT_PROMPT: 'account_open',
     }
@@ -159,11 +162,14 @@ describe('the engines\' own screens that take the composer\'s place', () => {
       const engine = name.startsWith('CLAUDE') ? 'claude' : 'codex'
       expect(messageHold(engine, TAKEOVER[name as keyof typeof TAKEOVER]), name).toBe(hold)
     }
+    expect(messageHold('codex', UPDATE_0178)).toBe('update_prompt_open')
+    expect(messageHold('codex', MODEL_MIGRATION_0178)).toBe('model_prompt_open')
+    expect(messageHold('codex', SIGN_IN_0178)).toBe('sign_in_open')
   })
 
   it('reads Claude Code\'s question about an inherited MCP server as the person\'s to answer, never as a draft', () => {
     // What `harness wait` and `close` read: a harness at it needs the person, and has no conversation yet.
-    const reading = claudeScreen.inspect(TAKEOVER.CLAUDE_MCP_SERVER_PROMPT)
+    const reading = claudeScreen.inspect(CLAUDE_MCP_APPROVE)
     // A dialog before anything a composer holds, as at the folder's trust: its `❯` row is no draft to wait on.
     expect(reading.pane).toMatchObject({ dialog: true, idle: false })
     expect(reading.teamHold).toBe('team_waiting_user')
@@ -174,13 +180,14 @@ describe('the engines\' own screens that take the composer\'s place', () => {
     const kind = (name: keyof typeof TAKEOVER) => (name.startsWith('CLAUDE') ? claudeScreen : codexScreen).inspect(TAKEOVER[name]).dialog
     expect(kind('CLAUDE_ACCOUNT_PROMPT')).toBe('account')
     expect(kind('CLAUDE_TRUST_PROMPT')).toBe('trust')
-    expect(kind('CLAUDE_MCP_SERVER_PROMPT')).toBe('trust')
+    // A question about trusting what the folder brings: held as trust, and the person answers it.
+    expect(claudeScreen.inspect(CLAUDE_MCP_APPROVE).dialog).toBe('trust')
     expect(kind('CLAUDE_SIGN_IN')).toBe('sign_in')
-    expect(kind('CODEX_SIGN_IN')).toBe('sign_in')
+    expect(codexScreen.inspect(SIGN_IN_0178).dialog).toBe('sign_in')
     expect(kind('CODEX_TRUST_PROMPT')).toBe('trust')
     expect(kind('CODEX_TRUST_PROMPT_0147')).toBe('trust')
-    expect(kind('CODEX_UPDATE_PROMPT')).toBe('update')
-    expect(kind('CODEX_MODEL_MIGRATION')).toBe('model')
+    expect(codexScreen.inspect(UPDATE_0178).dialog).toBe('update')
+    expect(codexScreen.inspect(MODEL_MIGRATION_0178).dialog).toBe('model')
     for (const name of ['CLAUDE_HISTORY_SEARCH', 'CLAUDE_HISTORY_SEARCH_NO_MATCH', 'CODEX_HISTORY_SEARCH', 'CODEX_TRANSCRIPT_FIND', 'CODEX_TRANSCRIPT_OVERLAY'] as const) {
       expect(kind(name), name).toBeNull()
     }
@@ -281,13 +288,13 @@ describe('the engines\' own screens that take the composer\'s place', () => {
     expect(messageHold('claude', `${claudeSaid}\n${CLAUDE_PROMPT}`)).toBeNull()
     // A startup question answered, the composer below it, is no longer open.
     expect(messageHold('codex', `${TAKEOVER.CODEX_TRUST_PROMPT}\n\n${CODEX_PROMPT}`)).toBeNull()
-    expect(messageHold('codex', `${TAKEOVER.CODEX_UPDATE_PROMPT}\n\n${CODEX_PROMPT}`)).toBeNull()
+    expect(messageHold('codex', `${UPDATE_0178}\n\n${CODEX_PROMPT}`)).toBeNull()
     expect(messageHold('claude', `${TAKEOVER.CLAUDE_TRUST_PROMPT}\n${CLAUDE_PROMPT}`)).toBeNull()
-    expect(messageHold('claude', `${TAKEOVER.CLAUDE_MCP_SERVER_PROMPT}\n${CLAUDE_PROMPT}`)).toBeNull()
+    expect(messageHold('claude', `${CLAUDE_MCP_APPROVE}\n${CLAUDE_PROMPT}`)).toBeNull()
     expect(messageHold('claude', `⏺ It said: New MCP server found in this project: argent\n  ❯ Continue without using this MCP server, it said\n${CLAUDE_PROMPT}`)).toBeNull()
     expect(messageHold('claude', `${TAKEOVER.CLAUDE_SIGN_IN}\n${CLAUDE_PROMPT}`)).toBeNull()
     // Another engine's pane is not read for them.
-    expect(messageHold('cursor', TAKEOVER.CODEX_UPDATE_PROMPT)).toBeNull()
+    expect(messageHold('cursor', UPDATE_0178)).toBeNull()
     expect(messageHold('cursor', TAKEOVER.CLAUDE_HISTORY_SEARCH)).toBeNull()
   })
 })
@@ -330,7 +337,7 @@ describe('what the person is told', () => {
       'Claude Code has its Rewind menu open, where Enter would pick a point to rewind to. Close it with Esc in its terminal, then send the message again.',
       'Claude Code is showing its transcript (ctrl+o), where a message is not typed. Close it with Esc in its terminal, then send the message again.',
       'Claude Code is searching its prompt history (ctrl+r), where Enter would send an earlier prompt. Close it with ctrl+c in its terminal, then send the message again.',
-      'Claude Code is asking whether to trust this folder or an MCP server it brings. Answer it in its terminal, then send the message again.',
+      'Claude Code is asking whether to trust this folder, an MCP server it brings or files it imports. Answer it in its terminal, then send the message again.',
       'Claude Code is asking whether to update. Answer it in its terminal, then send the message again.',
       'Claude Code is asking whether to switch to a new model. Answer it in its terminal, then send the message again.',
       'Claude Code is asking how to sign in. Sign in in its terminal, then send the message again.',
@@ -350,6 +357,38 @@ describe('what the person is told', () => {
   it('tells the person Claude Code asks which account to use, and where to answer (#5479)', () => {
     expect(messageHoldText('claude', 'account_open')).toBe('Claude Code is asking which Claude account to use. Answer it in its terminal, then send the message again.')
     expect(isMessageHold('account_open')).toBe(true)
+  })
+
+  it('tells the person what each screen of #5622 asks, and where to answer', () => {
+    const texts: Array<[MessageHold, string]> = [
+      ['bypass_open', 'Claude Code is asking whether to allow bypass mode. Answer it in its terminal, then send the message again.'],
+      ['api_key_open', 'Claude Code is asking whether to use an API key. Answer it in its terminal, then send the message again.'],
+      ['org_settings_open', 'Claude Code is asking you to approve your organization\'s settings. Answer it in its terminal, then send the message again.'],
+      ['held_message_open', 'Claude Code is asking whether to deliver a message from another session. Answer it in its terminal, then send the message again.'],
+      ['mcp_input_open', 'Claude Code has an MCP server asking for your input. Answer it in its terminal, then send the message again.'],
+      ['resume_open', 'Claude Code is asking whether to resume this conversation. Answer it in its terminal, then send the message again.'],
+      ['credits_open', 'Claude Code is asking whether to use usage credits. Answer it in its terminal, then send the message again.'],
+      ['auto_mode_open', 'Claude Code is asking whether to stay in auto mode. Answer it in its terminal, then send the message again.'],
+      ['renderer_open', 'Claude Code is asking whether to try its fullscreen renderer. Answer it in its terminal, then send the message again.'],
+    ]
+    for (const [hold, text] of texts) {
+      expect(isMessageHold(hold), hold).toBe(true)
+      expect(messageHoldText('claude', hold), hold).toBe(text)
+    }
+  })
+
+  it('tells the person Codex waits on its server or asks to set up its sandbox, and where to answer (#5623)', () => {
+    const then = 'Answer it in its terminal, then send the message again.'
+    expect(messageHoldText('codex', 'daemon_open')).toBe(`Codex is waiting on its background server. ${then}`)
+    expect(messageHoldText('codex', 'sandbox_open')).toBe(`Codex is asking whether to set up its sandbox. ${then}`)
+    for (const hold of ['daemon_open', 'sandbox_open']) expect(isMessageHold(hold), hold).toBe(true)
+  })
+
+  // Its Verify starts a Touch ID check on the computer, which no dial or phone can give (#5623).
+  it('tells the person Codex asks them to verify it is them, and to answer on the computer (#5623)', () => {
+    expect(messageHoldText('codex', 'verify_open'))
+      .toBe('Codex is asking you to verify it\'s you. Answer it on the computer, then send the message again.')
+    expect(isMessageHold('verify_open')).toBe(true)
   })
 
   it('tells a hold from any other refusal', () => {

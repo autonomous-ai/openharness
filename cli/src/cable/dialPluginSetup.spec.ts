@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ClaudeAnswer, ClaudePluginFiles, ClaudeRun } from '../devices/claudePlugin.js'
 import { MAX_HOMES, readPluginHomes, readRemoved, writePluginHomes, type DialSetupCount, type Read } from '../devices/dialSkillFiles.js'
 import type { RunningCommand } from '../lib/engineRuns.js'
-import { createDialPluginSetup, type DialPluginSetupDeps } from './dialPluginSetup.js'
+import { createDialPluginSetup, oneAtATime, type DialPluginSetupDeps } from './dialPluginSetup.js'
 
 // A copy of the module, so a test can watch the file calls a pass makes.
 vi.mock('node:fs', async (original) => ({ ...await original<object>() }))
@@ -640,6 +640,57 @@ describe('createDialPluginSetup', () => {
     const { setup, marketplace } = rig(claude)
     expect(await Promise.all([setup.pass(), setup.pass()])).toEqual([true, false])
     expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL])
+  })
+
+  // A dial elsewhere seen while the start's pass runs (#5597): the pass asked then runs once more after it, not at some
+  // later moment.
+  it('a pass asked while one runs runs once more after it, attached if one asker was, and its askers get its result', async () => {
+    const claude = fakeClaude()
+    const shells: boolean[] = []
+    const { setup, state, marketplace } = rig(claude, { claude: async (shell) => {
+      shells.push(shell)
+      return claude.run
+    } })
+    state.wanted = false
+    const first = setup.pass()
+    // Wanted from now: the first pass read it as not.
+    state.wanted = true
+    const second = setup.pass(true)
+    const third = setup.pass()
+    expect(await Promise.all([first, second, third])).toEqual([false, true, true])
+    // One rerun, at once as at an attach.
+    expect(claude.writes()).toEqual([addFrom(marketplace), INSTALL])
+    expect(shells).toEqual([true])
+  })
+
+  // One asked as a run ends, before the rerun it queued starts, joins that rerun: two never run at once (final review).
+  it('never runs two passes at once, one asked between a run\'s end and its rerun\'s start joining the rerun', async () => {
+    const held: Array<(result: number) => void> = []
+    const runs: boolean[] = []
+    let running = 0
+    let most = 0
+    const pass = oneAtATime(async (attached) => {
+      runs.push(attached)
+      most = Math.max(most, ++running)
+      try {
+        return await new Promise<number>((resolve) => { held.push(resolve) })
+      } finally {
+        running -= 1
+      }
+    })
+    const first = pass()
+    let late: Promise<number> | undefined
+    // Heard as the first run ends, before its rerun starts.
+    void first.then(() => { late = pass() })
+    const second = pass(true)
+    held[0](1)
+    expect(await first).toBe(1)
+    await new Promise((resolve) => setImmediate(resolve))
+    for (const [n, resolve] of held.slice(1).entries()) resolve(n + 2)
+    expect(await second).toBe(2)
+    expect(await late).toBe(2)
+    expect(runs).toEqual([false, true])
+    expect(most).toBe(1)
   })
 
   it('a record that is not saved is failed · save', async () => {

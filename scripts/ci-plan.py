@@ -352,11 +352,22 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # with the command's way there: `harness device` that runs it (cli/src/deviceClaude/command.ts) and the listener's
 # client side and path it asks through (cli/src/devices/listenerClient.ts, listenerPath.ts). A change to one runs them
 # beside the PR's own files; its deletion too, as the Orca paths' does.
-LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
+# A card between two computers of one account (#5597) is notifyAcrossMachines': the three frames read from another computer (cli/src/cable/noticeFrames.ts), the
+# dial host's cards from it (remoteNotices.ts), the card's home posting and closing them (noticePosts.ts), the host's
+# syncs (noticeSyncs.ts), the devices' requests for them (cli/src/services/devicesNotices.ts), who the account's dial
+# hosts are (cli/src/lib/accountDial.ts), and the lane and fleet that carry them (cli/src/device/deviceLink.ts,
+# deviceFleet.ts, cli/src/services/fleet.ts).
+LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts",
+                             "cli/e2e/notifyAcrossMachines.e2e.ts")
 LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
                              "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
                              "cli/src/services/devicesListener.ts", "cli/src/deviceClaude/command.ts",
-                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
+                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts",
+                             "cli/src/cable/noticeFrames.ts", "cli/src/cable/remoteNotices.ts",
+                             "cli/src/cable/noticePosts.ts", "cli/src/cable/noticeSyncs.ts",
+                             "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts",
+                             "cli/src/device/deviceLink.ts", "cli/src/device/deviceFleet.ts",
+                             "cli/src/services/fleet.ts")
 # The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
 # with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
 # (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in
@@ -400,8 +411,8 @@ DIAL_HOST_FILES = ("cli/e2e/dialHost*.e2e.ts", "cli/e2e/deviceHerdr.e2e.ts")
 DIAL_HOST_PATHS = (
     "cli/e2e/harness/dialHosts.ts", "cli/vitest.e2e.dialHosts.config.ts", "cli/src/cable/hosts/",
     "cli/src/testing/dialCarousel.ts",
-    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "dialClock", "noticeRules", "portAccess", "quotaStop",
-                                              "roundGlyphs")),
+    *(f"cli/src/cable/{name}.ts" for name in ("cableFrame", "dialClock", "dialogLines", "noticeRules", "portAccess",
+                                              "quotaStop", "roundGlyphs")),
     "cli/src/cable/__fixtures__/heardClip.ts",
     *(f"cli/e2e/harness/{name}.ts" for name in ("desk", "fakeBackend", "fakeDial", "fakeOrca", "herdrServer", "inOrca",
                                                  "kittyWindow", "modInbox", "orcaHost", "outsideAgent", "runLog", "swayDesk",
@@ -443,7 +454,9 @@ DEPENDS = {
                 "provider/reference-provider/", "tests/fixtures/"),
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
-    "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts", "desktop/",
+    # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
+    "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
+            "backend/src/lib/terminalRelay.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
@@ -543,7 +556,9 @@ PR_READS = {
     # devices/harness-pro/firmware/: proSim.ts hands the whole folder to pro_sim.sh, and a Pro or Max change that breaks
     # the Pro sim must run the dial app eval's tier A in cli-tests.
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
+    # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
+            "backend/src/lib/terminalRelay.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/lib/widgets/engine_identity.dart",

@@ -27,6 +27,7 @@
 #include "pro_display.h"
 #include "pro_frame.h"
 #include "sys/config_store.h"
+#include "sys/cpu_load.h"
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
@@ -1022,6 +1023,8 @@ bool pro_app_sleep(pro_sleep_t why)
     if (dark) {
         span_end(false);
         if (why < PRO_SLEEP_KINDS) s_sleeps[why]++;
+        // A touch not yet built is not timed across the dark: nothing is built while dark (#5473).
+        s_touch_us = 0;
         // The clock is the lit glass's. Left up in the dark, a row that comes to wait would replace it and light the
         // glass (pod_ui_needs_take), which only a row that may take the screen does; what lights it again ends it anyway.
         // Stale at once: the wake draws the screen under it, never the clock's last frame until its next tick.
@@ -1033,6 +1036,28 @@ bool pro_app_sleep(pro_sleep_t why)
     pro_app_unlock();
     if (dark && s_renderer) xTaskNotifyGive(s_renderer);
     return dark;
+}
+
+// The wake (#5473): when a dark glass was asked to light, and by what, until the first frame after it is out. Under the
+// lock; the render task takes it and says it outside.
+static int64_t s_wake_us;
+static pro_wake_t s_wake_why;
+static atomic_bool s_wake_pending;   // looked at first, so a frame with no wake before it takes no lock
+static const char *const WAKE_WORDS[] = { "touch", "button", "alert", "update", "unlock" };
+_Static_assert(sizeof WAKE_WORDS / sizeof WAKE_WORDS[0] == PRO_WAKE_KINDS, "a word for each wake kind");
+
+// After a frame went out: how long the wake before it took, once.
+static void wake_lit(void)
+{
+    if (!atomic_load(&s_wake_pending)) return;
+    pro_app_lock();
+    // Taken under the lock with its stamp: a sleep and another wake between the look and the lock are this one.
+    atomic_store(&s_wake_pending, false);
+    const int64_t at = s_wake_us;
+    const pro_wake_t why = s_wake_why;
+    s_wake_us = 0;
+    pro_app_unlock();
+    if (at) ESP_LOGI(TAG, "glass: lit in %lu ms (%s)", (unsigned long)((esp_timer_get_time() - at + 500) / 1000), WAKE_WORDS[why]);
 }
 
 void pro_app_wake(pro_wake_t why)
@@ -1048,6 +1073,9 @@ void pro_app_wake(pro_wake_t why)
     if (was) {
         span_end(true);
         if (why < PRO_WAKE_KINDS) s_wakes[why]++;
+        s_wake_us = esp_timer_get_time();
+        s_wake_why = why < PRO_WAKE_KINDS ? why : PRO_WAKE_TOUCH;
+        atomic_store(&s_wake_pending, true);
     }
     pro_app_unlock();
     if (!was) return;
@@ -1271,7 +1299,9 @@ bool pro_app_take_scene(ht_scene_t *scene)
     const int64_t asked = esp_timer_get_time();
     pro_app_lock();
     const int64_t got = esp_timer_get_time();
-    if (s_dirty) {   // R9; the hits stay in s_pod.frame for the touch task
+    // Dark, nothing is built (#5473): the scene stays dirty and the first lit pass builds it once, so a dark Pro does no
+    // scene work for each cable update. A touch on dark glass only wakes it: the hits of the last lit frame are not used.
+    if (s_dirty && !pro_app_asleep()) {   // R9; the hits stay in s_pod.frame for the touch task
         s_dirty = false;
         ht_scene_clear(scene, ht_rgb(HT_THEME_CANVAS));
         s_pod.frame.mic_level = (int)pro_rec_level();   // the Pets voice wave
@@ -1332,6 +1362,30 @@ void pro_app_glass_tick(void)
     if (rest == REST_CARD) ESP_LOGI(TAG, "glass: rest card (unchanged 10 min)");
 }
 
+// The CPU's minute (#5473), lit or dark: no power meter here, so the Pro's own run-time counters tell the two apart.
+// Lit, dark or mixed by which of the awake and asleep seconds grew over the minute. The snapshots are in PSRAM.
+static void cpu_minute(const field_measures_t *m)
+{
+    static EXT_RAM_BSS_ATTR cpu_snapshot_t s_cpu[2];
+    static int s_last = -1;
+    static uint32_t s_awake_was, s_asleep_was;
+    const int now = s_last == 0 ? 1 : 0;
+    const int64_t started = esp_timer_get_time();
+    cpu_load_sample(&s_cpu[now]);
+    const uint32_t sample_us = (uint32_t)(esp_timer_get_time() - started);
+    const uint32_t lit = m->awake_s - s_awake_was, dark = m->asleep_s - s_asleep_was;
+    s_awake_was = m->awake_s;
+    s_asleep_was = m->asleep_s;
+    // A snapshot not taken (n 0) at either end makes no minute: its counters would read from boot.
+    if (s_last >= 0 && s_cpu[s_last].n && s_cpu[now].n) {
+        char line[CPU_LOAD_LINE_MAX];
+        cpu_load_line(line, sizeof line, &s_cpu[s_last], &s_cpu[now], lit && dark ? "mixed" : dark ? "dark" : "lit",
+                      sample_us);
+        ESP_LOGI(TAG, "%s", line);
+    }
+    s_last = now;
+}
+
 static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_max_us)
 {
     static uint32_t last;
@@ -1379,6 +1433,7 @@ static void heartbeat(uint32_t frames, uint32_t raster_max_us, uint32_t frame_ma
     field_measures_t measures;
     pro_app_field_measures(&measures);
     ram_telemetry_periodic("alive", &measures);   // the heap checkpoint and the field measures; every tenth time the stacks
+    cpu_minute(&measures);
     // The supply's minute read and its line (#5474) run here rather than on a task of its own: this task already wakes
     // once a minute. The read is 10 one-byte I2C transfers (19 if every ADC value is read again) and stops at the first
     // that fails. ESP-IDF 5.5.4 gives one at most ~200 ms: 50 ms each for the bus lock, a bus clear, the command and its
@@ -1406,7 +1461,7 @@ static void render_task(void *arg)
         ESP_ERROR_CHECK(esp_task_wdt_reset());
         last_words_phase(LW_RENDER, "render");
         pro_app_tick();
-        const bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
+        bool fresh = pro_app_take_scene(&s_scene[front ^ 1]);
         uint32_t wake_ms = pro_app_next_wake_ms();
         const int64_t wake_at = esp_timer_get_time() + (int64_t)wake_ms * 1000;
         const bool on = !pro_app_asleep();
@@ -1419,6 +1474,9 @@ static void render_task(void *arg)
         }
         // A touch or power wake can arrive after `on` was sampled; keep its repaint request until an awake pass.
         const bool force = on && atomic_exchange(&s_force_frame, false);
+        // A wake that landed after take_scene found the glass dark and built nothing (#5473): build now, so the first lit
+        // frame is the scene of now, never the last one lit before the dark.
+        if (force && !fresh) fresh = pro_app_take_scene(&s_scene[front ^ 1]);
         if (on && (fresh || force)) {
             if (!fresh) s_scene[front ^ 1] = s_scene[front];
             const int64_t started = esp_timer_get_time();
@@ -1435,6 +1493,7 @@ static void render_task(void *arg)
             front ^= 1;
             painted = true;
             atomic_store(&s_painted, true);
+            wake_lit();
         }
         if (!on && fresh) {
             front ^= 1;
@@ -1572,6 +1631,8 @@ bool pro_app_test_take_dirty(void)
 
 void pro_app_test_reset(void)
 {
+    s_wake_us = 0;
+    atomic_store(&s_wake_pending, false);
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
     pod_ui_init(&s_pod);
     memset(s_info, 0, sizeof s_info);

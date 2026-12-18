@@ -53,6 +53,18 @@ function paneWidth(lines: string[]): number {
   return lines.reduce((widest, line) => Math.max(widest, cells(line.trimEnd())), 0)
 }
 
+/** The pane's width, measured the first time a row's hung line asks for it: most rows have none, and measuring every line
+ *  of a capture cost a permission prompt's read a third more (#5622). */
+function widthOf(lines: string[]): () => number {
+  let width = -1
+  return () => (width < 0 ? (width = paneWidth(lines)) : width)
+}
+
+/** The column the label of the row on `line` starts at. */
+function labelColumn(line: string): number {
+  return cells(/^\s*[❯›>↑↓]?\s*\d+\.\s+/.exec(line)![0])
+}
+
 /**
  * The row on line `i`, its label with every line the pane wrapped it onto (#5529). A line hung under a row's text is
  * its wrap only when the row's last line had no room for that line's first word: a line that fills the pane has none.
@@ -60,15 +72,15 @@ function paneWidth(lines: string[]): number {
  * are, and is not the label's. Claude Code 2.1.346 at 60 columns wraps `2. Wait here, then continue automatically at
  * Dec 17 at` onto `3:50pm` (engines/claude/__fixtures__/usage-limit-menu-2.1.346-60x20.txt).
  */
-function readRow(lines: string[], i: number, width: number): QuestionRow | null {
+function readRow(lines: string[], i: number, width: () => number): QuestionRow | null {
   const row = parseRow(lines[i])
   if (!row) return null
-  const column = cells(/^\s*[❯›>↑↓]?\s*\d+\.\s+/.exec(lines[i])![0])
+  const column = labelColumn(lines[i])
   let label = row.label
   for (let last = lines[i], j = i + 1; j < lines.length; last = lines[j], j++) {
     const word = /^(\s*)(\S+)/.exec(lines[j])
     if (!word || cells(word[1]) < column || parseRow(lines[j])) break
-    if (cells(last.trimEnd()) + 1 + cells(word[2]) <= width) break
+    if (cells(last.trimEnd()) + 1 + cells(word[2]) <= width()) break
     label = `${label} ${lines[j].trim()}`
   }
   return { ...row, label }
@@ -110,7 +122,7 @@ function parseDownward(lines: string[], tabBar: number): PaneView {
   let question = ''
   const rows: QuestionRow[] = []
   let checkbox = false
-  const width = paneWidth(lines)
+  const width = widthOf(lines)
   for (let i = tabBar + 1; i < lines.length; i++) {
     const row = readRow(lines, i, width)
     if (row) {
@@ -261,17 +273,33 @@ export function parsePermissionPane(lines: string[]): { view: QuestionView; inde
   }
   if (end < 0) return null
 
-  // Walk up through CONTIGUOUS rows to the one numbered 1. Contiguity is the point: a permission dialog
-  // never interleaves prose with its options, while assistant output that happens to be numbered does.
-  const rows: QuestionRow[] = []
+  // Walk up the rows to the one numbered 1, 12 rows at most. A permission dialog never interleaves prose with its
+  // options, while assistant output that happens to be numbered does, so no line comes between two rows but the upper
+  // row's own: its wrap, or a line drawn under it. Three at most, each starting at or right of that row's label; a blank
+  // line (empty, or spaces alone as a capture keeps a row's drawn blanks), a line at the edge or one left of the label
+  // ends the walk. Read as rows that touch, a teammate's prompt in its lead's pane, whose `2. Yes, and always allow
+  // access to <folder> from this project` wraps, was no prompt and rang nothing (#5622).
+  const at: number[] = []
   let start = -1
-  for (let i = end; i >= 0 && end - i < 12; i--) {
+  let under = 0
+  let indent = Infinity
+  for (let i = end; i >= 0 && at.length < 12; i--) {
     const row = parseRow(lines[i])
-    if (!row) break
-    rows.unshift(row)
+    if (!row) {
+      if (!lines[i].trim() || ++under > 3) break
+      indent = Math.min(indent, cells(/^\s*/.exec(lines[i])![0]))
+      continue
+    }
+    if (indent < labelColumn(lines[i])) break
+    at.unshift(i)
+    under = 0
+    indent = Infinity
     if (row.number === '1') { start = i; break }
   }
-  if (start < 0 || rows.length < 2) return null
+  if (start < 0 || at.length < 2) return null
+  // Each label with its wrap.
+  const width = widthOf(lines)
+  const rows = at.map((i) => readRow(lines, i, width)!)
   if (!offersApproval(rows)) return null
 
   let hinted = false
@@ -356,7 +384,7 @@ export function locateQuestionPane(capture: string): FoundDialog | null {
   let checkbox = false   // `[ ]` / `[✔]` on a row ⇒ this question is multi-select
   let start = -1
   const floor = earlierDialogEnd(lines, footer, 40)
-  const width = paneWidth(lines)
+  const width = widthOf(lines)
   for (let i = footer - 1; i > floor && footer - i <= 40; i--) {
     const row = readRow(lines, i, width)
     if (!row) continue
@@ -444,21 +472,30 @@ function dialogAbove(lines: string[], start: number, footer: number): string {
 /**
  * A dialog that asks to RUN or CHANGE something (an approval), whichever parser read it: a framed
  * permission prompt, or a footer dialog whose first row approves, whose rows include a rejection, and
- * which names a command (`$ …`), asks "would you like to run / make …", or carries the title Hermes or
- * Copilot gives an approval that boxes its command with neither: Hermes's `Dangerous Command`, Copilot's
- * `Copilot is attempting to access the following URL:` (words read from lib/__fixtures__/permission-hermes.txt
- * and permission-copilot.txt). What the pair's floor treats as a permission prompt (pair/classify.ts), the
- * screen's `permission_open`, and a question's `permission` notice. A title more than 12 lines above the rows
- * is out of the dialog, so a rule that must never miss an approval also asks offersApproval
+ * which declines by an engine's decline row (`DECLINE_ACTION_RE`), names a command (`$ …`), asks "would you like
+ * to run / make …", or carries the title Hermes or Copilot gives an approval that boxes its command with neither:
+ * Hermes's `Dangerous Command`, Copilot's `Copilot is attempting to access the following URL:` (words read from
+ * lib/__fixtures__/permission-hermes.txt and permission-copilot.txt). What the pair's floor treats as a permission
+ * prompt (pair/classify.ts), the screen's `permission_open`, and a question's `permission` notice. A title more than
+ * 12 lines above the rows is out of the dialog, so a rule that must never miss an approval also asks offersApproval
  * (lib/questionController.ts `keepsIdByWords`).
  */
 export function isApprovalDialog(view: QuestionView): boolean {
   if (view.permission) return true
   if (!offersApproval(view.rows)) return false
+  if (view.rows.some((row) => DECLINE_ACTION_RE.test(row.label))) return true
   const text = view.dialog ?? view.question
   return /(^|\n)\s*\$ /.test(text) || /would you like to (run|make|apply|execute|edit|write)/i.test(text)
     || /(^|\n)\W*Dangerous Command\b/.test(text) || /\bis attempting to [^:\n]{0,60}:/i.test(text)
 }
+
+/** The row by which an engine declines an action it asked to take, `No, and tell <engine> what to do differently`,
+ *  which Claude Code and Copilot draw too. Every approval Codex draws (a command, edits, network access, input to a
+ *  terminal) ends on it, a request for permissions on `No, continue without permissions` (0.178.0 captures, #5623).
+ *  Codex's titles vary (`Do you want to approve network access…`, `Would you like to send input…`, `…grant these
+ *  permissions?`) and sit above the reason the model wrote, which at 60 columns pushes the title past the 12 lines
+ *  read above the rows; the rows are always on screen. */
+const DECLINE_ACTION_RE = /^no, (and tell \S+ what to do differently|continue without permissions)\b/i
 
 /** Match an answer to a row. The device stores option labels in an 80-byte buffer, so a long label comes
  *  back truncated — prefix matches count, in both directions. */

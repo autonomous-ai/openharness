@@ -564,6 +564,30 @@ Deliberate differences from Desktop, and only these:
   attention tone in place of what the agent is doing, below only Waiting for
   you, where Desktop puts it in a pane note.
 
+**Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
+offers what the Desktop's shared pane offers its grant, with its words, and
+nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
+the state (`Live`, `Reconnecting`, `Not running`, `Sharing ended`) with its
+dot; `View only` for a grant that may not type; one quiet line under it
+(`Access removed`, or why the screen is empty); `Retry` while an ended share
+is still listed. A read grant has no key bar and its taps take nothing. A
+write grant types, pastes and sends pictures and files only while it
+controls; while another app holds the terminal, the line above it carries the
+Desktop band's title (`<name> took control of this terminal`, `Another app
+took control of this terminal`, or `Nobody controls this terminal` once the
+holder let go) and `Typing is paused. Tap here to take control.`, which a key
+typed or pressed on the key bar turns to `Keys are ignored — tap here to take
+control.` until the holder changes. A tap or ⏎ takes, and the line reads
+`Taking control…` until it has; arriving and a scroll never do. Neither grant has
+the mic, Chat UI, answer bands or any row that acts on the owner's harness.
+The owner out of reach reads `Waiting for the owner to reconnect.`; none of
+the account's computers on reads `One of your computers must be on` over the
+terminal, on the offline state's cover.
+
+A tab chip still loading after a cold start (a shared tab waiting on its first
+shares read) is not dimmed; its count is what picking it lists, 0 until the
+shares answer.
+
 ## Surface families
 
 **Titlebar dropdowns** — the avatar's menu, the bell's inbox and the other
@@ -611,7 +635,9 @@ no token has them: ground #121212, text #d0d0d0, the title #f0f0f0 bold, keys
 `AppFont.mono`, 13 points on 20-point lines, the copyright 11. It closes like
 every app dialog: its × or Escape. The × is a dialog's close as the dark theme
 draws it, at rest, hovered and pressed, so it reads on the box in a light theme
-too.
+too. The box is its own Material: its route sits on the app, where Flutter's
+fallback style would underline every line twice in yellow (#5654), so the
+gallery draws it on the app's text style too.
 
 **Pane area scrollbars** (`PaneGrid`; gallery `pane-area`) — a tile never
 shrinks below its floor (pane header and 12 terminal rows; 40 columns too in a

@@ -69,11 +69,28 @@ describe('closing agents no window shows', () => {
     expect(setup().close.backgroundCommands).toBeUndefined()
   })
 
-  it('reads from its pane whether it waits at a question its engine asks before any conversation', async () => {
-    const at = (screen: string) => setup({ captureTerminal: vi.fn(async () => screen) }).close.atStartupQuestion!(row({ sessionId: '' }))
-    expect(await at(TAKEOVER.CLAUDE_MCP_SERVER_PROMPT)).toBe(true)
-    expect(await at(TAKEOVER.CLAUDE_TRUST_PROMPT)).toBe(true)
-    expect(await at('screen')).toBe(false)
+  // Claude Code 2.1.351's screens, as captured or built from source (#5622), and the trust prompts' fixtures.
+  const claudeScreen = (file: string): [string, string] =>
+    [file, readFileSync(new URL(`../../engines/claude/__fixtures__/${file}`, import.meta.url), 'utf8')]
+  const atStartup = (screen: string, engine: RegisteredSession['engine'] = 'claude') =>
+    setup({ captureTerminal: vi.fn(async () => screen) }).close.atStartupQuestion!(row({ sessionId: '', engine }))
+
+  it.each<[string, string, RegisteredSession['engine']?]>([
+    ...['trust-2.1.351-100x30.txt', 'mcp-approve-one-2.1.351-100x30.txt', 'claudemd-external-imports-2.1.351-100x30.txt',
+      'bypass-warning-2.1.351-100x30.txt', 'apikey-approve-2.1.351-100x30.txt', 'org-settings-2.1.351-from-source.txt',
+      'fullscreen-offer-2.1.351-100x30.txt'].map(claudeScreen),
+    ['CLAUDE_TRUST_PROMPT', TAKEOVER.CLAUDE_TRUST_PROMPT],
+    ['CODEX_TRUST_PROMPT', TAKEOVER.CODEX_TRUST_PROMPT, 'codex'],
+  ])('reads from its pane that it waits at %s, a screen its engine draws before any conversation (#5640)', async (_name, screen, engine) => {
+    expect(await atStartup(screen, engine)).toBe(true)
+  })
+  it.each<[string, string]>([
+    ...['cross-session-held-2.1.351-100x30.txt', 'mcp-elicitation-form-2.1.351-100x30.txt', 'auto-mode-cant-check-2.1.351-100x30.txt',
+      'resume-2.1.351-from-source.txt', 'credits-2.1.351-from-source.txt', 'account-2.1.351-from-source.txt',
+      'question-2opt-2.1.339-60x13.txt'].map(claudeScreen),
+    ['a plain screen', 'screen'],
+  ])('does not read %s as a screen drawn before any conversation (#5640)', async (_name, screen) => {
+    expect(await atStartup(screen)).toBe(false)
   })
 
   it('knows a close of one already closed: not live, and kept stopped with the conversation the close names', () => {

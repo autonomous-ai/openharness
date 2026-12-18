@@ -25,10 +25,13 @@ spec.loader.exec_module(driver)
 # it too, so their timeouts stand still while it is frozen: harmless, as each such
 # wait is on a process that exits on its own, and run_driver's timeout=20 bounds a
 # fake that never records. The call counts once its line is in the file, which
-# opening it for append creates empty.
+# opening it for append creates empty. HARNESS_TEST_CLOCK_START, if set, is where the
+# clock starts: a run can replay the uptime of the machine where a float rounding
+# showed up (#5668).
 CLOCK_WAITS_FOR_CALL = """
 import os, runpy, sys, time
-calls, real, start, resumed = sys.argv[1], time.monotonic, time.monotonic(), None
+calls, real, resumed = sys.argv[1], time.monotonic, None
+start = float(os.environ.get("HARNESS_TEST_CLOCK_START") or real())
 def monotonic():
     global resumed
     if resumed is None:
@@ -253,14 +256,17 @@ class DesktopProcessTests(unittest.TestCase):
         for args in [["init", "-q"], ["add", "."], ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "fixture"]]:
             subprocess.run(["git", *args], cwd=self.root, capture_output=True, check=True)
 
-    def run_driver(self, scenario="pass", extra=(), clock_waits_for_call=False):
+    def run_driver(self, scenario="pass", extra=(), clock_waits_for_call=False, clock_start=None):
         (self.root / ".harness" / "scenario").write_text(scenario)
         driver_path = str(self.root / "scripts" / "test-desktop.py")
         command = [sys.executable, "-I", driver_path]
+        env = {k: v for k, v in os.environ.items() if k != "HARNESS_TEST_CLOCK_START"}
         if clock_waits_for_call:
             command = [sys.executable, "-I", "-c", CLOCK_WAITS_FOR_CALL, str(self.root / ".harness" / "calls.jsonl"), driver_path]
+            if clock_start is not None:
+                env["HARNESS_TEST_CLOCK_START"] = repr(clock_start)
         result = subprocess.run([*command, "--flutter", str(self.flutter), "--timeout", "10", *extra],
-                                cwd=self.root, capture_output=True, text=True, timeout=20)
+                                cwd=self.root, env=env, capture_output=True, text=True, timeout=20)
         receipts = sorted((self.root / ".harness" / "validation").glob("*/receipt.json"))
         receipt = json.loads(receipts[-1].read_text()) if receipts else None
         calls = self.root / ".harness" / "calls.jsonl"
@@ -336,7 +342,9 @@ class DesktopProcessTests(unittest.TestCase):
         (self.root / ".harness" / "delay").write_text("1.5")
         # The checks after the timeout are slow too.
         (self.root / ".harness" / "version-delay").write_text("4.5")
-        result, receipt, calls = self.run_driver("budget", ["--timeout", "1"], clock_waits_for_call=True)
+        # The CI runner's uptime that granted 1.0000000000000142 (#5668): start + 1 rounds up.
+        result, receipt, calls = self.run_driver("budget", ["--timeout", "1"], clock_waits_for_call=True,
+                                                 clock_start=127.85534134999959)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls), 1)
         self.assertEqual(receipt["checks"][0]["status"], "timeout")

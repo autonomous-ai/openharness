@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseEngineQuestionPane, screenFor } from '../engines/screens.js'
+import { parsePermissionPane, stripAnsi } from '../engines/kit/questionPane.js'
 import type { PaneAsk, PaneView, QuestionView } from '../engines/facets/screen.js'
 import type { RegisteredSession } from './registry.js'
-import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps } from './questionController.js'
+import { AskQuestionController, QuestionWatcher, dialogRequestId, joinHookQuestion, partitionLabels, partitionTexts, questionRequestId, type AskQuestionDeps, type QuestionAnswerPayload } from './questionController.js'
 
 const capture = readFileSync(new URL('./__fixtures__/permission-claude.txt', import.meta.url), 'utf8')
 const view = screenFor('claude').inspect(capture).question
@@ -125,6 +126,78 @@ describe('asynchronous question evidence', () => {
       expect(stayed.apply).toHaveBeenCalledTimes(2)
       expect((await run('refused', [question, review], [true, false])).result).toMatchObject({ error: 'ANSWER_BUSY' })
       expect((await run(undefined, [question, review], [true, false])).result).toMatchObject({ detail: 'The answers could not be submitted.' })
+    })
+  })
+
+  /**
+   * A row that installs software or changes a lasting setting is answered on the computer (#5640): offered with
+   * `(answer on the computer)` after its label, and keyed by no answer, through the worker's control or without it. A
+   * screen of only such rows still rings, and every answer to it says to answer it on the computer.
+   */
+  describe('rows answered on the computer', () => {
+    const SAVE = { number: '0', label: 'Save it', checked: false, walk: 'down' as const, onComputer: true as const }
+    const KEEP = { number: '1', label: 'Keep it', checked: false, walk: 'down' as const, onComputer: true as const }
+    const only: QuestionView = { kind: 'question', question: 'Save the setup?', multi: false, typeRow: null, rows: [SAVE, KEEP] }
+    const run = async (question: PaneView, answers: Record<string, string>, native: boolean,
+      reviewed: Partial<QuestionAnswerPayload> = {}) => {
+      const apply = vi.fn(async () => true), sendKey = vi.fn(async () => true), sendText = vi.fn(async () => true)
+      const controller = new AskQuestionController({ getSession: () => row(), capture: async () => capture,
+        readQuestion: async () => question, sendKey, sendText, acquireControl: () => vi.fn(), wait: async () => {},
+        questionControlFor: () => native ? { apply } : undefined })
+      const result = await controller.answer({ agentId: 'agent', answers, ...reviewed })
+      expect(apply).not.toHaveBeenCalled(); expect(sendKey).not.toHaveBeenCalled(); expect(sendText).not.toHaveBeenCalled()
+      return result
+    }
+
+    it('rings a screen of only such rows, each offered as answered on the computer', async () => {
+      vi.useFakeTimers()
+      const current = row(), onQuestion = vi.fn()
+      const watcher = new QuestionWatcher({ getSession: () => current, capture: async () => 'pane', hasDevice: () => true,
+        readPane: async () => ({ question: only, dialog: null }), onQuestion })
+      watcher.start(current.sessionId)
+      await vi.advanceTimersByTimeAsync(1_500)
+      watcher.stopAll()
+      expect(onQuestion).toHaveBeenCalledExactlyOnceWith(current.sessionId, questionRequestId(current.sessionId, only),
+        [{ key: 'Save the setup?', q: 'Save the setup?', multi: false,
+          options: ['Save it (answer on the computer)', 'Keep it (answer on the computer)'] }], expect.anything())
+    })
+
+    it.each([true, false])('keys no answer to one, by its label or as offered, with the worker\'s control: %s', async (native) => {
+      for (const answer of ['Save it', 'Keep it (answer on the computer)']) {
+        expect(await run(only, { 'Save the setup?': answer }, native))
+          .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
+      }
+    })
+
+    const multi: QuestionView = { ...only, multi: true, rows: [{ number: '1', label: 'Lint', checked: false },
+      { number: '2', label: 'Save it', checked: false, onComputer: true }] }
+
+    it('keys no multi-choice answer that would toggle one', async () => {
+      expect(await run(multi, { 'Save the setup?': 'Lint, Save it' }, true))
+        .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
+    })
+
+    // A reviewed answer names the rows as it was offered them: one naming a row by its bare label names no option.
+    it('keys no reviewed answer naming one by its bare label: it matches no option', async () => {
+      const expectedQuestions = [{ key: 'Save the setup?', q: 'Save the setup?', multi: false,
+        options: ['Save it (answer on the computer)', 'Keep it (answer on the computer)'] }]
+      expect(await run(only, { 'Save the setup?': 'Save it' }, true, { expectedQuestions }))
+        .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'That answer matches no option.' })
+    })
+
+    it('keys no reviewed multi-choice answer that would toggle one', async () => {
+      const expectedQuestions = [{ key: 'Save the setup?', q: 'Save the setup?', multi: true,
+        options: ['Lint', 'Save it (answer on the computer)'] }]
+      expect(await run(multi, { 'Save the setup?': 'Lint, Save it (answer on the computer)' }, true,
+        { expectedQuestions, selectedLabels: { 'Save the setup?': ['Lint', 'Save it (answer on the computer)'] } }))
+        .toEqual({ ok: false, error: 'ANSWER_FAILED', detail: 'Answer it on the computer.' })
+    })
+
+    // The refusal is seen in the log, by the session alone: never the row's words.
+    it('says in the log that it typed nothing, naming no row', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      await run(only, { 'Save the setup?': 'Save it' }, true)
+      expect(warn).toHaveBeenCalledExactlyOnceWith('[question] agent answer names a row answered on the computer, nothing typed')
     })
   })
 
@@ -1482,5 +1555,55 @@ describe('a dialog that counts down to an automatic block (#5599)', () => {
     expect(id(queued(narrow, '2 questions'))).toBe(id(queued(wide, '2 questions')))
     expect(id(queued(wide, '1 question'))).not.toBe(id(queued(wide, '2 questions')))
     expect(id(queued(wide, '2 questions'))).not.toBe(id(wide))
+  })
+})
+
+// A permission prompt was read from rows that touch: a row the pane wraps put its second line between two rows, the walk
+// up stopped short of row 1, and the prompt was no question, so nothing rang. A teammate's prompt in its lead's pane is
+// one (#5622). Real captures: engines/claude/__fixtures__/README.md, and Codex 0.178.0's approval, which
+// engines/codex/screenHolds.spec.ts reads too.
+describe('a permission prompt whose row wraps (#5622)', () => {
+  const fixture = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8')
+  const labels = (lines: string[]) => parsePermissionPane(lines)?.view.rows.map(row => row.label) ?? null
+  const FOOTER = ' Esc to cancel · Tab to amend'
+
+  it.each(['100x30', '120x34', '60x20'])('reads all 4 rows of a teammate\'s prompt at %s', (size) => {
+    const view = parseEngineQuestionPane('claude', fixture(`../engines/claude/__fixtures__/teammate-permission-2.1.351-${size}.txt`)) as QuestionView
+    expect(view?.rows.map(row => row.number)).toEqual(['1', '2', '3', '4'])
+  })
+
+  it('reads all 3 rows of a Codex prompt whose row 2 wraps onto an indented line', () => {
+    expect(labels(stripAnsi(fixture('../engines/codex/__fixtures__/codex-0.178.0-approval-100x30.txt')).split('\n'))).toEqual([
+      'Yes, proceed (y)',
+      "Yes, and don't ask again for commands that start with `python3 -c 'import time; time.sleep(40)'` (p)",
+      'No, and tell Codex what to do differently (esc)',
+    ])
+  })
+
+  // Rows, not lines: five rows of three lines each are one prompt.
+  it('reads a prompt whose wrapped rows take more than 12 lines', () => {
+    const wrapped = (row: string) => [row, '      in the build folder', '      of this project']
+    expect(labels([
+      ...wrapped(' ❯ 1. Yes'), ...wrapped('   2. Yes, and allow reads'), ...wrapped('   3. Yes, and allow writes'),
+      ...wrapped('   4. Yes, and allow every command'), '   5. No', '', FOOTER,
+    ])?.length).toBe(5)
+  })
+
+  it('reads no prompt from numbered prose with a line at the edge between its rows', () => {
+    expect(labels(['1. Yes, the cache is warm', 'and the relay keeps a copy of it.', '2. No, the store is cold', '', FOOTER])).toBeNull()
+  })
+
+  // A blank line is blank whether it is empty or spaces alone, as a capture keeps the blanks a row was drawn with
+  // (`capture-pane -J`, lib/tmuxCapture.ts): numbered prose with a blank line between its rows is no prompt.
+  it('reads no prompt where a line of spaces alone sits between its rows', () => {
+    expect(labels([' ❯ 1. Yes', '   2. Yes, and allow reads', '          ', '   3. No', '', FOOTER])).toBeNull()
+  })
+
+  it('reads no prompt where the line under a row starts left of its label', () => {
+    expect(labels([' ❯ 1. Yes', '   2. Yes, and always allow access to', '    <home>/work from this project', '   3. No', '', FOOTER])).toBeNull()
+  })
+
+  it('reads no prompt where more than three lines sit under a row', () => {
+    expect(labels([' ❯ 1. Yes', '   2. Yes, and allow', '      a', '      b', '      c', '      d', '   3. No', '', FOOTER])).toBeNull()
   })
 })

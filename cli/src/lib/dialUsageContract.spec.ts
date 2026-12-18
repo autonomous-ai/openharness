@@ -171,13 +171,19 @@ describe('the dial usage vocabulary', () => {
     }
   })
 
-  // docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure": written out from it, not from the contract's lists.
-  it('names the dialog rings: five counts by kind, no flag (#5479)', () => {
-    const five = ['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
-      'dial_needs_dialog_update', 'dial_needs_dialog_model']
-    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_dialog_/.test(m)).sort()).toEqual([...five].sort())
+  // docs/plans/2026-12-15-dialog-needs-you-design.md, docs/plans/2026-12-17-claude-waiting-screens-design.md and
+  // docs/plans/2026-12-17-codex-waiting-screens-design.md, "Measure(s)": written out from them, not from the
+  // contract's lists.
+  it('names the dialog rings: a count per kind, no flag (#5479, #5622, #5623)', () => {
+    const kinds = ['dial_needs_dialog_account', 'dial_needs_dialog_trust', 'dial_needs_dialog_sign_in',
+      'dial_needs_dialog_update', 'dial_needs_dialog_model', 'dial_needs_dialog_bypass', 'dial_needs_dialog_api_key',
+      'dial_needs_dialog_org_settings', 'dial_needs_dialog_held_message', 'dial_needs_dialog_mcp_input',
+      'dial_needs_dialog_resume', 'dial_needs_dialog_credits', 'dial_needs_dialog_auto_mode',
+      'dial_needs_dialog_renderer', 'dial_needs_dialog_daemon', 'dial_needs_dialog_sandbox', 'dial_needs_dialog_verify']
+    expect(kinds).toHaveLength(17)
+    expect(DIAL_DEVICE_METRICS.filter((m) => /^dial_needs_dialog_/.test(m)).sort()).toEqual([...kinds].sort())
     const usage = new Set<string>(DIAL_USAGE_METRICS), flags = new Set<string>(DIAL_FLAG_METRICS)
-    for (const name of five) {
+    for (const name of kinds) {
       expect(usage.has(name), name).toBe(true)
       expect(flags.has(name), name).toBe(false)
       expect(name.length, name).toBeLessThanOrEqual(64)
