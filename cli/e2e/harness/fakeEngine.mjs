@@ -73,6 +73,8 @@
 // (Claude Code) has an MCP tool's server ask for input in its own dialog, `!account` (Claude Code) asks which Claude
 // account the session goes on with (see `ACCOUNT`), `!bypass` (Claude Code) draws the bypass mode warning (see
 // `bypassWarning`), `!ratelimit` (Codex) ends its turn, then draws 0.178.0's rate-limit nudge (see `rateLimitNudge`),
+// `!safety` (Codex) ends its turn failed on a safety policy, with no Stop, then draws 0.178.0's safety recourse (see
+// `safetyRecourse`),
 // `!queued` (Codex) queues a question under its working line as
 // 0.175.0 does (`request_user_input_async`, #5520) and works on until the test writes `queued.release`, `!queued two` two
 // in one call (see `QUEUED`), `!spawn [name] [helper|resume]` (Claude Code) starts a background subagent that runs past its lead's Stop
@@ -1352,6 +1354,12 @@ export async function run(engine, config = {}, { native = false } = {}) {
   const RATE_LIMIT_CAPTURE = new URL('../../src/engines/codex/__fixtures__/rate-limit-nudge-0.178.0-80x24.txt',
     import.meta.url)
   const rateLimitNudge = () => captureDialog(RATE_LIMIT_CAPTURE, (row) => row === 'Approaching rate limits', 1)
+  // `!safety` (Codex): the recourse 0.178.0 draws in its composer's place once a turn failed on a safety policy
+  // (#5653), from the padding row over its title down; the capture's failure notice above it is the pane's.
+  const SAFETY_CAPTURE = new URL('../../src/engines/codex/__fixtures__/safety-recourse-0.178.0-80x24.txt',
+    import.meta.url)
+  const safetyRecourse = () =>
+    captureDialog(SAFETY_CAPTURE, (row) => row.startsWith('You can choose a rewrite to start'), 1)
   // Every key a dialog takes, one per line (`question-keys-<engine>` in the test's root): what reached the
   // engine, whoever typed it. A test can arm `question-keys-<engine>.signal`, `{ pid, signal, after, delayMs? }`:
   // once `after` keys in all have reached a dialog, the engine signals that process before it acts on the
@@ -1408,7 +1416,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       // `!elicit` (Claude Code): an MCP server's request for input. Not recorded from a real Claude Code: drawn in the
       // shape of its other dialogs, with rows the question watcher has no name for.
       : dialog.kind === 'account' ? [rule, ...ACCOUNT]
-      : dialog.kind === 'bypass' || dialog.kind === 'ratelimit' ? dialog.lines
+      : dialog.kind === 'bypass' || dialog.kind === 'ratelimit' || dialog.kind === 'safety' ? dialog.lines
       : dialog.kind === 'elicit'
       ? [rule, ` MCP server "${ELICIT_SERVER}" requests your input`, '', ` ${ELICIT_MESSAGE}`, '',
           ...['Accept', 'Decline'].map((label, i) => `${dialog.cursor === i ? ' ❯ ' : '   '}${i + 1}. ${label}`),
@@ -1524,10 +1532,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
         } else if (key === '\t') { dialog.review = true; dialog.cursor = 0; drawDialog() }
         continue
       }
-      // The account dialog, the bypass warning and Codex's rate-limit nudge take only Esc here: their rows are the
-      // person's to choose, and no test chooses one. The real Claude Code ones exit on Esc; these close the dialog and
-      // go on, so the test reads the pane after it. Codex's nudge closes on Esc, as its footer's `esc back` says.
-      if (dialog.kind === 'account' || dialog.kind === 'bypass' || dialog.kind === 'ratelimit') {
+      // The account dialog, the bypass warning, Codex's rate-limit nudge and its safety recourse take only Esc here:
+      // their rows are the person's to choose, and no test chooses one. The real Claude Code ones exit on Esc; these
+      // close the dialog and go on, so the test reads the pane after it. Codex's two close on Esc, as their footer's
+      // `esc back` says.
+      if (['account', 'bypass', 'ratelimit', 'safety'].includes(dialog.kind)) {
         if (key === '\x1b') settle(null)
         continue
       }
@@ -2462,6 +2471,24 @@ export async function run(engine, config = {}, { native = false } = {}) {
       await new Promise((resolve) => {
         eraseComposer()
         dialog = { kind: 'ratelimit', lines, cursor: 0, drawn: 0, resolve }
+        drawDialog()
+      })
+      return
+    }
+    if (engine === 'codex' && directive?.[1] === 'safety') {
+      // A turn that fails on a safety policy, as Codex 0.178.0 ended one against a stub that answered `response.failed`
+      // with `cyber_policy` (#5653's capture run): its task_complete carries the error, with no Stop hook, no
+      // turn_aborted and no error record of its own, as `!fail` ends one. Only then is the recourse drawn
+      // (chatwidget/safety_recourse.rs), so the daemon reads it in its window after a failed turn. Esc closes it.
+      const error = {
+        message: 'This request has been flagged for possible cybersecurity risk.', codex_error_info: 'cyber_policy',
+      }
+      codex('event_msg', { type: 'task_complete', turn_id: open, last_agent_message: null, error })
+      open = null
+      const lines = safetyRecourse()
+      await new Promise((resolve) => {
+        eraseComposer()
+        dialog = { kind: 'safety', lines, cursor: 0, drawn: 0, resolve }
         drawDialog()
       })
       return
