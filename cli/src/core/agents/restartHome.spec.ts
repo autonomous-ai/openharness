@@ -8,12 +8,15 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync,
   symlinkSync, writeFileSync } from 'node:fs'
+import type { Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { inspectNativeLaunch } from '../../engines/nativeLaunch.js'
+import { startHookServer } from '../../hookServer.js'
 import { confirmHomes } from '../../lib/engineHomes.js'
 import { checkFolderAgain, createFolderCheck, FOLDER_BOUND_MS } from '../../lib/folderCheck.js'
+import { readHookCredential } from '../../lib/hookAuth.js'
 import { HOLD_WAIT_MS, MoveGate, type HoldRefusal } from '../../lib/hostMove/gate.js'
 import { setAgentSignaller } from '../../lib/processSignals.js'
 import { homeFacts, registry, type ProcessIdentity, type RegisteredSession } from '../../lib/registry.js'
@@ -23,6 +26,7 @@ import { stoppedAgents } from '../../lib/stoppedAgents.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalPaneRead } from '../../lib/terminalTypes.js'
 import { createConnectorsLink, SYNC_WAIT_MS } from '../connectorsLink.js'
+import { createEngineHooks } from '../engines/hooks.js'
 import { createServiceLinks } from '../serviceLinks.js'
 import type { CloseActivity } from '../../lib/closeAgentService.js'
 import { createLaunchHelpers } from './launch.js'
@@ -512,7 +516,8 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
   })
   const done = { state: 'succeeded' as const }
   const backend = {
-    holdOpen: async () => { await during.arm?.(); return done },
+    // A turn's only trace is this one answer, which the pane does not act on: the restart has to remember it.
+    holdOpen: async (_pane: unknown, current?: () => boolean) => { await during.arm?.(); current?.(); return done },
     respawn: async (_pane: unknown, { env, command }: { env?: Record<string, string>; command: string[] }) => {
       calls.push(`respawn ${env?.[VARIABLE[engine]]}`)
       respawns.push({ env, command: command.join(' ') })
@@ -582,6 +587,26 @@ async function running(engine: Engine, { starts = ['engine'] as Start[], resumeO
   }
 }
 
+let server: Server | undefined
+/** The core's hook server and its own match of a hook to the process on a row; the engine in the pane posts its hook to it. */
+async function hookServer(engine: Engine, { agentId }: { agentId: string }) {
+  const { resolveHookAgent } = createEngineHooks({ tmuxBackend: {}, registry, syncSession: () => {},
+    agentReconciler: { triggerHint: async () => true, nudge: () => {} } })
+  const bound = vi.fn(), started = await startHookServer(0, { onRegistered: bound, onSessionEnd: () => {}, resolveHookAgent }, { peerAccount: async () => true })
+  server = started.server
+  return {
+    bound,
+    /** Discovery's record of the engine in the pane: its process alone, no home. */
+    discovered: () => registry.confirmLaunch(agentId, { processIdentity: computer.engine! }),
+    hook: async (transcriptPath: string) => {
+      const answer = await fetch(`http://127.0.0.1:${started.port}/api/hook/session-start`, { method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-harness-hook-token': readHookCredential(process.env.ADAPTER_DATA_DIR!)!, 'x-harness-hook-fired-at': String(Date.now()) },
+        body: JSON.stringify({ engine, sessionId: ID, transcriptPath, tmuxPane: PANE.paneId, callerPid: computer.engine!.pid, cwd: join(root, 'work'), hookEvent: 'SessionStart' }) })
+      return answer.json()
+    },
+  }
+}
+
 /** Nothing was done to the agent: no signal, no new engine, its row as it was, and what waited in the old engine once. */
 function expectUntouched(agent: Awaited<ReturnType<typeof running>>): void {
   expect(agent.signals).toEqual([])
@@ -604,6 +629,8 @@ describe('the hold', () => {
     setAgentSignaller(null)
     // No path, home or session in the log.
     const said = [console.log, console.warn, console.error].flatMap((to) => vi.mocked(to).mock.calls).flat().join('\n')
+    await new Promise<void>((done) => { if (server) server.close(() => done()); else done() })
+    server = undefined
     for (const row of registry.list()) await registry.confirmEngineExit(row.agentId, 'remove')
     expect(said).not.toContain(root)
     expect(said).not.toContain(ID)
@@ -1009,6 +1036,38 @@ describe('the hold', () => {
       expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'none' })
       expect(agent.respawns).toEqual([])
       expect(agent.row()).toBeUndefined()
+    })
+  })
+
+  describe.each(['claude', 'codex'] as const)('whose %s engine reports by its own hook', (engine) => {
+    it.each([['before its publication', 'as listed'], ['after it', 'as listed'], ['before its publication', 'by its real folder'], ['after it', 'by its real folder']])(
+      'is done in the new home when that comes %s, the home spelled %s', async (order, spelled) => {
+        const agent = await running(engine), { discovered, hook, bound } = await hookServer(engine, agent)
+        const to = link(agent.b, 'listed'), announced = join(spelled === 'as listed' ? to : agent.b, PLACE[engine])
+        if (engine === 'claude') confirmHomes({ [VARIABLE.claude]: to })
+        agent.during.publish = async () => {
+          if (order === 'after it') void hook(announced)
+          else { await discovered(); await hook(announced) }
+        }
+        expect(await agent.run({ home: to })).toMatchObject({ ok: true })
+        await vi.waitFor(() => expect(bound).toHaveBeenCalledOnce(), { timeout: 10_000 })
+        for (const row of [agent.row()!, saved()]) {
+          expect(row).toMatchObject({ ...agent.inHome(to), transcriptPath: announced, processIdentity: { startMarker: 'start 1' } })
+          expect(row.launch ?? { state: 'ready' }).toEqual({ state: 'ready' })
+        }
+        expect(agent.deps.attachSession).toHaveBeenCalledOnce()
+        expect(agent.respawns).toHaveLength(1)
+      })
+
+    it('goes back to the old home when the engine ended after its hook settled the new one', async () => {
+      const agent = await running(engine, { starts: ['engine', 'engine'] }), { discovered, hook } = await hookServer(engine, agent)
+      agent.during.publish = async () => {
+        if (agent.respawns.length > 1) return
+        await discovered(); await hook(join(agent.b, PLACE[engine]))
+        Object.assign(computer, { engine: null, processes: [] })
+      }
+      expect(await agent.run()).toMatchObject({ error: 'RESTART_FAILED', reason: 'old_home' })
+      for (const row of [agent.row()!, saved()]) expect(row).toMatchObject({ ...agent.inHome(agent.a), launch: { state: 'ready' }, processIdentity: { startMarker: 'start 2' } })
     })
   })
 
