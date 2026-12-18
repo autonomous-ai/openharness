@@ -170,6 +170,44 @@ one, with its own link to the core. Signing in stays where it is, in `src/lib/en
 
 Nothing offers a switch when this lands: no client asks, and no account is added.
 
+**Two pull requests** ([part 2's spec](2026-12-18-account-switch-service-design.md), which wins where this plan differs):
+
+| Task | 2A: accounts | 2B: the switch |
+|---|---|---|
+| 2.1 | `AccountEngine`, `Account`, `Identity`, `LimitWindow`, `UsageWindow`, `Cooldown`, `SharedAccount`, and `Heard` below | `Stop`, `SwitchWhy`, `SwitchBy`, `AccountState`, `SwitchRecord`, `SwitchEnd` |
+| 2.2 | All but 2B's | `pickedAt` by agent, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
+| 2.7 | `fromReading` | `cooldownOf`, `counts`, `blocked`, `nextAccount` |
+| 2.12 | `link` | The rest |
+| 2.14 | All, with `Heard` | |
+| 2.16 | The service and its place in the edge host; `accounts_list`, `_update`, `_add`, `_remove`, `_sync` | `accounts_choices`, `accounts_switch`, the frame's `accountState` |
+| 2.17 | The seal of 2A's requests | The seal of the other two |
+| 2.18 | Identity, logout, usage, sign-in | Limits, the menu, the account screen, refusals, models |
+| 2.20 | The fleet's cooldown, names and order; the heap during a setup; the footprint | The kills at each step; the heap during a copy |
+| 2.21 | The account added, signed in and removed | The rest |
+| 2.22 | Its own half | Its own half |
+| Whole | 2.3, 2.4, 2.10, 2.11, 2.15, 2.24 to 2.28, 2.30 | 2.5, 2.6, 2.8, 2.9, 2.13, 2.19, 2.23 |
+
+A type, a method or a request lands with the pull request that uses it, so neither leaves code nothing calls.
+
+**Who is signed in where, and the newest reading** (2.1, 2.2, 2.14, 2.16):
+
+```ts
+/** What a linked computer last said of the accounts signed in there. `windows`: its last reading of each. */
+export interface Heard { machineId: string; at: number; accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[] }
+```
+
+- `AccountStore` gains `heard(entry: Heard): Promise<void>`, which replaces that computer's whole entry, `elsewhere():
+  Heard[]`, and `unlinked(machineIds)`, which drops the others. `rules.ts` gains `newest(readings: readonly
+  UsageWindow[][]): UsageWindow[]`: for each window, and each model's, the one with the latest `at`.
+- `accounts_sync` answers with the answering computer's own `accounts` beside its `News`. A `put` carries none.
+- `accounts_list`: `usage` is the newest of this computer's reading and the heard ones; each engine gains `notHere: [{
+  key, number, name, computers: [machineId] }]`, the accounts signed in on another computer and on no folder here.
+- **Red:** the rows marked 2A in the spec's "Cases added", each in the task that owns it.
+
+**Part 1's names as built:** the feature is `restart-home`; the request takes `home`, `sessionId`, `transcriptBytes`,
+`endBackground`; the spec's table has its answers. `readLinkedCodexHomes` and `resolveCodexHome` are in
+`lib/codexHomes.ts`, `linkCodexProfile` and `defaultCodexHome` in `lib/codexProfiles.ts`. N10 is done by the core.
+
 ### Task 2.1: The shapes (one commit)
 
 - **Files:** `src/accounts/types.ts`.
