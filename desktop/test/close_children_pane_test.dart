@@ -9,7 +9,9 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/ws/ws_conn.dart';
+import 'package:xterm/xterm.dart' show TerminalView;
 
+import 'keymap_host_test.dart' show key;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -388,5 +390,58 @@ void main() {
     expect(daemon.steps, isEmpty);
     expect(running('a0'), isTrue);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  group('the terminal keeps its keys while the ask is out', () {
+    // Made in the test's own zone, so its answer lands within a pump.
+    late Completer<Map<String, dynamic>> asked;
+    void holdAsk() {
+      asked = Completer<Map<String, dynamic>>();
+      daemon.children = (_, _) => asked.future;
+    }
+
+    bool typing(WidgetTester tester) =>
+        tester.widget<TerminalView>(find.byType(TerminalView)).focusNode!.hasFocus;
+
+    testWidgets('closing a pane', (tester) async {
+      holdAsk();
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      await tester.pumpAndSettle();
+      expect(typing(tester), isTrue);
+      unawaited(app.requestClosePane(pane.id));
+      await tester.pump();
+      await tester.pump();
+      expect(daemon.steps, ['children']);
+      expect(typing(tester), isTrue);
+      // None: the close goes on, as before.
+      asked.complete(_counted(0));
+      await tester.pumpAndSettle();
+      expect(daemon.steps, ['children', 'close:inspect', 'close:idle']);
+      expect(app.allPanes, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('Stop Harness', (tester) async {
+      holdAsk();
+      app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      await key(tester, LogicalKeyboardKey.keyP, cmd: true, shift: true);
+      await tester.enterText(
+        find.byKey(const ValueKey('swarm-search-input')),
+        '> stop',
+      );
+      await key(tester, LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump();
+      expect(daemon.steps, ['children']);
+      expect(typing(tester), isTrue);
+      asked.complete(_counted(0));
+      await tester.pumpAndSettle();
+      expect(find.text('Stop Harness'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }
