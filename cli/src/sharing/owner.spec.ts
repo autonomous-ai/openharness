@@ -1341,6 +1341,28 @@ describe('owner authority and read-only observation', () => {
         expect(openLines()).toEqual([])
       })
 
+      // Each read waits on the daemon behind every other guest's: one window sending many would hold them all.
+      it('reads one page at a time for each window, refusing at once and reading nothing for any it sends meanwhile', async () => {
+        add('c1')
+        await invite()
+        add('c2')
+        const ken = await connect()
+        asked.length = 0
+        held = []
+        for (let n = 0; n < 10; n++) await request(ken, CHAT_READ, { requestId: `read ${n}`, agentId: 'agent' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([...Array(9).keys()].map(n =>
+          ({ type: CHAT_PAGE, payload: { requestId: `read ${n + 1}`, error: 'UNAVAILABLE' } })))
+        expect(asked).toHaveLength(1)
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken).map(frame => [frame.type, frame.payload.requestId, words(frame.payload.events)]))
+          .toEqual([[CHAT_PAGE, 'read 0', of('c2')]])
+        // The page answered, the window reads again.
+        const [page] = await chatRead(ken)
+        expect(words(page.payload.events)).toEqual(of('c2'))
+      })
+
       // Share hands a guest only cursors of 1-256 characters (chat.ts): any other is none it handed.
       it('answers a read whose before is no cursor an empty page, and asks the daemon nothing', async () => {
         add('c1')
