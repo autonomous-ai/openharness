@@ -1,0 +1,23 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                            
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                  
+                                                            
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m[48;2;51;51;51m                                                            
+  [1mBackground server has incompatible feature settings[0m[48;2;51;51;51m       
+  This session requires request_permissions_tool to be      
+  enabled                                                   
+  These settings persist and can disable functionality for  
+  other clients. Restart may interrupt active or queued     
+  work.                                                     
+  Restart will use these shared feature settings:           
+  [2m  request_permissions_tool = true[0m[48;2;51;51;51m                         
+                                                            
+                                                            
+  1. Run without daemon this time                           
+  2. Restart with these settings (recommended)              
+[1m[38;2;0;0;46m[48;2;99;168;248m› 3. Cancel                                                 
+[0m[48;2;51;51;51m                                                            

@@ -78,6 +78,45 @@ const WALKED_CHOICES: readonly WalkedChoice[] = [
   // Yes runs those hooks for every cloud session started here, a lasting setting answered on the computer.
   { title: "Run this machine's hooks for cloud sessions?", footer: /^\s*enter to confirm · esc to cancel\s*$/,
     rows: [onComputer('Yes, run hooks for cloud sessions'), walkedRow("No, don't run hooks for cloud sessions"), walkedRow('Not now')] },
+  // Computer use's on/off choice, drawn in the pane as computer use is enabled from `/mcp` or a mod asks for it
+  // (computer-use-toggle-2.1.351-from-source.txt, #5648): the title (linux-x64 103556300), `Turn off computer use in all
+  // projects` (103565851), `Turn on` and `Not now` shared, in the wait line's order (103549266). Its body says what
+  // computer use may do, never read. Turn on writes the person's settings and Turn off reaches every project on the
+  // machine: both answered on the computer, Not now from the dial.
+  { title: 'Turn on computer use?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [onComputer('Turn on'), onComputer('Turn off computer use in all projects'), walkedRow('Not now')] },
+  // Remote Control's offer, drawn in the pane when `/send-to-project` finds it off (remote-control-send-choice-2.1.351-
+  // from-source.txt, #5648): the title (linux-x64 102786204, its apostrophe U+2019) and `Turn on Remote Control and send`
+  // (102786173); `Not now` from the wait line (102455079). Its body line (102786343) may be the confirm step's, so
+  // nothing here reads it. Turning Remote Control on is a lasting setting that sends the session out: answered on the
+  // computer, Not now from the dial.
+  { title: 'Remote Control is off, so this session can\u2019t be sent', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: [onComputer('Turn on Remote Control and send'), walkedRow('Not now')] },
+]
+
+/** A Claude Code question read by one fixed line of its own and its footer alone (#5648): its rows are unknown, so none
+ *  is read, and its reading offers fixed rows, each answered on the computer. It rings, and the dial sends nothing. */
+interface ShownChoice {
+  title: string
+  /** The line that tells it apart, matched at the start of the text under the screen's rule, or under [title] there. */
+  shownBy: string
+  footer: RegExp
+  rows: readonly string[]
+}
+
+const SHOWN_CHOICES: readonly ShownChoice[] = [
+  // Ultraplan's choice to run in the cloud, drawn in the pane as a prompt runs `/ultraplan` (ultraplan-cloud-choice-
+  // 2.1.351-from-source.txt, #5648): the title (linux-x64 106323881). `/ultraplan` is held back by a server-side gate and
+  // no string names its rows, so their number, words and order are unknown (Leader01's ruling): one fixed row, `Choose`.
+  { title: 'Run ultraplan in the cloud?', shownBy: 'Run ultraplan in the cloud?', footer: /^\s*enter to confirm · esc to cancel\s*$/,
+    rows: ['Choose'] },
+  // Computer use's on/off choice in a pane too small for it (computer-use-toggle-too-small-2.1.351-from-source.txt,
+  // #5648): the notice (linux-x64 103556053), one fixed string, read whole. That form is unseen and which rows it draws
+  // is unknown, so none is read (Leader01's ruling): the full form's three, each answered on the computer, so nothing is
+  // sent over rows the person cannot see. Read before the full form, whose rows it may draw under the notice.
+  { title: 'Turn on computer use?',
+    shownBy: 'This terminal is too small to show the whole question. Make it larger or the font smaller to turn computer use on.',
+    footer: /^\s*enter to confirm · esc to cancel\s*$/, rows: ['Turn on', 'Turn off computer use in all projects', 'Not now'] },
 ]
 
 /** The mark Claude Code draws over a dialog's footer when a short pane hides part of it: `↑ 2 more lines`. */
@@ -85,9 +124,11 @@ const SCROLLED = /^\s*[↑↓] \d+ more lines?\s*$/
 
 /**
  * Claude Code's questions whose rows are its own words, stacked and numbered by nothing (2.1.351, #5640): the teammate
- * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval and the
- * cloud session's launch question. The shared parser reads
- * numbered rows only: before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
+ * setup, auto mode's setup review in its two steps, its offer to become the default, computer use's approval, the
+ * cloud session's launch question, computer use's on/off choice and Remote Control's send (#5648); and, first,
+ * ultraplan's cloud choice (#5648), read by its title alone, and computer use's notice at a short pane, read whole
+ * (SHOWN_CHOICES), so each line wins over rows drawn under it. The shared parser reads numbered rows only:
+ * before, the `❯` row read as a draft, every message was held as a hidden prompt and nothing rang.
  * Each row is walked to with Down from the first, where the screen opens its cursor, and numbered by its index from 0,
  * as every row walked to is. Read only with the cursor on the first row: moved, an answer would land on another row.
  * The question is the screen's own title, fixed, so a screen taller than its pane still rings, and no line of its body
@@ -101,6 +142,12 @@ function walkedChoice(capture: string): FoundDialog | null {
   // and needs no word of a row, which a theme colouring word by word splits (#5640).
   const last = lastLine(capture)
   let lines: string[] | undefined
+  for (const choice of SHOWN_CHOICES) {
+    if (!choice.footer.test(last)) continue
+    lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+    const found = shownRows(lines, choice)
+    if (found) return found
+  }
   for (const choice of WALKED_CHOICES) {
     if (!choice.footer.test(last)) continue
     lines ??= stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
@@ -119,6 +166,29 @@ function lastLine(capture: string): string {
     end = start - 1
   }
   return ''
+}
+
+/** [choice] read by its own line under the screen's last rule, with its footer the last line: no row, cursor or count is
+ *  read, so nothing is sent from it. The line counts only directly under the rule, or under the choice's own title there:
+ *  as it is read before every other question, lower down it was another screen's body, as the condition of a goal the
+ *  model proposes, read under this title with no row the dial could send (#5648). With no rule, a pane too short for the
+ *  screen has cut its top, and its first line left may be any line of another screen's body: there the line is read only
+ *  whole, under nothing but the choice's own title and over nothing but its rows. It is read on across the lines under
+ *  it, as a pane under about 58 columns wraps the notice, and the notice is drawn where the terminal is small. */
+function shownRows(lines: string[], choice: ShownChoice): FoundDialog | null {
+  const from = Math.max(claudeBoxBottom(lines), lines.findLastIndex(ruled)) + 1
+  const footer = lines.findLastIndex(line => line.trim())
+  if (footer < from || !choice.footer.test(lines[footer])) return null
+  const text = lines.slice(from, footer).map(line => line.trim()).filter(Boolean)
+  const top = choice.shownBy !== choice.title && text[0] === choice.title ? text.slice(1) : text
+  if (from === 0) {
+    const drawnRow = (line: string) => choice.rows.includes(line.replace(/^[❯›>]\s*/, ''))
+    while (top.length && drawnRow(top[top.length - 1])) top.pop()
+    if (top.join(' ') !== choice.shownBy) return null
+  } else if (!top.join(' ').startsWith(choice.shownBy)) return null
+  const rows = choice.rows.map((label, index) =>
+    ({ number: String(index), label, checked: false, walk: 'down' as const, onComputer: true as const }))
+  return { view: { kind: 'question', question: choice.title, rows, multi: false, typeRow: null }, at: footer }
 }
 
 function walkedRows(lines: string[], choice: WalkedChoice): FoundDialog | null {

@@ -278,6 +278,7 @@ engines/codex/lastTurn.spec.ts
 engines/codex/providerMove.spec.ts
 engines/codex/screenHolds.spec.ts
 engines/codex/subagent.spec.ts
+engines/codex/waitingQuestions.spec.ts
 engines/cursor/home.spec.ts
 engines/cursor/localE2e.spec.ts
 engines/cursor/pendingTasks.spec.ts
@@ -342,6 +343,7 @@ engines/kit/notifyHooks.spec.ts
 engines/kit/pane.spec.ts
 engines/kit/processFacts.spec.ts
 engines/kit/projectFolder.spec.ts
+engines/kit/questionPane.spec.ts
 engines/kit/resumeRepair.spec.ts
 engines/kit/runtime.spec.ts
 engines/kit/sessionIdentity.spec.ts

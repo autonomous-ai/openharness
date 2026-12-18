@@ -2525,8 +2525,8 @@ describe('createDialCodexPluginSetup', () => {
   it.each<[string, (r: ReturnType<typeof rig>, home: string) => void, DialCodexVersion]>([
     ['under MIN_CODEX', (r, home) => { r.options.set(home, { version: '0.171.9' }) }, 'below_min'],
     ['MIN_CODEX', () => {}, 'known'],
-    ['a patch of the newest verified minor', (r, home) => { r.options.set(home, { version: '0.174.2' }) }, 'known'],
-    ['above it', (r, home) => { r.options.set(home, { version: '0.175.0' }) }, 'newer'],
+    ['a patch of the newest verified minor', (r, home) => { r.options.set(home, { version: '0.178.2' }) }, 'known'],
+    ['above it', (r, home) => { r.options.set(home, { version: '0.179.0' }) }, 'newer'],
     ['no codex', (r) => { r.state.found = false }, 'unknown'],
     ['a --version that fails', (r, home) => { r.options.set(home, { fail: ['--version'] }) }, 'unknown'],
     ['a --version that hangs', (r, home) => { r.options.set(home, { instead: { '--version': LEFT } }) }, 'unknown'],
@@ -2570,7 +2570,7 @@ describe('createDialCodexPluginSetup', () => {
     r.state.homes = [home]
     r.options.set(home, options)
     expect(await r.toldVersions()).toEqual(['known'])
-    options.version = '0.175.0'
+    options.version = '0.179.0'
     const at = new Date(Date.UTC(2021, 0, 1))
     utimesSync(bin, at, at)
     expect(await r.toldVersions()).toEqual(['newer'])

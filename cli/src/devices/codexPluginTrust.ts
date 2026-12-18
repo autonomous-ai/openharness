@@ -182,12 +182,13 @@ function trustRecords(entries: readonly Entry[], contentHash: string): PluginTru
       group.hooks.forEach((hook: Hook, hookIndex) => {
         if (hook?.type !== 'command' || typeof hook.command !== 'string') return
         const matcher = typeof group.matcher === 'string' ? group.matcher : undefined
-        // Codex's side (openai/codex codex-rs, read at 0.172.0-0.174.0):
+        // Codex's side (openai/codex codex-rs, read at 0.172.0-0.178.0):
         // - hooks/src/engine/plugin_trust.rs `PluginHookTrust::matches_hash`: the declaration hash first, then the
         //   folder fingerprint; either failing says "plugin contents changed".
-        // - hooks/src/engine/plugin_fingerprint.rs `plugin_content_hash`: unchanged from 0.172.0 to 0.174.0.
+        // - hooks/src/engine/plugin_fingerprint.rs `plugin_content_hash`: unchanged from 0.172.0 to 0.178.0.
         // - hooks/src/engine/discovery.rs `hook_hash`: the TOML of the event, matcher and handler as read.
-        // - protocol/src/hooks.rs `HookHandlerConfig::Command`: gained `onFailure` in 0.173.0, left out when unset.
+        // - protocol/src/hooks.rs `HookHandlerConfig::Command`: gained `onFailure` in 0.173.0, left out when unset, and
+        //   `includeWorkspaceRoots` in 0.178.0, left out when false.
         // reviewHash hashes only HASHED_HOOK_KEYS, so hooks/codex.json carries no other field: one Codex hashes and
         // Harness does not fails every hook's trust.
         records.push({

@@ -50,6 +50,10 @@ export interface StubOptions {
   needsToken?: boolean
   /** Answers what Codex asks by itself too: a 404 hides what an answer makes it do. */
   startup?: 'as-server'
+  /** Sent with every answer of the model's, as Codex reads its rate limits from them (#5623's captures). */
+  headers?: Readonly<Record<string, string>>
+  /** As a server: the list `GET /v1/models` answers, in place of the one hidden model. */
+  models?: readonly object[]
 }
 
 export interface StubRequest { input: Record<string, unknown>[]; tools?: unknown[]; [k: string]: unknown }
@@ -187,7 +191,7 @@ function broughtBy(req: IncomingMessage): string | null {
   return token === undefined ? null : sha256(token)
 }
 
-function json(res: ServerResponse, status: number, body: object, more: Record<string, string> = {}): void {
+function json(res: ServerResponse, status: number, body: object, more: Readonly<Record<string, string>> = {}): void {
   res.writeHead(status, { 'content-type': 'application/json', ...more }).end(JSON.stringify(body))
 }
 
@@ -198,11 +202,11 @@ const MODEL = {
 }
 
 /** What a server answers to what Codex asks by itself. */
-function startupAnswers(base: string): Map<string, object> {
+function startupAnswers(base: string, models: readonly object[] = [MODEL]): Map<string, object> {
   // Codex takes an https origin alone. This one is the stub's, so there is no other place it could be sent to.
   const account = { id: ACCOUNT, workspace_backend_origin: base.replace('http:', 'https:'), account_routing_override: 'NO_CONSTRAINT' }
   return new Map<string, object>([
-    ['GET /v1/models', { models: [MODEL] }],
+    ['GET /v1/models', { models }],
     ['GET /api/codex/accounts/check', { accounts: [account], account_ordering: [ACCOUNT], default_account_id: ACCOUNT }],
     ['GET /api/codex/settings/user', { commit_attribution_enabled: false }],
     ['GET /api/codex/config/bundle', { config_toml: { enterprise_managed: [] }, requirements_toml: { enterprise_managed: [] } }],
@@ -240,10 +244,11 @@ export async function startStub(o: StubOptions = {}): Promise<CodexStub> {
       held.push(() => answer(body, res))
       return
     }
-    if ('status' in step) return json(res, step.status, step.body)
+    if ('status' in step) return json(res, step.status, step.body, o.headers)
     const response = { id: `r${n}`, ...(o.served ? { model: o.served } : {}) }
     const send = (event: { type: string; [k: string]: unknown }) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-    res.writeHead(200, { 'content-type': 'text/event-stream', ...(o.served ? { 'openai-model': o.served } : {}) })
+    const served = o.served ? { 'openai-model': o.served } : {}
+    res.writeHead(200, { 'content-type': 'text/event-stream', ...served, ...o.headers })
     send({ type: 'response.created', response })
     send({ type: 'response.output_item.done', item: itemOf(step, n) })
     send({ type: 'response.completed', response: { ...response, usage: USAGE } })
@@ -297,7 +302,7 @@ export async function startStub(o: StubOptions = {}): Promise<CodexStub> {
   })
   await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const startup = o.startup === 'as-server' ? startupAnswers(base) : undefined
+  const startup = o.startup === 'as-server' ? startupAnswers(base, o.models) : undefined
 
   const codex: CodexStub = {
     stub: { base, oauth: o.needsToken === true || o.refresh !== undefined },
