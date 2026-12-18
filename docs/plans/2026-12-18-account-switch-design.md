@@ -352,6 +352,10 @@ limit is never a destination, so a chain ends at the last one.
 **Who.** The person's own agents, inside Harness or out, and the person at a terminal. A guest, a shared tab and another
 account are refused, and a guest's harness can't be moved.
 
+**The risk, said once.** Nothing asks first, so the warning of the automatic setting isn't seen here. `harness switch
+--help` and `docs/cli.md` say that a lab may see moving at a limit as avoiding it, and lock an account. Each switch
+shows its line in the pane.
+
 **The guide.** Harness's help for agents, its MCP tools and its skill say in a few lines: read the quota before heavy
 work, move an agent at its limit, never back and forth.
 

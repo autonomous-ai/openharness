@@ -1530,6 +1530,7 @@ Usage: harness switch [<name>] --account <label> [--machine <name>] [--json]
 
 Moves an agent to another of the person's accounts on its machine: same pane, same conversation. With no name, you:
 it happens when this turn ends. Labels: harness accounts
+Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.
 ```
 
 - **Code:** no name, or the caller's own, is `self`. `by` is `agent` when a caller is found, in a pane or outside, else
