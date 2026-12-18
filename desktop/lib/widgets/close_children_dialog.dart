@@ -229,8 +229,11 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
     );
   }
 
-  void _cancel() =>
-      Navigator.pop(context, const CloseChildrenResult(CloseChildren.cancel));
+  /// Held while a keep or its drop is in flight, so none lands after Cancel.
+  void _cancel() {
+    if (_busy) return;
+    Navigator.pop(context, const CloseChildrenResult(CloseChildren.cancel));
+  }
 
   /// D2: any keep an earlier Only left is dropped first. A drop that fails
   /// only keeps children, never closes one, so the close goes on (R6).
@@ -342,7 +345,10 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
           Tooltip(
             message:
                 'Cancel · ${terminalPromptHint(context, 'picker.cancel', 'esc')}',
-            child: TextButton(onPressed: _cancel, child: const Text('Cancel')),
+            child: TextButton(
+              onPressed: _busy ? null : _cancel,
+              child: const Text('Cancel'),
+            ),
           ),
           TextButton(
             onPressed: _busy ? null : () => unawaited(_only()),
