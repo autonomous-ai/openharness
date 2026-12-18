@@ -287,6 +287,23 @@ describe('a clone GitHub refuses', () => {
     expect(clone).not.toHaveBeenCalled()
   })
 
+  // A log line is read by whoever reads the daemon's log: the repository and the person's alias are theirs (#5664).
+  it('a failed way in is logged by transport only', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const { clone, tried } = git('https://github.com/acme/secret-repo.git')
+      await prepareGitFolder(remote('git@gh-work:acme/secret-repo.git'), { root, clone, cloneFallback: true,
+        resolveHost: async () => 'github.com', githubAliases: async () => [] })
+      expect(tried).toStrictEqual(['git@gh-work:acme/secret-repo.git', 'https://github.com/acme/secret-repo.git'])
+      const lines = info.mock.calls.map(call => call.map(String).join(' '))
+      expect(lines.length).toBeGreaterThan(0)
+      for (const line of lines) {
+        expect(line).toMatch(/^\[project\] clone over (https|ssh|ssh alias): \S+$/)
+        for (const secret of ['acme', 'secret-repo', 'gh-work']) expect(line).not.toContain(secret)
+      }
+    } finally { info.mockRestore() }
+  })
+
   it('starts in a checkout cloned through an alias when the browser link asks for the same repository', async () => {
     checkout(join(root, 'repo'), 'git@gh-work:Owner/repo.git')
     const clone = vi.fn()
