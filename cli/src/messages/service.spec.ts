@@ -16,6 +16,7 @@ import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
 import { Ledger, ledgerPath, type Starter } from '../agentClient/ledger.js'
 import { readStarterStops, starterStopsPath } from '../lib/starterStops.js'
+import { readKeptStarters } from '../lib/keptStarters.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest } from '../testing/agentSettings.js'
 import { lineOf } from '../lib/knownLine.js'
@@ -1042,6 +1043,22 @@ describe('the harnesses a closing agent started (#5704)', () => {
     const asked = { action: 'children_live', from: { machineId: 'm2', agentIds: ['lead'] }, agentIds: ['near'] }
     expect(await t.ask(asked, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
     expect(await t.ask(asked, OWNER_LAPTOP)).toEqual({ live: ['near'] })
+  })
+
+  it('routes keep_children, with Agent Messages off', async () => {
+    setAgentSettingsForTest(root, { agentMessages: false })
+    start(['m1', 'lead'], ['m3', 'far'])
+    start(['m2', 'boss'], ['m1', 'near'])
+    const t = setup({ agents: [session('lead', '%1', 'codex'), kid('near')], machines: async () => [{ machineId: 'm3', name: 'Mac mini' }] })
+    // The other computer is asked over its relay: this test's rpc answers no keep, so it is named.
+    expect(await t.ask({ action: 'keep_children', agentIds: ['lead'] }, OWNER_LOCAL)).toEqual({ notKept: [{ machineId: 'm3', name: 'Mac mini' }] })
+    expect(t.rpcCalls).toEqual([['m3', { action: 'keep_children', from: { machineId: 'm1', agentIds: ['lead'] } }]])
+    expect(await t.ask({ action: 'keep_children', agentIds: ['lead'] }, OWNER_REMOTE)).toMatchObject({ error: 'OWNER_REQUIRED' })
+    // m2's own keep, for what its boss started here.
+    const asked = { action: 'keep_children', from: { machineId: 'm2', agentIds: ['boss'] } }
+    expect(await t.ask(asked, OWNER_LOCAL)).toMatchObject({ error: 'REMOTE_ONLY' })
+    expect(await t.ask(asked, OWNER_LAPTOP)).toEqual({ kept: true })
+    expect(readKeptStarters(root, NOW)).toEqual([{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm2', agentId: 'boss' }])
   })
 })
 

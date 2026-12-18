@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
 import type { AgentView, Asker } from '../core/api.js'
+import { keepStarters, keptStartersPath, readKeptStarters } from '../lib/keptStarters.js'
+import { processLockIdentity } from '../lib/processLiveness.js'
 import { joinedPath } from '../lib/startedChildren.js'
 import { type CloseChildrenDeps, createCloseChildren, personsOwn } from './closeChildren.js'
 import { MessageError } from './model.js'
@@ -232,5 +234,129 @@ describe('children_live: which of another computer\'s children here are live (#5
     expect(childrenLive({ from: { machineId: 'm2', agentIds: ['lead'] }, agentIds: ['edgeKid'] }, LAPTOP)).toEqual({ live: ['edgeKid'] })
     expect(childrenLive({ from: { machineId: 'm2', agentIds: [...fillers(128), 'lead'] }, agentIds: ['edgeKid'] }, LAPTOP)).toEqual({ live: [] })
     expect(childrenLive({ from: { machineId: 'm2', agentIds: ['lead'] }, agentIds: [...fillers(64), 'edgeKid'] }, LAPTOP)).toEqual({ live: [] })
+  })
+})
+
+describe('keep_children: Only keeps what the closing agents started (#5704)', () => {
+  const kept = () => readKeptStarters(dir, Date.now())
+  /** m2 asks this computer, m1, with `from` naming [machineId] and its agents [agentIds]. */
+  const from = (machineId: unknown, agentIds: unknown = ['lead'], keep?: false) =>
+    ({ from: { machineId, agentIds }, ...(keep === false ? { keep } : {}) })
+
+  it('keeps the parents here, and asks each computer with their children to keep them', async () => {
+    const ask = vi.fn(async () => ({ kept: true }))
+    const { keep } = make({ ask })
+    expect(await keep({ agentIds: ['lead'] }, PERSON)).toEqual({ notKept: [] })
+    expect(kept()).toEqual([{ machineId: 'm1', agentId: 'lead' }])
+    expect(ask.mock.calls).toEqual([
+      ['m2', { action: 'keep_children', from: { machineId: 'm1', agentIds: ['lead'] } }, 4_000],
+      ['m3', { action: 'keep_children', from: { machineId: 'm1', agentIds: ['lead'] } }, 4_000],
+    ])
+    expect(logs).toEqual(['[messages] keep_children: only, 1 here, 0 not kept'])
+  })
+
+  it('refuses one who is not the person, and keeps nothing', async () => {
+    const { keep, deps } = make()
+    for (const asker of [GUEST, RELAY_ONLY]) {
+      await expect(keep({ agentIds: ['lead'] }, asker)).rejects.toMatchObject({ code: 'OWNER_REQUIRED' })
+    }
+    await expect(keep({ agentIds: 'lead' }, PERSON)).rejects.toMatchObject({ code: 'INVALID_RECORD' })
+    expect(kept()).toEqual([])
+    expect(deps.ask).not.toHaveBeenCalled()
+  })
+
+  it('names a computer that does not answer, refuses (UNKNOWN_ACTION) or comes after 12 s as not kept', async () => {
+    vi.useFakeTimers()
+    // Newest first: m8, m7, m6, m5, m4, then m2 and m3 from before.
+    for (const [i, machineId] of ['m4', 'm5', 'm6', 'm7', 'm8'].entries()) started(10 + i, 'lead', `k${machineId}`, machineId)
+    const never = new Promise<Record<string, unknown>>(() => {})
+    const ask = vi.fn(async (machineId: string, _payload: Record<string, unknown>, _ms: number): Promise<Record<string, unknown>> => {
+      if (machineId === 'm7') {
+        await new Promise((done) => setTimeout(done, 1_000))
+        throw new MessageError('UNKNOWN_ACTION')
+      }
+      if (machineId === 'm6') return { kept: false }
+      if (machineId === 'm5') return { kept: true }
+      return never
+    })
+    const { keep } = make({ ask })
+    let answer: Record<string, unknown> | undefined
+    void keep({ agentIds: ['lead'] }, PERSON).then((a) => { answer = a })
+    await vi.advanceTimersByTimeAsync(11_999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    const named = (machineId: string) => ({ machineId, name: NAMES.find((n) => n.machineId === machineId)?.name ?? machineId })
+    expect(answer).toEqual({ notKept: ['m8', 'm7', 'm6', 'm4', 'm2', 'm3'].map(named) })
+    // m8 waited 4 s, m7 refused at 5 s, m4 waited until 9 s: m2 had the 3 s left, and m3 none.
+    expect(ask.mock.calls.map(([machineId, , ms]) => [machineId, ms]))
+      .toEqual([['m8', 4_000], ['m7', 4_000], ['m6', 4_000], ['m5', 4_000], ['m4', 4_000], ['m2', 3_000]])
+    expect(logs).toEqual(['[messages] keep_children: only, 1 here, 6 not kept'])
+  })
+
+  it('asks nothing when no child is on another computer', async () => {
+    agents.push(harness('soloKid', 'agent', 'solo'))
+    // The same agent id on another computer is another agent: what it started is not this one's.
+    started(6, 'solo', 'x', 'm3', 'm2')
+    const { keep, deps } = make()
+    expect(await keep({ agentIds: ['solo'] }, PERSON)).toEqual({ notKept: [] })
+    expect(kept()).toEqual([{ machineId: 'm1', agentId: 'solo' }])
+    expect(deps.ask).not.toHaveBeenCalled()
+    expect(deps.machines).not.toHaveBeenCalled()
+    expect(logs).toEqual(['[messages] keep_children: only, 1 here, 0 not kept'])
+  })
+
+  it('says MESSAGES_UNAVAILABLE and asks no one when the file cannot be written', async () => {
+    // A live process holds the file's lock past the quarter second a writer waits for it.
+    writeFileSync(`${keptStartersPath(dir)}.lock`, JSON.stringify({ pid: process.pid, ...processLockIdentity(process.pid) }))
+    const { keep, deps } = make()
+    await expect(keep({ agentIds: ['lead'] }, PERSON)).rejects.toMatchObject({ code: 'MESSAGES_UNAVAILABLE' })
+    await expect(keep({ agentIds: ['lead'], keep: false }, PERSON)).rejects.toMatchObject({ code: 'MESSAGES_UNAVAILABLE' })
+    expect(deps.ask).not.toHaveBeenCalled()
+    expect(logs).toEqual([])
+  })
+
+  it('from another computer: keeps only its starters this computer has children of', async () => {
+    // m2's lead started leadKid here; its solo, only on m3; its moved started movedKid here, which someone here has since
+    // started again. m3's far started farKid here: another computer's agent, whatever its id.
+    started(50, 'lead', 'leadKid', 'm1', 'm2')
+    started(51, 'solo', 'soloKid', 'm3', 'm2')
+    started(52, 'moved', 'movedKid', 'm1', 'm2')
+    started(53, 'someone', 'movedKid', 'm1')
+    started(54, 'far', 'farKid', 'm1', 'm3')
+    const { keep } = make()
+    expect(await keep(from('m2', ['lead', 'solo', 'moved', 'far', 'nobody']), LAPTOP)).toEqual({ kept: true })
+    expect(kept()).toEqual([{ machineId: 'm2', agentId: 'lead' }])
+    // The asking computer logs the person's choice.
+    expect(logs).toEqual([])
+  })
+
+  it('from another computer: refuses it from a pane here, from a computer naming another, or naming this one', async () => {
+    started(50, 'lead', 'leadKid', 'm1', 'm2')
+    const { keep } = make()
+    await expect(keep(from('m2'), PERSON)).rejects.toMatchObject({ code: 'REMOTE_ONLY' })
+    await expect(keep(from('m3'), LAPTOP)).rejects.toMatchObject({ code: 'NOT_YOURS' })
+    for (const wrong of [from('m1'), from('a/b'), from(undefined), from('m2', 'lead'), { from: 'm2' }]) {
+      await expect(keep(wrong, LAPTOP)).rejects.toMatchObject({ code: 'INVALID_RECORD' })
+    }
+    expect(kept()).toEqual([])
+  })
+
+  it('keep: false forgets them here and on each computer told, and logs all', async () => {
+    keepStarters(dir, [{ machineId: 'm1', agentId: 'lead' }, { machineId: 'm1', agentId: 'other' }], Date.now())
+    const ask = vi.fn(async (machineId: string) => (machineId === 'm2' ? { kept: true } : { kept: false }))
+    const { keep } = make({ ask })
+    expect(await keep({ agentIds: ['lead'], keep: false }, PERSON)).toEqual({ notKept: [{ machineId: 'm3', name: 'Mac mini' }] })
+    expect(kept()).toEqual([{ machineId: 'm1', agentId: 'other' }])
+    expect(ask.mock.calls).toEqual([
+      ['m2', { action: 'keep_children', from: { machineId: 'm1', agentIds: ['lead'] }, keep: false }, 4_000],
+      ['m3', { action: 'keep_children', from: { machineId: 'm1', agentIds: ['lead'] }, keep: false }, 4_000],
+    ])
+    expect(logs).toEqual(['[messages] keep_children: all, 1 here, 1 not kept'])
+    // Told by m2: its lead's keep here is forgotten, and no one else's.
+    started(50, 'lead', 'leadKid', 'm1', 'm2')
+    keepStarters(dir, [{ machineId: 'm2', agentId: 'lead' }], Date.now())
+    expect(await keep(from('m2', ['lead'], false), LAPTOP)).toEqual({ kept: true })
+    expect(kept()).toEqual([{ machineId: 'm1', agentId: 'other' }])
+    expect(logs).toHaveLength(1)
   })
 })
