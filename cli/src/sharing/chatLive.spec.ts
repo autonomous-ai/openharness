@@ -6,7 +6,7 @@ import type { ChatMark } from './grants.js'
 
 type Payload = Record<string, unknown>
 interface Raw { type: string; payload: Payload }
-interface FakeTurn { cursor: string | null; events: Raw[] }
+interface FakeTurn { cursor: string | null; events: Raw[]; clipped?: true }
 
 /**
  * Share's chat lines to the owner's daemon: `session_get {limit: 1, before?}` answered as the core pages a transcript
@@ -45,7 +45,7 @@ class FakeLinks {
     if (end < 0) return { events: [], hasMore: false, oldestCursor: null, staleCursor: true }
     if (end === 0) return { events: [], hasMore: false, oldestCursor: before ?? null }
     const newest = turns[end - 1]
-    return { events: [...newest.events], hasMore: end > 1, oldestCursor: newest.cursor }
+    return { events: [...newest.events], hasMore: end > 1, oldestCursor: newest.cursor, ...(newest.clipped ? { clipped: true } : {}) }
   }
   /** A post's line opens at once, and asks [still] as the real one does. */
   async post(type: string, payload: Payload, still?: () => boolean): Promise<Posted> {
@@ -63,6 +63,9 @@ class FakeLinks {
 const said = (content: string): Raw => ({ type: 'text_delta', payload: { content } })
 const turn = (cursor: string | null, ...answers: string[]): FakeTurn =>
   ({ cursor, events: [{ type: 'user_message', payload: { content: `ask ${cursor}` } }, ...answers.map(said)] })
+/** The newer part of a turn too long for one page, as the core cuts it (lib/transcriptPages.ts `pageBefore`): its
+ *  cursor is inside the turn, and the turn's older part, from its start, is the page before. */
+const cutPage = (cursor: string, ...answers: string[]): FakeTurn => ({ cursor, events: answers.map(said), clipped: true })
 /** Turns `<prefix>1`..`<prefix><count>`, oldest first, each a question and its answer. */
 const turns = (prefix: string, count: number): FakeTurn[] =>
   [...Array(count).keys()].map((n) => turn(`${prefix}${n + 1}`, `answer ${prefix}${n + 1}`))
@@ -279,6 +282,44 @@ describe('following a shared agent live', () => {
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c7'), 'turn_ended'], [...of('c8'), 'turn_ended']])
+  })
+
+  it('pushes nothing of the mark\'s turn grown past a page, and what comes after it', async () => {
+    const s1 = [...turns('c', 5), turn('c6', 'before the grant')]
+    const t = setup({ s1 })
+    expect(await t.chat.read('g1', 'a1', mark('s1', 'c6'))).toMatchObject({ events: [], more: false })
+
+    // The core cuts the turn once it outgrows a page: its newer part's cursor is not the mark.
+    s1.push(cutPage('c6-cut', 'after the grant'))
+    t.chat.heard('a1', 'agent_activity', working)
+    await settle()
+    expect(t.pushes('g1')).toEqual([['turn_started']])
+
+    s1.push(turn('c7', 'answer c7'))
+    await nextSecond()
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c7'), 'turn_ended']])
+  })
+
+  it('pushes nothing from before a mark taken at a cut no page names any more', async () => {
+    // The mark was taken while the running turn was already past a page, at a cut that moves on as the turn grows.
+    const s1 = [...turns('c', 5), turn('c6', 'before the grant'), cutPage('c6-now', 'still before it')]
+    const t = setup({ s1 })
+    expect(await t.chat.read('g1', 'a1', mark('s1', 'c6-then'))).toMatchObject({ events: [], more: false })
+
+    s1[6].cursor = 'c6-later'
+    say(s1[6], 'after the grant')
+    t.chat.heard('a1', 'agent_activity', working)
+    await settle()
+    expect(t.pushes('g1')).toEqual([['turn_started']])
+
+    s1[6].cursor = 'c6-last'
+    s1.push(turn('c7', 'answer c7'))
+    await nextSecond()
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c7'), 'turn_ended']])
   })
 
   it('walks back at most four turns, pushing what it missed once', async () => {

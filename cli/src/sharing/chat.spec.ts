@@ -8,7 +8,7 @@ import type { ChatMark } from './grants.js'
 
 type Payload = Record<string, unknown>
 interface Raw { type: string; payload: Payload }
-interface FakeTurn { cursor: string | null; events: Raw[] }
+interface FakeTurn { cursor: string | null; events: Raw[]; clipped?: true }
 
 /**
  * The owner's daemon as Share's chat line asks it: `session_get {sessionId, limit: 1, before?}` answered as the core
@@ -35,7 +35,7 @@ class FakeDaemon implements ChatRequests {
     // The core's empty window before a cursor still names that cursor (TranscriptPager.byRecord).
     if (end === 0) return { events: [], hasMore: false, oldestCursor: before ?? null }
     const newest = turns[end - 1]
-    return { events: newest.events, hasMore: end > 1, oldestCursor: newest.cursor }
+    return { events: newest.events, hasMore: end > 1, oldestCursor: newest.cursor, ...(newest.clipped ? { clipped: true } : {}) }
   }
 }
 
@@ -45,6 +45,9 @@ const answering = (reply: Payload): ChatRequests => ({ request: async () => repl
 const said = (content: string): Raw => ({ type: 'text_delta', payload: { content } })
 const turn = (cursor: string | null, ...answers: string[]): FakeTurn =>
   ({ cursor, events: [{ type: 'user_message', payload: { content: `ask ${cursor}` } }, ...answers.map(said)] })
+/** The newer part of a turn too long for one page, as the core cuts it (lib/transcriptPages.ts `pageBefore`): its
+ *  cursor is inside the turn, and the turn's older part, from its start, is the page before. */
+const cutPage = (cursor: string, ...answers: string[]): FakeTurn => ({ cursor, events: answers.map(said), clipped: true })
 /** Turns `<prefix>1`..`<prefix><count>`, oldest first, each a question and its answer. */
 const turns = (prefix: string, count: number): FakeTurn[] =>
   [...Array(count).keys()].map((n) => turn(`${prefix}${n + 1}`, `answer ${prefix}${n + 1}`))
@@ -189,6 +192,28 @@ describe('a shared agent\'s chat page', () => {
       .toEqual({ events: [], more: false })
   })
 
+  it('ends at a turn cut for its length: nothing of the mark\'s turn, nor of any turn before the grant', async () => {
+    // The turn running when the grant began grew past a page: its newer part's cursor is not the mark.
+    const grown = new FakeDaemon({ s1: [...turns('c', 4), turn('c5', 'before the grant'), cutPage('c5-cut', 'after the grant'), turn('c6', 'answer c6')] })
+    expect(await chatPage(grown, { sessionId: 's1', mark: mark('s1', 'c5'), laterShown: false }))
+      .toEqual({ events: [{ type: 'user_message', payload: { content: 'ask c6' } }, said('answer c6')], before: 'c6', more: false })
+
+    // A mark taken at a cut, where no page starts once its turn grew on: a walk that never meets it reads on into the
+    // turns before the grant until the page is full.
+    const passed = new FakeDaemon({ s1: [...turns('c', 50), turn('c51', 'before the grant'), cutPage('c51-now', 'still before it'), ...turns('c', 53).slice(51)] })
+    const page = await chatPage(passed, { sessionId: 's1', mark: mark('s1', 'c51-then'), laterShown: false })
+    expect(contents(page)).toEqual(of('c52', 'c53'))
+    expect(page).toMatchObject({ before: 'c52', more: false })
+    expect(passed.asked).toHaveLength(3)
+  })
+
+  it('shows nothing while the newest turn is cut, and hands no cursor of it', async () => {
+    const daemon = new FakeDaemon({ s1: [...turns('c', 3), turn('c4', 'its start'), cutPage('c4-cut', 'its newest words')] })
+    expect(await chatPage(daemon, { sessionId: 's1', mark: mark('s1', 'c3'), laterShown: false })).toEqual({ events: [], more: false })
+    expect(await chatPage(daemon, { sessionId: 's1', mark: mark('s1', null), laterShown: false })).toEqual({ events: [], more: false })
+    expect(daemon.asked).toHaveLength(2)
+  })
+
   it('walks past a turn with nothing to show', async () => {
     const daemon = new FakeDaemon({ s1: [turn('c1'), turn('c2', 'two'), { cursor: 'c3', events: [] }, turn('c4', 'four')] })
     const page = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', 'c1'), laterShown: false })
@@ -214,6 +239,12 @@ describe('one turn of history', () => {
   it('is a turn with no events when turns lie before it: never taken for the session\'s start', async () => {
     expect(await turnBefore(answering({ events: [], hasMore: true, oldestCursor: 'c4' }), 's1')).toEqual({ cursor: 'c4', events: [], hasMore: true })
     expect(await turnBefore(answering({ events: [], hasMore: true, oldestCursor: null }), 's1')).toBe(NO_CURSOR)
+  })
+
+  it('is cut, and shows nothing, when its page starts inside a turn too long for one', async () => {
+    const reply = { events: [said('newest words')], hasMore: true, oldestCursor: 'mid-turn' }
+    expect(await turnBefore(answering({ ...reply, clipped: true }), 's1')).toEqual({ cursor: 'mid-turn', events: [], hasMore: true, cut: true })
+    expect(await turnBefore(answering(reply), 's1')).not.toHaveProperty('cut')
   })
 
   it('has no cursor unless it is 1-256 characters', async () => {
