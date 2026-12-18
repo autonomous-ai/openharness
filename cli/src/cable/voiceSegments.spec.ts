@@ -246,6 +246,16 @@ describe('VoiceSegments', () => {
     await expect(quiet.segments.finish()).resolves.toBe('there')
     expect(quiet.sent()).toEqual([16_000])
     expect(quiet.segments.counts()).toEqual({ segments: 1, early: 0, retries: 0 })
+
+    // Under 250 ms it holds no word: not sent, as a press with nothing said is not.
+    const brief = setup({ transcribe: answering('there'), afterWords: true })
+    brief.segments.push(tone(0.249, 16_000, 0))
+    await expect(brief.segments.finish()).resolves.toBe('')
+    expect(brief.sent()).toEqual([])
+    const quarter = setup({ transcribe: answering('there'), afterWords: true })
+    quarter.segments.push(tone(0.25, 16_000, 0))
+    await expect(quarter.segments.finish()).resolves.toBe('there')
+    expect(quarter.sent()).toEqual([8_000])
   })
 
   it('the tail of a recording a segment was cut from is sent, however short and quiet', async () => {

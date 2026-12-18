@@ -10,6 +10,10 @@ export interface Transcription { transcript: string; fallback: boolean }
 /** `fallback` asks the backend's fallback transcriber instead of its first one. */
 export interface TranscribeOptions { fallback?: boolean }
 
+/** A quiet rest after words shorter than this holds no word: it would spend an upload, and a refusal of it after Done
+ *  would fail the turn and its words with it. */
+export const AFTER_WORDS_MIN_MS = 250
+
 /** Transcribes one segment; `signal` aborts its upload. */
 export type SegmentTranscriber = (pcm: Buffer, signal: AbortSignal, options?: TranscribeOptions) => Promise<Transcription>
 
@@ -63,8 +67,10 @@ export class VoiceSegments implements VoiceRecording {
   private readonly frameSamples: number
   private readonly secondBytes: number
   private readonly lang: string
-  /** The rest of a recording whose words were heard (a stream's takeover, voiceStream.ts): a short quiet one is sent too. */
+  /** The rest of a recording whose words were heard (a stream's takeover, voiceStream.ts): a short quiet one is sent too,
+   *  from AFTER_WORDS_MIN_MS. */
   private readonly afterWords: boolean
+  private readonly afterWordsBytes: number
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly runningLevel: VoiceLevel
@@ -99,6 +105,7 @@ export class VoiceSegments implements VoiceRecording {
     this.frameLevels = new FrameLevels(this.frameSamples)
     this.lang = options.lang
     this.afterWords = options.afterWords === true
+    this.afterWordsBytes = Math.floor(rate * AFTER_WORDS_MIN_MS / 1000) * 2
     this.transcribe = options.transcribe
     this.timer = options.timer
   }
@@ -204,7 +211,7 @@ export class VoiceSegments implements VoiceRecording {
     // The tail of a recording no segment was cut from is all of it: under a second with no speech by the dial's gate, it
     // is a press with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
     if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard &&
-      !this.afterWords) {
+      !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
       return this.next()
     }
     const gain = gainFor(levels)

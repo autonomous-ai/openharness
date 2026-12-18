@@ -277,7 +277,7 @@ export class VoiceStream implements VoiceRecording {
   /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which
    *  would end the devices process. */
   private open(): void {
-    this.connect().catch(() => this.takeOver('unopened'))
+    this.connect().catch(() => this.takeOver('bad_dial'))
   }
 
   private async connect(): Promise<void> {
@@ -400,7 +400,7 @@ export class VoiceStream implements VoiceRecording {
     this.leave()
     this.clearFinal()
     if (this.shownAny) this.show('batch')
-    // After confirmed words, a short quiet rest may still hold the last of them.
+    // After confirmed words, a short quiet rest may still hold the last of them (from 250 ms: VoiceSegments).
     const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
       afterWords: this.confirmed !== '' })
     this.batch = batch

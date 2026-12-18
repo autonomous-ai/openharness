@@ -456,6 +456,33 @@ describe('VoiceStream: when the stream fails', () => {
     await expect(finished).resolves.toBe('hello there')
   })
 
+  it('a rest under 250 ms after the confirmed words is no upload: the turn settles on the confirmed words', async () => {
+    const { stream, peer, push, calls, fire } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(3, 3000))
+    p.partial('all of it', true, 0, 2.98)
+    const finished = stream.finish()
+    await vi.waitFor(() => expect(p.types()).toEqual(['finalize']))
+    fire(2_500)
+    await expect(finished).resolves.toBe('all of it')
+    expect(calls).toEqual([])
+  })
+
+  it('a quiet rest of 250 ms after the confirmed words is sent', async () => {
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    push(hum(1.5, 3000))
+    p.partial('hello', true, 0, 1.25)
+    p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    const finished = stream.finish()
+    expect(calls.map((c) => c.pcm.length)).toEqual([0.25 * SECOND])
+    calls[0]!.resolve('there')
+    await expect(finished).resolves.toBe('hello there')
+  })
+
   it('a partial done: the batch path from the last confirmed word', async () => {
     const { stream, peer, push, calls } = await setup()
     const p = await peer()
@@ -615,7 +642,7 @@ describe('VoiceStream: when the stream fails', () => {
     expect(calls).toEqual([hum(1, 3000)])
     expect(backend.upgrades).toEqual([])
     stream.abort()
-    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=unopened$/)])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=bad_dial$/)])
   })
 
   it('aborted while the socket still opens: it settles, its timer is cleared and the connection goes', async () => {
@@ -637,7 +664,9 @@ describe('VoiceStream: when the stream fails', () => {
     const { stream, push, calls, pending, lines } = await setup({ dialUrl: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/x` })
     await vi.waitFor(() => expect(sockets).toHaveLength(1))
     push(hum(1, 3000))
+    expect(pending(3_000)).toBe(true)
     const finished = stream.finish()
+    expect(pending(2_500)).toBe(true)
     stream.abort()
     await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
     expect(pending(3_000)).toBe(false)
