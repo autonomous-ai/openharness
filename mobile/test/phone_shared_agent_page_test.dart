@@ -748,6 +748,25 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('owner away over a screen, the chat open: its words once, in the '
+      'chat\'s place', (tester) async {
+    await openShared(tester);
+    await showChat(tester);
+
+    unawaited(
+      windows.single.event(sharedWindowClosed, {'code': 'OWNER_OFFLINE'}),
+    );
+    await tester.pump();
+
+    // The terminal's line under it says nothing over the chat's.
+    expect(find.text(away), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(ChatNotice), matching: find.text(away)),
+      findsOneWidget,
+    );
+    await leave(tester);
+  });
+
   testWidgets('owner away: Reconnecting, and the Desktop\'s line', (
     tester,
   ) async {
