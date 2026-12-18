@@ -34,6 +34,7 @@ backendSocket.spec.ts
 backendSocket.toolWatch.spec.ts
 cable/cableHost.spec.ts
 cable/cableVoice.spec.ts
+cable/cableVoiceStream.spec.ts
 cable/devWatch.spec.ts
 cable/dialCodexPluginSetup.spec.ts
 cable/dialSetup.spec.ts
