@@ -131,6 +131,40 @@ _cloningOnTwo(
   return (a: a, b: b, ma: ma, mb: mb, tabId: tabId);
 }
 
+/// A start from a repository in a tab of its own on [app]: the tab's id.
+Future<String> _startInNewTab(WidgetTester tester, AppNotifier app) async {
+  unawaited(
+    app.createAgent(
+      'm',
+      engine: 'codex',
+      folder: '',
+      projectFolder: ProjectFolderRequest.remote(
+        GitHubRepository.parse('owner/big-repo')!,
+      ),
+      swarmId: app.activeSwarmId,
+      placement: HarnessPlacement.newTab,
+    ),
+  );
+  await tester.pump();
+  return app.activeSwarmId;
+}
+
+/// The end of a test whose agents the fixture's machine cannot attach: the
+/// windows close in its body, and every timer theirs runs out.
+Future<void> _quit(
+  WidgetTester tester,
+  List<(AppNotifier, SlowCloneMachine)> desktops,
+) async {
+  for (final (_, machine) in desktops) {
+    machine.endClones();
+  }
+  await tester.pump();
+  for (final (app, _) in desktops) {
+    app.dispose();
+  }
+  await tester.pump(const Duration(minutes: 1));
+}
+
 /// Presses Move on [app]'s tile that [_order] calls [tile], [by] places.
 void _move(AppNotifier app, String tile, int by) {
   app.focusPane(app.panes[_order(app, app.activeSwarmId).indexOf(tile)].id);
@@ -235,6 +269,124 @@ void main() {
       machineA.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
       isEmpty,
     );
+  });
+
+  // Only the window where the person pressed Cancel, × or Close closes a tab
+  // with its last tile: what another window last read of the tab may be old,
+  // and a close takes every agent in it off every computer.
+  for (final (why, answers) in [
+    (
+      'the start was cancelled',
+      <Map<String, dynamic>>[
+        {
+          'state': 'failed',
+          'failure': {'code': 'CLONE_CANCELLED'},
+        },
+      ],
+    ),
+    (
+      'its computer lost track of a start whose clone was cancelled',
+      <Map<String, dynamic>>[
+        {'state': 'unconfirmed'},
+        {
+          'revision': 3,
+          'clone': {'phase': 'cancelled'},
+        },
+        {'state': 'unconfirmed'},
+      ],
+    ),
+    (
+      'its computer no longer knows the start',
+      <Map<String, dynamic>>[
+        {'state': 'missing'},
+      ],
+    ),
+  ]) {
+    testWidgets('B wakes and hears $why before it reads the desk: the tab, and '
+        'the agents A added to it, stay', (tester) async {
+      final desk = DeskApi();
+      final (a, ma) = await _desktop(tester, desk, agent: 'a0');
+      final (b, mb) = await _desktop(tester, desk, agent: 'b0');
+      await _sync(tester, a);
+      final tabId = await _startInNewTab(tester, a);
+      await _sync(tester, a);
+      await _sync(tester, b);
+      expect(_order(b, tabId), ['clone']);
+
+      // B sleeps. On A agents join the tab, then the person presses Cancel.
+      for (final id in ['a1', 'a2', 'a3']) {
+        await a.assignAgentToPane(null, 'm', id, swarmId: tabId);
+      }
+      a.machineStates['m']!.nodeOnline = null;
+      unawaited(a.requestClosePane(_cloneTile(a, tabId)!.id));
+      await tester.pump();
+      ma.clones.single.$2.complete({
+        'creationId': ma.clones.single.$1['creationId'],
+        'state': 'failed',
+        'failure': {'code': 'CLONE_CANCELLED'},
+      });
+      await tester.pump();
+      await _sync(tester, a);
+      expect(desk.tab(tabId)!.clones, isEmpty);
+
+      // B wakes: its machine answers before its desk read.
+      for (final answer in answers) {
+        final asked = answer.containsKey('revision') ? mb.watches : mb.statuses;
+        asked.last.$2.complete(answer);
+        await tester.pump();
+        await tester.pump();
+      }
+      await _sync(tester, b);
+      await _sync(tester, a);
+      expect(
+        desk.batches.expand((batch) => batch).map((op) => op['op']),
+        isNot(contains('tab.close')),
+      );
+      for (final app in [a, b]) {
+        expect(_order(app, tabId), ['a1', 'a2', 'a3']);
+      }
+      await _quit(tester, [(a, ma), (b, mb)]);
+    });
+  }
+
+  testWidgets("Cancel on a tab's only tile closes the tab where it was "
+      'pressed; a Cancel from another screen takes the tile alone', (
+    tester,
+  ) async {
+    final desk = DeskApi();
+    final (a, ma) = await _desktop(tester, desk, agent: 'a0');
+    final (b, mb) = await _desktop(tester, desk, agent: 'b0');
+    await _sync(tester, a);
+    final cancelled = {
+      'state': 'failed',
+      'failure': {'code': 'CLONE_CANCELLED'},
+    };
+
+    // Pressed here.
+    final pressed = await _startInNewTab(tester, a);
+    await _sync(tester, a);
+    a.machineStates['m']!.nodeOnline = null;
+    unawaited(a.requestClosePane(_cloneTile(a, pressed)!.id));
+    await tester.pump();
+    ma.clones.last.$2.complete(cancelled);
+    await tester.pump();
+    await _sync(tester, a);
+    expect(desk.tab(pressed), isNull);
+
+    // Pressed on the phone: both Desktops hear it from the machine.
+    final elsewhere = await _startInNewTab(tester, a);
+    await _sync(tester, a);
+    await _sync(tester, b);
+    ma.clones.last.$2.complete(cancelled);
+    mb.statuses.last.$2.complete(cancelled);
+    await tester.pump();
+    await _sync(tester, a);
+    await _sync(tester, b);
+    expect(desk.tab(elsewhere)!.tiles, isEmpty);
+    for (final app in [a, b]) {
+      expect(_order(app, elsewhere), isEmpty);
+    }
+    await _quit(tester, [(a, ma), (b, mb)]);
   });
 
   testWidgets('the clone finishes: A and B both get the agent in the same '
