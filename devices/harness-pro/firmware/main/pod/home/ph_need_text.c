@@ -28,7 +28,9 @@ static int width(const char *t, size_t len)
     return ht_pro_width(FONT, buf);
 }
 
-int ph_need_layout(const char *t, ht_need_line_t *out, int max)
+int ph_need_layout(const char *t, ht_need_line_t *out, int max) { return ph_wrap(t, TEXT_W, out, max); }
+
+int ph_wrap(const char *t, int text_w, ht_need_line_t *out, int max)
 {
     int n = 0;
     size_t pos = 0;
@@ -38,7 +40,7 @@ int ph_need_layout(const char *t, ht_need_line_t *out, int max)
         size_t fit = pos, q = pos;
         for (;;) {   // grow the line a word at a time
             while (t[q] && !is_sp(t[q])) q++;
-            if (q - pos >= HT_TEXT_BYTES || width(t + pos, q - pos) > TEXT_W) break;
+            if (q - pos >= HT_TEXT_BYTES || width(t + pos, q - pos) > text_w) break;
             fit = q;
             while (is_sp(t[q])) q++;
             if (!t[q]) break;
@@ -47,7 +49,7 @@ int ph_need_layout(const char *t, ht_need_line_t *out, int max)
             for (size_t e = pos; t[e];) {
                 size_t next = e + 1;
                 while (t[next] && cont(t[next])) next++;
-                if (next - pos >= HT_TEXT_BYTES || (e > pos && width(t + pos, next - pos) > TEXT_W)) break;
+                if (next - pos >= HT_TEXT_BYTES || (e > pos && width(t + pos, next - pos) > text_w)) break;
                 fit = e = next;
             }
         }

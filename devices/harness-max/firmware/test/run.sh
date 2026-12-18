@@ -118,6 +118,7 @@ cc "${cflags[@]}" -I"$fw/main/app" -I"$pro/main/display" -I"$pro/main" -I"$pro/m
 python3 "$here/test_max_fonts.py"
 python3 "$here/test_max_icons.py"
 python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
+python3 "$here/test_max_hello.py"   # the build turns the voice stream off: no voiceStream in its hello (#5666)
 
 # The coprocessor hold and the board lines, on the Pro's host_esp stubs.
 cc "${cflags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -I"$pro/test/host_esp" -o "$out/test_board_max" \

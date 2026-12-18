@@ -144,13 +144,24 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     cascading.add(parentId)
     try { await closeOrphans(parentId) } finally { cascading.delete(parentId) }
   }
+  /** Whether [parentId] started [s]: by the core's row, else by the ledger, where one started in another tab is all the
+   *  same its starter's (`harness new --tab` gives the core no starter, as a window would open it beside that one, #5656).
+   *  By its latest line, as `parentOf` reads it, and only a starter on this machine, as the core's row names no other. */
+  const startedFrom = (ledger: Ledger, parentId: string, s: RegisteredSession): boolean => {
+    if (s.startedBy !== 'agent') return false
+    if (s.parentAgentId) return s.parentAgentId === parentId
+    const line = ledger.all().findLast((row) => row.child.agentId === s.agentId)
+    return !!line && line.by.agentId === parentId && line.by.machineId === line.child.machineId
+  }
   const closeOrphans = async (parentId: string): Promise<void> => {
+    // Read only for a live harness whose row names no starter, and let go after: the two files are up to 4 MB.
+    const ledger = new Ledger(ledgerPath(core.dataDir))
     for (let attempt = 1; ; attempt++) {
       await refresh()
       const live = core.agents.live()
       // Its starter is back (resumed while this notice was held, or between tries): its harnesses are its again.
       if (live.some((s) => s.agentId === parentId)) return
-      const orphans = live.filter((s) => s.parentAgentId === parentId && s.startedBy === 'agent' && !joined.has(s.agentId))
+      const orphans = live.filter((s) => !joined.has(s.agentId) && startedFrom(ledger, parentId, s))
       const left: Array<[RegisteredSession, AgentCloseResult]> = []
       // One at a time: each close saves a screen and stops a process, and a starter may have several.
       for (const s of orphans) {

@@ -10,6 +10,10 @@ export interface Transcription { transcript: string; fallback: boolean }
 /** `fallback` asks the backend's fallback transcriber instead of its first one. */
 export interface TranscribeOptions { fallback?: boolean }
 
+/** A quiet rest after words shorter than this holds no word: it would spend an upload, and a refusal of it after Done
+ *  would fail the turn and its words with it. */
+export const AFTER_WORDS_MIN_MS = 250
+
 /** Transcribes one segment; `signal` aborts its upload. */
 export type SegmentTranscriber = (pcm: Buffer, signal: AbortSignal, options?: TranscribeOptions) => Promise<Transcription>
 
@@ -28,6 +32,24 @@ export interface SegmentCounts { segments: number; early: number; retries: numbe
 /** How again() ended: the transcriber answered (words or none), failed, ran out of time or was aborted. */
 export type AgainEnd = 'answered' | 'failed' | 'timed out' | 'aborted'
 
+/** A recording's peak, RMS, clip share, whether the gate heard speech, its voice and floor, and its gain in dB. */
+export interface RecordingLevel { peak: number; rms: number; clip: number; heard: boolean; voice: number; floor: number; gain: number }
+
+/** One recording on its way to text, as the cable session drives it: in segments (VoiceSegments) or streamed as it is
+ *  spoken (VoiceStream, #5666). */
+export interface VoiceRecording {
+  push(chunk: Buffer): void
+  finish(): Promise<string>
+  abort(): void
+  level(): RecordingLevel
+  again(ms: number): Promise<{ text: string; end: AgainEnd }> | undefined
+  counts(): SegmentCounts
+}
+
+/** The rate a recording is read at: the backend's WAV range, which also bounds the segment count whatever rate the dial
+ *  states. */
+export const recordingRate = (rate: number): number => Math.floor(Math.min(48_000, Math.max(8_000, rate)))
+
 interface Segment { pcm: Buffer; retry: boolean }
 interface Attempt { controller: AbortController; timeout: unknown }
 
@@ -38,13 +60,17 @@ interface Attempt { controller: AbortController; timeout: unknown }
  * misses that wait below about 3 Mbps uplink. Uploaded a segment at a time as it arrives, at most one segment in
  * flight and the tail are left at Done.
  */
-export class VoiceSegments {
+export class VoiceSegments implements VoiceRecording {
   /** Samples in a segment, where the cut window starts, and in a 20 ms frame; bytes in a second. */
   private readonly segmentSamples: number
   private readonly windowStart: number
   private readonly frameSamples: number
   private readonly secondBytes: number
   private readonly lang: string
+  /** The rest of a recording whose words were heard (a stream's takeover, voiceStream.ts): a short quiet one is sent too,
+   *  from AFTER_WORDS_MIN_MS. */
+  private readonly afterWords: boolean
+  private readonly afterWordsBytes: number
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly runningLevel: VoiceLevel
@@ -69,9 +95,8 @@ export class VoiceSegments {
   /** Its answer offered the backend's fallback transcriber. */
   private offered = false
 
-  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {
-    // The backend's WAV range; it also bounds the segment count whatever rate the dial states.
-    const rate = Math.floor(Math.min(48_000, Math.max(8_000, options.rate)))
+  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean }) {
+    const rate = recordingRate(options.rate)
     this.segmentSamples = 60 * rate
     this.windowStart = 55 * rate
     this.frameSamples = Math.floor(rate / 50)
@@ -79,6 +104,8 @@ export class VoiceSegments {
     this.runningLevel = new VoiceLevel(rate)
     this.frameLevels = new FrameLevels(this.frameSamples)
     this.lang = options.lang
+    this.afterWords = options.afterWords === true
+    this.afterWordsBytes = Math.floor(rate * AFTER_WORDS_MIN_MS / 1000) * 2
     this.transcribe = options.transcribe
     this.timer = options.timer
   }
@@ -118,7 +145,7 @@ export class VoiceSegments {
   /** Complete once finish() has been called: the whole recording's peak, RMS and share of samples at full scale and
    *  whether the dial's gate heard speech in it, as the dial sent it; its voice and floor over 20 ms frames
    *  (voiceGain.ts); and the largest gain a segment went up with, in dB. */
-  level(): { peak: number; rms: number; clip: number; heard: boolean; voice: number; floor: number; gain: number } {
+  level(): RecordingLevel {
     return { ...this.runningLevel.read(), ...voiceOf(this.frameLevels), gain: decibels(this.gain) }
   }
 
@@ -183,7 +210,8 @@ export class VoiceSegments {
     this.frameLevels.merge(levels)
     // The tail of a recording no segment was cut from is all of it: under a second with no speech by the dial's gate, it
     // is a press with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
-    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard) {
+    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard &&
+      !(this.afterWords && pcm.length >= this.afterWordsBytes)) {
       return this.next()
     }
     const gain = gainFor(levels)

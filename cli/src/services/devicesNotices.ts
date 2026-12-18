@@ -112,7 +112,10 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
       if (from === null) return NOT_ALLOWED
       const frame = parseNoticePost(payload, from)
       if ('refused' in frame) return refused(frame.refused, BAD_REQUEST)
-      return frame.kind === 'sync' ? { ok: true, ...deps.synced(from, frame) } : { ...deps.posted(from, frame) }
+      if (frame.kind !== 'sync') return { ...deps.posted(from, frame) }
+      // Its receipt, so a real check sees both ends of a sync (#5597): a dial host sends one a minute at most.
+      deps.log('[device] notice · sync · answered')
+      return { ok: true, ...deps.synced(from, frame) }
     }),
     notice_answer: (payload, asker) => whenSelf(async () => {
       const from = senderOf(asker)

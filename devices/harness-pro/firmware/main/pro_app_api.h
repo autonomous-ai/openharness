@@ -130,6 +130,13 @@ void pro_app_needs_text(const char *id, const char *text);
 // `clarify.result`: id 1..15 B, request 1..23 B. message NULL: none, or one too long for the page's line (120 B).
 void pro_app_clarify_result(const char *id, const char *request, bool ok, const char *message);
 
+// ---- the two asks (#5643, cable.md) ----
+// Whether the welcome lists `ask`: the pet's hold opens Status and Needs me (pod_ui_asks_on). Called on every welcome,
+// a keepalive one too.
+void pro_app_asks_on(bool on);
+// `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
+void pro_app_ask_done(const char *agent, const char *ask, bool ok);
+
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----
 // A `clock` frame, checked whole: epoch_s is UTC seconds, offset_min is -720..840 minutes east of UTC.
 void pro_app_wall(uint32_t epoch_s, int offset_min);
@@ -149,7 +156,18 @@ enum { PRO_VOICE_OK = 0, PRO_VOICE_ERROR = 1 };
 // The reply to the recording pro_cable_voice_begin started (a reply for another upload id is dropped).
 // PRO_VOICE_OK: `text` is the agent id it was routed to ("" if none). pro_cable already sent voice.confirm when the
 // daemon asked for one. PRO_VOICE_ERROR: `text` is the daemon's message ("" if none). Either ends the voice state.
-void pro_app_voice_result(int kind, const char *text);
+// `upload_id`: the reply's (NULL: none named). One that names another recording than the one opened last is dropped:
+// the cable holds the last turn's id until the next voice.begin goes out, and that turn's late reply must not end the next.
+void pro_app_voice_result(int kind, const char *text, const char *upload_id);
+// The words of the open turn for Talk (#5666), checked by pro_cable: whole UTF-8 (cut at the last whole character before
+// a bad byte), every control byte a space, the newest PRO_WORDS_MAX - 1 bytes from a word's start, and `stable` (the
+// confirmed bytes, drawn in ink) on a character's start within it. voice.partial: n >= 1, PRO_WORDS_LIVE, or
+// PRO_WORDS_BATCH once the stream failed and the batch path finishes the turn. voice.transcript with text: n 0,
+// PRO_WORDS_FINAL, all confirmed, just before its pro_app_voice_result. `upload_id`: the frame's (NULL: none named), the
+// cable's open one; only the Talk that opened that upload draws them.
+enum { PRO_WORDS_LIVE, PRO_WORDS_BATCH, PRO_WORDS_FINAL };
+#define PRO_WORDS_MAX 512
+void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state);
 
 // ---- machines ----
 // The machine list as applied (after `machines.end` or a `machine.updated` that changed a row), only when it

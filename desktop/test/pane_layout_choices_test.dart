@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/pane_layout_store.dart';
 import 'package:harness/state/pane_preset.dart';
 
@@ -56,7 +56,7 @@ void main() {
   test(
     'every pane count offers distinct arrangements, not automatic aliases',
     () {
-      for (var count = 2; count <= AppNotifier.maxPanes; count++) {
+      for (var count = 2; count <= deskMaxPanes; count++) {
         final seen = <String, PanePreset>{};
         final labels = <String>{};
         for (final preset in PanePreset.forCount(count)) {
@@ -75,7 +75,12 @@ void main() {
           expect(preset, isNot(PanePreset.splitLong));
           seen[key] = preset;
         }
-        expect(seen.length, inInclusiveRange(2, 6), reason: '$count panes');
+        // Past 20 the one grid shape is Main left (#5612); List is the other.
+        expect(
+          seen.length,
+          count <= deskMaxArrangedTiles ? inInclusiveRange(2, 6) : 1,
+          reason: '$count panes',
+        );
       }
     },
   );
@@ -83,7 +88,7 @@ void main() {
   test(
     'every offered arrangement fills the canvas with nonoverlapping panes',
     () {
-      for (var count = 2; count <= AppNotifier.maxPanes; count++) {
+      for (var count = 2; count <= deskMaxPanes; count++) {
         for (final preset in PanePreset.forCount(count)) {
           final tiles = preset.tilesFor(count);
           final reason = '$count panes: ${preset.id}';

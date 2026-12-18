@@ -116,11 +116,38 @@ describe('the ledger of who started which harness', () => {
     expect(ledger.all().map((r) => r.child.agentId)).toEqual(['x', 'k1', 'k2'])
   })
 
+  it('keeps a start pending while its line names no creation, until the one that does (#5656)', () => {
+    const ledger = fresh()
+    const lead = { machineId: 'm', agentId: 'lead' }
+    ledger.append({ at: 10, depth: 1, by: { ...lead, name: 'lead', engine: 'claude' }, creation: { machineId: 'm', creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' } })
+    // Another's verb saw it made: whose it is, and its depth, while its tab is still its starter's to add it to.
+    for (let i = 0; i < 2; i++) ledger.record(row('lead', 'k1'))
+    expect(ledger.all()).toHaveLength(1)
+    expect(ledger.pendingOf(lead, 10)).toHaveLength(1)
+    for (let i = 0; i < 2; i++) ledger.record({ ...row('lead', 'k1'), child: { machineId: 'm', agentId: 'k1', name: 'cx', creationId: 'c1' } })
+    expect(ledger.all()).toHaveLength(2)
+    expect(ledger.pendingOf(lead, 10)).toEqual([])
+    expect(ledger.childrenOf(lead)).toMatchObject([{ child: { agentId: 'k1', creationId: 'c1' } }])
+  })
+
   it('checks every pending line it reads', () => {
     const line = { at: 1, depth: 1, by: { machineId: 'm', agentId: 'a' }, creation: { machineId: 'm', creationId: 'c' } }
     expect(parsePending(JSON.stringify(line))).toEqual({ at: 1, depth: 1, by: { machineId: 'm', agentId: 'a', name: '', engine: '' }, creation: { machineId: 'm', creationId: 'c', name: '', engine: '' } })
     for (const bad of ['', 'null', JSON.stringify({ ...line, depth: 0 }), JSON.stringify({ ...line, creation: { machineId: 'm' } }), JSON.stringify({ ...line, creation: undefined })]) {
       expect(parsePending(bad), bad).toBeNull()
+    }
+  })
+
+  // A tab's id is sent to the desk: one it would not take is dropped, and who asked for the harness is still known.
+  it('keeps the tab a harness was asked for in, and drops an id no tab has, never the line (#5656)', () => {
+    const ledger = fresh()
+    const line = (creationId: string, tabId: unknown) => ({ at: 10, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' },
+      creation: { machineId: 'm', creationId, name: 'cx', engine: 'codex', tabId } }) as Pending
+    ledger.append(line('c1', 't-solo'))
+    expect(ledger.pendingOf(null, 10)).toEqual([line('c1', 't-solo')])
+    for (const bad of ['', 'a/b', 'x'.repeat(65), 't-solo\n', 7, null]) {
+      const read = parsePending(JSON.stringify(line('c2', bad)))
+      expect(read?.creation, String(bad)).toEqual({ machineId: 'm', creationId: 'c2', name: 'cx', engine: 'codex' })
     }
   })
 })

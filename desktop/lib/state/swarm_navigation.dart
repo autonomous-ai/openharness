@@ -1158,8 +1158,8 @@ Future<bool> _activateSwarmSearchSelection(
 
 /// Whether [count] harnesses fit in a tab of their own with [separateTab]
 /// ([AppNotifier.harnessRoom]); into [target], [_requireRoom]. The desk drops
-/// a `pane.add` past a tab's 20 harnesses without a word, so a selection that
-/// does not fit is refused whole, before any is added.
+/// a `pane.add` past a tab's `deskMaxPanes` harnesses without a word, so a
+/// selection that does not fit is refused whole, before any is added.
 bool _fits(AppNotifier app, Swarm target, int count, bool separateTab) {
   if (separateTab) return count <= app.harnessRoom(null);
   _requireRoom(app, target, count);
@@ -1194,8 +1194,8 @@ bool canOpenSwarmGroup(
   required String destinationSwarmId,
 }) =>
     // With no tab cap a group always has somewhere to open; only its size is
-    // bounded, by what a new tab takes (the desk's 20 while it is joined). A
-    // group whose tab is already open is selected there, whatever its size.
+    // bounded, by what a new tab takes (`deskMaxPanes`). A group whose tab is
+    // already open is selected there, whatever its size.
     destination.isGroup &&
     (destination.members.length <= app.harnessRoom(null) ||
         _matchingGroupSwarm(app, destination) != null);

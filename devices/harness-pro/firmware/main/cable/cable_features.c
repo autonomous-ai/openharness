@@ -18,6 +18,7 @@ uint32_t cable_features_parse(const cJSON *welcome)
         if (!strcmp(item->valuestring, "needs")) result |= CABLE_FEATURE_NEEDS;
         if (!strcmp(item->valuestring, "needsText")) result |= CABLE_FEATURE_NEEDS_TEXT;
         if (!strcmp(item->valuestring, "needsIgnore")) result |= CABLE_FEATURE_NEEDS_IGNORE;
+        if (!strcmp(item->valuestring, "ask")) result |= CABLE_FEATURE_ASK;
     }
     return result;
 }

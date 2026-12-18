@@ -126,6 +126,17 @@ describe('the devices in their own process', () => {
     expect(gone).toHaveBeenCalledTimes(2)
   })
 
+  it('run what the devices registered for a core that connects, each time one does (#5597)', () => {
+    const f = setup()
+    const connected = vi.fn()
+    f.deps().onCoreConnected!(connected)
+    expect(connected).not.toHaveBeenCalled()
+    f.connect()
+    f.options().onDisconnected!()
+    f.connect()
+    expect(connected).toHaveBeenCalledTimes(2)
+  })
+
   it('run the devices and their link as the master starts them', () => {
     runDevicesService({ dataDir: '/data', socketPath: '/sock', machineId: 'c', token: 't' })
     expect(real.started).toHaveLength(1)

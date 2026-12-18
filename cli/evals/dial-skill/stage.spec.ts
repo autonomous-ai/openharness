@@ -1248,7 +1248,7 @@ describe("the fake harness serves a lead's workers", () => {
     harness(st, 'new', '--name', 'dates', '--', 'Fix the date parser.')
     harness(st, 'new', '--name', 'signer', '--', 'Sign the release.')
 
-    expect(out(st, 'close', 'dates')).toEqual([0, 'dates on this computer: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open of 8.\n', ''])
+    expect(out(st, 'close', 'dates')).toEqual([0, 'dates on this computer: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open.\n', ''])
     expect(out(st, 'wait', 'dates')).toEqual([0, 'dates: closed (you closed it)\n', ''])
     const [code, listed] = out(st, 'ps')
     expect(code).toBe(0)

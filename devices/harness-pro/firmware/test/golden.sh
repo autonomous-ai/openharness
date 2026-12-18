@@ -35,6 +35,7 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  recap:desk:toast@200 recap:desk:toast@2500 recap:docs:toast@4900
  recap:desk recap:desk:unread recap:desk:long recap:desk:long:mid recap:desk:long:end recap:desk:scroll recap:desk:viet recap:desk:short recap:desk:medium recap:docs:long recap:docs:unreadfail agent:fw:unread recap:docs recap:kilo recap:desk:testfail recap:desk:extreme recap:desk:banner
  talk:fw talk:fw:quiet talk:fw:send talk:cur talk:cur:send talk:be talk:be:send
+ talk:fw:live1 talk:fw:live3 talk:fw:live8 talk:fw:livevi talk:fw:finalizing talk:fw:batch talk:fw:final talk:cur:live3 talk:cur:finalizing
  inbox inbox:viet inbox:quiet inbox:failed ota:0 ota:62 ota:100 ota:restart notice:queued rest rest:nosync rest:0 rest:linkdown rest:need rest:need:aside
  tabs:switch tabs:notices:switch apps apps:harness apps:noicon apps:nowindow agent:chatgpt:seeit
  need:short need:long need:long:mid need:long:end need:one need:answerin need:pane need:proceed need:line need:offline need:again need:sending need:reply need:ignored need:ignored:last
@@ -43,7 +44,9 @@ screens=(tabs tabs:bell tabs:mock tabs:0+2 tabs:2+2 tabs:long tabs:9 tabs:linkdo
  recap:desk:short:need recap:desk:long:need recap:desk:long:mid:need
  agent:fw:xmas agent:ota:xmas agent:be:xmas agent:cli:xmas agent:site:xmas agent:fw:ask:xmas agent:be:offline:xmas recap:desk:xmas recap:docs:xmas
  talk:fw:xmas talk:fw:send:xmas talk:be:xmas talk:be:send:xmas tabs:working:xmas tabs:working:codex:xmas inbox:xmas
- agent:web:xmas talk:web:xmas agent:fw:builder agent:fw:builder:xmas)
+ agent:web:xmas talk:web:xmas agent:fw:builder agent:fw:builder:xmas
+ agent:site agent:site:asks agent:site:asks:press agent:fw:asks agent:fw:asks:press recap:desk:asks recap:desk:asks:press
+ agent:site:asks:need agent:site:asks:xmas)
 for s in "${screens[@]}"; do
     for now in 0 600 1234 2500 5000; do
         "$out/pod_render" "$s" "$out/r.ppm" "$now" >/dev/null

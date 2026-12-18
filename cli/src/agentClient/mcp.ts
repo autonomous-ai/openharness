@@ -15,7 +15,7 @@ import { isAbsolute, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { VERSION } from '../version.js'
 import { AGENT_SESSION_ENV } from './model.js'
-import { EXIT, SPAWN_LIMITS, VIA_MCP_ENV } from './commands.js'
+import { EXIT, VIA_MCP_ENV } from './commands.js'
 import { ENGINES, TERMINAL_ENGINE } from '../engines/types.js'
 import { AGENT_SETTING_NAMES, PERSON_SAID_YES } from '../lib/agentSettings.js'
 
@@ -29,7 +29,7 @@ Every harness spends the person's tokens. Start one (harness_start) only for wor
 
 Call harness_whoami first: it says whether you may start harnesses now. Then list (harness_list), search what was already said or decided (harness_search), and see the machines you may run on (harness_machines). Put everything in the task. More work for a harness you started goes by harness_tell, once you have read its answer, while the person allows it; a message to a harness of your account by harness_send, while Agent Messages are on; otherwise start a new harness with the fuller task. Never give work to, or close, a harness you did not start: those are the person's.
 
-Name every harness. Then wait for it (harness_wait), read its answer (harness_read), and close it once you have its answer (harness_close). At most ${SPAWN_LIMITS.livePerHarness} of yours at once, and a harness another agent started may not start harnesses itself. Never ask a harness to publish, deploy, delete or push.
+Name every harness. Then wait for it (harness_wait), read its answer (harness_read), and close it once you have its answer (harness_close). A harness another agent started may not start harnesses itself. Never ask a harness to publish, deploy, delete or push.
 
 Each answer ends with Next: the call to make next. A refusal is final: do not retry it; tell the person, or do the work yourself. One that says a setting is off is the person's to give: ask them with your tool for asking them, or in your reply, and only after their yes turn it on (harness_settings with person_said_yes), then try again. Never answer it for them.`
 
@@ -98,6 +98,7 @@ export const TOOLS: Tool[] = [
       agent: { type: 'string', enum: [...STARTABLE_AGENTS], description: 'The agent to run: Claude Code (default), Codex, or another harness engine (opencode, pi, cursor, …).' },
       machine: { type: 'string', description: 'Another of the person\'s machines, by name, to run it there.' },
       model: { type: 'string', description: 'The model it launches with, as the agent names it (haiku, opus, gpt-5.4-mini); its own default when left out.' },
+      tab: { type: 'string', description: 'The tab to open it in, by its name or the start of its id. Left out: beside you.' },
     }, ['task', 'name']),
     // Starting a harness only adds one, on the person's own machines. Said so, Codex runs it without asking: a tool
     // that says nothing counts as destructive and open-world there, so `codex exec` refused every start ("MCP tool
@@ -111,7 +112,8 @@ export const TOOLS: Tool[] = [
       // (a clean VM, CLI 0.3.75, 2026-10-11). Both given, `harness new` says to name one.
       const folder = str(a.folder), project = str(a.project)
       const where = folder ? [isAbsolute(folder) || folder.startsWith('~') ? folder : resolve(cwd, folder)] : []
-      return ['new', str(a.agent) || 'claude', ...(str(a.machine) ? ['--machine', str(a.machine)] : []), ...(str(a.model) ? ['--model', str(a.model)] : []), ...where,
+      return ['new', str(a.agent) || 'claude', ...(str(a.machine) ? ['--machine', str(a.machine)] : []), ...(str(a.model) ? ['--model', str(a.model)] : []),
+        ...(str(a.tab) ? ['--tab', str(a.tab)] : []), ...where,
         ...(project || !folder ? ['--new', ...(project ? [project] : [])] : []),
         '--name', str(a.name), '--task', typeof a.task === 'string' ? a.task : '']
     },
@@ -233,7 +235,8 @@ export async function answer(message: Message, deps: McpDeps, state: { client?: 
         deps.run(['whoami'], callerEnv(deps, state.client)).catch(() => null),
         new Promise<null>((done) => { timer = setTimeout(() => done(null), deps.whoamiMs ?? 5_000); timer.unref?.() }),
       ]).finally(() => clearTimeout(timer))
-      const now = here && here.code === EXIT.ok && here.out.trim() ? `Right now:\n${here.out.trim()}\n\n` : ''
+      // What it says beside its answer too (a harness that is not in its tab, #5656): said once, it is lost if not here.
+      const now = here && here.code === EXIT.ok && here.out.trim() ? `Right now:\n${textOf(here)}\n\n` : ''
       return reply({
         protocolVersion: (PROTOCOL_VERSIONS as readonly string[]).includes(asked) ? asked : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
@@ -278,10 +281,13 @@ export function agentOfClient(client: string): string {
   return name.replace(/[^\w.-]+/g, '-').replace(/_/g, '-').slice(0, 40) || 'mcp-client'
 }
 
+/** What a verb printed: its answer, then what it says beside it. */
+const textOf = (ran: Ran): string => [ran.out.trim(), ran.err.trim()].filter(Boolean).join('\n')
+
 /** A verb's exit as a tool's result: its text, and an error only when it failed. Waiting that ends on the person, a
  *  stop or the clock is an answer, not a failure. */
 export function result(tool: string, ran: Ran): { content: Array<{ type: 'text'; text: string }>; isError?: boolean } {
-  const text = [ran.out.trim(), ran.err.trim()].filter(Boolean).join('\n')
+  const text = textOf(ran)
   if (tool === 'harness_wait' && ran.code === EXIT.timeout) {
     return { content: [{ type: 'text', text: `${text ? `${text}\n` : ''}Still working. Call harness_wait again to keep waiting.` }] }
   }

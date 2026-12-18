@@ -310,12 +310,14 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
             n->talk_prev = f->view;
             f->view = POD_V_TALK;
             n->talk_started_ms = now_ms;
+            memset(&n->live, 0, sizeof n->live);   // a new turn: no words yet
             return out_fx(POD_FX_VOICE_BEGIN, f->agent);
         }
         if (f->view == POD_V_TALK) {
             if (n->sending) break;   // already sent: no second recording
             n->sending = true;       // stay on the voice screen; pod_nav_flip_recaps releases it
             n->sent_seen = false;
+            n->asked = false;
             n->send_started_ms = now_ms;
             set_id(n->sent_agent, f->agent);
             return out_fx(POD_FX_VOICE_END, f->agent);
@@ -393,6 +395,8 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
     case POD_A_NEED_SEND:
     case POD_A_RECAP_TEXT:
     case POD_A_NEED_BAND:
+    case POD_A_PET:
+    case POD_A_ASK:
         break;
     }
     return out_none();
@@ -413,9 +417,53 @@ void pod_nav_talk_over(pod_nav_t *n) {
     f->view = n->talk_prev == POD_V_RECAP ? POD_V_RECAP : POD_V_AGENT;
 }
 
+void pod_nav_ask_sent(pod_nav_t *n, uint32_t now_ms) {
+    if (!n->depth) return;
+    pod_frame_t *f = &n->stack[n->depth - 1];
+    if (f->view != POD_V_AGENT && f->view != POD_V_RECAP) return;
+    n->talk_prev = f->view;
+    f->view = POD_V_TALK;
+    n->sending = n->asked = true;
+    n->sent_seen = false;
+    memset(&n->live, 0, sizeof n->live);   // no voice: the last Talk's words never show on it (#5666)
+    n->talk_started_ms = n->send_started_ms = now_ms;
+    set_id(n->sent_agent, f->agent);
+}
+
 void pod_nav_unsend(pod_nav_t *n) {
     n->sent_agent[0] = 0;
     pod_nav_talk_over(n);
+}
+
+static bool talk_on_top(const pod_nav_t *n) { return n->depth && n->stack[n->depth - 1].view == POD_V_TALK; }
+
+void pod_nav_live_bind(pod_nav_t *n, const char *upload) {
+    if (talk_on_top(n)) pod_copy_str(n->live.upload, sizeof n->live.upload, upload);
+}
+
+static bool live_upload(const pod_live_t *l, const char *upload) { return l->upload[0] && upload && !strcmp(upload, l->upload); }
+
+bool pod_nav_live(pod_nav_t *n, const char *upload, uint32_t seq, const char *text, int stable, bool batch) {
+    pod_live_t *l = &n->live;
+    if (!talk_on_top(n) || !live_upload(l, upload) || l->final || seq <= l->n || !text) return false;
+    if (!text[0] && !l->text[0]) return false;   // no words yet (a stream that never opened says batch with none): today's screen
+    pod_copy_str(l->text, sizeof l->text, text);
+    const size_t len = strlen(l->text);
+    l->stable = (uint16_t)(stable < 0 ? 0 : (size_t)stable > len ? len : (size_t)stable);
+    l->n = seq;
+    l->batch = batch;
+    return true;
+}
+
+bool pod_nav_live_final(pod_nav_t *n, const char *upload, const char *text, uint32_t now_ms) {
+    pod_live_t *l = &n->live;
+    if (!talk_on_top(n) || !l->n || l->final || !text || (upload && !live_upload(l, upload))) return false;
+    pod_copy_str(l->text, sizeof l->text, text);
+    l->stable = (uint16_t)strlen(l->text);
+    l->batch = false;
+    l->final = true;
+    l->final_ms = now_ms;
+    return true;
 }
 
 // While sending, TALK is released once the send is done and the agent's turn has really begun: Working and not the
@@ -424,6 +472,8 @@ void pod_nav_unsend(pod_nav_t *n) {
 static void release_send(pod_nav_t *n, const pod_model_t *m, pod_frame_t *f) {
     const pod_agent_t *a = pod_model_find(m, n->sent_agent);
     if (a && a->sent) n->sent_seen = true;
+    // The final words show POD_LIVE_FINAL_MS first: what the person last reads is what the agent got (#5666).
+    if (n->live.final && (int32_t)(m->clock_ms - n->live.final_ms) < (int32_t)POD_LIVE_FINAL_MS) return;
     bool turn = a && a->state == POD_WORKING && !a->sent && (n->sent_seen || (int32_t)(a->since_ms - n->send_started_ms) >= 0);
     if (turn || !a || (int32_t)(m->clock_ms - n->send_started_ms) >= (int32_t)POD_SENT_WAIT_MS) {
         n->sending = false;

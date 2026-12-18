@@ -39,11 +39,12 @@ export interface Started {
   depth: number
 }
 
-/** A harness asked for that has not started yet: its creation on [creation.machineId], and the name it was given. */
+/** A harness asked for that has not started yet: its creation on [creation.machineId], the name it was given, and the
+ *  desk tab it opens in once it has started, when `--tab` named one (#5656). */
 export interface Pending {
   at: number
   by: Starter
-  creation: { machineId: string; creationId: string; name: string; engine: string }
+  creation: { machineId: string; creationId: string; name: string; engine: string; tabId?: string }
   depth: number
 }
 
@@ -91,6 +92,9 @@ const member = (v: unknown): v is LedgerMember => {
   return !!m && typeof m.machineId === 'string' && !!m.machineId && typeof m.agentId === 'string' && !!m.agentId
 }
 
+/** A desk tab's id as the backend takes it: the file can be written by any process of this user. */
+const TAB_ID = /^[A-Za-z0-9_-]{1,64}$/
+
 const starter = (by: Record<string, unknown>): Starter => ({ machineId: by.machineId as string, agentId: by.agentId as string,
   name: String(by.name ?? ''), engine: String(by.engine ?? '') })
 
@@ -119,7 +123,8 @@ export function parsePending(line: string): Pending | null {
   return {
     at: v.at,
     by: starter(by),
-    creation: { machineId: creation.machineId, creationId: creation.creationId, name: String(creation.name ?? ''), engine: String(creation.engine ?? '') },
+    creation: { machineId: creation.machineId, creationId: creation.creationId, name: String(creation.name ?? ''), engine: String(creation.engine ?? ''),
+      ...(typeof creation.tabId === 'string' && TAB_ID.test(creation.tabId) ? { tabId: creation.tabId } : {}) },
     depth: v.depth,
   }
 }
@@ -227,14 +232,24 @@ export class Ledger {
   }
 
   /** Appends [row] unless [row.child] already has its line: a harness asked for and started later is recorded by
-   *  whichever of the agent's verbs sees it made first, and two at once would each count it toward the limits. */
+   *  whichever of the agent's verbs sees it made first, and two at once would each count it toward the limits. A line
+   *  that names no creation is completed by one that does: its start was still pending (`pendingOf`), as its tab was left
+   *  to who asked for it (agentClient/commands.ts `startedOfAnother`, #5656). */
   record(row: Started): void {
-    if (!this.parentOf(row.child)) this.append(row)
+    const kept = this.parentOf(row.child)
+    if (!kept || (row.child.creationId && !kept.child.creationId)) this.append(row)
   }
 
   /** The line that says who started [m], or null when the person did. */
   parentOf(m: LedgerMember): Started | null {
     return this.all().findLast((row) => same(row.child, m)) ?? null
+  }
+
+  /** The line of the harness [asked] became that names no creation yet (`record`), or null: written from the pending
+   *  line, it has its time and starter. */
+  madeOf(asked: Pending): Started | null {
+    return this.all().findLast((row) => !row.child.creationId && row.at === asked.at && same(row.by, asked.by)
+      && row.child.machineId === asked.creation.machineId) ?? null
   }
 
   /** The harnesses [m] started, newest last. */

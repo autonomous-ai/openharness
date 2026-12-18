@@ -32,6 +32,7 @@ code = r'''
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,6 +114,8 @@ const char *esp_err_to_name(esp_err_t code) { (void)code; return "?"; }
 uint32_t pro_cable_seq_gaps(void) { return 0; }
 // What pro_app said last of a wake (#5473): the "glass: lit in" line, as the Pro logs it.
 static char LIT_LINE[96], LOAD_LINE[200];
+// The asks' lines (#5643), in order, the level's "W: " included.
+static struct { int n; char line[8][64]; } LOGS;
 void host_esp_logi(const char *tag, const char *fmt, ...)
 {
     (void)tag;
@@ -123,6 +126,7 @@ void host_esp_logi(const char *tag, const char *fmt, ...)
     va_end(args);
     if (!strncmp(line, "glass: lit in ", 14)) snprintf(LIT_LINE, sizeof LIT_LINE, "%s", line);
     if (!strncmp(line, "load ", 5)) snprintf(LOAD_LINE, sizeof LOAD_LINE, "%s", line);
+    if (strstr(line, "ask") && LOGS.n < 8) snprintf(LOGS.line[LOGS.n++], sizeof LOGS.line[0], "%s", line);
 }
 // The render task is kept, not run: render_runs() turns its loop a given number of times on the test's clock.
 static TaskFunction_t RENDER_TASK;
@@ -189,7 +193,7 @@ static struct {   // what the last contact (or call) made the app send
     bool abort_was_pending, open_swipe;
     char open_id[ID_MAX], pick_app[CABLE_APP_ID_MAX];
 } R;
-static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], reply[16]; } V;
+static struct { bool open, pending, waiting, hold_pending, refuse; int lost; char agent[ID_MAX], reply[16], upload[24]; } V;
 static struct { int n, offset[64]; uint32_t request[64]; bool ok, supported; } LIB = {.ok = true, .supported = true};
 static struct { int n; ht_scroll_phase_t phase[64]; int dy[64], v[64]; } SC;
 
@@ -247,6 +251,15 @@ bool pro_cable_clarify(const char *id, const char *request) {
     if (CL.answer) pro_app_clarify_result(id, request, true, NULL);
     return !CL.fail;
 }
+// The pet's asks sent (#5643), in order; `fail`: the next does not go.
+static struct { int n; bool fail; char agent[ID_MAX], ask[8]; } AK;
+bool pro_cable_ask(const char *agent, const char *ask) {
+    CHECK(LOCK_DEPTH == 0);
+    AK.n++;
+    snprintf(AK.agent, sizeof AK.agent, "%s", agent);
+    snprintf(AK.ask, sizeof AK.ask, "%s", ask);
+    return !AK.fail;
+}
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
@@ -254,8 +267,9 @@ void cable_link_sender_max_take(uint32_t max_us[CABLE_SENDERS]) { memset(max_us,
 uint32_t cable_link_send_max_take(void) { return 0; }
 void pro_cable_counters(uint32_t *bad, uint32_t *unknown) { *bad = 0; *unknown = 0; }
 static bool GATE_IN_BEGIN;   // the race: an offer's gate lands while a voice start is between its gate check and its begin
-void pro_voice_begin(const char *agent, const char *reply) {
+void pro_voice_begin(const char *agent, const char *reply, const char *upload) {
     CHECK(LOCK_DEPTH == 0);
+    snprintf(V.upload, sizeof V.upload, "%s", upload ? upload : "");
     if (GATE_IN_BEGIN) (void)pro_app_begin_update_gate();
     R.begins++;
     if (V.refuse) return;
@@ -391,6 +405,8 @@ static void setup(void) {
     memset(&R, 0, sizeof R);
     memset(&SC, 0, sizeof SC);
     memset(&IG, 0, sizeof IG);
+    memset(&AK, 0, sizeof AK);
+    memset(&LOGS, 0, sizeof LOGS);
     LIB.n = 0; LIB.ok = true; LIB.supported = true;
     pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Bravo", "codex", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0}};
     pod_ui_roster(&U, rows, 3);
@@ -1868,11 +1884,11 @@ static void pro_app_test_voice_gate(void) {
 static void pro_app_test_voice_paths(void) {
     to_talk();
     CHECK(top() == POD_V_TALK && V.open);
-    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that");
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);
     CHECK(!V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Didn't catch that"));
     // A reply nobody waits for changes nothing
     pro_app_notice("x"); U.notice_on = false;
-    pro_app_voice_result(PRO_VOICE_ERROR, "stale");
+    pro_app_voice_result(PRO_VOICE_ERROR, "stale", NULL);
     CHECK(!U.notice_on);
     // A refused recorder: Talk is left, a notice says so
     setup();
@@ -1898,6 +1914,98 @@ static void pro_app_test_voice_paths(void) {
     V.waiting = true;                                          // the 600 s cap stopped and sent it
     pro_app_tick();
     CHECK(!pod_ui_talking(&U) && top() == POD_V_AGENT);
+}
+
+// The words while you speak (#5666), through pro_app on the fake clock: voice.partial's words reach Talk only, the stop tap
+// turns them all ink with the dots, voice.transcript's words show in ink POD_LIVE_FINAL_MS, then the sent scene (or the
+// agent, once its turn has begun).
+static int word_runs(unsigned rgb) {   // ph_rg_36 rows under the pet
+    int n = 0;
+    for (int i = 0; i < S.count; i++) n += S.runs[i].pro_kind == 1 && S.runs[i].y >= 200 && S.runs[i].fg == ht_rgb(rgb);
+    return n;
+}
+static void voice_words_then_sent(void) {
+    for (int turn_begins = 0; turn_begins < 2; turn_begins++) {
+        setup();
+        tap(POD_A_OPEN_TAB, 0);
+        tap(POD_A_OPEN_AGENT, 0);
+        pro_app_voice_words("", 1, "Open", 0, PRO_WORDS_LIVE);   // not on Talk: dropped
+        CHECK(U.nav.live.n == 0);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+        char up[24];
+        snprintf(up, sizeof up, "%s", V.upload);
+        CHECK(strlen(up) == 16 && !strcmp(U.nav.live.upload, up));   // the recording's id is the one its Talk opened with
+        CHECK(word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);   // listening, as today, until the first words
+        pro_app_voice_words(up, 1, "", 0, PRO_WORDS_BATCH);           // no words yet (a stream that never opened): no change
+        render();
+        CHECK(U.nav.live.n == 0 && word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);
+        pro_app_voice_words(up, 1, "Open a new pull request", 10, PRO_WORDS_LIVE);
+        render();
+        CHECK(word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 1);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+        pro_app_voice_words(up, 2, "Open a new pull request for", 10, PRO_WORDS_LIVE);   // finalizing: the flush still comes
+        render();
+        CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 1 && word_runs(PH_MUTED) == 0);
+        const uint32_t at = now;
+        pro_app_voice_words(up, 0, "Open a new pull request for the login.", 38, PRO_WORDS_FINAL);
+        pro_app_voice_result(PRO_VOICE_OK, "a1", NULL);
+        if (turn_begins) pro_app_turn("a1", "started", "Reading", 0);   // at once: the words still show first
+        now = at + POD_LIVE_FINAL_MS - 1;
+        render();
+        CHECK(top() == POD_V_TALK && word_runs(PH_INK) == 2 && word_runs(PH_MUTED) == 0);   // "login." on a row of its own
+        CHECK(pod_view_next_ms(&U.nav, &U.model, now) == 1);   // the render wakes for the sent scene on time
+        now = at + POD_LIVE_FINAL_MS;
+        render();
+        if (turn_begins) CHECK(top() == POD_V_AGENT && !pod_ui_talking(&U));
+        else CHECK(top() == POD_V_TALK && U.nav.sending && word_runs(PH_INK) == 0 && word_runs(PH_MUTED) == 0);   // today's sent scene
+    }
+}
+
+// The last turn's late partial on the next Talk (#5666 review): Talk B opens and binds its own upload in the same lock, before
+// its voice.begin goes out (the cable still names A's upload then). A's partial lands in that gap, after the lock is let go
+// and before the begin effect runs: dropped. B's n 1 shows.
+static char LATE_A[24];
+static int LATE_BEGINS = -1, LATE_N = -1;
+static void late_partial_lands(void) {
+    if (!pod_ui_talking(&U)) { AFTER_GIVE = late_partial_lands; return; }   // the first release once Talk B is up
+    LATE_BEGINS = R.begins;
+    pro_app_voice_words(LATE_A, 12, "the last turn again", 0, PRO_WORDS_LIVE);
+    LATE_N = (int)U.nav.live.n;
+}
+static void late_partial_of_the_last_turn(void) {
+    to_talk();
+    snprintf(LATE_A, sizeof LATE_A, "%s", V.upload);
+    pro_app_voice_words(LATE_A, 11, "the last turn", 0, PRO_WORDS_LIVE);
+    CHECK(U.nav.live.n == 11);
+    pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", NULL);   // turn A ends; Talk goes back to a1's room
+    CHECK(top() == POD_V_AGENT && !V.open);
+    LATE_BEGINS = LATE_N = -1;
+    AFTER_GIVE = late_partial_lands;
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+    CHECK(LATE_BEGINS == 0 && LATE_N == 0 && AFTER_GIVE == NULL);   // it landed before B's begin, and was dropped
+    CHECK(top() == POD_V_TALK && strcmp(V.upload, LATE_A) && !strcmp(U.nav.live.upload, V.upload));
+    pro_app_voice_words(V.upload, 1, "Open", 0, PRO_WORDS_LIVE);
+    CHECK(U.nav.live.n == 1 && !strcmp(U.nav.live.text, "Open"));
+}
+
+// The last turn's late voice.transcript or voice.error on the next Talk (#5666 review): turn A ended with no abort (its
+// turn began: voice_reached), so the cable still holds A's id until B's voice.begin goes out. A's reply then names A: B's
+// voice stays open and Talk stays up. B's own reply ends it.
+static void late_result_of_the_last_turn(void) {
+    for (int kind = 0; kind < 2; kind++) {
+        to_talk();
+        char a[24];
+        snprintf(a, sizeof a, "%s", V.upload);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+        pro_app_turn("a1", "started", "Reading", 0);   // A's words reached it: the voice ends quietly, no abort
+        CHECK(!V.open && top() == POD_V_AGENT);
+        expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");   // Talk B, recording
+        CHECK(V.open && top() == POD_V_TALK && strcmp(V.upload, a));
+        pro_app_voice_result(kind ? PRO_VOICE_ERROR : PRO_VOICE_OK, kind ? "Didn't catch that" : "a1", a);
+        CHECK(V.open && top() == POD_V_TALK && !U.notice_on);
+        pro_app_voice_result(PRO_VOICE_ERROR, "Didn't catch that", V.upload);
+        CHECK(!V.open && top() == POD_V_AGENT && U.notice_on);
+    }
 }
 
 // The finger rules: a second finger, a lost sample or the touch that wakes the screen is never a tap.
@@ -4283,7 +4391,7 @@ static void reply_sent(void) {
 }
 static void result_in_the_gap(int kind, const char *text) {
     TICK_IN_CLOSE = true;
-    pro_app_voice_result(kind, text);
+    pro_app_voice_result(kind, text, NULL);
     CHECK(LOCK_DEPTH == 0 && !TICK_IN_CLOSE && !V.open);   // the tick ran in the gap
 }
 // Reached: the agent's page, not c1 back with Reply.
@@ -4356,6 +4464,217 @@ static bool not_sent(void) {
     U.notice_on = false;
     return shown;
 }
+
+// ---- the pet's two asks (#5643), through the finger task, the app and the cable ---------------------------------------
+// A still finger on (x, y), read every 16 ms as the touch task reads a held one, for `ms`, then lifted where it is.
+static void hold_still(int x, int y, uint32_t ms) {
+    bool c = false;
+    CHECK(contact(true, x, y, &c).fx == POD_FX_NONE);
+    const uint32_t from = now;
+    while (now - from < ms) CHECK(contact(true, x, y, &c).fx == POD_FX_NONE && R.begins == 0);
+    contact(false, x, y, &c);
+    render();
+}
+// A 1 s hold on the pet the glass shows: the two open, and nothing records.
+static void hold_pet(void) {
+    render();
+    const pod_hit_t *pet = hit(POD_A_PET, 0);
+    CHECK(pet);
+    hold_still(pet->x + pet->w / 2, pet->y + pet->h / 2, POD_ASK_HOLD_MS);
+    CHECK(U.ask_open && hit(POD_A_ASK, 0) && hit(POD_A_ASK, 1) && !hit(POD_A_PET, 0));
+    CHECK(R.begins == 0 && !V.open && top() == POD_V_AGENT);
+}
+// The welcome's `ask` and a1's room (a1 works), then the hold on its pet.
+static void asks_open_on_a1(void) {
+    to_agent(0);
+    pro_app_asks_on(true);
+    CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1"));
+    hold_pet();
+    CHECK(AK.n == 0);
+}
+
+// The hold opens the two and records nothing; a tap on Status sends `ask` for a1 through the cable, after the lock, and
+// Talk's sending screen shows; Needs me sends "needs".
+static void ask_hold_then_tap_sends(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && !strcmp(AK.agent, "a1") && !strcmp(AK.ask, "status") && R.begins == 0 && !V.open);
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.ask_open && !U.notice_on);
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && !strcmp(AK.agent, "a1") && !strcmp(AK.ask, "needs") && top() == POD_V_TALK && U.nav.sending);
+}
+
+// Without `ask` in the welcome (an older daemon) the pet draws no hit, and a 1 s hold on it then its lift talks, as before.
+static void asks_off_hold_talks(void) {
+    to_agent(0);
+    render();
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    bool c = false;
+    contact(true, 380, 420, &c);
+    const uint32_t from = now;
+    while (now - from < POD_ASK_HOLD_MS) contact(true, 380, 420, &c);
+    expect(contact(false, 380, 420, &c), POD_FX_VOICE_BEGIN, "a1");
+    CHECK(top() == POD_V_TALK && !U.ask_open && AK.n == 0);
+    // A welcome that drops `ask` closes the two that are open.
+    asks_open_on_a1();
+    pro_app_asks_on(false);
+    render();
+    CHECK(!U.ask_open && !hit(POD_A_ASK, 0) && !hit(POD_A_PET, 0));
+}
+
+// The daemon refuses the ask (`ask.done` ok false): the sending screen goes and "Not sent" says so. One that did not go
+// out says the same, and so does one with no answer within POD_ASK_ANSWER_MS. ok: the sending screen stays until the
+// agent's turn begins.
+static void ask_refused_says_not_sent(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && top() == POD_V_TALK);
+    pro_app_ask_done("a1", "status", false);   // another ask's answer: nothing
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    pro_app_ask_done("a1", "needs", false);
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    asks_open_on_a1();
+    AK.fail = true;
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    AK.fail = false;
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    now += POD_ASK_ANSWER_MS - 20;
+    pro_app_tick();
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+    now += 20;
+    pro_app_tick();
+    render();
+    CHECK(LOCK_DEPTH == 0 && top() == POD_V_AGENT && !U.nav.sending && not_sent());
+    asks_open_on_a1();
+    tap(POD_A_ASK, 0);
+    pro_app_ask_done("a1", "status", true);
+    now += POD_ASK_ANSWER_MS;
+    pro_app_tick();
+    render();
+    CHECK(top() == POD_V_TALK && U.nav.sending && !U.notice_on);
+}
+
+// The glass going dark closes the two; a tap elsewhere closes them and does nothing more; five seconds untouched close
+// them. Each close with no ask sent counts on the glass line beside the asks sent by kind.
+static void asks_close_and_count(void) {
+    asks_open_on_a1();
+    CHECK(pro_app_sleep(PRO_SLEEP_BUTTON) && !U.ask_open);
+    pro_app_wake(PRO_WAKE_BUTTON);
+    hold_pet();
+    bool c = false;
+    contact(true, 640, 600, &c);
+    CHECK(contact(false, 640, 600, &c).fx == POD_FX_NONE && !U.ask_open && top() == POD_V_AGENT && R.begins == 0);
+    hold_pet();
+    now += POD_ASK_IDLE_MS;
+    pro_app_tick();
+    CHECK(!U.ask_open && pro_app_test_take_dirty());
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    pro_app_ask_done("a1", "status", true);   // one ask at a time: the next hold waits for this answer
+    pod_ui_talk_over(&U, now);
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(m.asks_status == 1 && m.asks_needs == 1 && m.asks_closed == 3);
+}
+
+// The glass line counts an ask as sent once the cable took it, by kind, and each that failed: the daemon's ok false, a
+// send the link refused, no answer within POD_ASK_ANSWER_MS. Each failure logs one warning that names no agent; an
+// answer to another ask, a late one, or an ok is none.
+static void asks_count_failures(void) {
+    asks_open_on_a1();
+    AK.fail = true;
+    tap(POD_A_ASK, 0);   // the link refused it
+    AK.fail = false;
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    pro_app_ask_done("a1", "status", false);   // another ask's
+    pro_app_ask_done("a1", "needs", false);    // the daemon refused it
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    now += POD_ASK_ANSWER_MS;
+    pro_app_tick();   // no answer
+    pro_app_ask_done("a1", "status", false);   // too late
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    pro_app_ask_done("a1", "needs", true);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(AK.n == 4 && m.asks_status == 1 && m.asks_needs == 2 && m.asks_failed == 3 && m.asks_closed == 0);
+    CHECK(LOGS.n == 3 && !strcmp(LOGS.line[0], "W: ask: failed (not sent)") && !strcmp(LOGS.line[1], "W: ask: failed (refused)") &&
+          !strcmp(LOGS.line[2], "W: ask: failed (no answer)"));
+}
+
+// The link going down while an ask waits for its answer counts it as failed, with its own warning and no id, once;
+// a drop with no ask out counts none.
+static void asks_link_drop_counts(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
+    pro_app_link(false, NULL);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && m.asks_failed == 1 && m.asks_needs == 1);
+    CHECK(LOGS.n == 1 && !strcmp(LOGS.line[0], "W: ask: failed (link)"));
+    pro_app_link(true, "mac");
+    pro_app_link(false, NULL);
+    pro_app_field_measures(&m);
+    CHECK(m.asks_failed == 1 && LOGS.n == 1);
+}
+
+// No ask while a voice is out: a sent voice whose screen went (POD_SENT_WAIT_MS) still waits for its result, and the pet
+// takes no hold until that comes, so the voice's result is never over an ask's screen. Its result, an error too, offers
+// the hold again.
+static void no_ask_while_a_voice_waits(void) {
+    to_agent(0);   // a1 works
+    pro_app_asks_on(true);
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_BEGIN, "a1");
+    expect(tap(POD_A_TALK, 0), POD_FX_VOICE_END, "a1");
+    now += POD_SENT_WAIT_MS;   // no turn: the voice screen goes, its result still to come
+    render();
+    CHECK(top() == POD_V_AGENT && V.open && V.waiting);
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    pro_app_voice_result(PRO_VOICE_ERROR, "Voice failed", NULL);
+    render();
+    CHECK(LOCK_DEPTH == 0 && !V.open && top() == POD_V_AGENT && U.notice_on && !strcmp(U.notice, "Voice failed"));
+    CHECK(hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
+}
+
+// The hold follows every refusal of the voice gate (block_reason), the app's own as the glue's: none on a terminal pane
+// nor on an agent whose computer is to be linked, where a tap records nothing and says why.
+static void asks_follow_the_voice_gate(void) {
+    setup();
+    cable_machine_t m[1];
+    memset(m, 0, sizeof m);
+    snprintf(m[0].id, sizeof m[0].id, "m-link"); snprintf(m[0].name, sizeof m[0].name, "Pc"); snprintf(m[0].state, sizeof m[0].state, "needs-link");
+    pro_app_machines(m, 1, "m-link");
+    static pro_agent_row_t rows[3];
+    rows[0] = (pro_agent_row_t){"a1", "Alpha", "claude", "m-ok", "Mac", NULL, 0};
+    rows[1] = (pro_agent_row_t){"a2", "Bravo", "terminal", "m-ok", "Mac", NULL, 0};
+    rows[2] = (pro_agent_row_t){"a3", "Charlie", "claude", "m-link", "Pc", NULL, 0};
+    pro_app_agents(rows, 3, false, true);
+    pro_app_asks_on(true);
+    tap(POD_A_OPEN_TAB, 0);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(top() == POD_V_AGENT && !strcmp(cur(), "a1") && hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_ON);
+    expect(swipe_next(), POD_FX_AGENT_OPEN, "a2");
+    CHECK(!strcmp(cur(), "a2") && !strcmp(pro_app_voice_block_reason("a2"), "Choose an agent pane."));
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+    nav_act(POD_A_TABS);
+    tap(POD_A_OPEN_TAB, 1);
+    tap(POD_A_OPEN_AGENT, 0);
+    CHECK(!strcmp(cur(), "a3") && !strcmp(pro_app_voice_block_reason("a3"), "Link this computer in Harness."));
+    CHECK(!hit(POD_A_PET, 0) && U.frame.asks == POD_ASKS_OFF);
+}
+
 static void actions_not_sent_say_so(void) {
     setup();
     now += 5000;
@@ -4641,7 +4960,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_new_turn_only", pro_app_test_new_turn_only}, {"pro_app_test_verb_activity_cadence", pro_app_test_verb_activity_cadence},
         {"pro_app_test_turn_gates", pro_app_test_turn_gates}, {"pro_app_test_summary_and_question", pro_app_test_summary_and_question},
         {"pro_app_test_sweep_retries", pro_app_test_sweep_retries}, {"pro_app_test_voice_gate", pro_app_test_voice_gate},
-        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
+        {"pro_app_test_voice_paths", pro_app_test_voice_paths}, {"voice_words_then_sent", voice_words_then_sent}, {"late_partial_of_the_last_turn", late_partial_of_the_last_turn}, {"late_result_of_the_last_turn", late_result_of_the_last_turn}, {"pro_app_test_touch_rules", pro_app_test_touch_rules},
         {"pro_app_test_roster_and_swarms", pro_app_test_roster_and_swarms}, {"side_button", side_button}, {"side_button_console", side_button_console}, {"question_needs_the_link", question_needs_the_link},
         {"notify_banner_beep_and_expiry", notify_banner_beep_and_expiry}, {"notify_tap_opens_and_swipe_dismisses", notify_tap_opens_and_swipe_dismisses},
         {"notify_never_over_talk", notify_never_over_talk}, {"notify_tiers", notify_tiers}, {"notify_question_and_error", notify_question_and_error}, {"notify_entries_expire", notify_entries_expire}, {"notify_question_entry_ends_with_question", notify_question_entry_ends_with_question}, {"notify_question_kept_under_held_row", notify_question_kept_under_held_row}, {"notify_question_resent_after_relink_is_quiet", notify_question_resent_after_relink_is_quiet}, {"notify_question_same_prompt_new_request_beeps", notify_question_same_prompt_new_request_beeps}, {"question_list_tier_is_quiet", question_list_tier_is_quiet}, {"agents_carry_app_and_view", agents_carry_app_and_view}, {"voice_needs_the_v_cap", voice_needs_the_v_cap}, {"see_it_notice_lasts_two_seconds", see_it_notice_lasts_two_seconds}, {"apps_reach_the_model", apps_reach_the_model}, {"link_hint_reaches_the_model", link_hint_reaches_the_model}, {"apps_forgotten_on_another_computer", apps_forgotten_on_another_computer},
@@ -4688,6 +5007,11 @@ int main(int argc, char **argv) {
         {"wall_runs_on_while_asleep", wall_runs_on_while_asleep},
         {"boot_lands_on_pets_home", boot_lands_on_pets_home},
         {"actions_not_sent_say_so", actions_not_sent_say_so},
+        {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
+        {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
+        {"no_ask_while_a_voice_waits", no_ask_while_a_voice_waits},
+        {"asks_follow_the_voice_gate", asks_follow_the_voice_gate},
+        {"asks_link_drop_counts", asks_link_drop_counts}, {"asks_count_failures", asks_count_failures},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first

@@ -8,6 +8,7 @@ import 'package:harness/screens/swarm_screen.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/shared/theme/color_palette.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/swarm_navigation.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/widgets/swarm_search_input.dart';
@@ -396,7 +397,7 @@ void main() {
     await tester.enterText(field, 'Agent');
     await tester.pump();
     final editor = tester.widget<TextField>(field).controller;
-    for (var i = 0; i < AppNotifier.maxPanes - 1; i++) {
+    for (var i = 0; i < deskMaxPanes - 1; i++) {
       app.adoptSessionForTest(terminal('a$i', input));
     }
     app.dismissError(); // Publish the sessions assembled through the test seam.

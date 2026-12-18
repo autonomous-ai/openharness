@@ -997,7 +997,7 @@ class AppNotifier extends ChangeNotifier {
     final target = swarms.where((s) => s.id == entry.swarmId).firstOrNull;
     return target == null
         ? swarms.length < maxSwarms
-        : target.panes.length < maxPanes ||
+        : target.panes.length < deskMaxPanes ||
               target.panes.any(
                 (p) =>
                     p.machineId == entry.machineId &&
@@ -1017,7 +1017,7 @@ class AppNotifier extends ChangeNotifier {
         if (!present.contains((pane.machineId, pane.agentId)))
           (pane.machineId, pane.agentId),
     };
-    return target.panes.length + missing.length <= maxPanes;
+    return target.panes.length + missing.length <= deskMaxPanes;
   }
 
   void _rememberClosed(ClosedWork entry) {
@@ -1391,8 +1391,6 @@ class AppNotifier extends ChangeNotifier {
   set focusedPaneId(int? value) => activeSwarm.focusedPaneId = value;
 
   int _nextPaneId = 1;
-
-  static const maxPanes = 64;
 
   /// True from the moment a code is handed in — emailed or scanned — until the flow settles, one
   /// way or the other.
@@ -1786,7 +1784,7 @@ class AppNotifier extends ChangeNotifier {
   /// instead; those are the transport-wide events, and they are marked.
   TerminalSession? get activeTerminal => focusedPane?.session;
 
-  bool get canAddPane => panes.length < maxPanes;
+  bool get canAddPane => panes.length < deskMaxPanes;
 
   Iterable<TerminalPane> panesFor(String machineId) =>
       allPanes.where((pane) => pane.machineId == machineId);
@@ -7344,7 +7342,7 @@ class AppNotifier extends ChangeNotifier {
   String? _creationPlacementError(String targetId) {
     final target = swarms.where((s) => s.id == targetId).firstOrNull;
     if (target == null) return 'This tab was closed';
-    if (target.panes.length >= maxPanes) {
+    if (target.panes.length >= deskMaxPanes) {
       return PhoneDesk.tabFullForNewText;
     }
     return null;
@@ -10529,9 +10527,9 @@ class AppNotifier extends ChangeNotifier {
     }
     if (replaced == null &&
         existing == null &&
-        targetPanes.length >= maxPanes) {
+        targetPanes.length >= deskMaxPanes) {
       _lastError =
-          'This tab holds $maxPanes harnesses. Open another tab to add more.';
+          'This tab holds $deskMaxPanes harnesses. Open another tab to add more.';
       _lastErrorRetryable = false;
       notifyListeners();
       return;
@@ -11612,7 +11610,7 @@ class AppNotifier extends ChangeNotifier {
                 )
               : Swarm.defaultName,
         );
-        for (final item in (raw['panes'] as List).take(maxPanes)) {
+        for (final item in (raw['panes'] as List).take(deskMaxPanes)) {
           final entry = PaneLayoutEntry.fromJson(item);
           if (entry == null) continue;
           final key = '${entry.machineId}\u0000${entry.agentId}';
