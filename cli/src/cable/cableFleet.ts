@@ -164,9 +164,6 @@ export class CableFleet {
    *  lost and back may have missed a lock or an unlock. Held in memory only: a devices process that restarts starts with
    *  none, and the Desktop posts the state to it again (#5553 PR 3). */
   private glass: { state?: 'wake' | 'sleep'; at: number } = { at: -Infinity }
-  /** When each refused ask's count line was last written, by performance.now(): a dial that loops writes a line a second
-   *  of each, as a session's needs.* asks do. Their words are fixed, so it holds three lines at most. */
-  private readonly asksLogged = new Map<string, number>()
 
   constructor(private readonly Session: SessionConstructor, private readonly host: CableHost,
               private readonly logs: string, private readonly Log: typeof DialLog,
@@ -405,7 +402,7 @@ export class CableFleet {
           if (key === 'glassState') return () => this.glass.state
           // Counts, untagged: the proxied log would name the dial by its chip's MAC.
           if (key === 'glassReplayed') return (state: 'wake' | 'sleep') => this.host.log(`cable: ${glassLine(state, 'greeted')}`)
-          if (key === 'asked') return (ask: AskKind | undefined, outcome: 'sent' | 'refused') => this.logAsk(askLine(ask, outcome), outcome)
+          if (key === 'asked') return (ask: AskKind | undefined, outcome: 'sent' | 'refused') => this.host.log(askLine(ask, outcome))
           if (key === 'onForeignPort') return (path: string, why: string) => {
             const board = why === 'silent' ? this.knownP4(port) : null
             if (board) return this.silentP4(id, entry, board)
@@ -460,17 +457,6 @@ export class CableFleet {
     if (!agentId) return
     this.keptFocus.set(id, agentId)
     if (this.keptFocus.size > KEPT_FOCUS_MAX) this.keptFocus.delete(this.keptFocus.keys().next().value!)
-  }
-
-  /** An ask's count line, untagged. Each sent is written, as the measure, and the session's ASKS_PER_SECOND bounds them; a
-   *  refused one at most once a second each, so a dial that loops writes no more. */
-  private logAsk(line: string, outcome: 'sent' | 'refused'): void {
-    if (outcome === 'refused') {
-      const now = performance.now()
-      if (now - (this.asksLogged.get(line) ?? -Infinity) < 1_000) return
-      this.asksLogged.set(line, now)
-    }
-    this.host.log(line)
   }
 
   /**

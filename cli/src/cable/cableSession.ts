@@ -746,7 +746,8 @@ export interface CableHost {
   glassState?(): 'wake' | 'sleep' | undefined
   /** This dial was sent the last glass state as its session started: counted by the fleet with no dial's id. */
   glassReplayed?(state: 'wake' | 'sleep'): void
-  /** A Pro's ask was typed to its agent or refused: counted by the fleet with no dial's id (askLine). */
+  /** A Pro's ask was typed to its agent or refused (a refused one told a second at most): counted by the fleet with no
+   *  dial's id (askLine). */
   asked?(ask: AskKind | undefined, outcome: 'sent' | 'refused'): void
   /**
    * The port this session opened turned out not to be a Harness dial: it talked in something else, or
@@ -1033,8 +1034,8 @@ export class CableSession {
   private readonly asks: number[] = []
   /** The answer owed to the `needs.ignore` presses refused as too fast: the dial's rows, once, as their second ends. */
   private ignoresOwed: ReturnType<typeof setTimeout> | undefined
-  /** When each log line of those asks was last written, by performance.now(): a dial that loops writes a line a second.
-   *  Their words are fixed, so it holds a few lines at most. */
+  /** When each log line of those asks, and each of a Pro's refused ask count lines, was last written, by performance.now():
+   *  a dial that loops writes a line a second. Their words are fixed, so it holds a few lines at most. */
   private readonly asksLogged = new Map<string, number>()
   /** Each press of Clarify's answer and the agent it reached, by its request, oldest first: one sent again gets the answer
    *  and presses nothing. Kept past the port, as an answer lost with it is why a dial would ask again. */
@@ -3194,7 +3195,7 @@ export class CableSession {
     const now = performance.now()
     if (!this.paced(this.asks, ASKS_PER_SECOND, now) || !kind || typeof agentId !== 'string'
       || Buffer.byteLength(agentId) > ASK_AGENT_ID_MAX || Object.keys(msg).length !== 3 || !this.asksOn) {
-      this.host.asked?.(kind, 'refused')
+      this.countAsk(kind, 'refused')
       return
     }
     for (const [id, at] of this.askedAt) if (now - at >= ASK_REPEAT_MS) this.askedAt.delete(id)
@@ -3208,7 +3209,7 @@ export class CableSession {
       } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) }
       this.askedAt.set(agentId, now)
     }
-    this.host.asked?.(kind, ok ? 'sent' : 'refused')
+    this.countAsk(kind, ok ? 'sent' : 'refused')
     if (this.link === link) await this.send({ t: 'ask.done', agentId, ask: kind, ok })
   }
 
@@ -3242,9 +3243,21 @@ export class CableSession {
 
   /** A line about a dial's asks, at most once a second each: a dial that loops writes no more. */
   private logAsk(line: string, now: number): void {
-    if (now - (this.asksLogged.get(line) ?? -Infinity) < 1_000) return
+    if (this.seldom(line, now)) this.log(line)
+  }
+
+  /** A Pro's ask told to the host to count: each sent, as the measure, which ASKS_PER_SECOND bounds; a refused one at most
+   *  once a second, as logAsk's lines, so a dial that loops writes no more. */
+  private countAsk(kind: AskKind | undefined, outcome: 'sent' | 'refused'): void {
+    if (outcome === 'refused' && !this.seldom(askLine(kind, outcome), performance.now())) return
+    this.host.asked?.(kind, outcome)
+  }
+
+  /** Whether [line] was last written a second or more before [now]: it is taken as written at [now]. */
+  private seldom(line: string, now: number): boolean {
+    if (now - (this.asksLogged.get(line) ?? -Infinity) < 1_000) return false
     this.asksLogged.set(line, now)
-    this.log(line)
+    return true
   }
 
   /** What came of it is the log's alone: Clarify was sent. */

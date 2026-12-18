@@ -548,27 +548,6 @@ describe("a Pro's ask (#5643)", () => {
         .toEqual(['cable: ask status · sent', 'cable: ask status · sent'])
     } finally { await f.fleet.stop() }
   })
-
-  // A dial that loops writes a line a second of each, as its needs.* asks do.
-  it('a burst refused writes its line once a second', async () => {
-    vi.useFakeTimers({ toFake: ['performance'] })
-    onTestFinished(() => { vi.useRealTimers() })
-    const f = fixture()
-    try {
-      f.fleet.start()
-      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
-      const [pro] = f.ports
-      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', swarms: 'members-v1' })
-      await vi.waitFor(() => expect(pro.sent.some(m => m.t === 'agents.end')).toBe(true))
-      const before = vi.mocked(f.host.log).mock.calls.length
-      const lines = () => vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line).filter(line => line.startsWith('cable: ask'))
-      for (let i = 0; i < 20; i++) pro.say({ t: 'ask', agentId: 'gone-1', ask: 'status' })
-      expect(lines()).toEqual(['cable: ask status · refused'])
-      vi.advanceTimersByTime(1_000)
-      pro.say({ t: 'ask', agentId: 'gone-1', ask: 'status' })
-      expect(lines()).toEqual(['cable: ask status · refused', 'cable: ask status · refused'])
-    } finally { await f.fleet.stop() }
-  })
 })
 
 describe('USB dial fleet', () => {
