@@ -64,7 +64,7 @@ interface Call { pcm: Buffer; signal: AbortSignal; resolve(text: string, fallbac
 interface Timeout { fire(): void; ms: number }
 
 /** A recording at 16 kHz in English unless told otherwise; its transcriber answers when the test settles `calls[i]`. */
-function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTranscriber } = {}) {
+function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTranscriber; afterWords?: boolean } = {}) {
   const calls: Call[] = []
   const transcribe = vi.fn<SegmentTranscriber>(options.transcribe ?? ((pcm, signal) =>
     new Promise<Transcription>((resolve, reject) => {
@@ -85,7 +85,7 @@ function setup(options: { rate?: number; lang?: string; transcribe?: SegmentTran
       timeout.fire()
     }
   }
-  const segments = new VoiceSegments({ rate: options.rate ?? 16_000, lang: options.lang ?? 'en', transcribe, timer })
+  const segments = new VoiceSegments({ rate: options.rate ?? 16_000, lang: options.lang ?? 'en', transcribe, timer, afterWords: options.afterWords })
   const sent = () => transcribe.mock.calls.map(([pcm]) => pcm.length)
   return { segments, transcribe, calls, sent, timeouts, fire }
 }
@@ -237,6 +237,15 @@ describe('VoiceSegments', () => {
     second.segments.push(tone(1, 16_000, 0))
     await expect(second.segments.finish()).resolves.toBe('')
     expect(second.sent()).toEqual([SECOND])
+  })
+
+  // #5666: the rest of a stream that failed follows words already heard, and the last of them may be in it.
+  it('the rest of a recording whose words were heard is sent, however short and quiet', async () => {
+    const quiet = setup({ transcribe: answering('there'), afterWords: true })
+    quiet.segments.push(tone(0.5, 16_000, 0))
+    await expect(quiet.segments.finish()).resolves.toBe('there')
+    expect(quiet.sent()).toEqual([16_000])
+    expect(quiet.segments.counts()).toEqual({ segments: 1, early: 0, retries: 0 })
   })
 
   it('the tail of a recording a segment was cut from is sent, however short and quiet', async () => {

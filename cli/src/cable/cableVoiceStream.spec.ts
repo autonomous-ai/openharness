@@ -138,17 +138,28 @@ describe('which recordings stream', () => {
     ['a Pro that does not say voiceStream', PRO_HELLO],
     ['a Pro that says voiceStream v2', { ...PRO_HELLO, voiceStream: 'v2' }],
   ])('%s: its Talk turn goes in segments, as today', async (_, hello) => {
-    const { port, voiceStreamDial, transcribe, greet, begin, speak, end, answered, host } = await talk()
+    const { port, lines, voiceStreamDial, transcribe, greet, begin, speak, end, answered, host } = await talk()
     await greet(hello)
     begin({ agentId: 'a1' }); speak(); end()
     await answered()
     expect(voiceStreamDial).not.toHaveBeenCalled()
     expect(transcribe).toHaveBeenCalledTimes(1)
-    expect(port.partials()).toEqual([])
+    expect(transcribe.mock.calls[0]![0]).toEqual(Buffer.concat(heardClip()))
+    expect(port.sent.filter((m) => m.t === 'voice.partial')).toEqual([])
+    // Today's lines, as they were: no stream line.
+    const voiceLines = lines.filter((line) => line.startsWith('cable: voice '))
+    expect(voiceLines).toEqual([
+      'cable: voice 0.4s (13 KB) → stt',
+      expect.stringMatching(/^cable: voice segments=1 early=0 retries=0 tail=\d+ms$/),
+      VOICE_TURN_LINE,
+    ])
     expect(port.voice()).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'a1', text: 'fix the login screen' })])
     expect(host.sendTurn).toHaveBeenCalledTimes(1)
   })
 })
+
+/** The turn line today's path logs for the test's clip (heardClip) to a1. */
+const VOICE_TURN_LINE = 'cable: voice turn agent=a1 cmd=none lang=en sr=16000 peak=1799 rms=1799 clip=0 heard=1 voice=1884 floor=1884 gain=0 sent=1 transcript=20'
 
 const STREAM_HELLO = { ...PRO_HELLO, voiceStream: 'v1' }
 

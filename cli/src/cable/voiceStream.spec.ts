@@ -309,10 +309,24 @@ describe('partialView', () => {
     expect(view.cut).toBe(true)
     expect(view.text).toBe('🎉'.repeat(100))
     expect(view.stable).toBe(400)
+    // The next space is far past the cut: a character's start, not a jump to it.
     const mixed = partialView(`a ${'🎉'.repeat(99)}x`, 'yes', ' ', 'live')
-    expect(Buffer.byteLength(mixed.text)).toBeLessThanOrEqual(400)
-    expect(mixed.text).toBe('yes')
-    expect(mixed.stable).toBe(0)
+    expect(mixed.text).toBe(`${'🎉'.repeat(98)}x yes`)
+    expect(mixed.stable).toBe(Buffer.byteLength(`${'🎉'.repeat(98)}x`))
+  })
+
+  it('Japanese with a late space: cut at a character, never down to the word after it', () => {
+    const view = partialView('日本語'.repeat(45), 'ok', ' ', 'live')
+    expect(view.cut).toBe(true)
+    expect(view.text).toBe(`${'日本語'.repeat(45).slice(3)} ok`)
+    expect(Buffer.byteLength(view.text)).toBe(399)
+    expect(view.stable).toBe(Buffer.byteLength('日本語'.repeat(45).slice(3)))
+  })
+
+  it('NFC across the join: a combining mark that opens the interim words joins the confirmed letter, which turns grey', () => {
+    const view = partialView('cafe', '\u0301 ok', '', 'live')
+    expect(view.text).toBe('café ok')
+    expect(view.stable).toBe(3)
   })
 
   it('a short text is whole, and says so', () => {
@@ -382,7 +396,8 @@ describe('VoiceStream: when the stream fails', () => {
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ partials=2 shown=3 final=\d+ end=batch kind=dropped$/)])
   })
 
-  it.each(['UPSTREAM_FAILED', 'UPSTREAM_SLOW', 'TOO_LONG', 'BAD_AUDIO', 'SOMETHING_NEW'])('an error frame %s: close first, later frames ignored, the batch path from the last confirmed word', async (code) => {
+  // VOICE_QUOTA_UNAVAILABLE too: the batch route reads the quota on its own, and only a spent day skips it (design §5.4).
+  it.each(['UPSTREAM_FAILED', 'UPSTREAM_SLOW', 'TOO_LONG', 'BAD_AUDIO', 'VOICE_QUOTA_UNAVAILABLE', 'SOMETHING_NEW'])('an error frame %s: close first, later frames ignored, the batch path from the last confirmed word', async (code) => {
     const { stream, peer, push, calls, views, tick, lines } = await setup()
     const p = await peer()
     p.ready()
@@ -390,11 +405,13 @@ describe('VoiceStream: when the stream fails', () => {
     p.partial('one two', true, 0, 2)
     await vi.waitFor(() => expect(views).toHaveLength(1))
     tick(1_000)
+    // Sent at once, before the server hears the close: they reach the stream after it gave up.
     p.say({ type: 'error', code })
-    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
     p.partial('one two three', true, 0, 3)
     p.say({ type: 'done', text: 'one two three', ms: 50 })
+    p.say({ type: 'partial', text: 'four', final: false, start: 3, end: 3.5 })
     await vi.waitFor(() => expect(p.closed).toBe(true))
+    expect(p.types()).toEqual(['close'])
     const finished = stream.finish()
     expect(calls[0]!.pcm).toEqual(hum(3, 3000).subarray(2 * SECOND))
     calls[0]!.resolve('three')
@@ -422,6 +439,21 @@ describe('VoiceStream: when the stream fails', () => {
     await expect(finished).resolves.toBe('hello there')
     stream.abort()
     expect(streamLine(lines)).toEqual([expect.stringMatching(/ final=\d+ end=batch kind=final_timeout$/)])
+  })
+
+  it('a takeover sends a short quiet tail after confirmed words: the last word may be in it', async () => {
+    const { stream, peer, push, calls } = await setup()
+    const p = await peer()
+    p.ready()
+    // Speech to 1 s, then half a second the gate hears nothing in.
+    push(hum(1.5, 3000))
+    p.partial('hello', true, 0, 1)
+    p.say({ type: 'error', code: 'UPSTREAM_FAILED' })
+    await vi.waitFor(() => expect(p.types()).toEqual(['close']))
+    const finished = stream.finish()
+    expect(calls.map((c) => c.pcm.length)).toEqual([0.5 * SECOND])
+    calls[0]!.resolve('there')
+    await expect(finished).resolves.toBe('hello there')
   })
 
   it('a partial done: the batch path from the last confirmed word', async () => {
@@ -510,7 +542,6 @@ describe('VoiceStream: when the stream fails', () => {
 
   it.each([
     ['DAILY_VOICE_LIMIT_REACHED', 'quota'],
-    ['VOICE_QUOTA_UNAVAILABLE', 'voice_unavailable'],
   ] as const)('%s: the turn ends in today\'s words at the end, with no batch path', async (code, kind) => {
     const { stream, peer, push, calls, lines } = await setup()
     const p = await peer()
@@ -568,6 +599,53 @@ describe('VoiceStream: when the stream fails', () => {
     await expect(finished).resolves.toBe('a long talk the end')
     expect(stream.counts()).toEqual({ segments: 1, early: 0, retries: 0 })
   }, 30_000)
+
+  it('a token that is no valid subprotocol: the batch path, and nothing thrown', async () => {
+    const backend = await fakeBackend()
+    const calls: Buffer[] = []
+    const lines: string[] = []
+    const stream = new VoiceStream({
+      rate: 16_000, lang: 'en', timer: realTimer, transcribe: async (pcm) => { calls.push(pcm); return { transcript: 'words', fallback: false } },
+      dial: { url: backend.url, token: async () => 'not a token\n' }, onPartial: () => undefined, log: (line) => lines.push(line),
+    })
+    onTestFinished(() => stream.abort())
+    await vi.waitFor(() => expect(stream.counts().segments).toBe(0))
+    for (const f of frames(hum(1, 3000))) stream.push(f)
+    await expect(stream.finish()).resolves.toBe('words')
+    expect(calls).toEqual([hum(1, 3000)])
+    expect(backend.upgrades).toEqual([])
+    stream.abort()
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=batch kind=unopened$/)])
+  })
+
+  it('aborted while the socket still opens: it settles, its timer is cleared and the connection goes', async () => {
+    const server = createServer()
+    const sockets: Array<{ closed: boolean; destroy(): void }> = []
+    // Takes the connection, reads it so its end is seen, and never answers it.
+    server.on('upgrade', (_req, socket) => {
+      const seen = { closed: false, destroy: () => socket.destroy() }
+      sockets.push(seen)
+      // The server's end stays half open: the client's going is its `end`.
+      socket.on('end', () => { seen.closed = true })
+      socket.resume()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    onTestFinished(() => {
+      for (const socket of sockets) socket.destroy()
+      return new Promise<void>((resolve) => server.close(() => resolve()))
+    })
+    const { stream, push, calls, pending, lines } = await setup({ dialUrl: `ws://127.0.0.1:${(server.address() as AddressInfo).port}/x` })
+    await vi.waitFor(() => expect(sockets).toHaveLength(1))
+    push(hum(1, 3000))
+    const finished = stream.finish()
+    stream.abort()
+    await expect(finished).rejects.toMatchObject({ name: 'AbortError' })
+    expect(pending(3_000)).toBe(false)
+    expect(pending(2_500)).toBe(false)
+    await vi.waitFor(() => expect(sockets[0]!.closed).toBe(true))
+    expect(calls).toEqual([])
+    expect(streamLine(lines)).toEqual([expect.stringMatching(/ end=error kind=aborted$/)])
+  })
 
   it('aborted mid-turn: close, and finish never answers with words', async () => {
     const { stream, peer, push, calls } = await setup()

@@ -63,6 +63,8 @@ export class VoiceSegments implements VoiceRecording {
   private readonly frameSamples: number
   private readonly secondBytes: number
   private readonly lang: string
+  /** The rest of a recording whose words were heard (a stream's takeover, voiceStream.ts): a short quiet one is sent too. */
+  private readonly afterWords: boolean
   private readonly transcribe: SegmentTranscriber
   private readonly timer: SegmentTimer
   private readonly runningLevel: VoiceLevel
@@ -87,7 +89,7 @@ export class VoiceSegments implements VoiceRecording {
   /** Its answer offered the backend's fallback transcriber. */
   private offered = false
 
-  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer }) {
+  constructor(options: { rate: number; lang: string; transcribe: SegmentTranscriber; timer: SegmentTimer; afterWords?: boolean }) {
     const rate = recordingRate(options.rate)
     this.segmentSamples = 60 * rate
     this.windowStart = 55 * rate
@@ -96,6 +98,7 @@ export class VoiceSegments implements VoiceRecording {
     this.runningLevel = new VoiceLevel(rate)
     this.frameLevels = new FrameLevels(this.frameSamples)
     this.lang = options.lang
+    this.afterWords = options.afterWords === true
     this.transcribe = options.transcribe
     this.timer = options.timer
   }
@@ -200,7 +203,8 @@ export class VoiceSegments implements VoiceRecording {
     this.frameLevels.merge(levels)
     // The tail of a recording no segment was cut from is all of it: under a second with no speech by the dial's gate, it
     // is a press with nothing said. It has no words, as an empty transcript has, and spends no upload or voice time.
-    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard) {
+    if (this.finishing && this.count.segments === 0 && pcm.length < this.secondBytes && !this.runningLevel.read().heard &&
+      !this.afterWords) {
       return this.next()
     }
     const gain = gainFor(levels)

@@ -19,6 +19,8 @@ export const STREAM_FINAL_MS = 2_500
 export const PARTIAL_EVERY_MS = 200
 /** A partial's text: the Pro's buffer is 512 bytes. */
 export const PARTIAL_TEXT_MAX_BYTES = 400
+/** How far past the cut the front looks for a word's start. */
+const WORD_REACH_BYTES = 40
 /** The fallback's longest clip, the route's FALLBACK_MAX_MS: a longer one is not sent again. */
 const AGAIN_MAX_SECONDS = 60
 /** The word lags a turn keeps for its p50: about 25 minutes of partials, past the 615 s a turn may run. */
@@ -45,17 +47,22 @@ export interface PartialView { text: string; stable: number; cut: boolean; state
  * characters, as the confirmed text ends on one.
  */
 export function partialView(confirmed: string, interim: string, joiner: string, state: PartialState): PartialView {
+  // Normalised whole: a combining mark that opens the interim words joins the confirmed letter before it, which is then
+  // no longer confirmed as it reads.
+  const whole = (confirmed && interim ? confirmed + joiner + interim : confirmed || interim).normalize('NFC')
   const head = confirmed.normalize('NFC')
-  const tail = interim.normalize('NFC')
-  const whole = head && tail ? head + joiner + tail : head || tail
-  const headBytes = Buffer.byteLength(head)
+  let same = 0
+  while (same < head.length && head.charCodeAt(same) === whole.charCodeAt(same)) same++
+  if (same < head.length && same > 0 && /[\ud800-\udbff]/.test(whole[same - 1]!)) same--
+  const headBytes = Buffer.byteLength(whole.slice(0, same))
   const bytes = Buffer.from(whole)
   if (bytes.length <= PARTIAL_TEXT_MAX_BYTES) return { text: whole, stable: headBytes, cut: false, state }
   let from = bytes.length - PARTIAL_TEXT_MAX_BYTES
   while ((bytes[from]! & 0xc0) === 0x80) from++
+  // To the next word only when it starts close by: a long run with no space (Japanese, a path) is cut at a character.
   if (bytes[from - 1] !== 0x20) {
-    const space = bytes.indexOf(0x20, from)
-    if (space !== -1 && space + 1 < bytes.length) from = space + 1
+    const space = bytes.subarray(from, from + WORD_REACH_BYTES).indexOf(0x20)
+    if (space !== -1 && from + space + 1 < bytes.length) from += space + 1
   }
   while (bytes[from] === 0x20) from++
   return { text: bytes.subarray(from).toString('utf8'), stable: Math.max(0, headBytes - from), cut: true, state }
@@ -183,7 +190,7 @@ export class VoiceStream implements VoiceRecording {
     this.pacer = new PartialPacer(this.timer, this.now, view => { this.shown++; options.onPartial(view) })
     this.startedAt = this.now()
     // Opened at once, so the first audio does not wait for it.
-    void this.connect()
+    this.open()
   }
 
   push(chunk: Buffer): void {
@@ -267,6 +274,12 @@ export class VoiceStream implements VoiceRecording {
     return this.batch?.counts() ?? { segments: 1, early: 0, retries: this.retries }
   }
 
+  /** A URL or token the socket refuses throws as it is made: the batch path, never a rejection left unhandled, which
+   *  would end the devices process. */
+  private open(): void {
+    this.connect().catch(() => this.takeOver('unopened'))
+  }
+
   private async connect(): Promise<void> {
     this.opening = this.timer.set(() => { this.opening = undefined; this.takeOver('open_timeout') }, STREAM_OPEN_MS)
     let token: string
@@ -306,7 +319,7 @@ export class VoiceStream implements VoiceRecording {
     if (status === 401 && !this.refreshed && this.phase === 'opening') {
       this.refreshed = true
       this.clearOpening()
-      void this.connect()
+      this.open()
     } else if (status === 429) {
       this.refuse(new DeviceLine('quota'), 'http429')
     } else if (this.phase === 'opening' || this.phase === 'live') {
@@ -335,9 +348,9 @@ export class VoiceStream implements VoiceRecording {
     }
     if (frame.type === 'error') {
       const code = typeof frame.code === 'string' && STREAM_CODES.has(frame.code) ? frame.code : 'unknown'
+      // A spent day only: today's path would be refused the same way, so the turn ends in today's words for it. A quota
+      // the backend could not read is the batch route's to read again.
       if (code === 'DAILY_VOICE_LIMIT_REACHED') return this.refuse(new DeviceLine('quota'), code)
-      // Today's words for each: the batch route answers a spent day 429 and a quota it cannot read 503.
-      if (code === 'VOICE_QUOTA_UNAVAILABLE') return this.refuse(new DeviceLine('voice_unavailable'), code)
       return this.takeOver(code)
     }
   }
@@ -387,7 +400,9 @@ export class VoiceStream implements VoiceRecording {
     this.leave()
     this.clearFinal()
     if (this.shownAny) this.show('batch')
-    const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer })
+    // After confirmed words, a short quiet rest may still hold the last of them.
+    const batch = new VoiceSegments({ rate: this.rate, lang: this.lang, transcribe: this.transcribe, timer: this.timer,
+      afterWords: this.confirmed !== '' })
     this.batch = batch
     // Whole samples, so no sample is split.
     const from = Math.min(this.bytes, Math.floor(this.confirmedMs * this.rate / 1000) * 2)
