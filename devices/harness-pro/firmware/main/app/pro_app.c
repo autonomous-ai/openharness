@@ -84,6 +84,7 @@ static int s_fxn;
 // Under the lock: a voice start is queued or its pro_voice_begin has not returned. Until then no voice is no voice yet,
 // not none: the tick's R11 leaves Talk and a Reply alone.
 static bool s_begin_pending;
+static char s_begin_upload[24];   // the id the last begin records under (settle makes it; voice_begin_effect and a reply read it)
 // Under the lock: pro_app_voice_result has closed the voice (or is about to) and has not applied the result yet. The
 // voice closes without the lock (pro_voice.h), so a tick in that gap would see a Reply or Talk with no voice behind it;
 // its R11 leaves them to the result. Set and cleared only inside pro_app_voice_result and voice_reached, on the cable_link
@@ -164,7 +165,13 @@ static void settle(pod_out_t o)
 {
     if (o.fx != POD_FX_NONE && s_fxn < FX_MAX) {
         s_fxq[s_fxn++] = o;
-        if (o.fx == POD_FX_VOICE_BEGIN) s_begin_pending = true;   // in the lock that put Talk or the Reply up
+        if (o.fx == POD_FX_VOICE_BEGIN) {   // in the lock that put Talk or the Reply up
+            s_begin_pending = true;
+            // The recording's id, bound to Talk before its voice.begin goes out (#5666): the cable still holds the last
+            // turn's id until then, and that turn's late words must not land here.
+            snprintf(s_begin_upload, sizeof s_begin_upload, "%08lx%08lx", (unsigned long)esp_random(), (unsigned long)esp_random());
+            pod_nav_live_bind(&s_pod.nav, s_begin_upload);
+        }
     }
     (void)pod_ui_start(&s_pod, ms());   // Pets: after the first swarms of a link, enter tab 0 (device-local: no agent.open to the desktop)
     if (pod_ui_take_changed(&s_pod)) change();
@@ -210,7 +217,8 @@ static void alert_locked(void)
 
 // False: a person's action the link was too busy to take (#5475), which leave() shows as "Not sent": an open, an app
 // pick, a ✕, a Clarify or a menu's Send (whose buttons also come back). Voice says its own failure.
-static bool perform(const pod_out_t *o)
+// Not inlined into leave(): its effects' locals would sit in leave's frame, which every entry's caller carries (1 KB cap).
+__attribute__((noinline)) static bool perform(const pod_out_t *o)
 {
     switch (o->fx) {
     case POD_FX_AGENT_OPEN: return pro_cable_send_open(o->agent, o->row, o->swipe);   // agent.open, as the desktop's button (P3)
@@ -228,6 +236,17 @@ static bool perform(const pod_out_t *o)
     return true;
 }
 
+// The entries read on the Pod, told to the host with no lock held. A frame of its own (448 B of receipts), taken after
+// leave()'s effects: leave() keeps the effect queue on its frame, and the 1 KB cap is per function.
+__attribute__((noinline)) static void send_reads(void)
+{
+    pod_read_out_t reads[POD_READS_MAX];
+    pro_app_lock();
+    const int n = pod_ui_take_reads(&s_pod, reads, POD_READS_MAX);
+    pro_app_unlock();
+    for (int i = 0; i < n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
+}
+
 // Release the lock, then do what the feeds asked for. Every entry that took the lock ends here.
 static void leave(void)
 {
@@ -241,8 +260,6 @@ static void leave(void)
     s_libq.on = false;
     const bool beep = s_beepq, wake = s_wakeq;
     s_beepq = s_wakeq = false;
-    pod_read_out_t reads[POD_READS_MAX];
-    const int read_n = pod_ui_take_reads(&s_pod, reads, POD_READS_MAX);   // entries read on the Pod: tell the host
     // Whole texts to ask (needs.text), their retry included: taken at every leave, the tick's too, so it runs while the glass sleeps.
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
@@ -254,7 +271,7 @@ static void leave(void)
     for (int i = 0; i < n; i++) sent &= perform(&q[i]);
     if (!sent) pro_app_notice("Not sent");   // never a person's action lost quietly (#5475)
     // Read receipts and whole-text asks are no action: a full queue drops them (the text is asked again), unsaid.
-    for (int i = 0; i < read_n; i++) (void)pro_cable_send_notif_read(reads[i].agent, reads[i].token);
+    send_reads();
     for (int i = 0; i < ask_n; i++) (void)pro_cable_needs_text(asks[i]);
     if (wake) pro_app_wake(PRO_WAKE_ALERT);   // an alert: light a dark glass so its banner is seen
     // And chime, unless muted, or while this boot runs a new image not confirmed yet: the first beep after an update
@@ -874,9 +891,13 @@ static const char *block_reason(const char *agent_id, bool *see_it, bool reply)
 
 const char *pro_app_voice_block_reason(const char *agent_id) { return block_reason(agent_id, NULL, false); }
 
-void pro_app_voice_result(int kind, const char *text)
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
 {
     if (!pro_voice_open()) return;   // a reply nobody waits for
+    pro_app_lock();
+    const bool other = upload_id && strcmp(upload_id, s_begin_upload);   // the last turn's, late (#5666)
+    pro_app_unlock();
+    if (other) return;
     pro_app_lock();
     s_result_arriving = true;   // before the close: the tick must not end the Reply or Talk this result ends (#4943)
     pro_app_unlock();
@@ -897,6 +918,17 @@ void pro_app_voice_result(int kind, const char *text)
         pod_ui_notice(&s_pod, text && text[0] ? text : "Voice failed", now);
     change();
     leave();   // the page that came back asks its texts now, not at the next tick
+}
+
+// Talk's words while you speak and its final words (#5666), on the cable_link task: the nav keeps them only on Talk.
+_Static_assert(PRO_WORDS_MAX == POD_LIVE_BYTES, "pro_cable's words buffer and Talk's must agree");
+void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
+{
+    pro_app_lock();
+    const bool shown = state == PRO_WORDS_FINAL ? pod_nav_live_final(&s_pod.nav, upload_id, text, ms())
+                                                : pod_nav_live(&s_pod.nav, upload_id, n, text, stable, state == PRO_WORDS_BATCH);
+    if (shown) change();
+    pro_app_unlock();
 }
 
 // A sent voice's agent began a turn: its words reached it, though the link lost the result, and the daemon's replay of it
@@ -921,11 +953,17 @@ static void voice_reached(const char *agent)
 // `row`: the card a Reply answers, "" for Talk.
 static void voice_begin_effect(const char *agent, const char *row)
 {
+    // The id settle made for this begin, in the lock that put its Talk up (#5666). Begins come from the touch task alone,
+    // which runs this effect before it opens another Talk, so no later begin has replaced it.
+    char upload[sizeof s_begin_upload];
+    pro_app_lock();
+    memcpy(upload, s_begin_upload, sizeof upload);
+    pro_app_unlock();
     bool see_it;
     const char *why = block_reason(agent, &see_it, row[0] != 0);
     const bool was_open = pro_voice_open();
     if (!why) {
-        pro_voice_begin(agent, row[0] ? row : NULL);
+        pro_voice_begin(agent, row[0] ? row : NULL, upload);
         // The offer's gate raises s_updating BEFORE it reads whether voice is open, and a start opens voice BEFORE this reads
         // s_updating: one of the two always sees the other, so a recording never starts over an accepted update.
         if (atomic_load(&s_updating)) { pro_voice_end(false); why = "Updating"; }
