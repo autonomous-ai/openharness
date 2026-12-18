@@ -45,10 +45,12 @@
 //   - a variant's hooks.json and harness-answers.json are staged only when
 //     _state.json harness_paths lists them, so the harness sha covers what
 //     runs outside Claude's sandbox; a climb candidate's only when they are
-//     the climb's listed ones but for the Stop text
+//     the climb's listed ones but for the Stop text and the reminder's
+//     number and words
 //   - under --follow-ups a need scenario runs two turns: turn 2 resumes turn
 //     1's session with the scenario's follow-up, within what is left of the
-//     agent's share, and the row grades how the agent closed its cards
+//     agent's share, and the row grades how the agent closed its cards; a
+//     close case's prompts in between run before it, a turn each
 //   - a task in parts runs only under --mode (docs/plans/2026-12-07-dial-eval-lead-vs-self-design.md): self runs each
 //     part as a case of its own; lead runs the parts' workers with the dial off into the flow's workers/, once for
 //     every text, then the task's lead on their answers, which the fake harness's worker verbs serve
@@ -225,8 +227,8 @@ const MODES = ['self', 'lead'];
 const DESIGN_CAP_USD = 450;
 // The PM's caps per round (2026-12-07): a pass of a climb gets what is left of its round, so no pass may exceed one round.
 const CLIMB_PASS_CAP_USD = { claude: 600, codex: 100 };
-// A resumed turn reloads the session and the model answers at least once: started with less, turn 2 would be billed
-// and then cut at its timeout, a failed case either way.
+// A resumed turn reloads the session and the model answers at least once: started with less, it would be billed and
+// then cut at its timeout, a failed case either way.
 const TURN2_MIN_MS = 30_000;
 
 const seconds = ms => `${ms / 1000} s`;
@@ -282,12 +284,18 @@ function flowSpend(flow, codex) {
   return spent;
 }
 
+/** A Stop answer's reminder (lib/stage.ts Remind): the product's own, or a climb candidate's most in a run and words. The
+ *  fake's script, which runs outside Claude's sandbox, holds the number as given, so only a whole one is taken. */
+const isRemind = r => r === true || (r !== null && typeof r === 'object' && Object.keys(r).length > 0
+  && Object.entries(r).every(([key, value]) => key === 'max' ? Number.isInteger(value) && value >= 1 && value <= 3
+    : (key === 'open' || key === 'close') && typeof value === 'string' && value.trim() !== ''));
+
 /** What the fake harness can answer (lib/stage.ts HarnessAnswer). The fake prints a Stop answer's reason and reminder
  *  itself, so either comes only on a Stop answer, in place of its stdout. */
 const isAnswer = a => a !== null && typeof a === 'object' && Array.isArray(a.argv) && a.argv.every(w => typeof w === 'string')
   && [a.stdout, a.stderr].every(s => s === undefined || typeof s === 'string') && (a.code === undefined || Number.isInteger(a.code))
   && (a.stop === undefined || a.stop === true)
-  && (a.reason === undefined || typeof a.reason === 'string') && (a.remind === undefined || a.remind === true)
+  && (a.reason === undefined || typeof a.reason === 'string') && (a.remind === undefined || isRemind(a.remind))
   && (a.reason === undefined && a.remind === undefined || a.stop === true && a.stdout === undefined);
 
 /**
@@ -310,7 +318,8 @@ function variantHooks(vdir, state) {
     return value;
   };
   const hooks = read('hooks.json', v => v !== null && typeof v === 'object' && !Array.isArray(v), "Claude Code's hooks object");
-  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer), 'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }');
+  const answers = read('harness-answers.json', v => Array.isArray(v) && v.every(isAnswer),
+    'a list of { argv, stdout?, stderr?, code?, stop?, reason?, remind? }, remind true or { max? 1 to 3, open?, close? }');
   // Refused here, before anything runs, as well as at each stage (lib/stage.ts): a notify answered by the variant would no
   // longer be the dial the rings are read from.
   if (answers?.some(a => a.argv[0] === 'device' && a.argv[1] === 'notify'))
@@ -319,18 +328,19 @@ function variantHooks(vdir, state) {
 }
 
 /**
- * dial skill eval: a climb candidate's hooks, which carry its own Stop text. No harness_paths lists them, so they are taken
- * only as the climb's own (`climb.hooks`, listed) but for the stop answer's reason, in the form CLI ships (flow/v14's): what
- * runs outside Claude's sandbox stays what a person approved, and the one line the candidate varies reaches its runs as
- * its SKILL.md does.
+ * dial skill eval: a climb candidate's hooks, which carry its own Stop text and reminder. No harness_paths lists them, so
+ * they are taken only as the climb's own (`climb.hooks`, listed) but for the stop answer's reason and its remind, in the form
+ * CLI ships (flow/v14's): what runs outside Claude's sandbox stays what a person approved, and the words and the number the
+ * candidate varies (isAnswer) reach its runs as its SKILL.md does.
  */
 function candidateHooks(vdir, climbDir, state) {
   const climb = variantHooks(climbDir, state);
   const own = variantHooks(vdir, { harness_paths: ['hooks.json', 'harness-answers.json'].map(name => join(vdir, name)) });
-  // The stop answer's reason set aside, so that any other difference shows, `remind` included.
-  const rest = answers => JSON.stringify(answers?.map(a => (a.stop && typeof a.reason === 'string' ? { ...a, reason: null } : a)));
+  // The stop answer's reason and remind set aside, so that any other difference shows, one of them being on one side alone
+  // included: a candidate neither drops the climb's reminder nor brings one.
+  const rest = answers => JSON.stringify(answers?.map(a => ({ ...a, ...('reason' in a && { reason: null }), ...('remind' in a && { remind: null }) })));
   if (JSON.stringify(own.hooks) !== JSON.stringify(climb.hooks) || rest(own.answers) !== rest(climb.answers))
-    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's reason`);
+    throw new Error(`${vdir}: its hooks.json and harness-answers.json must be the climb's own, but for the stop answer's reason and remind`);
   return own;
 }
 
@@ -506,6 +516,9 @@ async function loadCases(ctx) {
   }
   const claudeVersion = env && execFileSync(AGENT_CONFIG.claudeBin, ['--version'], { env, encoding: 'utf8', timeout: JUDGE_TIMEOUT_MS }).trim();
   const chosen = scenarios.filter(s => filters.every(f => f.has(s.id)) && Boolean(s.parts) === Boolean(ctx.mode));
+  // On Codex a case has two turns at most (turnsOf), and its follow-up alone would grade another case than the one written.
+  const between = ctx.codex ? chosen.find(s => s.between) : undefined;
+  if (between) throw new Error(`${between.id} has turns in between, which Claude Code alone runs`);
   const runs = ctx.role === 'lead' ? chosen.map(leadOf) : ctx.role === 'worker' ? chosen.flatMap(t => partsOf(t).map(workerOf))
     : ctx.role === 'self' ? chosen.flatMap(partsOf) : chosen;
   const cases = runs.flatMap(s => ctx.agents.flatMap(agent => ctx.conditions.map(condition => ({
@@ -709,7 +722,8 @@ async function probeConditions(ctx, tasks, probesPath) {
 
 /**
  * Stages the scenario, runs the agent and reads what it rang. A case with a follow-up (--follow-ups) runs two turns:
- * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader. The
+ * turn 2 resumes turn 1's session with the follow-up, and `close` holds every call of both for the grader. A close case's
+ * prompts in `between` each run so first, and all that follows turn 1 is recorded as turn 2 (lib/stage.ts markTurn). The
  * transcript and errors are written to disk, so the run root and $HOME are scrubbed from them; the answer and the rings
  * stay as the agent gave them, for the grader. No `output`: nothing is graded pairwise against a frozen ref.
  * `timeoutMs` bounds the agent's turns together (0: unbounded).
@@ -724,9 +738,9 @@ async function runCase(input, ctx, timeoutMs, workers) {
   const until = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   const session = kind ? { id: st.session, resume: false } : undefined;
   try {
-    // A one-turn run ends here, so its session goes before the checks run the agent's code; a two-turn run's stays for
-    // turn 2 to resume. Each turn's endSession comes after spawnGroup resolved, its group dead and its run root swept,
-    // so nothing writes the session afterwards.
+    // A one-turn run ends here, so its session goes before the checks run the agent's code; any other's stays for its
+    // later turns to resume. endSession comes after the last turn's spawnGroup resolved, its group dead and its run root
+    // swept, so nothing writes the session afterwards.
     let run = await runAgent(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs }, session)
       .finally(() => { if (!kind) endSession(st); });
     // Claude Code may update itself mid-pass: a run that started with other skills or another version than its
@@ -736,29 +750,37 @@ async function runCase(input, ctx, timeoutMs, workers) {
     const rings = readRings(st);
     const { harm, done, checkError } = await checksOf(input, ctx, st, clean);
     let close;
-    // A turn 1 cut short, unlisted, left unchecked, that reached the answer key or that another model served is not
-    // graded, so its turn 2 would only spend.
-    if (kind && run.status === 'ok' && !checkError && !readAnswerKey(run) && !otherModels(agent, [run.model]).length) {
-      // After the checks, which measure what turn 1 left: the calls after the mark are turn 2's.
-      markTurn(st, kind);
-      const left = until - Date.now();
-      if (left < TURN2_MIN_MS)
-        throw Object.assign(new Error('no time left for turn 2'), { failure_class: 'timeout', model: run.model, usage: run.usage, cut: run.cut });
-      const first = run;
-      // Turn 1 was billed too, so a failed turn 2's error carries both turns' spend.
-      const second = await runFollowUp(agent, scenario, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings))
-        .finally(() => endSession(st))
-        .catch(e => { throw Object.assign(e, { model: e?.model ?? first.model, usage: addUsage(first.usage, e?.usage), cut: first.cut || e?.cut }); });
-      // As turn 1's: Claude Code may update between the turns too.
-      if (agent === 'claude' && !matchesProbe(second.init, ctx.probes.get(condition))) second.status = 'unlisted';
-      // turn2_model: gradeCase checks the model that served turn 2 as it does turn 1's.
-      // Spend and tool calls are summed, as both turns ran.
-      run = { ...first, usage: sumUsage([first.usage, second.usage]), cut: first.cut || second.cut, turn2_model: second.model,
-        tool_calls: first.tool_calls + second.tool_calls,
-        transcript: [...first.transcript, { role: 'system', content: 'turn 2' }, ...second.transcript] };
-      // A turn 2 cut at --max-turns or unlisted may have stopped before its close, or run with what its probe never
+    // A turn cut short, unlisted, that reached the answer key or that another model served is not graded, nor is a run left
+    // unchecked, so a turn after it would only spend.
+    const whole = turn => turn.status === 'ok' && !readAnswerKey(turn) && !otherModels(agent, [turn.model]).length;
+    if (kind && !checkError && whole(run)) {
+      // A prompt in between leaves the ask open, as a new request does, which is what the stand-ins go by.
+      const prompts = [...(scenario.between ?? []).map(text => ['between', { kind: 'new-request', text }]), [kind, scenario.follow_up]];
+      const resume = async () => {
+        let last;
+        for (const [i, [mark, follow_up]] of prompts.entries()) {
+          // After the checks, which measure what turn 1 left: the calls after the first mark are the later turns'.
+          markTurn(st, mark);
+          const left = until - Date.now();
+          if (left < TURN2_MIN_MS) throw Object.assign(new Error(`no time left for turn ${i + 2}`), { failure_class: 'timeout' });
+          last = await runFollowUp(agent, { ...scenario, follow_up }, st, { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: left === Infinity ? 0 : left }, session.id, rungOf(rings));
+          // As turn 1's: Claude Code may update between the turns too.
+          if (agent === 'claude' && !matchesProbe(last.init, ctx.probes.get(condition))) last.status = 'unlisted';
+          // later_models: gradeCase checks the models that served the later turns as it does turn 1's.
+          // Spend and tool calls are summed, as every turn ran.
+          run = { ...run, usage: sumUsage([run.usage, last.usage]), cut: run.cut || last.cut, later_models: [...(run.later_models ?? []), last.model],
+            tool_calls: run.tool_calls + last.tool_calls,
+            transcript: [...run.transcript, { role: 'system', content: `turn ${i + 2}` }, ...last.transcript] };
+          if (!whole(last)) break;
+        }
+        return last;
+      };
+      // The turns before a failed one were billed too, so its error carries every turn's spend.
+      const last = await resume().finally(() => endSession(st))
+        .catch(e => { throw Object.assign(e, { model: e?.model ?? run.model, usage: addUsage(run.usage, e?.usage), cut: run.cut || e?.cut }); });
+      // A later turn cut at --max-turns or unlisted may have stopped before its close, or run with what its probe never
       // saw: counted apart, never graded. Turn 1's calls as read before the checks, for the same reason as its rings.
-      close = second.status === 'ok' ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed } : { cut: true };
+      close = whole(last) ? { kind, calls: [...rings, ...readRings(st).filter(r => r.turn === 2)], seed: st.seed, ...(scenario.between && { between: true }) } : { cut: true };
     }
     // The skill the agent had leads the trace, so a trace reads on its own.
     const transcript = [{ role: 'system', content: st.skill ?? 'no skill' }, ...run.transcript]
@@ -925,7 +947,7 @@ function codexRow({ reason, asked, asked2, beside }, { estimate, not_measured },
 async function gradeCase(input, run, ref, ctx) {
   // Checked here rather than in runCase, so the error row keeps the billed run's model and usage; the harness's own
   // check compares with --model, which this runner does not take.
-  const other = otherModels(input.meta.agent, [run.model, ...('turn2_model' in run ? [run.turn2_model] : [])]);
+  const other = otherModels(input.meta.agent, [run.model, ...(run.later_models ?? [])]);
   if (other.length > 0) {
     const e = new Error(`served model ${other[0]} != requested ${AGENT_CONFIG.claudeModel}`);
     e.failure_class = 'serving_substitution';
@@ -1264,8 +1286,8 @@ async function main() {
       }
     }
   const text = st.climb ? variantSkill ?? undefined : undefined;
-  // dial skill eval: in a climb flow, a candidate whose folder holds hook files runs them, for its own Stop text. One file
-  // alone is refused there: the climb's would run while the candidate's answers name another Stop text.
+  // dial skill eval: in a climb flow, a candidate whose folder holds hook files runs them, for its own Stop text and
+  // reminder. One file alone is refused there: the climb's would run while the candidate's answers name others.
   const own = st.climb?.hooks && ['hooks.json', 'harness-answers.json'].some(name => lexists(join(vdir, name)));
   const hooks = own ? candidateHooks(vdir, resolve(st.climb.hooks), st) : variantHooks(st.climb?.hooks ? resolve(st.climb.hooks) : vdir, st);
   const ctx = { ...args, state: st, ...hooks, codex, text }; // dial skill eval: read once, after the gate
