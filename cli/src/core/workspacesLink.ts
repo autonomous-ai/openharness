@@ -8,7 +8,7 @@
  * bounded data, or as not answered: the process down, slow, or too old to know the question. A process says it makes
  * folders (`folders`) each time it connects; one from before never does, and is asked nothing it would leave unanswered.
  *
- * Branch naming is a command: each terminal-title pass (every few seconds) tells the process to name branches, with the
+ * Branch naming is a command: each discovery pass, once it has read the titles, tells the process to name branches, with the
  * live agents, and one it misses is followed by the next. After a rename the process asks the core to send the agent's
  * frame again (`branchNamed`), and the frame shows the new name now rather than when the core's read of the folder
  * expires.
