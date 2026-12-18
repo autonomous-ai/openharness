@@ -545,9 +545,22 @@ this computer included. The rest of the app is used while it clones.
   Studio. Check the connection, then retry.`), then **Choose folder** (neutral)
   and **Retry** (blue). Retry starts again in the same tile; Choose folder closes
   it and opens New Harness on Existing folder, with the same machine and agent.
-- A restart brings the tile back where it was and asks the machine how its start
-  went; a start the machine no longer knows reads `This start is no longer on
-  Studio.` with Retry. Tiles are within the desk's 128 per tab.
+- The tile is the tab's, on the desk: every computer showing the tab has it at
+  the same place, with the same line, numbers and Cancel, and the agent fills it
+  there too. Only the computer that pressed Start opens it and brings it to
+  front; elsewhere it arrives without moving the person's tab or focus.
+- A restart brings the tile back from the desk and asks the machine how its
+  start went; a start the machine no longer knows reads `This start is no
+  longer on Studio.` with Retry. Tiles are within the desk's 128 per tab, and a
+  window follows at most 19 at once (a tile past them shows its line alone,
+  with Cancel, until one ends).
+- **On the phone** the tile is a row of its tab in Find, at its place among the
+  tab's harnesses: line 1 the tile's line with `Cancel` at its end, line 2 the
+  numbers in metadata type, then a 2-point bar (green on the dim rule) while it
+  clones. Failed: the repository on line 1, the failure line in red on line 2,
+  and `Close`, which takes the tile off the desk. No Retry or Choose folder
+  there: a start on the phone is its New page. The row becomes the agent's row
+  once the agent is made.
 
 ## Phone
 
