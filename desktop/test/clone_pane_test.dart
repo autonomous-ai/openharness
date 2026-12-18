@@ -75,6 +75,7 @@ class _SlowCloneMachine extends WsConn {
       'codex_profiles_list' => Future.value({'profiles': []}),
       // A clone runs for every start here, so a Cancel finds it.
       'project_clone_cancel' => Future.value({'cancelled': true}),
+      'fs_list_dir' => Future.value({'path': '/home/dev', 'entries': []}),
       _ => Future.value(const {}),
     };
   }
@@ -461,6 +462,51 @@ void main() {
         engine,
       );
     });
+  });
+
+  // #5664 review M5: a tile that was its tab's only pane closed its tab as
+  // Choose folder opened New Harness, and Start then met "This tab was
+  // closed".
+  testWidgets('Choose folder from a tab\'s only pane, then Start starts the '
+      'agent in the folder', (tester) async {
+    final machine = _SlowCloneMachine();
+    final app = createApp(connectionForTest: (_) => machine);
+    app.adoptSessionForTest(terminal('a0', []));
+    app.newSwarm(name: 'Clone');
+    await mount(tester, app);
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+    await _startFromRepository(tester);
+    final tile = app.panes.singleWhere((pane) => pane.clone != null);
+    expect(app.activeSwarm.panes, [tile]);
+    final (payload, clone) = machine.clones.single;
+    clone.complete({
+      'creationId': payload['creationId'],
+      'state': 'failed',
+      'failure': {'code': 'CLONE_UNREACHABLE'},
+    });
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('clone-pane-choose-folder')));
+    await tester.pumpAndSettle();
+    expect(app.panes, isNot(contains(tile)));
+
+    // The folder that is there already, from the machine's own folders.
+    final browse = find.byKey(const Key('new-agent-project-browse'));
+    await tester.ensureVisible(browse);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Select this folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+    await tester.pumpAndSettle();
+    expect(find.text('This tab was closed'), findsNothing);
+    final started = machine.asked.where(
+      (asked) => asked.$1 == 'agent_create' && asked.$2['cwd'] == '/home/dev',
+    );
+    expect(started, hasLength(1));
   });
 
   testWidgets('a restart restores the tile and follows it', (tester) async {
