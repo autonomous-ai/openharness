@@ -1,13 +1,18 @@
 // A dial host's cards from the account's other computers (docs/plans/2026-12-17-notify-across-machines-design.md §4):
 // each one rung once on the dials here as another machine's question, kept in memory only, and closed by the computer
-// that posted it, by the person here, or once that computer has been lost a minute. Every post reaches here parsed and
-// bounded (noticeFrames.ts) from a sender already checked.
+// that posted it, by the person here, or once that computer has been lost a minute. Beside them, each computer's own
+// Needs you rows (#5683, docs/plans/2026-12-18-remote-needs-rows-design.md), under limits of their own. Every post
+// reaches here parsed and bounded (noticeFrames.ts) from a sender already checked.
 
 import type { NoticeKind } from '../lib/dialNotice.js'
-import type { NoticePost, NoticePostCard } from './noticeFrames.js'
+import type { MenuOpt } from './limitMenu.js'
+import { ROW_CARD_ID, type NoticePost, type NoticePostCard, type NoticeRowCard, type RowKind } from './noticeFrames.js'
 
 /** The cards one sending machine may hold here: its own desk keeps forty (notices.ts NOTICES_PENDING_MAX). */
 export const REMOTE_CARDS_MAX = 40
+/** The rows one sending machine may hold here: it posts its newest forty (noticePosts.ts). Apart from its cards, so a
+ *  burst of rows never makes a notify card limited (the design, On A 1). */
+export const REMOTE_ROWS_MAX = 40
 /** Each sending machine's posts: a burst of five, refilled one a second, so two agents notifying in one second both ring
  *  and a flood rings once a second (the leader, 2026-12-18). Restored posts aside (the leader's Q2): they never ring,
  *  and the forty cards bound them. */
@@ -32,6 +37,19 @@ export interface RemoteCard {
 /** What the dials are told: a card that rings, one shown or refreshed with no ring, and one that went. */
 export interface RemoteChange { rang: RemoteCard[]; shown: RemoteCard[]; closed: RemoteCard[] }
 
+/** Another machine's own Needs you row as this host shows it, its fields as RemoteCard's and its card's. */
+export interface RemoteRow {
+  row: string; machineId: string; id: string; kind: RowKind; line: string; where: string
+  act: NoticeRowCard['act']; opts?: MenuOpt[]; pick?: boolean
+  /** The id here of the row it took the place of, resolved once the whole post is applied, while that row is held. */
+  replaces?: string
+  agentId: string; agent: NoticePostCard['agent']; sound: boolean; at: number
+}
+
+/** What the dials are told of rows: each new one, those of them that ring (a subset of [added]), one held refreshed in
+ *  place, and one that went. */
+export interface RemoteRowChange { added: RemoteRow[]; rang: RemoteRow[]; changed: RemoteRow[]; closed: RemoteRow[] }
+
 export interface RemoteNoticesDeps {
   now(): number                    // monotonic ms
   clock(): number                  // wall-clock ms
@@ -40,29 +58,50 @@ export interface RemoteNoticesDeps {
   /** The machine the fleet places an agent on, or '' for none it knows. */
   machineOf(agentId: string): string
   changed(change: RemoteChange): void
+  /** Optional until the devices draw the rows (#5683 Task 7): until then no computer posts any. */
+  rowsChanged?(change: RemoteRowChange): void
 }
 
+/** One kind's held items of each machine, its burst and its closes: the cards' and the rows' are apart. */
+interface Shelf<T> {
+  machines: Map<string, Map<string, T>>
+  rate: Map<string, { posts: number; at: number }>
+  closes: Map<string, Map<string, number>>
+}
+const shelf = <T>(): Shelf<T> => ({ machines: new Map(), rate: new Map(), closes: new Map() })
+
 export class RemoteNotices {
-  /** Each sending machine's cards by their id, which only that machine makes unique. None for a machine with no card. */
-  private readonly machines = new Map<string, Map<string, RemoteCard>>()
+  /** Each sending machine's cards by their id, which only that machine makes unique (none for a machine with no card);
+   *  its posts left of its burst, as of [at], restored posts aside; and its closes of cards not held here, oldest first,
+   *  with when they came. */
+  private readonly cardShelf = shelf<RemoteCard>()
   private readonly rows = new Map<string, RemoteCard>()
   /** The rows rung here: one first shown restored (a sync's answer that crossed its post) rings at its own post, once. */
   private readonly rung = new Set<string>()
-  /** Each sending machine's posts left of its burst, as of [at], restored posts aside. */
-  private readonly rate = new Map<string, { posts: number; at: number }>()
-  /** Each sending machine's closes of cards not held here, oldest first, with when they came. */
-  private readonly closes = new Map<string, Map<string, number>>()
+  /** The same for each sending machine's own rows, by their id there. */
+  private readonly rowShelf = shelf<RemoteRow>()
+  /** Those rows by their row id here, which no card's row shares. */
+  private readonly rowIds = new Map<string, RemoteRow>()
   private readonly losses = new Map<string, { cancel(): void }>()
 
   constructor(private readonly deps: RemoteNoticesDeps) {}
 
-  /** A post from [machineId]: each new card shown, one held already refreshed on its row; `taken` names every card held
-   *  now, `limited` each one refused for the forty or the rate. */
+  /** A post from [machineId]: each new card or row shown, one held already refreshed on its row; `taken` names every
+   *  card and row held now, `limited` each one refused for the forty or the rate. An `all` post closes the sender's
+   *  rows it does not name (the leader's answer 3). */
   post(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     this.back(machineId)
+    const cards = this.postCards(machineId, post)
+    const rows = this.postRows(machineId, post)
+    return { taken: [...cards.taken, ...rows.taken], limited: [...cards.limited, ...rows.limited] }
+  }
+
+  /** A post's cards. A post of rows alone takes nothing of the cards' burst. */
+  private postCards(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
+    if (post.cards.length === 0) return { taken: [], limited: [] }
     const now = this.deps.now()
-    if (!post.restored && !this.allowed(machineId, now)) return { taken: [], limited: post.cards.map(({ id }) => id) }
-    const mine = this.machines.get(machineId) ?? new Map<string, RemoteCard>()
+    if (!post.restored && !this.allowed(this.cardShelf, machineId, now)) return { taken: [], limited: post.cards.map(({ id }) => id) }
+    const mine = this.cardShelf.machines.get(machineId) ?? new Map<string, RemoteCard>()
     const rang: RemoteCard[] = []
     const shown: RemoteCard[] = []
     const taken: string[] = []
@@ -79,43 +118,138 @@ export class RemoteNotices {
         continue
       }
       // A new post of a card is shown whatever came before it; only a restored one can be a sync's stale answer.
-      if (!post.restored) this.closes.get(machineId)?.delete(card.id)
-      else if (this.closedSince(machineId, card.id, now)) continue
+      if (!post.restored) this.cardShelf.closes.get(machineId)?.delete(card.id)
+      else if (closedSince(this.cardShelf, machineId, card.id, now)) continue
       if (mine.size >= REMOTE_CARDS_MAX) {
         limited.push(card.id)
         continue
       }
-      const fresh = remoteCard(machineId, card, this.mint('r', (row) => this.rows.has(row)),
-        this.agentOf(machineId, card.agent, mine), this.deps.clock())
+      const fresh = remoteCard(machineId, card, this.mintRow(), this.agentOf(machineId, card.agent), this.deps.clock())
       mine.set(card.id, fresh)
+      // Held from the first, so the post's next card of the same agent hangs on the id this one minted.
+      this.cardShelf.machines.set(machineId, mine)
       this.rows.set(fresh.row, fresh)
       this.show(fresh, card.sound && !post.restored, rang, shown)
       taken.push(card.id)
     }
-    if (mine.size > 0) this.machines.set(machineId, mine)
     if (rang.length + shown.length > 0) this.deps.changed({ rang, shown, closed: [] })
     return { taken, limited }
   }
 
-  /** [machineId] closed those of its cards; any it is not holding here is remembered, so a restored post that crossed
-   *  the close does not show it. How many it closed. */
+  /** A post's rows: each new one shown, rung when it sounds and is not restored; one held refreshed in place and never
+   *  rung while held, so a post the lane delivers twice rings once (Review Focus 1). An `all` post first closes the
+   *  sender's rows it does not name: closing costs nothing, so a post past the burst still closes them. */
+  private postRows(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
+    const now = this.deps.now()
+    const closed: RemoteRow[] = []
+    if (post.all) {
+      const named = new Set(post.rows.map(({ id }) => id))
+      for (const row of this.rowsOf(machineId)) {
+        if (named.has(row.id)) continue
+        this.dropRow(row)
+        remember(this.rowShelf, machineId, row.id, now)
+        closed.push(row)
+      }
+    }
+    const added: RemoteRow[] = []
+    const rang: RemoteRow[] = []
+    const changed: RemoteRow[] = []
+    const taken: string[] = []
+    const limited: string[] = []
+    if (post.rows.length > 0 && !post.restored && !this.allowed(this.rowShelf, machineId, now)) {
+      limited.push(...post.rows.map(({ id }) => id))
+    } else {
+      const mine = this.rowShelf.machines.get(machineId) ?? new Map<string, RemoteRow>()
+      const replaces: Array<[RemoteRow, string]> = []
+      for (const card of post.rows) {
+        const was = mine.get(card.id)
+        if (!was) {
+          if (!post.restored) this.rowShelf.closes.get(machineId)?.delete(card.id)
+          else if (closedSince(this.rowShelf, machineId, card.id, now)) continue
+          if (mine.size >= REMOTE_ROWS_MAX) {
+            limited.push(card.id)
+            continue
+          }
+        }
+        // A held row keeps its row, agent and first showing: the dials hold it there already.
+        const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
+          was?.at ?? this.deps.clock())
+        mine.set(card.id, fresh)
+        this.rowShelf.machines.set(machineId, mine)
+        this.rowIds.set(fresh.row, fresh)
+        if (was) changed.push(fresh)
+        else {
+          added.push(fresh)
+          if (card.sound && !post.restored) rang.push(fresh)
+        }
+        if (card.replaces !== undefined) replaces.push([fresh, card.replaces])
+        taken.push(card.id)
+      }
+      // The menu and its quota row come in one post, in either order.
+      for (const [row, id] of replaces) {
+        const quota = mine.get(id)
+        if (quota) row.replaces = quota.row
+      }
+    }
+    if (added.length + changed.length + closed.length > 0) this.deps.rowsChanged?.({ added, rang, changed, closed })
+    return { taken, limited }
+  }
+
+  /** [machineId] closed those of its cards and rows; any it is not holding here is remembered, so a restored post that
+   *  crossed the close does not show it. How many it closed. */
   close(machineId: string, ids: readonly string[]): number {
-    const mine = this.machines.get(machineId)
+    const now = this.deps.now()
+    const cards = this.cardShelf.machines.get(machineId)
+    const rows = this.rowShelf.machines.get(machineId)
     const closed: RemoteCard[] = []
+    const closedRows: RemoteRow[] = []
     for (const id of ids) {
-      const card = mine?.get(id)
+      if (ROW_CARD_ID.test(id)) {
+        const row = rows?.get(id)
+        if (row) {
+          this.dropRow(row)
+          closedRows.push(row)
+        } else remember(this.rowShelf, machineId, id, now)
+        continue
+      }
+      const card = cards?.get(id)
       if (card) {
         this.drop(card)
         closed.push(card)
-      } else this.remember(machineId, id)
+      } else remember(this.cardShelf, machineId, id, now)
     }
     if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
-    return closed.length
+    if (closedRows.length > 0) this.deps.rowsChanged?.({ added: [], rang: [], changed: [], closed: closedRows })
+    return closed.length + closedRows.length
   }
 
   /** The ids of [machineId]'s cards held here, at most forty: a sync names them. */
   held(machineId: string): string[] {
-    return [...this.machines.get(machineId)?.keys() ?? []]
+    return [...this.cardShelf.machines.get(machineId)?.keys() ?? []]
+  }
+
+  /** The ids of [machineId]'s rows held here, at most forty: a sync names them apart from its cards'. */
+  heldRows(machineId: string): string[] {
+    return [...this.rowShelf.machines.get(machineId)?.keys() ?? []]
+  }
+
+  remoteRows(): RemoteRow[] {
+    return [...this.rowIds.values()]
+  }
+
+  remoteRow(id: string): RemoteRow | undefined {
+    return this.rowIds.get(id)
+  }
+
+  /** The person cleared that row on a dial, as `done` for a card: it goes at once and is given back for its ✕ to reach
+   *  its computer, remembered as a close. */
+  remoteRowDone(id: string): RemoteRow | undefined {
+    const row = this.rowIds.get(id)
+    if (!row) return undefined
+    this.dropRow(row)
+    remember(this.rowShelf, row.machineId, row.id, this.deps.now())
+    this.deps.rowsChanged?.({ added: [], rang: [], changed: [], closed: [row] })
+    return row
   }
 
   /** The person cleared that row on a dial: its card goes at once, and is given back for its ✕ to reach its computer.
@@ -124,21 +258,25 @@ export class RemoteNotices {
     const card = this.rows.get(row)
     if (!card) return undefined
     this.drop(card)
-    this.remember(card.machineId, card.id)
+    remember(this.cardShelf, card.machineId, card.id, this.deps.now())
     this.deps.changed({ rang: [], shown: [], closed: [card] })
     return card
   }
 
-  /** [machineId] is out of reach: its cards close, with no ring, unless it is back within the minute. The minute counts
-   *  from the first word of it; the lane and the list may both say so. Not remembered as closes: back, its computer posts
-   *  them again restored, and they show. */
+  /** [machineId] is out of reach: its cards and rows close, with no ring, unless it is back within the minute. The
+   *  minute counts from the first word of it; the lane and the list may both say so. Not remembered as closes: back, its
+   *  computer posts them again restored, and they show. */
   lost(machineId: string): void {
-    if (this.losses.has(machineId) || !this.machines.has(machineId)) return
+    if (this.losses.has(machineId)) return
+    if (!this.cardShelf.machines.has(machineId) && !this.rowShelf.machines.has(machineId)) return
     this.losses.set(machineId, this.deps.setTimer(REMOTE_LOSS_MS, () => {
       this.losses.delete(machineId)
       const closed = this.cardsOf(machineId)
       for (const card of closed) this.drop(card)
       if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
+      const closedRows = this.rowsOf(machineId)
+      for (const row of closedRows) this.dropRow(row)
+      if (closedRows.length > 0) this.deps.rowsChanged?.({ added: [], rang: [], changed: [], closed: closedRows })
     }))
   }
 
@@ -161,12 +299,12 @@ export class RemoteNotices {
     this.losses.clear()
   }
 
-  /** A post the rate lets through: one of [machineId]'s burst, refilled one a second. */
-  private allowed(machineId: string, now: number): boolean {
-    const last = this.rate.get(machineId)
+  /** A post the rate lets through: one of [machineId]'s burst on [kind]'s shelf, refilled one a second. */
+  private allowed<T>(kind: Shelf<T>, machineId: string, now: number): boolean {
+    const last = kind.rate.get(machineId)
     const posts = last ? Math.min(REMOTE_POST_BURST, last.posts + (now - last.at) / REMOTE_POST_MS) : REMOTE_POST_BURST
     if (posts < 1) return false
-    this.rate.set(machineId, { posts: posts - 1, at: now })
+    kind.rate.set(machineId, { posts: posts - 1, at: now })
     return true
   }
 
@@ -179,41 +317,42 @@ export class RemoteNotices {
   }
 
   private cardsOf(machineId: string): RemoteCard[] {
-    return [...this.machines.get(machineId)?.values() ?? []]
+    return [...this.cardShelf.machines.get(machineId)?.values() ?? []]
+  }
+
+  private rowsOf(machineId: string): RemoteRow[] {
+    return [...this.rowShelf.machines.get(machineId)?.values() ?? []]
   }
 
   private drop(card: RemoteCard): void {
     this.rows.delete(card.row)
     this.rung.delete(card.row)
-    const mine = this.machines.get(card.machineId)
+    const mine = this.cardShelf.machines.get(card.machineId)
     mine?.delete(card.id)
-    if (mine?.size === 0) this.machines.delete(card.machineId)
+    if (mine?.size === 0) this.cardShelf.machines.delete(card.machineId)
   }
 
-  /** The newest forty closes of each machine, as many as its cards. */
-  private remember(machineId: string, id: string): void {
-    const now = this.deps.now()
-    const closes = this.closes.get(machineId) ?? new Map<string, number>()
-    for (const [each, at] of closes) if (now - at >= CLOSED_KEEP_MS) closes.delete(each)
-    closes.delete(id)
-    closes.set(id, now)
-    const oldest = closes.keys().next().value
-    if (closes.size > REMOTE_CARDS_MAX && oldest !== undefined) closes.delete(oldest)
-    this.closes.set(machineId, closes)
+  private dropRow(row: RemoteRow): void {
+    this.rowIds.delete(row.row)
+    const mine = this.rowShelf.machines.get(row.machineId)
+    mine?.delete(row.id)
+    if (mine?.size === 0) this.rowShelf.machines.delete(row.machineId)
   }
 
-  private closedSince(machineId: string, id: string, now: number): boolean {
-    const at = this.closes.get(machineId)?.get(id)
-    return at !== undefined && now - at < CLOSED_KEEP_MS
-  }
-
-  /** A pane agent of the sending machine is a fleet agent here too, so its card hangs on it and waits behind its open
-   *  question: only one the fleet places on that machine, as the post's word alone could name any agent here. Any other
-   *  has no row here: an id of its own on this machine, shared by its cards, while it has any. */
-  private agentOf(machineId: string, agent: NoticePostCard['agent'], mine: ReadonlyMap<string, RemoteCard>): string {
+  /** A pane agent of the sending machine is a fleet agent here too, so its card or row hangs on it and waits behind its
+   *  open question: only one the fleet places on that machine, as the post's word alone could name any agent here. Any
+   *  other has no row here: an id of its own on this machine, shared by its cards and rows, while it has any. */
+  private agentOf(machineId: string, agent: NoticePostCard['agent']): string {
     if (agent.pane && this.deps.machineOf(agent.id) === machineId) return agent.id
-    for (const card of mine.values()) if (card.agent.id === agent.id && card.agentId !== agent.id) return card.agentId
-    return this.mint('n', (id) => this.cards().some(({ agentId }) => agentId === id))
+    for (const each of [...this.cardsOf(machineId), ...this.rowsOf(machineId)]) {
+      if (each.agent.id === agent.id && each.agentId !== agent.id) return each.agentId
+    }
+    return this.mint('n', (id) => [...this.cards(), ...this.remoteRows()].some(({ agentId }) => agentId === id))
+  }
+
+  /** A card's or a row's id here: Reply, ✕ and the tap toast take the same routes for both (`r`, REMOTE_ROW_ID). */
+  private mintRow(): string {
+    return this.mint('r', (row) => this.rows.has(row) || this.rowIds.has(row))
   }
 
   private mint(prefix: string, taken: (id: string) => boolean): string {
@@ -221,6 +360,30 @@ export class RemoteNotices {
     do id = `${prefix}${this.deps.hex8()}`
     while (taken(id))
     return id
+  }
+}
+
+/** The newest forty closes of each machine on [kind]'s shelf, as many as it holds. */
+function remember<T>(kind: Shelf<T>, machineId: string, id: string, now: number): void {
+  const closes = kind.closes.get(machineId) ?? new Map<string, number>()
+  for (const [each, at] of closes) if (now - at >= CLOSED_KEEP_MS) closes.delete(each)
+  closes.delete(id)
+  closes.set(id, now)
+  const oldest = closes.keys().next().value
+  if (closes.size > REMOTE_CARDS_MAX && oldest !== undefined) closes.delete(oldest)
+  kind.closes.set(machineId, closes)
+}
+
+function closedSince<T>(kind: Shelf<T>, machineId: string, id: string, now: number): boolean {
+  const at = kind.closes.get(machineId)?.get(id)
+  return at !== undefined && now - at < CLOSED_KEEP_MS
+}
+
+function remoteRow(machineId: string, { id, kind, line, where, act, opts, pick, sound, agent }: NoticeRowCard, row: string,
+  agentId: string, at: number): RemoteRow {
+  return {
+    row, machineId, id, kind, line, where, act, ...(opts !== undefined && { opts }), ...(pick !== undefined && { pick }),
+    agentId, agent, sound, at,
   }
 }
 
