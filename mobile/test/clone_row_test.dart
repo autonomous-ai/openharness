@@ -109,6 +109,27 @@ Future<void> _close(WidgetTester tester) async {
   await tester.pump(const Duration(seconds: 30));
 }
 
+/// The machine answers the status the phone asked for.
+Future<void> _answer(
+  WidgetTester tester,
+  _CloneConn conn,
+  Map<String, dynamic> answer,
+) async {
+  conn.statuses.single.$2.complete({'creationId': _creationId, ...answer});
+  await tester.pump();
+  await tester.pump();
+}
+
+/// Close on the failed row: it goes, and leaves the desk.
+Future<void> _closeRow(WidgetTester tester, AppNotifier app) async {
+  await tester.tap(find.text('Close'));
+  await tester.pump();
+  await tester.pump();
+  expect(find.text('Close'), findsNothing);
+  expect(deskApiOf(app).written.map((op) => op['op']), ['clone.remove']);
+  expect(app.deskTabs.single.clones, isEmpty);
+}
+
 double _top(WidgetTester tester, Finder finder) => tester.getTopLeft(finder).dy;
 
 void main() {
@@ -210,6 +231,39 @@ void main() {
       },
     ]);
     expect(app.deskTabs.single.panes.map((p) => p.agentId), ['a', 'big', 'b']);
+    await _close(tester);
+  });
+
+  testWidgets('a start that failed shows its line; Close takes the tile off '
+      'the desk', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    await _answer(tester, conn, {
+      'state': 'failed',
+      'failure': {'code': 'CLONE_DISK_FULL'},
+    });
+    expect(
+      find.text("Test host's disk is full. Free some space, then retry."),
+      findsOneWidget,
+    );
+    expect(find.text('Cancel'), findsNothing);
+    await _closeRow(tester, app);
+    await _close(tester);
+  });
+
+  testWidgets('an agent made and then gone reads as on the Desktop, with '
+      'Close', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    await _answer(tester, conn, {
+      'state': 'unavailable',
+      'createdAgentId': 'gone',
+    });
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    expect(
+      find.text('This harness started but is no longer available.'),
+      findsOneWidget,
+    );
+    expect(conn.watches, isEmpty, reason: 'nothing is left to follow');
+    await _closeRow(tester, app);
     await _close(tester);
   });
 }
