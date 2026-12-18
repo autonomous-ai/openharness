@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
 
+import 'close_children_sheet.dart';
 import 'phone_sheet.dart';
 
 /// The one "Delete agent" confirmation on the phone, opened from every place an
@@ -33,27 +34,38 @@ Future<void> confirmDeleteAgent(
   // off the notifier as it stands now. An agent already gone from the list names the machine alone.
   final machine = notifier.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
-  final confirmed = await confirmPhoneAction(
+  final warned = await warnChildren(
     context,
-    // The Stop row's own icon — see [confirmPhoneAction].
-    icon: LucideIcons.trash2300,
-    title: 'Stop $agentName?',
-    detail: [
-      ?machine?.machine.displayName,
-      ?agent?.project?.label,
-    ].where((part) => part.isNotEmpty).join(' · '),
-    // ⚠️ **The desktop's own sentence, word for word**, because it is the same
-    // `agent_delete` on the wire (`AppNotifier.deleteAgent`, and desktop's
-    // `widgets/delete_agent_dialog.dart`) — and the two used to describe it
-    // differently. This phone said the unfinished work went with it; the
-    // desktop says the files and the conversation stay. One call cannot be both,
-    // and the desktop's is the one that matches what the daemon does: the
-    // harness and its terminal session end, the folder on the machine does not.
-    message:
-        'Stop this harness? Project files and saved conversation history are '
-        'kept.',
-    confirmLabel: 'Stop',
+    notifier,
+    machineId,
+    agentId,
+    agentName,
   );
+  if (warned == CloseChildren.cancel || !context.mounted) return;
+  // Close all or Only already said yes to stopping it: a second question would ask it again.
+  final confirmed =
+      warned != CloseChildren.none ||
+      await confirmPhoneAction(
+        context,
+        // The Stop row's own icon — see [confirmPhoneAction].
+        icon: LucideIcons.trash2300,
+        title: 'Stop $agentName?',
+        detail: [
+          ?machine?.machine.displayName,
+          ?agent?.project?.label,
+        ].where((part) => part.isNotEmpty).join(' · '),
+        // ⚠️ **The desktop's own sentence, word for word**, because it is the same
+        // `agent_delete` on the wire (`AppNotifier.deleteAgent`, and desktop's
+        // `widgets/delete_agent_dialog.dart`) — and the two used to describe it
+        // differently. This phone said the unfinished work went with it; the
+        // desktop says the files and the conversation stay. One call cannot be both,
+        // and the desktop's is the one that matches what the daemon does: the
+        // harness and its terminal session end, the folder on the machine does not.
+        message:
+            'Stop this harness? Project files and saved conversation history are '
+            'kept.',
+        confirmLabel: 'Stop',
+      );
   if (!confirmed || !context.mounted) return;
   final error = await notifier.deleteAgent(machineId, agentId);
   if (error == null || !context.mounted) return;
@@ -84,6 +96,18 @@ Future<void> confirmPurgeAgent(
     ScaffoldMessenger.maybeOf(context)
         ?.showSnackBar(SnackBar(content: Text(refusal)));
     return;
+  }
+  // A running one's delete stops it, so it warns first; a stopped one's children closed with it.
+  // Delete's own prompt still follows, as it erases the conversation.
+  if (agent != null && !agent.isStopped) {
+    final warned = await warnChildren(
+      context,
+      notifier,
+      machineId,
+      agentId,
+      agentName,
+    );
+    if (warned == CloseChildren.cancel || !context.mounted) return;
   }
   final confirmed = await confirmPhoneAction(
     context,
