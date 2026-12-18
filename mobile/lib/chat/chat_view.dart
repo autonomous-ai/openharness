@@ -90,8 +90,10 @@ class _ChatTranscriptViewState extends State<ChatTranscriptView> {
           ),
         );
       case ChatLoad.unavailable:
-        // Asking again cannot help: only a newer Harness on the owner's computer gives this chat.
-        return const ChatNotice("Update Harness on the owner's computer");
+        // Asking again cannot help: only a newer Harness on that computer gives this chat.
+        return ChatNotice(
+          "Update Harness on ${conversation.updateOn ?? "the owner's computer"}",
+        );
       case ChatLoad.loaded:
         break;
     }

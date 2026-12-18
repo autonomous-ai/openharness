@@ -11227,16 +11227,24 @@ class AppNotifier extends ChangeNotifier {
     unawaited(chat.readNewest());
   }
 
-  /// A page of [agentId]'s chat, asked of its owner through [window]. A carrying computer from
-  /// before shared chat does not say it passes it ([SharedWindow.chat]), and is not asked; one
-  /// that does answers UNSUPPORTED for an owner's computer from before it. Neither changes until
-  /// the window opens again ([_followSharedChat]).
+  /// A page of [agentId]'s chat, asked of its owner through [window]. A carrying computer that
+  /// does not say it passes it ([SharedWindow.chat]) is not asked: the notice names the computer
+  /// to update, the person's own one from before shared chat ([SharedWindow.olderCarrier]) or the
+  /// owner's. One that does answers UNSUPPORTED for an owner's computer from before it. Neither
+  /// changes until the window opens again ([_followSharedChat]).
   Future<ChatHistoryPage> _readSharedChat(
     SharedWindow window,
     String agentId,
     String? before,
   ) async {
-    if (!window.chat) throw const ChatUnavailable();
+    if (!window.chat) {
+      final older = window.olderCarrier;
+      throw ChatUnavailable(
+        computer: older == null
+            ? null
+            : machineStates[older]?.machine.displayName ?? 'your computer',
+      );
+    }
     final Map<String, dynamic> page;
     try {
       page = await window.request(_sharedChatRead, {

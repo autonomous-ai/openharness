@@ -33,12 +33,16 @@ class ChatItem {
 }
 
 /// Where a conversation's first read stands. [unavailable]: the machine cannot give this chat at all (a shared
-/// agent's owner runs a Harness from before shared chat), so asking again does not help.
+/// agent's owner, or the person's own computer carrying it, runs a Harness from before shared chat), so asking again
+/// does not help.
 enum ChatLoad { idle, loading, loaded, failed, unavailable }
 
 /// What a [ChatHistoryReader] throws when the machine cannot give the chat at all, rather than failed this once.
 class ChatUnavailable implements Exception {
-  const ChatUnavailable();
+  const ChatUnavailable({this.computer});
+
+  /// The person's own computer whose Harness is too old for it, by its name; null for a shared agent's owner's.
+  final String? computer;
 }
 
 /// What `session_get` answers with: a page of the conversation's events, oldest first.
@@ -74,6 +78,10 @@ class ChatConversation extends ChangeNotifier {
 
   final List<ChatItem> items = [];
   ChatLoad load = ChatLoad.idle;
+
+  /// While [load] is [ChatLoad.unavailable]: the person's own computer to update ([ChatUnavailable.computer]), null
+  /// for a shared agent's owner's.
+  String? updateOn;
   bool hasMore = false;
   String? _oldestCursor;
   bool loadingOlder = false;
@@ -129,6 +137,7 @@ class ChatConversation extends ChangeNotifier {
       if (_disposed || generation != _generation) return;
       _held = null;
       load = error is ChatUnavailable ? ChatLoad.unavailable : ChatLoad.failed;
+      updateOn = error is ChatUnavailable ? error.computer : null;
     }
     _trim();
     _changed();
@@ -183,6 +192,7 @@ class ChatConversation extends ChangeNotifier {
     lastTurn = null;
     lastTurnStopped = false;
     load = ChatLoad.idle;
+    updateOn = null;
     _changed();
   }
 
