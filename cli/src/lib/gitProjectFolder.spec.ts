@@ -618,11 +618,15 @@ describe('the project clone of a large repository', () => {
     await expect(run.done).rejects.toMatchObject({ code: 'CLONE_CANCELLED' })
     expect(Date.now() - asked).toBeLessThan(1000)
 
-    const git = await fakeGit('sleep 30', 'ls-remote')
+    // Its child is there before the Cancel: a kill of the group as the shell forks can miss the child being made (4 of
+    // 300 on macOS), which then ran out its 30 s.
+    const started = join(root, 'started')
+    const git = await fakeGit(`sleep 30 &\n: > '${started}'\nwait`, 'ls-remote')
     const abort = new AbortController()
     const probe = probeWayIn('https://github.com/owner/repo.git', { git, signal: abort.signal }).catch((error: unknown) => error)
     // Not 0: the shell may have made its pid file and not yet written it, and a kill of group 0 is this process's own.
     const pid = await vi.waitFor(async () => {
+      await readFile(started)
       const read = Number(await readFile(join(root, 'pid'), 'utf8'))
       expect(read).toBeGreaterThan(0)
       return read
