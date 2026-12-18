@@ -28,6 +28,7 @@ class ChatTranscriptView extends StatefulWidget {
     this.question,
     this.onAnswer,
     this.onAnswerInTerminal,
+    this.questionReadOnly = false,
   });
 
   final ChatConversation conversation;
@@ -43,6 +44,10 @@ class ChatTranscriptView extends StatefulWidget {
 
   /// A dialog a tap cannot answer (several answers at once, a form's field): the terminal.
   final VoidCallback? onAnswerInTerminal;
+
+  /// The dialog is shown but never answered here (a shared agent's guest): its question and [onAnswerInTerminal],
+  /// with no answer rows, even when a tap could answer it.
+  final bool questionReadOnly;
 
   @override
   State<ChatTranscriptView> createState() => _ChatTranscriptViewState();
@@ -84,6 +89,9 @@ class _ChatTranscriptViewState extends State<ChatTranscriptView> {
             ],
           ),
         );
+      case ChatLoad.unavailable:
+        // Asking again cannot help: only a newer Harness on the owner's computer gives this chat.
+        return const ChatNotice("Update Harness on the owner's computer");
       case ChatLoad.loaded:
         break;
     }
@@ -97,6 +105,7 @@ class _ChatTranscriptViewState extends State<ChatTranscriptView> {
           view: question,
           onAnswer: widget.onAnswer,
           onAnswerInTerminal: widget.onAnswerInTerminal,
+          readOnly: widget.questionReadOnly,
         ),
       if (conversation.working) const TypingDots(),
       _TurnStatus(conversation: conversation),
@@ -138,6 +147,22 @@ class _ChatTranscriptViewState extends State<ChatTranscriptView> {
       ),
     );
   }
+}
+
+/// A line in the middle of the chat that says why there is no conversation to show, with nothing to press.
+class ChatNotice extends StatelessWidget {
+  const ChatNotice(this.text, {super.key});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Text(
+      text,
+      textAlign: TextAlign.center,
+      style: AppType.body(color: AppPalette.textSecondary),
+    ),
+  );
 }
 
 class _UserBubble extends StatelessWidget {
@@ -421,11 +446,13 @@ class _QuestionCard extends StatelessWidget {
     required this.view,
     this.onAnswer,
     this.onAnswerInTerminal,
+    this.readOnly = false,
   });
 
   final QuestionPaneView view;
   final void Function(QuestionPaneView view, String number)? onAnswer;
   final VoidCallback? onAnswerInTerminal;
+  final bool readOnly;
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -449,7 +476,7 @@ class _QuestionCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: AppSpace.s),
-            if (view.tappable)
+            if (view.tappable && !readOnly)
               for (final row in view.rows)
                 Padding(
                   padding: const EdgeInsets.only(top: AppSpace.xs),
