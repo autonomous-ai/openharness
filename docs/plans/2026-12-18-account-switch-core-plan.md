@@ -70,7 +70,7 @@ Nothing is closed by any of these:
 | `CONVERSATION_NOT_COPIED` | The new home has no file at the transcript's place, or one of another size |
 | `AGENT_CHANGED` | Another session or size inside the hold, the harness changed or stopped, or the home of an earlier restart is not settled yet |
 | `SESSION_NOT_IDLE` with `reason` | `working`, `needs_input`, `draft`, `unknown`, `background` (a command runs), `used` (input or a pane opened in the hold, or input already on its way as it began) |
-| `RESTART_FAILED`, `reason: 'old_home'` | The record could not be written, or nothing of the old engine could be stopped: it runs on |
+| `RESTART_FAILED`, `reason: 'old_home'` | The record could not be written, what an older release saved of it could not be moved, or nothing of the old engine could be stopped: it runs on |
 | Today's codes | `AGENT_NOT_FOUND`, `AGENT_BUSY`, `NATIVE_LAUNCH_HELD`, `GUEST_NOT_ALLOWED`, … as they are |
 
 After the stop:
@@ -90,7 +90,7 @@ At connect, `connected.payload.features` for a tool gains `restart-home` (`LOCAL
 
 | Step | Held | Bound | What it does |
 |---|---|---|---|
-| Slow steps | no | their own | Who may send it; old home's launch; new home's launch: native inspection, the copy looked for, trust, hooks, connections |
+| Slow steps | no | their own | Who may send it; old home's launch; new home's launch: native inspection, the copy looked for, trust, hooks, connections; what an older release saved of it takes the key without its home |
 | Look | yes | 5 s | Input already on its way, activity, background commands, the session id, the size of the row's own transcript |
 | Record | yes | 5 s | One durable write before the stop |
 | Stop | yes | 10 s | The old engine, from the process the row had before the record. Not confirmed: one look more, 5 s |
@@ -514,9 +514,10 @@ export function createHomeRestart(deps: HomeRestartDeps): {
 
 - **Files:** `src/lib/sessionCheckpoint.ts`, `sessionCheckpoint.spec.ts`.
 - **Code:** the key is `[agentId, engine, null, sessionId]`, the one a row with no `codexHome` has today. A save that
-  finds none there looks once under the key with the row's home, and removes what it replaced. For Codex alone, whose key
-  held a home, `deletionFiles` takes every manifest of this agent and session in the folder: one an older release wrote
-  under a home the row has left is found no other way, and a purge must leave none. The minute's size looks by key.
+  finds one under the key with the row's home moves it to its own first. So does a restart into another home, before it
+  holds anything (`dropHome`, the conversations the row had before too): a purge looks under the row's own keys alone, and
+  one an older release wrote under a home the row has left would be found by nothing. The folder is never read whole: at
+  3,000 checkpoints that held the core over a second.
 - **Red:** saved on A, moved to B, saved again: one checkpoint · written by today's release on A, the row now on B: a
   purge leaves no file, and another agent's stays · a Claude Code row's key is today's, byte for byte ·
   `conversationIdentity.ts` still tells two homes apart.
