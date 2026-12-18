@@ -2585,13 +2585,19 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  after one goes at the next start. A turn that does not fail gives the devices no such sign, so its late start
    *  still drops the row: that is left to the core's own read of its open question (#5687). */
   const askedStopped = new Map<string, boolean>()
+  /** The agents whose turn runs as the core's cards come (toCable): from a working card not behind a failure told
+   *  ahead to that turn's done or failure, at most RANG_MAX, the oldest out first. Not `began`, set as the card's turn
+   *  in the agent's queue comes: behind the last turn's done, which waits on its token read (TOKENS_WAIT_MS) while a
+   *  dial wants stats, a dialog asked in a turn told started read as asked stopped, and its failure kept the row
+   *  through the next start (#5682). */
+  const turnsRunning = new Set<string>()
   /** A question or dialog of that agent's is announced. One asked again, or after another, with no start between, is of
-   *  the same stretch as that one, so the mark a failure set stays. Read from the turn the devices know runs (`began`,
-   *  its first working card to its end), not the dial's state: a question's close draws an idle agent working there,
-   *  which hid a retry's nudge read after Codex's closed one, and a failure leaves `error`, which cleared the mark as
-   *  the core said the same dialog again before the late start. */
+   *  the same stretch as that one, so the mark a failure set stays. Read from the turn the devices know runs
+   *  (`turnsRunning`), not the dial's state: a question's close draws an idle agent working there, which hid a retry's
+   *  nudge read after Codex's closed one, and a failure leaves `error`, which cleared the mark as the core said the
+   *  same dialog again before the late start. */
   const noteAsked = (agentId: string): void => {
-    if (began.has(agentId)) askedStopped.delete(agentId)
+    if (turnsRunning.has(agentId)) askedStopped.delete(agentId)
     else if (!askedStopped.has(agentId)) askedStopped.set(agentId, false)
   }
   const ask = (agentId: string, question: ShownWait): void => {
@@ -5003,6 +5009,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       // A working card of a turn whose end was told is of a turn that is over: on the dials it would start it again.
       else if (behindEnd(event.agentId, 'working')) return
+      if (event.kind === 'processing') markNewest(turnsRunning, event.agentId)
+      else if (event.kind !== 'summary') turnsRunning.delete(event.agentId)
     }
     // A silent one (a sub-agent's, a restored recap) is not news of the agent itself.
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
