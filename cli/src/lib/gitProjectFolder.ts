@@ -14,6 +14,8 @@ import { ProjectFolderError, projectsRoot, type GitProjectFolder } from './proje
 import { githubAliases, resolveHost } from './sshHosts.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { gitPath } from './gitOnPath.js'
+import { STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
+import { CANCEL_CLOSE_MS, type CloneJob, type CloneProgressUpdate, type CloneRun } from './projectClones.js'
 import { progressLines, type CloneNumbers } from './cloneProgress.js'
 import { scmByKind } from '../scm/scmProjects.js'
 import type { ScmLaunchRecord } from '../scm/types.js'
@@ -72,7 +74,6 @@ export async function prepareGitFolder(
   } = {},
 ): Promise<string> {
   const root = options.root ?? projectsRoot()
-  let staging: string | undefined
   try {
     if (project.source === 'worktree') {
       // The isolated-workspace path, through the SCM seam. The git implementation makes exactly the
@@ -116,25 +117,81 @@ export async function prepareGitFolder(
       if (await holdsRepository(destination, project.repositoryUrl, resolve)) return destination
       throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” already exists. Select that folder from your projects.`)
     }
-    const used = await wayIn(repository, options)
-    staging = await mkdtemp(join(root, '.harness-clone-'))
-    await (options.clone ?? cloneRepository)(used, join(staging, 'checkout'))
-    const checkout = join(staging, 'checkout')
-    if (await exists(destination)) {
-      // Another start cloned the same repository meanwhile: that one is kept and this staging goes (below).
-      if (await holdsRepository(destination, project.repositoryUrl, resolve)) return destination
-      throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” was created while cloning. Select that folder from your projects.`)
-    }
-    await moveIntoPlace(checkout, destination)
-    const alias = parseGitHubRepository(used)?.alias
-    options.onCloned?.({ url: used, ...(alias ? { alias } : {}) })
-    return destination
+    const cloned = await cloneRun({ destination, repository: `${repository.owner}/${repository.name}`, url: project.repositoryUrl,
+      cloneFallback: options.cloneFallback === true }, () => {}, { ...options, root }).done
+    options.onCloned?.({ url: cloned.url, ...(cloned.alias ? { alias: cloned.alias } : {}) })
+    return cloned.cwd
   } catch (error) {
     if (error instanceof GitProjectError) throw new ProjectFolderError(error.code, error.message)
     if (error instanceof ProjectFolderError) throw error
     throw new ProjectFolderError('PROJECT_PREPARATION_FAILED', 'Could not create a project folder on this machine. Browse for a folder you can edit.')
-  } finally {
-    if (staging) await rm(staging, { force: true, recursive: true }).catch(() => {})
+  }
+}
+
+/** A clone that ended with its folder in place: where, and the way in that answered. */
+export interface Cloned { cwd: string; url: string; via: GitHubRepository['transport']; alias?: string }
+
+/**
+ * One clone of [job], as the workspaces' clone registry runs it (lib/projectClones.ts): the first way in that answers
+ * ([wayIn]), a staging in the projects folder marked with git's process (lib/cloneStaging.ts), one clone into it with
+ * its progress told, then the move into place. A destination that appeared meanwhile is kept when it holds the
+ * repository, and the clone refused PROJECT_EXISTS when it holds anything else.
+ *
+ * `stop()` is Cancel's: git is killed with everything it started (its group; its tree on Windows), its close waited for
+ * at most [CANCEL_CLOSE_MS], and its staging removed. A stop that comes once the move has begun lets it finish: the folder
+ * is then in place and the run ends as done, never half moved.
+ */
+export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) => void, options: {
+  root?: string; git?: string; env?: NodeJS.ProcessEnv; probe?: (url: string) => Promise<void>
+  clone?: (url: string, destination: string) => Promise<void>; resolveHost?: HostResolver; githubAliases?: () => Promise<string[]>
+} = {}): CloneRun & { done: Promise<Cloned> } {
+  const root = options.root ?? projectsRoot()
+  let staging: string | undefined, git: RunningGit | undefined, stopped = false
+  const cancelled = () => new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
+  const done = (async (): Promise<Cloned> => {
+    const repository = parseGitHubRepository(job.url)
+    if (!repository) throw new ProjectFolderError('INVALID_REPOSITORY', 'Enter a GitHub URL or owner/repository.')
+    progress({ phase: 'connecting' })
+    const used = await wayIn(repository, { cloneFallback: job.cloneFallback === true, githubAliases: options.githubAliases,
+      probe: options.probe ?? (url => probeWayIn(url, { ...(options.git ? { git: options.git } : {}), ...(options.env ? { env: options.env } : {}) })) })
+    if (stopped) throw cancelled()
+    staging = await mkdtemp(join(root, STAGING_PREFIX))
+    const checkout = join(staging, 'checkout')
+    let marked: Promise<void> = Promise.resolve()
+    await (options.clone ?? ((url: string, destination: string) => cloneRepository(url, destination, options.env, {
+      ...(options.git ? { git: options.git } : {}),
+      onProgress: report => progress(report.phase === 'checking_out' ? { phase: 'checking_out', bytes: report.bytes } : { phase: report.phase, numbers: report }),
+      onSpawn: running => {
+        git = running
+        // A Cancel that came while git was being found stops it as it starts.
+        if (stopped) void stopTree(running.pid)
+        else if (running.pid !== undefined) marked = writeCloneMarker(staging!, running.pid).catch(() => {})
+      },
+    })))(used, checkout)
+    await marked
+    if (stopped) throw cancelled()
+    const answered = parseGitHubRepository(used)!
+    const cloned = { cwd: job.destination, url: used, via: answered.transport, ...(answered.alias ? { alias: answered.alias } : {}) }
+    if (await exists(job.destination)) {
+      // Another start cloned the same repository meanwhile: that one is kept and this staging goes (below).
+      if (await holdsRepository(job.destination, job.url, options.resolveHost ?? resolveHost)) return cloned
+      throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” was created while cloning. Select that folder from your projects.`)
+    }
+    await moveIntoPlace(checkout, job.destination)
+    return cloned
+  })().finally(async () => { if (staging) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}) })
+  return {
+    done,
+    stop: async () => {
+      stopped = true
+      if (!git) return
+      const problem = await stopTree(git.pid)
+      if (problem) console.error(`[project] could not stop a clone: ${problem}`)
+      let late: ReturnType<typeof setTimeout> | undefined
+      await Promise.race([git.closed, new Promise<void>(next => { late = setTimeout(next, CANCEL_CLOSE_MS) })])
+      clearTimeout(late)
+      if (staging) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+    },
   }
 }
 

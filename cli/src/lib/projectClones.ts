@@ -38,6 +38,9 @@ export interface CloneJob {
   /** 'owner/name': what a watch names, never the URL. */
   repository: string
   url: string
+  /** The computer owner's own start: other ways in, the owner's SSH aliases among them, are tried
+   *  (lib/gitProjectFolder.ts `prepareGitFolder`). */
+  cloneFallback?: boolean
 }
 /** One clone as its runner gives it back (lib/gitProjectFolder.ts `cloneRun`). */
 export interface CloneRun {

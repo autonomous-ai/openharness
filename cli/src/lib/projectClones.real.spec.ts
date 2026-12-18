@@ -31,8 +31,9 @@ describe('Cancel, for real', () => {
       process.stderr.write('Receiving objects:  10% (1/10), 1.00 MiB | 1.00 MiB/s\\r');
       setInterval(() => {}, 1e6)`)
     const slash = (path: string) => path.replace(/\\/g, '/')
-    // Nothing of this machine's own git or ssh configuration: no url rewrite, no credential helper.
-    const env = { ...process.env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1',
+    // Nothing of this machine's own git or ssh configuration: no url rewrite, no credential helper. A plain ssh: git
+    // asks no `ssh -G` of the stand-in first.
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_VARIANT: 'simple',
       GIT_SSH_COMMAND: `"${slash(process.execPath)}" "${slash(ssh)}"` }
     const clones = createProjectClones({ run: (job, progress) => cloneRun(job, progress, { root, env, probe: async () => {} }) })
     const destination = join(root, 'repo')
