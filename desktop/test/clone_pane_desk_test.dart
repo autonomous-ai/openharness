@@ -5,13 +5,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/github_repository.dart';
 import 'package:harness/core/project_folder.dart';
+import 'package:harness/shared/widgets/app_choice_picker.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/widgets/agent_picker.dart';
 
 import 'clone_pane_test.dart' show startFromRepository;
 import 'support/desk_api.dart';
@@ -92,6 +95,7 @@ _cloningOnTwo(
   WidgetTester tester,
   DeskApi desk, {
   List<String> agents = const ['a0'],
+  String? engine,
 }) async {
   final (a, ma) = await _desktop(tester, desk, agent: agents.first);
   for (final agent in agents.skip(1)) {
@@ -105,6 +109,7 @@ _cloningOnTwo(
     a.dispose();
     b.dispose();
   });
+  if (engine != null) await a.agentPreference.remember(engine);
   a.persistLayoutForTest();
   await _sync(tester, a);
   final tabId = a.activeSwarmId;
@@ -123,6 +128,13 @@ _cloningOnTwo(
 void _move(AppNotifier app, String tile, int by) {
   app.focusPane(app.panes[_order(app, app.activeSwarmId).indexOf(tile)].id);
   app.movePaneBy(by);
+}
+
+/// A dialog opened or closed is drawn; a terminal still connecting beside it
+/// turns for as long as it waits, so nothing here settles.
+Future<void> _drawn(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
 }
 
 /// What a machine answers for a start whose agent is made.
@@ -639,5 +651,91 @@ void main() {
       expect(_cloneTile(app, tabId), isNotNull);
       expect(desk.tab(tabId), isNotNull, reason: 'the tab is on the desk');
     });
+  });
+
+  testWidgets("Retry where the start's choices are not held opens New Harness "
+      'on its repository and agent; its Start takes the tile away, and the '
+      'computer that had them follows the new start as its own', (
+    tester,
+  ) async {
+    final desk = DeskApi();
+    final (:a, :b, :ma, :mb, :tabId) = await _cloningOnTwo(
+      tester,
+      desk,
+      engine: 'codex',
+    );
+    expect(desk.tab(tabId)!.clones.single.engine, 'codex');
+    expect(b.agentPreference.value, isNot('codex'));
+    final tile = _cloneTile(b, tabId)!;
+    final first = tile.clone!.creationId;
+    final failure = {
+      'state': 'failed',
+      'failure': {'code': 'CLONE_UNREACHABLE'},
+    };
+    ma.clones.single.$2.complete({'creationId': first, ...failure});
+    mb.statuses.single.$2.complete({'creationId': first, ...failure});
+    await tester.pump();
+
+    // B never had the task or the model: the person sees what will start.
+    await mount(tester, b);
+    await tester.tap(find.byKey(const Key('clone-pane-retry')));
+    await tester.pump();
+    expect(mb.clones, isEmpty, reason: 'nothing starts unseen');
+    await _drawn(tester);
+    expect(
+      tester
+          .widget<AppChoiceTile>(find.byKey(const Key('new-agent-project-git')))
+          .detail,
+      'big-repo',
+    );
+    expect(
+      tester
+          .widget<AgentPicker>(find.byKey(const Key('new-agent-agent-picker')))
+          .value,
+      'codex',
+    );
+    // Closed without a start, the tile is still there.
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await _drawn(tester);
+    expect(_cloneTile(b, tabId), same(tile));
+
+    await tester.tap(find.byKey(const Key('clone-pane-retry')));
+    await _drawn(tester);
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const Key('new-agent-task')),
+        matching: find.byType(EditableText),
+      ),
+      'Fix the build',
+    );
+    await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    final create = mb.clones.single.$1;
+    expect(create['prompt'], 'Fix the build');
+    expect(create['engine'], 'codex');
+    expect(create['repositoryUrl'], 'https://github.com/owner/big-repo.git');
+    expect(b.swarms.firstWhere((t) => t.id == tabId).panes, hasLength(2));
+    expect(_cloneTile(b, tabId)!.clone!.creationId, create['creationId']);
+    expect(
+      mb.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+      isEmpty,
+    );
+    await tester.pumpWidget(const SizedBox());
+    await _sync(tester, b);
+    final entry = desk.tab(tabId)!.clones.single;
+    expect(entry.creationId, create['creationId']);
+    expect('${desk.doc.tabs.map((t) => t.toJson())}', isNot(contains('Fix')));
+
+    // A's tile is the new start, not A's: failed again, A asks too.
+    await _sync(tester, a);
+    expect(_order(a, tabId), ['a0', 'clone']);
+    ma.statuses.last.$2.complete({'creationId': entry.creationId, ...failure});
+    await tester.pump();
+    await mount(tester, a);
+    await tester.tap(find.byKey(const Key('clone-pane-retry')));
+    await _drawn(tester);
+    expect(ma.clones, hasLength(1), reason: "A's old task is not sent");
+    expect(find.byKey(const ValueKey('create-agent-submit')), findsOneWidget);
   });
 }
