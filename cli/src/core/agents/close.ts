@@ -6,7 +6,7 @@ import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
  *
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
-import { CloseAgentService, inspectCloseActivity, type CloseAgentServiceDeps, type CloseMode } from '../../lib/closeAgentService.js'
+import { CloseAgentService, inspectCloseActivity, type CloseActivity, type CloseAgentServiceDeps, type CloseMode } from '../../lib/closeAgentService.js'
 import type { OpenTabProtection } from '../../lib/openTabProtection.js'
 import { sid } from '../../lib/log.js'
 import { openclawUserRowSince } from '../../lib/openclawStore.js'
@@ -40,6 +40,15 @@ export interface ClosingDeps {
   backgroundCommands?: CloseAgentServiceDeps['backgroundCommands']
 }
 
+/** Close's own idle check, for another caller that stops an engine only while it is idle. */
+export interface IdleCheck {
+  activity(s: RegisteredSession): Promise<{ activity: CloseActivity; dialog: string | null }>
+  /** Cheap, for each step after the last `activity` read: false once a turn, a question or a hold began. */
+  current(s: RegisteredSession): boolean
+  /** `null` when Harness cannot know: none is read, or the read failed. */
+  backgroundCommands(s: RegisteredSession): Promise<number | null>
+}
+
 /** Whether its pane shows, now, a screen its engine draws before any conversation: the one test for the close and the
  *  delete of an unused chat, read from the reading's flag so no dialog kind is named in the core (#5640). */
 export async function showsBeforeConversation(readScreen: ScreenReader, captureTerminal: ClosingDeps['captureTerminal'],
@@ -53,7 +62,11 @@ export const CLOSE_READ_RECONNECT_MS = 10_000
 export function createAgentClosing({
   readScreen, registry, cleanupTabs, watcher, captureTerminal, sessionTurnState, openQuestions, terminals, sessionCheckpoints,
   stopAgent, announceSession, engineReady, stoppedAgents, nativeRecoveryReady = () => true, backgroundCommands,
-}: ClosingDeps) {
+}: ClosingDeps): {
+  closeAgentService: CloseAgentService
+  cleanupPreview: () => Promise<Record<string, unknown>>
+  idle: IdleCheck
+} {
   const ready = (s: RegisteredSession): boolean =>
     !s.identityHold && !s.admissionHold && !s.interpretationHold && nativeRecoveryReady(s)
   /**
@@ -79,9 +92,7 @@ export function createAgentClosing({
       }
     }
   }
-  const closeAgentService = new CloseAgentService({
-    registry,
-    openTabs: cleanupTabs,
+  const idle: IdleCheck & Pick<CloseAgentServiceDeps, 'activity'> = {
     activity: async s => {
       // Automatic cleanup can see an old idle parser while native admission or
       // recovery deliberately holds its reader. Keep that work through every
@@ -103,7 +114,16 @@ export function createAgentClosing({
       // The dialog's kind, a code and never its words, for `harness show` and `ps` to say needs you (#5479).
       return { activity, dialog: activity === 'needs_input' ? reading?.dialog ?? null : null }
     },
-    idleCurrent: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
+    current: s => ready(s) && (!s.sessionId || sessionTurnState(s.sessionId) === false) && !openQuestions.has(s.sessionId),
+    backgroundCommands: async s => {
+      try { return await backgroundCommands?.(s) ?? null } catch { return null }
+    },
+  }
+  const closeAgentService = new CloseAgentService({
+    registry,
+    openTabs: cleanupTabs,
+    activity: idle.activity,
+    idleCurrent: idle.current,
     // A screen the engine draws before any conversation, as its pane shows it now (lib/closeAgentService.ts, #5640).
     atStartupQuestion: s => showsBeforeConversation(readScreen, captureTerminal, s),
     checkpoint: async (s, phase) => {
@@ -148,7 +168,7 @@ export function createAgentClosing({
     }
     return { version: 1, agents, kept: sessions.length - agents.length }
   }
-  return { closeAgentService, cleanupPreview }
+  return { closeAgentService, cleanupPreview, idle }
 }
 
 /**
