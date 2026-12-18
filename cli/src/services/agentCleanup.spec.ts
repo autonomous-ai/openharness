@@ -171,6 +171,15 @@ describe('closing the harnesses a closed harness started', () => {
     back.stopped('lead')
     await settle()
     expect(back.closeStarted).not.toHaveBeenCalled()
+    // Back between tries: the one left open is its again, kept for no look and said nowhere.
+    const sessions = [kid('a')]
+    const between = setup(sessions, {}, { refuse: { a: { error: 'CLOSE_FAILED' } }, wait: async () => { sessions.push(row('lead')) } })
+    between.stopped('lead')
+    await settle()
+    between.tick()!()
+    await settle()
+    expect(between.closeStarted.mock.calls).toEqual([['a', 'now']])
+    expect(between.log).not.toHaveBeenCalled()
     // Two stops of one harness tell this twice.
     const twice = setup([kid('a')])
     twice.stopped('lead')
