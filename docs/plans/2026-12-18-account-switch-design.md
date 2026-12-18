@@ -128,6 +128,12 @@ message after it. It needs no entry in the core's list of turn deliverers.
   an added account, the screen says so once, and the person can dismiss it.
 - An API key, a token in the environment, an unknown identity or a signed-out folder is never a destination. An agent on
   an API key or such a token gets no choice and no switch.
+- **The account folder counts too.** Claude Code takes these from the folder's own `settings.json`, whatever login is
+  saved there: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or a flag for Bedrock, Vertex or
+  another such service (`CLAUDE_CODE_USE_FOUNDRY`, `_ANTHROPIC_AWS`, `_GATEWAY`) in its `env`, and `apiKeyHelper`.
+  Codex's is a `config.toml` there that names another `model_provider`. With any of them the account is not a
+  subscription: no choice, no switch, never a destination. Only whether one is set is kept, never its value. A
+  `settings.json` that can't be read makes the identity unknown.
 
 ### The account new agents use
 
@@ -219,10 +225,10 @@ One at a time on a machine. For an agent:
    holds the agent's input meanwhile, and starts it again on the old account itself if it does not come back. If it
    starts but cannot go on there, in another conversation or refused, the service sends it back the same way. The row
    says why. Never a fresh conversation.
-6. **Send "Continue where you left off." once**, to the agent that hit the limit, when the core says it is ready and its
-   session id is the same. If the person's own message is already queued for it, that message carries the work on and
-   this one is not sent: either way the engine sends the prompt the limit cut off with it. If it is not known whether it
-   was taken, it is not sent again, and the row says so.
+6. **Send "Continue where you left off. Use the same models as before, subagents too." once**, to the agent that hit the
+   limit, when the core says it is ready and its session id is the same. If the person's own message is already queued
+   for it, that message carries the work on and this one is not sent: either way the engine sends the prompt the limit
+   cut off with it. If it is not known whether it was taken, it is not sent again, and the row says so.
 7. The pane shows `Switched from <A> (limit) to <B> · same conversation`.
 
 A daemon that restarts midway reads the switch's saved step: before step 5 it is dropped, after it the agent's own row
@@ -444,7 +450,7 @@ One pull request each, in this order:
 2. **CLI:** the accounts service: accounts, identity, order, the person's setup in the folders Harness makes, the stop,
    the choice, the switch, cooldowns and their exchange. Nothing offers a switch yet.
 3. **Devices:** the dial's choice, the pane stops taken from the service, the counters (backend first). **Its pull
-   request waits for the real Claude Code check.**
+   request waits for the real Claude Code check, and so does part 4's.**
 4. **Desktop and phone:** the screen, the switcher, the choice, the pane's line. The same gate.
 5. **Automatic:** the setting, off by default with its warning, and the moves it makes.
 
@@ -457,6 +463,7 @@ Each is a test that fails first, in the part that owns it.
 | A limit before the person's last pick | No choice, no switch |
 | A hand switch or pick while an automatic one waits | The hand one wins |
 | API key, token or unknown identity | Rings as today |
+| A key, a token, another address, another service or `apiKeyHelper` in the account folder's `settings.json`, or another `model_provider` in its `config.toml` | Rings as today, and never a destination |
 | Signed out, cooling down, or the same account in two folders | Skipped |
 | Room against no reading | Room first |
 | A spent reading, old, its reset ahead | Skipped |
@@ -574,7 +581,8 @@ here.
 8. With the automatic setting on, new agents skip an account at its limit.
 9. Folders today's list finds by itself are never a destination until the person adds them.
 10. Cooldowns reach linked machines only. Another machine meets the limit once itself.
-11. A message of the person's already queued takes the place of "Continue where you left off."
+11. A message of the person's already queued takes the place of "Continue where you left off. Use the same models as
+    before, subagents too."
 12. A fork of a switched conversation counts as switched: it holds the first account's conversation, and would ask.
 13. Folders made by today's `Add Claude account…` are Harness's own: they get the person's setup like a new one, and
     files already there stay.

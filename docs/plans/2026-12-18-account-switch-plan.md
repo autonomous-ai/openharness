@@ -63,7 +63,7 @@ file here talks to it.
   | `lab_refused` | `Claude Code can't continue this conversation on <B>`, back on A by then; `Codex can't continue this conversation on <B>`, with `Go back to <A>` |
   | `unsure` | `Switched to <B>. Check that it went on.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
-  | To the agent; a shared pane; outside a pane | `Continue where you left off.`; `Switched accounts`; `<B> has room` |
+  | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
   | The screen, beyond the spec | `Missing` (a folder that is gone); `3 left to move`; `Same account as <A>` |
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
   | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH` | `That isn't a folder.`; `Harness can't use that folder.` |
@@ -265,13 +265,12 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 - **Files:** `src/accounts/identity.ts`, `identity.spec.ts`; `src/lib/engineAccount.ts` (export the status run and keep
   the parsed object's named fields), `engineAccount.spec.ts`.
 - **Consumes:** `accountKey` (`lib/quotaReports.ts`), `readCodexRateLimits` (`accountId`), `CLAUDE_ENV`.
-- **Produces:** `createIdentities(deps): { read(account: Account, fresh?: boolean): Promise<Identity> }`. 60 s, one run
-  a folder at a time.
+- **Produces:** `createIdentities(deps): { read(account: Account, fresh?: boolean): Promise<Identity> }`. 60 s, one run a folder at a time. `CLAUDE_ENV` gains `ANTHROPIC_BASE_URL` and the flags for Foundry, Anthropic on AWS and a gateway, and is the one list for the environment, the folder's `settings.json` and the setup (2.10).
+- **Code:** for Claude Code, the folder's own `settings.json` is read first, at each `fresh` too: a name of `CLAUDE_ENV` set in its `env`, or an `apiKeyHelper`, is `apiKey`, whatever the status run says. Only yes or no leaves that reader. System default's folder is read the same.
 - **Red**, with a stand-in status run: email `a@example.invalid` and one organization give `key === accountKey('claude',
   'a@example.invalid:org-1')` (lower-cased email) · `orgId` and `storedLoginOrganizationUuid` that differ are `unknown`
-  · `authMethod` `api_key` and `oauth_token`, and an environment token, are `apiKey` · exit 1 is `out` · no folder is
-  `missing` · Codex's key equals `usage_read`'s · two reads in 60 s start one process; `fresh` starts another · what is
-  logged holds neither the email nor the organization.
+  · `authMethod` `api_key` and `oauth_token`, and an environment token, are `apiKey` · signed in with a subscription, and `settings.json` there has, one test each, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL`, and each service's flag in `env`, and `apiKeyHelper`: `apiKey`, for an added account and for System default; an empty value and other names in `env` are not · one added while the 60 s run is seen by `fresh` · a `settings.json` that isn't JSON, or is over 8 MB, is `unknown`; none is as today · Codex with another `model_provider` at the top of `config.toml` is `apiKey`; `openai`, and one named only inside a profile table, are not · exit 1 is `out` · no folder is
+  `missing` · Codex's key equals `usage_read`'s · two reads in 60 s start one process; `fresh` starts another · what is logged holds neither the email, the organization nor a value of `settings.json`.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.4: `usage_read` names Claude Code's account and every window it knows
@@ -535,7 +534,7 @@ export function createSwitcher(deps: SwitchDeps): {
   before the message leaves. `stop: null` is a silent move (part 5): no message.
 - **Red**, with a fake door and temp folders:
   - order: `closeLimitMenu`, `settled`, identity asked fresh, setup, copy, restart with that copy's `bytes`, then
-    `say('Continue where you left off.')` once, then `moved`;
+    `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
   - `draft` and `commands` (by `mayEnd: false`): nothing copied, nothing restarted, the choice stays with its `why`;
   - the destination signed out meanwhile: the next one is taken; none left: `no_account`;
   - `changed` three times: three copies, then `busy`, nothing closed; `changed` once: one switch; the row names another
@@ -717,7 +716,7 @@ export function createChoices(deps: ChoiceDeps): {
 ```
 
 - **Red:** a stop that counts makes one cooldown and one choice with the next account · one that does not makes neither:
-  the typed stop alone does, never Claude Code's menu with no failed turn behind it · two agents on one account: one
+  the typed stop alone does, never Claude Code's menu with no failed turn behind it · an agent whose account is `apiKey` makes neither, by its folder's `settings.json` as by its environment · two agents on one account: one
   cooldown, two choices · the account is the one in the row's home, not the one in use · a spent reading makes a
   cooldown, a later one with room ends it, and an open choice takes the account that has room now · all limited: `show:
   'none'` with the first reset, and `codex: true` only with Codex signed in here with room · background commands are
@@ -796,12 +795,11 @@ export function createChoices(deps: ChoiceDeps): {
 
 - **Files:** `e2e/accountSwitch.e2e.ts`, `e2e/harness/accounts.ts`.
 - **Tests**, both engines where both apply, driven by `LocalClient` alone: a limit, `accounts_switch`, the same pane,
-  agent and session id on B, one `Continue where you left off.` in B's transcript · the limit menu open · unsent text ·
+  agent and session id on B, one `Continue where you left off. Use the same models as before, subagents too.` in B's transcript · the limit menu open · unsent text ·
   background commands · a message queued before the tap, and one sent during the restart · a turn begun between copy and
   stop, and a `/resume` of another conversation there · a resume that fails, and one that comes back as another
   conversation · another copy in B · A to B to A · a forked Codex thread · Claude's account screen not drawn on B, nor
-  at its next restart, and drawn for a session the person resumes · an organization's refusal · Codex's refusal at
-  launch and at the first turn, then `back` · a skill, an agent and an MCP server of System default used on B, and one
+  at its next restart, and drawn for a session the person resumes · an organization's refusal · an `apiKeyHelper` in A's `settings.json`: no choice; in B's: B is skipped, also when it is added between the choice and the tap · Codex's refusal at launch and at the first turn, then `back` · a skill, an agent and an MCP server of System default used on B, and one
   of Harness's connections there · the same models for the agent and its subagents.
 - **Depends on:** 2.16, 2.18, part 1. **Effort:** high.
 
@@ -951,7 +949,7 @@ Its pull request opens as a draft and waits for [the real Claude Code check](#a-
 
 ## Part 4: Desktop and phone
 
-The same gate as part 3. An ASCII mockup of the screen, the strip's menu, the sign-in panel and the pane's line is
+Its pull request, too, opens as a draft and waits for the real Claude Code check. An ASCII mockup of the screen, the strip's menu, the sign-in panel and the pane's line is
 confirmed by the leader before 4.3 and 4.16, as the design doc's checklist asks. The PO checks the lines of "Copy,
 exact" with it.
 
@@ -1315,6 +1313,7 @@ list again on each final diff.
 | A limit before the person's last pick | 2.7, 2.23 |
 | A hand switch or pick while an automatic one waits | 2.13, 5.3, 5.6 |
 | API key, token or unknown identity | 2.3, 2.7, 3.4 |
+| A key, a token, another address or another service in the account folder | 2.3, 2.7, 2.19, 2.23 |
 | Signed out, cooling down, or the same account in two folders | 2.7 |
 | Room against no reading | 2.7 |
 | A spent reading, old, its reset ahead | 2.4, 2.7 |
