@@ -32,7 +32,8 @@ export const screen: EngineScreen = {
     // A screen that waits on the person is never a question to offer a dial, a window or the phone: the nudge's
     // `Switch to …` / `Keep current model` and the daemon mismatch's `Run without daemon` … `Cancel` are the person's
     // rows, which a Reply or an Allow would pick, and user verification's `Verify and approve` starts a Touch ID check
-    // only the computer can give (#5623).
+    // only the computer can give (#5623). The safety recourse's rows are the server's own words, a `Yes, …` among
+    // them, each forking the chat (#5653).
     return {
       ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
@@ -92,7 +93,20 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
   if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
+  if (anyTwo(SAFETY_RECOURSE_LINES) || recourseShape(below)) return 'safety'
+  if (anyTwo(MISALIGNMENT_STOPPED_LINES) || anyTwo(MISALIGNMENT_PAUSED_LINES)) return 'safety'
+  if (rows(MISALIGNMENT_ROWS)) return 'safety'
   return null
+}
+/** The safety recourse by its shape, as feedback off leaves it with only its title of its own: the title whole (its
+ *  start, then the lines it wraps onto), then only numbered rows and their wraps, then its footer, the last line. A
+ *  reply quoting the title over another picker has that picker's header between. */
+function recourseShape(below: string[]): boolean {
+  const title = below.findLastIndex(line => SAFETY_RECOURSE_LINES[0].test(line))
+  if (title < 0 || !PICKER_FOOTER.test(below.at(-1) ?? '')) return false
+  const first = below.findIndex((line, at) => at > title && NUMBERED_ROW.test(line))
+  return first > 0 && below.slice(title, first).map(line => line.trim()).join(' ') === SAFETY_RECOURSE_TITLE
+    && below.slice(first, -1).every(line => NUMBERED_ROW.test(line) || ROW_WRAP.test(line))
 }
 /** The header of Codex's pager over the whole pane, its top row: its transcript (ctrl+t) when it is not
  *  on the composer's screen (pager_overlay/transcript.rs). Closed with q or ctrl+t; Esc browses prompts. */
@@ -227,6 +241,44 @@ const SANDBOX_FALLBACK_LINES = [
   row('Try setting up admin sandbox again'),
   row('Use Codex with non-admin sandbox'),
 ]
+/** A picker's footer (bottom_pane/popup_consts.rs, rust-v0.178.0), its keys as the keymap names them. */
+const PICKER_FOOTER = /^\s*\S+ select · \S+ back\s*$/
+/** A numbered row of a picker, and the line a long label wraps onto: five columns in, under the label
+ *  (bottom_pane/list_selection_view.rs, rust-v0.178.0). */
+const NUMBERED_ROW = /^\s*(?:›\s*)?\d+\.\s/
+const ROW_WRAP = /^ {5}\S/
+
+/** Codex's safety stops, after a turn the server failed on a safety policy (#5653, rust-v0.178.0):
+ *  chatwidget/safety_recourse.rs and chatwidget/misalignment_policy.rs draw them in the composer's place, with no
+ *  composer row; app/safety_recourse.rs and app/misalignment_policy.rs draw nothing. They are answered on the
+ *  computer: no row is a one-session allow or a decline, as a rewrite forks the chat into one Harness does not
+ *  follow, Daybreak is a lasting setting, and the findings' override acknowledges a safety finding.
+ *  The recourse: its title, which wraps under 76 columns and is matched by the start a 40-column pane fits, and its
+ *  two rows of its own; the server writes its other rows, any words at all. */
+const SAFETY_RECOURSE_TITLE = 'You can choose a rewrite to start a new chat with your earlier context:'
+const SAFETY_RECOURSE_LINES = [
+  /^\s*You can choose a rewrite to start\b/,
+  row('Enable Daybreak'),
+  row('Give feedback'),
+]
+/** The misalignment stop, which draws no footer: its title, its body's start (an apostrophe as drawn), and its rows.
+ *  Its form with findings is a list of its own, so the titles of the two are no screen. */
+const MISALIGNMENT_BODY = /^\s*We couldn(?:’|')t confirm the agent was\b/
+const MISALIGNMENT_STOPPED_LINES = [
+  /^\s*Chat stopped as a precaution\s*$/,
+  MISALIGNMENT_BODY,
+  row('Agent command center'),
+  row('Resume another chat'),
+]
+const MISALIGNMENT_PAUSED_LINES = [
+  /^\s*Chat paused as a precaution\s*$/,
+  MISALIGNMENT_BODY,
+  row('Review findings'),
+  row('Agent command center'),
+  row('Resume another chat'),
+]
+/** `New chat` is any reply's words, so it counts only directly over `Agent command center`, as the stop draws them. */
+const MISALIGNMENT_ROWS = [row('New chat'), row('Agent command center')]
 
 const CODEX_TRANSCRIPT_BROWSING = /^\s*Browsing(?: transcript)?(?:\s+·|\s*$)/m
 
