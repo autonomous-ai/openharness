@@ -145,6 +145,44 @@ describe('two machines in one fleet', () => {
     onB.close()
   })
 
+  // With no window on B, the dial on A counts as somebody there for B's core, which reads the pane on and closes the
+  // question. B's next turn is held open, so no end of it closes the question.
+  it('a question that left B\'s pane goes from the dial on A within seconds, with no window on B (#5687)', async () => {
+    const f = await fresh({ dialOnA: true })
+    const { b } = f
+    const dial = f.dial!
+    const { onA, onB, agentId } = await linked(f)
+    const pane = String((await row(onB, agentId))?.tmuxPane)
+    const unwatched = b.daemon.log().length
+    onB.close()
+
+    const since = dial.messages.length
+    expect(await routeSend(onA, agentId, '!ask')).toMatchObject({ ok: true })
+    const question = await dial.next((m) => m.t === 'question' && m.agentId === agentId, 30_000, 'the question from B', since)
+
+    // Left in B's own terminal, whose next turn then starts there and stays open.
+    const left = Date.now()
+    await b.daemon.tmux.run('send-keys', '-t', pane, 'Escape')
+    await until('the question to leave B\'s pane', async () =>
+      (await b.daemon.capture(pane)).includes('(question cancelled)') || null, 10_000, 50)
+    await b.daemon.tmux.run('send-keys', '-t', pane, '-l', '!hold')
+    await b.daemon.tmux.run('send-keys', '-t', pane, 'Enter')
+    const closed = await dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === question.id, 10_000,
+      'the close of B\'s question', since)
+    const took = dial.arrivedAt[dial.messages.indexOf(closed)] - left
+    console.log(`[fleet e2e] question left B's pane → closed on A's dial: ${took} ms`)
+    expect(b.daemon.log().slice(unwatched)).not.toContain('watcher paused · no device')
+
+    // That turn is open still, as a window that comes now reads; the dial stops it.
+    const window = await LocalClient.connect(b.daemon, { machineId: b.machineId })
+    await until('B\'s next turn to be open', async () =>
+      (await row(window, agentId))?.activity?.state === 'working' || null, 15_000, 250)
+    dial.send({ t: 'turn.stop', agentId })
+    await notWorking(window, agentId)
+    window.close()
+    onA.close()
+  })
+
   it('B going away is refused, not lost, and B coming back is used again', async () => {
     const f = await fresh({ dialOnA: true })
     const { a, b, backend } = f
