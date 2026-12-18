@@ -292,6 +292,7 @@ void main() {
       });
       await tester.pump();
       await tester.pump();
+      await _settleResizes(tester);
     }
 
     Finder close(TerminalPane tile) => find.descendant(
@@ -356,6 +357,7 @@ void main() {
       expect(find.byKey(const Key('clone-pane-cancel')), findsNothing);
       await tester.tap(close(tile));
       await tester.pump();
+      await _settleResizes(tester);
       expect(cancels(), isEmpty);
       expect(app.panes, isNot(contains(tile)));
       expect(app.cloneFollow(tile.id), isNull);
@@ -655,6 +657,13 @@ void main() {
 }
 
 /// New Harness from a GitHub repository, as a person picks it, then Start.
+/// A pane's resize is coalesced over 50 ms of the real clock
+/// (`TerminalSession.resize`): a tile that closed at the end of a test can
+/// leave the other pane's resize on a timer, pending when the test ends as
+/// often as the machine is fast. Fake time runs it.
+Future<void> _settleResizes(WidgetTester tester) =>
+    tester.pump(const Duration(milliseconds: 100));
+
 Future<void> _startFromRepository(WidgetTester tester) async {
   await chord(tester, LogicalKeyboardKey.keyN);
   await tester.pumpAndSettle();
