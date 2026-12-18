@@ -6,12 +6,17 @@ import { projectDisplayName, type RegisteredSession } from '../lib/registry.js'
 import type { TerminalBackendCoordinator } from '../lib/terminalBackendCoordinator.js'
 import { encodeTerminalLocal } from '../lib/terminalBinary.js'
 import { TerminalStreamManager } from '../lib/terminalStreamManager.js'
-import { HarnessGrantStore, inviteSchema, writable, type HarnessGrant } from './grants.js'
+import { markOf, type ChatEvent, type ChatPage } from './chat.js'
+import { ChatLinks } from './chatLinks.js'
+import { ShareChat } from './chatLive.js'
+import { HarnessGrantStore, inviteSchema, writable, type ChatMark, type HarnessGrant } from './grants.js'
 import { ownerHandshake, signedOwnerHandshake, type ObserverCipher, type OwnerKey } from './crypto.js'
 import { HarnessCollaborationStore, linkVisibility, type CommentAuthor } from './collaboration.js'
 import type { ControlEnd, ControlHistoryStore } from './controlHistory.js'
 import { GuestStreams, type ShareMeasure } from './guestStreams.js'
 import { inputFrame } from './input.js'
+import { laterSessionShown } from './laterSessions.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ } from './protocol.js'
 import { rosterGrants } from './rosterGrants.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
@@ -27,10 +32,16 @@ export const DERIVED_DAYS = 30, RENEW_DAYS = 7
  *  observer exists only once opened, and a private link's invitations are never derived, so the open is the one door.
  *  Remove on or after 2026-12-14, when the last of them (DERIVED_DAYS) has expired. */
 const swarmGrant = (grant: Pick<HarnessGrant, 'tab'>): boolean => grant.tab?.startsWith('super:') === true
-interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null }
-/** What any observer may send that is not input: it reads, acks or ends a stream, or is its comments and viewers. */
+/** `chatMark`: the mark its Chat last read by (#5676), which every push to it is checked against. */
+interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null; chatMark?: ChatMark }
+/** What any observer may send that is not input: it reads, acks or ends a stream, is its comments and viewers, or reads
+ *  the agent's Chat. */
 const OBSERVER_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack',
-  'terminal_resync', 'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove'])
+  'terminal_resync', 'terminal_close', 'observer_viewer', 'observer_comments', 'observer_comment_post', 'observer_comment_remove',
+  CHAT_READ])
+/** The longest `before` a Chat read keeps: a cursor longer than a mark holds is none Share handed (chat.ts). */
+const CHAT_BEFORE_MAX = 256
+const sameMark = (a: ChatMark, b: ChatMark): boolean => a.sessionId === b.sessionId && a.cursor === b.cursor
 /** What reads an observer's terminal: the owner's own read-only stream manager, or the core's (`streams`). */
 export type ObserverStreams = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop'>
 
@@ -91,6 +102,11 @@ export class HarnessShareOwner {
   private readonly streams: ObserverStreams
   /** Write guests' streams, on the tool connection; read guests never reach it. */
   private readonly guests: GuestStreams
+  /** Share's chat lines, and the shared agents' Chat it follows for guests (#5676): none without a tool connection. */
+  private readonly chatLinks: ChatLinks | null
+  private readonly chat: ShareChat | null
+  /** The pass marking the grants still without a mark (`markMissing`), while it runs. */
+  private marking: Promise<void> | null = null
   private readonly measure: (name: ShareMeasure) => void
   private readonly timer: ReturnType<typeof setInterval>
   private readonly now: () => number
@@ -126,6 +142,14 @@ export class HarnessShareOwner {
       } : ignore,
       measure: this.measure,
     })
+    // Tool connections of their own, opened as the write guests' is, so the terminal path does not change.
+    const toolLink = deps.toolLink
+    this.chatLinks = toolLink ? new ChatLinks({ connect: (handlers) => toolLink(handlers),
+      heard: (agentId, type, payload) => this.chat?.heard(agentId, type, payload), measure: this.measure }) : null
+    this.chat = this.chatLinks && new ShareChat({ links: this.chatLinks, now: this.now,
+      sessionOf: (agentId) => this.sessionOf(agentId),
+      laterShown: (agentId) => { const agent = deps.resolveAgent(agentId); return !!agent && laterSessionShown(agent) },
+      push: (connId, agentId, events) => this.pushChat(connId, agentId, events) })
     let ticks = 0
     this.timer = setInterval(() => {
       for (const [id, observer] of this.observers) {
@@ -139,11 +163,14 @@ export class HarnessShareOwner {
         // refused grant is tried again at most hourly from here: up to 256 of them every 30 s would hammer the backend.
         // One already waiting to run makes another pointless; it publishes what waits as it ends.
         if (this.derivesQueued === 0) void this.derive(this.now() - HOUR).catch(ignore)
+        this.markMissing()
       }
     }, 1000)
     this.timer.unref()
     // Once as it starts: a member removed while Share was off loses the view now, and a refused grant is tried again.
     void this.derive(this.now()).catch(ignore)
+    // And the grants saved before Chat are marked: their guests read only what comes after.
+    this.markMissing()
   }
   /** `grant`: its invitation as the store holds it (`invitation`), looked up once for both checks of a frame. */
   private authorized(observer: Observer, grant = this.invitation(observer)): boolean {
@@ -198,6 +225,8 @@ export class HarnessShareOwner {
   /** `end`: how a write guest's control ends with it. */
   close(connId: string, reason = 'Observation ended', retry = false, end: ControlEnd = 'disconnected'): void {
     if (!this.observers.has(connId)) return
+    // Its Chat is let go first: no push reaches a guest once it is told.
+    this.chat?.unfollow(connId)
     // The guest's tool streams go first, so nothing it sent lands in the owner's pane once it is told.
     void this.guests.closeGuest(connId, end)
     this.observers.delete(connId)
@@ -210,6 +239,7 @@ export class HarnessShareOwner {
   async stop(): Promise<void> {
     clearInterval(this.timer)
     this.closeAll()
+    this.chat?.stop()
     await this.streams.stop()
     await this.guests.stop()
   }
@@ -230,7 +260,7 @@ export class HarnessShareOwner {
       } : null
       const grant: HarnessGrant | null = link && (link.visibility === 'public' || author?.owner || this.invited(link.agentId, email))
         ? { ...link, recipientEmail: email, createdAt: '', expiresAt: '', revoked: false, publicationError: null, tab: null, failedAt: null,
-          permission: 'read' }
+          permission: 'read', mark: null }
         : payload.linkId ? null : this.deps.grants.active(String(payload.shareId), email, this.deps.machineId())
       if (!grant || swarmGrant(grant) || !this.deps.resolveAgent(grant.agentId) || this.observers.size >= 100) {
         this.deps.send(connId, 'observer_closed', { reason: 'Sharing ended or invitation expired', retry: false }); return
@@ -241,8 +271,9 @@ export class HarnessShareOwner {
           : ownerHandshake(this.deps.identity!, grant.machineId, grant.id, String(payload.ephemeral))
         this.observers.set(connId, { grant, cipher, author, ...(link ? { linkId: link.id } : {}) })
         // `input`: this owner reads `observer_input`. A guest's relay sends input only to an owner that says so, as one
-        // from before #5035 closes the guest at the first.
-        if (!this.deps.send(connId, 'observer_welcome', { ...welcome, input: true })) this.close(connId)
+        // from before #5035 closes the guest at the first. `chat`: this owner answers a shared agent's Chat, which a
+        // guest's relay asks of no other (#5676).
+        if (!this.deps.send(connId, 'observer_welcome', { ...welcome, input: true, ...(this.chat ? { chat: true } : {}) })) this.close(connId)
       } catch { this.deps.send(connId, 'observer_closed', { reason: 'Invalid observer handshake' }) }
       return
     }
@@ -268,12 +299,15 @@ export class HarnessShareOwner {
     const write = this.writes(observer, grant)
     // A guest whose invitation no longer lets it type loses control before anything it sent is looked at.
     if (!write) void this.guests.closeGuest(connId, 'removed')
-    const otherAgent = p.agentId !== observer.grant.agentId && (p.agentId !== undefined || frame.type === 'terminal_open')
+    // A Chat read is answered with a page whatever agent it names: its refusal is a page too (`chatRead`).
+    const otherAgent = frame.type !== CHAT_READ && p.agentId !== observer.grant.agentId
+      && (p.agentId !== undefined || frame.type === 'terminal_open')
     if ((input ? !write : !OBSERVER_FRAMES.has(frame.type)) || otherAgent) {
       if (input) this.measure(write ? 'input_refused_agent' : 'input_refused_read')
       this.send(connId, { type: 'terminal_error', payload: { requestId: p.requestId, code: 'VIEW_ONLY' } })
       return
     }
+    if (frame.type === CHAT_READ) { void this.chatRead(connId, observer, p); return }
     if (frame.type.startsWith('observer_comment')) {
       const result = this.comments(frame.type.replace('observer_', ''), observer.grant.agentId, observer.author, p)
       this.send(connId, { type: 'observer_comments', payload: { ...result, requestId: p.requestId } })
@@ -380,6 +414,7 @@ export class HarnessShareOwner {
       if (!parsed.success) return { error: 'INVALID_INVITATION', detail: 'Enter valid email addresses and choose an expiry.' }
       const { days, permission } = parsed.data
       const invited = new Set<string>()
+      const fresh: HarnessGrant[] = []
       for (const email of new Set(parsed.data.emails)) {
         // A switch of permission is the invitation given again with no expiry: a live one keeps its own.
         const live = days === undefined ? this.deps.grants.list(machineId, agentId)
@@ -391,7 +426,10 @@ export class HarnessShareOwner {
         // The same email keeps its invitation's id, removed or expired: given again, its history goes on.
         this.deps.history?.invitationRenewed(grant.id)
         invited.add(grant.id)
+        if (grant.mark === null) fresh.push(grant)
       }
+      // Marked before it is published, so the guest's Chat begins where the transcript stood as they got access.
+      await this.takeMarks(fresh).catch(ignore)
       await this.syncing
       await this.sync()
       if (permission === 'write') this.tellWritable(invited)
@@ -470,7 +508,85 @@ export class HarnessShareOwner {
       new Date(this.now() + DERIVED_DAYS * DAY).toISOString(), key !== null ? RENEW_DAYS * DAY : -Infinity,
       key !== null ? retryFailedBefore : -Infinity)
     this.recheck()
+    // A grant a roster gives afresh is marked before it is published, as a person's invitation is.
+    await this.takeMarks(invited.filter(grant => grant.mark === null)).catch(ignore)
     return { invited: invited.length, revoked: revoked.length }
+  }
+  /** The session an agent is bound to now, or null: one with none bound yet (a Codex agent before its first turn) has an
+   *  empty one in its row (lib/registry.ts). */
+  private sessionOf(agentId: string): string | null {
+    return this.deps.resolveAgent(agentId)?.sessionId || null
+  }
+  /**
+   * Marks each of [grants] whose mark is not taken yet, or found no session: one read of each agent's transcript as it
+   * stands now, for all of that agent's grants, saved only while each grant is as it was given (grants.ts `marked`,
+   * `sessionMarked`). An agent Share cannot resolve, or a read that fails, leaves them as they are, to be marked later.
+   */
+  private async takeMarks(grants: readonly HarnessGrant[]): Promise<void> {
+    const links = this.chatLinks
+    if (!links) return
+    const byAgent = new Map<string, HarnessGrant[]>()
+    for (const grant of grants) byAgent.set(grant.agentId, [...byAgent.get(grant.agentId) ?? [], grant])
+    for (const [agentId, theirs] of byAgent) {
+      if (!this.deps.resolveAgent(agentId)) continue
+      const mark = await markOf(links, this.sessionOf(agentId)).catch(() => null)
+      if (!mark) continue
+      for (const grant of theirs) {
+        if (grant.mark === null) this.deps.grants.marked(grant.id, grant.expiresAt, mark)
+        else if (grant.mark.sessionId === null) this.deps.grants.sessionMarked(grant.id, grant.expiresAt, mark)
+      }
+    }
+  }
+  /** The grants still without a mark (saved before Chat, or whose agent Share could not resolve), one pass at a time: as
+   *  Share starts, and every 30 s. */
+  private markMissing(): void {
+    if (this.marking || !this.chatLinks) return
+    this.marking = this.takeMarks(this.deps.grants.unmarked(this.deps.machineId())).catch(ignore)
+      .finally(() => { this.marking = null })
+  }
+  /**
+   * A guest's Chat read (#5676): a page of the turns after its grant's mark, or why not. The grant is the store's, and is
+   * read again before the answer: one removed meanwhile is answered nothing, and so is one given afresh (a new mark)
+   * under the mark it was read by. `receive` does not wait on it: an observer's frames are handled one at a time
+   * (services/sharingProcess.ts), and a read waits on the daemon, behind other guests' reads, which would hold this
+   * guest's terminal acks and keys.
+   */
+  private async chatRead(connId: string, observer: Observer, p: Payload): Promise<void> {
+    const grant = this.invitation(observer), chat = this.chat
+    if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, p.requestId, 'NOT_ALLOWED'); return }
+    if (!chat) { this.refuseChat(connId, p.requestId, 'UNAVAILABLE'); return }
+    const before = typeof p.before === 'string' && p.before.length >= 1 && p.before.length <= CHAT_BEFORE_MAX ? p.before : undefined
+    let mark: ChatMark | null | undefined, page: ChatPage
+    try {
+      if (grant.mark === null || grant.mark.sessionId === null) await this.takeMarks([grant])
+      mark = this.invitation(observer)?.mark
+      if (!mark) { this.refuseChat(connId, p.requestId, 'UNAVAILABLE'); return }
+      observer.chatMark = mark
+      page = await chat.read(connId, grant.agentId, mark, before)
+    } catch {
+      // A newest page that failed leaves nothing followed; a page back that failed leaves the window's live as it was.
+      if (before === undefined) chat.unfollow(connId)
+      this.refuseChat(connId, p.requestId, 'UNAVAILABLE'); return
+    }
+    const now = this.observers.get(connId) === observer ? this.invitation(observer) : null
+    if (!now?.mark || !sameMark(now.mark, mark)) { chat.unfollow(connId); return }
+    this.send(connId, { type: CHAT_PAGE, payload: { requestId: p.requestId, events: page.events,
+      ...(page.before === undefined ? {} : { before: page.before }), more: page.more } })
+    this.measure('share_chat_read')
+  }
+  /** A refused Chat request: its code to the guest, then a count and a line in fixed words, never what the guest sent. */
+  private refuseChat(connId: string, requestId: unknown, code: 'NOT_ALLOWED' | 'UNAVAILABLE'): void {
+    this.send(connId, { type: CHAT_PAGE, payload: { requestId, error: code } })
+    this.measure('share_chat_refused')
+    console.log(`[share] chat ${code}`)
+  }
+  /** A live push to a guest's Chat, sent only under the mark its window last read by: a window whose grant is gone, or
+   *  was given afresh, is let go, so nothing under the old mark reaches it, and is followed again as it reads. */
+  private pushChat(connId: string, agentId: string, events: ChatEvent[]): void {
+    const observer = this.observers.get(connId)
+    const mark = observer && this.invitation(observer)?.mark
+    if (!mark || !observer.chatMark || !sameMark(mark, observer.chatMark)) { this.chat?.unfollow(connId); return }
+    this.send(connId, { type: CHAT_EVENTS, payload: { agentId, events } })
   }
   private async ownerPublicKey(): Promise<string> {
     return b64e(this.deps.key ? await this.deps.key.publicKey() : this.deps.identity!.pub)

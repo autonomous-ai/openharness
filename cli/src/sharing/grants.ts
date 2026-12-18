@@ -103,6 +103,20 @@ export class HarnessGrantStore {
     this.save(this.grants.map(g => g.id === id ? { ...g, mark: parsed.data } : g))
     return true
   }
+  /**
+   * Save the mark of the session Share met for a grant whose mark found none, under `marked`'s checks. A Codex agent binds
+   * its thread only once its first turn has started, so a grant given in that moment finds no session, and that first
+   * turn may have begun before the grant: the mark is the session's newest turn then, never its start (leader,
+   * 2026-12-18). Saved, so the guest's next windows begin there too, not only the one open as it was met.
+   */
+  sessionMarked(id: string, expiresAt: string, mark: ChatMark): boolean {
+    const parsed = markSchema.safeParse(mark)
+    const grant = this.grants.find(g => g.id === id)
+    if (!parsed.success || parsed.data.sessionId === null || parsed.data.cursor === null || !grant || grant.revoked
+      || grant.mark?.sessionId !== null || grant.expiresAt !== expiresAt) return false
+    this.save(this.grants.map(g => g.id === id ? { ...g, mark: parsed.data } : g))
+    return true
+  }
   /** This machine's live grants with no mark yet: fresh ones whose agent Share could not resolve, and those saved
    *  before Chat. */
   unmarked(machineId: string): HarnessGrant[] {
