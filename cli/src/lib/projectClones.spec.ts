@@ -55,6 +55,8 @@ describe('the clones a machine runs', () => {
     expect(refused).toMatchObject({ code: 'CLONE_BUSY', message: '19 repositories are cloning on this computer. Retry when one ends.' })
     expect(counts.filter(metric => metric === 'clone_waited')).toHaveLength(16)
     expect(counts).toContain('clone_failed_busy')
+    // #5664 review N1: a start refused busy never started: started = ok + failed + cancelled, less the busy refusals.
+    expect(counts.filter(metric => metric === 'clone_started')).toHaveLength(19)
     // One ends: the next in line starts, and the line moves up.
     runs[0]!.finish()
     await settle()
@@ -168,6 +170,17 @@ describe('the clones a machine runs', () => {
     // Answered, they no longer count.
     let next: unknown = null
     void clones.watch('/p/repo', 0, { connection: 'c1' }).then(answer => { next = answer })
+    await settle()
+    expect(next).toBeNull()
+    await clones.stop()
+  })
+
+  // #5664 review N2: a request with no connection is its own connection (core/api.ts); all of them shared one count.
+  it('watches asked with no connection are each their own', async () => {
+    const { clones } = setup()
+    for (let index = 0; index < 16; index++) void clones.watch('/p/repo', 0, {})
+    let next: unknown = null
+    void clones.watch('/p/repo', 0, {}).then(answer => { next = answer })
     await settle()
     expect(next).toBeNull()
     await clones.stop()
