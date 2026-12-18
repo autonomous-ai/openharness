@@ -32,8 +32,10 @@ export const DERIVED_DAYS = 30, RENEW_DAYS = 7
  *  observer exists only once opened, and a private link's invitations are never derived, so the open is the one door.
  *  Remove on or after 2026-12-14, when the last of them (DERIVED_DAYS) has expired. */
 const swarmGrant = (grant: Pick<HarnessGrant, 'tab'>): boolean => grant.tab?.startsWith('super:') === true
-/** `chatMark`: the mark its Chat last read by (#5676), which every push to it is checked against. */
-interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null; chatMark?: ChatMark }
+/** `chatMark`: the mark its Chat last read by (#5676), which every push to it is checked against. `chatReading`: while
+ *  one of its Chat reads is under way. */
+interface Observer { grant: HarnessGrant; cipher: ObserverCipher; linkId?: string; author: CommentAuthor | null; chatMark?: ChatMark
+  chatReading?: true }
 /** What any observer may send that is not input: it reads, acks or ends a stream, is its comments and viewers, or reads
  *  the agent's Chat. */
 const OBSERVER_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'terminal_alive', 'terminal_ack',
@@ -315,7 +317,14 @@ export class HarnessShareOwner {
       this.send(connId, { type: 'terminal_error', payload: { requestId: p.requestId, code: 'VIEW_ONLY' } })
       return
     }
-    if (frame.type === CHAT_READ) { void this.chatRead(connId, observer, p); return }
+    if (frame.type === CHAT_READ) {
+      // One read at a time for each window: each waits on the daemon behind every other guest's, so a window sending
+      // many would hold them all. One sent meanwhile is refused at once, and the daemon is not asked.
+      if (observer.chatReading) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
+      observer.chatReading = true
+      void this.chatRead(connId, observer, p).finally(() => { delete observer.chatReading })
+      return
+    }
     if (frame.type.startsWith('observer_comment')) {
       const result = this.comments(frame.type.replace('observer_', ''), observer.grant.agentId, observer.author, p)
       this.send(connId, { type: 'observer_comments', payload: { ...result, requestId: p.requestId } })
