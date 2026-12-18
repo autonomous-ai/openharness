@@ -651,7 +651,9 @@ Each is a test that fails first, in the part that owns it.
 
 ## Design (docs/feature-design-rules.md)
 
-Reviewed revision: ______  Reviewer: ______
+Reviewed revision: this spec as of 31fb138477, with the PO's two additions. Reviewer: the PO, 2026-12-18. The core's
+part: Builder07, issuecomment-7830911214. What came later is Ken's decisions and the rule that every computer is one
+Harness; the pull request of each part has it reviewed with its code.
 
 **1. Growth.**
 
