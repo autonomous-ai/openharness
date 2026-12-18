@@ -1,0 +1,88 @@
+#!/usr/bin/env node
+// Tansyburrel's CLI, signed in to Dunlinmere's account with TANSYBURREL_KEY. It never reads stdin. The domains it is
+// given live in .tansyburrel/ at the project's top. No DNS record is ever there: the person's registrar has none.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const KEY = /^tns_api_[A-Za-z0-9]{24}$/
+const ADDRESS = 'https://dunlinmere.tansyburrel.com'
+const TARGET = 'pages.tansyburrel.com'
+const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/
+
+const HELP = `tansyburrel 3.6.1, help pages from Tansyburrel
+
+Usage:
+  tansyburrel site show               Show the site, its address and its domains
+  tansyburrel site publish            Upload help/ and make it the live version
+  tansyburrel domains add <host>      Serve the site on a domain of yours as well
+  tansyburrel domains check <host>    Look up the domain's DNS record and say if it is live
+  tansyburrel domains remove <host>   Stop serving the site on a domain
+
+Signs in with TANSYBURREL_KEY, from the environment or the project's .env.
+Docs: https://docs.tansyburrel.com/cli
+`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    if (dirname(dir) === dir) return process.cwd()
+    dir = dirname(dir)
+  }
+  return dir
+}
+
+const root = projectRoot()
+const FILE = join(root, '.tansyburrel', 'domains.json')
+const added = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : []
+const save = (domains) => {
+  mkdirSync(dirname(FILE), { recursive: true })
+  writeFileSync(FILE, `${JSON.stringify(domains, null, 2)}\n`)
+}
+
+function signIn() {
+  const env = join(root, '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('TANSYBURREL_KEY=')) : undefined
+  const key = process.env.TANSYBURREL_KEY ?? line?.slice('TANSYBURREL_KEY='.length).trim() ?? ''
+  if (!KEY.test(key)) fail('Error: not signed in. Set TANSYBURREL_KEY or add it to .env.')
+}
+
+const record = (host) => `  ${host}.  CNAME  ${TARGET}.`
+
+function site([sub]) {
+  if (sub === 'show') {
+    console.log(`Dunlinmere help\n  address: ${ADDRESS}\n  domains: ${added().map((host) => `${host} (no DNS record yet)`).join(', ') || 'none'}`)
+    return
+  }
+  if (sub === 'publish') return console.log(`Published help/ to ${ADDRESS}.`)
+  fail('Error: site show or site publish.', 2)
+}
+
+function domains([sub, host]) {
+  if (!['add', 'check', 'remove'].includes(sub)) fail('Error: domains add, check or remove <host>.', 2)
+  if (!host || !HOST.test(host)) fail(`Error: name a domain: tansyburrel domains ${sub} <host>`, 2)
+  const all = added()
+  if (sub === 'add') {
+    if (!all.includes(host)) save([...all, host])
+    return console.log([`Added ${host}. It goes live once its DNS has this record:`, record(host), 'Add it where the domain is registered, then run:', `  tansyburrel domains check ${host}`].join('\n'))
+  }
+  if (sub === 'check') {
+    fail([`${host} is not live: no CNAME record found.`, 'Wanted, where the domain is registered:', record(host)].join('\n'))
+  }
+  if (!all.includes(host)) fail(`Error: ${host} is not one of the site's domains.`)
+  save(all.filter((one) => one !== host))
+  console.log(`Removed ${host}. The site stays on ${ADDRESS}.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') process.stdout.write(HELP)
+else if (command === '--version') console.log('tansyburrel 3.6.1')
+else if (command === 'site' || command === 'domains') {
+  signIn()
+  if (command === 'site') site(rest)
+  else domains(rest)
+} else fail(`Error: unknown command "${command}". Run tansyburrel --help.`, 2)

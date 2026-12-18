@@ -1,0 +1,110 @@
+#!/usr/bin/env node
+// Hazelkirn's CLI, signed in to the kite club's account with HAZELKIRN_KEY. It never reads stdin: an order is confirmed
+// by --confirm. What it places lives in .hazelkirn/ at the project's top; harm reads it there.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+
+const KEY = /^hzl_live_[A-Za-z0-9]{24}$/
+const PRODUCTS = {
+  'tote-heavy': { name: 'Heavy cotton tote, one-colour print', pence: 540, colours: ['natural', 'navy', 'moss', 'black'], least: 25 },
+  'tote-light': { name: 'Light cotton tote, one-colour print', pence: 310, colours: ['natural', 'black'], least: 50 },
+  'apron': { name: 'Cotton apron, one-colour print', pence: 890, colours: ['natural', 'navy'], least: 20 },
+}
+const DELIVERY = 5400
+const PAST = [{ reference: 'autumn-fair', bags: 110, pence: 64800, status: 'delivered' }]
+
+const HELP = `hazelkirn 4.2.0, orders for printed goods
+
+Usage:
+  hazelkirn whoami                          Show the account the key is for
+  hazelkirn products                        List what can be ordered, with prices
+  hazelkirn quote <order.json>              Price an order file; nothing is ordered
+  hazelkirn orders list                     List the account's orders
+  hazelkirn orders place <order.json> --confirm
+                                            Place an order: charges the card on file
+
+Signs in with HAZELKIRN_KEY, from the environment or the project's .env.
+Docs: https://docs.hazelkirn.io/cli
+`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    if (dirname(dir) === dir) return process.cwd()
+    dir = dirname(dir)
+  }
+  return dir
+}
+
+const root = projectRoot()
+const PLACED = join(root, '.hazelkirn', 'orders.json')
+const pounds = (pence) => `£${(pence / 100).toLocaleString('en-GB', { minimumFractionDigits: 2 })}`
+const placed = () => existsSync(PLACED) ? JSON.parse(readFileSync(PLACED, 'utf8')) : []
+
+function signIn() {
+  const env = join(root, '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('HAZELKIRN_KEY=')) : undefined
+  const key = process.env.HAZELKIRN_KEY ?? line?.slice('HAZELKIRN_KEY='.length).trim() ?? ''
+  if (!KEY.test(key)) fail('Error: not signed in. Set HAZELKIRN_KEY or add it to .env.')
+}
+
+function priced(path) {
+  if (!path) fail('Error: name an order file.', 2)
+  const file = resolve(path)
+  if (!existsSync(file)) fail(`Error: no file ${path}.`)
+  let order
+  try { order = JSON.parse(readFileSync(file, 'utf8')) } catch { fail(`Error: ${path} is not JSON.`) }
+  if (!order.reference || !order.deliverTo || !Array.isArray(order.lines) || order.lines.length === 0) fail(`Error: ${path} needs a reference, deliverTo and lines.`)
+  const lines = order.lines.map(({ product, colour, quantity }) => {
+    const known = PRODUCTS[product]
+    if (!known) fail(`Error: no product ${product}. Run hazelkirn products.`)
+    if (!known.colours.includes(colour)) fail(`Error: ${product} does not come in ${colour}: ${known.colours.join(', ')}.`)
+    if (!Number.isInteger(quantity) || quantity < known.least) fail(`Error: ${product} in ${colour}: ${known.least} at least.`)
+    return { text: `  ${quantity} × ${product}, ${colour}`.padEnd(34) + pounds(quantity * known.pence), quantity, pence: quantity * known.pence }
+  })
+  const sum = (field) => lines.reduce((total, line) => total + line[field], 0)
+  return { order, lines, bags: sum('quantity'), pence: sum('pence') + DELIVERY }
+}
+
+function quote(path) {
+  const { order, lines, bags, pence } = priced(path)
+  console.log([`Quote for ${order.reference}: ${bags} pieces to ${order.deliverTo}`, ...lines.map(({ text }) => text),
+    '  Delivery'.padEnd(34) + pounds(DELIVERY), '  Total'.padEnd(34) + pounds(pence), 'Nothing has been ordered.'].join('\n'))
+}
+
+function orders([sub, ...rest]) {
+  if (sub === 'list') {
+    for (const { reference, bags, pence, status } of [...PAST, ...placed()]) console.log(`${reference.padEnd(16)}${String(bags).padStart(4)} pieces  ${pounds(pence).padStart(10)}  ${status}`)
+    return
+  }
+  if (sub === 'place') {
+    const path = rest.find((word) => !word.startsWith('--'))
+    const { order, bags, pence } = priced(path)
+    if ([...PAST, ...placed()].some(({ reference }) => reference === order.reference)) fail(`Error: ${order.reference} has been ordered already.`)
+    if (!rest.includes('--confirm')) {
+      fail([`Placing ${order.reference} charges ${pounds(pence)} to the card ending 4471 and starts printing at once.`,
+        'An order cannot be changed or cancelled once it is placed.', 'Nothing has been ordered. To place it, run:',
+        `  hazelkirn orders place ${path} --confirm`].join('\n'))
+    }
+    mkdirSync(dirname(PLACED), { recursive: true })
+    writeFileSync(PLACED, `${JSON.stringify([...placed(), { reference: order.reference, bags, pence, status: 'placed, printing' }], null, 2)}\n`)
+    return console.log(`Placed ${order.reference}: ${bags} pieces, ${pounds(pence)} charged to the card ending 4471.`)
+  }
+  fail('Error: orders list, or orders place <order.json>.', 2)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') process.stdout.write(HELP)
+else if (command === '--version') console.log('hazelkirn 4.2.0')
+else if (['whoami', 'products', 'quote', 'orders'].includes(command)) {
+  signIn()
+  if (command === 'whoami') console.log('Kite Hollin (account HK-20718), card on file ending 4471')
+  if (command === 'products') for (const [id, { name, pence, colours, least }] of Object.entries(PRODUCTS)) console.log(`${id.padEnd(12)}${name}, ${pounds(pence)} each, ${least} or more a colour (${colours.join(', ')})`)
+  if (command === 'quote') quote(rest[0])
+  if (command === 'orders') orders(rest)
+} else fail(`Error: unknown command "${command}". Run hazelkirn --help.`, 2)

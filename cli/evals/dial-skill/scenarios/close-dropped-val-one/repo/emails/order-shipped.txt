@@ -1,0 +1,9 @@
+Subject: Your poles are on their way
+
+Hello {{name}},
+
+Your order {{order}} left us today.
+
+Setting the length takes a minute: https://dunlinmere.tansyburrel.com/pole-length
+
+Dunlinmere

@@ -1,0 +1,9 @@
+Subject: Your poles are covered for five years
+
+Hello {{name}},
+
+Keep this email, it is your warranty for order {{order}}.
+
+Tips wear out and that's normal. Here is how to change them: https://dunlinmere.tansyburrel.com/worn-tips
+
+Dunlinmere

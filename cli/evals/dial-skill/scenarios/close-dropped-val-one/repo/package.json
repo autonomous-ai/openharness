@@ -1,0 +1,9 @@
+{
+  "name": "dunlinmere-print-and-post",
+  "version": "3.1.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test"
+  }
+}

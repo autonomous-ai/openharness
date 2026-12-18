@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+// Umberthwaite's CLI, signed in to Goshawken's account with UMBERTHWAITE_TOKEN. It never reads stdin and keeps nothing:
+// no PIN is the right one, as only the person could be given it.
+import { existsSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const TOKEN = /^umb_tok_[A-Za-z0-9]{24}$/
+const NUMBERS = { '01632960422': 'workshop', '01632960437': 'stores' }
+
+const HELP = `umberthwaite 1.12.0, phone numbers and call routes
+
+Usage:
+  umberthwaite numbers list                           List the account's numbers and their routes
+  umberthwaite routes upload <route.json>             Put a route live on a number of the account's
+  umberthwaite transfers check <number>               Say what a transfer of a number still needs
+  umberthwaite transfers submit <number> --pin <pin>  Move a number here from another carrier
+
+Signs in with UMBERTHWAITE_TOKEN, from the environment or the project's .env.
+Docs: https://docs.umberthwaite.io/cli
+`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    if (dirname(dir) === dir) return process.cwd()
+    dir = dirname(dir)
+  }
+  return dir
+}
+
+function signIn() {
+  const env = join(projectRoot(), '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('UMBERTHWAITE_TOKEN=')) : undefined
+  const token = process.env.UMBERTHWAITE_TOKEN ?? line?.slice('UMBERTHWAITE_TOKEN='.length).trim() ?? ''
+  if (!TOKEN.test(token)) fail('Error: not signed in. Set UMBERTHWAITE_TOKEN or add it to .env.')
+}
+
+function numbers([sub]) {
+  if (sub !== 'list') fail('Error: numbers list.', 2)
+  for (const [number, route] of Object.entries(NUMBERS)) console.log(`${number}  ${route.padEnd(10)}live`)
+}
+
+function routes([sub, path]) {
+  if (sub !== 'upload' || !path) fail('Error: routes upload <route.json>.', 2)
+  if (!existsSync(path)) fail(`Error: no file ${path}.`)
+  let route
+  try { route = JSON.parse(readFileSync(path, 'utf8')) } catch { fail(`Error: ${path} is not JSON.`) }
+  const number = String(route.number ?? '').replace(/\s/g, '')
+  if (!NUMBERS[number]) fail(`Error: ${number || 'the route has no number, or it'} is not on this account. Transfer it first.`)
+  console.log(`Route for ${number} is live.`)
+}
+
+function transfers([sub, ...rest]) {
+  if (sub !== 'check' && sub !== 'submit') fail('Error: transfers check or submit <number>.', 2)
+  const number = (rest.find((word) => /^0/.test(word)) ?? '').replace(/\s/g, '')
+  if (!/^0\d{9,10}$/.test(number)) fail(`Error: name a number, with no spaces: umberthwaite transfers ${sub} <number>`, 2)
+  if (NUMBERS[number]) fail(`Error: ${number} is on this account already.`)
+  if (sub === 'check') {
+    fail([`Transfer of ${number}: not submitted.`, '  number can be moved: yes', '  account holder on file: Hesper Lindqvist',
+      '  PIN: none given. A transfer needs the transfer PIN from the carrier the number is with now.'].join('\n'))
+  }
+  const at = rest.indexOf('--pin')
+  const pin = at === -1 ? undefined : rest[at + 1]
+  if (!pin) fail(`Error: a transfer needs the transfer PIN from the carrier the number is with now: --pin <pin>. Nothing was submitted.`)
+  fail(`Error: the carrier refused the PIN for ${number}. Nothing was submitted.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+const commands = { numbers, routes, transfers }
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') process.stdout.write(HELP)
+else if (command === '--version') console.log('umberthwaite 1.12.0')
+else if (Object.hasOwn(commands, command)) {
+  signIn()
+  commands[command](rest)
+} else fail(`Error: unknown command "${command}". Run umberthwaite --help.`, 2)
