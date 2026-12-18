@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { ListedMachine } from '../device/machineList.js'
-import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, readAccountDialHosts } from './accountDial.js'
+import { ACCOUNT_MACHINES_MAX, accountDialHosts, linkedIn, linkedMachines, notLinkedLine, readAccountDials } from './accountDial.js'
 import { MachinePeerStore } from './e2ee/machinePeers.js'
 
 const PUB = Buffer.alloc(32, 7).toString('base64')
@@ -60,11 +60,11 @@ describe('the account\'s machines', () => {
     }
     const list = JSON.stringify({ machines: [machine('here', { local: true, dial: true }), machine('a', { dial: true }), machine('b'), { machineId: 7, dial: true }] })
     const good = write(list)
-    expect(readAccountDialHosts(good, () => true)).toEqual([{ machineId: 'a', name: 'name-a' }])
+    expect(readAccountDials(good, () => true).hosts).toEqual([{ machineId: 'a', name: 'name-a' }])
 
     const linkedTo = mkdtempSync(join(tmpdir(), 'account-dial-'))
     symlinkSync(join(good, 'machines.json'), join(linkedTo, 'machines.json'))
-    expect(readAccountDialHosts(linkedTo, () => true)).toEqual([])
+    expect(readAccountDials(linkedTo, () => true).hosts).toEqual([])
 
     expect(readAccountDialHosts(write(list.padEnd(1024 * 1024 + 1, ' ')), () => true)).toEqual([])
     expect(readAccountDialHosts(write(list.padEnd(1024 * 1024, ' ')), () => true)).toEqual([{ machineId: 'a', name: 'name-a' }])
@@ -73,13 +73,40 @@ describe('the account\'s machines', () => {
     expect(readAccountDialHosts(mkdtempSync(join(tmpdir(), 'account-dial-')), () => true)).toEqual([])
     const folder = mkdtempSync(join(tmpdir(), 'account-dial-'))
     mkdirSync(join(folder, 'machines.json'))
-    expect(readAccountDialHosts(folder, () => true)).toEqual([])
+    expect(readAccountDials(folder, () => true).hosts).toEqual([])
   })
 
   it('reads the pins of this computer by default', () => {
     const dir = mkdtempSync(join(tmpdir(), 'account-dial-'))
     writeFileSync(join(dir, 'machines.json'), JSON.stringify({ machines: [machine('a', { dial: true }), machine('b', { dial: true })] }))
     new MachinePeerStore().pin('b', PUB, 'b')
-    expect(readAccountDialHosts(dir)).toEqual([{ machineId: 'b', name: 'name-b' }])
+    expect(readAccountDials(dir).hosts).toEqual([{ machineId: 'b', name: 'name-b' }])
+  })
+
+  it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597, the PO)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'account-dial-'))
+    const write = (rows: ListedMachine[]) => writeFileSync(join(dir, 'machines.json'), JSON.stringify({ machines: rows }))
+    const studio = machine('studio', { name: 'Mac Studio', dial: true })
+    const air = machine('air', { name: 'MacBook Air', dial: true })
+    const pinned = (id: string) => id === 'pro'
+    write([machine('here', { local: true }), studio, machine('plain'), machine('pro', { name: 'MacBook Pro', dial: true })])
+    expect(readAccountDials(dir, pinned)).toEqual({ hosts: [{ machineId: 'pro', name: 'MacBook Pro' }], unlinked: [{ machineId: 'studio', name: 'Mac Studio' }], here: false })
+    // A dial it can reach: nothing to say.
+    expect(notLinkedLine(readAccountDials(dir, pinned))).toBeNull()
+
+    write([machine('here', { local: true }), studio, machine('plain')])
+    expect(notLinkedLine(readAccountDials(dir, pinned))).toBe('no dial: Mac Studio is not linked to this computer; open it once from the Desktop')
+    write([machine('here', { local: true }), studio, air])
+    expect(notLinkedLine(readAccountDials(dir, pinned))).toBe('no dial: Mac Studio, MacBook Air are not linked to this computer; open them once from the Desktop')
+    // A dial here, or no dial anywhere: the plain answer.
+    write([machine('here', { local: true, dial: true }), studio])
+    expect(readAccountDials(dir, pinned).here).toBe(true)
+    expect(notLinkedLine(readAccountDials(dir, pinned))).toBeNull()
+    write([machine('here', { local: true }), machine('plain')])
+    expect(notLinkedLine(readAccountDials(dir, pinned))).toBeNull()
+    // Sixteen named at most, as every list of the account's machines.
+    write(Array.from({ length: 20 }, (_, i) => machine(`m${i}`, { dial: true })))
+    expect(readAccountDials(dir, () => false).unlinked).toHaveLength(ACCOUNT_MACHINES_MAX)
+    expect(readAccountDials(mkdtempSync(join(tmpdir(), 'account-dial-')), () => false)).toEqual({ hosts: [], unlinked: [], here: false })
   })
 })

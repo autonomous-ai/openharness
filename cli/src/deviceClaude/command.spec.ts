@@ -270,6 +270,20 @@ function readOnly(dir: string): void {
 }
 
 describe('harness device claude', () => {
+  it('status names a dial host this computer holds no pin for, Claude Code\'s and Codex\'s alike (#5597, the PO)', async () => {
+    const LINE = 'no dial: Mac Studio is not linked to this computer; open it once from the Desktop'
+    const dataDir = folder()
+    const studio = { machineId: 'studio', name: 'Mac Studio', state: 'ready', authMode: 'remote', local: false, dial: true }
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [studio] }))
+    for (const engine of ['claude', 'codex']) {
+      const said = JSON.parse((await device([engine, 'status', '--json'], { dataDir })).out[0])
+      expect(said.dial, engine).toBe(LINE)
+    }
+    // A dial here: no line.
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [studio, { ...studio, machineId: 'here', name: 'here', local: true }] }))
+    for (const engine of ['claude', 'codex']) expect(JSON.parse((await device([engine, 'status', '--json'], { dataDir })).out[0]), engine).not.toHaveProperty('dial')
+  })
+
   it('status --json prints the four fields on one line', async () => {
     const status = await device(['claude', 'status', '--json'])
     expect(status).toEqual({
