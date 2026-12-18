@@ -375,12 +375,13 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     next looks as any close is. That computer answers only for agents its own ledger says started harnesses on the
     asker, and only those whose every row is stopped and whose live row its core does not hold (one it is restoring as
     it starts is held); what it says stopped closes as a told stop does.
-  - **The person's close warns first** (#5704). Before the Desktop, the phone or `harness close` stops an agent of the
-    person's, it asks the agent's computer how many live harnesses the agent started, here and on each other computer
-    (`agent_messages` `children`), never counting one the person typed into or started. With any, the person picks
-    Close all, Only <name> or Cancel; `harness close` asks on a terminal, and with none needs `--with-children` or
-    `--only` or is refused (`CHILDREN_LIVE`, exit 5). An agent's own `harness close` asks nothing: what it closes
-    started none. The close itself is unchanged.
+  - **The person's close warns first** (#5704). Before the Desktop, the phone, `harness close` or `harness delete`
+    stops an agent of the person's, it asks the agent's computer how many live harnesses the agent started, here and on
+    each other computer (`agent_messages` `children`), never counting one the person typed into or started. With any,
+    the person picks Close all, Only <name> or Cancel; `harness close` and `harness delete` ask on a terminal, and with
+    none need `--with-children` or `--only` or are refused (`CHILDREN_LIVE`, exit 5). An agent's own `harness close` or
+    `harness delete` asks nothing: what it closes started none; nor does deleting a closed harness. The close itself is
+    unchanged.
     - **Only** keeps them as the person's: the messages service writes the agent to `<data>/agent-cleanup-kept.json`
       (`lib/keptStarters.ts`: 128 at most, each 24 hours by that computer's clock, ids and times only) on its own
       computer and, with `keep_children { from }`, on each other computer with its harnesses. Each computer's cleanup

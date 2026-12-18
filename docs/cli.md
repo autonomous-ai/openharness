@@ -270,7 +270,8 @@ it prints `Could not keep its harnesses. Nothing was closed.` and exits 1; after
 other computer that did not keep them (`Mac Studio did not keep them: they close with <name>.`). With no terminal, or
 with `--json`, and neither flag, it closes nothing and exits 5: `CHILDREN_LIVE`, with the counts, or `CHILDREN_UNCHECKED`
 when they could not be checked. Both flags together are a usage error. An agent's close asks nothing: a harness an agent
-started starts none.
+started starts none. `harness delete <name>` stops a running harness too, so the person's delete of one asks the same
+first and takes the same flags (cancel prints `Nothing was deleted.`); deleting a closed harness asks nothing.
 
 `harness ps --machines` lists every machine of your account's own at once (never one shared with it), each under its
 name: every machine is asked together, each for 5 s, and one that does not answer is listed as `unreachable` with why,
