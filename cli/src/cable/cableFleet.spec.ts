@@ -526,6 +526,29 @@ describe("a Pro's ask (#5643)", () => {
     } finally { await f.fleet.stop() }
   })
 
+  // The sent lines are the measure: each is written, and the session's four a second bounds them.
+  it('two asks typed to two agents within a second write two lines', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const f = fixture()
+    f.host.listAgents = async () => [{ id: 'a', name: 'A', engine: 'codex' }, { id: 'b', name: 'B', engine: 'codex' }]
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', swarms: 'members-v1' })
+      await vi.waitFor(() => expect(pro.sent.some(m => m.t === 'agents.end')).toBe(true))
+      const before = vi.mocked(f.host.log).mock.calls.length
+      pro.say({ t: 'ask', agentId: 'a', ask: 'status' })
+      pro.say({ t: 'ask', agentId: 'b', ask: 'status' })
+      // Drained, never waited for: vi.waitFor moves the held clock at each poll.
+      for (let i = 0; i < 50 && pro.sent.filter(m => m.t === 'ask.done').length < 2; i++) await new Promise(r => setTimeout(r, 0))
+      expect(vi.mocked(f.host.sendTurn).mock.calls.map(([agent]) => agent)).toEqual(['a', 'b'])
+      expect(vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line).filter(line => line.startsWith('cable: ask')))
+        .toEqual(['cable: ask status · sent', 'cable: ask status · sent'])
+    } finally { await f.fleet.stop() }
+  })
+
   // A dial that loops writes a line a second of each, as its needs.* asks do.
   it('a burst refused writes its line once a second', async () => {
     vi.useFakeTimers({ toFake: ['performance'] })
