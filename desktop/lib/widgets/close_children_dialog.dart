@@ -134,7 +134,7 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
       _app.stateOf(machineId)?.machine.displayName ?? machineId;
 
   String get _who => widget.parents.length == 1
-      ? widget.parents.single.$2.name
+      ? widget.parents.single.$2.displayName
       : 'these harnesses';
 
   /// The second answer, from each other computer; one that fails leaves the
@@ -279,7 +279,7 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
     );
     final single = widget.parents.length == 1;
     final onlyLabel = single
-        ? 'Only ${widget.parents.single.$2.name}'
+        ? 'Only ${widget.parents.single.$2.displayName}'
         : 'Only these';
     return TerminalPromptKeys(
       focusNode: _keys,
@@ -294,7 +294,7 @@ class _CloseChildrenPromptState extends State<CloseChildrenPrompt> {
             children: [
               Text(
                 single
-                    ? 'Close ${widget.parents.single.$2.name}?'
+                    ? 'Close ${widget.parents.single.$2.displayName}?'
                     : 'Close ${widget.parents.length} harnesses?',
                 style: DesktopChrome.heading(),
               ),
