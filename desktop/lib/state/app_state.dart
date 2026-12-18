@@ -16302,6 +16302,18 @@ class AppNotifier extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    // The tab shows the agent already: the clone came back to the desk after
+    // another screen filled it (its add sent again, the first answer lost).
+    // Only the clone goes: a tab holding one agent twice has two orders, and
+    // writes both without end (#5664).
+    final there = tab.panes
+        .where((p) => p.machineId == clone.machineId && p.agentId == agent.id)
+        .firstOrNull;
+    if (there != null) {
+      if (tab.focusedPaneId == pane.id) tab.focusedPaneId = there.id;
+      await closePane(pane.id, swarmId: tab.id);
+      return;
+    }
     final firstAgent = tab.panes.every((p) => p.agentId == null);
     pane
       ..clone = null
