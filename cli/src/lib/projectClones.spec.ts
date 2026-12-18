@@ -229,6 +229,21 @@ describe('the clones a machine runs', () => {
     expect(await failed).toMatchObject({ code: 'CLONE_CANCELLED' })
   })
 
+  // #5664 review M1: the spec's "Harness restarted while cloning. Retry.", not a Cancel the Desktop closes the tile for.
+  it('the service stopping fails a running and a waiting clone SERVICE_UNAVAILABLE, and any start after it', async () => {
+    const { clones, counts } = setup()
+    for (let index = 0; index < 3; index++) void caught(clones.prepare(job(`r${index}`)))
+    const running = caught(clones.prepare(job('r0')))
+    const waiting = caught(clones.prepare(job('later')))
+    await settle()
+    await clones.stop()
+    for (const failure of [await running, await waiting]) {
+      expect(failure).toMatchObject({ code: 'SERVICE_UNAVAILABLE', message: 'Harness restarted while cloning. Retry.' })
+    }
+    expect(await caught(clones.prepare(job('after')))).toMatchObject({ code: 'SERVICE_UNAVAILABLE' })
+    expect(counts).not.toContain('clone_cancelled')
+  })
+
   it('an ended clone is watched for 60 s, then null', async () => {
     const { clones, runs } = setup()
     const done = clones.prepare(job('repo'))
