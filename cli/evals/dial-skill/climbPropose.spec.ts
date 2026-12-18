@@ -264,6 +264,11 @@ describe('candidateFault', () => {
     expect(candidateFault({ ...ok, text: skill('Ring.', 'name: what the body says.\n') }, best, [], [])).toBeNull()
   })
 
+  it('says that a front matter holds another key, not that it has no description', () => {
+    expect(candidateFault({ ...ok, text: `---\nname: dial\ndescription: "Ring."\nallowed-tools: Bash\n---\nbody\n` }, best, [], []))
+      .toBe("the skill's front matter holds more than a name and a description")
+  })
+
   it('tells the best and an earlier candidate by their text, whatever its line endings or trailing white space', () => {
     const echo = (text: string) => ({ ...ok, text })
     // The proposer's echo of the best without its final newline, with a space after a line, or as the file on disk
