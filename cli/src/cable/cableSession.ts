@@ -274,6 +274,9 @@ const NEEDS_TEXT_PER_SECOND = 4
  *  once, as their second ends (needsIgnore), so a dial that loops is sent at most five needs frames a second for them.
  *  A dial's Sends on a usage-limit menu's row are taken as many, apart (needsPick, #5326). */
 const NEEDS_IGNORE_PER_SECOND = 4
+/** A Pro's asks (#5643), taken a second: past them one is counted refused and answered nothing, so a dial that loops is
+ *  sent at most four ask.done frames a second. A malformed one counts too. */
+const ASKS_PER_SECOND = 4
 
 /** What the Pro's firmware holds of a swarms frame: 24 tabs, 24 ids each, and 512 JSON tokens (480 here). */
 const SWARMS_MAX = 24
@@ -1026,6 +1029,8 @@ export class CableSession {
   private readonly needsIgnoreAsks: number[] = []
   /** The same for the `needs.pick` presses (#5326). */
   private readonly needsPickAsks: number[] = []
+  /** The same for a Pro's `ask` (#5643). */
+  private readonly asks: number[] = []
   /** The answer owed to the `needs.ignore` presses refused as too fast: the dial's rows, once, as their second ends. */
   private ignoresOwed: ReturnType<typeof setTimeout> | undefined
   /** When each log line of those asks was last written, by performance.now(): a dial that loops writes a line a second.
@@ -3180,19 +3185,19 @@ export class CableSession {
    *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken, held as long as its words are on
    *  their way (a pane is waited for up to 65 s): a double tap types it once. Words refused reached no one, so a tap again
-   *  is taken; words thrown may have, so it is not. Refused before that welcome, from a dial not told, of another shape, or
-   *  with an agentId past ASK_AGENT_ID_MAX, it is answered nothing, as the dial asked nothing this session reads. A port
-   *  closed while it is on its way is answered nothing either, as form and Clarify are: a dial plugged in again asked
-   *  nothing. Each is counted by the host with no id: never the agent, its name or the words. */
+   *  is taken; words thrown may have, so it is not. Refused past ASKS_PER_SECOND, before that welcome, from a dial not
+   *  told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it is answered nothing, as the dial asked nothing
+   *  this session reads. A port closed while it is on its way is answered nothing either, as form and Clarify are: a dial
+   *  plugged in again asked nothing. Each is counted by the host with no id: never the agent, its name or the words. */
   private async ask(msg: Message): Promise<void> {
     const { agentId, ask } = msg
     const kind = ask === 'status' || ask === 'needs' ? ask : undefined
-    if (!kind || typeof agentId !== 'string' || Buffer.byteLength(agentId) > ASK_AGENT_ID_MAX
-      || Object.keys(msg).length !== 3 || !this.asksOn) {
+    const now = performance.now()
+    if (!this.paced(this.asks, ASKS_PER_SECOND, now) || !kind || typeof agentId !== 'string'
+      || Buffer.byteLength(agentId) > ASK_AGENT_ID_MAX || Object.keys(msg).length !== 3 || !this.asksOn) {
       this.host.asked?.(kind, 'refused')
       return
     }
-    const now = performance.now()
     for (const [id, at] of this.askedAt) if (now - at >= ASK_REPEAT_MS) this.askedAt.delete(id)
     const link = this.link
     let ok = false
