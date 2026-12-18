@@ -27,6 +27,10 @@
  *
  * A cancel ends a sign-in by the same rule: at once, or at its 60 s for a Claude Code that is younger. One being taken is
  * too late to cancel, and goes on.
+ *
+ * The same signs an added account in, into its own folder (#5661). Such a request names the account and never an engine:
+ * an older Harness reads the engine alone, and would sign System default out. And only its `start` starts a login, so that
+ * a look at one that is gone, as after a restart, signs no account out with nobody at its page.
  */
 import type { ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -226,10 +230,18 @@ function executable(path: string): boolean {
 }
 
 /** A login under way: its process, how it is ended ([endLogin]), and for Claude Code, the localhost page its BROWSER
- *  wrote (#5390, #5460). */
+ *  wrote (#5390, #5460). `opens`: it opens its page in this computer's browser by itself. */
 export interface EngineLogin {
-  child: ChildProcess; end: () => void; page?: () => string | null; done: () => void
+  child: ChildProcess; end: () => void; page?: () => string | null; done: () => void; opens?: true
 }
+
+/** Where a login signs in: an added account's folder, as it was linked. */
+export interface LoginAt { home: string }
+
+/** What names [home] to [engine]: the very text it was linked by, as a launch gives it, since Claude Code names its saved
+ *  login by that text. Nothing for System default. */
+const folderEnvironment = (engine: SignInEngine, home: string | undefined): NodeJS.ProcessEnv | undefined =>
+  home === undefined ? undefined : { [engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: home }
 
 /** Ends [child], a login that runs. On Windows a kill is TerminateProcess of that one process, and the job Node starts it
  *  in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper (npm's codex.js
@@ -302,13 +314,13 @@ export class EngineSignIns {
   /** Those replaced and not ended, by their operation ids. */
   private readonly beside = new Map<string, Job>()
   constructor(
-    private readonly start: (engine: SignInEngine) => EngineLogin = startEngineLogin,
+    private readonly start: (engine: SignInEngine, at?: LoginAt) => EngineLogin = (engine, at) => startEngineLogin(engine, undefined, at),
     private readonly replay: (url: string) => Promise<number> = loopbackGet,
     private readonly now: () => number = Date.now,
-    /** What finishing the engine's own first-run screens records, once it is signed in. */
-    private readonly firstRun: (engine: SignInEngine) => void = finishFirstRun,
-    /** The folder trust recorded for the harness's own folder, once it is signed in. */
-    private readonly trust: (engine: SignInEngine, folder: string) => void = trustHarnessFolder,
+    /** What finishing the engine's own first-run screens records, once it is signed in. [environment]: an account's. */
+    private readonly firstRun: (engine: SignInEngine, environment?: NodeJS.ProcessEnv) => void = finishFirstRun,
+    /** The folder trust recorded for the harness's own folder, once it is signed in. [environment]: an account's. */
+    private readonly trust: (engine: SignInEngine, folder: string, environment?: NodeJS.ProcessEnv) => void = trustHarnessFolder,
     private readonly log: (line: string) => void = (line) => console.log(line),
     /** Codex's login server's ports in place of its pin's ([SIGN_IN_PINS]): set by a test alone, whose fake listens where
      *  nothing else on the computer does, as another login may hold Codex's own two. */
@@ -319,37 +331,45 @@ export class EngineSignIns {
    *  new id; hands it the redirect the phone caught ([callback]) or the code Claude's page showed ([code]), or cancels it
    *  ([cancel]), which starts none; answers how it goes: `starting`, `page` with its `url` (and `codeUrl`), `checking`,
    *  `done`, `cancelled`, or an error. Once `done`, [folder], the harness's own folder, is trusted where Harness made it
-   *  ([trustHarnessFolder]). */
-  async read(input: Json): Promise<Json> {
-    const answer = await this.answer(input)
+   *  ([trustHarnessFolder]).
+   *
+   *  For an added account, {operationId, account, start?, …}, with no engine: [account] is the folder its id stands for
+   *  now, and only `start: true` starts a sign-in. Its `page` says `opened` when the login opened it here itself. */
+  async read(input: Json, account?: { engine: SignInEngine; home: string }): Promise<Json> {
+    // Refused as an older Harness refuses it, which knows no account; and beside an engine, which that one would sign out.
+    if (input.account !== undefined && (!account || input.engine !== undefined)) return { error: 'INVALID_REQUEST' }
+    const engine = account?.engine ?? input.engine
+    if (engine !== 'claude' && engine !== 'codex') return { error: 'INVALID_REQUEST' }
+    const answer = await this.answer(input, engine, account?.home)
     if (answer.state === 'done' && typeof input.folder === 'string') {
       // Never a reason to fail a sign-in that took: the engine then asks, as it would have.
-      try { this.trust(input.engine as SignInEngine, input.folder) } catch { /* the engine asks */ }
+      try { this.trust(engine, input.folder, folderEnvironment(engine, account?.home)) } catch { /* the engine asks */ }
     }
     return answer
   }
 
-  private async answer(input: Json): Promise<Json> {
-    if (input.engine !== 'claude' && input.engine !== 'codex') return { error: 'INVALID_REQUEST' }
-    const engine: SignInEngine = input.engine
+  private async answer(input: Json, engine: SignInEngine, home: string | undefined): Promise<Json> {
     // `firstRun`: the engine is signed in already, and a harness started before still waits on its first-run screens
     // (MSI, 2026-11-26: signed in from the phone, the app gone before it started the harness again). Recorded as
     // finishing them would, for the phone to start it again past them.
     if (input.firstRun === true) {
-      try { this.firstRun(engine) } catch { return { error: 'FIRST_RUN_UNRECORDED', detail: 'Could not finish the setup on this computer.' } }
+      try { this.firstRun(engine, folderEnvironment(engine, home)) } catch { return { error: 'FIRST_RUN_UNRECORDED', detail: 'Could not finish the setup on this computer.' } }
       return { ok: true, state: 'done' }
     }
     if (typeof input.operationId !== 'string' || !OPERATION_ID.test(input.operationId)) return { error: 'INVALID_REQUEST' }
-    let job = this.job?.id === input.operationId ? this.job : this.beside.get(input.operationId)
+    // An account's is found by its own requests alone, and no other's: a redirect or a code goes to no other login. No
+    // operation id has a space.
+    const id = home === undefined ? input.operationId : `${input.operationId} ${engine} ${home}`
+    let job = this.job?.id === id ? this.job : this.beside.get(id)
     if (input.cancel === true) return job ? this.cancel(job) : CANCELLED
     if (!job) {
       // A redirect or a code for a sign-in no longer here (stopped as this computer's connection dropped): a new one would
-      // never take it, so the phone is told to open the sign-in page again.
-      if (typeof input.callback === 'string' || typeof input.code === 'string') {
+      // never take it, so the phone is told to open the sign-in page again. For an account, so is all but a start.
+      if (typeof input.callback === 'string' || typeof input.code === 'string' || (home !== undefined && input.start !== true)) {
         return { error: 'SIGN_IN_EXPIRED', detail: `The sign-in stopped on this computer. Open ${ACCOUNT[engine]}'s page again.` }
       }
       if (!this.replace()) return BUSY
-      try { job = this.job = this.begin(input.operationId, engine) } catch (error) {
+      try { job = this.job = this.begin(id, engine, home) } catch (error) {
         // An engine found nowhere on Windows, its own line ([engineExecutable]); else a login Windows cannot start as
         // asked (lib/windows/launch.ts), or a batch file `spawn` refuses at once (EINVAL): a fixed line, as the error's
         // words name the program in the person's profile. The log names its kind (#5390).
@@ -446,8 +466,8 @@ export class EngineSignIns {
     this.log(`[engine-sign-in] ${job.engine} · page refused · ${reason}`)
   }
 
-  private begin(id: string, engine: SignInEngine): Job {
-    const login = this.start(engine)
+  private begin(id: string, engine: SignInEngine, home: string | undefined): Job {
+    const login = home === undefined ? this.start(engine) : this.start(engine, { home })
     const { child } = login
     const expire = (): void => {
       this.end(job)
@@ -480,7 +500,7 @@ export class EngineSignIns {
       if ('refused' in checked) return this.refuse(job, checked.refused)
       // Codex's is its localhost page, its only one (#5390).
       if (engine === 'codex') {
-        job.result = { ok: true, state: 'page', url: checked.page, codeUrl: null }
+        job.result = { ok: true, state: 'page', url: checked.page, codeUrl: null, ...(home !== undefined && login.opens ? { opened: true } : {}) }
         return
       }
       job.codeUrl = checked.page
@@ -500,7 +520,7 @@ export class EngineSignIns {
       // Signed in, whatever the replay of its redirect said on the way.
       if (status === 0) {
         // The harness waiting on its first-run screens starts again past them (the phone restarts it).
-        try { this.firstRun(engine) } catch { /* its screens ask, as before */ }
+        try { this.firstRun(engine, folderEnvironment(engine, home)) } catch { /* its screens ask, as before */ }
         job.result = { ok: true, state: 'done' }
         return
       }
@@ -544,8 +564,9 @@ export function browserPageOf(written: string, platform: NodeJS.Platform): strin
  *  no browser opens on this computer (#5460). Codex opens its default browser on macOS and Windows, as it does when run
  *  by hand; on Linux, with no display passed and BROWSER set, none opens. Claude Code's input stays open for a code;
  *  Codex asks for none. Throws for a login Windows cannot start: the engine found nowhere there, its own line
- *  ([engineExecutable]), `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for a batch file. */
-export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform): EngineLogin {
+ *  ([engineExecutable]), `WindowsLaunchRefused` (lib/windows/launch.ts), or `spawn`'s EINVAL for a batch file. [at]: the
+ *  account it signs in; System default when left out. */
+export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform = process.platform, at?: LoginAt): EngineLogin {
   const { WAYLAND_DISPLAY: _wayland, DISPLAY: _x11, ...env } = process.env
   const login = engine === 'codex' ? ['login'] : ['auth', 'login', '--claudeai']
   // Run as a launch of the engine runs it (lib/windows/launch.ts): on Windows npm's `.cmd` shim as its script under node,
@@ -557,7 +578,7 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // would get one of its own, flashing up as the phone starts a sign-in (docs/windows-rules.md, rule 1). Node reads
   // windowsHide on Windows alone.
   const spawn = (browsing: NodeJS.ProcessEnv = {}): ChildProcess =>
-    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...browsing }, windowsHide: true })
+    spawnTied(file!, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { ...env, ...folderEnvironment(engine, at?.home), ...browsing }, windowsHide: true })
   // Claude Code reads BROWSER on every platform: its localhost page comes through it, the one its opaque printed page is
   // sent beside (#5460; 2.1.347 run with a throwaway home on macOS, its npm builds to 2.1.100 read: BROWSER on win32
   // too, else `rundll32`; on Linux xdg-open honours it with no display, #4645). Codex reads it on Linux alone, where it
@@ -565,7 +586,7 @@ export function startEngineLogin(engine: SignInEngine, platform: NodeJS.Platform
   // webbrowser crate reads it too, are not a Harness platform, and the printed page still works there (#5390).
   if (engine === 'codex' && platform !== 'linux') {
     const child = spawn()
-    return { child, end: () => endLogin(child), done: () => {} }
+    return { child, end: () => endLogin(child), done: () => {}, opens: true }
   }
   const folder = mkdtempSync(join(tmpdir(), `harness-${engine}-sign-in-`))
   const page = join(folder, 'page'), browser = join(folder, platform === 'win32' ? 'browser.cmd' : 'browser')
