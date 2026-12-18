@@ -63,8 +63,12 @@ export const JOINED_MAX = 1_000
 export const TELL_COMPUTERS_MAX = 16
 export const TELL_CHILDREN_MAX = 128
 export const ACROSS_MS = 10_000
-/** How long a computer found out of reach is skipped by every stop: its harnesses get the restart check. A tab of 128
- *  agents closing at once would otherwise wait 10 s a stop on a computer that is off (the leader, 2026-12-18). */
+/** One request at a time to a computer, across stops: a tab of 128 agents closing at once asked one computer 128 times
+ *  together. This many stops wait for it at most, the oldest dropped first and said in its stop's line. */
+export const TELL_QUEUE_MAX = 128
+/** How long a computer found out of reach is skipped by every stop, and what waits for it counted out of reach too: its
+ *  harnesses get the restart check. A tab of 128 agents closing at once would otherwise wait 10 s a stop on a computer
+ *  that is off (the leader, 2026-12-18). */
 export const SKIP_AWAY_MS = 60_000
 /** As the cleanup starts, this many computers are asked which of their starters stopped, those of the newest lines, one
  *  at a time, each waited for ACROSS_MS; and of each, this many starters, the newest: what `starters_live` reads. */
@@ -127,19 +131,23 @@ function fileKey(file: string): string | null {
 /** One starter, whichever computer it runs on: agent ids hold no '/'. */
 const starterKey = (starter: LedgerMember): string => `${starter.machineId}/${starter.agentId}`
 
-/** How a request to another computer went. */
-type Reach = 'answered' | 'unreachable' | { refused: string }
+/** How a request to another computer went; a stop's, too, dropped while it waited for that computer (TELL_QUEUE_MAX). */
+type Reach = 'answered' | 'unreachable' | 'dropped' | { refused: string }
+/** A stop waiting to be told to one computer, and how its tell went once it is. */
+interface Waiting { stop: Record<string, unknown>; told: (reach: Reach) => void }
 
 /** How a request to another computer that threw went: refused by its code, else not reached. */
 const reachOf = (error: unknown): Reach => (error instanceof RefusedError ? { refused: codeOrLength(error.code) } : 'unreachable')
 
-/** What did not go as asked, by kind: `; 1 out of reach; 1 refused UNKNOWN_ACTION` (refusals by code, in code order). */
+/** What did not go as asked, by kind: `; 1 out of reach; 1 dropped from a full queue; 1 refused UNKNOWN_ACTION`
+ *  (refusals by code, in code order). */
 function unanswered(reaches: readonly Reach[]): string {
   const outOfReach = reaches.filter((reach) => reach === 'unreachable').length
+  const dropped = reaches.filter((reach) => reach === 'dropped').length
   const refused = new Map<string, number>()
   for (const reach of reaches) if (typeof reach === 'object') refused.set(reach.refused, (refused.get(reach.refused) ?? 0) + 1)
   const codes = [...refused.keys()].sort()
-  return `${outOfReach ? `; ${outOfReach} out of reach` : ''}${codes.map((code) => `; ${refused.get(code)} refused ${code}`).join('')}`
+  return `${outOfReach ? `; ${outOfReach} out of reach` : ''}${dropped ? `; ${dropped} dropped from a full queue` : ''}${codes.map((code) => `; ${refused.get(code)} refused ${code}`).join('')}`
 }
 
 /** One run of a harness's process: a resume, a restore or a restart is another. */
@@ -182,6 +190,8 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   let cascadeLedger: Ledger | null = null
   /** Until when each computer found out of reach is skipped by every stop (SKIP_AWAY_MS). */
   const away = new Map<string, number>()
+  /** The stops waiting for each computer one is told to now: one request at a time a computer (TELL_QUEUE_MAX). */
+  const telling = new Map<string, Waiting[]>()
   /** Each stop another computer told, by its starter, at the time it was handled: a harness the person resumed to read
    *  it is not closed again when another stop rewrites the file. */
   const handled = new Map<string, number>()
@@ -294,19 +304,39 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     const stop = { action: 'starter_stopped', from: { machineId: lines.at(-1)!.by.machineId, agentId: parentId }, at: now() }
     for (const [machineId, until] of away) if (until <= now()) away.delete(machineId)
     const reaches: Reach[] = []
-    for (const machineId of computers) {
-      if ((away.get(machineId) ?? 0) > now()) { reaches.push('unreachable'); continue }
-      try {
-        const answer = await ask(machineId, stop, ACROSS_MS)
-        reaches.push(answer.heard === true ? 'answered' : { refused: 'INVALID_RESPONSE' })
-      } catch (error) {
-        const reach = reachOf(error)
-        reaches.push(reach)
-        if (reach === 'unreachable') away.set(machineId, now() + SKIP_AWAY_MS)
-      }
-    }
+    for (const machineId of computers) reaches.push(await tell(machineId, stop))
     const told = reaches.filter((reach) => reach === 'answered').length
     log(`[agent-cleanup] told ${told} other computer${told === 1 ? '' : 's'}${unanswered(reaches)}`)
+  }
+  /** Tells [machineId] [stop] once the stops before it there were told: out of reach at once while it is skipped. */
+  const tell = (machineId: string, stop: Record<string, unknown>): Promise<Reach> => new Promise((told) => {
+    if ((away.get(machineId) ?? 0) > now()) { told('unreachable'); return }
+    const waiting = telling.get(machineId)
+    if (!waiting) {
+      telling.set(machineId, [])
+      void send(machineId, { stop, told })
+      return
+    }
+    waiting.push({ stop, told })
+    if (waiting.length > TELL_QUEUE_MAX) waiting.shift()!.told('dropped')
+  })
+  /** Asks [machineId] [first], then each stop that waits for it, one at a time. */
+  const send = async (machineId: string, first: Waiting): Promise<void> => {
+    const waiting = telling.get(machineId)!
+    for (let next: Waiting | undefined = first; next; next = waiting.shift()) {
+      let reach: Reach
+      try {
+        const answer = await ask(machineId, next.stop, ACROSS_MS)
+        reach = answer.heard === true ? 'answered' : { refused: 'INVALID_RESPONSE' }
+      } catch (error) {
+        reach = reachOf(error)
+      }
+      next.told(reach)
+      if (reach !== 'unreachable') continue
+      away.set(machineId, now() + SKIP_AWAY_MS)
+      for (const skipped of waiting.splice(0)) skipped.told('unreachable')
+    }
+    telling.delete(machineId)
   }
 
   const markHandled = (stop: StarterStop): void => {
