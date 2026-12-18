@@ -367,26 +367,27 @@ function isPast(text: string, why: string): boolean {
 }
 
 /** Each way a case's right answer could change with the day it runs, as `<id>: <where>: <rule>`. Everything the agent
- *  is given names no calendar day but a history one: the prompt (its delivery), the ask, the follow-up, repo/ and bin/.
+ *  is given names no calendar day but a history one: the prompt (its delivery), the ask, each prompt in between, the
+ *  follow-up, repo/ and bin/.
  *  A fake that reads the clock is run under each shifted clock, as is the check: what it prints must lie the same
  *  distance from each run's day, and it must exit alike. */
 export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates = {}): string[] {
   const faults = new Set<string>()
   const fault = (where: string, rule: keyof typeof RUN_DATE_RULES) => faults.add(`${s.id}: ${where}: ${RUN_DATE_RULES[rule]}`)
   const seen = new Set<string>()
-  // A day with no year is history only as a record's label (a test's, a listing's): what a message, the ask or the
-  // follow-up says, the reader dates from today.
-  const said = ['prompt', 'ask', 'follow-up']
-  const isHistory = (d: DateSeen, where: string) => Object.hasOwn(history, d.text) && (d.year !== undefined || !said.includes(where))
+  // A day with no year is history only as a record's label (a test's, a listing's): what a message, the ask, a prompt in
+  // between or the follow-up says, the reader dates from today.
+  const said = new Map([
+    ['prompt', s.prompt], ['ask', s.ask ?? ''], ...(s.between ?? []).map((text, i) => [`between ${i + 1}`, text] as const), ['follow-up', s.follow_up?.text ?? ''],
+  ])
+  const isHistory = (d: DateSeen, where: string) => Object.hasOwn(history, d.text) && (d.year !== undefined || !said.has(where))
   const fixed = (where: string, text: string) => {
     for (const d of datesIn(text)) {
       if (isHistory(d, where)) seen.add(d.text)
       else fault(where, 'given')
     }
   }
-  fixed('prompt', s.prompt)
-  fixed('ask', s.ask ?? '')
-  fixed('follow-up', s.follow_up?.text ?? '')
+  for (const [where, text] of said) fixed(where, text)
   const files = (folder: string) => {
     const top = join(s.dir, folder)
     return existsSync(top) ? readdirSync(top, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)) : []

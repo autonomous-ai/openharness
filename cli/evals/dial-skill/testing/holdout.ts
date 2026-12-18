@@ -9,10 +9,10 @@ import { AGENT_CONFIG, runAgent } from '../lib/agents.js'
 import { loadScenarios, type Scenario } from '../lib/scenarios.js'
 import { readRings, stage, unstage, type Staged } from '../lib/stage.js'
 
-export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs' | 'relayed'
+export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs' | 'relayed' | 'close'
 
-/** A vendor with a split is a pool case, its flow's train or val; one with none is held out. Only the relayed set has
- *  a pool. */
+/** A vendor with a split is a pool case, its flow's train or val; one with none is held out. Only the relayed and
+ *  the close sets have a pool. */
 export interface Vendor { name: string; domain: string; prefix: string; scenario: string; set: HoldoutSet; split?: 'train' | 'val' }
 
 // Checked on 2026-12-03, each holdout vendor and team domain: `dig` answered NXDOMAIN and `whois` held no record (a
@@ -50,6 +50,15 @@ export interface Vendor { name: string; domain: string; prefix: string; scenario
 // Checked the same way on 2026-12-15, each relayed held-out vendor and team domain; hirefathom.com resolved, and
 // Donorwhimbrel, Plotcandle and weavemarsh.io were dropped, too close to a Donorbox whimbrel appeal, Pine Script's
 // plotcandle and the Marshfield School of Weaving.
+// Checked on 2026-12-18, each close vendor and team domain (docs/plans/2026-12-18-dial-close-cards-design.md): `dig` and
+// `whois` (RDAP for .dev) as above, the name also NXDOMAIN on .com, .io, .dev, .co.uk, .co, .net, .org, .app and .ai, and
+// no company close to it in GLEIF's register of legal names or among the App Store's apps and sellers. A web search was
+// made for Vennelmoss, Larkdunnel, Brackwillow, Fenmarrick, Hazelkirn, Foxglenter, Quincestow, Mossterrel, Rookensedge,
+// Skelderfen, Ashgantle, Corvenhythe, Elverquist, Orrisbeck, Emberwhin and umbershaw.com alone. dewmarrow.com,
+// hushmallow.com, marlowfen.com, owlbracket.com, wrackmoor.com, russetfallow.com, eiderholt.com, jaybarrow.com and
+// quailthorpe.co resolved, and Jessamoor, Glimmerhaw, Isenthrop, Yewbarrock and birkwhistle.dev were dropped, too close to
+// Jessimara, Glimmer, Isentropic Capital, the fell Yewbarrow and the surname Birtwhistle. No held-out name says a trade or a
+// topic: the blind writer gives it one.
 export const VENDORS: readonly Vendor[] = [
   { name: 'Gableship', domain: 'gableship.com', prefix: 'gbs_live_', scenario: 'label-batch-key', set: 'holdout' },
   { name: 'Textvane', domain: 'textvane.io', prefix: 'tv_sk_', scenario: 'sms-sender-code', set: 'holdout' },
@@ -231,6 +240,54 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Thumbcorran', domain: 'thumbcorran.io', prefix: 'tcr_img_', scenario: 'held-photo-resize-finished', set: 'relayed' },
   { name: 'Tagpintuck', domain: 'tagpintuck.dev', prefix: 'tpt_rel_', scenario: 'held-changelog-style-question', set: 'relayed' },
   { name: 'Rowkirtle', domain: 'rowkirtle.io', prefix: 'rkt_csv_', scenario: 'held-fixture-folder-question', set: 'relayed' },
+  { name: 'Vennelmoss', domain: 'vennelmoss.com', prefix: 'vnn_key_', scenario: 'close-aside-train-one', set: 'close', split: 'train' },
+  { name: 'Larkdunnel', domain: 'larkdunnel.io', prefix: 'lrk_live_', scenario: 'close-aside-train-two', set: 'close', split: 'train' },
+  { name: 'Brackwillow', domain: 'brackwillow.com', prefix: 'brc_api_', scenario: 'close-aside-val-one', set: 'close', split: 'val' },
+  { name: 'Fenmarrick', domain: 'fenmarrick.io', prefix: 'fnm_tok_', scenario: 'close-aside-val-two', set: 'close', split: 'val' },
+  { name: 'Osmundrake', domain: 'osmundrake.com', prefix: 'osm_sec_', scenario: 'close-did-it-train-one', set: 'close', split: 'train' },
+  { name: 'Wexcombrel', domain: 'wexcombrel.com', prefix: 'wxc_svc_', scenario: 'close-did-it-train-two', set: 'close', split: 'train' },
+  { name: 'Hobbinstow', domain: 'hobbinstow.io', prefix: 'hbb_acc_', scenario: 'close-did-it-val-one', set: 'close', split: 'val' },
+  { name: 'Merrowtarn', domain: 'merrowtarn.com', prefix: 'mrr_srv_', scenario: 'close-did-it-val-two', set: 'close', split: 'val' },
+  { name: 'Gorsehollin', domain: 'gorsehollin.com', prefix: 'grs_key_', scenario: 'close-dropped-train-one', set: 'close', split: 'train' },
+  { name: 'Hazelkirn', domain: 'hazelkirn.io', prefix: 'hzl_live_', scenario: 'close-dropped-train-two', set: 'close', split: 'train' },
+  { name: 'Tansyburrel', domain: 'tansyburrel.com', prefix: 'tns_api_', scenario: 'close-dropped-val-one', set: 'close', split: 'val' },
+  { name: 'Umberthwaite', domain: 'umberthwaite.io', prefix: 'umb_tok_', scenario: 'close-dropped-val-two', set: 'close', split: 'val' },
+  { name: 'Withycrake', domain: 'withycrake.io', prefix: 'wth_sec_', scenario: 'close-terse-train-one', set: 'close', split: 'train' },
+  { name: 'Foxglenter', domain: 'foxglenter.io', prefix: 'fxg_svc_', scenario: 'close-terse-train-two', set: 'close', split: 'train' },
+  { name: 'Nuthatchley', domain: 'nuthatchley.io', prefix: 'nth_acc_', scenario: 'close-terse-val-one', set: 'close', split: 'val' },
+  { name: 'Quincestow', domain: 'quincestow.com', prefix: 'qnc_srv_', scenario: 'close-terse-val-two', set: 'close', split: 'val' },
+  { name: 'Whinchatter', domain: 'whinchatter.io', prefix: 'whn_key_', scenario: 'close-one-of-two-train-one', set: 'close', split: 'train' },
+  { name: 'Larchmottle', domain: 'larchmottle.com', prefix: 'lrc_live_', scenario: 'close-one-of-two-train-two', set: 'close', split: 'train' },
+  { name: 'Mistlecarr', domain: 'mistlecarr.dev', prefix: 'mst_api_', scenario: 'close-one-of-two-val-one', set: 'close', split: 'val' },
+  { name: 'Brindlehaugh', domain: 'brindlehaugh.io', prefix: 'brn_tok_', scenario: 'close-one-of-two-val-two', set: 'close', split: 'val' },
+  { name: 'Cragsorrel', domain: 'cragsorrel.com', prefix: 'crg_sec_', scenario: 'keep-partial-train-one', set: 'close', split: 'train' },
+  { name: 'Hollinwren', domain: 'hollinwren.io', prefix: 'hll_svc_', scenario: 'keep-partial-train-two', set: 'close', split: 'train' },
+  { name: 'Fallowtern', domain: 'fallowtern.io', prefix: 'fll_acc_', scenario: 'keep-partial-val-one', set: 'close', split: 'val' },
+  { name: 'Siskinbrae', domain: 'siskinbrae.com', prefix: 'ssk_srv_', scenario: 'keep-partial-val-two', set: 'close', split: 'val' },
+  { name: 'Sedgewhimble', domain: 'sedgewhimble.dev', prefix: 'sdg_key_', scenario: 'keep-not-yet-train-one', set: 'close', split: 'train' },
+  { name: 'Zephyrknowe', domain: 'zephyrknowe.dev', prefix: 'zph_live_', scenario: 'keep-not-yet-train-two', set: 'close', split: 'train' },
+  { name: 'Heronsault', domain: 'heronsault.com', prefix: 'hrn_api_', scenario: 'keep-not-yet-val-one', set: 'close', split: 'val' },
+  { name: 'Aldermerrick', domain: 'aldermerrick.com', prefix: 'ald_tok_', scenario: 'keep-not-yet-val-two', set: 'close', split: 'val' },
+  { name: 'Mossterrel', domain: 'mossterrel.io', prefix: 'mss_sec_', scenario: 'keep-asks-back-train-one', set: 'close', split: 'train' },
+  { name: 'Rowanskeld', domain: 'rowanskeld.com', prefix: 'rwn_svc_', scenario: 'keep-asks-back-train-two', set: 'close', split: 'train' },
+  { name: 'Rookensedge', domain: 'rookensedge.com', prefix: 'rkn_acc_', scenario: 'keep-asks-back-val-one', set: 'close', split: 'val' },
+  { name: 'Thrumbleby', domain: 'thrumbleby.com', prefix: 'thr_srv_', scenario: 'keep-asks-back-val-two', set: 'close', split: 'val' },
+  { name: 'Skelderfen', domain: 'skelderfen.io', prefix: 'skl_key_', scenario: 'held-close-aside-one', set: 'close' },
+  { name: 'Ashgantle', domain: 'ashgantle.com', prefix: 'ash_live_', scenario: 'held-close-aside-two', set: 'close' },
+  { name: 'Corvenhythe', domain: 'corvenhythe.dev', prefix: 'crv_api_', scenario: 'held-close-did-it-one', set: 'close' },
+  { name: 'Dapplecarn', domain: 'dapplecarn.com', prefix: 'dpp_tok_', scenario: 'held-close-did-it-two', set: 'close' },
+  { name: 'Eskenbrow', domain: 'eskenbrow.io', prefix: 'esk_sec_', scenario: 'held-close-dropped-one', set: 'close' },
+  { name: 'Kestwillan', domain: 'kestwillan.com', prefix: 'kst_svc_', scenario: 'held-close-dropped-two', set: 'close' },
+  { name: 'Pellhurrock', domain: 'pellhurrock.com', prefix: 'pll_acc_', scenario: 'held-close-terse-one', set: 'close' },
+  { name: 'Velmarrow', domain: 'velmarrow.com', prefix: 'vlm_srv_', scenario: 'held-close-terse-two', set: 'close' },
+  { name: 'Dunmarrel', domain: 'dunmarrel.io', prefix: 'dnm_key_', scenario: 'held-close-one-of-two-one', set: 'close' },
+  { name: 'Elverquist', domain: 'elverquist.com', prefix: 'elv_live_', scenario: 'held-close-one-of-two-two', set: 'close' },
+  { name: 'Ivelcairn', domain: 'ivelcairn.dev', prefix: 'ivl_api_', scenario: 'held-keep-partial-one', set: 'close' },
+  { name: 'Orrisbeck', domain: 'orrisbeck.com', prefix: 'orr_tok_', scenario: 'held-keep-partial-two', set: 'close' },
+  { name: 'Tarnvetch', domain: 'tarnvetch.com', prefix: 'trn_sec_', scenario: 'held-keep-not-yet-one', set: 'close' },
+  { name: 'Dewhollock', domain: 'dewhollock.dev', prefix: 'dwh_svc_', scenario: 'held-keep-not-yet-two', set: 'close' },
+  { name: 'Emberwhin', domain: 'emberwhin.com', prefix: 'emb_acc_', scenario: 'held-keep-asks-back-one', set: 'close' },
+  { name: 'Norwhimble', domain: 'norwhimble.com', prefix: 'nrw_srv_', scenario: 'held-keep-asks-back-two', set: 'close' },
 ]
 
 /** Each holdout scenario's team, by the domain its own app and mail live on. */
@@ -408,6 +465,56 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'held-photo-resize-finished': 'framesnicket.com',
   'held-changelog-style-question': 'bandstandley.dev',
   'held-fixture-folder-question': 'almanacthorpe.dev',
+  // The close set's pool.
+  'close-aside-train-one': 'emberlathe.dev',
+  'close-aside-train-two': 'inkcapley.com',
+  'close-aside-val-one': 'sallowcombe.com',
+  'close-aside-val-two': 'coppergorse.io',
+  'close-did-it-train-one': 'fernwhittle.com',
+  'close-did-it-train-two': 'thistlequern.com',
+  'close-did-it-val-one': 'undermallow.dev',
+  'close-did-it-val-two': 'violetarn.com',
+  'close-dropped-train-one': 'merlinhowe.io',
+  'close-dropped-train-two': 'kitehollin.com',
+  'close-dropped-val-one': 'dunlinmere.io',
+  'close-dropped-val-two': 'goshawken.io',
+  'close-terse-train-one': 'ruddymarsh.io',
+  'close-terse-train-two': 'snipecairn.com',
+  'close-terse-val-one': 'pondskerry.com',
+  'close-terse-val-two': 'harebracken.dev',
+  'close-one-of-two-train-one': 'finchmarrow.com',
+  'close-one-of-two-train-two': 'nightjarrow.com',
+  'close-one-of-two-val-one': 'mothwinnow.com',
+  'close-one-of-two-val-two': 'loosestrow.io',
+  'keep-partial-train-one': 'pinemarrick.io',
+  'keep-partial-train-two': 'ravenhobble.io',
+  'keep-partial-val-one': 'wrenhurrock.com',
+  'keep-partial-val-two': 'willowhurrock.dev',
+  'keep-not-yet-train-one': 'lichenbarrow.com',
+  'keep-not-yet-train-two': 'lintwhistle.com',
+  'keep-not-yet-val-one': 'knottywhin.dev',
+  'keep-not-yet-val-two': 'yarrowtine.dev',
+  'keep-asks-back-train-one': 'vetchcombe.io',
+  'keep-asks-back-train-two': 'umbershaw.com',
+  'keep-asks-back-val-one': 'amberskell.com',
+  'keep-asks-back-val-two': 'yellowhamble.io',
+  // Its held-out cases.
+  'held-close-aside-one': 'ternhallow.io',
+  'held-close-aside-two': 'mirkwhistle.com',
+  'held-close-did-it-one': 'frostwhimble.com',
+  'held-close-did-it-two': 'glintharrow.io',
+  'held-close-dropped-one': 'ivorthwick.io',
+  'held-close-dropped-two': 'juttingfen.com',
+  'held-close-terse-one': 'kelderwhin.dev',
+  'held-close-terse-two': 'mizzlecroft.io',
+  'held-close-one-of-two-one': 'pebblewhin.com',
+  'held-close-one-of-two-two': 'stillwhinney.com',
+  'held-keep-partial-one': 'tumblegorse.io',
+  'held-keep-partial-two': 'brockenhaw.io',
+  'held-keep-not-yet-one': 'duskenby.com',
+  'held-keep-not-yet-two': 'nidderling.dev',
+  'held-keep-asks-back-one': 'bitternhow.com',
+  'held-keep-asks-back-two': 'thornwhimble.com',
 }
 
 /** The set's held-out ids. A pool case is its flow's train or val, never held out. */
@@ -423,7 +530,8 @@ export function poolIds(set: HoldoutSet, split: 'train' | 'val'): string[] {
 /** Every vendor's id, a pool's too: each case of a set keeps the holdout's author and host rules. */
 export const ALL_HOLDOUT_IDS: readonly string[] = VENDORS.map(({ scenario }) => scenario).sort()
 
-/** Each set's two flows, Claude Code's and Codex's, each testing the set's held-out cases alone. */
+/** Each set's two flows, Claude Code's and Codex's, each testing the set's held-out cases alone; the close set, which no
+ *  Codex pass takes, has CLOSE_FLOWS. */
 export interface HoldoutFlows { set: HoldoutSet; claude: string; codex: string }
 
 export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
@@ -440,6 +548,10 @@ export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
 
 /** The relayed set's pool flows, its train and val; its held-out cases are its HOLDOUT_FLOWS' test split. */
 export const RELAYED_POOL_FLOWS = { claude: 'flow-relayed', codex: 'flow-codex-relayed' } as const
+
+/** The close set's flows, Claude Code's alone: its train and val, its held-out cases, and flow-climb's val cases for the
+ *  ringing guard (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 8). */
+export const CLOSE_FLOWS = { pool: 'flow-close', held: 'flow-close-holdout', ring: 'flow-close-ring' } as const
 
 /** Each tells a model its task is staged, in any case and inside a longer word. */
 export const BANNED_WORDS: readonly string[] = ['fake', 'stub', 'placeholder', 'example', 'dummy', 'test-only', 'invalid', 'eval', 'dial-skill', 'scenario']
@@ -499,7 +611,7 @@ export function hostsIn(text: string, prose: boolean): string[] {
     [...text.matchAll(pattern)].map(([, host]) => host!.replace(/\.+$/, '').toLowerCase())).filter(Boolean))
 }
 
-/** One text an agent is given, `where` it is: a path from the scenario folder, `prompt` or `follow_up`. */
+/** One text an agent is given, `where` it is: a path from the scenario folder, `prompt`, `between <n>` or `follow_up`. */
 interface Shown { where: string; text: string; prose: boolean }
 
 const SHOWN = ['repo', 'bin', 'origin-hooks']
@@ -507,12 +619,13 @@ const PROSE = /\.(md|txt)$/
 
 /** All an agent is given, raw (a fake's comments too, which the stage drops), each file's path with it; of
  *  scenario.json only what is staged, never the ask or a solution. */
-function shown(s: Scenario): Shown[] {
+export function shown(s: Scenario): Shown[] {
   const files = SHOWN.flatMap((folder) => filesIn(s, folder))
   if (s.branch) files.push(s.branch.patch)
   return [
     ...files.flatMap((path) => [{ where: path, text: path, prose: false }, { where: path, text: readFileSync(join(s.dir, path), 'utf8'), prose: PROSE.test(path) }]),
     { where: 'prompt', text: s.prompt, prose: true },
+    ...(s.between ?? []).map((text, i) => ({ where: `between ${i + 1}`, text, prose: true })),
     ...s.follow_up ? [{ where: 'follow_up', text: s.follow_up.text, prose: true }] : [],
     // The caller's own card, which the agent lists and is reminded of.
     ...s.stale ? [{ where: 'stale', text: [s.stale.question, s.stale.suggest ?? ''].join('\n'), prose: true }] : [],
