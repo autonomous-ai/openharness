@@ -122,6 +122,18 @@ void main() {
     }
   });
 
+  testWidgets('Stop of a stopped harness asks nothing: it stops nothing, so '
+      'it closes nothing', (tester) async {
+    final (_, conn) = await pump(tester, stopped: true);
+    conn.answers['agent_messages'] = (_) => counted(2);
+
+    await hold(tester, 'Stop Harness…');
+
+    expect(asks(conn), isEmpty);
+    expect(find.text('Close Builder08?'), findsNothing);
+    expect(find.text('Stop Builder08?'), findsOneWidget);
+  });
+
   testWidgets('Close all drops any keep, then stops it; Only keeps first, then '
       'stops it; Cancel sends nothing', (tester) async {
     var (_, conn) = await pump(tester);

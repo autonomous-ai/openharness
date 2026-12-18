@@ -20,17 +20,19 @@ void main() {
     String engine = 'claude',
     String? closePlanState,
     String? permissionMode,
+    bool stopped = false,
   }) => Agent(
     id: 'a',
     name: 'Builder08',
     engine: engine,
     sessionId: 'session-a',
     project: const AgentProject(name: 'web', cwd: '/code/web'),
-    terminalAvailable: true,
     createdAt: DateTime.utc(2026, 12, 18, 1),
     closeSupported: true,
     closePlanState: closePlanState,
     permissionMode: permissionMode,
+    status: stopped ? 'stopped' : 'active',
+    terminalAvailable: !stopped,
   );
 
   /// A machine with Claude Code and Codex signed in, where Builder08 started 2 harnesses.
@@ -188,6 +190,22 @@ void main() {
       'agent_close now',
     ]);
     expect(opened, [('m', 'new-agent')]);
+    await close(tester, app);
+  });
+
+  testWidgets('Change agent on a stopped harness asks nothing', (
+    tester,
+  ) async {
+    final conn = machine();
+    final (app, _) = await open(tester, conn, builder(stopped: true));
+    await menu(tester);
+    await tester.tap(find.text('Change agent'));
+    await frames(tester);
+    await tester.tap(find.text('Codex', findRichText: true).last);
+    await frames(tester);
+
+    expect(find.text('Close Builder08?'), findsNothing);
+    expect(closeSteps(conn), isNot(contains('children')));
     await close(tester, app);
   });
 
