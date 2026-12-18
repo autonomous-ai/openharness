@@ -134,8 +134,8 @@ type Checkpoint = {
 }
 
 export class SessionCheckpointStore {
-  /** Whose each file read for another agent is, by its name: the name is a hash of it, so it never changes. The monitor
-   *  asks for every agent's files each minute, and reading all of them each time took 27 ms an agent at 500. */
+  /** Which Codex's each file in the folder is, by its name: '' for another engine's, and for one that cannot be read.
+   *  The name is a hash of it, so it never changes. A purge asks several times, and reading 3000 took over 100 ms. */
   private readonly owners = new Map<string, string>()
 
   constructor(private readonly directory = join(env.ADAPTER_DATA_DIR, 'session-checkpoints')) {}
@@ -153,38 +153,53 @@ export class SessionCheckpointStore {
     }
   }
 
-  /** Exact files for this conversation only; no workspace or directory removal. Every file that says it is this
-   *  agent's and session's: one an earlier release saved under a home the row has left is found no other way. */
-  deletionFiles(s: RegisteredSession): string[] {
+  /** This conversation's files under the keys its row has: this release's, and an earlier one's for a row with a home.
+   *  The monitor asks for every harness each minute, so nothing else is looked at. */
+  files(s: RegisteredSession): string[] {
     if (!existsSync(this.directory)) return []
     secureStateDirectory(this.directory, false)
-    const names = new Set(readdirSync(this.directory)), own = [this.key(s), this.key(s, s.codexHome ?? null)]
-    const files: string[] = [], owner = JSON.stringify([s.agentId, s.sessionId])
+    return this.ownKeys(s).flatMap(key => this.filesUnder(key, s))
+  }
+
+  /** Exact files for this conversation only; no workspace or directory removal. Only Codex's key ever held a home: what
+   *  an earlier release saved of one that has left that home is found by what the file says, in the whole folder. */
+  deletionFiles(s: RegisteredSession): string[] {
+    const files = this.files(s), own = this.ownKeys(s), owner = JSON.stringify([s.agentId, s.sessionId])
+    if (s.engine !== 'codex' || !existsSync(this.directory)) return files
+    const names = new Set(readdirSync(this.directory))
     for (const name of this.owners.keys()) if (!names.has(name)) this.owners.delete(name)
     for (const name of names) {
       const [, key, screen] = /^([a-f0-9]{64})(\.screen)?\.json$/.exec(name) ?? []
       // A screen goes with its manifest. One alone is a save that failed between the two.
-      if (!key || (screen && names.has(`${key}.json`))) continue
-      const mine = own.includes(key), path = join(this.directory, name)
-      if (!mine && (this.owners.get(name) ?? owner) !== owner) continue
-      let saved: Checkpoint | null = null
-      try { saved = JSON.parse(readPrivateStateFile(path, screen ? undefined : 16384)) as Checkpoint } catch (e) {
-        // Another agent's unreadable file does not stop this one's purge.
-        if (mine && !screen) throw e
-      }
-      const matches = saved?.agentId === s.agentId && saved.sessionId === s.sessionId
-      if (!matches && !mine) {
-        if (saved) this.owners.set(name, JSON.stringify([saved.agentId, saved.sessionId]))
-        continue
-      }
-      if (screen) { files.push(path); continue }
-      if (!saved || !matches || saved.version !== 1 || !previousFileSafe(saved.file) || !saved.file.startsWith(key + '-')) {
-        throw new Error('The saved checkpoint does not match this harness.')
-      }
-      // The manifest last: it is what finds the others when a purge stops in between.
-      files.push(...[`${key}.screen.json`, saved.file].map(file => join(this.directory, file)).filter(existsSync), path)
+      if (!key || own.includes(key) || (screen && names.has(`${key}.json`))) continue
+      if (!this.owners.has(name)) this.owners.set(name, this.ownerOf(name, screen ? undefined : 16384))
+      if (this.owners.get(name) === owner) files.push(...this.filesUnder(key, s))
     }
     return files
+  }
+
+  private ownKeys(s: RegisteredSession): string[] {
+    return [...new Set([this.key(s), this.key(s, s.codexHome ?? null)])]
+  }
+
+  private ownerOf(name: string, maximum?: number): string {
+    try {
+      const saved = JSON.parse(readPrivateStateFile(join(this.directory, name), maximum)) as Checkpoint
+      // A screen names no engine.
+      return (saved.engine ?? 'codex') === 'codex' ? JSON.stringify([saved.agentId, saved.sessionId]) : ''
+    } catch { return '' }
+  }
+
+  /** The manifest last: it is what finds the others when a purge stops in between. */
+  private filesUnder(key: string, s: RegisteredSession): string[] {
+    const present = (...names: string[]) => names.map(name => join(this.directory, name)).filter(existsSync)
+    const saved = this.manifest(key), screen = `${key}.screen.json`
+    if (!saved) return present(screen)
+    if (saved.version !== 1 || saved.agentId !== s.agentId || saved.sessionId !== s.sessionId
+      || saved.engine !== s.engine || !previousFileSafe(saved.file) || !saved.file.startsWith(key + '-')) {
+      throw new Error('The saved checkpoint does not match this harness.')
+    }
+    return present(screen, saved.file, `${key}.json`)
   }
 
   /** What a save replaced, once its own manifest is there. Under an earlier release's key ([from] is not [key]) the

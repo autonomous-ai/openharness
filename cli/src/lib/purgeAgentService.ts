@@ -238,7 +238,7 @@ export async function sessionDataBytes(s: RegisteredSession, checkpoints: Sessio
   try {
     const history = await inspectNativeHistory(s)
     if (history.bytes == null) return null
-    return history.bytes + checkpointsOf(s, checkpoints).reduce((n, path) => n + file(path).bytes, 0)
+    return history.bytes + keysOf(s).flatMap(sessionId => checkpoints.files({ ...s, sessionId })).reduce((n, path) => n + file(path).bytes, 0)
   } catch { return null }
 }
 
