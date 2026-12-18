@@ -18,7 +18,7 @@ import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
 import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
-import { matchesLaunchReceipt, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
+import { matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
@@ -139,7 +139,8 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!session.sessionId || !transcriptPath) return unsupported('This harness has no conversation to take to another home.')
   if (session.gridLaunch || session.grid) return unsupported('A harness on a grid has no home to change.')
   if (session.launch?.state === 'held') return unsupported('This harness is held and has not started yet.')
-  if (session.sessionId !== ask.sessionId) return changed()
+  // Its row still names the home it left: which one it runs in is known once its first hook settles it.
+  if (pendingHome(session) || session.sessionId !== ask.sessionId) return changed()
 
   const newHomeAnswers = ask.home === null || await answers(ask.home)
   if (!current()) return changed()
