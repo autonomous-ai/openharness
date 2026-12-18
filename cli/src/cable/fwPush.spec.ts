@@ -385,6 +385,16 @@ describe('which firmware a board may be offered', () => {
     expect(CIRCLE_OTA_KEY).not.toBe(PRO_OTA_KEY)
   })
 
+  it('sends every name the dial firmware gives its board to the dial image (#5669)', () => {
+    // devices/harness-device/firmware/main/board/board_table.c names the board from the chips that answer at
+    // boot: a touch chip or none, a PMIC or none. All six come from the one S3 image, which detects its board
+    // itself, so each is the dial. A user's dial that read `notouch` was offered nothing and stayed on 0.1.0.
+    for (const name of ['cst9217', 'cst9217+axp2101', 'cst816s', 'cst816s+axp2101', 'notouch', 'notouch+axp2101']) {
+      expect(otaKeyForBoard(name), name).toBe(CIRCLE_OTA_KEY)
+      expect(otaKeyFor(name, undefined, undefined), name).toBe(CIRCLE_OTA_KEY)
+    }
+  })
+
   it('offers nothing to a board it does not recognise', () => {
     // A future board, or a device whose hello says something we have never seen. Refusing is the whole
     // point: the alternative is picking one of the two images we do have, and both are wrong.
