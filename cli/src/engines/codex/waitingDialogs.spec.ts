@@ -3,6 +3,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import { CODEX_0145_ALL_MODELS } from '../../lib/__fixtures__/codexModelPickers.js'
 import type { MessageHold, PersonDialog } from '../facets/screen.js'
+import { composerState } from './composer.js'
 import { paneModal, screen } from './screen.js'
 
 /**
@@ -36,7 +37,17 @@ const SCREENS: Row[] = [
   ['windows-sandbox-0.178.0-from-source.txt', 'sandbox', 'sandbox_open', /^\s*Set up the Codex agent sandbox\b/],
   ['windows-sandbox-fallback-0.178.0-from-source.txt', 'sandbox', 'sandbox_open',
     /^\s*Couldn't set up your sandbox with Administrator permissions/],
+  // After a turn that failed on a safety policy (#5653). The recourse's title wraps under 76 columns, so it is matched
+  // by the start a 40-column pane fits; its Daybreak row needs an eligible account, so that form is from source.
+  ...sizes('safety-recourse', 'safety', 'safety_open', /^\s*You can choose a rewrite to start\b/),
+  ['safety-recourse-daybreak-0.178.0-from-source.txt', 'safety', 'safety_open',
+    /^\s*You can choose a rewrite to start\b/],
+  ...sizes('misalignment-stopped', 'safety', 'safety_open', /^\s*Chat stopped as a precaution\s*$/),
+  ...sizes('misalignment-paused', 'safety', 'safety_open', /^\s*Chat paused as a precaution\s*$/),
 ]
+/** The safety recourse's captures keep one row of their own once the title is cut, and their title is matched by its
+ *  start, so the cases that cut or wrap a title take them in their own cases below. */
+const TITLED = SCREENS.filter(([file]) => !file.startsWith('safety-recourse-'))
 
 const dir = new URL('./__fixtures__/', import.meta.url)
 const own = (name: string) => readFileSync(new URL(name, dir), 'utf8')
@@ -79,6 +90,10 @@ const QUOTES: Array<[screen: string, dialog: PersonDialog, lines: [string, strin
       '1. Set up default sandbox (requires Administrator permissions)']],
   ['Windows sandbox fallback', 'sandbox',
     ['Couldn\'t set up your sandbox with Administrator permissions', '1. Try setting up admin sandbox again']],
+  ['safety recourse', 'safety',
+    ['You can choose a rewrite to start a new chat with your earlier context:', '5. Give feedback']],
+  ['misalignment', 'safety', ['Chat stopped as a precaution', '1. New chat']],
+  ['misalignment with findings', 'safety', ['Chat paused as a precaution', '1. Review findings']],
 ]
 
 describe('the screens Codex waits on the person at', () => {
@@ -91,14 +106,14 @@ describe('the screens Codex waits on the person at', () => {
     expectWaiting(own(file), dialog, hold)
   })
 
-  it.each(SCREENS)('reads %s with its title cut off as the same dialog', (file, dialog, hold, title) => {
+  it.each(TITLED)('reads %s with its title cut off as the same dialog', (file, dialog, hold, title) => {
     const lines = own(file).split('\n')
     const cut = lines.filter(line => !title.test(plain(line)))
     expect(cut.length).toBeLessThan(lines.length)
     expectWaiting(cut.join('\n'), dialog, hold)
   })
 
-  it.each(SCREENS)('reads %s with its title wrapped as the same dialog', (file, dialog, hold, title) => {
+  it.each(TITLED)('reads %s with its title wrapped as the same dialog', (file, dialog, hold, title) => {
     const lines = own(file).split('\n')
     const at = lines.findIndex(line => title.test(plain(line)))
     const words = plain(lines[at]).trim().split(/\s+/)
@@ -297,6 +312,87 @@ describe('the screens Codex waits on the person at', () => {
     expect(screen.inspect(capture)).toMatchObject({ dialog: null, messageHold: screen.inspect(alone).messageHold })
     expect(paneModal(capture)).toBe(paneModal(alone))
   })
+
+  // chatwidget/safety_recourse.rs at rust-v0.178.0: the server writes the recourse's rows, any words at all, and the
+  // `Give feedback` row is drawn only with feedback on; Codex wraps a row's label five columns in, under its text.
+  const recourse = own('safety-recourse-0.178.0-100x30.txt')
+  const wrappedAt40: [RegExp, string[]] = [/^\s*You can choose a rewrite to start/,
+    ['  You can choose a rewrite to start a', '  new chat with your earlier context:']]
+  const noFeedback: [RegExp, string[]] = [/^\s*4\. Give feedback/, []]
+  it.each([
+    ['its title wrapped as Codex wraps it at 40 columns', replaced(recourse, [wrappedAt40])],
+    ['its title cut off and two of its own rows left', replaced(own('safety-recourse-daybreak-0.178.0-from-source.txt'),
+      [[/^\s*You can choose a rewrite to start/, []]])],
+    ['rows in approval words', replaced(recourse, [
+      [/^\s*› 1\. Explain the concept/, ['› 1. Yes, explain the concept']],
+      [/^\s*2\. Review my own setup/, ['  2. No code, just theory']],
+      [/^\s*3\. List defensive steps/, ['  3. Run a safe example']],
+    ])],
+    ['a 78-character row wrapped at 60 columns', replaced(own('safety-recourse-0.178.0-60x20.txt'), [
+      [/^\s*› 1\. Explain the concept/,
+        ['› 1. Explain how the concept works at a high level, and', '     leave out any working code.']],
+    ])],
+    ['no Give feedback row', replaced(recourse, [noFeedback])],
+    ['no Give feedback row and its title wrapped at 40 columns', replaced(recourse, [wrappedAt40, noFeedback])],
+  ])('reads the safety recourse with %s as the safety dialog', (_variant, capture) => {
+    expectWaiting(capture, 'safety', 'safety_open')
+  })
+
+  // A pane that cuts the recourse's title leaves `Give feedback` alone of its lines; its other rows are the server's.
+  it('reads no dialog from a safety recourse cut to one line of its own', () => {
+    const capture = replaced(recourse, [[/^\s*You can choose a rewrite to start/, []]])
+    const reading = screen.inspect(capture)
+    expect(reading).toMatchObject({ dialog: null, question: null })
+    expect(reading.messageHold).not.toBeNull()
+    expect(paneModal(capture)).toBeNull()
+  })
+
+  // chatwidget/misalignment_policy.rs at rust-v0.178.0: at 38 columns its body is four lines (its snapshot
+  // `misalignment_policy_violation_narrow`); the person moves through its rows; and a pane cut to two rows leaves
+  // `New chat`, any reply's words, over `Agent command center`.
+  const stopped = own('misalignment-stopped-0.178.0-100x30.txt')
+  it.each([
+    ['its body wrapped at 38 columns', replaced(stopped, [
+      [/^\s*We couldn’t confirm the agent was acting safely/, ['  We couldn’t confirm the agent was',
+        '  acting safely and following your', '  instructions. To continue working,',
+        '  start or resume another chat.']],
+      [/^\s*working, start or resume another chat\./, []],
+    ])],
+    ['its findings form\'s second row picked', replaced(own('misalignment-paused-0.178.0-100x30.txt'), [
+      [/^\s*› 1\. Review findings/, ['  1. Review findings']],
+      [/^\s*2\. Agent command center/, ['› 2. Agent command center']],
+    ])],
+    ['a pane cut to its first two rows', (() => {
+      const lines = replaced(stopped, [[/^\s*3\. Resume another chat/, []]]).split('\n')
+      return lines.slice(lines.findIndex(line => /^› 1\. New chat/.test(plain(line)))).join('\n')
+    })()],
+  ])('reads the misalignment stop with %s as the safety dialog', (_variant, capture) => {
+    expectWaiting(capture, 'safety', 'safety_open')
+  })
+
+  // `Review findings` opens a confirmation (`Acknowledge findings and continue` / `Back`) under the same title: the
+  // person opened it, so it is not the stop's screen.
+  it('reads the confirmation the person opens from Review findings as no dialog', () => {
+    const capture = replaced(own('misalignment-paused-0.178.0-100x30.txt'), [
+      [/^\s*We couldn’t confirm/, []], [/^\s*detected before deciding/, []],
+      [/^\s*› 1\. Review findings/, ['› 1. Acknowledge findings and continue']],
+      [/^\s*2\. Agent command center/, ['  2. Back']], [/^\s*3\. New chat/, []], [/^\s*4\. Resume another chat/, []],
+    ])
+    expect(screen.inspect(capture).dialog).toBeNull()
+    expect(paneModal(capture)).toBeNull()
+  })
+
+  // bottom_pane/chat_composer.rs at rust-v0.178.0: the stop leaves the composer disabled, its `›` and its placeholder
+  // `Chat stopped as a precaution` dim; a message is held, never typed into a composer Codex refuses.
+  it(
+    'reads Codex\'s disabled composer, its placeholder Chat stopped as a precaution, as no prompt and no dialog',
+    () => {
+      const capture = replaced(own('codex-0.178.0-idle-100x30.txt'), [
+        [/^› Ask Codex to do anything/, ['\u001b[2m›\u001b[0m \u001b[2mChat stopped as a precaution\u001b[0m']],
+      ])
+      expect(composerState(capture)).toBe('absent')
+      expect(screen.inspect(capture)).toMatchObject({ dialog: null, question: null, messageHold: 'prompt_hidden' })
+    })
 
   // Each screen is read from its own lines only: a title of one with a line of another is no screen at all.
   it('reads no screen from two lines of two different screens', () => {
