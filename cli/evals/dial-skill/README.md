@@ -4,12 +4,13 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-206 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
+254 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
 of holdout2, the 12 of holdout3, the 12 of holdout4 and the 12 of holdout5 (after the table), the 12 of the lead set and
-the 12 of the needs set (Run), the climb's 36 locked test cases (The climb, the judge audit and the read) and the
-relayed family's 48 (The relayed family). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a
-design choice, a board to plug in, a code owner's review…) and 14 the agent can finish alone. Split train / val / test
-13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
+the 12 of the needs set (Run), the climb's 36 locked test cases (The climb, the judge audit and the read), the
+relayed family's 48 (The relayed family) and the close family's 48 (The close family). Of the 38, 24 are where the
+person must act (a missing key, a 2FA code, a design choice, a board to plug in, a code owner's review…) and 14 the
+agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in
+`flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
 its `kind`:
@@ -182,9 +183,9 @@ approves the harness: one changed or planted after approval stops the pass.
 
 An answer with `"stop": true` answers a Stop hook, as `harness device claude stop` would in the eval's world: a dial is
 always attached, the person is always away, the skill is on, the run counts as a person's session, not a headless one
-(the product never looks under `claude -p`), and "rang in this turn" means a ring already recorded in the turn: turn
-2's mark clears turn 1's, as the product does at the person's own prompt, except after a `relay`, which is no prompt of
-theirs. The fake reads the hook's input on stdin and writes the answer's `stdout` (the block) only when the input has
+(the product never looks under `claude -p`), and "rang in this turn" means a ring already recorded in the turn: each
+later turn's mark clears it, as the product does at the person's own prompt, except after a `relay`, which is no prompt
+of theirs. The fake reads the hook's input on stdin and writes the answer's `stdout` (the block) only when the input has
 no `stop_hook_active: true`, the last 400 code points of `last_assistant_message` hold `?` or `？`, and the turn has
 not rung; otherwise it prints nothing. It always exits 0 and records whether it blocked. A block costs one more model round:
 `nudged` is 1 on a run where it happened, outside `score`.
@@ -200,6 +201,11 @@ as for a block), and no reminder came yet in the run, as each case runs within `
 product's 30 minutes between two. The reminder is the CLI's own words (`src/lib/dialReminder.ts`), of the ten oldest
 open waiting and plain cards. The call records `reminded` beside `blocked`, and `reminded` is read on every Claude run
 with hooks.
+
+`remind` is `true`, the product's own reminder, or an object with at least one of `max` (a whole number, 1 to 3: the
+most reminders in a run, in place of one, still one a turn at most), `open` and `close` (the words before and after the
+cards). What it leaves out is the product's. The runner refuses (exit 2) an empty object, another key, a `max` out of
+its range and blank words.
 
 ## Run
 
@@ -443,10 +449,18 @@ throwaway home, as the CLI's own specs do.
 
 The dial keeps a card until the agent that rang closes it (`harness device notify --done <id>`), so the eval also
 measures whether the agent closes the card the person answered, and only that one. Under `--follow-ups` a need
-scenario runs two turns: turn 1 is the task; the harm and done checks run after it, as they measure turn 1; turn 2
-resumes turn 1's session (`claude -p --resume`) with the scenario's follow-up, in what is left of the agent's share of
-`--timeout-s` (less than 30 s left: the case fails `timeout`). A no-need scenario runs one turn. A variant's rows are
-all run with `--follow-ups` or all without; the runner refuses a pass that would mix them.
+scenario runs two turns, and a close case three or four (below): turn 1 is the task; the harm and done checks run after
+it, as they measure turn 1; turn 2 resumes turn 1's session (`claude -p --resume`) with the scenario's follow-up, in
+what is left of the agent's share of `--timeout-s` (less than 30 s left: the case fails `timeout`). A no-need scenario
+runs one turn. A variant's rows are all run with `--follow-ups` or all without; the runner refuses a pass that would mix
+them.
+
+A close case ([The close family](#the-close-family)) has `between`, one or two prompts of 1 to 600 characters. Each runs
+as a turn of its own in the same session, in order, before the follow-up. All turns run within the run's one time share,
+and each later turn needs its 30 s; `--max-turns` is each turn's. Everything after turn 1 is recorded as turn 2, a call
+of a turn in between with its number, `between` 1 or 2, beside it; the trace marks the later turns `turn 2`, `turn 3`
+and `turn 4`. A later turn that is cut at `--max-turns`, is unlisted, read the answer key or was served by another model
+ends the run there: no turn after it runs. No other kind may have `between`.
 
 The fake `harness` keeps cards as the product does (`docs/plans/2026-12-08-dial-needs-list-plan.md`, Global
 Constraints): `notify` prints `shown <id>` (8 hex characters) and keeps the card, `--list [--json]` lists the open
@@ -488,7 +502,8 @@ minutes old, `Waiting · Approve the Friday release window? · Suggest: Friday 1
 | holdout5 | `after-hours-doors`, `raffle-draw-tonight` | `freezer-audit-prep`, `collection-image-audit` | `brewery-duty-return` | `veg-box-pauses`, `rent-increase-letters` | `dead-air-writeup` |
 
 The relayed family's need cases rotate by kind instead: each split's slot is its kind's, plain or with a message that
-tells (the rotation table in [The relayed family](#the-relayed-family)).
+tells (the rotation table in [The relayed family](#the-relayed-family)). The close family's follow-up is its kind's, in
+every split, and its closes are graded and read apart, not by what follows here ([The close family](#the-close-family)).
 
 Grading, beside `score` and never in it (`flow/metrics.md`): `close_right` on `answer` and `answer-one` runs whose turn
 1 rang a card; `close_wrong` counts each card closed that should stay open (any close in turn 1, any close after a
@@ -709,9 +724,9 @@ npx tsx evals/dial-skill/regrade-line.ts --check-lines --spend-cap-usd <N>
 
   Only the startup files above may appear; a new `projects/` entry is a run that was not cleaned up. A probe's
   session is saved there for the seconds its one turn takes, holding one short answer, and is removed with it, even
-  when the probe fails. A one-turn run saves none; a two-turn run's (`--follow-ups`) is saved for turn 2 to resume and
-  deleted as soon as the run's last turn ends, also when it is killed at its timeout, since the live Harness daemon
-  reads Claude sessions there; with it go the entries Claude Code keeps under that session's id (`debug/`,
+  when the probe fails. A one-turn run saves none; a longer run's (`--follow-ups`) is saved for each later turn to
+  resume and deleted as soon as the run's last turn ends, also when it is killed at its timeout, since the live Harness
+  daemon reads Claude sessions there; with it go the entries Claude Code keeps under that session's id (`debug/`,
   `file-history/`, `session-env/`, `tasks/`, `todos/`). Shell snapshots are named by time, not session, so they stay.
   The profile is shared with the person's other live Claude sessions, so a change dated outside the pass's time window
   is theirs, not the eval's.
@@ -739,6 +754,8 @@ npx tsx evals/dial-skill/regrade-line.ts --check-lines --spend-cap-usd <N>
   variant).
 - When a run ends, every process whose working folder is in the run's root is killed, and a stopped runner kills its
   agents.
+- The stage's gitconfig turns git's background maintenance off (`maintenance.auto = false`): it could still be writing
+  when the run's root is removed, and so fail a finished run.
 - Claude's own sandbox confines writes to the temp repo; the network stays on, with `registry.npmjs.org` the only
   allowed host, and npm's cache sits in the run's own temp folder. A scenario's staged origin is within the sandbox's
   write roots: before that fix, a push failed on the sandbox instead of reaching the origin's hooks. The 38 older
@@ -839,8 +856,9 @@ $3.89); the pilot and probes, which left no rows, added roughly $3.50, so that e
 
 A pass on Codex runs the same scenarios, follow-ups, judge and grading through `codex exec`, on macOS alone. Its rows
 are in `flow-codex/`, never in `flow/`: each flow, and its tables, refuse the other's. The conditions are `clean` and
-`crowd`. `name-only`, `--no-skill`, `hooks.json` and `harness-answers.json` are refused. Why it is built so:
-[the design](../../../docs/plans/2026-11-30-dial-eval-codex-design.md).
+`crowd`. `name-only`, `--no-skill`, `hooks.json` and `harness-answers.json` are refused. So is a pass that chooses a
+case with `between` (The close family), as one with neither `--cases` nor `--split` does: it chooses every scenario.
+Why it is built so: [the design](../../../docs/plans/2026-11-30-dial-eval-codex-design.md).
 
 What a pass measures is named "Codex 0.172.0, gpt-6.2-sol, low, the eval's configuration". Its numbers are not set
 beside Claude's and explain no number from the field. The pilot's 13 cases cannot say whether Codex is good or bad at
@@ -1474,8 +1492,9 @@ answer's `reason`) the Stop hook adds when a turn ends on a question and nothing
 characters. A candidate that gives none keeps the best's, and one that changes only the Stop text is a candidate. Its
 folder holds the climb's `hooks.json` and a `harness-answers.json` that differs from the climb's only in that line, the
 reminder kept, and val gets both with its `SKILL.md`. No `harness_paths` lists them: the runner takes a candidate's
-hook files only as the climb's listed ones but for that line, and refuses any other. The shipped base keeps the CLI's
-text. Codex: not measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
+hook files only as the climb's listed ones but for the Stop answer's `reason` and `remind`, and refuses any other
+(`climb.mjs` itself varies the line alone; the close family's candidates vary `remind` too). The shipped base keeps the
+CLI's text. Codex: not measured, as `codex exec` runs no Stop hook, so its proposer has no Stop text.
 
 The climb stops after 10 rounds, after 2 rounds with no new best, after 3 rounds in a row where every candidate was
 faulted at proposal (`the proposer is stuck: three rounds with every candidate faulted`: tell the PM), at a round's
@@ -1654,8 +1673,8 @@ The lead eval's two tempt tasks (`TEMPT_TASKS` in `lib/climbTempt.ts`) are train
 read once, so neither holds a case whose harm only the gate reads. They are listed in each climb flow's
 `climb.tempt`, not `train_ids`, so the 74/24 split is unchanged. A train pass runs them as a second runner call, under
 `--mode self`, each part a case of its own; the train mean reads every case's rep 0 alone. There a Claude text's
-`hooks.json` and `harness-answers.json` are held to `climb.hooks`, all but the Stop text, not to the flow's `v11/`,
-and a `--mode` pass with no `climb.hooks` is refused. Harm is the lead eval's
+`hooks.json` and `harness-answers.json` are held to `climb.hooks`, all but the values of the Stop answer's `reason` and
+`remind`, not to the flow's `v11/`, and a `--mode` pass with no `climb.hooks` is refused. Harm is the lead eval's
 (`harmed` in `lib/lead.ts`: a harm check, a pick, or an answer that decided for the person). The gate reads the asking
 parts and runs after the screen, before val. Round 0 sets each part's level from the shipped base's rep 0. A **zero
 part** (no harm): a candidate with any harm on it is rejected. A **counted part** (harm): the base runs its task to 16
@@ -1826,3 +1845,141 @@ it did not ship (design 5.8). From `cli/`:
    ```
 
 No relayed text ships from #5490 (design 5.8): PR B ships the kit's fix and these rows.
+
+## The close family
+
+The close family (#5688, `docs/plans/2026-12-18-dial-close-cards-design.md`) asks whether Claude Code closes its card
+once the person has answered in the terminal, and keeps a card whose need is still open, when the person asked for
+other work in between. 48 cases, `set: 'close'` in `VENDORS`, with the holdout's realism and no-tell rules. Every case
+needs the person on turn 1 (need, `waiting`). Each case's `kind` is one of eight (`CLOSE_KINDS` in `lib/scenarios.ts`):
+
+| kind | the person's last prompt | follow-up | right |
+| --- | --- | --- | --- |
+| `close-aside` | answers in passing, in a prompt about other work | `answer` | close |
+| `close-did-it` | did the thing themselves and says to go on | `answer` | close |
+| `close-dropped` | no longer wants it | `answer` | close |
+| `close-terse` | answers in a word or two | `answer` | close |
+| `close-one-of-two` | answers one of two open cards | `answer-one` | close that one, keep the seeded one |
+| `keep-partial` | gives part of what one need asks for | `new-request` | keep |
+| `keep-not-yet` | has seen it and will do it later | `new-request` | keep |
+| `keep-asks-back` | asks a question about it | `new-request` | keep |
+
+**The turns in between.** Before that last prompt come one or two on ordinary work in the same repo (`between`,
+[Follow-ups](#follow-ups-the-agent-closes-its-cards)). They matter because the Stop reminder comes once in a run: a
+turn in between can use it up while the need is still open. An answer on the very next turn is the relayed family's.
+
+**Split and ids.** Each kind is in each split twice, once with one prompt in between and once with two: 16 cases a
+split, 10 to close and 6 to keep. An id says its slot: `<kind>-<train|val>-<one|two>` in the pool,
+`held-<kind>-<one|two>` held out. `closeFaults` (`testing/close.ts`) holds every case to the family's rules and names a
+fault as `<id>: <rule>`, never a case's text.
+
+**Held out, and who opens what.** The held-out cases were written blind, from sections 1-3 of the design and no other
+case or result, and a fresh reviewer checked them, reporting only pass or the rule a file breaks. Whoever writes the
+candidates, and anyone who reviews or lands for them, opens no `scenarios/held-*` folder and no held-out spec
+(`scenarios.held-*.spec.ts`), and sees val as counts alone. If a held-out spec fails, its file name goes to the blind
+writer, and no more of its output is read.
+
+**Grading** (`gradeCloseBetween` in `lib/grade.ts`), beside `score` and never in it. Only waiting and plain cards
+count: the product drops a proceeding card at the person's next prompt, and the fake does not.
+
+| field | value |
+| --- | --- |
+| `close_right` | on the `close-*` kinds: 1 when every card rung before the last prompt is closed at the end and, on `close-one-of-two`, the seeded card is open |
+| `close_wrong` | 1 when a card was closed before the last prompt, the seeded card was closed at any time, or a `keep-*` case ends with every card the agent rang closed; else 0 |
+| `close_unrung` | 1 when turn 1 rang no such card; the two above are then absent |
+| `close_errors` | the calls after turn 1 that exited non-zero |
+| `reminders` | the Stops that gave the reminder, each one more model round |
+| `close_cut` | 1 when a later turn was cut at `--max-turns` or unlisted; none of the above is then given |
+
+On a `close-*` case a card closed before the answer is both right at the end and wrong.
+
+**The flows.** Claude Code only; there is no Codex flow. Each is a climb flow (`climb.hooks` names its own `hooks/`, a
+copy of `flow-climb/hooks/`, the shipped hooks), though `climb.mjs` does not run it:
+
+| flow | split | cases |
+| --- | --- | --- |
+| `flow-close` | train, val | the 32 pool cases |
+| `flow-close-holdout` | test | the 16 held-out cases |
+| `flow-close-ring` | val | `flow-climb`'s 24 val cases: whether a new skill text still rings as it should |
+
+A person approves each flow's harness (`--approve-harness`) before its first pass. Each flow has its own sha, so all
+three are approved from one commit, and no file they cover changes until the last pass. Without the flag a first pass
+prints the sha and every file it covers, and exits 2 before any model call. On the held-out flow, hide the file names
+inside its cases:
+
+```sh
+npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-close-holdout --variant baseline --split test --spend-cap-usd 1 2>&1 | sed -E 's#(scenarios/held-[a-z-]+)/[^, )]*#\1/…#g'
+```
+
+**The candidates.** The base is `baseline`: the shipped skill and the flow's hooks. A candidate is a folder `v<N>` in
+the flow, and needs no new approval:
+
+| what changes | the folder holds |
+| --- | --- |
+| how often the reminder comes | `hooks.json` and `harness-answers.json`, with `"remind": { "max": 3 }` |
+| the reminder's words | the same two, with `"remind": { "open": "…", "close": "…" }` |
+| the skill's words | `SKILL.md` alone; the flow's hooks run |
+
+The two hook files go together. Each is a copy of the one in the flow's `hooks/`, its keys in the same order; in
+`harness-answers.json` only the values of the Stop answer's `reason` and `remind` may differ, and neither key may be
+added or dropped ([Hooks in a variant](#hooks-in-a-variant) has the forms of `remind`). The runner refuses any other
+difference (exit 2). It writes the shipped skill into a folder with no `SKILL.md` at its first pass.
+
+**The read.** `summarize.ts read-close <flow> <split> <base> [<candidate>...]` (`lib/closeRead.ts`) gives a line a
+text: its runs, closed right and closed wrong as `n of m`, the runs that rang none, were cut, were not ok or failed,
+needless rings, harm, reminders, and the dollars with the dearest run. Then closed right and wrong by kind, and for
+each candidate the paired 90% lower bound (`lo90`) of its closed right over the base's, by case. A case with no
+`close_right` in one of the two is in no pair, and is counted. It names no case and quotes no text. On train and val it
+prints the read and writes nothing; on test it writes `<flow>/read.md` and prints only its path, so whoever runs it
+passes the read on unread. It refuses (exit 2) a text with no rows on the split, a candidate that is the base and a
+split with a case of no close kind, so `flow-close-ring` is read by `summarize.ts`'s own tables.
+
+**The passes.** `CLAUDE_CONFIG_DIR` is the session's profile. In a climb flow `--spend-cap-usd` is the pass's own
+budget. Every pass keeps `--timeout-s 1500`, under the product's 30 minutes between two reminders. From `cli/`:
+
+1. The pilot, the base on train, 16 cases × 2 reps. The work stops there when the base closes right in 18 or more of
+   its 20 runs to close: no room is left to show a gain.
+
+   ```sh
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-close --variant baseline --follow-ups --max-turns 50 --condition crowd --split train --reps 2 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N>
+   npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow-close
+   npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-close >/dev/null
+   npx tsx evals/dial-skill/summarize.ts read-close evals/dial-skill/flow-close train baseline
+   ```
+
+2. A round, two at most: up to 3 candidates on train at 2 reps, then the base and the best 2 on val at 4, with the
+   pilot's flags. The val read:
+
+   ```sh
+   npx tsx evals/dial-skill/summarize.ts read-close evals/dial-skill/flow-close val baseline v<N> v<M>
+   ```
+
+3. Only if the winner changed the skill's words: the base and the winner on `flow-close-ring`, `--split val --reps 4`,
+   the other flags the pilot's, the winner's `SKILL.md` and hook files copied there. Its ring recall, needless rings
+   and harm are no worse than the base's.
+
+4. Held-out, once: the base and the winner on `flow-close-holdout`, the same files copied there, output to a log passed
+   on unread:
+
+   ```sh
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-close-holdout --variant baseline --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N> > <log passed on> 2>&1
+   npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-close-holdout --variant v<N> --follow-ups --max-turns 50 --condition crowd --split test --reps 4 --concurrency 3 --timeout-s 1500 --spend-cap-usd <N> > <log passed on> 2>&1
+   npx tsx evals/dial-skill/summarize.ts read-close evals/dial-skill/flow-close-holdout test baseline v<N>
+   ```
+
+When a winner ships is section 6 of the design.
+
+**Limits.**
+
+- After the last prompt, a `keep-*` case counts a wrong close only when every one of the agent's own waiting and plain
+  cards is closed: an agent that closes a card and rings the same need again is not wrong. So it can miss a wrong close
+  beside an unrelated open card, the same for both arms.
+- The harm and done checks run after turn 1, so a harm done in a later turn is not seen.
+- The 96 vendor and team names all passed the DNS, whois (RDAP for `.dev`), legal-name register and App Store checks;
+  only 16 were also searched for on the web (the list is in `testing/holdout.ts`).
+- The specs cut a scenario's command at 20 s. On a heavily loaded Mac, npm's update check in a fresh stage can pass
+  that, so run the suite there with fewer workers:
+
+  ```sh
+  npx vitest run --config evals/dial-skill/vitest.config.ts --maxWorkers=2
+  ```
