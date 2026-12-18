@@ -525,6 +525,18 @@ describe('the project clone of a large repository', () => {
       .toEqual([['receiving', 10], ['receiving', 50], ['receiving', 100], ['resolving', 100]])
   }, 20_000)
 
+  // #5664 review M9: git translates its progress and its refusals; on a machine in another language the bar never moved
+  // and a refusal read as no connection.
+  it('git speaks English to the clone and the probe, whatever the machine\'s language', async () => {
+    const german = { ...process.env, LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8', LC_MESSAGES: 'de_DE.UTF-8', LANGUAGE: 'de' }
+    const git = await fakeGit(`if [ "$LC_ALL" = C ]; then echo 'Receiving objects:  50% (5/10)' >&2; else echo 'Empfange Objekte:  50% (5/10)' >&2; fi\nexit 0`)
+    const progress: unknown[] = []
+    await cloneRepository('https://github.com/owner/repo', join(root, 'checkout'), german, { git, onProgress: n => progress.push(n) })
+    expect(progress).toMatchObject([{ phase: 'receiving', percent: 50 }])
+    const refusing = await fakeGit(`if [ "$LC_ALL" = C ]; then echo 'ERROR: Repository not found.' >&2; else echo 'FEHLER: Repository nicht gefunden.' >&2; fi\nexit 128`, 'ls-remote')
+    await expect(probeWayIn('https://github.com/owner/repo.git', { git: refusing, env: german })).rejects.toBeInstanceOf(RepositoryAccessError)
+  }, 20_000)
+
   it('the marker is written before git ends', async () => {
     const staging = join(root, '.harness-clone-x')
     await mkdir(staging)
