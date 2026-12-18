@@ -8,7 +8,8 @@
  * - `keep_children`, from the person as they pick "Only": the agents are kept here (lib/keptStarters.ts), so the
  *   cleanup makes their harnesses the person's as they stop, and each other computer with their harnesses is asked to
  *   keep them too, with `from`; `keep: false`, sent before Close all, forgets them on both (D2).
- * Neither count ever counts a harness the person typed into (`joined`): it is theirs, and no close closes it.
+ * Neither count ever counts a harness the person typed into (`joined`): it is theirs, and no close closes it. Nor one the
+ * same close closes (`closing`, a tab's): the person chose that already.
  */
 import type { Ledger, Started } from '../agentClient/ledger.js'
 import type { AgentView, Asker } from '../core/api.js'
@@ -16,8 +17,8 @@ import { forgetKeptStarters, keepStarters, type KeptStarter } from '../lib/keptS
 import { joinedPath, latestByChild, readJoined, startedByOneOf } from '../lib/startedChildren.js'
 import { STARTER_ID } from '../lib/starterStops.js'
 import { idStart } from './accountNames.js'
-import { CHILDREN_ASK_MS, CHILDREN_BUDGET_MS, CHILDREN_COMPUTERS_MAX, CHILDREN_IDS_MAX, CHILDREN_LINES_MAX, CHILDREN_PARENTS_MAX,
-  type Computer, type Counted, MACHINES_WAIT_MS } from './childrenWire.js'
+import { CHILDREN_ASK_MS, CHILDREN_BUDGET_MS, CHILDREN_CLOSING_MAX, CHILDREN_COMPUTERS_MAX, CHILDREN_IDS_MAX, CHILDREN_LINES_MAX,
+  CHILDREN_PARENTS_MAX, type Computer, type Counted, MACHINES_WAIT_MS } from './childrenWire.js'
 import { MessageError } from './model.js'
 
 export interface CloseChildrenDeps {
@@ -67,6 +68,14 @@ export function createCloseChildren(deps: CloseChildrenDeps) {
     return idsOf(payload.agentIds, CHILDREN_PARENTS_MAX)
   }
 
+  /** The harnesses closing with the agents (`closing`: a tab's on the Desktop, the agent alone on the phone and the CLI),
+   *  CHILDREN_CLOSING_MAX at most: none is counted, as none is left to warn about. An older client names none. */
+  function closingOf(payload: Record<string, unknown>): Set<string> {
+    if (payload.closing === undefined) return new Set()
+    if (!Array.isArray(payload.closing)) throw new MessageError('INVALID_RECORD')
+    return idsOf(payload.closing, CHILDREN_CLOSING_MAX)
+  }
+
   /** The asking computer and its agents [payload].from names, refused unless that computer is the one asking. */
   function askingFrom(payload: Record<string, unknown>, asker: Asker): { machineId: string; starters: Set<string> } {
     const from = (payload.from ?? {}) as { machineId?: unknown; agentIds?: unknown }
@@ -78,12 +87,14 @@ export function createCloseChildren(deps: CloseChildrenDeps) {
     return { machineId, starters: idsOf(from.agentIds, CHILDREN_PARENTS_MAX) }
   }
 
-  /** [parents]' children on other computers by their latest lines, newest first, by computer: those computers alone hold
-   *  which still run, and which they keep. */
-  function awayOf(parents: ReadonlySet<string>): Map<string, Started[]> {
+  /** [parents]' children on other computers by their latest lines, newest first, by computer, but those [closing]: those
+   *  computers alone hold which still run, and which they keep. One left out here is never asked about, so no computer
+   *  counts it, an older one included. */
+  function awayOf(parents: ReadonlySet<string>, closing: ReadonlySet<string> = new Set()): Map<string, Started[]> {
     const self = deps.self()
     const lines = deps.ledger.latestLines()
-      .filter((line) => line.by.machineId === self && parents.has(line.by.agentId) && line.child.machineId !== self)
+      .filter((line) => line.by.machineId === self && parents.has(line.by.agentId) && line.child.machineId !== self
+        && !closing.has(line.child.agentId))
       .slice(-CHILDREN_LINES_MAX).reverse()
     const byComputer = new Map<string, Started[]>()
     for (const line of lines) {
@@ -143,11 +154,12 @@ export function createCloseChildren(deps: CloseChildrenDeps) {
 
   async function children(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     const parents = parentsOf(payload, asker)
+    const closing = closingOf(payload)
     const started = deps.now()
     const latest = latestByChild(deps.ledger)
     const person = joined()
-    const here = deps.live().filter((s) => !person.has(s.agentId) && startedByOneOf(s, parents, latest)).length
-    const byComputer = awayOf(parents)
+    const here = deps.live().filter((s) => !person.has(s.agentId) && !closing.has(s.agentId) && startedByOneOf(s, parents, latest)).length
+    const byComputer = awayOf(parents, closing)
     const computers = [...byComputer.keys()]
     const asked = computers.slice(0, CHILDREN_COMPUTERS_MAX)
     const named = naming(computers)

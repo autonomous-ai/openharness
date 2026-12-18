@@ -5,8 +5,10 @@
  * the warning says the same on every device.
  */
 
-/** The most parents one request reads, ledger lines it reads, other computers it asks, and ids it asks one of them about. */
-export const CHILDREN_PARENTS_MAX = 128, CHILDREN_LINES_MAX = 128, CHILDREN_COMPUTERS_MAX = 16, CHILDREN_IDS_MAX = 64
+/** The most parents one request reads, harnesses it reads as closing with them, ledger lines it reads, other computers it
+ *  asks, and ids it asks one of them about. */
+export const CHILDREN_PARENTS_MAX = 128, CHILDREN_CLOSING_MAX = 128, CHILDREN_LINES_MAX = 128, CHILDREN_COMPUTERS_MAX = 16,
+  CHILDREN_IDS_MAX = 64
 /** One other computer's ask; all of them; how long a client waits for the answer; the account's machine list's read.
  *  The asks end within 12 s, so the answer lands inside the clients' 15 s. */
 export const CHILDREN_ASK_MS = 4_000, CHILDREN_BUDGET_MS = 12_000, CHILDREN_WAIT_MS = 15_000, MACHINES_WAIT_MS = 3_000

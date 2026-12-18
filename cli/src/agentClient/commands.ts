@@ -2231,8 +2231,10 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   done: 'closed' | 'deleted'): Promise<Computer[] | null> {
   const at = { port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own: t.machineId === o.where.machineId }
   const asked = (payload: Record<string, unknown>) => within(s.record(at, { ...payload, agentIds: [t.frame.id] }, CHILDREN_WAIT_MS), CHILDREN_WAIT_MS)
+  // What this close closes is the harness alone (`closing`): a tab's close on the Desktop names its other harnesses too.
+  const count = (away?: true) => asked({ action: 'children', closing: [t.frame.id], ...(away ? { away } : {}) })
   let first: ChildrenAnswer | null = null
-  try { first = childrenAnswerOf(await asked({ action: 'children' })) } catch (error) {
+  try { first = childrenAnswerOf(await count()) } catch (error) {
     if (error instanceof MessageError && error.code === 'UNKNOWN_ACTION') return []
   }
   if (first && !hasChildren(first)) return []
@@ -2241,7 +2243,7 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
     const asking = s.terminal && !flags.has('--json')
     // Each other computer may take seconds to answer: the person sees what is being waited on.
     if (asking && first?.away.length) s.out(countingLine(first.away))
-    const answer = first ? await counted(asked, first) : null
+    const answer = first ? await counted(count, first) : null
     // Each other computer counted none live: they closed since the first count, so the close goes on as before.
     if (answer && !answer.here && !answer.notAsked.length && answer.away.every((c) => c.count === 0 && !c.more)) return []
     const lines = answer
@@ -2267,10 +2269,10 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
 }
 
 /** [first], once each other computer is counted; each that did not answer is not asked. */
-async function counted(asked: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>, first: ChildrenAnswer): Promise<ChildrenAnswer> {
+async function counted(count: (away: true) => Promise<Record<string, unknown>>, first: ChildrenAnswer): Promise<ChildrenAnswer> {
   let answer: ChildrenAnswer | null = first
   if (first.away.length) {
-    try { answer = childrenAnswerOf(await asked({ action: 'children', away: true })) } catch { answer = null }
+    try { answer = childrenAnswerOf(await count(true)) } catch { answer = null }
   }
   // A count that failed leaves each computer still counting not answered.
   return answer ?? { here: first.here, away: [], notAsked: [...first.notAsked, ...first.away.map(({ machineId, name }) => ({ machineId, name }))] }

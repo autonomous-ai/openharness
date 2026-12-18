@@ -27,7 +27,8 @@
  * - `starters_live`: from the owner's other machines, which of this machine's agents that started harnesses there have
  *   stopped: asked once as that machine's cleanup starts, and answered only for those agents (#5693).
  * - `children`: from the person's own CLI, window or phone (closeChildren.ts `personsOwn`), before a close, how many live
- *   harnesses the agents to close started here and on each other computer, which it asks with `children_live` (#5704).
+ *   harnesses the agents to close started here and on each other computer, which it asks with `children_live`, but those
+ *   the same close closes (`closing`) (#5704).
  * - `children_live`: from the owner's other machines (`fromAsker`), which of the harnesses here it asks about that
  *   machine's agents started and are still live, never the person's own (closeChildren.ts, #5704).
  * - `keep_children`: from the person's own CLI, window or phone, as they close agents with "Only", their harnesses kept
