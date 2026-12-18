@@ -2223,7 +2223,9 @@ function within<T>(asked: Promise<T>, ms: number): Promise<T> {
 /**
  * The harnesses [t] started, said and decided before it closes (#5704, docs/plans/2026-12-18-close-warns-children-design.md):
  * asked of the computer it runs on. Children never close without a warning: an ask that fails still asks, with no count;
- * only a computer too old for the ask (`UNKNOWN_ACTION`), which has no keep either, closes as before. Close all drops any
+ * only a computer too old for the ask (`UNKNOWN_ACTION`), which has no keep either, closes as before, and so does a guest's
+ * close on a computer shared with them, whose ask the core refuses with exactly `GUEST_NOT_ALLOWED`: a guest's harness
+ * runs as the guest's own user with no Harness token, so it starts no harnesses. Close all drops any
  * keep first, Only keeps them first. Answers the computers that did not keep them, or null when nothing is to close.
  * [done]: what the person's command does, `harness close`'s or `harness delete`'s, as a failed keep says it did not.
  */
@@ -2235,7 +2237,7 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   const count = (away?: true) => asked({ action: 'children', closing: [t.frame.id], ...(away ? { away } : {}) })
   let first: ChildrenAnswer | null = null
   try { first = childrenAnswerOf(await count()) } catch (error) {
-    if (error instanceof MessageError && error.code === 'UNKNOWN_ACTION') return []
+    if (error instanceof MessageError && (error.code === 'UNKNOWN_ACTION' || error.code === 'GUEST_NOT_ALLOWED')) return []
   }
   if (first && !hasChildren(first)) return []
   let choice = flags.has('--with-children') ? 'a' : flags.has('--only') ? 'o' : null
