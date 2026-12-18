@@ -98,6 +98,17 @@ it('the restored engine registering its own conversation in the settle window do
   expect(w.deps.clearRemainOnExit).toHaveBeenCalledOnce()
 })
 
+it('a row read back from disk keeps its watch when its hook registers in the settle window', async () => {
+  await starting(true)
+  registry.load()
+  const w = watch()
+  await restoreAgents(w.deps)
+  await w.settling
+  expect(await hook()).not.toBeNull()
+  w.settle(); await w.finished
+  expect(w.deps.clearRemainOnExit).toHaveBeenCalledOnce()
+})
+
 it('a reopened conversation, bound but never stamped, keeps its watch when its hook stamps it in the settle window', async () => {
   const bound = await starting(true)
   const saved = structuredClone(bound)
