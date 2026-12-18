@@ -2398,6 +2398,15 @@ describe('hook notify, a row with a home pending', () => {
         w.share(w.home('b'), w.home('a'), '2026')
         return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: 'pending' }
       }],
+      // Claude Code resumed from another folder says a path it never writes, under the project it stands in.
+      ...both('from the new home, with a transcript that is not there', (w) => {
+        const path = w.transcript(w.home('b')).replace(/\/(demo|2026)\//, '/elsewhere/')
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path, leaves: 'pending' }
+      }),
+      ...both('from the home it had, with a transcript that is not there', (w) => {
+        const path = w.transcript(w.home('a')).replace(/\/(demo|2026)\//, '/elsewhere/')
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path, leaves: 'pending' }
+      }),
     ])('%s: %s', async (_what, engine, facts) => {
       const w = world(engine), { own, to, ...said } = facts(w), id = said.id ?? ID
       const was = w.transcript(own ?? w.home('default')), pending = launch(to, w.transcript(to ?? w.home('default')))

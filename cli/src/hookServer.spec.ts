@@ -1419,6 +1419,7 @@ describe('knownTranscriptFor', () => {
     ['another engine', { engine: 'codex', sessionId, transcriptPath: announced }, row],
     ['a row whose file is not named by the conversation', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, transcriptPath: join(root, 'openharness', 'renamed.jsonl') }],
     ['a row whose file is gone', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, transcriptPath: join(root, 'gone', `${sessionId}.jsonl`) }],
+    ['a row on its way to another home', { engine: 'claude', sessionId, transcriptPath: announced }, { ...row, launch: { state: 'ready', home: { home: root, transcriptPath: announced } } }],
     ['no row', { engine: 'claude', sessionId, transcriptPath: announced }, undefined],
     ['no announcement', { engine: 'claude', sessionId }, row],
     ['no conversation id', { engine: 'claude', transcriptPath: announced }, row],
