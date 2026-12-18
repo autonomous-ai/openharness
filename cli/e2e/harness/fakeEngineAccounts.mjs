@@ -266,5 +266,5 @@ async function codexDeviceLogin(home, accounts) {
     + 'Follow these steps to sign in with ChatGPT using device code authorization:\n\n'
     + `1. Open this link in your browser and sign in to your account\n   ${BLUE}https://auth.openai.com/codex/device${RESET}\n\n`
     + `2. Enter this one-time code ${GRAY}(expires in 15 minutes)${RESET}\n   ${BLUE}${letters(4)}-${letters(5)}${RESET}\n\n`
-    + `${GRAY}Continue only if you started this login in Codex. If a website or another person gave you this code, cancel.${RESET}\n\n`)
+    + `${GRAY}Continue only if you started this login in Codex. If a website or another person gave you this code, cancel.${RESET}\n`)
 }
