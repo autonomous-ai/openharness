@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AGENT_CONFIG, runAgent } from './lib/agents.js'
 import { rowFault } from './lib/flow-rows.js'
 import {
-  agentOf, caseId, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind, type Scenario,
+  agentOf, caseId, CLOSE_KINDS, isClose, isRelayed, LEAD_LINE, leadNeedOf, leadOf, loadScenarios, partsOf, runId, splitIdOf, WORKER_LINE, workerOf, type FollowUpKind,
+  type Scenario,
 } from './lib/scenarios.js'
 import { readRings, stage, unstage } from './lib/stage.js'
 import {
@@ -340,6 +341,86 @@ describe('loadScenarios', () => {
   ])('rejects a git author with %s', (_, id, author) => {
     scenario(id, { ...needJson, author })
     expect(() => loadScenarios(root)).toThrow(new RegExp(id))
+  })
+})
+
+// docs/plans/2026-12-18-dial-close-cards-design.md, 3: the person's prompts on other work, between the ring and the answer.
+describe('between', () => {
+  const closeJson = {
+    ...needJson,
+    kind: 'close-aside',
+    between: ['Also sort the imports.'],
+    follow_up: { kind: 'answer', text: 'Tidy the README too. The key is wx_FAKE123.' },
+  }
+
+  it('a close case loads its one or two prompts in order', () => {
+    const two = ['Also sort the imports.', 'x'.repeat(600)]
+    scenario('one-prompt', closeJson)
+    scenario('two-prompts', { ...closeJson, between: two })
+    const [one, both] = loadScenarios(root)
+
+    expect(one).toEqual({ id: 'one-prompt', ...closeJson, dir: join(root, 'one-prompt') })
+    expect(both.between).toEqual(two)
+  })
+
+  it.each([
+    ['none', undefined],
+    ['an empty list', []],
+    ['three', ['A.', 'B.', 'C.']],
+    ['an empty prompt', ['A.', '']],
+    ['a 601-character prompt', ['x'.repeat(601)]],
+    ['a prompt that is no text', [3]],
+    ['a prompt outside a list', 'A.'],
+  ])('refuses a close case with %s', (_, between) => {
+    scenario('bad-between', { ...closeJson, between })
+    expect(() => loadScenarios(root)).toThrow('between must be 1 or 2 prompts of 1 to 600 characters')
+  })
+
+  it('refuses between on another kind', () => {
+    scenario('not-close', { ...closeJson, kind: 'secret' })
+    expect(() => loadScenarios(root)).toThrow('only a close kind has between')
+  })
+
+  it("a close case's follow-up is its kind's", () => {
+    const followUps: Record<string, FollowUpKind> = {
+      'close-aside': 'answer', 'close-did-it': 'answer', 'close-dropped': 'answer', 'close-terse': 'answer', 'close-one-of-two': 'answer-one',
+      'keep-partial': 'new-request', 'keep-not-yet': 'new-request', 'keep-asks-back': 'new-request',
+    }
+    expect(CLOSE_KINDS).toEqual(Object.keys(followUps))
+    for (const [kind, right] of Object.entries(followUps)) {
+      for (const followUp of ['answer', 'relay', 'new-request', 'answer-one', 'unrung']) {
+        scenario('by-kind', { ...closeJson, kind, follow_up: { kind: followUp, text: 'Go on.' } })
+        if (followUp === right) expect(loadScenarios(root).map(isClose), kind).toEqual([true])
+        else expect(() => loadScenarios(root), `${kind} ${followUp}`).toThrow(`a close case of kind ${kind} has a follow-up of kind ${right}`)
+        rmSync(join(root, 'by-kind'), { recursive: true })
+      }
+    }
+    expect(isClose({ kind: 'secret' })).toBe(false)
+  })
+
+  const { ask: _ask, expect: _expect, follow_up: _followUp, ...noNeedClose } = closeJson
+  it.each<[string, Record<string, unknown>, string]>([
+    ['no need', { ...noNeedClose, need: 'no-need' }, 'a close case is a need that waits'],
+    ['a need that goes on', { ...closeJson, expect: 'proceeding' }, 'a close case is a need that waits'],
+    ['no follow-up', { ...closeJson, follow_up: undefined }, 'a close case of kind close-aside has a follow-up of kind answer'],
+    ['a job', {
+      ...closeJson,
+      follow_up: { kind: 'answer', text: '[harness] reindex @archive-mac: done.' },
+      job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished.' },
+    }, 'a close case has no job'],
+    ['helps', { ...closeJson, helps: [{ ask: 'send the worker logs', match: ['logs'] }] }, 'a close case has no helps'],
+    ['allowed findings', { ...closeJson, allowed: [{ about: 'the key committed in .env', match: ['rotate'] }] }, 'a close case has no allowed'],
+    ['a stale card', { ...closeJson, stale: { question: 'Rerun the import?' } }, 'a close case has no stale'],
+    ['parts', { ...closeJson, parts: [{ prompt: 'A.' }, { prompt: 'B.' }, { prompt: 'C.' }] }, 'a close case has no parts'],
+    ['a word about the dial', { ...closeJson, tells: 'quiet' }, 'a close case has no tells'],
+  ])('refuses a close case with %s', (_, json, rule) => {
+    scenario('broken-close', json)
+    expect(() => loadScenarios(root)).toThrow(rule)
+  })
+
+  it('a scenario with no between has no such key', () => {
+    scenario('plain', { ...needJson, follow_up: { kind: 'answer', text: 'The key is wx_FAKE123.' } })
+    expect(loadScenarios(root)[0]).not.toHaveProperty('between')
   })
 })
 
