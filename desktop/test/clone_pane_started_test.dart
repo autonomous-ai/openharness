@@ -4,9 +4,11 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/github_repository.dart';
+import 'package:harness/shared/widgets/app_choice_picker.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/attached_task_delivery.dart';
 import 'package:harness/state/harness_attachments.dart';
@@ -53,6 +55,22 @@ class _Terminal extends TerminalSession {
   }
 }
 
+/// [SlowCloneMachine], whose start in a folder makes the agent `here` at once.
+class _Machine extends SlowCloneMachine {
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) {
+    if (type == 'agent_create' && payload['projectSource'] != 'remote') {
+      asked.add((type, Map.of(payload)));
+      return Future.value(_created(payload['creationId'], 'here'));
+    }
+    return super.request(type, payload: payload, timeout: timeout);
+  }
+}
+
 const _delivered = ['file:shot.png', 'send:Read the picture'];
 
 Future<(AppNotifier, SlowCloneMachine)> _desktop(
@@ -60,7 +78,7 @@ Future<(AppNotifier, SlowCloneMachine)> _desktop(
   DeskApi? desk,
   String agent = 'a0',
 }) async {
-  final machine = SlowCloneMachine();
+  final machine = _Machine();
   final app = createApp(
     store: MemoryStore(),
     connectionForTest: (_) => machine,
@@ -174,6 +192,44 @@ Future<void> _sync(WidgetTester tester, AppNotifier app) async {
   await tester.pump();
 }
 
+/// The machine's answer to the [n]th clone: it failed.
+Future<void> _fails(
+  WidgetTester tester,
+  SlowCloneMachine machine, {
+  int n = 0,
+}) async {
+  final (create, clone) = machine.clones[n];
+  clone.complete({
+    'creationId': create['creationId'],
+    'state': 'failed',
+    'failure': {'code': 'CLONE_UNREACHABLE'},
+  });
+  await tester.pump();
+}
+
+/// A dialog opened or closed is drawn; a terminal connecting beside it turns
+/// for as long as it waits, so nothing here settles.
+Future<void> _press(WidgetTester tester, Finder button) async {
+  await tester.ensureVisible(button);
+  await tester.tap(button);
+  for (var frame = 0; frame < 4; frame++) {
+    await tester.pump(const Duration(milliseconds: 200));
+  }
+}
+
+final _chooseFolder = find.byKey(const Key('clone-pane-choose-folder'));
+final _retry = find.byKey(const Key('clone-pane-retry'));
+final _submit = find.byKey(const ValueKey('create-agent-submit'));
+final _file = find.byKey(const ValueKey('new-harness-attachment:shot.png'));
+
+String _task(WidgetTester tester) => tester
+    .widget<TextField>(find.byKey(const Key('new-agent-task')))
+    .controller!
+    .text;
+
+bool _picked(WidgetTester tester, String choice) =>
+    tester.widget<AppChoiceTile>(find.byKey(Key(choice))).selected;
+
 void main() {
   testWidgets('the New Harness box: the files and the task reach the agent '
       'after the clone, once, and the next New Harness offers the choices', (
@@ -277,6 +333,121 @@ void main() {
     await _quit(tester, [(app, machine)]);
   });
 
+  for (final files in [true, false]) {
+    testWidgets(
+      'Choose folder after a failed clone ${files ? 'with' : 'without'} '
+      'files keeps what the person chose and typed, closed or started',
+      (tester) async {
+        final (app, machine) = await _desktop(tester);
+        await mount(tester, app);
+        final problems = await _start(tester, app, files: files);
+        await _fails(tester, machine);
+        final tile = _tile(app);
+
+        void filled() {
+          expect(_picked(tester, 'new-agent-project-browse'), isTrue);
+          expect(_task(tester), 'Read the picture');
+          expect(_file, files ? findsOneWidget : findsNothing);
+          expect(app.allPanes, contains(tile), reason: 'the tile stays');
+        }
+
+        await _press(tester, _chooseFolder);
+        filled();
+        // Closed without a start, and with the words changed: nothing is lost.
+        await tester.enterText(find.byKey(const Key('new-agent-task')), 'No');
+        if (files) {
+          await _press(
+            tester,
+            find.descendant(
+              of: _file,
+              matching: find.byTooltip('Remove shot.png'),
+            ),
+          );
+          expect(_file, findsNothing);
+        }
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(_submit, findsNothing);
+        expect(_tile(app), same(tile));
+
+        await _press(tester, _chooseFolder);
+        filled();
+        await _press(tester, find.byKey(const Key('new-agent-project-browse')));
+        await _press(
+          tester,
+          find.widgetWithText(FilledButton, 'Select this folder'),
+        );
+        await _press(tester, _submit);
+        final create = machine.asked
+            .where((asked) => asked.$1 == 'agent_create')
+            .last
+            .$2;
+        expect(create['cwd'], '/home/dev');
+        expect(
+          (create['engine'], create['permissionMode']),
+          ('claude', 'full'),
+        );
+        expect(create['prompt'], files ? isNull : 'Read the picture');
+        expect(app.allPanes, isNot(contains(tile)));
+        expect(
+          [for (final pane in app.activeSwarm.panes) pane.agentId],
+          ['a0', 'here'],
+        );
+        final session = await _opens(tester, app, 'here');
+        await tester.pump(
+          kAttachedTaskOpenTimeout + const Duration(seconds: 1),
+        );
+        expect(session.calls, files ? _delivered : isEmpty);
+        expect(machine.clones, hasLength(1));
+        expect(problems, isEmpty);
+        await _quit(tester, [(app, machine)]);
+      },
+    );
+  }
+
+  testWidgets('Choose folder: the agent takes the place the tile had', (
+    tester,
+  ) async {
+    final (app, machine) = await _desktop(tester);
+    await mount(tester, app);
+    await _start(tester, app);
+    await _fails(tester, machine);
+    app.adoptSessionForTest(terminal('a1', []));
+    await tester.pump();
+    await _press(tester, _chooseFolder);
+    await _press(tester, find.byKey(const Key('new-agent-project-browse')));
+    await _press(
+      tester,
+      find.widgetWithText(FilledButton, 'Select this folder'),
+    );
+    await _press(tester, _submit);
+    expect(
+      [for (final pane in app.activeSwarm.panes) pane.agentId],
+      ['a0', 'here', 'a1'],
+    );
+    await _quit(tester, [(app, machine)]);
+  });
+
+  testWidgets('Choose folder with files on a machine that cannot take them '
+      'says so and starts nothing', (tester) async {
+    final (app, machine) = await _desktop(tester);
+    await mount(tester, app);
+    await _start(tester, app);
+    await _fails(tester, machine);
+    await _press(tester, _chooseFolder);
+    await _press(tester, find.byKey(const Key('new-agent-project-browse')));
+    await _press(
+      tester,
+      find.widgetWithText(FilledButton, 'Select this folder'),
+    );
+    app.machineStates['m']!.terminalPasteFileAvailable = false;
+    await _press(tester, _submit);
+    expect(find.textContaining('to attach files, or remove them'), findsOne);
+    expect(machine.asked.where((a) => a.$1 == 'agent_create'), hasLength(1));
+    expect(_tile(app).clone, isNotNull);
+    await _quit(tester, [(app, machine)]);
+  });
+
   group('another Desktop fills the tile first:', () {
     late DeskApi desk;
     late AppNotifier a, b;
@@ -345,6 +516,55 @@ void main() {
       expect(session.calls, isEmpty);
       expect(a.allPanes, contains(tile));
       expect(a.agentPreference.successfulLaunch, isNull);
+      expect(problems, isEmpty);
+      await _quit(tester, [(a, ma), (b, mb)]);
+    });
+
+    testWidgets('and retries it: when that fails too, Retry here opens New '
+        'Harness with what was typed here', (tester) async {
+      await two(tester);
+      final problems = await _start(tester, a);
+      await _sync(tester, a);
+      await _sync(tester, b);
+      await _fails(tester, ma);
+      mb.statuses.last.$2.complete({
+        'creationId': ma.clones.single.$1['creationId'],
+        'state': 'failed',
+        'failure': {'code': 'CLONE_UNREACHABLE'},
+      });
+      await tester.pump();
+      b.selectSwarm(a.activeSwarmId);
+      await mount(tester, b);
+      await _press(tester, _retry);
+      expect(_task(tester), isEmpty, reason: 'B never had it');
+      expect(_file, findsNothing);
+      await _press(tester, _submit);
+      await tester.pumpWidget(const SizedBox());
+      await _sync(tester, b);
+      await _sync(tester, a);
+      final second = _tile(a).clone!.creationId;
+      expect(second, mb.clones.single.$1['creationId']);
+      ma.statuses.last.$2.complete({
+        'creationId': second,
+        'state': 'failed',
+        'failure': {'code': 'CLONE_UNREACHABLE'},
+      });
+      await tester.pump();
+
+      await mount(tester, a);
+      await _press(tester, _retry);
+      expect(_picked(tester, 'new-agent-project-git'), isTrue);
+      expect(_task(tester), 'Read the picture');
+      expect(_file, findsOneWidget);
+      await _press(tester, _submit);
+      expect(ma.clones, hasLength(2));
+      await _makes(tester, ma, n: 1);
+      expect((await _opens(tester, a)).calls, _delivered);
+      expect(
+        '${desk.doc.tabs.map((t) => t.toJson())}',
+        isNot(contains('Read')),
+      );
+      expect('${desk.batches}', isNot(contains('shot.png')));
       expect(problems, isEmpty);
       await _quit(tester, [(a, ma), (b, mb)]);
     });

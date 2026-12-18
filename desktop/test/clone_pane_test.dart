@@ -517,7 +517,7 @@ void main() {
 
       await tester.tap(find.byKey(const Key('clone-pane-choose-folder')));
       await tester.pumpAndSettle();
-      expect(app.panes, isNot(contains(tile)));
+      expect(app.panes, contains(tile), reason: 'it stays until a start');
       expect(find.byKey(const ValueKey('create-agent-submit')), findsOneWidget);
       expect(
         tester
@@ -565,7 +565,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('clone-pane-choose-folder')));
     await tester.pumpAndSettle();
-    expect(app.panes, isNot(contains(tile)));
+    expect(app.panes, contains(tile), reason: 'it stays until a start');
 
     // The folder that is there already, from the machine's own folders.
     final browse = find.byKey(const Key('new-agent-project-browse'));
@@ -746,7 +746,7 @@ Future<void> _clickThrough(
   );
   await tester.tap(find.byKey(const Key('clone-pane-choose-folder')));
   await tester.pumpAndSettle();
-  expect(app.panes, isNot(contains(second)));
+  expect(app.panes, contains(second), reason: 'it stays until a start');
   expect(
     tester
         .widget<AppChoiceTile>(
@@ -756,6 +756,9 @@ Future<void> _clickThrough(
     isTrue,
   );
   await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+  await tester.pumpAndSettle();
+  expect(app.panes, contains(second));
+  await app.closePane(second.id);
   await tester.pumpAndSettle();
 
   // A third start: GitHub is out of reach, so the line says so; Retry, and
