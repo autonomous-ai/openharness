@@ -135,7 +135,7 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 /** Not a failure: the caller may not do this. It should not retry; it tells the person or does the work itself.
  *  `TELL_OFF` and `NOT_RUNNING` are `harness tell`'s and `REPLY_OFF` is `harness reply`'s: retried, they are refused
  *  the same. `NOT_IDLE` is not among them: once the harness has finished, the reply is taken. */
-export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
+export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TAB_SHARED', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY'])
 
 /** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */

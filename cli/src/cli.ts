@@ -2876,6 +2876,8 @@ import { ensureDaemonForProgram } from './lib/programDaemon.js'
 import { agentOrigin, closeCommand, deleteCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
 import { agentsHelp, helpFor } from './agentClient/help.js'
 import { openUrlCommand } from './agentClient/openUrl.js'
+import { deskDoor } from './agentClient/deskTab.js'
+import { whereFor } from './agentClient/daemon.js'
 import { harnessRunner, mcpCommand } from './agentClient/mcp.js'
 import { settingsCommand } from './agentClient/settings.js'
 import { mcpServersCommand } from './agentClient/mcpServers.js'
@@ -3119,6 +3121,7 @@ switch (cmd) {
       output: (line) => console.log(line),
       error: (line) => console.error(line),
       origin: () => agentOrigin(),
+      desk: () => deskDoor(whereFor(sendPane(process.env))),
     }).then((code) => { process.exitCode = code }).catch(onError)
     break
   case 'ensure': {
@@ -3136,6 +3139,7 @@ switch (cmd) {
           daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
           connect: (url, headers) => new NewCommandSocket(url, { headers }),
           output: (line) => lines.push(line), error: (line) => lines.push(line),
+          desk: () => deskDoor(whereFor(sendPane(process.env))),
         })
         return { code, lines }
       },
