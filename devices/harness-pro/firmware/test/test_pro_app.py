@@ -4494,6 +4494,23 @@ static void asks_count_failures(void) {
           !strcmp(LOGS.line[2], "W: ask: failed (no answer)"));
 }
 
+// The link going down while an ask waits for its answer counts it as failed, with its own warning and no id, once;
+// a drop with no ask out counts none.
+static void asks_link_drop_counts(void) {
+    asks_open_on_a1();
+    tap(POD_A_ASK, 1);
+    CHECK(AK.n == 1 && top() == POD_V_TALK && U.nav.sending);
+    pro_app_link(false, NULL);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(LOCK_DEPTH == 0 && m.asks_failed == 1 && m.asks_needs == 1);
+    CHECK(LOGS.n == 1 && !strcmp(LOGS.line[0], "W: ask: failed (link)"));
+    pro_app_link(true, "mac");
+    pro_app_link(false, NULL);
+    pro_app_field_measures(&m);
+    CHECK(m.asks_failed == 1 && LOGS.n == 1);
+}
+
 // No ask while a voice is out: a sent voice whose screen went (POD_SENT_WAIT_MS) still waits for its result, and the pet
 // takes no hold until that comes, so the voice's result is never over an ask's screen. Its result, an error too, offers
 // the hold again.
@@ -4792,7 +4809,8 @@ int main(int argc, char **argv) {
         {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
         {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
         {"no_ask_while_a_voice_waits", no_ask_while_a_voice_waits},
-        {"asks_follow_the_voice_gate", asks_follow_the_voice_gate}, {"asks_count_failures", asks_count_failures},
+        {"asks_follow_the_voice_gate", asks_follow_the_voice_gate},
+        {"asks_link_drop_counts", asks_link_drop_counts}, {"asks_count_failures", asks_count_failures},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first

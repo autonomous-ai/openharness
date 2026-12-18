@@ -4650,8 +4650,8 @@ static void asks_elsewhere_only_closes(void) {
     CHECK(tap_(tx, ty, t + 600).fx == POD_FX_NONE && top()->view == POD_V_INBOX);
 }
 
-// The link drops while the ask's sending screen waits for its answer: Home, the ask forgotten, and no "Not sent" when
-// its answer time runs out, nor for an answer of the last link.
+// The link drops while the ask's sending screen waits for its answer: Home, the ask forgotten and counted as failed once,
+// and no "Not sent" when its answer time runs out, nor for an answer of the last link. A drop with no ask out counts none.
 static void asks_link_drop_forgets(void) {
     const uint32_t t = asks_opened(1);
     const pod_hit_t *st = find_arg(POD_A_ASK, 0);
@@ -4659,11 +4659,14 @@ static void asks_link_drop_forgets(void) {
     const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
     pod_ui_link(&U, false);
     CHECK(U.nav.depth == 1 && top()->view == POD_V_TABS && !pod_ui_talking(&U) && !U.ask_out[0]);
+    CHECK(U.asks_failed == 1);
     pod_ui_clock_tick(&U, due);
-    CHECK(!U.notice_on && U.asks_failed == 0);
+    CHECK(!U.notice_on && U.asks_failed == 1);
     pod_ui_link(&U, true);
     pod_ui_ask_done(&U, "a2", "status", false, due + 100);
-    CHECK(!U.notice_on && U.asks_failed == 0 && top()->view == POD_V_TABS);
+    CHECK(!U.notice_on && U.asks_failed == 1 && top()->view == POD_V_TABS);
+    pod_ui_link(&U, false);
+    CHECK(U.asks_failed == 1);
 }
 
 // Five seconds with no finger on the glass close the two, and the clock wakes for it.
