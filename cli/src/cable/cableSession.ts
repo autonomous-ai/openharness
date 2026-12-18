@@ -3179,7 +3179,8 @@ export class CableSession {
    *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken: a double tap types it once.
    *  Refused before that welcome, from a dial not told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it
-   *  is answered nothing, as the dial asked nothing this session reads. Each is counted by the host with no id: never the agent, its name or the words. */
+   *  is answered nothing, as the dial asked nothing this session reads. A port closed while it is on its way is answered
+   *  nothing either, as form and Clarify are: a dial plugged in again asked nothing. Each is counted by the host with no id: never the agent, its name or the words. */
   private async ask(msg: Message): Promise<void> {
     const { agentId, ask } = msg
     const kind = ask === 'status' || ask === 'needs' ? ask : undefined
@@ -3190,6 +3191,7 @@ export class CableSession {
     }
     const now = performance.now()
     for (const [id, at] of this.askedAt) if (now - at >= ASK_REPEAT_MS) this.askedAt.delete(id)
+    const link = this.link
     let ok = false
     if (this.lastRing.some((a) => a.id === agentId) && !this.askedAt.has(agentId)) {
       this.askedAt.set(agentId, now)
@@ -3199,7 +3201,7 @@ export class CableSession {
       } catch (error) { this.log(`cable: ask → failed · ${errorKind(error)}`) }
     }
     this.host.asked?.(kind, ok ? 'sent' : 'refused')
-    await this.send({ t: 'ask.done', agentId, ask: kind, ok })
+    if (this.link === link) await this.send({ t: 'ask.done', agentId, ask: kind, ok })
   }
 
   /** The presses refused as too fast at [now], by [asks], are answered once, with the dial's rows, when their second ends
