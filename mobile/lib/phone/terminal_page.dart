@@ -104,6 +104,10 @@ import 'voice_input_controller.dart';
 bool showsAsChat(Agent? agent) =>
     agent != null && agent.engine != null && agent.engine != 'terminal';
 
+/// The engines another account's agent shows as chat for: the owner's Share reads only their turns, and refuses the
+/// rest (#5676).
+const _sharedChatEngines = {'claude', 'codex'};
+
 /// The chip in Chat UI's composer: the engine as people know it, then the model and effort the daemon saw it running
 /// (`Claude Opus 5.5 · Medium`) — read the way the desktop reads it — or the grid model it was moved to.
 ///
@@ -1774,8 +1778,13 @@ class _TerminalPageState extends State<TerminalPage>
         .where((a) => a.id == widget.agentId)
         .firstOrNull;
     // No session is no reason for a terminal: an agent nobody has talked to yet shows an empty chat.
-    return showsAsChat(agent);
+    return _chatFor(agent);
   }
+
+  /// Whether [agent] can show as chat here: another account's only for an engine its owner's Share reads.
+  bool _chatFor(Agent? agent) =>
+      showsAsChat(agent) &&
+      (!_shared || _sharedChatEngines.contains(agent!.engine));
 
   void _setShowsChat(bool chat) => unawaited(
     chatViewStore.setShowsChat(widget.machineId, widget.agentId, chat),
@@ -4053,7 +4062,7 @@ class _TerminalPageState extends State<TerminalPage>
           label: 'Show terminal',
           onTap: () => _setShowsChat(false),
         )
-      else if (showsAsChat(agent))
+      else if (_chatFor(agent))
         PhoneSheetAction(
           icon: LucideIcons.messagesSquare300,
           label: 'Show chat',
