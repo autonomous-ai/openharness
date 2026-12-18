@@ -3842,8 +3842,12 @@ class _TerminalPageState extends State<TerminalPage>
                     // ⚠️ No `[42/1380]` at the top right while reading back, by the owner's
                     // call (2026-09-27): "we don't need the scrolling indicator". The history
                     // scrolls like any list; scrolling down is the way back to the stream.
-                    // The line above the mic: what is going on, in a few words — see [_statusLine].
-                    if (!_ownsInput && _find == null && chat == null)
+                    // The line above the mic: what is going on, in a few words — see [_statusLine]. Not over a chat, nor
+                    // over what stands in a shared one's place.
+                    if (!_ownsInput &&
+                        _find == null &&
+                        chat == null &&
+                        sharedChatCover == null)
                       Positioned(
                         left: 0,
                         right: 0,
