@@ -10,7 +10,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/shared/widgets/app_choice_picker.dart';
 import 'package:harness/widgets/agent_drag.dart' show PaneCloseButton;
+import 'package:harness/widgets/agent_picker.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -353,6 +355,108 @@ void main() {
       expect(cancels(), isEmpty);
       expect(app.panes, isNot(contains(tile)));
       expect(app.cloneFollow(tile.id), isNull);
+    });
+  });
+
+  group('a failed clone', () {
+    late _SlowCloneMachine machine;
+    late AppNotifier app;
+
+    Future<TerminalPane> failed(
+      WidgetTester tester,
+      Map<String, dynamic> failure,
+    ) async {
+      machine = _SlowCloneMachine();
+      app = createApp(connectionForTest: (_) => machine);
+      app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _startFromRepository(tester);
+      final (payload, clone) = machine.clones.single;
+      clone.complete({
+        'creationId': payload['creationId'],
+        'state': 'failed',
+        'failure': failure,
+      });
+      await tester.pump();
+      return app.panes.singleWhere((pane) => pane.clone != null);
+    }
+
+    testWidgets('shows its line; Retry fills the same tile', (tester) async {
+      final tile = await failed(tester, {
+        'code': 'CLONE_FAILED',
+        'detail': 'Could not access this repository.',
+        'access': 'denied',
+      });
+      expect(
+        find.text('No access to owner/big-repo on Test host.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('clone-pane-cancel')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('clone-pane-retry')));
+      await tester.pump();
+      expect(machine.clones, hasLength(2));
+      final first = machine.clones.first.$1, second = machine.clones.last.$1;
+      expect(second['creationId'], isNot(first['creationId']));
+      expect(second['engine'], first['engine']);
+      expect(second['repositoryUrl'], first['repositoryUrl']);
+      expect(find.textContaining('No access'), findsNothing);
+      expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
+
+      machine.clones.last.$2.complete({
+        'creationId': second['creationId'],
+        'state': 'created',
+        'agent': {
+          'id': 'big',
+          'name': 'big-repo',
+          'engine': first['engine'],
+          'terminalAvailable': true,
+        },
+      });
+      await tester.pump();
+      await tester.pump();
+      expect(tile.agentId, 'big');
+      expect(app.panes.where((pane) => pane.id == tile.id).single, same(tile));
+    });
+
+    testWidgets('Choose folder opens New Harness on the folder choice', (
+      tester,
+    ) async {
+      final tile = await failed(tester, {'code': 'CLONE_UNREACHABLE'});
+      expect(
+        find.text(
+          'Could not reach GitHub from Test host. Check the connection, '
+          'then retry.',
+        ),
+        findsOneWidget,
+      );
+      final engine = machine.clones.single.$1['engine'];
+
+      await tester.tap(find.byKey(const Key('clone-pane-choose-folder')));
+      await tester.pumpAndSettle();
+      expect(app.panes, isNot(contains(tile)));
+      expect(find.byKey(const ValueKey('create-agent-submit')), findsOneWidget);
+      expect(
+        tester
+            .widget<AppChoiceTile>(
+              find.byKey(const Key('new-agent-project-browse')),
+            )
+            .selected,
+        isTrue,
+      );
+      expect(
+        tester
+            .widget<AgentPicker>(
+              find.byKey(const Key('new-agent-agent-picker')),
+            )
+            .value,
+        engine,
+      );
     });
   });
 }
