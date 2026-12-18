@@ -2169,6 +2169,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     } : {}),
     ...discovery,
     onTitles: syncTerminalTitles,
+    // A Windows guest's own host (`guestBackendFor`, below) is the coordinator's, never discovery's: each pass reads its
+    // panes' titles alone, as the 5 s title timer did before #5674.
+    titleHosts: () => terminals.instances().filter((host) => !terminalBackends.includes(host)),
     onReconciled: (agents) => {
       gridAssignments.observe(agents)
       if (ptyDrain) {
@@ -3185,6 +3188,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
         return null
       }
       terminals.addBackend(backend)
+      // As the owner's hosts: a title its pane sets is read within the activity period, not at the 30 s backstop.
+      backend.onPaneEvent = () => agentReconciler.activity()
       return backend
     })()
     guestHosts.set(user, reached)

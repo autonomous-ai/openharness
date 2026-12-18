@@ -91,6 +91,11 @@ export interface TerminalAgentReconcilerDeps {
    * telling said. A title is worth working out again only there. One that throws is told the same panes changed again.
    */
   onTitles?: (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>) => void | Promise<void>
+  /**
+   * Hosts whose panes' titles a pass reads and tells with its own, but whose panes it never discovers: a Windows guest's
+   * own host, which the coordinator routes (lib/windows/guestHostBackend.ts). One that cannot answer tells none.
+   */
+  titleHosts?: () => readonly TerminalBackend[]
 }
 
 /**
@@ -429,10 +434,11 @@ export class TerminalAgentReconciler {
     }
   }
 
-  /** Tells `onTitles` the titles of the panes this pass listed ([roots]), and which changed since the last telling
-   *  (`toldTitles`). */
-  private async tellTitles(roots: readonly TerminalRootObservation[]): Promise<void> {
+  /** Tells `onTitles` the titles of the panes this pass listed ([listed]) and the `titleHosts`' panes, and which changed
+   *  since the last telling (`toldTitles`). */
+  private async tellTitles(listed: readonly TerminalRootObservation[]): Promise<void> {
     if (!this.deps.onTitles) return
+    const roots = [...listed, ...await this.titleHostRoots()]
     const owners = new Map<string, RegisteredSession>()
     for (const row of this.deps.current()) for (const runtime of row.runtimes) owners.set(terminalRouteKey(runtime), row)
     const titles = new Map<string, string>()
@@ -453,6 +459,13 @@ export class TerminalAgentReconciler {
       // By its kind: its words may quote a path or a title.
       console.error(`[terminal-title] sync failed · ${errorKind(error)}`)
     }
+  }
+
+  /** The panes of the `titleHosts`, read for their titles alone: a host that did not answer lists none. */
+  private async titleHostRoots(): Promise<TerminalRootObservation[]> {
+    const listings = await Promise.all((this.deps.titleHosts?.() ?? []).map((host) =>
+      host.inventory().catch(() => ({ state: 'unavailable' as const, reason: 'inventory failed' }))))
+    return listings.flatMap((listing) => listing.state === 'available' ? listing.roots : [])
   }
 
   /** One pass. True when the next should come soon: it counted a miss short of [MISS_LIMIT], which the next confirms,
