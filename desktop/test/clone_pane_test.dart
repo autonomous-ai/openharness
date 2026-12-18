@@ -1,7 +1,6 @@
 // A large repository clones in its own pane, and the Desktop never locks
 // (#5664): Start closes New Harness at once, the new pane says it is cloning
 // with Cancel, and the rest of the app is used while the machine clones.
-import 'dart:convert';
 
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
@@ -19,7 +18,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'support/slow_clone_machine.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount, terminal;
-import 'swarm_state_test.dart' show MemoryStore, createApp;
+import 'swarm_state_test.dart' show createApp;
 
 void main() {
   testWidgets(
@@ -515,141 +514,6 @@ void main() {
       (asked) => asked.$1 == 'agent_create' && asked.$2['cwd'] == '/home/dev',
     );
     expect(started, hasLength(1));
-  });
-
-  testWidgets('a restart restores the tile and follows it', (tester) async {
-    // The app the person quit while it cloned.
-    final store = MemoryStore();
-    final first = SlowCloneMachine();
-    final before = createApp(store: store, connectionForTest: (_) => first);
-    await before.restorePaneLayoutForTest();
-    before.adoptSessionForTest(terminal('a0', []));
-    await mount(tester, before);
-    await startFromRepository(tester);
-    final creationId = first.clones.single.$1['creationId'];
-    final engine = first.clones.single.$1['engine'];
-    final index = before.panes.indexWhere((pane) => pane.clone != null);
-    await tester.pumpWidget(const SizedBox());
-    first.endClones();
-    before.dispose();
-    await tester.pump();
-
-    // The app opens again: the tile is where it was, and asks how the start
-    // went rather than starting it again.
-    final machine = SlowCloneMachine();
-    final app = createApp(store: store, connectionForTest: (_) => machine);
-    addTearDown(() async {
-      machine.endClones();
-      await tester.pumpWidget(const SizedBox());
-      app.dispose();
-    });
-    await app.restorePaneLayoutForTest();
-    await mount(tester, app);
-    await tester.pump();
-    final tile = app.panes.singleWhere((pane) => pane.clone != null);
-    expect(app.panes.indexOf(tile), index);
-    expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
-    expect(machine.clones, isEmpty);
-    expect(machine.statuses.single.$1, {'creationId': creationId});
-
-    // The machine no longer knows it: Retry starts it again from what the
-    // record kept.
-    machine.statuses.single.$2.complete({
-      'creationId': creationId,
-      'state': 'missing',
-    });
-    await tester.pump();
-    expect(find.text('This start is no longer on Test host.'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('clone-pane-retry')));
-    await tester.pump();
-    final retried = machine.clones.single.$1;
-    expect(retried['engine'], engine);
-    expect(retried['projectSource'], 'remote');
-    expect(retried['repositoryUrl'], 'owner/big-repo');
-    expect(retried['creationId'], isNot(creationId));
-
-    // Its agent fills the same tile, and the record goes.
-    machine.clones.single.$2.complete({
-      'creationId': retried['creationId'],
-      'state': 'created',
-      'agent': {
-        'id': 'big',
-        'name': 'big-repo',
-        'engine': 'codex',
-        'terminalAvailable': true,
-      },
-    });
-    await tester.pump();
-    await tester.pump();
-    expect(tile.agentId, 'big');
-    expect(jsonDecode(store.values['clone_panes_v1']!), isEmpty);
-  });
-
-  testWidgets('a restored tile whose agent was made is filled by it', (
-    tester,
-  ) async {
-    final store = MemoryStore();
-    store.values['swarm_layout_v1'] = jsonEncode({
-      'version': 1,
-      'activeId': 'swarm-1',
-      'swarms': [
-        {
-          'id': 'swarm-1',
-          'name': 'Tab',
-          'panes': [
-            {'machineId': 'm', 'agentId': 'a0'},
-          ],
-        },
-      ],
-    });
-    store.values['clone_panes_v1'] = jsonEncode([
-      {
-        'machineId': 'm',
-        'swarmId': 'swarm-1',
-        'index': 0,
-        'creationId': 'c1',
-        'repository': 'owner/big-repo',
-        'engine': 'codex',
-      },
-      // A tab that is not on the desk any more takes its record with it.
-      {
-        'machineId': 'm',
-        'swarmId': 'swarm-gone',
-        'index': 0,
-        'creationId': 'c2',
-        'repository': 'owner/other',
-        'engine': 'codex',
-      },
-    ]);
-    final machine = SlowCloneMachine();
-    final app = createApp(store: store, connectionForTest: (_) => machine);
-    addTearDown(() async {
-      machine.endClones();
-      await tester.pumpWidget(const SizedBox());
-      app.dispose();
-    });
-    await app.restorePaneLayoutForTest();
-    await mount(tester, app);
-    await tester.pump();
-    expect(app.panes.map((pane) => pane.clone?.repository), [
-      'owner/big-repo',
-      null,
-    ]);
-    final tile = app.panes.first;
-    machine.statuses.single.$2.complete({
-      'creationId': 'c1',
-      'state': 'created',
-      'agent': {
-        'id': 'big',
-        'name': 'big-repo',
-        'engine': 'codex',
-        'terminalAvailable': true,
-      },
-    });
-    await tester.pump();
-    await tester.pump();
-    expect(tile.agentId, 'big');
-    expect(app.panes.first, same(tile));
   });
 
   for (final thisComputer in [false, true]) {

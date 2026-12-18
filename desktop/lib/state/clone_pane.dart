@@ -40,7 +40,13 @@ class ClonePane {
     this.split,
     this.placement,
     this.attempt = 1,
+    this.startedHere = false,
   });
+
+  /// This window pressed Start: it announces and counts what the start made.
+  /// False for a tile from the desk, started on another computer or before
+  /// a restart.
+  final bool startedHere;
 
   final String machineId;
 

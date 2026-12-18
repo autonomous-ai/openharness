@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../core/github_repository.dart';
 import '../core/harness_file_store.dart';
 import '../core/local_key_value_store.dart';
 import 'desk_sync.dart' show deskMaxPanes;
@@ -39,51 +38,8 @@ class PaneLayoutStore {
   /// and this is only the window's choice of which of those tabs to draw.
   static const machineProfileKey = 'machine_profile_v1';
 
-  /// The clone tiles (#5664), apart from the desk: a tile with no agent yet
-  /// is this computer's to follow, never synced, and an older build that
-  /// reads the layout key never sees one.
-  static const _clonePanesKey = 'clone_panes_v1';
-
   final LocalKeyValueStore _storage;
   LocalKeyValueStore get storage => _storage;
-  Future<void> _cloneSave = Future<void>.value();
-
-  /// The clone tiles saved last, malformed entries dropped, at most
-  /// [deskMaxPanes] per tab. A file that cannot be read is no tiles.
-  Future<List<ClonePaneRecord>> loadClonePanes() async {
-    try {
-      final raw = await _storage.read(_clonePanesKey);
-      if (raw == null || raw.isEmpty) return const [];
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const [];
-      final records = <ClonePaneRecord>[];
-      final perTab = <String, int>{};
-      for (final item in decoded) {
-        final record = ClonePaneRecord.fromJson(item);
-        if (record == null) continue;
-        final count = perTab[record.swarmId] ?? 0;
-        if (count == deskMaxPanes) continue;
-        perTab[record.swarmId] = count + 1;
-        records.add(record);
-      }
-      return records;
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  /// Saved in order: a later list never lands under an earlier one.
-  Future<void> saveClonePanes(List<ClonePaneRecord> records) {
-    final snapshot = jsonEncode([for (final r in records) r.toJson()]);
-    return _cloneSave = _cloneSave.then((_) async {
-      try {
-        await _storage.write(_clonePanesKey, snapshot);
-      } catch (_) {
-        // Kept for this run: the tile is on screen and followed either way.
-      }
-    });
-  }
-
   String? _pendingSwarmSnapshot;
   Completer<void>? _swarmSave;
 
@@ -359,79 +315,4 @@ class PaneLayoutStore {
       // The choice still applies for this run.
     }
   }
-}
-
-/// One clone tile as a restart needs it: where it was and which start it
-/// follows. No address and no task: [repository] is `owner/name`, which a
-/// Retry after a restart sends with [engine] alone.
-class ClonePaneRecord {
-  const ClonePaneRecord({
-    required this.machineId,
-    required this.swarmId,
-    required this.index,
-    required this.creationId,
-    required this.repository,
-    required this.engine,
-  });
-
-  final String machineId, swarmId, creationId, repository, engine;
-
-  /// The tile's place in its tab.
-  final int index;
-
-  Map<String, Object> toJson() => {
-    'machineId': machineId,
-    'swarmId': swarmId,
-    'index': index,
-    'creationId': creationId,
-    'repository': repository,
-    'engine': engine,
-  };
-
-  static ClonePaneRecord? fromJson(Object? raw) {
-    if (raw is! Map) return null;
-    String? text(String key, int max) => switch (raw[key]) {
-      final String value when value.isNotEmpty && value.length <= max => value,
-      _ => null,
-    };
-    final machineId = text('machineId', 256),
-        swarmId = text('swarmId', 256),
-        creationId = text('creationId', 128),
-        repository = text('repository', 200),
-        engine = text('engine', 128);
-    final index = raw['index'];
-    if (machineId == null ||
-        swarmId == null ||
-        creationId == null ||
-        repository == null ||
-        engine == null ||
-        index is! int ||
-        index < 0 ||
-        index >= deskMaxPanes ||
-        GitHubRepository.parse(repository)?.slug != repository) {
-      return null;
-    }
-    return ClonePaneRecord(
-      machineId: machineId,
-      swarmId: swarmId,
-      index: index,
-      creationId: creationId,
-      repository: repository,
-      engine: engine,
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is ClonePaneRecord &&
-      other.machineId == machineId &&
-      other.swarmId == swarmId &&
-      other.index == index &&
-      other.creationId == creationId &&
-      other.repository == repository &&
-      other.engine == engine;
-
-  @override
-  int get hashCode =>
-      Object.hash(machineId, swarmId, index, creationId, repository, engine);
 }

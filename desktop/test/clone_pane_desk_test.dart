@@ -45,7 +45,8 @@ TerminalPane? _cloneTile(AppNotifier app, String tabId) => app.swarms
     .where((pane) => pane.clone != null)
     .firstOrNull;
 
-String _creationId(int n) => 'c$n'.padRight(32, '0');
+String _creationId(int n) =>
+    'c${n.toString().padLeft(4, '0')}'.padRight(32, 'x');
 
 void main() {
   testWidgets('A starts a clone; B shows its tile in that tab without focus; '

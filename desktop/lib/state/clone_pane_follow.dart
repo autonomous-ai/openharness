@@ -77,11 +77,25 @@ class ClonePaneFollow extends ChangeNotifier {
 
   bool _current(int epoch) => !_disposed && epoch == _epoch;
 
-  void start() => unawaited(_create(_epoch));
+  void start() {
+    _started = true;
+    unawaited(_create(_epoch));
+  }
 
-  /// Follows a start made before the app restarted: asks how it went rather
-  /// than starting it again.
-  void resume() => unawaited(_status(_epoch));
+  /// Follows a start made elsewhere (another computer, or before the app
+  /// restarted): asks how it went rather than starting it again.
+  void resume() {
+    _started = true;
+    unawaited(_status(_epoch));
+  }
+
+  /// Whether it asks the machine anything now or later: started, and its
+  /// start not ended. What a screen's bound on its follows counts.
+  bool get following => _started && !_disposed && !_settled && failure == null;
+  bool _started = false;
+
+  /// Not asked about yet: past its window's bound, until a follow ends.
+  bool get waiting => !_started && !_disposed;
 
   /// Starts again after a failure, in the same tile: a new start
   /// ([creationId]) with the same choices.
