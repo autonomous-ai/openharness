@@ -1,6 +1,6 @@
 # Codex fixtures
 
-## Screens that wait (#5623)
+## Screens that wait (#5623, #5653)
 
 The Codex screens Harness reads, this item's and those it read before; not every Codex source (the gate's
 `screen-sources-<version>.json` lists those). The reader is `../screen.ts` with the kit's parsers, and the specs are
@@ -28,7 +28,10 @@ a cut title still reads.
 | Model migration (`model_migration.rs`) | `model` | `Switch model?` | `model-migration-0.178.0-*` | launch (gap) |
 | Model migration, required (same) | `model` | `Switch model?` | `model-migration-required-*` | launch (gap) |
 | Rate-limit nudge (`chatwidget/rate_limits.rs`) | `model` | `Switch model?` | `rate-limit-nudge-*` | after a turn |
-| Workspace-owner nudge (same) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
+| Workspace-owner nudge (same, drawn by `bottom_pane/actionable_banner.rs`) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
+| Plan prompt (`chatwidget/plan_implementation.rs`) | permission | its rows, all three | `plan-implementation-*` | after a turn |
+| Safety recourse (`chatwidget/safety_recourse.rs`) | `safety` | `Review the safety stop?` | `safety-recourse-*` | after a failed turn |
+| Misalignment stop, and its findings form (`chatwidget/misalignment_policy.rs`) | `safety` | `Review the safety stop?` | `misalignment-*` | after a failed turn |
 | Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Fix Codex's server?` | `daemon-mismatch-*` | launch (gap) |
 | Failed reconnect (`chatwidget/reconnect.rs`) | `daemon` | `Fix Codex's server?` | `reconnect-*` | mid-session |
 | User verification (`bottom_pane/user_verification.rs`) | `verify` | `Verify it's you?` | `user-verification-*` | mid-turn |
@@ -44,6 +47,19 @@ a cut title still reads.
 - Harness launches with `--no-daemon`, so it never draws the daemon mismatch or the failed reconnect; a person's own
   `codex` in a pane can. The failed reconnect is from source: reaching it needs a background server that stops
   mid-session.
+- The plan prompt's row 2, `Yes, clear context and implement`, starts a fresh thread, which Harness follows through
+  `SessionStart` `clear`, as Claude Code's plan approval.
+- The safety stops are answered on the computer: no row is a one-session allow or a decline. A rewrite forks the chat
+  into one Harness does not follow, Daybreak is a lasting setting, and the findings' override acknowledges a safety
+  finding. `app/safety_recourse.rs` and `app/misalignment_policy.rs` draw nothing.
+- The recourse reads by two of its own lines (its title, `Enable Daybreak`, `Give feedback`) or by its shape: the title,
+  then only numbered rows, then `enter select · esc back` last. The server writes its other rows, so a recourse cut to
+  one line of its own reads nothing.
+- The misalignment stop reads by two of its own lines; its two forms are two lists. `New chat` counts only directly over
+  `Agent command center`.
+- `Review findings` opens a confirmation (`Acknowledge findings and continue` / `Back`). The person opened it, so it is
+  not read.
+- A stop leaves Codex's composer disabled, its `›` dim. A message is held (`prompt_hidden`), never typed into it.
 
 **Not a wait.**
 
@@ -62,6 +78,14 @@ a cut title still reads.
 | `chatwidget/model_popup_state.rs` | `/persistent`'s or a bare `/goal`'s model picker: person-started |
 | `chatwidget/rate_limits.rs`, `You’re no longer close to your usage limit.` | replaces the nudge in place and dismisses itself; the ring closes |
 | `dot/reactions.rs` | the Dot reaction picker: person-started |
+| `chatwidget/luna_reserve_model.rs` | `/model`'s picker while on Luna Reserve: person-started |
+| `chatwidget/permission_discovery.rs` | `/permissions`' menu on a remote workspace: person-started; `permission_discovery.rs` draws nothing |
+| `bottom_pane/actionable_banner.rs`, inline | a banner over a live composer; nothing is read over a live composer |
+| Usage upsell (`chatwidget/backend_banners.rs`), Luna Reserve and usage limit | its rows buy credits or upgrade, so none is offered; the usage-limit stop rings as a quota stop; a message is held (`menu_open`) |
+| `onboarding/welcome.rs` | the header over sign-in, which reads as `sign_in`; it never waits on its own |
+| `onboarding/gateway.rs` | sign-in's sub-steps, opened from its `Sign in another way` |
+| `startup_draft.rs` | the composer Codex draws while it starts |
+| `app/backend_selection.rs` | a new chat on another backend: person-started; Harness runs one local backend (`--no-daemon`) |
 
 **The launch gap (#5479 Q2).** A screen drawn before the conversation binds is not watched: `harness show` and `ps` say
 `needs you · <line>`, the dial does not ring. Trust and hooks review are a gap on a fresh launch only: Harness
