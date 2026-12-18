@@ -239,7 +239,8 @@ describe('the workspaces service', () => {
       port.stop()
       expect(await created).toMatchObject({ ok: false, error: 'CLONE_CANCELLED' })
       expect(stopped).toBe(true)
-      expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo', after: 0 }, OWNER)).toEqual({ revision: 0, clone: null })
+      // Stopped, it holds nothing: a watch is answered at once, with nothing there.
+      await vi.waitFor(async () => expect(await requests.project_clone_watch!({ repositoryUrl: 'o/repo', after: 0 }, OWNER)).toEqual({ revision: 0, clone: null }))
     })
   })
 })

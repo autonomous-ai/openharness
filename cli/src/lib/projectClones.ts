@@ -124,6 +124,8 @@ export function createProjectClones(deps: {
   let running = 0
   let counter = 0
   let stopped = false
+  // A cleanup that failed has done what it could: clones are admitted after it either way.
+  const ready = deps.ready?.catch(() => {})
 
   const view = (entry: Entry | undefined): { revision: number; clone: WatchedClone | null } => {
     if (!entry) return { revision: 0, clone: null }
@@ -288,7 +290,7 @@ export function createProjectClones(deps: {
   return {
     /** The folder [job] clones into, once its clone ends: this start's clone, or the one already running there. */
     async prepare(job: CloneJob): Promise<Outcome> {
-      await deps.ready?.catch(() => {})
+      await ready
       if (stopped) throw cancelledError()
       return admit(job)
     },

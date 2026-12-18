@@ -15,7 +15,7 @@ import { githubAliases, resolveHost } from './sshHosts.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { gitPath } from './gitOnPath.js'
 import { STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
-import { CANCEL_CLOSE_MS, type CloneJob, type CloneProgressUpdate, type CloneRun } from './projectClones.js'
+import { CANCEL_CLOSE_MS, type CloneJob, type CloneProgressUpdate, type CloneRun, type ProjectClones } from './projectClones.js'
 import { progressLines, type CloneNumbers } from './cloneProgress.js'
 import { scmByKind } from '../scm/scmProjects.js'
 import type { ScmLaunchRecord } from '../scm/types.js'
@@ -65,8 +65,11 @@ export async function prepareGitFolder(
      *  alias at all. Set only for the computer owner's own start, which the core says (core/agents/launches.ts). Off,
      *  one attempt and no alias: a start whose address someone else chose never picks the owner's accounts. */
     cloneFallback?: boolean
-    /** Told which address a clone used, when it cloned; `alias` when that was an SSH alias. */
-    onCloned?: (clone: { url: string; alias?: string }) => void
+    /** Told, when it cloned, the SSH alias the clone got in by, if it was one. */
+    onCloned?: (clone: { alias?: string }) => void
+    /** The workspaces' clone registry (lib/projectClones.ts), which admits, shares and stops clones; without one (a
+     *  spec) the clone runs at once. */
+    clones?: Pick<ProjectClones, 'prepare'>
     /** Asks GitHub whether a way in answers ([probeWayIn]); swapped in tests. */
     probe?: (url: string) => Promise<void>
     resolveHost?: HostResolver
@@ -117,9 +120,9 @@ export async function prepareGitFolder(
       if (await holdsRepository(destination, project.repositoryUrl, resolve)) return destination
       throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” already exists. Select that folder from your projects.`)
     }
-    const cloned = await cloneRun({ destination, repository: `${repository.owner}/${repository.name}`, url: project.repositoryUrl,
-      cloneFallback: options.cloneFallback === true }, () => {}, { ...options, root }).done
-    options.onCloned?.({ url: cloned.url, ...(cloned.alias ? { alias: cloned.alias } : {}) })
+    const job = { destination, repository: `${repository.owner}/${repository.name}`, url: project.repositoryUrl, cloneFallback: options.cloneFallback === true }
+    const cloned = options.clones ? await options.clones.prepare(job) : await cloneRun(job, () => {}, options).done
+    options.onCloned?.(cloned.alias ? { alias: cloned.alias } : {})
     return cloned.cwd
   } catch (error) {
     if (error instanceof GitProjectError) throw new ProjectFolderError(error.code, error.message)
@@ -142,10 +145,11 @@ export interface Cloned { cwd: string; url: string; via: GitHubRepository['trans
  * is then in place and the run ends as done, never half moved.
  */
 export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) => void, options: {
-  root?: string; git?: string; env?: NodeJS.ProcessEnv; probe?: (url: string) => Promise<void>
+  git?: string; env?: NodeJS.ProcessEnv; probe?: (url: string) => Promise<void>
   clone?: (url: string, destination: string) => Promise<void>; resolveHost?: HostResolver; githubAliases?: () => Promise<string[]>
 } = {}): CloneRun & { done: Promise<Cloned> } {
-  const root = options.root ?? projectsRoot()
+  // Beside its destination: the move into place is then one rename on one volume, and startup cleanup finds it there.
+  const root = dirname(job.destination)
   let staging: string | undefined, git: RunningGit | undefined, stopped = false
   const cancelled = () => new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
   const done = (async (): Promise<Cloned> => {
@@ -273,10 +277,12 @@ export async function probeWayIn(url: string, options: { git?: string; env?: Nod
 /** [prepareGitFolder] as the workspaces service answers the core (core/api.ts `WorkspacesPort.prepareFolder`): the folder,
  *  with what its relaunch needs and the alias a clone got in through, or the refusal in the create's own code and words.
  *  Never a throw, which would count against the service. */
-export async function gitFolderAnswer(project: GitProjectFolder, options: { cloneFallback: boolean }): Promise<PreparedFolder> {
+export async function gitFolderAnswer(project: GitProjectFolder,
+  options: { cloneFallback: boolean; clones?: Pick<ProjectClones, 'prepare'>; root?: string }): Promise<PreparedFolder> {
   let scmLaunchRecord: ScmLaunchRecord | undefined, alias: string | undefined
   try {
     const cwd = await prepareGitFolder(project, { cloneFallback: options.cloneFallback,
+      ...(options.clones ? { clones: options.clones } : {}), ...(options.root ? { root: options.root } : {}),
       onPrepared: prepared => { scmLaunchRecord = prepared.scmLaunchRecord }, onCloned: clone => { alias = clone.alias } })
     return { ok: true, cwd, ...(scmLaunchRecord ? { scmLaunchRecord } : {}), ...(alias ? { clonedVia: { alias } } : {}) }
   } catch (error) {

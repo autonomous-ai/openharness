@@ -190,7 +190,7 @@ describe('a clone GitHub refuses', () => {
     expect(folder).toBe(join(root, 'repo'))
     expect(tried).toStrictEqual(['https://github.com/owner/repo.git', 'git@github.com:owner/repo.git', 'git@gh-a:owner/repo.git', 'git@gh-b:owner/repo.git'])
     expect(aliases).toHaveBeenCalledOnce()
-    expect(onCloned).toHaveBeenCalledWith({ url: 'git@gh-b:owner/repo.git', alias: 'gh-b' })
+    expect(onCloned).toHaveBeenCalledWith({ alias: 'gh-b' })
     expect(await readdir(root)).toStrictEqual(['repo'])
   })
 
@@ -200,11 +200,11 @@ describe('a clone GitHub refuses', () => {
     await prepareGitFolder(remote('owner/repo'), { root, probe: first.probe, clone: first.clone, cloneFallback: true, githubAliases: aliases, onCloned })
     expect(first.tried).toHaveLength(1)
     expect(aliases).not.toHaveBeenCalled()
-    expect(onCloned).toHaveBeenCalledWith({ url: 'https://github.com/owner/repo.git' })
+    expect(onCloned).toHaveBeenCalledWith({})
     await rm(join(root, 'repo'), { recursive: true })
     const second = git('https://github.com/owner/repo.git')
     await prepareGitFolder(remote('git@github.com:owner/repo'), { root, probe: second.probe, clone: second.clone, cloneFallback: true, githubAliases: async () => [], onCloned })
-    expect(onCloned).toHaveBeenLastCalledWith({ url: 'https://github.com/owner/repo.git' })
+    expect(onCloned).toHaveBeenLastCalledWith({})
   })
 
   it('stays refused once every way in is, and leaves no staging behind', async () => {

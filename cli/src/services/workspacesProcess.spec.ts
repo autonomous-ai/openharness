@@ -53,10 +53,11 @@ describe('workspaces in their own process', () => {
   it('answers the apps\' clone requests and counts through the core', async () => {
     const watch = vi.fn(async () => ({ revision: 0, clone: null }))
     const cancel = vi.fn(async () => ({ cancelled: false }))
-    const { options, api } = setup({ start: (core: CoreApi, ports: CorePorts) => {
+    let api!: CoreApi
+    const { options } = setup({ start: (core: CoreApi, ports: CorePorts) => {
+      api = core
       ports.workspaces = { stop: vi.fn(), nameBranches: vi.fn(), ready: () => true, prepareFolder: vi.fn(), describeWorkspace: vi.fn(),
         reviewWorktree: vi.fn(), removeWorktree: vi.fn() } as never
-      void core
       return { project_clone_watch: watch, project_clone_cancel: cancel }
     } })
     expect(Object.keys(options.requests)).toEqual(expect.arrayContaining(['project_clone_watch', 'project_clone_cancel']))

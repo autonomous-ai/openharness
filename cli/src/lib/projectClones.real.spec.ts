@@ -35,7 +35,7 @@ describe('Cancel, for real', () => {
     // asks no `ssh -G` of the stand-in first.
     const env = { ...process.env, GIT_CONFIG_GLOBAL: emptyConfig, GIT_CONFIG_NOSYSTEM: '1', GIT_SSH_VARIANT: 'simple',
       GIT_SSH_COMMAND: `"${slash(process.execPath)}" "${slash(ssh)}"` }
-    const clones = createProjectClones({ run: (job, progress) => cloneRun(job, progress, { root, env, probe: async () => {} }) })
+    const clones = createProjectClones({ run: (job, progress) => cloneRun(job, progress, { env, probe: async () => {} }) })
     const destination = join(root, 'repo')
     const created = clones.prepare({ destination, repository: 'o/repo', url: 'git@github.com:o/repo.git' }).then(() => null, (error: unknown) => error)
     await vi.waitFor(async () => expect(await clones.watch(destination, undefined, {})).toMatchObject({ clone: { phase: 'receiving', percent: 10 } }),
