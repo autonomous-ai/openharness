@@ -53,6 +53,21 @@ class ClonePaneFollow extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
+  /// The clone has ended (or ended over a minute ago and is gone): only the
+  /// status can move now. The core starts the agent a moment after the
+  /// clone's end, so the status asked then reads `pending`; a watch of a
+  /// clone that cannot change was held its full 20 s before the tile filled
+  /// (#5664 review I2). The status is asked again instead, after each of
+  /// [_statusGaps], then every [retryAfter].
+  bool _cloneOver = false;
+  int _statusAsked = 0;
+  static const _statusGaps = [
+    Duration(milliseconds: 500),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 4),
+  ];
+
   /// The epoch whose watch is in flight: one watch at a time.
   int? _watchingIn;
 
@@ -79,6 +94,8 @@ class ClonePaneFollow extends ChangeNotifier {
     progress = null;
     supportsCancel = true;
     _revision = null;
+    _cloneOver = false;
+    _statusAsked = 0;
     _cancelling = false;
     notifyListeners();
     start();
@@ -178,10 +195,16 @@ class ClonePaneFollow extends ChangeNotifier {
   }
 
   /// Goes on following: the watch, or the status alone for a machine that
-  /// cannot be watched.
+  /// cannot be watched or a clone that has ended.
   void _follow(int epoch, {bool later = false}) {
     if (!supportsCancel) {
       _later(epoch, _status);
+    } else if (_cloneOver) {
+      final gap = _statusAsked < _statusGaps.length
+          ? _statusGaps[_statusAsked]
+          : retryAfter;
+      _statusAsked++;
+      _later(epoch, _status, after: gap);
     } else if (later) {
       _later(epoch, _watch);
     } else {
@@ -220,8 +243,12 @@ class ClonePaneFollow extends ChangeNotifier {
       return;
     }
     final moved = revision != _revision;
+    final seen = (_revision ?? 0) > 0;
     _revision = revision;
     if (answer['clone'] == null) {
+      // Gone after it was seen: it ended over a minute ago. Never seen: it
+      // may not have been admitted yet, and the next watch shows it.
+      if (seen) _cloneOver = true;
       _status(epoch);
       return;
     }
@@ -236,6 +263,7 @@ class ClonePaneFollow extends ChangeNotifier {
     }
     switch (read.phase) {
       case ClonePhase.done || ClonePhase.failed || ClonePhase.cancelled:
+        _cloneOver = true;
         _status(epoch);
       default:
         _watch(epoch);
@@ -261,9 +289,13 @@ class ClonePaneFollow extends ChangeNotifier {
     _settle(epoch, answer);
   }
 
-  void _later(int epoch, Future<void> Function(int epoch) ask) {
+  void _later(
+    int epoch,
+    Future<void> Function(int epoch) ask, {
+    Duration? after,
+  }) {
     _timer?.cancel();
-    _timer = Timer(retryAfter, () {
+    _timer = Timer(after ?? retryAfter, () {
       _timer = null;
       if (_current(epoch)) unawaited(ask(epoch));
     });
