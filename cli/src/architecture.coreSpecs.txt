@@ -709,6 +709,7 @@ lib/processProof.spec.ts
 lib/processRows.spec.ts
 lib/processSignals.spec.ts
 lib/processTable.engineChildren.spec.ts
+lib/processTable.facts.spec.ts
 lib/processTable.hermesGateway.spec.ts
 lib/processTable.rows.spec.ts
 lib/processTree.spec.ts
