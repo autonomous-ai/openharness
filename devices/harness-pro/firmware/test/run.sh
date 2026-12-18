@@ -204,6 +204,9 @@ cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -I"$fw/main/board" -o "$out/test_touch_o
 # sys/cpu_load.h (#5473): the CPU's minute from two run-time snapshots, its wrap and its line's bound.
 cc "${cc_flags[@]}" -o "$out/test_cpu_load" "$here/test_cpu_load.c"
 "$out/test_cpu_load"
+# Every log format printable ASCII (#5697): the daemon drops a dial's whole plain-text log line (boot, the `last:` replay)
+# at any other byte.
+python3 -I "$here/test_log_ascii.py" "$fw/main" "$fw/components" "$fw/bootloader_components"
 # gt911_config.c (#5613): the hardware team's sensitivity, on the block the module ships with (docs/gt911-config-shipped.txt).
 cc "${cc_flags[@]}" -o "$out/test_gt911_config" "$here/test_gt911_config.c" "$fw/main/display/gt911_config.c"
 "$out/test_gt911_config" "$fw/../docs/gt911-config-shipped.txt"

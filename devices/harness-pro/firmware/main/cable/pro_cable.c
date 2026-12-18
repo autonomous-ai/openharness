@@ -1443,7 +1443,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     cable_guard_why_t why;
     if (!cable_json_guard(payload, payload_len, &why)) {
         s_bad++;
-        ESP_LOGW(TAG, "frame refused by the guard: %s · %s · %u B", refused_type(payload, payload_len),
+        ESP_LOGW(TAG, "frame refused by the guard: %s, %s, %u B", refused_type(payload, payload_len),
                  cable_guard_why_name(why), (unsigned)payload_len);
         return;
     }
@@ -1456,7 +1456,7 @@ void pro_cable_on_frame(uint8_t version, uint8_t type, const uint8_t *payload, s
     }
     if (!root) {
         s_bad++;
-        ESP_LOGW(TAG, "frame did not parse: %s · %u B", refused_type(payload, payload_len), (unsigned)payload_len);
+        ESP_LOGW(TAG, "frame did not parse: %s, %u B", refused_type(payload, payload_len), (unsigned)payload_len);
         return;
     }
     s_last_rx_us = esp_timer_get_time();

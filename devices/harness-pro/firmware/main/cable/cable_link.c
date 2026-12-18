@@ -462,7 +462,7 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
     // where a binary semaphore would keep one give and leave the other asleep for its whole wait.
     s_tx_room = xSemaphoreCreateCounting(TX_QUEUE_SLOTS, 0);
     if (!s_tx_lock || !s_tx_queue_lock || !s_tx_room) {
-        ESP_LOGE(TAG, "no memory for the tx locks — link disabled");
+        ESP_LOGE(TAG, "no memory for the tx locks - link disabled");
         start_undo();
         return false;
     }
@@ -475,7 +475,7 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
     if (err != ESP_OK) {
         // Say what it costs. The symptom lands far from here — the dial comes up, draws its screen, and
         // simply never hears from the machine — so the log line has to name the cause itself.
-        ESP_LOGE(TAG, "usb_serial_jtag driver install failed (%s) — no link to the daemon",
+        ESP_LOGE(TAG, "usb_serial_jtag driver install failed (%s) - no link to the daemon",
                  esp_err_to_name(err));
         start_undo();
         return false;
@@ -494,7 +494,7 @@ bool cable_link_start(cable_frame_cb cb, cable_tick_cb tick, void *ctx)
     if (xTaskCreate(tx_task, "cable_tx", STACK_CABLE_TX, NULL, 5, &s_tx) != pdPASS ||
         xTaskCreate(reader_task, "cable_link", STACK_CABLE_LINK, NULL, 5, NULL) != pdPASS) {
         s_running = false;
-        ESP_LOGE(TAG, "link task create failed — no link to the daemon");
+        ESP_LOGE(TAG, "link task create failed - no link to the daemon");
         usb_serial_jtag_vfs_use_nonblocking();   // back off the driver before it goes
         usb_serial_jtag_driver_uninstall();
         start_undo();
