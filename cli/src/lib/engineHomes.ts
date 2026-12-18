@@ -357,14 +357,12 @@ function placeBelow(folder: string, path: string, paths: typeof posix): string |
 
 /** Whether a sessions folder holds [path] through a link: an engine may write its home's real path, and a list name that
  *  home through a link. The home is compared, not the sessions folder in it, which two homes can share. Nothing is looked
- *  up until asked, and what cannot be looked up holds nothing. */
+ *  up until asked. A missing folder holds nothing; a lookup that cannot finish throws, as it says nothing of either. */
 function placedThroughLink(path: string, paths: typeof posix, platform: NodeJS.Platform): (folder: string) => boolean {
   const files = new NativePaths(new NativeEvidenceBudget(), platform)
   const key = (folder: string): string | null => {
-    try {
-      const found = files.resolveSync(folder, true)
-      return found && nativeFileKey(found.info)
-    } catch { return null }
+    const found = files.resolveSync(folder, true)
+    return found && nativeFileKey(found.info)
   }
   return folder => {
     const home = key(paths.dirname(folder))
