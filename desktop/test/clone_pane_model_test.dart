@@ -7,8 +7,10 @@ import 'package:harness/shared/theme/app_theme.dart';
 import 'package:harness/state/clone_pane.dart';
 import 'package:harness/widgets/clone_pane_view.dart';
 
-Map<String, dynamic> _watch(Map<String, dynamic> clone, {int revision = 3}) =>
-    {'revision': revision, 'clone': clone};
+Map<String, dynamic> _watch(Map<String, dynamic> clone, {int revision = 3}) => {
+  'revision': revision,
+  'clone': clone,
+};
 
 void main() {
   group('reads a watch answer', () {
@@ -47,7 +49,11 @@ void main() {
       expect(read.secondsLeft, 120);
 
       final waiting = CloneProgress.fromWatch(
-        _watch({'repository': 'owner/big-repo', 'phase': 'waiting', 'ahead': 2}),
+        _watch({
+          'repository': 'owner/big-repo',
+          'phase': 'waiting',
+          'ahead': 2,
+        }),
       )!;
       expect(waiting.ahead, 2);
 
@@ -64,9 +70,8 @@ void main() {
       expect(loose.bytes, isNull);
       expect(loose.secondsLeft, isNull);
       expect(
-        CloneProgress.fromWatch(
-          _watch({'phase': 'receiving', 'percent': 101}),
-        )!.percent,
+        CloneProgress.fromWatch(_watch({'phase': 'receiving', 'percent': 101}))!
+            .percent,
         isNull,
       );
     });
