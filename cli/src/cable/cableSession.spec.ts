@@ -16793,6 +16793,37 @@ describe("a Pro's ask", () => {
     expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
+  // Words refused reached no one, so a tap again is taken; words thrown on their way may have, so it is not.
+  it.each<[string, () => Promise<SendOutcome>, boolean]>([
+    ['refused is typed', async () => ({ ok: false, message: 'Payroll secrets did not answer.' }), true],
+    ['thrown is not', async () => { throw new Error('gone') }, false],
+  ])('a second at once after words %s', async (_, first, typed) => {
+    let calls = 0
+    const sendTurn = vi.fn(async (): Promise<SendOutcome> => (calls++ === 0 ? first() : { ok: true }))
+    const { port } = await pro({ sendTurn })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(1))
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
+    expect(answers(port).map(({ ok }) => ok)).toEqual([false, typed])
+    expect(sendTurn).toHaveBeenCalledTimes(typed ? 2 : 1)
+  })
+
+  // A pane is waited for up to 65 s: a tap in that time would type the prompt twice.
+  it('a second while the first is on its way past 5 s types nothing', async () => {
+    let deliver!: () => void
+    const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { deliver = () => resolve({ ok: true }) }))
+    const { port } = await pro({ sendTurn })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+    vi.advanceTimersByTime(65_000)
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'needs' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask: 'needs', ok: false }]))
+    deliver()
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
+    expect(sendTurn).toHaveBeenCalledTimes(1)
+  })
+
   // As form, visit and Clarify: what came of it is the port's that asked, and a dial plugged in again asked nothing.
   it('one on its way as the port closes is answered on no later port, and still counted', async () => {
     vi.useFakeTimers()
