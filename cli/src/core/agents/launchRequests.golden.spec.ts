@@ -33,7 +33,8 @@ const GOLDEN = fileURLToPath(new URL('./__fixtures__/launch-requests.golden.json
 const record = process.env.RECORD_LAUNCH_REQUESTS_GOLDEN === '1'
 const observations: Record<string, unknown> = {}
 const former = record ? {} : JSON.parse(readFileSync(GOLDEN, 'utf8'))
-const kinds = ['create', 'codex', 'model', 'project', 'fork', 'resume', 'restart'] as const
+// `codex-tool`: the same create from a tool, held to the Codex homes this machine lists.
+const kinds = ['create', 'codex', 'codex-tool', 'model', 'project', 'fork', 'resume', 'restart'] as const
 
 it.each(['linux', 'darwin'])('preserves healthy launch requests and durable receipt replies on %s', async platform => {
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!
@@ -55,7 +56,8 @@ it.each(['linux', 'darwin'])('preserves healthy launch requests and durable rece
       const creationId = `fixture-creation-${kind}`
       const replies: Record<string, unknown>[] = []
       const reply = (value: Record<string, unknown>) => { replies.push(value) }
-      const engine = kind === 'codex' ? 'codex' : 'claude'
+      const codex = kind === 'codex' || kind === 'codex-tool'
+      const engine = codex ? 'codex' : 'claude'
       const session = { agentId: 'fixture-agent', sessionId: 'fixture-conversation', engine, cwd } as RegisteredSession
       let finish!: () => void
       const dispatch = async (operation: string, input: unknown) => {
@@ -79,6 +81,7 @@ it.each(['linux', 'darwin'])('preserves healthy launch requests and durable rece
           return { networkId: 'fixture-grid', networkName: 'Fixture', baseUrl: 'http://fixture.invalid/v1', apiKey: 'fixture-key', model: 'fixture-model' }
         },
         workspaces: () => null,
+        codexHomeListed: home => home === join(root, 'CODEX_HOME'),
       }
       const requests = createLaunchRequests(deps)
       const payload: Record<string, unknown> = kind === 'fork'
@@ -86,12 +89,12 @@ it.each(['linux', 'darwin'])('preserves healthy launch requests and durable rece
         : kind === 'resume' || kind === 'restart'
           ? { creationId, agentId: session.agentId, ...(kind === 'resume' ? { permissionMode: 'ask' } : {}) }
           : { creationId, engine, permissionMode: 'ask', prompt: 'First request', name: 'Fixture',
-            ...(kind === 'codex' ? { codexHome: join(root, 'CODEX_HOME') } : {}),
+            ...(codex ? { codexHome: join(root, 'CODEX_HOME') } : {}),
             ...(kind === 'project' ? { projectSource: 'new', projectName: 'Fixture' } : { cwd }),
             ...(kind === 'model' ? { gridModel: 'fixture-model', gridName: 'fixture-grid' } : {}) }
       const invoke = () => kind === 'fork' ? requests.fork(payload, reply)
         : kind === 'resume' || kind === 'restart' ? requests.relaunch(`agent_${kind}`, payload, reply, { ownerApp: true })
-          : requests.create(payload, { local: true }, reply)
+          : requests.create(payload, { local: true, ownerApp: kind !== 'codex-tool' }, reply)
       await invoke()
       await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
       await requests.createStatus({ creationId }, { local: true }, reply)

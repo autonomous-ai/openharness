@@ -115,7 +115,8 @@ function setup(over: Partial<LaunchRequestDeps> = {}, launches: { create?: Creat
   const reply = (result: Record<string, unknown>) => { replies.push(result) }
   return {
     deps, create, fork, resume, restart, replies, requests, workspaces,
-    ask: async (payload: Record<string, unknown>, local = true) => { await requests.create(payload, { local }, reply); return replies.at(-1) },
+    // An app of the owner's own unless a test says otherwise: anyone else may name only a Codex home this machine lists.
+    ask: async (payload: Record<string, unknown>, local = true, ownerApp = true) => { await requests.create(payload, { local, ownerApp }, reply); return replies.at(-1) },
     status: async (payload: Record<string, unknown>) => { await requests.createStatus(payload, { local: true }, reply); return replies.at(-1) },
     // An app of the owner's own unless a test says otherwise: only that asker may change an agent's launch flags.
     relaunch: async (type: string, payload: Record<string, unknown>, asker: { ownerApp: boolean } = { ownerApp: true }) => { await requests.relaunch(type, payload, reply, asker); return replies.at(-1) },
@@ -298,6 +299,47 @@ describe('agent_create, refused before any pane exists', () => {
     expect(create).not.toHaveBeenCalled()
     await ask({ engine: 'claude', cwd: '/w', claudeHome: '/homes/listed' })
     expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ claudeHome: '/homes/listed' })
+  })
+
+  // A home's settings run commands as the owner, so a tool (`harness new`, a package, an MCP server) is held to the list.
+  it('a codexHome from anyone but the owner\'s app is accepted only when this machine lists it', async () => {
+    const listed = vi.fn((home: string) => home === '/homes/listed')
+    const { ask, create, status } = setup({ codexHomeListed: listed })
+    const refused = { error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }
+    expect(await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' }, true, false)).toStrictEqual(refused)
+    // With a receipt too: nothing starts, and the id stays free for the create sent again with a listed home.
+    expect(await ask({ creationId: CREATION, engine: 'codex', cwd: '/w', codexHome: '/homes/other' }, true, false)).toStrictEqual(refused)
+    expect(await status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, state: 'missing' })
+    // One that is no plain absolute path is refused as well: dropped, the agent would run on another account.
+    for (const codexHome of ['relative', '\\\\server\\share\\.codex', '/with\nnewline', 7]) {
+      expect(await ask({ engine: 'codex', cwd: '/w', codexHome }, true, false), String(codexHome)).toStrictEqual(refused)
+    }
+    expect(create).not.toHaveBeenCalled()
+
+    await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/listed' }, true, false)
+    // A client with no home to name sends none, or null.
+    await ask({ engine: 'codex', cwd: '/w' }, true, false)
+    await ask({ engine: 'codex', cwd: '/w', codexHome: null }, true, false)
+    expect(vi.mocked(create!).mock.calls.map(([input]) => input.codexHome)).toEqual(['/homes/listed', null, null])
+  })
+
+  it('the owner\'s app starts Codex in any absolute codexHome, listed or not, and the list is not asked', async () => {
+    const listed = vi.fn(() => false)
+    const { ask, create } = setup({ codexHomeListed: listed })
+    await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/other' })
+    expect(vi.mocked(create!).mock.calls[0][0]).toMatchObject({ codexHome: '/homes/other' })
+    expect(listed).not.toHaveBeenCalled()
+  })
+
+  // The look at the home is synchronous: on a drive whose computer does not answer it held the core for 43 s on Windows.
+  it('a tool\'s codexHome on a drive that does not answer is refused before the list is asked', async () => {
+    const listed = vi.fn(() => true)
+    const { ask, create } = setup({ codexHomeListed: listed })
+    vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
+    expect(await ask({ engine: 'codex', cwd: '/w', codexHome: '/homes/listed' }, true, false)).toMatchObject({ error: 'INVALID_CODEX_HOME' })
+    expect(folderNotAnswering).toHaveBeenCalledWith('/homes/listed')
+    expect(listed).not.toHaveBeenCalled()
+    expect(create).not.toHaveBeenCalled()
   })
 
   // #4183: on Windows a profile folder is `C:\\…`; the check that wanted a leading '/' dropped every one, so the agent ran on

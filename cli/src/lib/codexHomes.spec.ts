@@ -4,6 +4,17 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type * as CodexHomesModule from './codexHomes.js'
 
+// Pass-through, recording each folder looked at.
+const disk = vi.hoisted(() => ({ asked: [] as string[] }))
+vi.mock('fs', async original => {
+  const actual = await original<typeof import('fs')>()
+  return { ...actual,
+    statSync: ((...args: Parameters<typeof actual.statSync>) => { disk.asked.push(String(args[0])); return actual.statSync(...args) }) as typeof actual.statSync,
+    realpathSync: Object.assign((...args: Parameters<typeof actual.realpathSync>) => { disk.asked.push(String(args[0])); return actual.realpathSync(...args) },
+      { native: actual.realpathSync.native }),
+  }
+})
+
 const host = vi.hoisted(() => ({ win32: false }))
 vi.mock('../engines/kit/windowsFiles.js', async original => {
   const actual = await original<typeof import('../engines/kit/windowsFiles.js')>()
@@ -143,5 +154,86 @@ describe('codexHomes', () => {
     const listed = [abs('a'), 'relative/b', abs('c\nd'), abs('e\x7f'), longest, `${longest}x`, abs('f')]
     writeFileSync(join(dataDir, 'codex-profiles.json'), JSON.stringify(listed), { mode: 0o600 })
     expect(readLinkedCodexHomes()).toEqual([abs('a'), longest, abs('f')])
+  })
+})
+
+// A home's settings run commands as the owner: anyone but the owner's app may start Codex only in one of these.
+describe('codexHomeListed', () => {
+  const folder = (name: string): string => { const path = join(home, name); mkdirSync(path); return path }
+  /** The list as a link writes it: real paths, this account's alone. */
+  const link = (...homes: string[]): void => writeFileSync(join(dataDir, 'codex-profiles.json'), JSON.stringify(homes), { mode: 0o600 })
+  /** A link to a folder: a junction on Windows, which needs no right to make. */
+  const linkTo = (target: string, name: string): string => { const path = join(home, name); symlinkSync(target, path, 'junction'); return path }
+
+  it('a linked home is listed, by its real path and through a link to it', async () => {
+    const work = folder('.codex-work')
+    link(work)
+    const { codexHomeListed } = await loadModule()
+    expect(codexHomeListed(work)).toBe(true)
+    expect(codexHomeListed(linkTo(work, 'work'))).toBe(true)
+  })
+
+  it('the machine\'s default is listed, linked by no one, by its real path and as CODEX_HOME spells it', async () => {
+    const own = folder('.codex')
+    const spelled = linkTo(own, 'own')
+    vi.stubEnv('CODEX_HOME', spelled)
+    const { codexHomeListed } = await loadModule()
+    expect(codexHomeListed(own)).toBe(true)
+    expect(codexHomeListed(spelled)).toBe(true)
+  })
+
+  it('a home that is neither is not listed, nor a folder inside a linked one, nor one that is gone', async () => {
+    const work = folder('.codex-work')
+    const gone = join(home, '.codex-gone')
+    link(work, gone)
+    vi.stubEnv('CODEX_HOME', join(home, '.codex-none'))
+    const { codexHomeListed } = await loadModule()
+    expect(codexHomeListed(folder('.codex-other'))).toBe(false)
+    expect(codexHomeListed(folder(join('.codex-work', 'inside')))).toBe(false)
+    expect(codexHomeListed(gone)).toBe(false)
+    expect(codexHomeListed(join(home, '.codex-none'))).toBe(false)
+    expect(codexHomeListed('relative/codex')).toBe(false)
+  })
+
+  // Windows has no mode bits: the data folder's place protects the list there.
+  it.skipIf(process.platform === 'win32')('a list another account can write lists nothing, and is left as it is', async () => {
+    const work = folder('.codex-work')
+    link(work)
+    const file = join(dataDir, 'codex-profiles.json')
+    chmodSync(file, 0o660)
+    const { codexHomeListed } = await loadModule()
+    expect(codexHomeListed(work)).toBe(false)
+    expect(statSync(file).mode & 0o777).toBe(0o660)
+  })
+
+  // A linked home on a network volume that is gone would hold the core for as long as the system waits for it.
+  it('only the home asked about and the default are looked at, never another linked one', async () => {
+    const work = folder('.codex-work')
+    const own = folder('.codex')
+    const other = join(home, '.codex-on-a-dead-volume')
+    link(other, work)
+    vi.stubEnv('CODEX_HOME', own)
+    const { codexHomeListed } = await loadModule()
+    disk.asked = []
+    expect(codexHomeListed(work)).toBe(true)
+    expect(codexHomeListed(folder('.codex-other'))).toBe(false)
+    expect(disk.asked).toContain(work)
+    expect(disk.asked).toContain(own)
+    expect(disk.asked).not.toContain(other)
+  })
+
+  it('on Windows a network or device home is not listed, and is never looked at', async () => {
+    host.win32 = true
+    try {
+      const refused = ['\\\\server\\share\\.codex', '\\\\?\\C:\\Users\\u\\.codex', '\\\\.\\C:\\Users\\u\\.codex', 'C:.codex']
+      link(...refused)
+      vi.stubEnv('CODEX_HOME', refused[0])
+      const { codexHomeListed } = await loadModule()
+      disk.asked = []
+      for (const path of refused) expect(codexHomeListed(path), path).toBe(false)
+      expect(disk.asked).toEqual([])
+    } finally {
+      host.win32 = false
+    }
   })
 })
