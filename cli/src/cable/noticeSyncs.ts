@@ -12,7 +12,9 @@ export const NOTICE_SYNC_MS = 60_000
 /** The other computer's core starts its devices on demand for up to 20 s (core/serviceLinks.ts), plus margin. */
 export const NOTICE_SYNC_WAIT_MS = 25_000
 
-/** The failures logged by their code. Any other is `error`: another computer's error is never logged as it came. */
+/** The failures logged by their code. Any other is `error`: another computer's error is never logged as it came. Every
+ *  sync's outcome is logged, `ok` too: at most one a minute for each of 16 machines, and a line once a kind hid the real
+ *  pair's second failure, a replug's, behind the first (#5597). */
 const FAILURE_CODES: ReadonlySet<string> = new Set(['UNSUPPORTED', 'NOT_ALLOWED', 'NOT_LINKED'])
 
 export interface NoticeSyncsDeps {
@@ -35,7 +37,6 @@ export interface NoticeSyncsDeps {
 export class NoticeSyncs {
   /** When each machine was last asked, only those asked within the minute: no timer, the clock is compared. */
   private readonly sentAt = new Map<string, number>()
-  private readonly logged = new Set<string>()
   /** The machines whose last sync failed on the way (no sealed session yet, a timeout), each sent again once when it is
    *  next heard from: the real pair's first sync went while their session was being made, and was never sent again
    *  (#5597, the real check). At most the 16 machines synced; a resend that fails is not owed again. */
@@ -86,13 +87,11 @@ export class NoticeSyncs {
     }
     const read = parseNoticeSyncAnswer(answer, machineId)
     if (!read) return this.failed('unreadable')
+    this.deps.log('[device] notice · sync · ok')
     this.deps.apply(machineId, read)
   }
 
-  /** Once for each kind: a flapping machine's failures would fill the log. */
   private failed(kind: string): void {
-    if (this.logged.has(kind)) return
-    this.logged.add(kind)
     this.deps.log(`[device] notice · sync · ${kind}`)
   }
 }

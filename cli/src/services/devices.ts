@@ -196,6 +196,9 @@ export interface DevicesDeps {
   onCoreGone?: (run: () => void) => void
   /** Called with what this part runs as the core's first view lands. Absent inside the core's process, as `agentsRead`. */
   onFirstView?: (run: () => void) => void
+  /** Called with a function this part runs each time its link to the core connects, the first time too. Absent inside the
+   *  core's process, which is always connected. */
+  onCoreConnected?: (run: () => void) => void
   /** An agent's conversation token totals, read fresh (not the 15 s cache); null when unknown or remote.
    *  Defaults to the core's `usageFresh`. */
   readUsage?: (agentId: string) => Promise<{ input?: number; cached?: number; output?: number } | null>
@@ -4720,8 +4723,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     .catch((error: unknown): null => { log(`[devices] listener not opened · ${errorKind(error)}`); return null })
 
   let stopped = false
-  // The account's dial hosts as machines.json names them at the start.
+  // The account's dial hosts as machines.json names them at the start. In a process of their own the devices start before
+  // their link to the core is up, and the lane's token is the core's: that first hold failed with TOKEN_UNAVAILABLE on the
+  // real B, and nothing held it again (#5597). So each connection to the core holds it again.
   followHosts()
+  deps.onCoreConnected?.(() => part.call('dial', () => { if (!stopped) followHosts() }))
   if (deps.cableDisabled) log('[cable] disabled (CABLE_DISABLE=true) — the serial port is left alone')
   else if (!listening) cable.start()
   else {

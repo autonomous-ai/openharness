@@ -32013,12 +32013,12 @@ describe('the cards between computers of one account', () => {
     const answers = [{ ok: false, error: 'E2EE_SESSION_GONE' }, synced()]
     const asked = lane(() => answers.shift())
     seen.host.watching!(true)
-    await vi.waitFor(() => expect(logs).toContain('[device] notice · sync · error'))
+    await eventually(() => expect(logs).toContain('[device] notice · sync · error'))
     expect(asked).toHaveLength(1)
     // B heard from under its session, within the minute: the sync goes again, once.
     onLane()({ kind: 'alive', machineId: B })
     onLane()({ kind: 'alive', machineId: B })
-    await vi.waitFor(() => expect(asked).toHaveLength(2))
+    await eventually(() => expect(asked).toHaveLength(2))
     expect(asked[1]).toEqual([B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000])
   })
 

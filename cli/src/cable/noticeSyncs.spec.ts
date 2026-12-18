@@ -123,7 +123,7 @@ describe('NoticeSyncs', () => {
     expect(h.apply.mock.calls).toEqual([
       [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] }],
     ])
-    expect(h.log).not.toHaveBeenCalled()
+    expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok']])
   })
 
   it('ignores an answer it cannot read, and an older CLI\'s, logging each by its kind', async () => {
