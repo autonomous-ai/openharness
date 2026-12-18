@@ -160,43 +160,33 @@ describe('process facts', () => {
     facts.generation('engines')
     const [process] = await pass(facts, [row(10)])
     facts.matches(process, matched)
-    const home = vi.fn(async () => '/home/work')
-    await facts.home('codex', process, 'codexHome', home)
 
     facts.generation('engines')
     await pass(facts, [row(10)])
     facts.matches(process, matched)
-    await facts.home('codex', process, 'codexHome', home)
     expect(nativeImages, 'the same fingerprint keeps them').toHaveBeenCalledOnce()
     expect(matched).toHaveBeenCalledOnce()
-    expect(home).toHaveBeenCalledOnce()
 
     facts.generation('engines updated')
     await pass(facts, [row(10)])
     facts.matches(process, matched)
-    await facts.home('codex', process, 'codexHome', home)
     expect(nativeImages).toHaveBeenCalledTimes(2)
     expect(matched).toHaveBeenCalledTimes(2)
-    expect(home).toHaveBeenCalledTimes(2)
   })
 
   it('keeps no fact of a process gone from the table', async () => {
     const facts = createProcessFacts()
-    const home = vi.fn(async () => '/home/work')
     const matched = vi.fn(() => ({ scores: [3], ambiguous: false }))
     const [ten] = await pass(facts, [row(10), row(20)])
     facts.matches(ten, matched)
-    await facts.home('codex', ten, 'codexHome', home)
 
     facts.prune(new Set([20]))
     nativeImages.mockClear()
     await pass(facts, [row(10), row(20)])
     facts.matches(ten, matched)
-    await facts.home('codex', ten, 'codexHome', home)
 
     expect(nativeImages.mock.calls[0][0]).toEqual([10])
     expect(matched).toHaveBeenCalledTimes(2)
-    expect(home).toHaveBeenCalledTimes(2)
   })
 
   it('scores a process again when its file evidence differs', () => {
@@ -210,18 +200,5 @@ describe('process facts', () => {
     expect(facts.matches(row(10, { imageFileKey: 'key:/image/10' }), () => ({ scores: [4], ambiguous: false })).scores).toEqual([4])
     facts.matches(row(10, { startMarker: 'Fri Dec 18 10:00:02 2026' }), matched)
     expect(matched).toHaveBeenCalledTimes(2)
-  })
-
-  it('keeps a home once it is known, and asks again while it is not', async () => {
-    const facts = createProcessFacts()
-    const probe = vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(null)
-    expect(await facts.home('codex', row(10), 'codexHome', probe)).toBeUndefined()
-    expect(await facts.home('codex', row(10), 'codexHome', probe)).toBeNull()
-    expect(await facts.home('codex', row(10), 'codexHome', probe)).toBeNull()
-    expect(probe).toHaveBeenCalledTimes(2)
-
-    // Another process at the same pid is asked anew.
-    await facts.home('codex', row(10, { startMarker: 'Fri Dec 18 10:00:03 2026' }), 'codexHome', probe)
-    expect(probe).toHaveBeenCalledTimes(3)
   })
 })

@@ -16,8 +16,6 @@ const processRows = vi.hoisted(() => vi.fn())
 const agentCommandOwnershipSnapshotAsync = vi.hoisted(() => vi.fn())
 const engineProcessMatchScore = vi.hoisted(() => vi.fn())
 const probeProfileHome = vi.hoisted(() => vi.fn())
-const probeHermesHome = vi.hoisted(() => vi.fn())
-const probeHermesSandbox = vi.hoisted(() => vi.fn())
 
 // The row's pid is made up: the real image probe would read whatever process has it on the machine running the spec
 // (#4985). It stands in with what that gave for a pid no process has: no image.
@@ -26,12 +24,9 @@ vi.mock('./processTable.js', async (importOriginal) => {
   engineProcessMatchScore.mockImplementation(actual.engineProcessMatchScore)
   return { ...actual, processRows, engineProcessMatchScore, enrichProcessRows: vi.fn(async (rows: unknown) => rows) }
 })
-// A pane's engine process here is a fixture row: no process to read a profile, store or namespace of.
+// A pane's engine process here is a fixture row: no process to read a profile of.
 vi.mock('../engines/discoveries.js', async (importOriginal) => ({
   ...await importOriginal<typeof import('../engines/discoveries.js')>(), probeProfileHome,
-}))
-vi.mock('../engines/identities.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../engines/identities.js')>(), probeHermesHome, probeHermesSandbox,
 }))
 vi.mock('./engineBin.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./engineBin.js')>()
@@ -50,8 +45,6 @@ const backendWith = (roots: TerminalRootObservation[]): TerminalBackend =>
 
 beforeEach(async () => {
   probeProfileHome.mockReset().mockResolvedValue(null)
-  probeHermesHome.mockReset().mockResolvedValue(null)
-  probeHermesSandbox.mockReset().mockResolvedValue(undefined)
   // The pass that sees a pane reads PATH: never the machine's, whose folders decide what engineBin.ts covers.
   vi.stubEnv('PATH', '')
   processRows.mockReset()
@@ -112,9 +105,9 @@ describe('a discovery pass after one that saw a pane', () => {
 })
 
 /**
- * A pass every 30 s at rest, and one within 5 s of activity, still asked each pane's engine process the same questions
- * every time: its profile home, its store, its namespace, how it matches each engine (#5674). A process's answers
- * hold while it runs, so they are kept until it leaves the panes or the engines on PATH change.
+ * A pass every 30 s at rest, and one within 5 s of activity, still scored each pane's processes against every engine
+ * every time (#5674). How one matches holds while it runs, so it is kept until the process leaves the panes or the
+ * engines on PATH change. Its home is asked each pass: what costs a listing is kept where it is read.
  */
 describe('a discovery pass over the same engine process', () => {
   const pane: TerminalRootObservation = { runtime: { backend: 'tmux', paneId: '%1' }, rootPid: 10, cwd: '/work' }

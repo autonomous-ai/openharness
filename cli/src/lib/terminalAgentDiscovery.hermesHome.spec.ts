@@ -31,13 +31,9 @@ const backend = {
   inventory: async () => ({ state: 'available', roots: [{ runtime: { backend: 'tmux', paneId: '%1' }, rootPid: 10, cwd: '/work' }, { runtime: { backend: 'tmux', paneId: '%2' }, rootPid: 20, cwd: '/work' }] }),
 } as unknown as TerminalBackend
 const agents = async () => Object.fromEntries((await probeTerminalAgents([backend], ['tmux'], 999)).agents.map((agent) => [agent.engine, agent]))
-// Discovery keeps what it read of a process while it runs: a pass that finds no pane lets go of it, so the next pass
-// reads the fixture's process as another one.
-const leave = () => probeTerminalAgents([], ['tmux'], 999)
 const homes = async () => Object.fromEntries(Object.entries(await agents()).map(([engine, agent]) => [engine, agent.hermesHome]))
 
-beforeEach(async () => {
-  await leave()
+beforeEach(() => {
   // The engine lookup reads PATH: never the worker's, whose folders decide what engineBin.ts covers (#4983).
   vi.stubEnv('PATH', '')
   vi.mocked(loadEngine).mockClear()
@@ -105,7 +101,6 @@ describe('Hermes\'s home on the live terminal discovery path', () => {
     processView.mockResolvedValue({ state: 'sandbox', cwd: '/work', toHost: (p: string) => p.replace(/^\/work/, '/data/work/p1') })
     expect((await agents()).hermes).toMatchObject({ cwd: '/data/work/p1', sandbox: { cwd: '/work' }, hermesHome: '/data/agents/a1/.hermes', hermesHomeDerived: true })
     processView.mockResolvedValue({ state: 'sandbox', cwd: '/work', toHost: () => null })
-    await leave()
     expect((await agents()).hermes).toMatchObject({ cwd: '/work', sandbox: 'unseen', hermesHome: '/data/agents/a1/.hermes', hermesHomeDerived: true })
   })
 
@@ -113,7 +108,6 @@ describe('Hermes\'s home on the live terminal discovery path', () => {
     processView.mockResolvedValue({ state: 'sandbox', cwd: '/work', toHost: (p: string) => p })
     for (const held of [env.HERMES_HOME, undefined]) {
       heldHome.mockResolvedValue(held)
-      await leave()
       const { hermes, claude } = await agents()
       expect(hermes.hermesHome).toBe(held === undefined ? undefined : null)
       expect(hermes).not.toHaveProperty('hermesHomeDerived')

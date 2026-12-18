@@ -43,10 +43,7 @@ function backendWith(roots: TerminalRootObservation[]): TerminalBackend {
   return { name: 'tmux', instanceId: 'tmux', inventory: async () => ({ state: 'available', roots }) } as unknown as TerminalBackend
 }
 
-beforeEach(async () => {
-  // Each test is another process at the same pid and start: a pass that finds no pane lets go of the last one's.
-  processRows.mockResolvedValue([])
-  await probeTerminalAgents([], ['tmux'], 999)
+beforeEach(() => {
   probeProfileHome.mockReset()
   processRows.mockReset()
   agentCommandOwnershipSnapshotAsync.mockReset()

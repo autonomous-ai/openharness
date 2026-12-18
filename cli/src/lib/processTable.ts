@@ -24,7 +24,7 @@ import { processStartTicks } from './processLiveness.js'
 import { nativeProcessImages } from './nativeProcessImages.js'
 import { patientExec } from './patientExec.js'
 import { probeExecFile } from './offThreadExec.js'
-import { processIdentityKey, processIdentityOf, sameProcessIdentity } from './terminalRuntime.js'
+import { processIdentityOf, sameProcessIdentity } from './terminalRuntime.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
 // Every `ps` call here: a held event loop must not turn a timeout into an empty answer
@@ -621,22 +621,16 @@ export interface ProcessMatches {
   ambiguous: boolean
 }
 
-/** What a pass reads of an engine process's own state: its profile home, its store's home, its namespace. */
-export interface ProcessHomes {
-  codexHome?: string | null
-  hermesHome?: string | null
-  sandbox?: { cwd: string; hostCwd: string } | 'unseen'
-}
-
 /** Everything a row says of the process it is: one that differs in any of it is another process, whatever its pid. */
 const stampOf = (row: ProcessRow) => JSON.stringify([row.pid, row.startMarker, row.startTicks ?? null, row.executable,
   row.commandPath ?? null, row.args, row.nativeArgv ?? null])
 
 /**
  * What discovery learned of each process in the panes, kept while it runs. Every pass read each pane process's
- * image and entry point again, scored it against every engine and asked its profile home, though none of it
- * changes while the process runs: at 128 harnesses that was most of an idle core's discovery work (#5674, profiled
- * 2026-12-18: realpath and stat 139 ms, engine matching 150 ms, profile homes 30 ms a minute).
+ * image and entry point again and scored it against every engine, though none of it changes while the process runs:
+ * at 128 harnesses that was most of an idle core's discovery work (#5674, profiled 2026-12-18: realpath and stat
+ * 139 ms, engine matching 150 ms a minute). Its home is not kept here: the readers keep what costs a listing
+ * (processHeldFiles.ts, processMounts.ts), and the rest is 5 to 10 ms a pass at 128 engines (2026-12-19).
  *
  * Kept by the whole stamp, never the pid alone (exec and pid reuse keep a pid), and by the engine commands'
  * fingerprint (`generation`): an engine updated on disk is a new generation, and every process is read again. The
@@ -645,7 +639,6 @@ const stampOf = (row: ProcessRow) => JSON.stringify([row.pid, row.startMarker, r
 export function createProcessFacts() {
   let fingerprint: string | undefined
   const kept = new Map<number, { stamp: string; image?: ImageFacts; match?: { evidence: string; value: ProcessMatches } }>()
-  const homes = new Map<number, { key: string; values: ProcessHomes }>()
   const entry = (row: ProcessRow) => {
     const stamp = stampOf(row)
     let fact = kept.get(row.pid)
@@ -658,12 +651,10 @@ export function createProcessFacts() {
       if (next === fingerprint) return
       fingerprint = next
       kept.clear()
-      homes.clear()
     },
     /** Forgets every process but [selected]'s: one gone from the panes is never asked of again. */
     prune(selected: ReadonlySet<number>): void {
       for (const pid of kept.keys()) if (!selected.has(pid)) kept.delete(pid)
-      for (const pid of homes.keys()) if (!selected.has(pid)) homes.delete(pid)
     },
     image(row: ProcessRow): ImageFacts | undefined {
       const fact = kept.get(row.pid)
@@ -679,17 +670,6 @@ export function createProcessFacts() {
       const evidence = `${row.imageFileKey ?? ''}\0${row.entrypointFileKey ?? ''}`
       if (fact.match?.evidence !== evidence) fact.match = { evidence, value: compute() }
       return fact.match.value
-    },
-    /** [probe]'s answer for [engine]'s process, kept once it is known; undefined (not known yet) is asked again. */
-    async home<K extends keyof ProcessHomes>(engine: string, identity: ProcessIdentity, name: K,
-      probe: () => Promise<ProcessHomes[K]>): Promise<ProcessHomes[K]> {
-      const key = processIdentityKey(engine, identity)
-      let held = homes.get(identity.pid)
-      if (held?.key !== key) homes.set(identity.pid, held = { key, values: {} })
-      if (held.values[name] !== undefined) return held.values[name]
-      const value = await probe()
-      if (value !== undefined) held.values[name] = value
-      return value
     },
   }
 }

@@ -369,14 +369,12 @@ export async function probeTerminalAgents(
     // the `codex` processes right under it, so those are named too, and no other process. An agent is only found in
     // a pane, so the pass has its snapshot.
     const children = () => engineChildren(enrichedRows, agent.engine, agent.processIdentity, ownership!)
-    // Each is the process's own and kept once known: a rollout or store named, a namespace read.
-    const { engine, processIdentity } = agent
-    agent.codexHome = await facts.home(engine, processIdentity, 'codexHome', () => probeProfileHome(processIdentity, engine, children))
+    agent.codexHome = await probeProfileHome(agent.processIdentity, agent.engine, children)
     // For Hermes, the home of the store it holds open, read of the same processes.
-    agent.hermesHome = await facts.home(engine, processIdentity, 'hermesHome', () => probeHermesHome(processIdentity, engine, children))
+    agent.hermesHome = await probeHermesHome(agent.processIdentity, agent.engine, children)
     // A sandboxed Hermes names its folder in its own view: the row gets the daemon's path of it, which outlives the
     // sandbox, and the agent keeps the one Hermes writes, to compare with what Hermes wrote.
-    const sandbox = await facts.home(engine, processIdentity, 'sandbox', () => probeHermesSandbox(processIdentity, engine))
+    const sandbox = await probeHermesSandbox(agent.processIdentity, agent.engine)
     if (sandbox === 'unseen') agent.sandbox = sandbox
     else if (sandbox) {
       agent.sandbox = { cwd: sandbox.cwd }
