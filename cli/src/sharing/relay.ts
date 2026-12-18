@@ -148,7 +148,7 @@ export class HarnessShareRelay {
         const timeout = setTimeout(() => { reject(new Error('The owner’s machine is not responding.')); detach() }, 15_000)
         const ready = () => {
           settled = true; clearTimeout(timeout)
-          sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false, readOnly: !writable } })
+          sink.sendFrame({ type: 'connected', payload: { machineId, e2ee: false, readOnly: !writable, chat: chats } })
           resolve()
         }
         ws.on('error', () => { if (!settled) { clearTimeout(timeout); reject(new Error('Could not connect to the shared harness.')) } })

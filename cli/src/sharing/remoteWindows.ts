@@ -19,7 +19,9 @@ import { SHARE_CODES } from './relay.js'
 
 /** The app asks for a window: `{requestId, machineId, shareId}`. Sealed by every client (`SHARE_REQUEST_TYPES`). */
 export const SHARED_WINDOW_OPEN = 'shared_window_open'
-/** The open's answer: `{requestId, readOnly}`, or `{requestId, error}` with a `RemoteWindowCode`. */
+/** The open's answer: `{requestId, readOnly, chat}`, or `{requestId, error}` with a `RemoteWindowCode`. `chat` says the
+ *  owner serves the shared agent's Chat (#5676): the phone asks it only then, and reads an older computer's answer,
+ *  which has none, as no. */
 const SHARED_WINDOW_OPEN_RESULT = 'shared_window_open_result'
 /** An open window ended: `{code}`. The connection may ask again. */
 const SHARED_WINDOW_CLOSED = 'shared_window_closed'
@@ -168,10 +170,11 @@ export interface RemoteWindowsDeps {
   measure(word: RemoteWindowMeasure): void
 }
 
-/** A connection's window: the open's `requestId`, `session` once that is answered, `readOnly` as the relay said it
- *  first, and `ended` the code of a close heard before its acquire came back. */
+/** A connection's window: the open's `requestId`, `session` once that is answered, `readOnly` and `chat` as the relay
+ *  said them first, and `ended` the code of a close heard before its acquire came back. */
 interface RemoteWindow {
-  requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; ended: RemoteWindowCode | null
+  requestId: string; session: WindowRelaySession | null; readOnly: boolean | null; chat: boolean | null
+  ended: RemoteWindowCode | null
   /** What it passed on since `minuteAt`, each budget's frames and bytes, and whether a drop was said this minute. */
   minuteAt: number; used: Record<Paced, { frames: number; bytes: number }>; capped: boolean
   /** The app's upload the owner may still acknowledge, and whether the owed bound was said, once a window. */
@@ -305,7 +308,7 @@ export class RemoteShareWindows {
     // or a machine shared with this account. And only over the relay, which the gateway's session reads its asker from.
     if (!asker.accountOwner || asker.transport !== 'relay' || !requestId || !machineId || !shareId) { refuse('NOT_ALLOWED'); return }
     if (this.windows.has(connId) || this.windows.size >= REMOTE_WINDOWS_MAX) { refuse('BUSY'); return }
-    const window: RemoteWindow = { requestId, session: null, readOnly: null, ended: null, minuteAt: Date.now(),
+    const window: RemoteWindow = { requestId, session: null, readOnly: null, chat: null, ended: null, minuteAt: Date.now(),
       used: unused(), capped: false, upload: null, owedCapped: false, progressAt: Number.NEGATIVE_INFINITY,
       progressDue: Number.NEGATIVE_INFINITY, held: null, timer: undefined }
     this.windows.set(connId, window)
@@ -317,7 +320,10 @@ export class RemoteShareWindows {
         // hand over the owner's welcome and the frames after it at once, before this hears the acquire end, so what
         // follows is the owner's; the app has not heard its window open, and none of it goes on.
         if (!window.session) {
-          if (sent.type === 'connected') window.readOnly ??= payloadOf(sent).readOnly !== false
+          if (sent.type === 'connected') {
+            window.readOnly ??= payloadOf(sent).readOnly !== false
+            window.chat ??= payloadOf(sent).chat === true
+          }
           return false
         }
         const type = sent.type
@@ -364,7 +370,7 @@ export class RemoteShareWindows {
     if (window.ended) { this.windows.delete(connId); session.detach(); refuse(window.ended); return }
     window.session = session
     this.deps.measure('remote_window_opened')
-    this.deps.toClient(connId, SHARED_WINDOW_OPEN_RESULT, { requestId, readOnly: window.readOnly ?? true })
+    this.deps.toClient(connId, SHARED_WINDOW_OPEN_RESULT, { requestId, readOnly: window.readOnly ?? true, chat: window.chat ?? false })
   }
 
   /** The owner's progress of the app's upload: one that answers none of its chunks goes nowhere and spends nothing;
