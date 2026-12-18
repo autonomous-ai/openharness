@@ -83,7 +83,7 @@ void main() {
         ))
         .load();
     previous = goldenFileComparator;
-    goldenFileComparator = _NearlyComparator(
+    goldenFileComparator = NearlyComparator(
       (previous as LocalFileComparator).basedir.resolve(
         'elements_gallery_test.dart',
       ),
@@ -103,7 +103,7 @@ void main() {
         final problems = <String>[];
         for (final id in sections) {
           final section = find.byKey(_Gallery.section(id));
-          (goldenFileComparator as _NearlyComparator).words = _within(
+          (goldenFileComparator as NearlyComparator).words = _within(
             words,
             tester.getRect(section),
           );
@@ -1422,8 +1422,8 @@ class _Screen extends FakeBrowserView {
 /// Matches when [galleryDifference] finds none. A mismatch fails with what
 /// differs and saves the image it drew to the system temp folder, never into
 /// the source tree, where CI's runner would count it as a changed source.
-class _NearlyComparator extends LocalFileComparator {
-  _NearlyComparator(super.testFile);
+class NearlyComparator extends LocalFileComparator {
+  NearlyComparator(super.testFile);
 
   /// The words of the image being compared.
   List<Rect> words = const [];

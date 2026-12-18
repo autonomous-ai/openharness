@@ -17,6 +17,7 @@ import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/in_window_menu_bar.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'elements_gallery_test.dart' show NearlyComparator;
 import 'swarm_state_test.dart' show createApp;
 
 void main() {
@@ -167,6 +168,71 @@ void main() {
       TargetPlatform.windows,
       TargetPlatform.linux,
     }),
+  );
+
+  // A route sits on the app itself, where Flutter's fallback text style draws
+  // every line with a yellow double underline unless the box brings its own
+  // (#5654): Tim 1.4.80 shipped that way. So the box is opened as a person
+  // opens it, never inside a test's Scaffold.
+  testWidgets(
+    'About Tim, opened from the menu, draws its text in its own style',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 800);
+      addTearDown(tester.view.reset);
+      final app = createApp()..status = AppStatus.authenticated;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWithValue(app)],
+          child: HarnessApp(authenticatedScreen: (_) => menu()),
+        ),
+      );
+      await tester.pump();
+      // The icon decoded before the image is taken, as the gallery does (#5373).
+      await tester.runAsync(
+        () => precacheImage(
+          const AssetImage('assets/app_icon.png'),
+          tester.element(find.byType(Scaffold)),
+        ),
+      );
+
+      await openAbout(tester);
+
+      final box = find.byKey(const ValueKey('about-tim'));
+      expect(box, findsOneWidget);
+      final lines = find.descendant(of: box, matching: find.byType(RichText));
+      expect(lines, findsAtLeastNWidgets(12));
+      for (final line in lines.evaluate()) {
+        final text = (line.widget as RichText).text;
+        expect(
+          text.style?.decoration ?? TextDecoration.none,
+          TextDecoration.none,
+          reason: '"${text.toPlainText()}" is drawn in ${text.style}',
+        );
+      }
+
+      // The window as it shows the box: the veil, the box on it, its icon and
+      // ×. Words are left out, as in the gallery, since hosts smooth them apart.
+      final previous = goldenFileComparator;
+      final comparator = NearlyComparator(
+        (previous as LocalFileComparator).basedir.resolve(
+          'about_tim_test.dart',
+        ),
+      );
+      goldenFileComparator = comparator;
+      addTearDown(() => goldenFileComparator = previous);
+      comparator.words = [
+        for (final text in find.byType(RichText).evaluate())
+          tester.getRect(find.byElementPredicate((e) => e == text)).inflate(2),
+      ];
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('goldens/about-tim-route.png'),
+      );
+
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    },
   );
 
   // The box is dark in both themes, so its × has to read on #121212 while the
