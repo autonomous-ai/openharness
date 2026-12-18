@@ -3,6 +3,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'package:harness_mobile/state/app_state.dart';
 
+import 'close_children_sheet.dart';
 import 'phone_sheet.dart';
 
 /// The one "Delete agent" confirmation on the phone, opened from every place an
@@ -33,32 +34,39 @@ Future<void> confirmDeleteAgent(
   // off the notifier as it stands now. An agent already gone from the list names the machine alone.
   final machine = notifier.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
-  final confirmed = await confirmPhoneAction(
-    context,
-    // The Stop row's own icon — see [confirmPhoneAction].
-    icon: LucideIcons.trash2300,
-    title: 'Stop $agentName?',
-    detail: [
-      ?machine?.machine.displayName,
-      ?agent?.project?.label,
-    ].where((part) => part.isNotEmpty).join(' · '),
-    // ⚠️ **The desktop's own sentence, word for word**, because it is the same
-    // `agent_delete` on the wire (`AppNotifier.deleteAgent`, and desktop's
-    // `widgets/delete_agent_dialog.dart`) — and the two used to describe it
-    // differently. This phone said the unfinished work went with it; the
-    // desktop says the files and the conversation stay. One call cannot be both,
-    // and the desktop's is the one that matches what the daemon does: the
-    // harness and its terminal session end, the folder on the machine does not.
-    message:
-        'Stop this harness? Project files and saved conversation history are '
-        'kept.',
-    confirmLabel: 'Stop',
-  );
+  final warned = await warnChildren(context, notifier, machineId, agentId);
+  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
+  // Close all or Only already said yes to stopping it: a second question would ask it again.
+  final confirmed =
+      warned.choice != CloseChildren.none ||
+      await confirmPhoneAction(
+        context,
+        // The Stop row's own icon — see [confirmPhoneAction].
+        icon: LucideIcons.trash2300,
+        title: 'Stop $agentName?',
+        detail: [
+          ?machine?.machine.displayName,
+          ?agent?.project?.label,
+        ].where((part) => part.isNotEmpty).join(' · '),
+        // ⚠️ **The desktop's own sentence, word for word**, because it is the same
+        // `agent_delete` on the wire (`AppNotifier.deleteAgent`, and desktop's
+        // `widgets/delete_agent_dialog.dart`) — and the two used to describe it
+        // differently. This phone said the unfinished work went with it; the
+        // desktop says the files and the conversation stay. One call cannot be both,
+        // and the desktop's is the one that matches what the daemon does: the
+        // harness and its terminal session end, the folder on the machine does not.
+        message:
+            'Stop this harness? Project files and saved conversation history are '
+            'kept.',
+        confirmLabel: 'Stop',
+      );
   if (!confirmed || !context.mounted) return;
+  // Held before the stop: the terminal page it was opened from leaves once its pane goes.
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final error = await notifier.deleteAgent(machineId, agentId);
-  if (error == null || !context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-      ?.showSnackBar(SnackBar(content: Text(error)));
+  final said = error ?? warned.notKept.join('\n');
+  if (said.isEmpty) return;
+  messenger?.showSnackBar(SnackBar(content: Text(said)));
 }
 
 /// Delete Harness: a harness and its saved conversation, gone for good ([AppNotifier.purgeAgent]) —
@@ -85,6 +93,10 @@ Future<void> confirmPurgeAgent(
         ?.showSnackBar(SnackBar(content: Text(refusal)));
     return;
   }
+  // A running one's delete stops it, so it warns first. Delete's own prompt still follows, as it
+  // erases the conversation.
+  final warned = await warnChildren(context, notifier, machineId, agentId);
+  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
   final confirmed = await confirmPhoneAction(
     context,
     icon: LucideIcons.trash300,
@@ -107,7 +119,9 @@ Future<void> confirmPurgeAgent(
   final (:error, :kept) = await notifier.purgeAgent(machineId, agentId);
   // What the machine could not prove safe to erase stays on it: said, so "deleted" never claims
   // more than went.
-  final notice = error ?? (kept.isEmpty ? null : 'Deleted. ${kept.join(' ')}');
-  if (notice == null) return;
-  messenger?.showSnackBar(SnackBar(content: Text(notice)));
+  final said = error != null
+      ? [error]
+      : [if (kept.isNotEmpty) 'Deleted. ${kept.join(' ')}', ...warned.notKept];
+  if (said.isEmpty) return;
+  messenger?.showSnackBar(SnackBar(content: Text(said.join('\n'))));
 }

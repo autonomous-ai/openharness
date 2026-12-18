@@ -273,9 +273,20 @@ its own directory and its own setting too (a hand-over to a computer with it off
 computer"), and holds its deliveries until it has read the directory. Only another of the owner's machines hands a
 message over (`deliver`), never a process on this one. The sending computer is the relay's record of who asked
 (`Asker.machine`), never the request's own `machineId`: a request that names another is refused, `That request did
-not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started` and `handed`
-from another computer. A message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`,
-never twice in one tab, and the recipient reads which tab it came from.
+not come from the computer it names.`; the same holds for a file's chunks, keys, and `tell`, `started`,
+`starter_stopped`, `children_live`, `keep_children { from }` and `handed` from another computer; `children_live` and
+`keep_children { from }` are refused from a pane here too (`REMOTE_ONLY`). Closing an agent that started harnesses
+(#5704) adds two requests for the person's own CLI, windows and phone, taken as every request is from whatever may
+control this computer: any process on it counts, an agent's pane here among them, and a device or an observer is
+refused (`OWNER_REQUIRED`). A guest's never reaches the service: the core's guest policy refuses every `agent_messages`
+of a guest with `GUEST_NOT_ALLOWED` (`core/guestPolicy.ts`), and the clients read exactly that code as nothing to count,
+so a guest's close goes as before, with no warning. That is safe: a guest may close only a harness it started, and that
+harness runs as the guest's own user with no Harness token, so it starts no harnesses. The two requests are
+`children`, how many live harnesses the agents started here and on each other computer,
+less those the same close closes (`closing`, 128 at most: a tab's on the Desktop, the agent alone on the phone and the
+CLI), which no computer is asked about, and `keep_children`, Only's keep or, with `keep: false`, Close all's drop. A
+message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`, never twice in one tab,
+and the recipient reads which tab it came from.
 
 An older computer, whose `who` answer carries no account mark, takes a message only inside a tab it shares with the
 sender; outside one the sender refuses first with `Update Harness on <computer>.` `show` by name reaches it, as

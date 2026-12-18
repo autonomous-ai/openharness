@@ -312,8 +312,8 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card` and `clone-pane`. Words are left out of the
-comparison, since macOS and Linux smooth their edges differently; outside them
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane` and `close-children`.
+Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
 Linux and Windows, so `pane-area`'s panes are plain terminals, whose header has
@@ -616,6 +616,13 @@ Deliberate differences from Desktop, and only these:
   attention tone in place of what the agent is doing, below only Waiting for
   you, where Desktop puts it in a pane note.
 
+**Close warning** (#5704): the phone's closes that stop an agent that started
+harnesses (Stop, Stop after task, Delete, Change agent, the restart under
+another permission mode) open a sheet (`phoneSheetRoute`) with the Desktop
+dialog's lines, each computer named by its name (the phone is none of them),
+and the same three actions: Close all (danger), Only <name>, Cancel. A long
+name in Only is cut with an ellipsis, so its row stays one line.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
@@ -681,6 +688,26 @@ frame, padding and control states. Content scrolls before actions disappear.
 overflows, including before the first scroll gesture. Text leaves 12 points of
 clearance for the thumb. Short content has no visible scroll furniture; nested
 editors keep their own input and scrolling behavior.
+
+**Close warning** (`showChildrenWarning`, `widgets/close_children_dialog.dart`; gallery
+`close-children`, #5704) — before a close stops an agent that started
+harnesses, one task dialog: the heading `Close <name>?` (several: `Close <n>
+harnesses?`), the count line (`It started 3 harnesses: 2 here, 1 on Mac
+Studio.`; "here" only for this computer), and one muted line for each computer
+that did not answer. Three actions: Cancel (plain, Escape; focused when it
+opens, so Return cancels), Only <name> (plain; several: `Only these`) and Close
+all (danger, the primary), in one row: Only takes what the other two leave, a
+long name cut with an ellipsis (the heading says it whole), so it stays one
+line. It opens once the count is asked
+(`askChildrenWarning`; the terminal keeps its keys
+meanwhile), with this computer's count; other computers read `Counting on
+<computer>, <computer>…` (this one: `Counting here…`) until they answer, with
+every action there from the start. A failed count still opens it, with `Could
+not check what it started.` in place of the count. Only and Close all hold
+every action, Escape and a click outside included, while they reach the
+computers; Only that could not keep them leaves the dialog open, its footer
+saying `Could not keep its harnesses. Nothing was closed.` A computer that did
+not keep them gets one line once the close goes on. No children: no dialog.
 
 **About box** (`showAboutTim`, `widgets/about_tim_dialog.dart`; gallery
 `about`) — About Tim opens one box on every platform, in the style of Vim's

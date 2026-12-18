@@ -33,6 +33,7 @@ import '../logging/debug_surface.dart';
 import '../models/api_connections_controller.dart' show agentOnApiModel;
 import '../models/models_panel.dart';
 import '../models/model_search_catalog.dart';
+import '../widgets/close_children_dialog.dart';
 import '../widgets/resting_section.dart'
     show confirmStopInUse, confirmSwitchAnyway;
 import '../widgets/finger_target.dart';
@@ -2866,7 +2867,63 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (restoreEntry) await _ensureEmptyEntry();
   }
 
+  /// The dialog hold for a close's prompts, which open once the warning's
+  /// count is in (#5704), so the terminal keeps its keys while it is asked.
+  /// A hold refused meanwhile says so: nothing was closed.
+  Future<void> _promptHold(
+    Future<void> Function() prompts, {
+    bool restoreEntry = true,
+  }) async {
+    var opened = false;
+    await _dialog(() {
+      opened = true;
+      return prompts();
+    }, restoreEntry: restoreEntry);
+    if (!opened) {
+      _showPaneActionHint('Another dialog is open. Nothing was closed.');
+    }
+  }
+
+  /// Before a close stops [targets], the harnesses they started are closed
+  /// or kept as the person picks (#5704). The lines for the computers that
+  /// did not keep them, said once the close goes on; null when the person
+  /// cancelled, or when the warning could not open: children never close
+  /// without it.
+  Future<List<String>?> _warnChildren(List<(String, Agent)> targets) async {
+    final warning = await askChildrenWarning(app, targets);
+    if (warning == null) return const [];
+    if (!mounted) return null;
+    var chosen = const CloseChildrenResult(CloseChildren.cancel);
+    await _promptHold(() async {
+      chosen = await showChildrenWarning(
+        context,
+        app,
+        warning,
+        keymap: _keymap,
+      );
+    }, restoreEntry: false);
+    return chosen.choice == CloseChildren.cancel ? null : chosen.notKept;
+  }
+
+  /// The warning first (#5704), then the sessions' own review. A computer
+  /// that did not keep their harnesses is said only once the close goes on.
   Future<bool> _reviewSessionClose(
+    List<(String, Agent)> targets, {
+    String? tabName,
+    bool Function(String machineId, String agentId)? canStop,
+  }) async {
+    final notKept = await _warnChildren(targets);
+    if (notKept == null || !mounted) return false;
+    final closing = await _reviewSessionStop(
+      targets,
+      tabName: tabName,
+      canStop: canStop,
+    );
+    if (closing && notKept.isNotEmpty) _showPaneActionHint(notKept.join(' '));
+    return closing;
+  }
+
+  Future<bool> _reviewSessionStop(
     List<(String, Agent)> targets, {
     String? tabName,
     bool Function(String machineId, String agentId)? canStop,
@@ -3075,14 +3132,16 @@ class _SwarmScreenState extends State<SwarmScreen> {
               .firstOrNull;
   }
 
-  Future<void> _editAgent({bool stop = false}) => _dialog(() async {
+  Future<void> _editAgent({bool stop = false}) async {
+    // Stop asks what the harness started before it holds the screen (#5704).
+    if (_dialogOpen || _spokenPaletteOpen) return;
     final pane = app.focusedPane;
-    if (pane == null) return;
-    final machine = app.stateOf(pane.machineId);
-    final agent = machine?.agents
-        .where((agent) => agent.id == pane.agentId)
-        .firstOrNull;
-    if (agent == null || machine!.machine.isShared) return;
+    final agent = _focusedAgent;
+    if (pane == null ||
+        agent == null ||
+        app.stateOf(pane.machineId)!.machine.isShared) {
+      return;
+    }
     if (stop) {
       await confirmDeleteAgent(
         context,
@@ -3092,44 +3151,49 @@ class _SwarmScreenState extends State<SwarmScreen> {
         agent.displayName,
         engine: agent.engine,
         keymap: _keymap,
+        hold: _promptHold,
       );
       return;
     }
-    await showAgentRenameDialog(
-      context,
-      app,
-      pane.machineId,
-      agent.id,
-      agent.displayName,
-      keymap: _keymap,
+    await _dialog(
+      () => showAgentRenameDialog(
+        context,
+        app,
+        pane.machineId,
+        agent.id,
+        agent.displayName,
+        keymap: _keymap,
+      ),
     );
-  });
+  }
 
   /// Delete Harness: the focused pane's harness, or the row selected in Open
   /// Harness, running or stopped. Stop keeps a conversation to reopen; this
   /// is how one leaves the list. A running terminal has no conversation for
   /// Delete to add to Stop; a stopped one has only its record, which Delete
   /// takes out of the list.
-  Future<void> _deleteHarness(String machineId, String agentId) =>
-      _dialog(() async {
-        final machine = app.stateOf(machineId);
-        final agent = machine?.agents
-            .where((agent) => agent.id == agentId)
-            .firstOrNull;
-        if (agent == null || machine!.machine.isShared) return;
-        if (AppNotifier.purgeRefusal(agent) case final refusal?) {
-          _showPaneActionHint(refusal);
-          return;
-        }
-        await confirmDeleteHarness(
-          context,
-          app,
-          machineId,
-          agentId,
-          agent.displayName,
-          keymap: _keymap,
-        );
-      });
+  Future<void> _deleteHarness(String machineId, String agentId) async {
+    if (_dialogOpen || _spokenPaletteOpen) return;
+    final machine = app.stateOf(machineId);
+    final agent = machine?.agents
+        .where((agent) => agent.id == agentId)
+        .firstOrNull;
+    if (agent == null || machine!.machine.isShared) return;
+    if (AppNotifier.purgeRefusal(agent) case final refusal?) {
+      _showPaneActionHint(refusal);
+      return;
+    }
+    // What it started is asked before the screen is held (#5704).
+    await confirmDeleteHarness(
+      context,
+      app,
+      machineId,
+      agentId,
+      agent.displayName,
+      keymap: _keymap,
+      hold: _promptHold,
+    );
+  }
 
   /// ⌘⇧E — the focused pane's harness starts again where it is. Same routing
   /// as [_cloneAgent]: gated everywhere but the native menu's fallback path,
@@ -6566,6 +6630,28 @@ class _SwarmScreenState extends State<SwarmScreen> {
           agentId = search.agentSelectionId;
       if (machineId == null || agentId == null) return;
       _closeSearch(restoreFocus: true);
+      // A switch that goes on stops the old run, and with it what that run
+      // started; one that does nothing or is refused stops nothing.
+      var notKept = const <String>[];
+      if (!choice.destination.addsClaudeAccount &&
+          app.changeAgentStops(
+            machineId,
+            agentId,
+            engine,
+            profile: choice.destination.agentProfile,
+          )) {
+        final agent = app
+            .stateOf(machineId)
+            ?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull;
+        if (agent != null) {
+          final kept = await _warnChildren([(machineId, agent)]);
+          if (kept == null) return;
+          notKept = kept;
+        }
+        if (!mounted) return;
+      }
       final error = choice.destination.addsClaudeAccount
           ? await app.addClaudeAccount(machineId, agentId)
           : await app.changeAgent(
@@ -6574,7 +6660,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
               engine,
               profile: choice.destination.agentProfile,
             );
-      if (mounted && error != null) _showPaneActionHint(error);
+      // The computers that did not keep its harnesses are said once it
+      // switched, where a refusal is said.
+      final said = error ?? (notKept.isEmpty ? null : notKept.join(' '));
+      if (mounted && said != null) _showPaneActionHint(said);
       return;
     }
     if (choice.destination.storeId case final storeId?) {

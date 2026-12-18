@@ -10,7 +10,8 @@
  * - a permission prompt outside a pane is a row with no button, one id from its ask to its Stop;
  * - a pane's question is a row beside its question frame, named by its request, gone once it is answered;
  * - a screen that waits on the person in a pane, Claude Code's bypass warning or Codex's rate-limit nudge after its
- *   turn, is a row in Harness's own line for its kind, gone once the screen goes, none of its words off the pane;
+ *   turn, is a row in Harness's own line for its kind, gone once the screen goes, none of its words off the pane; one
+ *   drawn as its turn fails, read before that turn's start reaches the devices, stays through that start;
  * - beside an old round dial and a Harness Pro, whose frames are today's and name no row, each is told of one ring, and a
  *   dial that says `needs` plugged in later gets the row with none; a card answered on one is gone on all, and a press
  *   on it elsewhere is told so;
@@ -672,6 +673,67 @@ describe('the Needs you rows of a round dial', () => {
       expect(d.log()).not.toContain(words)
     }
     logHolds(d, pane.id)
+    window.close()
+  })
+
+  // A dialog the daemon reads before it sees its turn's start, as under load (#5682): drawn as the prompt is taken, in
+  // the window the turn before left, and that turn, which fails, written only once the row is up. Its start reaches the
+  // devices after the row; the dialog still waits, so its row stays through that start, and goes once its screen goes.
+  it('a pane dialog read before its failed turn\'s start keeps its row through that start, gone with it (#5682)',
+    async () => {
+    // The frame log names each card the devices took, on a path of its own: their `processing` card follows each start.
+    const { d, desk } = await fresh({ LOG_FRAMES: 'true' })
+    const window = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, 'in-harness')
+    mkdirSync(cwd, { recursive: true })
+    const created = await window.request('agent_create', { engine: 'codex', cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId = String(created.agent.id)
+    const bound = await until('the agent to bind its conversation', async () => {
+      const { agents } = await window.request<{ agents: Array<Record<string, unknown>> }>('agents_list',
+        { includeStopped: true }, 30_000)
+      const found = agents.find((agent) => agent.id === agentId)
+      return found?.sessionId && found.status === 'active' ? found : null
+    }, SEEN_MS, 500)
+    const tmuxPane = String(bound.tmuxPane)
+    const dial = await plugged(desk)
+    await listed(dial, agentId)
+
+    const starts = (): number => d.log().split('\n').filter((line) => line.includes('[cable] tee processing')).length
+    const open = async () => {
+      // A turn that ends first: the daemon reads the pane in the window after it.
+      await window.turn(agentId, 'a finished turn', SEEN_MS)
+      const since = dial.messages.length
+      window.send('message', { agentId, content: '!fail nudge' })
+      const pane = await row(dial, (each) => each.agentId === agentId && each.kind === 'pane', 'the dialog\'s row',
+        since)
+      const before = starts()
+      writeFileSync(join(d.engineConfig.root, 'nudge.release'), '')
+      await until('the failed turn\'s start told to the devices', () => starts() > before, SEEN_MS, 50)
+      return { since, pane }
+    }
+    /** Esc in the pane closes the dialog, its turn already over. */
+    const close = async ({ pane }: Awaited<ReturnType<typeof open>>) => {
+      const closed = dial.messages.length
+      await d.tmux.run('send-keys', '-t', tmuxPane, 'Escape')
+      await rowGone(dial, pane.id, closed)
+    }
+    // As the question's case: one first heard within 5 s of the plug neither rings nor opens. Drawn again until it
+    // does.
+    const later = await until('a dialog past the plug\'s settle', async () => {
+      const each = await open()
+      if (each.pane.take) return each
+      await close(each)
+      return undefined
+    }, SEEN_MS)
+    const { since, pane } = later
+    expect(pane).toMatchObject({ id: expect.stringMatching(/^d[0-9a-f]{8}$/), agentId, engine: 'codex', ring: true })
+    // Its turn's start came and left the row: no frame since dropped it.
+    expect((await listAgain(dial)).map((each) => each.id)).toEqual([pane.id])
+    expect(needsFrames(dial, since).filter((frame) => !rowsOf(frame).some((each) => each.id === pane.id))).toEqual([])
+
+    await close(later)
+    expect(await listAgain(dial)).toEqual([])
     window.close()
   })
 
