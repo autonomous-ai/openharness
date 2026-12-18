@@ -3070,7 +3070,7 @@ export class CableSession {
     let n = 0
     return new VoiceStream({ rate, lang, dial, transcribe, timer: realTimer, log: (line) => this.log(line),
       onPartial: (view) => {
-        if (generation === this.voiceGeneration) void this.send({ t: 'voice.partial', uploadId, n: ++n, ...view })
+        if (generation === this.voiceGeneration) void this.send({ t: 'voice.partial', uploadId, n: ++n, ...view }).catch(() => undefined)
       } })
   }
 
