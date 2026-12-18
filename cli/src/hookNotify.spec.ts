@@ -2175,6 +2175,12 @@ describe('hook notify, a row with a home pending', () => {
       writeFileSync(path, engine === 'claude' ? '{}\n' : `${JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/tmp/demo', source: 'cli' } })}\n`)
       return path
     }
+    /** A link in [from] to [to]'s sessions, or to the part of them at [below]. */
+    const share = (from: string, to: string, ...below: string[]) => {
+      const folder = join(engine === 'claude' ? 'projects' : 'sessions', ...below)
+      mkdirSync(dirname(join(from, folder)), { recursive: true }); mkdirSync(join(to, folder), { recursive: true })
+      symlinkSync(join(to, folder), join(from, folder))
+    }
     const row = (fields: Record<string, unknown>) => ({
       schemaVersion: 2, active: true, agentId: 'agent-moved', sessionId: ID, boundAt: 1, engine, gateway: null, grid: null,
       codexHome: null, claudeHome: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%7' }],
@@ -2196,7 +2202,7 @@ describe('hook notify, a row with a home pending', () => {
       ...opts,
     })
     const text = () => readFileSync(registry, 'utf8')
-    return { dataDir, home, transcript, save, hook, text, rows: () => JSON.parse(text()) as Array<Record<string, unknown>> }
+    return { dataDir, home, transcript, share, save, hook, text, rows: () => JSON.parse(text()) as Array<Record<string, unknown>> }
   }
   const launch = (home: string | null, transcriptPath: string, conversationHome?: string | null) => ({
     state: 'starting', nativeToken: '11111111-2222-4333-8444-555555555555',
@@ -2356,7 +2362,7 @@ describe('hook notify, a row with a home pending', () => {
       return settled(engine, w.rows())
     }
 
-    it.each([
+    it.each<readonly [string, Engine, (w: World) => Facts]>([
       ...both('from the new home', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: w.home('b') })),
       ...both('from the home it had', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') })),
       ...both('from a home that is neither', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('c'), path: w.transcript(w.home('c')), leaves: 'pending' })),
@@ -2366,6 +2372,32 @@ describe('hook notify, a row with a home pending', () => {
         { own: null, to: w.home('b'), from: null, id: OTHER, path: w.transcript(w.home('default'), OTHER), leaves: null })),
       ...both('another conversation, from a home that is neither', (w) => (
         { own: w.home('a'), to: w.home('b'), from: w.home('c'), id: OTHER, path: w.transcript(w.home('c'), OTHER), leaves: 'pending' })),
+      ...both('from the home it had, whose sessions the new home shares', (w) => {
+        w.share(w.home('b'), w.home('a'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') }
+      }),
+      ...both('from the default it had, whose sessions the new home shares', (w) => {
+        w.share(w.home('b'), w.home('default'))
+        return { own: null, to: w.home('b'), from: null, path: w.transcript(w.home('default')), leaves: null }
+      }),
+      ...both('from the new home, which shares the sessions of the home it had', (w) => {
+        w.share(w.home('b'), w.home('a'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: w.home('b') }
+      }),
+      // As Codex names it, by the home's real path.
+      ...both('from the home it had, named through a link, whose sessions the new home shares', (w) => {
+        w.share(w.home('b'), w.home('a')); symlinkSync(w.home('a'), w.home('link-a'))
+        return { own: w.home('link-a'), to: w.home('b'), from: w.home('link-a'), path: w.transcript(w.home('a')), leaves: w.home('link-a') }
+      }),
+      ['from the home it had, where one project is the new home\'s', 'claude', (w) => {
+        w.share(w.home('a'), w.home('b'), 'demo')
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') }
+      }],
+      // A Codex home's sessions are its own: one whose year is another home's proves neither.
+      ['from the new home, where one year is the home\'s it had', 'codex', (w) => {
+        w.share(w.home('b'), w.home('a'), '2026')
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: 'pending' }
+      }],
     ])('%s: %s', async (_what, engine, facts) => {
       const w = world(engine), { own, to, ...said } = facts(w), id = said.id ?? ID
       const was = w.transcript(own ?? w.home('default')), pending = launch(to, w.transcript(to ?? w.home('default')))
