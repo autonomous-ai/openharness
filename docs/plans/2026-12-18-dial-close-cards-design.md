@@ -30,9 +30,17 @@ one code path for both engines, so the change is made for Claude Code alone (sec
   reminder fired in 13 of the 16 runs where the person asked for something else with the card still open
   (`new-request`), and in no other run. Those agents rightly kept the card. What the next turn would do is not measured.
 - **Only waiting and plain cards matter.** The product already drops a proceeding card at the person's next prompt.
-- **How often it happens in real use is not known here**, as this Mac has no dial. The daemon's log on the Mac with the
-  dial already counts it: `[device] remind · day <date> · claude yes … looked … recent …`. `recent` is the stops with
-  an open card that got no reminder because of the 30 minutes.
+- **In real use, the 30 minutes held back few reminders** (Tester01, the Mac with the dial, Claude Code's
+  `[device] remind · day` counts):
+
+  | day | reminded | looked already | second look, nothing closed (`again`) | held back by the 30 minutes (`recent`) |
+  |---|---|---|---|---|
+  | 12-17 | 3 | 2 | 3 | 1 |
+  | 12-18 | 4 | 6 | 4 | 2 |
+
+  On both days as many agents stopped a second time with the card still open and nothing closed as were reminded. That
+  suggests the reminder is often heard and not acted on. It is not proof: an ask's second look counts as `again` too,
+  and some of those needs were surely still open. It is one Mac and two days.
 
 ## 3. The cases
 
@@ -66,14 +74,17 @@ still-needed cases a split. The answer on the very next turn is not in this fami
 
 ## 4. What may change, one lever at a time
 
-**A. How often the reminder fires (my pick to try first).** At most 3 in 30 minutes for each agent, in place of 1. Every
+The real counts set the order: first what the agent reads, then how often.
+
+**B. The reminder's words (first).** Ask what the person's last prompt settled, and say to keep what is still open.
+
+**C. The skill's words (second).** Move closing from the last bullet to where a turn starts. Cost: it can move ringing
+too, so it needs the guard in section 6.
+
+**A. How often the reminder fires (last, or beside B).** At most 3 in 30 minutes for each agent, in place of 1. Every
 other rule stays: at most one a turn, never on the second look, never when the agent rang or closed a card that turn,
-never a ring. Cost: one more model round each time. Limit: after three turns in between, it is spent again.
-
-**B. The reminder's words.** Ask what the person's last prompt settled, and say to keep what is still open.
-
-**C. The skill's words.** Move closing from the last bullet to where a turn starts. Cost: it can move ringing too, so it
-needs the guard in section 6.
+never a ring. Cost: one more model round each time. Limit: after three turns in between, it is spent again. The real
+counts say it would add few reminders.
 
 ## 5. The rounds
 
