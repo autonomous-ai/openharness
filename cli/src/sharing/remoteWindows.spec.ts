@@ -949,6 +949,21 @@ describe("a window's chat budget", () => {
     expect(told).toEqual([])
   })
 
+  // A failed upload lets its held progress go: the Chat gap the window owes its phone is no part of it.
+  it("tells a gap still owed when a failed upload lets the window's held progress go", async () => {
+    const { sink } = await opened('c1', false, true)
+    await windows.frame('c1', read)
+    for (let index = 0; index < 2; index++) await windows.binary('c1', { ...clear(TerminalBinaryKind.pasteFile, 'chunk'), seq: index })
+    const progressOf = (written: number) =>
+      ({ type: 'terminal_chunked_upload_progress', payload: { streamId: STREAM, bytesWritten: written, totalBytes: 4 } })
+    expect(sink.sendFrame(progressOf(1))).toBe(true)
+    expect(sink.sendFrame(progressOf(2))).toBe(false)
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    sink.sendFrame({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_CHUNKED_UPLOAD_INVALID' } })
+    vi.advanceTimersByTime(60_000)
+    expect(gaps('c1')).toEqual([['c1', 'observer_chat_gap', { agentId: 'a1' }]])
+  })
+
   it('keeps the agent read before when a read names no valid agent', async () => {
     const { sink } = await opened('c1', false, true)
     await windows.frame('c1', read)
