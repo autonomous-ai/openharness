@@ -21,6 +21,7 @@ import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
 import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
 import { guardHold } from '../../lib/restoreAgents.js'
+import type { SessionCheckpointStore } from '../../lib/sessionCheckpoint.js'
 import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
 import type { RestartTarget } from '../../lib/terminalBackend.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
@@ -232,6 +233,7 @@ export interface HomeRestartDeps extends HomeLaunchDeps, RelaunchCommitDeps {
   idle: IdleCheck
   /** Whether input that passed the gate is still on its way into an agent's pane, or a caller holds that pane. */
   inputUnderWay: (agentId: string) => boolean
+  checkpoints: Pick<SessionCheckpointStore, 'dropHome'>
   attachSession: (session: RegisteredSession) => Promise<unknown>
   retainExitedSession: (session: RegisteredSession, paneAlive: boolean, authority: RegistryAuthority) => Promise<unknown>
   /** The held passes, asked to try that agent again (core/agents/heldLaunches.ts `startAgain`). */
@@ -484,6 +486,11 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       const current = () => !halted && operation() && matchesLaunchReceipt(registry.byAgent(session.agentId), session)
       const prepared = await prepareHomeRestart(deps, session, ask, current)
       if (!prepared.ok) return prepared
+      if (!current()) return changed()
+      try { await deps.checkpoints.dropHome(session) } catch (error) {
+        console.warn(`[restart] ${sid(session.agentId)} home · its saved checkpoint cannot be taken along · ${errorKind(error)}`)
+        return failed('What Harness saved of this conversation could not be taken along. Nothing was stopped.', 'old_home')
+      }
       if (!current()) return changed()
       const work = whileHeld(place, ask, operation, prepared.into, prepared.back)
       held.add(work)
