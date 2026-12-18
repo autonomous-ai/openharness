@@ -1,0 +1,125 @@
+// A large repository clones in its own pane, and the Desktop never locks
+// (#5664): Start closes New Harness at once, the new pane says it is cloning
+// with Cancel, and the rest of the app is used while the machine clones.
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/terminal/terminal_binary.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'swarm_interactions_test.dart' show chord;
+import 'swarm_screen_test.dart' show mount, terminal;
+import 'swarm_state_test.dart' show createApp;
+
+/// A machine whose clone of a large repository takes as long as the test
+/// says: its `agent_create` for a repository is answered only when the test
+/// completes it. Every other create or read answers at once.
+class _SlowCloneMachine extends WsConn {
+  _SlowCloneMachine()
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: 'm',
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  /// The creates that clone, each held until the clone ends.
+  final clones = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) {
+    if (type == 'agent_create' && payload['projectSource'] == 'remote') {
+      final clone = Completer<Map<String, dynamic>>();
+      clones.add((Map.of(payload), clone));
+      return clone.future;
+    }
+    return switch (type) {
+      'engines_probe' => Future.value({'engines': []}),
+      'dsh_list' => Future.value({'dsh': []}),
+      'codex_profiles_list' => Future.value({'profiles': []}),
+      _ => Future.value(const {}),
+    };
+  }
+
+  /// Ends every clone still running, as a refused one, so nothing waits on.
+  void endClones() {
+    for (final (payload, clone) in clones) {
+      if (clone.isCompleted) continue;
+      clone.complete({
+        'creationId': payload['creationId'],
+        'state': 'failed',
+        'failure': {'code': 'CLONE_FAILED'},
+      });
+    }
+  }
+}
+
+void main() {
+  testWidgets(
+    'Start from a large repository closes New Harness at once; its pane clones '
+    'with Cancel while the rest of the app is used',
+    (tester) async {
+      final machine = _SlowCloneMachine();
+      final app = createApp(connectionForTest: (_) => machine);
+      final typed = <TerminalBinaryFrame>[];
+      final other = app.adoptSessionForTest(terminal('a0', typed));
+      await mount(tester, app);
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+
+      // New Harness, from a GitHub repository, as a person picks it.
+      await chord(tester, LogicalKeyboardKey.keyN);
+      await tester.pumpAndSettle();
+      final git = find.byKey(const Key('new-agent-project-git'));
+      await tester.ensureVisible(git);
+      await tester.tap(git);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('new-agent-git-url')),
+        'owner/big-repo',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // The machine is still cloning.
+      expect(machine.clones, hasLength(1));
+      expect(machine.clones.single.$2.isCompleted, isFalse);
+
+      // The dialog is gone at once: nothing of it waits on the clone.
+      expect(
+        find.byKey(const ValueKey('create-agent-submit')),
+        findsNothing,
+        reason: 'Start closes New Harness while the repository clones',
+      );
+
+      // The new pane says what it is doing, and can be stopped.
+      expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
+      expect(find.text('Cancel'), findsOneWidget);
+
+      // The rest of the app works meanwhile: the other pane takes a click and
+      // its keys.
+      await tester.tap(find.byKey(ValueKey('pane-frame:${other.id}')));
+      await tester.pump();
+      expect(app.focusedPane, same(other));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(typed.single.bytes, [27, 91, 66]);
+      expect(machine.clones.single.$2.isCompleted, isFalse);
+    },
+  );
+}
