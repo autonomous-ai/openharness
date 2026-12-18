@@ -111,8 +111,9 @@ function entries(folder: string): string[] {
   }
 }
 
-/** The inherited CLAUDE_CONFIG_DIR, conventional `~/.claude-*` folders and Orca's per-profile homes and Desktop's own. */
-function discover(home: string, environment: NodeJS.ProcessEnv): string[] {
+/** The inherited CLAUDE_CONFIG_DIR, conventional `~/.claude-*` folders and Orca's per-profile homes and Desktop's own: by
+ *  name, with no look at any of them. */
+function named(home: string, environment: NodeJS.ProcessEnv): string[] {
   const found: string[] = []
   const inherited = environment.CLAUDE_CONFIG_DIR
   if (inherited) found.push(inherited)
@@ -121,7 +122,7 @@ function discover(home: string, environment: NodeJS.ProcessEnv): string[] {
   found.push(...entries(orca).map((e) => join(e, 'home')))
   // Where Desktop's "Add Claude account…" puts the folders it creates.
   found.push(...entries(harnessPath('claude-profiles', home)))
-  return found.filter(holdsProfile)
+  return found
 }
 
 /**
@@ -135,7 +136,7 @@ export function listClaudeProfiles(
 ): ClaudeProfile[] {
   const home = options.home ?? accountHome()
   const linkedPaths = readLinkedPaths()
-  const candidates = new Set<string>([...linkedPaths, ...observedPaths, ...discover(home, options.environment ?? process.env)])
+  const candidates = new Set<string>([...linkedPaths, ...observedPaths, ...named(home, options.environment ?? process.env).filter(holdsProfile)])
   const defaultPath = resolveFolder(home)
   const defaultProfile = profileFor(options.machineId, home, typeof defaultPath === 'string' ? defaultPath : home, home, true)
   const profiles = new Map<string, ClaudeProfile>()
@@ -154,12 +155,15 @@ export function listClaudeProfiles(
  * Whether [claudeHome] may be handed to an agent as its CLAUDE_CONFIG_DIR: a profile this machine lists (the default account
  * has none), or a folder under Harness's `claude-profiles` (harnessPath: `~/.harness`'s, or the XDG data root's on Linux),
  * where Desktop's "Add Claude account" makes a new one before it holds any file. Any other path would be written into
- * (hooks, folder trust) and adopted for good (core/agents/launches.ts).
+ * (hooks, folder trust) and adopted for good (core/agents/launches.ts). It is found by its text, which is what is launched,
+ * and then looked at alone: another home may be on a volume that does not answer. So a folder listed by another text is
+ * taken by either.
  */
-export function claudeHomeListed(
-  claudeHome: string, machineId: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {},
-): boolean {
-  const own = harnessPath('claude-profiles', options.home ?? accountHome()) + sep
-  if (resolve(claudeHome) === claudeHome && claudeHome.startsWith(own)) return true
-  return listClaudeProfiles([], { ...options, machineId }).some((p) => !p.default && p.path === claudeHome)
+export function claudeHomeListed(claudeHome: string, options: { home?: string; environment?: NodeJS.ProcessEnv } = {}): boolean {
+  const home = options.home ?? accountHome()
+  if (resolve(claudeHome) === claudeHome && claudeHome.startsWith(harnessFolder(home))) return true
+  if (!readLinkedPaths().has(claudeHome)
+    && !(named(home, options.environment ?? process.env).includes(claudeHome) && holdsProfile(claudeHome))) return false
+  const real = resolveFolder(claudeHome)
+  return typeof real === 'string' && real !== resolveFolder(home)
 }

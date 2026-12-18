@@ -302,12 +302,12 @@ describe('profileHome', () => {
     account(work, { displayName: 'Work' })
     const options = { home, environment: {} }
     const own = harnessPath('claude-profiles', home)
-    expect(claudeHomeListed(work, machineId, options)).toBe(true)
-    expect(claudeHomeListed(join(own, 'new-one'), machineId, options)).toBe(true)
-    expect(claudeHomeListed(join(`${own}x`, 'new-one'), machineId, options)).toBe(false)
-    expect(claudeHomeListed(join(own, '..', '..', 'elsewhere'), machineId, options)).toBe(false)
-    expect(claudeHomeListed(home, machineId, options)).toBe(false)
-    expect(claudeHomeListed(join(home, 'not-listed'), machineId, options)).toBe(false)
+    expect(claudeHomeListed(work, options)).toBe(true)
+    expect(claudeHomeListed(join(own, 'new-one'), options)).toBe(true)
+    expect(claudeHomeListed(join(`${own}x`, 'new-one'), options)).toBe(false)
+    expect(claudeHomeListed(join(own, '..', '..', 'elsewhere'), options)).toBe(false)
+    expect(claudeHomeListed(home, options)).toBe(false)
+    expect(claudeHomeListed(join(home, 'not-listed'), options)).toBe(false)
   })
 
   // One on a volume that is gone would hold the core for as long as the system waits for it, whichever home was asked for.
@@ -319,7 +319,7 @@ describe('profileHome', () => {
     const options = { home, environment: { CLAUDE_CONFIG_DIR: inherited } }
     for (const [asked, listed] of [[linked, true], [found, true], [inherited, true], [join(home, 'not-listed'), false]] as const) {
       looked.at = []
-      expect(claudeHomeListed(asked, machineId, options), asked).toBe(listed)
+      expect(claudeHomeListed(asked, options), asked).toBe(listed)
       expect([linked, other, found, inherited].filter((folder) => folder !== asked && looked.at.some((path) => path.startsWith(folder))), asked).toEqual([])
     }
   })
@@ -332,8 +332,8 @@ describe('profileHome', () => {
     mkdirSync(bare)
     symlinkSync(home, self, 'junction'); linkClaudeProfile(self, machineId)
     symlinkSync(work, alias, 'junction')
-    for (const refused of [gone, bare, self, alias]) expect(claudeHomeListed(refused, machineId, { home, environment: {} }), refused).toBe(false)
-    expect(claudeHomeListed(work, machineId, { home, environment: {} })).toBe(true)
+    for (const refused of [gone, bare, self, alias]) expect(claudeHomeListed(refused, { home, environment: {} }), refused).toBe(false)
+    expect(claudeHomeListed(work, { home, environment: {} })).toBe(true)
   })
 })
 
