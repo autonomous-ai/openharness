@@ -197,19 +197,21 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
   })().finally(async () => { if (staging) await removeStaging(staging) })
   return {
     done,
+    gitRunning: () => git !== undefined && !gitClosed,
     stop: async () => {
       stopped = true
       abort.abort()
       if (!git || moving) return
-      if (!gitClosed) {
-        const problem = await stopTree(git.pid)
+      const killed = gitClosed ? undefined : stopTree(git.pid).then(problem => {
         if (problem) console.error(`[project] could not stop a clone: ${problem}`)
-      }
+      })
       // The staging is removed by the run's own end, once git has closed: a large checkout's removal takes longer than
       // a Cancel should wait for its answer (#5664 review M3).
       let late: ReturnType<typeof setTimeout> | undefined
-      await Promise.race([git.closed, new Promise<void>(next => { late = setTimeout(next, CANCEL_CLOSE_MS) })])
+      // The kill is waited for no longer than the close: a taskkill that hung held the Cancel's answer for good.
+      await Promise.race([Promise.all([killed, git.closed]), new Promise<void>(next => { late = setTimeout(next, CANCEL_CLOSE_MS) })])
       clearTimeout(late)
+      if (!gitClosed) console.error("[project] a clone's git did not stop")
     },
   }
 }

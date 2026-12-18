@@ -45,8 +45,10 @@ export interface CloneJob {
 /** One clone as its runner gives it back (lib/gitProjectFolder.ts `cloneRun`). */
 export interface CloneRun {
   done: Promise<{ cwd: string; via: 'https' | 'ssh' | 'alias'; alias?: string }>
-  /** Kills git with what it started, waits for it to close (bounded), and removes its staging. */
+  /** Kills git with what it started and waits for it to close (bounded); the run's own end removes its staging. */
   stop(): Promise<void>
+  /** Whether git was started and has not closed: after a stop, one its kill did not end. */
+  gitRunning(): boolean
 }
 export interface CloneProgressUpdate { phase: ClonePhase; numbers?: CloneNumbers; bytes?: number }
 /** What a watch says of a clone (the contract's `Clone`). */
@@ -106,6 +108,9 @@ function took(ms: number): { bucket: string; words: string } {
 }
 
 const cancelledError = () => new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
+/** A Cancel whose kill did not end git, which may go on downloading: never told as cancelled, or its tile closes without a
+ *  word. The apps show these words as they are, under the code they know. */
+const gitRunningError = () => new ProjectFolderError('CLONE_FAILED', 'Could not stop git on the selected machine. It may still be running.')
 /** A clone the service's stop ended: not the person's Cancel, which closes its pane, but a failure to retry (#5664 review
  *  M1). The core reads this code as its own "did not answer" (core/workspacesLink.ts). */
 const restartedError = () => new ProjectFolderError('SERVICE_UNAVAILABLE', 'Harness restarted while cloning. Retry.')
@@ -187,13 +192,13 @@ export function createProjectClones(deps: {
       count('clone_ok'); count(`clone_ok_${duration.bucket}`); count(`clone_via_${outcome.ok.via}`)
       log(`[project] clone ok over ${outcome.ok.via === 'alias' ? 'ssh alias' : outcome.ok.via} in ${duration.words}`)
       entry.resolve({ cwd: outcome.ok.cwd, ...(outcome.ok.alias ? { alias: outcome.ok.alias } : {}) })
-    } else if (entry.cancelling && !stopped) {
+    } else if (entry.cancelling && !stopped && !entry.run?.gitRunning()) {
       entry.phase = 'cancelled'
       count('clone_cancelled')
       log('[project] clone cancelled')
       entry.reject(cancelledError())
     } else {
-      const error = stopped ? restartedError() : outcome.error instanceof ProjectFolderError ? outcome.error
+      const error = stopped ? restartedError() : entry.cancelling ? gitRunningError() : outcome.error instanceof ProjectFolderError ? outcome.error
         : new ProjectFolderError('CLONE_FAILED', 'Could not clone the repository. Check the URL and connection, then retry.')
       const kind = failureKind(error)
       entry.phase = 'failed'
@@ -222,7 +227,7 @@ export function createProjectClones(deps: {
     try {
       entry.run = deps.run(entry.job, update => progress(entry, update))
     } catch (error) {
-      entry.run = { done: Promise.reject(error), stop: async () => {} }
+      entry.run = { done: Promise.reject(error), stop: async () => {}, gitRunning: () => false }
     }
     entry.run.done.then(ok => end(entry, { ok }), (error: unknown) => end(entry, { error }))
   }
@@ -271,8 +276,8 @@ export function createProjectClones(deps: {
   }
 
   /** Stops what clones into [destination]: a waiting clone leaves its line, a running one's git is killed. Every create
-   *  waiting on it is answered CLONE_CANCELLED. False when nothing was cloning there, or the clone ended first (its
-   *  folder then in place). */
+   *  waiting on it is answered CLONE_CANCELLED. False when nothing was cloning there, the clone ended first (its folder
+   *  then in place), or git did not stop (the clone then failed, in words: [gitRunningError]). */
   async function cancel(destination: string): Promise<{ cancelled: boolean }> {
     const entry = clones.get(destination)
     if (!entry || entry.ended || entry.cancelling) return { cancelled: false }
@@ -283,7 +288,7 @@ export function createProjectClones(deps: {
     }
     await entry.run.stop().catch(() => {})
     // The run ends with its kill, or with its folder moved in place when the move was already under way. One that
-    // does neither is ended here, so a Cancel always answers.
+    // does neither (its git still running, or its staging slow to go) is ended here, so a Cancel always answers.
     let late: ReturnType<typeof setTimeout> | undefined
     await Promise.race([entry.over, new Promise<void>(done => { late = setTimeout(done, CANCEL_CLOSE_MS) })])
     clearTimeout(late)

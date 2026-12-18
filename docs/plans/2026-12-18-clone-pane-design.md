@@ -123,7 +123,8 @@ Start, result and retry are the requests that exist: `agent_create` (`projectSou
   It answers at most once a second for each clone, and holds at most 16 watches for each connection. A watch is dropped
   when its connection closes (`closed`).
 - `project_clone_cancel {repositoryUrl}` → `{cancelled: boolean}`. Workspaces stop the clone (below). The create waiting
-  on it is answered `CLONE_CANCELLED`, and its receipt says `failed`.
+  on it is answered `CLONE_CANCELLED`, and its receipt says `failed`. `cancelled` is false when nothing was cloning
+  there, the clone ended first, or git could not be stopped (the clone then failed: step 7).
 - A malformed `repositoryUrl` → `INVALID_REPOSITORY`. An older CLI answers `UNSUPPORTED`: the pane then shows the
   clone with no numbers and no `Cancel`, and follows `agent_create_status` every 10 s.
 
@@ -162,7 +163,10 @@ Start, result and retry are the requests that exist: `agent_create` (`projectSou
 7. **Cancel** (`project_clone_cancel`, or the stop of the service): `stopTree(pid)` kills the whole group (SIGKILL to
    `-pid`; `taskkill /T /F` on Windows). The process's `close` is awaited (bounded 10 s), then the staging is removed.
    Every create waiting on the clone is answered `CLONE_CANCELLED`. A clone still `waiting` leaves the queue with no
-   process to stop.
+   process to stop. A git that has not closed by then (`taskkill` failed or hung, a kill refused) may still be
+   downloading, so the clone ends failed, never cancelled: `CLONE_FAILED` with its own words (the failure lines), the
+   Cancel answers `cancelled: false`, and it is counted `clone_failed`. Whenever that git ends, its staging is removed
+   and nothing is moved into place.
 8. **Cleanup after a crash.** When workspaces start, each `<root>/.harness-clone-*` is checked. One with a marker whose
    group is alive and whose start time matches is killed (`stopTree`). Then every staging is removed: no live clone
    exists before the registry has one. Without a marker, a staging older than 1 h is removed (stagings made before this
@@ -210,7 +214,8 @@ dialog.
 - The tile's header shows the repository's name (`big-repo`) and the machine, as any tile's does. The bar repaints only
   on a new answer.
 - `Cancel` sends `project_clone_cancel` and closes the tile once the create answers. The tile's × does the same. When
-  the machine is offline, or never answers the Cancel (30 s), the tile just closes (By hand, below).
+  the machine is offline, or never answers the Cancel (30 s), the tile just closes (By hand, below). A git that could
+  not be stopped keeps the tile, with its failure line.
 - `Retry` sends a new `agent_create` (a new `creationId`) with the same choices, in the same tile, on the Desktop that
   pressed Start. A tile that came from the desk (another Desktop, or after a restart) has the repository and the agent
   alone, never the task or the model: there Retry opens New Harness on those two, so the person sees what will start and
@@ -231,6 +236,7 @@ Failure lines, by code (two short sentences at most; `Mac Studio` is the machine
 | `CLONE_DISK_FULL` (git's "No space left on device") | `Mac Studio's disk is full. Free some space, then retry.` |
 | `CLONE_BUSY` | `Mac Studio is cloning 19 repositories. Retry when one ends.` |
 | `SERVICE_UNAVAILABLE` (workspaces restarted) | `Harness restarted while cloning. Retry.` |
+| `CLONE_FAILED`, a Cancel that could not stop git (the CLI's detail) | `Could not stop git on the selected machine. It may still be running.` |
 | other `CLONE_FAILED` | the CLI's detail, as today (`git said: …`) |
 | status `missing` (the machine has no record of the start) | `This start is no longer on Mac Studio.` |
 | status `unconfirmed`, its clone over (the machine cannot say how the start went) | `Lost track of this start on Mac Studio. It may be running there.` |
@@ -389,7 +395,7 @@ In the same PR:
 | Watch | held ≤ 20 s; ≤ 1 answer/s per clone; ≤ 16 watches per connection; an answer < 512 B |
 | Diagnostic kept | 8 KB of stderr per clone (unchanged); probe stdout ≤ 64 KB, discarded |
 | Ended clone kept for watchers | 60 s |
-| Cancel | kill, then `close` waited ≤ 10 s, then the staging removed |
+| Cancel | kill and `close` waited ≤ 10 s, then the run's end ≤ 10 s; the staging removed by that end |
 | Clone tiles | on the desk, within its 128 tiles per tab (`deskMaxPanes`), agents and clones together |
 | Clone tiles followed per screen | ≤ 19 (a Desktop or the phone); past that a tile shows its line with no numbers |
 | A desk clone entry | `creationId` 16-96 of `[A-Za-z0-9_-]`, `repository` `owner/name` (≤ 140), `engine` ≤ 64, about 300 B |
