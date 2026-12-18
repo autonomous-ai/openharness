@@ -9,8 +9,9 @@ import type { RegisteredSession } from '../lib/registry.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { Ledger, ledgerPath, type Told } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
+import { MessageError } from '../messages/model.js'
 import { messagesRpc, NotSentError, refusalOf } from '../messages/rpc.js'
-import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, type AgentCleanupDeps } from './agentCleanup.js'
+import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_AGAIN_LOOKS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, type AgentCleanupDeps } from './agentCleanup.js'
 import { processLockIdentity } from '../lib/processLiveness.js'
 import { addStarterStop, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 
@@ -701,6 +702,70 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     await t.cleanup.onCoreReady()
     expect(t.ask.mock.calls).toEqual([['m-a', { action: 'starters_live', agentIds: ['lead'] }, 10_000]])
     expect(lines(t.log)).toEqual(['[agent-cleanup] asked 1 other computer which starters stopped: 0 stopped'])
+  })
+
+  it('asks a computer it did not reach again at each of its next 5 looks until it answers, never one that refused (#5693)', async () => {
+    started(50, 'lead', 'kid-a', 'm-a')
+    started(51, 'b1', 'kid-b', 'm-b')
+    started(52, 'c1', 'kid-c', 'm-c')
+    started(53, 'd1', 'kid-d', 'm-d')
+    let looks = 0
+    const ask = vi.fn(async (machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => {
+      // Out of reach until the second look, then it says its starter stopped.
+      if (machineId === 'm-a') { if (looks < 2) throw new NotSentError('MACHINE_UNAVAILABLE'); return { stopped: [{ agentId: 'lead', at: 100 }] } }
+      // No answer within the 10 s, every time.
+      if (machineId === 'm-b') throw new MessageError('UNCONFIRMED')
+      if (machineId === 'm-c') throw refusalOf({ error: 'UNKNOWN_ACTION' }, false)
+      return { stopped: [] }
+    })
+    const t = setup([far('kid-a'), far('kid-b'), far('kid-c'), far('kid-d')], {}, { ask })
+    await t.cleanup.onCoreReady()
+    for (looks = 1; looks <= 6; looks++) {
+      t.tick()!()
+      await settle()
+    }
+    // The same starters each time, one computer at a time, until it answered or 5 looks passed.
+    expect(ask.mock.calls.map(([machineId, payload]) => [machineId, payload.agentIds])).toEqual([
+      ['m-d', ['d1']], ['m-c', ['c1']], ['m-b', ['b1']], ['m-a', ['lead']],
+      ['m-b', ['b1']], ['m-a', ['lead']],
+      ['m-b', ['b1']], ['m-a', ['lead']],
+      ['m-b', ['b1']], ['m-b', ['b1']], ['m-b', ['b1']],
+    ])
+    expect(t.closeStarted.mock.calls).toEqual([['kid-a', 'now']])
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] asked 4 other computers which starters stopped: 0 stopped; 2 out of reach; 1 refused UNKNOWN_ACTION',
+      '[agent-cleanup] asked 2 other computers again which starters stopped: 0 stopped; 2 out of reach',
+      '[agent-cleanup] asked 2 other computers again which starters stopped: 1 stopped; 1 out of reach',
+      '[agent-cleanup] closed kid-a: the harness that started it on another computer was closed. Its conversation is kept.',
+      '[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach',
+      '[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach',
+      '[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach',
+    ])
+    expect(START_ASK_AGAIN_LOOKS).toBe(5)
+  })
+
+  it('asks again once at a time: a look while the last ask waits asks nothing (#5693)', async () => {
+    started(50, 'lead', 'kid1')
+    let answer!: () => void
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> => {
+      if (ask.mock.calls.length === 1) throw new NotSentError('MACHINE_UNAVAILABLE')
+      await new Promise<void>((done) => { answer = done })
+      return { stopped: [] }
+    })
+    const t = setup([far('kid1')], {}, { ask })
+    await t.cleanup.onCoreReady()
+    t.tick()!()
+    await settle()
+    t.tick()!()
+    await settle()
+    expect(ask).toHaveBeenCalledTimes(2)
+    answer()
+    await settle()
+    // It answered: not asked again.
+    t.tick()!()
+    await settle()
+    expect(ask).toHaveBeenCalledTimes(2)
+    expect(lines(t.log).at(-1)).toBe('[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped')
   })
 
   it('a later file read of a starter the ask closed for closes nothing again', async () => {
