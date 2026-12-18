@@ -166,6 +166,21 @@ describe('the Luna Reserve upsell (#5653)', () => {
     expect(screen.inspect(plan))
       .toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question' } })
   })
+
+  // A pane under 42 columns wraps an approval's footer after `esc to` as it wraps the upsell's: a command quoting lines
+  // of the upsell over it is still the approval, its three rows the dial's.
+  it.each([
+    [['Usage limit reached']], [['Your included usage is exhausted. Choose one.']], [['3. Continue with Luna Reserve']],
+    [['Usage limit reached', 'Your included usage is exhausted. Choose one.']],
+  ])('reads an approval wrapped at 40 columns, its command quoting %j, as the approval', (quoted) => {
+    const approval = replaced(own('codex-0.178.0-approval-100x30.txt'), [
+      [/^\s*Press enter to confirm or esc to cancel/, ['  Press enter to confirm or esc to', '  cancel']],
+      [/^\s*\$ python3/, ['  $ cat > notes.txt <<\'EOF\'', ...quoted.map(line => `  ${line}`), '  EOF']],
+    ])
+    const reading = screen.inspect(approval)
+    expect(reading).toMatchObject({ dialog: null, messageHold: 'permission_open', question: { kind: 'question' } })
+    expect(reading.question?.kind === 'question' && reading.question.rows).toHaveLength(3)
+  })
 })
 
 /** Plan mode's `Implement this plan?` (`chatwidget/plan_implementation.rs` at rust-v0.178.0): each row is the person's
