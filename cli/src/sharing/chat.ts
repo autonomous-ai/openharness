@@ -95,12 +95,13 @@ export async function turnBefore(requests: ChatRequests, sessionId: string, befo
   return { cursor, events: events.map(chatEvent).filter((event) => event !== null), hasMore }
 }
 
-/** Where [sessionId]'s transcript stands now: its newest turn, or its start when it has none, or none that can be told
- *  apart (A5, A6). */
-export async function markOf(requests: ChatRequests, sessionId: string | null): Promise<ChatMark> {
+/** Where [sessionId]'s transcript stands now: its newest turn, or its start when it has none (A5). Null while its newest
+ *  turn has no cursor (A6): taken as the session's start, the mark would show the guest every turn before the grant
+ *  once the engine gives cursors, so none is saved and a later pass takes it. */
+export async function markOf(requests: ChatRequests, sessionId: string | null): Promise<ChatMark | null> {
   if (sessionId === null) return { sessionId: null, cursor: null }
   const newest = await turnBefore(requests, sessionId)
-  return { sessionId, cursor: isTurn(newest) ? newest.cursor : null }
+  return newest === NO_CURSOR ? null : { sessionId, cursor: newest?.cursor ?? null }
 }
 
 /**
@@ -146,8 +147,6 @@ export async function chatPage(requests: ChatRequests,
   if (reachedStart && stopAt !== null) return { events: [], more: false }
   return { events: kept.reverse().flat(), ...(oldest === undefined ? {} : { before: oldest }), more }
 }
-
-function isTurn(turn: Turn | null | typeof NO_CURSOR): turn is Turn { return turn !== null && turn !== NO_CURSOR }
 
 function isTool(p: Record<string, unknown>): p is { id: string; tool: string } & Record<string, unknown> {
   return typeof p.id === 'string' && typeof p.tool === 'string'
