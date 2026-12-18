@@ -605,6 +605,28 @@ describe('following a shared agent live', () => {
     expect(t.links.most).toBe(4)
   })
 
+  it("reads grants' marks four at once, one read for each agent's callers meanwhile", async () => {
+    const ids = [1, 2, 3, 4, 5, 6]
+    const sessions = Object.fromEntries(ids.map((n) => [`s${n}`, turns(`c${n}-`, 2)]))
+    const t = setup(sessions, { ...Object.fromEntries(ids.map((n) => [`a${n}`, `s${n}`])), a7: null })
+    t.links.hold()
+    const marks = ids.map((n) => t.chat.markOf(`a${n}`))
+    const again = t.chat.markOf('a1')
+    await settle()
+    expect(t.links.outstanding).toBe(CHAT_READS_AT_ONCE)
+    t.links.release()
+    expect(await Promise.all(marks)).toEqual(ids.map((n) => mark(`s${n}`, `c${n}-2`)))
+    expect(await again).toEqual(mark('s1', 'c1-2'))
+    expect(t.links.asked).toHaveLength(6)
+    expect(t.links.most).toBe(CHAT_READS_AT_ONCE)
+
+    // Once answered, the next caller reads afresh; an agent with no session is read nothing.
+    sessions.s1.push(turn('c1-3', 'answer c1-3'))
+    expect(await t.chat.markOf('a1')).toEqual(mark('s1', 'c1-3'))
+    expect(await t.chat.markOf('a7')).toEqual(mark(null, null))
+    expect(t.links.asked).toHaveLength(7)
+  })
+
   it('refuses at once a read past 32 waiting for a read slot, so a flood grows nothing', async () => {
     const ids = [...Array(37).keys()].map((n) => n + 1)
     const sessions = Object.fromEntries(ids.map((n) => [`s${n}`, turns(`c${n}-`, 1)]))
