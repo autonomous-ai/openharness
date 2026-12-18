@@ -20,7 +20,7 @@ export interface IdentityDeps {
   readText: (path: string) => Promise<string | null>
   /** Injected, as the three below, so a spec starts no engine and reads no real folder. */
   run?: EngineStatusRun
-  codex?: (options: { codexHome?: string }) => Promise<CodexRateLimits>
+  codex?: (options: { codexHome?: string; fresh?: boolean }) => Promise<CodexRateLimits>
   /** The environment a session launches with: System default is the login there. */
   env?: () => Promise<NodeJS.ProcessEnv>
   now?: () => number
@@ -50,7 +50,7 @@ export function createIdentities({
    *  (lib/engineAccount.ts), and a list of many accounts would show some as unknown. */
   const last: Record<AccountEngine, Promise<unknown>> = { claude: Promise.resolve(), codex: Promise.resolve() }
 
-  async function ask(account: Account): Promise<Identity> {
+  async function ask(account: Account, fresh: boolean): Promise<Identity> {
     try {
       // The variable is named for an added account alone. Claude Code keeps a login by it as well as by the folder, so
       // under it System default would be another login.
@@ -58,7 +58,7 @@ export function createIdentities({
       const launch = { ...await env(), ...(account.home === null ? {} : { [variable]: account.home }) }
       // System default with no folder is an engine that hasn't run yet: it says itself that it is signed out.
       if (account.home !== null && !await isFolder(account.home)) return { state: 'missing' }
-      return await (account.engine === 'claude' ? claudeIdentity(account.home, launch) : codexIdentity(account.home, launch))
+      return await (account.engine === 'claude' ? claudeIdentity(account.home, launch) : codexIdentity(account.home, launch, fresh))
     } catch (error) {
       console.log(`[accounts] ${account.engine} identity unknown · ${error instanceof Unknown ? error.why : errorKind(error)}`)
       return { state: 'unknown' }
@@ -84,7 +84,7 @@ export function createIdentities({
     }
   }
 
-  async function codexIdentity(home: string | null, launch: NodeJS.ProcessEnv): Promise<Identity> {
+  async function codexIdentity(home: string | null, launch: NodeJS.ProcessEnv, fresh: boolean): Promise<Identity> {
     const folder = home ?? launchCodexHome(null, launch)
     // At the top alone: a profile's counts only for who starts Codex with that profile.
     if (await says(join(folder, 'config.toml'), parseToml, ({ model_provider: provider }) => isSet(provider) && provider !== 'openai')) return { state: 'apiKey' }
@@ -92,7 +92,7 @@ export function createIdentities({
     if (signedIn === null) throw new Unknown('no answer')
     if (!signedIn) return { state: 'out' }
     // By the folder's path, as usage_read asks, so that both share one app-server and its answer.
-    const read = await codex({ codexHome: folder })
+    const read = await codex({ codexHome: folder, fresh })
     // Signed in, yet with no limits to give: a key, or a login that ran out. Codex says the same of both.
     if (!read.ok) throw new Unknown(read.reason)
     if (!read.accountId) throw new Unknown('account')
@@ -112,8 +112,8 @@ export function createIdentities({
     }
   }
 
-  function start(folder: Folder, account: Account): Promise<Identity> {
-    const asked = last[account.engine].then(() => ask(account))
+  function start(folder: Folder, account: Account, fresh: boolean): Promise<Identity> {
+    const asked = last[account.engine].then(() => ask(account, fresh))
     last[account.engine] = asked
     return folder.running = asked.then((identity) => {
       folder.running = undefined
@@ -134,12 +134,12 @@ export function createIdentities({
         // That one may have looked before the sign-in or the setting this ask is about.
         return folder.next = folder.running.then(() => {
           folder.next = undefined
-          return start(folder, account)
+          return start(folder, account, true)
         })
       }
       const age = folder.kept ? now() - folder.kept.at : Infinity
       // Under 0, the clock was set back since.
-      return !fresh && folder.kept && age >= 0 && age < STANDS_MS ? folder.kept.identity : start(folder, account)
+      return !fresh && folder.kept && age >= 0 && age < STANDS_MS ? folder.kept.identity : start(folder, account, fresh)
     },
   }
 }

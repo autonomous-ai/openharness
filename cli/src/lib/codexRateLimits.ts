@@ -34,6 +34,9 @@ export interface CodexRateLimitsOptions {
   codexHome?: string
   start?: typeof startEngine
   codexPath?: string
+  /** After a sign-in: neither the answer kept for this home nor a read that began before it, which may be the old
+   *  account's. */
+  fresh?: boolean
 }
 
 const INITIALIZE = 1, READ = 2
@@ -68,7 +71,8 @@ interface Reader {
 interface Moment { date: number; steady: number }
 const moment = (): Moment => ({ date: Date.now(), steady: performance.now() })
 const age = (at: Moment): number => Math.max(Date.now() - at.date, performance.now() - at.steady)
-interface Home { readers: Set<Reader>; answer?: { result: CodexRateLimits; at: Moment } }
+/** `order`: its reader's, by their starts. */
+interface Home { readers: Set<Reader>; started: number; answer?: { result: CodexRateLimits; at: Moment; order: number } }
 
 const homes = new Map<string, Home>()
 /** The readers left, of every home. */
@@ -76,12 +80,12 @@ const left = new Set<Reader>()
 
 export function readCodexRateLimits(options: CodexRateLimitsOptions = {}): Promise<CodexRateLimits> {
   const key = options.codexHome ?? ''
-  const home = homes.get(key) ?? { readers: new Set() }
+  const home = homes.get(key) ?? { readers: new Set(), started: 0 }
   homes.set(key, home)
-  if (home.answer && age(home.answer.at) < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
+  if (!options.fresh && home.answer && age(home.answer.at) < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
   const readers = [...home.readers]
   const asked = readers.find(({ state }) => state === 'asked')
-  if (asked) return asked.reply
+  if (asked && !options.fresh) return asked.reply
   if (readers.length >= MAX_IN_HOME || readers.some(({ state }) => state === 'unanswered')) return busy(readers)
   if (left.size >= MAX_LEFT) return busy([...left])
   return startReader(home, options)
@@ -115,6 +119,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     state: 'asked',
   }
   home.readers.add(reader)
+  const order = ++home.started
   const lines = createInterface({ input: stdout })
   // Whatever it still writes is read and dropped: a full pipe would hold its end.
   const drop = () => {
@@ -134,7 +139,8 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   const finish = (state: 'answered' | 'unanswered', result: CodexRateLimits) => {
     if (reader.state !== 'asked') return
     reader.state = state
-    if (state === 'answered') home.answer = { result, at: moment() }
+    // One that answers after a later one is the older word.
+    if (state === 'answered' && !(home.answer && home.answer.order > order)) home.answer = { result, at: moment(), order }
     unanswered.cancel()
     stdin.end()
     drop()
