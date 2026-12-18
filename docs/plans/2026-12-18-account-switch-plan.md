@@ -290,8 +290,9 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
   Today's `outcome` and `body` stay as they are for older apps. Claude's `account` is the key kept for that folder
   (`readAccountKeys`), so a reading starts no process.
 - **Red:** a Claude report of two hours ago with its week at 100% answers `unreachable`, as today, and `windows: [{
-  window: 'seven_day', usedPercent: 100, … }]` · with no `accounts.json`, `account` is null · with it, the folder's key
-  · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
+  window: 'seven_day', usedPercent: 100, … }]` · a Claude report with both limits gives `five_hour` and `seven_day`,
+  each with its own `resetsAt`, and the model's week beside them · with no `accounts.json`, `account` is null · with it,
+  the folder's key · Codex's windows map 300 minutes to `five_hour` and 10080 to `seven_day`.
 - **Depends on:** 2.2. **Effort:** high.
 
 ### Task 2.5: The typed stop
