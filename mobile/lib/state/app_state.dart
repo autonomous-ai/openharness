@@ -984,15 +984,20 @@ class AppNotifier extends ChangeNotifier {
   /// [clone]'s agent is made: it joins its machine's list and takes the
   /// tile's place on the desk.
   void _cloneCreated(DeskCloneRef clone, Map<String, dynamic> answer) {
-    final raw = answer['agent'];
+    if (_disposed) return;
     final machine = machineStates[clone.machineId];
-    if (_disposed || raw is! Map || machine == null) return;
-    final Map<String, dynamic> json;
-    final Agent agent;
+    Map<String, dynamic>? json;
+    Agent? agent;
     try {
-      json = Map<String, dynamic>.from(raw);
-      agent = Agent.fromJson(json);
-    } catch (_) {
+      if (answer['agent'] case final Map raw) {
+        json = Map<String, dynamic>.from(raw);
+        agent = Agent.fromJson(json);
+      }
+    } catch (_) {}
+    // None this phone can place: the row says so, with Close, as the Desktop's
+    // tile does, never a row left on Cloning.
+    if (machine == null || agent == null) {
+      _cloneFollows[clone.key]?.$1.unusable();
       return;
     }
     _upsertAgent(machine, agent, json: json);

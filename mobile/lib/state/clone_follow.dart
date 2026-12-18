@@ -364,6 +364,9 @@ class PhoneCloneFollow extends ChangeNotifier {
     });
   }
 
+  /// The machine says the agent was made, but none this phone can place.
+  void unusable() => _fail('unavailable', _unavailable);
+
   static const _unavailable =
       'This harness started but is no longer available.';
 
