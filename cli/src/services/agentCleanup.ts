@@ -173,6 +173,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const seen = new Map<string, number>()
   /** The starters whose harnesses are being closed: two stops of one harness tell this twice. */
   const cascading = new Set<string>()
+  /** The ledger those stops share, read again only when a file changed: each read is both files whole, up to 4 MB and
+   *  13 ms, so a tab of 128 agents closing at once read apart held this process 1.7 s. Let go after the last. */
+  let cascadeLedger: Ledger | null = null
   /** Until when each computer found out of reach is skipped by every stop (SKIP_AWAY_MS). */
   const away = new Map<string, number>()
   /** Each stop another computer told, by its starter, at the time it was handled: a harness the person resumed to read
@@ -216,12 +219,14 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const closeStartedBy = async (parentId: string): Promise<void> => {
     if (cascading.has(parentId)) return
     cascading.add(parentId)
+    const ledger = cascadeLedger ??= new Ledger(ledgerPath(core.dataDir))
     try {
-      // One read for both, let go after: the two files are up to 4 MB.
-      const ledger = new Ledger(ledgerPath(core.dataDir))
       await closeOrphans(parentId, ledger)
       if (!stopped) await tellOthers(parentId, ledger)
-    } finally { cascading.delete(parentId) }
+    } finally {
+      cascading.delete(parentId)
+      if (!cascading.size) cascadeLedger = null
+    }
   }
   /** Whether [parentId] started [s]: by the core's row, else by the ledger, where one started in another tab is all the
    *  same its starter's (`harness new --tab` gives the core no starter, as a window would open it beside that one, #5656).
