@@ -30,6 +30,8 @@ import { loginShellEnvironment } from './loginShellEnv.js'
 import { MAX_CATALOG_HOMES, readHomeCatalog, type HomeCatalog } from '../engines/kit/homeCatalog.js'
 import { createHomeAdopter, homeIsNetworkOrDevice, networkHomeSentence, readAdoptedHomes } from '../engines/kit/homeAdoption.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
+import { NativeEvidenceBudget } from '../engines/kit/nativeEvidence.js'
+import { nativeFileKey, NativePaths } from '../engines/kit/nativePaths.js'
 import { accountHome } from './accountHome.js'
 import { staysInside } from './pathContainment.js'
 
@@ -353,16 +355,42 @@ function placeBelow(folder: string, path: string, paths: typeof posix): string |
   return place && staysInside(place) && !paths.isAbsolute(place) ? place : null
 }
 
-/** Which of [homes] holds [path]: a named home before the default. `undefined`: none. The default's are the daemon's own
- *  home and each adopted one, and a named home may be one of those. */
+/** Whether a sessions folder holds [path] through a link: an engine may write its home's real path, and a list name that
+ *  home through a link. The home is compared, not the sessions folder in it, which two homes can share. Nothing is looked
+ *  up until asked, and what cannot be looked up holds nothing. */
+function placedThroughLink(path: string, paths: typeof posix, platform: NodeJS.Platform): (folder: string) => boolean {
+  const files = new NativePaths(new NativeEvidenceBudget(), platform)
+  const key = (folder: string): string | null => {
+    try {
+      const found = files.resolveSync(folder, true)
+      return found && nativeFileKey(found.info)
+    } catch { return null }
+  }
+  return folder => {
+    const home = key(paths.dirname(folder))
+    for (let at = paths.dirname(path); home !== null && paths.dirname(at) !== at; at = paths.dirname(at)) {
+      if (paths.relative(paths.basename(folder), paths.basename(at)) === '' && key(paths.dirname(at)) === home) return true
+    }
+    return false
+  }
+}
+
+/** Which of [homes] holds [path], as [homes] spells it: a named home before the default. `undefined`: none. The default's
+ *  are the daemon's own home and each adopted one, and a named home may be one of those, by another name too: only a path
+ *  in the daemon's own, or in a named home as it is spelled, is told from its text alone. */
 export function homeHolding(engine: AgentEngine, path: string, homes: readonly (string | null)[],
   platform: NodeJS.Platform = process.platform): string | null | undefined {
   const store = sessionStoreOf(engine)
   if (!store) return undefined
   const paths = platform === 'win32' ? win32 : posix
-  const named = homes.find(home => home !== null && placeBelow(paths.join(home, store.sessions.moved.folder), path, paths) !== null)
-  if (named !== undefined) return named
-  return homes.includes(null) && sessionRoots(engine).some(root => placeBelow(root, path, paths) !== null) ? null : undefined
+  const named = homes.filter(home => home !== null), folderOf = (home: string) => paths.join(home, store.sessions.moved.folder)
+  const written = (folder: string) => placeBelow(folder, path, paths) !== null
+  const spelled = named.find(home => written(folderOf(home)))
+  if (spelled !== undefined) return spelled
+  const roots = homes.includes(null) ? sessionRoots(engine) : []
+  if (roots.length && written(roots[0]!)) return null
+  const linked = placedThroughLink(path, paths, platform)
+  return named.find(home => linked(folderOf(home))) ?? (roots.some(written) || roots.some(linked) ? null : undefined)
 }
 
 /** [path]'s place under [from]'s sessions folder, under [to]'s; null when it is not under it. Both are homes of one

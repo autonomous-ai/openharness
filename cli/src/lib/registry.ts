@@ -1256,7 +1256,7 @@ const homeField = (engine: AgentEngine) => engine === 'codex' ? 'codexHome' as c
 function verifyInHome(row: RegisteredSession, { home, transcriptPath }: HomeFacts): void {
   const proof = transcriptEvidence(row.engine, transcriptPath, home ?? undefined), leaving = row[homeField(row.engine)]
   const inHome = home === null
-    ? proof.valid && (!leaving || homeHolding(row.engine, transcriptPath, [leaving]) === undefined)
+    ? proof.valid && (!leaving || homeHolding(row.engine, transcriptPath, [leaving, null]) !== leaving)
     : proof.matchingRoots.some(root => nativeFileKey(root.info)
       === nativeFileKey(proof.files.locate(join(home, sessionStoreOf(row.engine)!.sessions.moved.folder))!.info))
   if (!inHome) throw new IdentityReadUnavailable('the transcript is not in the home its launch was published with')
