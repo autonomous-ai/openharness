@@ -3,10 +3,11 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { Server } from 'node:http'
 import type { HomeFacts, RegisteredSession, RegisterInput } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
-const write = vi.hoisted(() => ({ refuse: undefined as string | undefined, images: 0, loseSync: false }))
+const write = vi.hoisted(() => ({ refuse: undefined as string | undefined, images: 0, loseSync: false, wait: undefined as undefined | (() => Promise<void>) }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual, renameSync: (...args: Parameters<typeof actual.renameSync>) => {
@@ -22,12 +23,15 @@ const deadline = await vi.hoisted(() => import('../testing/registryDeadline.js')
 vi.mock('node:fs/promises', async original => {
   const actual = await deadline.slowSyncFsPromises(original)
   return { ...actual, open: async (...args: Parameters<typeof actual.open>) => {
-    if (write.refuse && /[\\/]registry\.json\..*\.tmp$/.test(String(args[0]))) throw Object.assign(new Error(write.refuse), { code: write.refuse })
+    if (/[\\/]registry\.json\..*\.tmp$/.test(String(args[0]))) {
+      await write.wait?.()
+      if (write.refuse) throw Object.assign(new Error(write.refuse), { code: write.refuse })
+    }
     return actual.open(...args)
   } }
 })
 // Loads the module graph once, before any hook's time limit: cold, it takes seconds on a loaded machine.
-await import('./registry.js')
+await import('./registry.js'); await import('../hookServer.js')
 
 type Engine = 'claude' | 'codex'
 const engines: Engine[] = ['claude', 'codex']
@@ -36,7 +40,7 @@ const token = '11111111-1111-1111-1111-111111111111', otherToken = '22222222-222
 const runtime = { backend: 'tmux' as const, paneId: '%70' }
 const oldProcess = { pid: 7001, startMarker: 'old', executable: '/fixture/engine' }
 const newProcess = { pid: 7002, startMarker: 'new', executable: '/fixture/engine' }
-let root: string, homeA: string, homeB: string, lib: typeof import('./registry.js')
+let root: string, homeA: string, homeB: string, lib: typeof import('./registry.js'), server: Server | undefined
 /** The conversation's file in [home]. */
 const at = (engine: Engine, home: string) => engine === 'claude'
   ? join(home, 'projects', 'fixture', `${id}.jsonl`) : join(home, 'sessions', '2026', `rollout-${id}.jsonl`)
@@ -60,7 +64,9 @@ beforeEach(async () => {
   lib.registry.load()
 })
 afterEach(async () => {
-  write.refuse = undefined; write.loseSync = false
+  write.refuse = undefined; write.loseSync = false; write.wait = undefined
+  if (server) await new Promise<void>(done => { server!.close(() => done()) })
+  server = undefined
   await lib.registry.flush().catch(() => {})
   vi.restoreAllMocks(); vi.unstubAllEnvs(); vi.resetModules()
   rmSync(root, { recursive: true, force: true })
@@ -381,4 +387,98 @@ it.each(engines)('discovery that finds the engine by its pane keeps the agent an
   expect(disk()).toHaveLength(1)
   expect(await hook(engine, at(engine, homeB))).not.toBeNull()
   expect(place()).toEqual({ home: homeB, transcriptPath: at(engine, homeB), launch: { state: 'ready' } })
+})
+
+/** The next registry write stops before its image until released. */
+function held() {
+  let entered!: () => void, release!: () => void
+  const reached = new Promise<void>(done => { entered = done }), open = new Promise<void>(done => { release = done })
+  write.wait = async () => { write.wait = undefined; entered(); await open }
+  return { reached, release }
+}
+/** The hook server as the core runs it, and the engine in the pane posting its hook to it. */
+async function hookServer() {
+  const { startHookServer } = await import('../hookServer.js'), { readHookCredential } = await import('./hookAuth.js')
+  const bound = vi.fn<(entry: RegisteredSession) => void>()
+  const started = await startHookServer(0, { onRegistered: bound, onSessionEnd: () => {} }, { peerAccount: async () => true })
+  server = started.server
+  let deliveries = 0
+  const post = async (engine: Engine, home: string, sessionId = id, transcriptPath = at(engine, home)): Promise<unknown> => (await fetch(
+    `http://127.0.0.1:${started.port}/api/hook/session-start`, { method: 'POST', headers: { 'content-type': 'application/json',
+      'x-harness-hook-token': readHookCredential(join(root, 'data'))!, 'x-harness-hook-delivery-id': `fixture-delivery-${++deliveries}`,
+      'x-harness-hook-fired-at': String(Date.now()),
+      ...(engine === 'codex' ? { 'x-harness-hook-codex-home': encodeURIComponent(home) } : {}) },
+    body: JSON.stringify({ engine, sessionId, transcriptPath, tmuxPane: runtime.paneId, cwd: root, hookEvent: 'SessionStart' }) })).json()
+  return { post, bound }
+}
+
+it.each(engines)('the publication is accepted over the row its engine\'s hook settled while it waited: %s', async engine => {
+  const { registry } = lib, { agentId, facts } = await found(engine), { post, bound } = await hookServer()
+  const settling = held(), hooked = post(engine, homeB)
+  await settling.reached
+  const publication = registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } })
+  settling.release()
+  await hooked
+  expect(await publication).toEqual({ state: 'confirmed', entry: registry.byAgent(agentId) })
+  expect(place()).toEqual({ home: homeB, transcriptPath: at(engine, homeB), launch: { state: 'ready' } })
+  expect(disk()[0]).not.toHaveProperty('resumeOnly')
+  expect(bound).toHaveBeenCalledOnce()
+})
+
+it.each(engines)('the engine\'s hook binds after the publication it waited for: %s', async engine => {
+  const { registry } = lib, { agentId, facts } = await found(engine), { post, bound } = await hookServer()
+  const publishing = held(), publication = registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } })
+  await publishing.reached
+  expect(await post(engine, homeB)).toEqual({ pending: true })
+  publishing.release()
+  expect(await publication).toMatchObject({ state: 'confirmed', entry: { agentId, transcriptPath: at(engine, homeB) } })
+  await vi.waitFor(() => expect(bound).toHaveBeenCalledOnce(), { timeout: 10_000 })
+  expect(place()).toMatchObject({ home: homeB, transcriptPath: at(engine, homeB) })
+  expect(registry.byAgent(agentId)).toMatchObject({ agentId, sessionId: id, processIdentity: newProcess })
+})
+
+// Codex names its rollout by its home's real path: the settled row keeps the path its engine announced.
+it.skipIf(process.platform === 'win32')('the publication keeps the path the hook announced, and the home as the row spells it', async () => {
+  const link = join(root, 'link-b')
+  symlinkSync(homeB, link)
+  const { registry } = lib, { agentId, facts } = await found('codex', link, at('codex', link)), { post } = await hookServer()
+  const settling = held(), hooked = post('codex', link, id, at('codex', homeB))
+  await settling.reached
+  const publication = registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } })
+  settling.release()
+  await hooked
+  expect(await publication).toMatchObject({ state: 'confirmed', entry: { codexHome: link, transcriptPath: at('codex', homeB) } })
+  expect(place()).toMatchObject({ home: link, transcriptPath: at('codex', homeB) })
+})
+
+it('the old facts are accepted over the row the old engine\'s hook settled while they waited', async () => {
+  const { registry } = lib, { agentId } = await found('codex'), { post } = await hookServer()
+  const settling = held(), hooked = post('codex', homeA)
+  await settling.reached
+  const publication = registry.confirmLaunch(agentId, { processIdentity: newProcess,
+    home: { home: homeA, transcriptPath: at('codex', homeA), resumeOnly: false } })
+  settling.release()
+  await hooked
+  expect(await publication).toMatchObject({ state: 'confirmed', entry: { codexHome: homeA, transcriptPath: at('codex', homeA) } })
+})
+
+it.each<[string, () => string, string, ((agentId: string) => void)?]>([
+  ['in the old home', () => homeA, id],
+  ['on another conversation', () => homeB, '44444444-4444-4444-8444-444444444444'],
+  ['and then another process', () => homeB, id, agentId => { lib.registry.updateProcessIdentity(agentId, { ...newProcess, pid: 7003 }) }],
+  ['and then another launch', () => homeB, id, agentId => { lib.registry.setLaunch(agentId, { state: 'starting', nativeToken: otherToken }) }],
+])('a row a hook settled %s while the publication waited is not published over', async (_what, home, sessionId, then) => {
+  const { registry, RegistryOwnershipChanged } = lib, { agentId, facts } = await found('codex'), { post } = await hookServer()
+  const transcriptPath = join(dirname(at('codex', home())), `rollout-${sessionId}.jsonl`)
+  writeFileSync(transcriptPath, JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd: root, source: 'cli' } }) + '\n')
+  const settling = held(), hooked = post('codex', home(), sessionId, transcriptPath)
+  await settling.reached
+  const publication = registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } },
+    { refresh: async () => then?.(agentId) })
+  const refused = expect(publication).rejects.toBeInstanceOf(RegistryOwnershipChanged)
+  settling.release()
+  await hooked; await refused
+  await registry.flush()
+  expect(place()).toMatchObject({ home: home(), transcriptPath })
+  expect(disk()[0]).toMatchObject({ sessionId, resumeOnly: true })
 })
