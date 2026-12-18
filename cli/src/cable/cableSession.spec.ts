@@ -16875,6 +16875,23 @@ describe("a Pro's ask", () => {
     expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
+  // Every send's own bounds end by 85 s (the Herdr app's); a login shell's binary lookup has none, and words that never
+  // answer would hold the agent for good.
+  it('one whose words never answer is answered not done at 2 min, and the agent is asked again', async () => {
+    const sendTurn = vi.fn<CableHost['sendTurn']>(() => new Promise<SendOutcome>(() => {}))
+    const { port, lines } = await pro({ sendTurn })
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.advanceTimersByTimeAsync(119_999)
+    expect(answers(port)).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: false }])
+    expect(lines).toContain('cable: ask → late')
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'needs' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(sendTurn).mock.calls.map(([, text]) => text)).toEqual([STATUS, NEEDS])
+  })
+
   // As form, visit and Clarify: what came of it is the port's that asked, and a dial plugged in again asked nothing.
   it('one on its way as the port closes is answered on no later port, and still counted', async () => {
     vi.useFakeTimers()
