@@ -214,6 +214,10 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
 /** The longest each step may take while the agent's input is held. One after another, with the second record and the
  *  second try, they are 85 s, less than a sender waits (`HOLD_WAIT_MS`). `start` is a whole try: prepare, respawn, look, publish. */
 export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: 10_000, start: 30_000 } as const
+/** From the hold to the old engine's end, for both tries to fit in those 85 s. An engine that was told to stop is waited for
+ *  a `look` more, and one that leaves past this is followed by none. */
+const STOPPED_WITHIN_MS = HOME_RESTART_MS.look + HOME_RESTART_MS.record + HOME_RESTART_MS.stop
+const LEAVING_POLL_MS = 250
 /** What of a try a long Codex history's repair may take, as a host move bounds it. Its own bound is 65 s: it could take
  *  both tries whole and leave no engine. Past this the engine starts on the history as it is, with the 24 s its respawn
  *  and its look may need. */
@@ -238,6 +242,7 @@ const busy = (reason: string): Refusal => ({ ...refuse('SESSION_NOT_IDLE', 'The 
 const failed = (detail: string, reason?: 'old_home' | 'none'): Refusal => ({ ...refuse('RESTART_FAILED', detail), ...(reason ? { reason } : {}) })
 const inOldHome = (): Refusal => failed('The harness did not start in that home. It runs in the one it was in.', 'old_home')
 const unsaved = (): Refusal => failed('The harness runs, but this could not be saved.')
+const unknownWhichRuns = (): Refusal => failed('The harness was told to stop, and it is not known whether it did.')
 
 /**
  * The restart itself. Its input held, the agent is looked at once more, the new launch is written down, and only then is
@@ -263,8 +268,10 @@ export function createHomeRestart(deps: HomeRestartDeps): {
     gate.hold(agentId)
     /** The row as this restart wrote it down, before anything was stopped. */
     let recorded: RegisteredSession | null = null
-    /** [stopping]: something of the old engine may have ended. [runs]: an engine is in the pane to read what waits. */
-    let stopping = false, runs = true
+    /** [stopping]: something of the old engine may have ended. [signalled]: it was told to leave, and can at any moment.
+     *  [runs]: an engine is in the pane to read what waits. */
+    let stopping = false, signalled = false, runs = true
+    const heldAt = performance.now()
 
     const step = async <T>(name: keyof typeof HOME_RESTART_MS, work: (live: () => boolean) => Promise<T>) => {
       const began = performance.now()
@@ -322,7 +329,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       const stopConfirmed = new Promise<void>((resolve) => { confirmStop = resolve })
       const mine = () => !over && (stopping ? operation() && ours() : undisturbed())
       const swap = deps.paneSwapDeps(registry.byAgent(agentId) ?? session, place, launch.overrides, launch.permission.permissionMode ?? null,
-        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false } })
+        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true } })
       const terminate: typeof swap.terminate = stopping ? async () => 'gone' : async (checkAfterMs) => {
         const outcome = await swap.terminate(checkAfterMs)
         if (KILL_CONFIRMED.has(outcome)) { stopped = true; confirmStop() }
@@ -415,17 +422,30 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       }
       recorded = record.value
 
-      const first = tryIn(into), notStopped = await first.stop()
+      let first = tryIn(into)
+      const notStopped = await first.stop()
       if (notStopped && !stopping) {
         await takeBack()
         return refusal ?? (notStopped.error ? refuse(notStopped.error, notStopped.detail) : failed(notStopped.detail, 'old_home'))
       }
       if (notStopped) {
-        const old = await step('look', () => checkPidRuntime(session))
-        if (!old.done || old.value.state !== 'alive') return await none()
-        await takeBack()
-        runs = true
-        return inOldHome()
+        // Waited for once it was told to leave: one that runs now can be gone a moment later, and reads nothing of what waits.
+        const old = await step('look', async (live) => {
+          for (;;) {
+            const { state } = await checkPidRuntime(session)
+            if (state === 'gone' || !signalled || !live() || !operation()) return state
+            await new Promise((resolve) => setTimeout(resolve, LEAVING_POLL_MS))
+          }
+        })
+        if (!old.done || old.value !== 'gone') {
+          const stays = old.done && old.value === 'alive' && !signalled
+          // A Stop finds the process to end on the row.
+          if (stays || !operation()) await takeBack()
+          runs = stays
+          return stays ? inOldHome() : unknownWhichRuns()
+        }
+        if (performance.now() - heldAt > STOPPED_WITHIN_MS) return await none()
+        first = tryIn(into)
       }
       const moved = await first.start()
       if (typeof moved === 'object') { follow(moved); return { ok: true, session: moved, resumed: true } }

@@ -76,6 +76,8 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       row: RegisteredSession
       /** Told once, right before anything of the old engine ends (its server's hold on the conversation included). */
       stopping: () => void
+      /** Told of each signal that went out to the old engine: it can leave at any moment from then on. */
+      signalled: () => void
     },
   ): RestartAgentDeps => {
     const target = { ...session, processIdentity: session.processIdentity && { ...session.processIdentity } }
@@ -132,7 +134,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
         if (!ownsOriginal()) return 'not-ours'
         return terminateDeletedAgent(stopped, {
           checkRuntime: checkPidRuntime,
-          kill: signalAgentProcess,
+          kill: (pid, signal) => { signalAgentProcess(pid, signal); into?.signalled() },
           sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.() }),
           log: (message) => console.log(message),
           current: ownsOriginal,
