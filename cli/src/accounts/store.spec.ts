@@ -810,6 +810,17 @@ describe('cooldowns', () => {
 })
 
 describe('what linked computers last said of who is signed in there', () => {
+  it('has the name and the number the account shows everywhere, and none for one that was never added', async () => {
+    const store = await started('a')
+    await store.hear([record(X, { name: { value: 'Work', at: 1 }, number: { value: 1, at: 5 } }), record(Y, { number: { value: 2, at: 6 } })], now)
+    // The folder here was given 1 too, and later.
+    expect(store.known('claude', X)).toEqual({ name: 'Work', number: 1 })
+    expect(store.known('claude', Y)).toEqual({ name: null, number: 2 })
+    expect(store.known('claude', Z)).toBeNull()
+    expect(store.known('codex', X)).toBeNull()
+    expect(rows(store)).toEqual([['default', null, null], ['a', null, 3]])
+  })
+
   const reading = (over: Partial<UsageWindow> = {}): UsageWindow => ({ window: 'five_hour', usedPercent: 40, resetsAt: NOW + HOUR, at: NOW, ...over })
   const heard = (machineId: string, over: Partial<Heard> = {}): Heard => ({
     machineId, at: NOW, accounts: [{ engine: 'claude', key: W, windows: [reading()] }], ...over,
