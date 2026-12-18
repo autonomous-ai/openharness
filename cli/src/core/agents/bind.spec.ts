@@ -2543,6 +2543,37 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       expect(reads).toEqual([0, 30, 35, 40, 45, 75, 105, 135])
     })
 
+    // Its end can stay unseen for good: the TUI missed it and its timer runs on, or the TUI hangs (#5674).
+    it('a run whose end never shows keeps passes coming for an hour, and the next one is followed as the first', async () => {
+      const RUN = status('⠦ running • 45s | connected')
+      const HOUR = 3_600
+      await watch()
+      await until(1, RUN)
+      await until(30 + HOUR + 1)
+      expect(reads.slice(-2)).toEqual([HOUR + 25, HOUR + 30])
+      reads = []
+      await until(30 + HOUR + 100, IDLE)
+      expect(reads).toEqual([HOUR + 60, HOUR + 90, HOUR + 120])
+      await until(30 + HOUR + 130, RUN)
+      reads = []
+      await until(30 + HOUR + 165)
+      expect(reads).toEqual([HOUR + 180, HOUR + 185, HOUR + 190, HOUR + 195])
+    })
+
+    // Its bound does not run while the Gateway is gone (`firstTaskOverdue`), and nothing says the Gateway ever comes (#5674).
+    it('a first task waiting on a Gateway that never comes keeps passes coming for an hour, and is still read after', async () => {
+      const HOUR = 3_600
+      await watch({ firstTask: 'Fix the parser' })
+      shown = LOST
+      await until(HOUR + 100)
+      expect(row.identityHold).toBe(OPENCLAW_STATES.noGateway)
+      const late = reads.filter((second) => second > HOUR + 1)
+      expect(late).toEqual([HOUR + 30, HOUR + 60, HOUR + 90])
+      shown = IDLE
+      await until(HOUR + 121)
+      expect(row.identityHold).toBeUndefined()
+    })
+
     it('forgets the drops of agents that are gone as it remembers another', async () => {
       await watch()
       await until(1, LOST)
