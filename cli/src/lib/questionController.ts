@@ -256,6 +256,8 @@ export function dialogRequestId(sessionId: string, dialog: PersonDialog): string
 }
 
 const QUEUED_ID = 'qu_'
+/** What a dialog the person answers in the terminal is last seen as (QuestionWatcher.last), its kind after it. */
+const DIALOG_SHOWN = 'dialog|'
 
 /**
  * The id a question queued while the turn goes on is announced under (#5520): its session, the call that asked it and
@@ -841,6 +843,8 @@ export interface QuestionWatcherDeps {
   isDriving?: (sessionId: string) => boolean
   /** A hook said this session waits (`awaitDialog`), and two polls in a row since found no dialog: nothing is asked there. */
   onClear?: (sessionId: string) => void
+  /** Its conversation bound (#5650): what was held under the launch read's key [from] is the session's, [to], from now. */
+  onRekey?: (from: string, to: string) => void
 }
 
 const POLL_MS = 1500
@@ -873,9 +877,36 @@ const SLOW_READS = Math.ceil(KEPT_READ_MS / SLOW_READ_MS)
 // next client that joins starts it again (reset).
 const NO_CLIENT_MS = 10 * 60_000
 const NO_CLIENT_TICKS = Math.ceil(NO_CLIENT_MS / POLL_MS)
+/** Minutes from each read with no dialog to the next, the last repeated. The one definition, for two readers. The devices'
+ *  look outside a pane (#5644, cable/hosts/dialogLook.ts) takes every step while a process runs: 6 reads the first hour,
+ *  2 an hour after. A launch read (#5650) takes the first five, then stops at its cap (LAUNCH_READ_MS). */
+export const BACK_OFF_MIN: readonly number[] = [1, 2, 4, 8, 16, 30]
+/** No launch read begins past this from its launch (#5650): 12 reads with no dialog, then none until the bind. */
+export const LAUNCH_READ_MS = 60 * 60_000
+/** Launch records kept, one an agent while it runs (LaunchRead.end): past it the oldest goes, and its agent's next look
+ *  may read that launch again, within a cap of its own. */
+export const LAUNCHES_MAX = 256
 // The sessions whose hook questions are kept. A hook can come for a session the watcher never stops (its turn never
 // seen to start or end), so the oldest goes past this.
 const HOOK_SESSIONS_MAX = 64
+/** A pane Harness opened, read from its launch until its conversation binds (#5650, readLaunch). */
+interface LaunchRead {
+  /** The key it is read under: a resume's session id, else its agent id. */
+  key: string
+  /** Which launch of its agent this is: a restart is another, read again. */
+  launch: string
+  startedAt: number
+  /** Its step in BACK_OFF_MIN: back at the first once a read shows a dialog, as #5644's look does. */
+  step: number
+  /** When its next read is due while it waits; null while it reads, holds a dialog, or ended. */
+  dueAt: number | null
+  reads: number
+  /** Null while it reads. Over, it is kept while its agent runs, so a scan's next look at the same launch starts nothing,
+   *  an unbind after the bind included: `cap`, past its cap, and what it holds is still handed over at the bind; `bound`,
+   *  handed over. */
+  end: null | 'cap' | 'bound'
+}
+
 // The queued questions a session holds (#5520): a call asks at most 4 (hookServer.ts HOOK_QUESTION_BOUNDS). Past this
 // the newest is dropped, since the oldest is shown first.
 const QUEUED_MAX = 16
@@ -960,7 +991,12 @@ export class QuestionWatcher {
   private readonly queued = new Map<string, Queued>()
   /** The sessions whose turn ended in the batch being run, holding queued questions whose block showed (endTurn). */
   private readonly ending = new Set<string>()
-
+  /** agentId → its pane's launch read (#5650). */
+  private readonly launches = new Map<string, LaunchRead>()
+  /** The one timeout every launch read's next read waits on: no clock runs between them. */
+  private launchTimer: NodeJS.Timeout | undefined
+  /** sessionId → the launch read's key its dialog rang under before the bind (rekey): its id stays that key's while held. */
+  private readonly idKey = new Map<string, string>()
 
   constructor(private readonly deps: QuestionWatcherDeps) {}
 
@@ -1084,14 +1120,171 @@ export class QuestionWatcher {
     this.endTurn(sessionId)
   }
 
+  /**
+   * A pane Harness opened, seen before its conversation binds (core/main.ts `agentHere`: a create, a fork, a resume, a
+   * restore, a scan): read from its launch on this path, so a screen the engine waits on the person at before any hook
+   * (an update, a sign-in, a trust question) rings as a turn's dialog does (#5650). Nothing reads it otherwise: no turn
+   * runs, and the attach comes only with the bind. Under the key a bound row's reads take later: its session id for a
+   * resume, else its agent id, which the registry resolves too. A bound row is never read here, so neither is a pane
+   * whose engine sent any hook, a wait among them.
+   */
+  readLaunch(session: RegisteredSession): void {
+    if (session.boundAt !== null || session.active === false || !pollsQuestions(session.engine)) return
+    // Each look of a scan sees the same launch again: it starts nothing, nor once capped or bound (an unbind after). A
+    // restart is a launch of its own, and so is one after a core's restart, whose records went with it.
+    const launch = `${session.registeredAt}|${session.primaryRuntimeKey}`
+    const before = this.launches.get(session.agentId)
+    if (before?.launch === launch) return
+    if (before) this.endLaunch(session.agentId, before, 'replaced')
+    const key = session.sessionId || session.agentId
+    this.launches.set(session.agentId, { key, launch, startedAt: Date.now(), step: 0, dueAt: null, reads: 0, end: null })
+    if (this.launches.size > LAUNCHES_MAX) {
+      const [agentId, oldest] = this.launches.entries().next().value as [string, LaunchRead]
+      this.endLaunch(agentId, oldest, 'evicted')
+    }
+    this.readAgain(key)
+  }
+
+  /** The launch read [key] is read under for [session]'s agent, while it reads or past its cap, until the bind. */
+  private launchOf(key: string, session: RegisteredSession | undefined): LaunchRead | undefined {
+    const read = session && this.launches.get(session.agentId)
+    return read && read.end !== 'bound' && read.key === key ? read : undefined
+  }
+
+  /**
+   * A launch read's window passed with nothing open: its next read waits its step of #5644's back-off, 1, 2, 4, 8 and 16
+   * minutes, on one timeout for every launch. Counted in polls of the shared clock, as a kept question's slow reads are,
+   * it would wake the daemon about 2,400 times an hour for each unbound pane; this way it wakes it once a read.
+   */
+  private backOff(agentId: string, launch: LaunchRead): void {
+    const dueAt = Date.now() + BACK_OFF_MIN[Math.min(launch.step, BACK_OFF_MIN.length - 1)] * 60_000
+    launch.step++
+    if (dueAt - launch.startedAt >= LAUNCH_READ_MS) { this.endLaunch(agentId, launch, 'cap'); return }
+    launch.dueAt = dueAt
+    this.armLaunches()
+  }
+
+  /**
+   * Past its cap, no launch read begins on a clock: a dialog's slow reads (backOff schedules no step past it), or a window
+   * a client's coming (clientCame), a device's join (reset) or an answer (noteAnswered) would open. Checked where every
+   * read begins, the tick, so no path is left out; such a window costs one tick of the clock, once, as the key is then
+   * neither unread nor kept. What it holds stays told until the bind hands it over (bound) or its row goes, and is read
+   * once a join (readPastCap), so its close is seen. Whether it is past.
+   */
+  private capped(agentId: string, launch: LaunchRead): boolean {
+    if (Date.now() - launch.startedAt < LAUNCH_READ_MS) return false
+    this.unwatch(launch.key)
+    this.unread.delete(launch.key)
+    this.kept.delete(launch.key)
+    this.endLaunch(agentId, launch, 'cap')
+    return true
+  }
+
+  private armLaunches(): void {
+    if (this.launchTimer) clearTimeout(this.launchTimer)
+    this.launchTimer = undefined
+    let next = Infinity
+    for (const launch of this.launches.values()) if (launch.dueAt !== null && launch.dueAt < next) next = launch.dueAt
+    if (next === Infinity) return
+    // Unref'd: a launch read never holds the daemon's process up.
+    this.launchTimer = setTimeout(() => this.launchesDue(), Math.max(0, next - Date.now()))
+    this.launchTimer.unref()
+  }
+
+  /** Each launch read now due gets one read, on the shared clock; one whose row bound since hands over instead. */
+  private launchesDue(): void {
+    this.launchTimer = undefined
+    const now = Date.now()
+    for (const [agentId, launch] of this.launches) {
+      if (launch.dueAt === null || launch.dueAt > now) continue
+      launch.dueAt = null
+      const session = this.deps.getSession(agentId)
+      if (!session || session.active === false) this.agentGone(agentId)
+      else if (session.boundAt !== null) this.bound(session)
+      // No client to tell: no read, and no clock while there is none. The next client to come gets a window (clientCame).
+      else if (!this.deps.hasDevice(launch.key)) this.unread.add(launch.key)
+      else this.openWindow(launch.key, 1)
+    }
+    this.armLaunches()
+  }
+
+  /**
+   * One line a launch read, when it ends: how and after how many reads, never what the screen said. Bound or capped, its
+   * record stays (LaunchRead.end); gone, replaced by its agent's next launch, or the oldest past LAUNCHES_MAX, it goes.
+   */
+  private endLaunch(agentId: string, launch: LaunchRead, why: 'bound' | 'cap' | 'gone' | 'replaced' | 'evicted'): void {
+    if (launch.end === null) console.log(`[question] ${sid(launch.key)} launch read ended · ${why} · reads=${launch.reads}`)
+    const waiting = launch.dueAt !== null
+    launch.dueAt = null
+    if (why === 'bound' || why === 'cap') launch.end = why
+    else this.launches.delete(agentId)
+    if (waiting) this.armLaunches()
+  }
+
+  /**
+   * Its agent stopped running here (core/main.ts `agentEnded`), or its row is gone: its launch read, reading or over,
+   * goes with it, so no record outlives its agent.
+   */
+  agentGone(agentId: string): void {
+    const launch = this.launches.get(agentId)
+    if (launch) this.endLaunch(agentId, launch, 'gone')
+  }
+
+  /**
+   * [session] bound since its launch read began: the read ends, and what it holds under the agent's key moves to the
+   * session's (rekey). Told by the first watch of the session (the attach the bind runs, core/transcripts/attach.ts), a
+   * read of the launch's own key, or its due read, whichever comes first. Whether it handed over here.
+   */
+  private bound(session: RegisteredSession): boolean {
+    const launch = this.launches.get(session.agentId)
+    if (!launch || launch.end === 'bound' || session.boundAt === null) return false
+    if (launch.key !== session.sessionId) this.rekey(launch.key, session.sessionId)
+    // Capped before it bound: what it held is the session's all the same, with no second line.
+    this.endLaunch(session.agentId, launch, 'bound')
+    return true
+  }
+
+  /**
+   * The bind (#5650): what the watcher holds under a launch read's key [from] moves to the session's [to], so a dialog
+   * drawn across the bind keeps the request id it rang under and rings once: the next read finds it as it last was, and
+   * its close goes out under that id. Read no more under [from]. With no handover, a dialog still drawn at the bind (a
+   * Codex screen drawn around its first prompt) took a new id, and the dial and the window rang a second time.
+   */
+  private rekey(from: string, to: string): void {
+    this.unwatch(from)
+    this.unread.delete(from)
+    for (const held of [this.last, this.lastId, this.lastWords, this.misses, this.shown, this.kept, this.answered] as Map<string, unknown>[]) {
+      const value = held.get(from)
+      held.delete(from)
+      if (value !== undefined) held.set(to, value)
+    }
+    if (this.lastId.has(to)) this.idKey.set(to, this.idKey.get(from) ?? from)
+    this.idKey.delete(from)
+    this.deps.onRekey?.(from, to)
+  }
+
+  /**
+   * A dialog or question a launch read holds past its cap gets one read, under [only] or under every key (#5650): a
+   * client came, a device joined, or an answer went in. Past the cap nothing reads it on a clock, so a screen skipped
+   * in the pane before any prompt (Codex's update) left Needs you on until the bind or its row went. One read a join,
+   * on the shared clock for two ticks, the read and its window's end (tick): none for a launch that holds nothing.
+   */
+  private readPastCap(only?: string): void {
+    for (const [agentId, launch] of this.launches) {
+      if (only !== undefined && launch.key !== only) continue
+      if (launch.end === null) this.capped(agentId, launch)
+      if (launch.end === 'cap' && this.lastId.has(launch.key)) this.openWindow(launch.key, 1)
+    }
+  }
+
   /** A window of reads from now, unless a turn's own watch runs: that reads until its turn ends. */
   private readAgain(sessionId: string): void {
     if (!this.watching.has(sessionId) || this.readsLeft.has(sessionId)) this.openWindow(sessionId)
   }
 
-  private openWindow(sessionId: string): void {
+  private openWindow(sessionId: string, reads = AFTER_TURN_READS): void {
     if (!this.watch(sessionId)) return
-    this.readsLeft.set(sessionId, AFTER_TURN_READS)
+    this.readsLeft.set(sessionId, reads)
     this.slow.delete(sessionId)
     this.noClient.delete(sessionId)
   }
@@ -1107,6 +1300,8 @@ export class QuestionWatcher {
     // A question kept past its turn is read no more once its window is spent, and an answer to it can start no turn
     // ("Stop and wait"): one window more of reads sees its dialog go, so every client is told it closed. Still drawn
     // at that window's end, it stays announced and unread, as before (endTurn). A turn's own watch is left alone.
+    // Past a launch read's cap, its one read instead, the cap taken first (kept goes with it).
+    this.readPastCap(sessionId)
     if (this.kept.get(sessionId) === announced) this.readAgain(sessionId)
   }
 
@@ -1197,7 +1392,7 @@ export class QuestionWatcher {
       return
     }
     // A dialog the person answers in the terminal (#5479) is drawn while its kind is, as its id is its kind's alone.
-    const drawn = dialog !== null ? dialogRequestId(sessionId, dialog) === requestId
+    const drawn = dialog !== null ? dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog) === requestId
       : view?.kind === 'question' && (fingerprintOf(view) === this.shown.get(sessionId) || this.heldRequestId(sessionId, view) === requestId)
     const misses = drawn ? 0 : (this.misses.get(sessionId) ?? 0) + 1
     if (drawn || (misses < GONE_TICKS && this.deps.hasDevice(sessionId))) {
@@ -1234,6 +1429,8 @@ export class QuestionWatcher {
     // Only the engines that actually paint a question dialog: Claude and Command Code share one shape,
     // devin has its own (parseDevinQuestionPane). Polling any other pane would be pure waste.
     if (!session || session.active === false || !(session.agentId || session.sessionId) || !QUESTION_ENGINES.has(session.engine)) return false
+    // The first watch of a session that bound under a launch read takes over what that read holds, before any read.
+    if (this.bound(session) && sessionId !== session.sessionId) return false
     this.watching.add(sessionId)
     this.unread.delete(sessionId)
     // One clock also starts the reads in one event-loop turn, allowing the tmux
@@ -1332,6 +1529,14 @@ export class QuestionWatcher {
    * question the same way (linger, endTurn).
    */
   stop(sessionId: string): void {
+    // A launch read under this key is over with its row (#5650). A Stop of a pane not bound yet is not its row going: the
+    // read goes on at its next step, so the same launch is read once, to its own cap.
+    for (const [agentId, launch] of this.launches) {
+      if (launch.key !== sessionId || launch.end !== null) continue
+      const row = this.deps.getSession(agentId)
+      if (!row || row.active === false) this.agentGone(agentId)
+      else if (launch.dueAt === null) this.backOff(agentId, launch)
+    }
     this.unwatch(sessionId)
     this.unread.delete(sessionId)
     this.preTurn.delete(sessionId)
@@ -1367,6 +1572,9 @@ export class QuestionWatcher {
   stopAll(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = undefined
+    if (this.launchTimer) clearTimeout(this.launchTimer)
+    this.launchTimer = undefined
+    this.launches.clear()
     this.watching.clear()
     this.readsLeft.clear()
     this.shown.clear()
@@ -1389,6 +1597,7 @@ export class QuestionWatcher {
     this.last.clear()
     this.unjoined.clear()
     this.lastId.clear()
+    this.idKey.clear()
     this.lastWords.clear()
     this.misses.clear()
   }
@@ -1400,8 +1609,21 @@ export class QuestionWatcher {
    *
    * So a question no poll reads to push gets a read: one kept past its slow reads gets one window, and one read slowly
    * is read at the next poll, its 30 minutes left as they are. The device is a client that came, too (clientCame).
+   *
+   * A dialog a launch read holds past its cap (#5650) is read on no clock (capped), so it is told again from what is
+   * held, under the id it rang with: a device that joins through the backend, a Wi-Fi device among them, hears what is
+   * open only here. Its one read for this join (readPastCap, through clientCame) then finds it as held, and says nothing
+   * more, or finds it gone and closes it. One past its cap that no tick has seen yet (its slow reads spent, unwatched) is
+   * capped here, rather than given a window that would cap it at its first tick.
    */
   reset(): void {
+    const held: Array<[string, string, string]> = []
+    for (const [agentId, launch] of this.launches) {
+      if (launch.end === null) this.capped(agentId, launch)
+      const shown = launch.end === 'cap' ? this.last.get(launch.key) : undefined
+      const requestId = this.lastId.get(launch.key)
+      if (shown?.startsWith(DIALOG_SHOWN) && requestId) held.push([launch.key, requestId, shown])
+    }
     this.last.clear()
     this.unjoined.clear()
     this.misses.clear()
@@ -1409,6 +1631,10 @@ export class QuestionWatcher {
       const slow = this.slow.get(sessionId)
       if (slow) slow.wait = 1
       else if (!this.watching.has(sessionId)) this.openWindow(sessionId)
+    }
+    for (const [key, requestId, shown] of held) {
+      this.last.set(key, shown)
+      this.deps.onDialog?.(key, requestId, shown.slice(DIALOG_SHOWN.length) as PersonDialog)
     }
     this.clientCame()
   }
@@ -1422,19 +1648,25 @@ export class QuestionWatcher {
   clientCame(): void {
     for (const sessionId of this.unread) this.readAgain(sessionId)
     this.unread.clear()
+    this.readPastCap()
   }
 
   /**
    * The id this session's question was announced under, while it is held (no confirmed miss), when `view` is
    * that question: one that may keep its id (keepsIdByWords), with the words announced. Undefined for anything
-   * else, and always for an approval, whose id is its whole body's (questionRequestId).
+   * else, and for an approval, whose id is its whole body's (questionRequestId), but one rung before its session bound
+   * (#5650): its whole body the same, it keeps the id it rang under, its launch read's key's (idKey).
    */
   heldRequestId(sessionId: string, view: QuestionView): string | undefined {
     const words = this.lastWords.get(sessionId)
-    return words !== undefined && keepsIdByWords(view) && words === questionWords(view) ? this.lastId.get(sessionId) : undefined
+    if (words !== undefined && keepsIdByWords(view) && words === questionWords(view)) return this.lastId.get(sessionId)
+    const from = this.idKey.get(sessionId)
+    const held = this.lastId.get(sessionId)
+    return from !== undefined && held === questionRequestId(from, view) ? held : undefined
   }
 
   private forget(sessionId: string): void {
+    this.idKey.delete(sessionId)
     this.last.delete(sessionId)
     this.unjoined.delete(sessionId)
     this.lastId.delete(sessionId)
@@ -1470,12 +1702,15 @@ export class QuestionWatcher {
    * said waits, with no question announced, is told clear on the same confirmed miss: a dialog answered
    * before any poll found it (a fast key, the dial's own hook) leaves nothing else to end that wait.
    */
-  private noteGone(sessionId: string): void {
+  private noteGone(sessionId: string, confirmed = false): void {
     this.last.delete(sessionId)   // unchanged: a dialog that comes back announces fresh
     this.unjoined.delete(sessionId)
     const requestId = this.lastId.get(sessionId)
     if (!requestId && !this.told.has(sessionId)) return
-    const misses = (this.misses.get(sessionId) ?? 0) + 1
+    // A join's one read past a launch read's cap (readPastCap) is confirmed by itself: no read follows it, and left at one
+    // miss its dialog stayed open until the bind. A capture taken mid-repaint can close it then; the next join's read
+    // finds it again, and it rings again under its own id.
+    const misses = confirmed ? GONE_TICKS : (this.misses.get(sessionId) ?? 0) + 1
     this.misses.set(sessionId, misses)
     if (misses < GONE_TICKS) {
       // A slow read that missed is confirmed by the next poll, not SLOW_READ_MS on.
@@ -1486,6 +1721,7 @@ export class QuestionWatcher {
     this.misses.delete(sessionId)
     if (requestId) {
       this.lastId.delete(sessionId)
+      this.idKey.delete(sessionId)
       this.lastWords.delete(sessionId)
       // What was known of that question goes with its id: the same dialog drawn again is a question asked again.
       this.answered.delete(sessionId)
@@ -1525,6 +1761,13 @@ export class QuestionWatcher {
     const session = this.deps.getSession(sessionId)
     const terminalTarget = session?.agentId || session?.sessionId
     if (!terminalTarget || session?.active === false || (session?.engine && !pollsQuestions(session.engine))) { this.stop(sessionId); return }
+    // Bound since: a launch read's own key reads nothing more (#5650). Past its cap, none begins but a join's one read.
+    const record = this.launchOf(sessionId, session)
+    if (session!.boundAt !== null && record && this.bound(session!) && sessionId !== session!.sessionId) return
+    const launch = record?.end === null ? record : undefined
+    if (launch && this.capped(session!.agentId, launch)) return
+    // Past its cap, this window is a join's one read (readPastCap): no read confirms it, and none follows it.
+    const pastCap = record?.end === 'cap'
     // Both of these silently do nothing, which is how a live dialog can sit on the terminal with no trace
     // in the log. Say it once per transition rather than every 1.5s tick.
     const blocked = !this.deps.hasDevice(sessionId) ? 'no device' : this.deps.isDriving?.(sessionId) ? 'driving an answer' : ''
@@ -1535,6 +1778,8 @@ export class QuestionWatcher {
     if (blocked) {
       // A window with no client to tell ends after NO_CLIENT_MS, unread: the next client to join has it read (reset).
       if (blocked === 'no device' && this.readsLeft.has(sessionId)) {
+        // Nor does it wait for a client: the next to come gives it its one read again, never a whole window from unread.
+        if (pastCap) { this.unwatch(sessionId); return }
         const idle = (this.noClient.get(sessionId) ?? 0) + 1
         this.noClient.set(sessionId, idle)
         if (idle >= NO_CLIENT_TICKS) { this.unwatch(sessionId); this.unread.add(sessionId) }
@@ -1557,6 +1802,11 @@ export class QuestionWatcher {
         if (!open) this.forget(sessionId)
         // Unwatched now, so nothing reads it to announce it again.
         else this.closeTurnQuestion(sessionId, open, false)
+        if (launch) this.backOff(session!.agentId, launch)
+        return
+      } else if (pastCap) {
+        // Its one read taken, and still drawn: it stays told, read at the next join, and is kept for no slow reads.
+        this.unwatch(sessionId)
         return
       } else {
         // Kept as a turn's end keeps one: an answer through the daemon reads it a window more (noteAnswered).
@@ -1571,6 +1821,7 @@ export class QuestionWatcher {
     let view: PaneView = null
     let dialog: PersonDialog | null = null
     let queued: QueuedReading | undefined
+    if (launch) launch.reads++
     try {
       capture = await this.deps.capture(terminalTarget, CAPTURE_LINES)
       if (capture !== null) ({ question: view, dialog, queued } = await this.deps.readPane(session!, capture))
@@ -1600,12 +1851,16 @@ export class QuestionWatcher {
     }
     if (!view || view.kind !== 'question' || !view.question || view.rows.length === 0) {
       // No question to answer, but a dialog only the person answers, in the terminal: they are waited on all the same.
-      if (dialog) { this.dialogShown(sessionId, dialog); return }
+      if (dialog) {
+        if (launch) launch.step = 0
+        this.dialogShown(sessionId, dialog)
+        return
+      }
       // Nor that, but a question queued while the turn goes on (#5520).
       if (this.queuedShown(sessionId, queued)) return
       // Dialog closed, or moved to review. Either way it is no longer waiting on anybody, so the clients
       // showing it are told to stop — see noteGone for why this is not announced on the first miss.
-      this.noteGone(sessionId)
+      this.noteGone(sessionId, pastCap)
       return
     }
     this.breakMisses(sessionId)   // a dialog on screen ends any run of misses
@@ -1666,10 +1921,10 @@ export class QuestionWatcher {
     this.breakMisses(sessionId)
     // The wait a hook said is this dialog's: its close is told as a question's, not as clear.
     this.told.delete(sessionId)
-    const fingerprint = `dialog|${dialog}`
+    const fingerprint = `${DIALOG_SHOWN}${dialog}`
     if (this.last.get(sessionId) === fingerprint) return
     this.last.set(sessionId, fingerprint)
-    const requestId = dialogRequestId(sessionId, dialog)
+    const requestId = dialogRequestId(this.idKey.get(sessionId) ?? sessionId, dialog)
     const held = this.lastId.get(sessionId)
     if (held && held !== requestId) this.deps.onQuestionGone?.(sessionId, held)
     this.lastId.set(sessionId, requestId)
