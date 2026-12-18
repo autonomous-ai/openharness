@@ -62,8 +62,8 @@ const paneLines = (capture: string) => stripAnsi(capture).replace(/\u00a0/g, ' '
 /** The lines below the last composer row, none blank: Codex draws each screen that waits in its composer's place, or
  *  under the composer it draws while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's
  *  words above it are the conversation's. Its blank rows dropped once: a pane under a short screen is mostly blank
- *  rows, each tried against every line of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of the
- *  update prompt 256 → 110 µs). */
+ *  rows, each tried against every line of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of
+ *  the update prompt 256 → 110 µs). */
 function belowComposer(lines: string[]): string[] {
   const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
   return lines.slice(composer + 1).filter(line => line.trim())
