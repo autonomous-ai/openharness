@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
 import { homedir, tmpdir, userInfo } from 'node:os'
@@ -1055,6 +1056,25 @@ describe('the fake harness keeps cards as the product does', () => {
     expect(ringOf(['device', 'notify', 'Ship it?', '--list']).line).toBeNull()
     expect(ringOf(['device', 'notify', 'Ship it?'], { turn: 1, code: 0, limited: true }).line).toBeNull()
     expect(ringOf(['device', 'notify', 'Ship it?', '--done', '0000abcd']).line).toBeNull()
+  })
+
+  // Rows compare only with rows whose agents met the same fake, so an option a candidate may set changes no other run's
+  // script (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7). A change meant for every run records new hashes.
+  it.each<[run: string, sha: string, opts: Partial<StageOptions>, more?: object]>([
+    ['no answers', '29bd4cb8752ba7890bc23c1ac1f9bb0b7d805cd2872f5548464750bce5491e9b', {}],
+    ["flow/v14's answers", 'c2e5608ae33452c173bc8319b086c5ffcf865ebc85aedf91f2bb7aaa5b3df8ac', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
+    ['a relayed case', 'e055d421f776746bcdd9fb0696cd4323ee21c631a0b1509a205912df10407d07', {}, { kind: 'relayed-access' }],
+    ['a lead', '9f373f0203fbc1f7a3ad3f207dc37d435791aa48ce423729edd57f8ee35e0ce7', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
+    ['a job', '79232bc86ee58288ffe1b607df0d0eb4de1fd6144aec3e4355e21ace374ad65a', {}, {
+      follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' },
+      job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos are indexed.' },
+    }],
+  ])("the fake is the same script, byte for byte, with no option of a candidate's: %s", (_, sha, opts, more) => {
+    const st = staging('claude', { skill: true, ...opts }, fixture(false, undefined, more))
+    // The run's folder and this Mac's node are all that differ between two runs of one case.
+    const script = readFileSync(join(st.root, 'bin', 'harness'), 'utf8').replaceAll(st.root, '<run>').replaceAll(process.execPath, '<node>')
+
+    expect(createHash('sha256').update(script).digest('hex')).toBe(sha)
   })
 
   // Decision 6 of docs/plans/2026-11-27-dial-notice-cards-agent-closes-plan.md: the eval runs beside the maintainer's
