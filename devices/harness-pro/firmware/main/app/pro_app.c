@@ -175,6 +175,7 @@ static void voice_abort(void);
 static void voice_reached(const char *agent);
 static bool clarify_effect(const char *agent, const char *row);
 static bool pick_effect(const char *row, const char *key);
+static bool ask_effect(const char *agent, const char *ask);
 static void send_library(uint32_t request, int offset);
 
 // Diego's glass rule (2026-12-16, #5553): a change starts the lit glass's 10 minutes to the rest screen again
@@ -220,7 +221,7 @@ static bool perform(const pod_out_t *o)
     // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
     case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
     case POD_FX_NEEDS_PICK: return pick_effect(o->row, o->agent);
-    case POD_FX_ASK:
+    case POD_FX_ASK: return ask_effect(o->agent, o->row);
     case POD_FX_NONE: break;
     }
     return true;
@@ -754,13 +755,28 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 
 // ---- the two asks (#5643) ------------------------------------------------------------------------------
 
-void pro_app_asks_on(bool on) { (void)on; }
+void pro_app_asks_on(bool on)
+{
+    pro_app_lock();
+    pod_ui_asks_on(&s_pod, on);
+    settle((pod_out_t){0});
+    leave();
+}
 
 void pro_app_ask_done(const char *agent, const char *ask, bool ok)
 {
-    (void)agent;
-    (void)ask;
-    (void)ok;
+    pro_app_lock();
+    settle(pod_ui_ask_done(&s_pod, agent, ask, ok, ms()));
+    leave();
+}
+
+// The pet's ask, after the lock that took its tap. One that does not go is answered as a refusal: its sending screen
+// goes and "Not sent" says so, its own words, so leave() adds none.
+static bool ask_effect(const char *agent, const char *ask)
+{
+    if (pro_cable_ask(agent, ask)) return true;
+    pro_app_ask_done(agent, ask, false);
+    return true;
 }
 
 // ---- the wall clock ---------------------------------------------------------------------------------
@@ -1041,6 +1057,7 @@ bool pro_app_sleep(pro_sleep_t why)
             pod_ui_rest_end(&s_pod);
             change();
         }
+        if (pod_ui_asks_close(&s_pod)) change();   // the pet's asks close with the glass
     }
     pro_app_unlock();
     if (dark && s_renderer) xTaskNotifyGive(s_renderer);
@@ -1077,6 +1094,7 @@ void pro_app_field_measures(field_measures_t *out)
     memcpy(wakes, s_wakes, sizeof wakes);
     memcpy(sleeps, s_sleeps, sizeof sleeps);
     const uint32_t deferred = s_deferred, rests = s_rests;
+    const uint32_t asks_status = s_pod.asks_status, asks_needs = s_pod.asks_needs, asks_closed = s_pod.asks_closed;
     pro_app_unlock();
     *out = (field_measures_t){
         .lock_wait_max_us = meter_take(&s_lock_wait),
@@ -1095,6 +1113,9 @@ void pro_app_field_measures(field_measures_t *out)
         .sleeps_locked = sleeps[PRO_SLEEP_LOCKED],
         .sleeps_deferred = deferred,
         .rests = rests,
+        .asks_status = asks_status,
+        .asks_needs = asks_needs,
+        .asks_closed = asks_closed,
     };
 }
 

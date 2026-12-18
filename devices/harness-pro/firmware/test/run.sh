@@ -19,6 +19,7 @@ fi
 python3 "$fw/scripts/gen_fonts.py" ${font_args[@]+"${font_args[@]}"} --out "$out/pro_fonts.c"
 python3 "$fw/scripts/gen_ph_spark.py" --check   # the voice sparkle baked from the round's glyph
 python3 "$fw/scripts/gen_app_icons.py" --check   # app icons baked from .github/assets/apps
+python3 "$fw/scripts/gen_ask_glyphs.py" --check   # the pet's two asks' glyphs (#5643)
 python3 "$fw/scripts/gen_pro_codex.py" --check
 python3 "$here/test_cjson_hooks.py"   # cJSON's PSRAM allocator installed at boot (#5476)
 python3 "$here/test_pro_codex.py"

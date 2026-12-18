@@ -134,7 +134,7 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
 // Whether the welcome lists `ask`: the pet's hold opens Status and Needs me (pod_ui_asks_on). Called on every welcome,
 // a keepalive one too.
 void pro_app_asks_on(bool on);
-// `ask.done`, checked whole: agent 1..47 B, ask "status" or "needs".
+// `ask.done`, checked whole: agentId 1..47 B, ask "status" or "needs", ok a bool.
 void pro_app_ask_done(const char *agent, const char *ask, bool ok);
 
 // ---- the wall clock (`clock` in the hello: cable.md section 2) ----

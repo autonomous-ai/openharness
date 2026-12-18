@@ -367,11 +367,20 @@ bool pro_cable_needs_pick(const char *id, const char *key)
     return send_json(root);
 }
 
+// One of the pet's two asks (#5643) by its wire name, else NULL.
+static const char *ask_name(const char *ask)
+{
+    return ask && (!strcmp(ask, "status") || !strcmp(ask, "needs")) ? ask : NULL;
+}
+static bool agent_fits(const char *id) { return id && id[0] && strnlen(id, ID_MAX) < ID_MAX; }
+
 bool pro_cable_ask(const char *agent_id, const char *ask)
 {
-    (void)agent_id;
-    (void)ask;
-    return false;
+    if (!atomic_load(&s_session) || !supports(CABLE_FEATURE_ASK) || !agent_fits(agent_id) || !ask_name(ask)) return false;
+    cJSON *root = msg("ask");
+    msg_string(&root, "agentId", agent_id);
+    msg_string(&root, "ask", ask);
+    return send_json(root);   // a person's action: never shed
 }
 
 bool pro_cable_send_app_pick(const char *app)
@@ -994,6 +1003,15 @@ static void handle_clarify_result(const cJSON *p)
     pro_app_clarify_result(id, request, cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(p, "ok")), message);
 }
 
+// `ask.done` {agentId, ask, ok} (#5643): the answer to one of the pet's asks, whole or not at all.
+static void handle_ask_done(const cJSON *p)
+{
+    const char *agent = str_of(p, "agentId"), *ask = ask_name(str_of(p, "ask"));
+    const cJSON *ok = cJSON_GetObjectItemCaseSensitive(p, "ok");
+    if (!agent_fits(agent) || !ask || !cJSON_IsBool(ok)) { s_bad++; return; }
+    pro_app_ask_done(agent, ask, cJSON_IsTrue(ok));
+}
+
 // ── the player library ──────────────────────────────────────────────────────────────────────────────
 
 #define LIB_ROWS 6   // the page size
@@ -1128,6 +1146,7 @@ static void session_up(const cJSON *p)
     // On every welcome, the keepalive one too: a daemon that restarted inside the silence window may say otherwise now.
     pro_app_apps_switch(supports(CABLE_FEATURE_APPS_SWITCH));
     pro_app_needs_on(supports(CABLE_FEATURE_NEEDS), supports(CABLE_FEATURE_NEEDS | CABLE_FEATURE_NEEDS_TEXT));
+    pro_app_asks_on(supports(CABLE_FEATURE_ASK));
     const cJSON *machine = p ? cJSON_GetObjectItemCaseSensitive(p, "machine") : NULL;
     const char *name = str_of(machine, "name");
     copy_cut(s_machine_name, sizeof s_machine_name, name ? name : "Machine");
@@ -1241,6 +1260,7 @@ static void handle_message(const cJSON *root)
     if (!strcmp(t, "needs")) { handle_needs(p); return; }
     if (!strcmp(t, "needs.text")) { handle_needs_text(p); return; }
     if (!strcmp(t, "clarify.result")) { handle_clarify_result(p); return; }
+    if (!strcmp(t, "ask.done")) { handle_ask_done(p); return; }
     if (!strcmp(t, "clock")) { handle_clock(p); return; }
     if (!strcmp(t, "wake")) { pro_app_host_wake(); return; }
     if (!strcmp(t, "sleep")) { pro_app_host_sleep(); return; }

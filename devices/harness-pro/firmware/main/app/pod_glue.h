@@ -124,15 +124,14 @@ typedef struct {
     char ota_from[24], ota_to[24];
     // The two asks (#5643, see pod_ui_asks_on): the welcome lists `ask`. ask_pet: this contact began on the pet's hit, so
     // its hold may open them. ask_open: they are open over the screen they opened on (ask_depth, ask_view, ask_agent).
-    // ask_press: the one this contact began on (-1 none), pressed while the finger is on it (ask_on_it). ask_out: the
-    // agent and the ask (0 Status, 1 Needs me) that went out, until its answer. The counts, since boot: the asks sent by
-    // kind, and the times they closed with none sent.
-    bool asks_on, ask_pet, ask_open, ask_on_it;
-    int8_t ask_press, ask_out_kind;
-    uint8_t ask_depth;
+    // ask_press: this contact began on one of them, ask_kind (0 Status, 1 Needs me), pressed while the finger is on it
+    // (ask_on_it). ask_out: the agent ("" none) and the ask (ask_out_kind) that went out at ask_out_ms, until its answer
+    // or POD_ASK_ANSWER_MS. The counts, since boot: the asks sent by kind, and the times they closed with none sent.
+    bool asks_on, ask_pet, ask_open, ask_press, ask_on_it;
+    uint8_t ask_kind, ask_out_kind, ask_depth;
     pod_view_t ask_view;
     char ask_agent[ID_MAX], ask_out[ID_MAX];
-    uint32_t asks_status, asks_needs, asks_closed;
+    uint32_t ask_out_ms, asks_status, asks_needs, asks_closed;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -316,10 +315,10 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *);   // the contact is dropped; an open 
 void pod_ui_asks_on(pod_ui_t *, bool on);
 // The glass went dark: the two close. True when they were open.
 bool pod_ui_asks_close(pod_ui_t *);
-// The answer to the ask that went out (`ask.done`, or its send that did not go: ok false). Another agent's or another
-// ask's is not this one's and does nothing. ok: the agent shows Working until its turn speaks (pod_ui_sent), as a voice
-// the daemon took. Not ok: "Not sent", and the sending screen, while it is up for that agent, goes back to the screen
-// it came from (pod_ui_unsend).
+// The answer to the ask that went out (`ask.done`; its send that did not go, or no answer within POD_ASK_ANSWER_MS:
+// ok false). Another agent's or another ask's, or one after the first, is not this one's and does nothing. ok: the
+// agent shows Working until its turn speaks (pod_ui_sent), as a voice the daemon took. Not ok: "Not sent", and the
+// sending screen, while it is up for that agent, goes back to the screen it came from (pod_ui_unsend).
 pod_out_t pod_ui_ask_done(pod_ui_t *, const char *agent, const char *ask, bool ok, uint32_t now_ms);
 
 // ---- voice and clock ---------------------------------------------------------------------------------------

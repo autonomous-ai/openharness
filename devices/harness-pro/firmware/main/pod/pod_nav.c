@@ -416,8 +416,15 @@ void pod_nav_talk_over(pod_nav_t *n) {
 }
 
 void pod_nav_ask_sent(pod_nav_t *n, uint32_t now_ms) {
-    (void)n;
-    (void)now_ms;
+    if (!n->depth) return;
+    pod_frame_t *f = &n->stack[n->depth - 1];
+    if (f->view != POD_V_AGENT && f->view != POD_V_RECAP) return;
+    n->talk_prev = f->view;
+    f->view = POD_V_TALK;
+    n->sending = true;
+    n->sent_seen = false;
+    n->talk_started_ms = n->send_started_ms = now_ms;
+    set_id(n->sent_agent, f->agent);
 }
 
 void pod_nav_unsend(pod_nav_t *n) {

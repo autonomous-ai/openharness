@@ -31,7 +31,7 @@ bool pro_cable_needs_ignore(const char *id);
 // needs.pick {id, key}: Send on Claude Code's usage-limit menu (#5326). To any daemon whose welcome names needs: one
 // that sends a menu row takes the pick. False, sending nothing, unless id is 1..15 B and key one of ht_need_keys.
 bool pro_cable_needs_pick(const char *id, const char *key);
-// ask {agent, ask} (#5643): the pet's Status ("status") or Needs me ("needs") for that agent. Only in a session whose
+// ask {agentId, ask} (#5643): the pet's Status ("status") or Needs me ("needs") for that agent. Only in a session whose
 // welcome names `ask`; false, sending nothing, otherwise, for another ask, or an agent id that is not 1..47 B.
 bool pro_cable_ask(const char *agent_id, const char *ask);
 // app.pick: the person chose an app's ring. False, sending nothing, for an id that could not have arrived whole

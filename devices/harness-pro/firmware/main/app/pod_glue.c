@@ -20,6 +20,8 @@ void pod_ui_init(pod_ui_t *u)
 }
 
 static const pod_frame_t *top(const pod_ui_t *u);
+static void asks_check(pod_ui_t *u, uint32_t now_ms);
+static pod_asks_t asks_frame(const pod_ui_t *u);
 static bool toast_fits(const pod_ui_t *u);
 static bool toast_due(pod_ui_t *u, uint32_t now_ms);
 
@@ -27,6 +29,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
 {
     u->frame.scene = scene;
     u->frame.hit_count = 0;
+    u->frame.asks = POD_ASKS_OFF;
+    asks_check(u, now_ms);
     pod_model_clock(&u->model, now_ms);
     pod_pet_season(pod_xmas_on(&u->model.wall, now_ms));   // the holiday look: the one place it is switched, by the local date
     if (u->ota) {   // the update owns the glass: no stack, no banner, no notice pill
@@ -42,6 +46,8 @@ void pod_ui_render(pod_ui_t *u, ht_scene_t *scene, uint32_t now_ms)
         return;
     }
     pod_nav_flip_recaps(&u->nav, &u->model);   // the clock alone can end a stale Working: show the recap it opens on
+    asks_check(u, now_ms);   // that flip is another screen for the asks
+    u->frame.asks = asks_frame(u);
     // The banner shows while its entry is still unread, the time has not run out, the cable is up and nobody is recording.
     const pod_unread_t *ban = NULL;
     if (u->ban_on && (int32_t)(now_ms - u->ban_until) >= 0) u->ban_on = false;
@@ -92,8 +98,8 @@ static pod_out_t synced(pod_ui_t *u)
 pod_out_t pod_ui_link(pod_ui_t *u, bool up)
 {
     if (up && !u->model.linked) u->sweep.restart = true;
-    // The next link's ring is not this pick's, nor its agents this focus's.
-    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = 0; }
+    // The next link's ring is not this pick's, nor its agents this focus's, nor its answers this ask's.
+    if (!up) { pod_ui_sweep_abort(u); u->landing[0] = u->landed[0] = u->pending_focus[0] = u->ask_out[0] = 0; }
     if (!up && u->model.linked) {   // the glass goes to the first screen by itself, as the round dial's view goes HOME while not connected
         if (u->nav.depth > 1) {   // any room closes for Home
             // From Talk its abort is moot: pro_app ended the recording without telling the dead cable.
@@ -600,6 +606,102 @@ static void card_open(pod_ui_t *u, const char *id, uint32_t now_ms)
     card_apply(u, &r);
 }
 
+// ---- the two asks (#5643, pod_glue.h) -----------------------------------------------------------------------
+static const char *const ASK_WIRE[2] = {"status", "needs"};   // the `ask` frame's names, by ask_kind
+
+// The agent whose pet's hold opens the asks on this screen: the agent of its room (resting or working) or of its Recap,
+// while the welcome takes `ask`, the link is up and nothing else holds the glass (the update, the rest screen, a card,
+// Talk). Not one that asks (its question waits on the person) nor one whose machine is offline (nothing would reach it).
+static const pod_agent_t *ask_target(const pod_ui_t *u)
+{
+    const pod_frame_t *f = top(u);
+    if (!u->asks_on || !u->model.linked || u->ota || u->rest || u->nav.card.up || !f ||
+        (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
+    const pod_agent_t *a = pod_model_find(&u->model, f->agent);
+    const pod_state_t st = a ? pod_model_eff(&u->model, a) : POD_OFFLINE;
+    return st == POD_ASKING || st == POD_OFFLINE ? NULL : a;
+}
+
+// They close with none sent: counted, and the glass redrawn.
+static void asks_shut(pod_ui_t *u)
+{
+    u->ask_open = u->ask_press = false;
+    if (u->asks_closed < UINT32_MAX) u->asks_closed++;
+    u->dirty = true;
+}
+
+// Open ones stay while their screen (depth, view, agent) is on top and its pet still takes the hold, and the glass has
+// had a finger within POD_ASK_IDLE_MS; else they close.
+static void asks_check(pod_ui_t *u, uint32_t now_ms)
+{
+    if (!u->ask_open) return;
+    const pod_frame_t *f = top(u);
+    const bool here = ask_target(u) && u->nav.depth == u->ask_depth && f->view == u->ask_view && !strcmp(f->agent, u->ask_agent);
+    const bool idle = !u->down && (int32_t)(now_ms - u->last_touch_ms) >= POD_ASK_IDLE_MS;
+    if (!here || idle) asks_shut(u);
+}
+
+// What the frame draws of them: the pet's hit where its hold is offered, the two open, the one under the finger.
+static pod_asks_t asks_frame(const pod_ui_t *u)
+{
+    if (!u->ask_open) return ask_target(u) ? POD_ASKS_ON : POD_ASKS_OFF;
+    if (!u->ask_press || !u->ask_on_it) return POD_ASKS_OPEN;
+    return u->ask_kind ? POD_ASKS_NEEDS : POD_ASKS_STATUS;
+}
+
+// A contact that began on the pet and stayed within the slop for POD_ASK_HOLD_MS, on the screen it began on, opens them.
+// The rest of that contact is the hold's: its lift talks, scrolls and swipes nothing. True when they opened.
+static bool asks_hold(pod_ui_t *u, int x, int y, uint32_t now_ms)
+{
+    if (!u->ask_pet) return false;
+    if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->ask_pet = false;   // a drag or a swipe
+    if (!u->ask_pet || (int32_t)(now_ms - u->down_ms) < POD_ASK_HOLD_MS) return false;
+    u->ask_pet = false;
+    const pod_frame_t *f = top(u);
+    if (!ask_target(u) || u->nav.depth != u->down_depth || f->view != u->down_view || strcmp(f->agent, u->down_agent)) return false;
+    u->ask_open = true;
+    u->ask_depth = u->nav.depth;
+    u->ask_view = f->view;
+    pod_copy_str(u->ask_agent, sizeof u->ask_agent, f->agent);
+    u->cancelled = true;
+    u->talk_armed = false;
+    return true;
+}
+
+// A DOWN while they are open: on one, it is pressed (its lift sends it); elsewhere they close, and the rest of that
+// contact does nothing.
+static void ask_down(pod_ui_t *u)
+{
+    u->sw_ok = u->bar = u->edge = false;
+    if (u->hit_valid && u->hit.action == POD_A_ASK) {
+        u->ask_press = u->ask_on_it = true;
+        u->ask_kind = u->hit.arg ? 1 : 0;
+        return;
+    }
+    asks_shut(u);
+    u->cancelled = true;
+}
+
+// The lift of a press on one: over it, the ask goes and Talk's sending screen shows (pod_nav_ask_sent); off it, nothing,
+// and they stay open.
+static pod_out_t ask_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms)
+{
+    pod_out_t none;
+    memset(&none, 0, sizeof none);
+    u->ask_press = false;
+    asks_check(u, now_ms);
+    if (!was || !u->ask_open || !inside(&u->hit, x, y)) return none;
+    const uint8_t k = u->ask_kind;
+    uint32_t *sent = k ? &u->asks_needs : &u->asks_status;
+    if (*sent < UINT32_MAX) (*sent)++;
+    u->ask_open = false;
+    pod_copy_str(u->ask_out, sizeof u->ask_out, u->ask_agent);
+    u->ask_out_kind = k;
+    u->ask_out_ms = now_ms;
+    pod_nav_ask_sent(&u->nav, now_ms);
+    return out_of(POD_FX_ASK, u->ask_agent, ASK_WIRE[k]);
+}
+
 pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bool *changed)
 {
     pod_out_t none;
@@ -609,6 +711,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     *changed = false;
     if (u->ota) return none;   // nothing to tap while the image is written
     if (down && !u->down) {
+        asks_check(u, now_ms);   // before this finger counts: one that comes after their idle time finds them closed
         if (u->scroll_begun) { ht_scroll_cancel(&u->scroll); u->scroll_begun = false; }   // a stroke whose UP never came
         u->down = true;
         u->down_ms = now_ms;
@@ -616,7 +719,7 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
         u->last_touch_ms = now_ms;
         u->nav.card.clarify_shut = false;   // since a Clarify's row went: its answer moves nothing from under the person
         u->landing[0] = u->landed[0] = 0;   // the person is driving: a ring that lands now opens nothing over them, a focus waits out the quiet
-        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = u->band_touch = false;
+        u->cancelled = u->dragging = u->hit_valid = u->ban_touch = u->band_touch = u->ask_pet = u->ask_press = false;
         memset(&u->hit, 0, sizeof u->hit);   // a DOWN on nothing carries nothing over from the last contact
         if (u->hands_free && !pod_ui_talking(u)) u->hands_free = false;   // Talk ended some other way
         u->talk_armed = false;
@@ -653,6 +756,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             card_down(u, y, now_ms);
             return none;
         }
+        if (u->ask_open) {
+            *changed = true;
+            ask_down(u);
+            return none;
+        }
         if (u->hands_free && pod_ui_talking(u)) {   // the send tap is the whole screen's, even before Talk is drawn (u->frame is the old screen's)
             memset(&u->hit, 0, sizeof u->hit);
             u->hit.w = POD_W;
@@ -678,11 +786,22 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
             u->talk_view = top(u)->view;
             pod_copy_str(u->talk_agent, sizeof u->talk_agent, target);
         }
+        u->ask_pet = u->hit_valid && u->hit.action == POD_A_PET && ask_target(u);   // its hold may open the asks; its tap talks
         return none;
     }
     if (!same_screen(u)) contact_drop(u);   // a feed replaced the screen under the finger: the rest of the contact is for nobody
     if (down) {
         if (!u->down || u->cancelled || u->ban_touch || u->band_touch) return none;
+        if (u->ask_press) {   // pressed while the finger is on it
+            const bool on = inside(&u->hit, x, y);
+            if (on != u->ask_on_it) *changed = true;
+            u->ask_on_it = on;
+            return none;
+        }
+        if (asks_hold(u, x, y, now_ms)) {
+            *changed = true;
+            return none;
+        }
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->talk_armed = false;
         if (iabs(x - u->start_x) > POD_TAP_SLOP || iabs(y - u->start_y) > POD_TAP_SLOP) u->hit_valid = false;
         if (u->sw_ok) {
@@ -726,6 +845,11 @@ pod_out_t pod_ui_touch(pod_ui_t *u, bool down, int x, int y, uint32_t now_ms, bo
     if (u->scroll_begun) {   // the lift carries the rest of the travel and the speed it left at
         ht_scroll_end(&u->scroll, x, y, now_ms);
         u->scroll_begun = false;
+    }
+    u->ask_pet = false;
+    if (u->ask_press) {
+        *changed = true;   // the pressed look goes, or the sending screen comes
+        return ask_lift(u, was, x, y, now_ms);
     }
     if (u->nav.card.up) return card_lift(u, was, x, y, now_ms, changed);
     if (u->ban_touch) {   // a contact that began on the toast: a swipe up dismisses it, a tap opens Notices
@@ -866,6 +990,8 @@ pod_out_t pod_ui_touch_cancel(pod_ui_t *u)
     u->cancelled = true;
     u->hit_valid = false;
     u->ban_touch = u->band_touch = false;
+    if (u->ask_press) u->dirty = true;   // the pressed look goes; the two stay open
+    u->ask_pet = u->ask_press = false;
     // A recording a tap started does not depend on this contact: it stays open, and the next tap sends it.
     u->talk_armed = u->bar = false;
     if (!pod_ui_talking(u)) u->hands_free = false;
@@ -962,6 +1088,16 @@ static uint32_t edge_ms(const pod_ui_t *u, uint32_t now_ms)
                (int32_t)(now_ms - pod_ui_banner_shown_ms(u)) < POD_TOAST_SLIDE_MS) {   // a toast that stays: its bar is still, only the slide-in moves
         if (edge > 66) edge = 66;
     }
+    if (u->ask_open && !u->down) {   // the asks close on time
+        int32_t left = (int32_t)(u->last_touch_ms + POD_ASK_IDLE_MS - now_ms);
+        if (left < 1) left = 1;
+        if ((uint32_t)left < edge) edge = (uint32_t)left;
+    }
+    if (u->ask_out[0]) {   // and an ask with no answer is not sent on time
+        int32_t left = (int32_t)(u->ask_out_ms + POD_ASK_ANSWER_MS - now_ms);
+        if (left < 1) left = 1;
+        if ((uint32_t)left < edge) edge = (uint32_t)left;
+    }
     return needs_edge(u, now_ms, edge);
 }
 
@@ -975,10 +1111,19 @@ bool pod_ui_clock_tick(pod_ui_t *u, uint32_t now_ms)
     const bool unanswered = ht_needs_tick(&u->model.needs, now_ms);
     if (unanswered) u->dirty = true;
     const bool toasted = toast_due(u, now_ms);   // a card or Talk that held a toast may have just closed
+    const bool open = u->ask_open;
+    asks_check(u, now_ms);   // the asks' idle time, or their screen gone
+    const bool shut = open && !u->ask_open;
+    const bool unheard = u->ask_out[0] && (int32_t)(now_ms - u->ask_out_ms) >= POD_ASK_ANSWER_MS;
+    if (unheard) {   // as a refusal
+        char agent[ID_MAX];
+        pod_copy_str(agent, sizeof agent, u->ask_out);
+        (void)pod_ui_ask_done(u, agent, ASK_WIRE[u->ask_out_kind], false, now_ms);
+    }
     uint32_t next = now_ms + edge_ms(u, now_ms);
     bool due = (int32_t)(now_ms - u->clock_stamp) >= 0, sooner = (int32_t)(next - u->clock_stamp) < 0;
     if (due || sooner) u->clock_stamp = next;
-    return due || sooner || unanswered || toasted;
+    return due || sooner || unanswered || toasted || shut || unheard;
 }
 
 // ---- the library sweep -------------------------------------------------------------------------------------
@@ -1415,20 +1560,28 @@ static uint32_t needs_edge(const pod_ui_t *u, uint32_t now_ms, uint32_t edge)
 
 void pod_ui_asks_on(pod_ui_t *u, bool on)
 {
-    (void)u;
-    (void)on;
+    if (u->asks_on == on) return;
+    u->asks_on = on;
+    if (!on && u->ask_open) asks_shut(u);
+    u->dirty = true;   // the pet's hit comes or goes
 }
 
 bool pod_ui_asks_close(pod_ui_t *u)
 {
-    (void)u;
-    return false;
+    if (!u->ask_open) return false;
+    asks_shut(u);
+    return true;
 }
 
 pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool ok, uint32_t now_ms)
 {
-    (void)u; (void)agent; (void)ask; (void)ok; (void)now_ms;
     pod_out_t none;
     memset(&none, 0, sizeof none);
+    if (!agent || !ask || !u->ask_out[0] || strcmp(agent, u->ask_out) || strcmp(ask, ASK_WIRE[u->ask_out_kind])) return none;
+    u->ask_out[0] = 0;
+    if (ok) return pod_ui_sent(u, agent, now_ms);   // as a voice the daemon took: Working until its turn speaks
+    // As a voice that never went: "Not sent", and its sending screen, while it is up, back to the screen it came from.
+    if (pod_ui_talking(u) && u->nav.sending && !strcmp(u->nav.sent_agent, agent)) pod_ui_unsend(u, now_ms);
+    else pod_ui_notice(u, "Not sent", now_ms);
     return none;
 }
