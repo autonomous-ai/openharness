@@ -102,15 +102,16 @@ function paneEnvToClear(engine: SessionStoreEngine, overrides: LaunchOverrides, 
     ...(native.movedConversation ? [] : Object.keys(launchContract(engine)?.movedConversation ?? {}))]
 }
 
-/** The new home trusts [cwd] when the old one does: the person said so once already. The engine's own question is all
- *  that is lost when it cannot be written. */
+/** The new home trusts [cwd] when the old one does: the person said so once already. The trust alone:
+ *  what was answered of the folder's MCP servers in the old home is not in the new, and a "no" written for them here would
+ *  be the project's, in every home. The engine's own question is all that is lost when it cannot be written. */
 function carryTrust(session: RegisteredSession, old: NativeLaunch, next: NativeLaunch): void {
   const { engine, cwd } = session
   if (!cwd) return
   // Codex's file is in its home. Claude Code's is too, but for the default home, where it is beside it.
   const trust = ({ environment }: NativeLaunch) => folderTrust(engine, engine === 'codex' ? homeIn(engine, environment) : null, environment)
   try {
-    if (trust(old)?.trusts(cwd) && !trust(next)?.trusts(cwd)) trust(next)?.record(cwd)
+    if (trust(old)?.trusts(cwd) && !trust(next)?.trusts(cwd)) trust(next)?.recordTrust(cwd)
   } catch (error) { console.warn(`[restart] ${sid(session.agentId)} · folder trust not carried over · ${errorKind(error)}`) }
 }
 
