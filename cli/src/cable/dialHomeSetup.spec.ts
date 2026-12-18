@@ -111,6 +111,7 @@ function rig(over: Partial<DialHomeSetupDeps> = {}, dial = true) {
     now: () => clock.at,
     count: (engine, kind, reason) => { counted.push(reason === undefined ? [engine, kind] : [engine, kind, reason]) },
     temporary: { roots: [], ignoreCase: false },
+    accountDial: () => false,
     ...over,
     dataDir,
     removed: () => {
@@ -164,6 +165,104 @@ describe('a computer that never had a dial', () => {
     for (const home of [r.codexHome, other]) expect(existsSync(join(home, 'skills'))).toBe(false)
     expect(existsSync(join(r.dataDir, DIAL_SETUP_FILE))).toBe(false)
     expect(r.lines).toEqual(['dial setup: record not saved'])
+  })
+})
+
+describe('a computer whose account has a dial on another machine', () => {
+  it('sets Claude Code and Codex up on a computer whose account has a dial', () => {
+    const other = folder()
+    const account = { dial: true }
+    const r = rig({ accountDial: () => account.dial }, false)
+    pluginOn(r.claudeHome)
+
+    r.writer.started()
+
+    // Saved before any home is touched, and never as a dial attached here.
+    expect(readSetup(r.dataDir)).toEqual({ dial: false, accountDial: true, homes: { claude: [skillsOf(r.claudeHome)], codex: [skillsOf(r.codexHome)] }, pluginHomes: [] })
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
+    expect(hasSkill(r.codexHome)).toBe(true)
+    expect(r.writer.wanted('claude')).toBe(true)
+    expect(r.writer.wanted('codex')).toBe(true)
+    r.writer.scanned([ownerIn(other)])
+    expect(hasSkill(other)).toBe(true)
+
+    // Seen while the devices run: the same, on a computer that started with no dial anywhere.
+    const seen = rig({}, false)
+    seen.writer.started()
+    expect(existsSync(join(seen.codexHome, 'skills'))).toBe(false)
+    seen.writer.accountDialSeen()
+    expect(readSetup(seen.dataDir)).toEqual({ dial: false, accountDial: true, homes: { claude: [], codex: [skillsOf(seen.codexHome)] }, pluginHomes: [] })
+    expect(seen.writer.wanted('codex')).toBe(true)
+  })
+
+  it('keeps them set up when the list cannot be read later', () => {
+    const other = folder()
+    const r = rig({ accountDial: () => false }, false)
+    writeSetup(r.dataDir, { dial: false, accountDial: true, homes: { claude: [], codex: [] }, pluginHomes: [] })
+
+    r.writer.started()
+    r.writer.scanned([ownerIn(other)])
+
+    expect(hasSkill(r.codexHome)).toBe(true)
+    expect(hasSkill(other)).toBe(true)
+    expect(r.writer.wanted('claude')).toBe(true)
+    // Nothing clears it.
+    expect(readSetup(r.dataDir).accountDial).toBe(true)
+  })
+
+  it('keeps a person\'s disable', () => {
+    const r = rig({ accountDial: () => true }, false)
+    pluginOn(r.claudeHome)
+    writeRemoved(r.dataDir, 'codex', true)
+
+    r.writer.started()
+    r.writer.accountDialSeen()
+
+    expect(existsSync(join(r.codexHome, 'skills'))).toBe(false)
+    expect(hasSkill(r.claudeHome, 'claude')).toBe(true)
+    expect(r.writer.wanted('codex')).toBe(false)
+    expect(r.writer.wanted('claude')).toBe(true)
+  })
+
+  it('leaves the editor extensions and the app plugins to a dial attached here', () => {
+    const r = rig({ accountDial: () => true }, false)
+    r.writer.started()
+    r.writer.accountDialSeen()
+
+    expect(r.writer.vscode()).toEqual({ dial: false })
+    expect(r.writer.cursor()).toEqual({ dial: false })
+    expect(r.writer.orca()).toEqual({ dial: false })
+
+    // A dial attached here later is recorded beside it.
+    r.writer.attached()
+    expect(readSetup(r.dataDir)).toMatchObject({ dial: true, accountDial: true })
+    expect(r.writer.vscode()).toEqual({ dial: true })
+  })
+
+  it('sets nothing up with no dial here or on the account', () => {
+    const other = folder()
+    const r = rig({ accountDial: () => false }, false)
+    pluginOn(r.claudeHome)
+
+    r.writer.started()
+    r.writer.scanned([ownerIn(other)])
+
+    for (const home of [r.claudeHome, r.codexHome, other]) expect(existsSync(join(home, 'skills'))).toBe(false)
+    expect(existsSync(join(r.dataDir, DIAL_SETUP_FILE))).toBe(false)
+    expect(r.writer.wanted('claude')).toBe(false)
+    expect(r.lines).toEqual([])
+  })
+
+  it('a record that cannot be saved when the account\'s dial is seen writes nothing', () => {
+    const r = rig({ accountDial: () => true }, false)
+    chmodSync(r.dataDir, 0o500)
+
+    r.writer.started()
+    r.writer.accountDialSeen()
+
+    expect(existsSync(join(r.codexHome, 'skills'))).toBe(false)
+    expect(r.writer.wanted('codex')).toBe(false)
+    expect(r.lines).toEqual(['dial setup: record not saved', 'dial setup: record not saved'])
   })
 })
 

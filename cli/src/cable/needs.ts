@@ -9,6 +9,7 @@ import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.j
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import type { ReviewQuestion } from './questionInbox.js'
+import type { RemoteCard } from './remoteNotices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 export interface NeedRow {
@@ -43,8 +44,14 @@ export interface NeedRow {
   full?: string
 }
 
+/** Another computer's card shown here (cable/remoteNotices.ts, #5597): [machine] is that computer's name on this one's
+ *  list, never the card's; [newAt] when it rang here. */
+export interface RemoteNeed { card: RemoteCard; machine: string; newAt?: number }
+
 export interface NeedsDeps {
   cards(): NeedCard[]
+  /** The account's other computers' cards shown here, none behind its agent's open question. */
+  remote(): RemoteNeed[]
   /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
    *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
   listed(card: NeedCard): boolean
@@ -356,7 +363,8 @@ export class Needs {
       for (const [agentId, { at }] of routes) if (now - at >= ROUTE_KEEP_MS) routes.delete(agentId)
     }
     const cards = deps.cards().filter((card) => deps.listed(card)).map((card) => this.cardRow(card))
-    return [...cards, ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+    const remote = deps.remote().map((need) => remoteRow(need))
+    return [...cards, ...remote, ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
   }
 
   private cardRow(card: NeedCard): NeedRow {
@@ -419,6 +427,17 @@ export class Needs {
     const takes = ask(agentId)
     routes.set(agentId, { at: this.deps.now(), takes })
     return takes
+  }
+}
+
+/** Another computer's card: Reply alone, whose words its own computer sends (Clarify needs the agent's own app, there),
+ *  and none for one that proceeds. Where it is names its agent and that computer. */
+function remoteRow({ card, machine, newAt }: RemoteNeed): NeedRow {
+  const proceeds = card.kind === 'proceeding'
+  return {
+    id: card.row, agentId: card.agentId, engine: card.agent.engine ?? '', text: noticeSummary(card.line), at: card.at,
+    kind: 'card', act: proceeds ? '' : 'v', where: proceeds ? '' : dialText(`${card.agent.name} · ${machine}`, WHERE_MAX), newAt,
+    takes: !proceeds, ...(card.full !== undefined && { full: card.full }),
   }
 }
 

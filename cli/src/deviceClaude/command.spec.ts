@@ -1057,6 +1057,19 @@ describe('the dial skill', () => {
     expect(await enabled({ 'dial-setup.json': dial, 'dial-skill.json': `{"removed":{"codex":true},${wrote}}` })).toBe(false)
   })
 
+  // #5597: the devices set Codex up here for the account's dial on another computer (dial-setup.json `accountDial`), and
+  // status said off.
+  it('codex status: on once the account\'s dial elsewhere set it up, and off once it was removed', async () => {
+    const enabled = async (setup: string, skill?: string) => {
+      const dataDir = folder()
+      writeFileSync(join(dataDir, 'dial-setup.json'), setup)
+      if (skill) writeFileSync(join(dataDir, 'dial-skill.json'), skill)
+      return (JSON.parse((await device(['codex', 'status', '--json'], { dataDir })).out[0]) as { enabled: boolean }).enabled
+    }
+    expect(await enabled('{"dial":false,"accountDial":true}')).toBe(true)
+    expect(await enabled('{"dial":false,"accountDial":true}', '{"removed":{"codex":true}}')).toBe(false)
+  })
+
   it('codex: enable writes the skill and status reads on; disable removes every copy and status reads off', async () => {
     const dataDir = folder()
     const status = (enabled: boolean) => ({ code: 0, err: [], out: [`{"supported":true,"installed":true,"enabled":${enabled}}`] })

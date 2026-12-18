@@ -48,6 +48,10 @@ describe('the core API services stand on', () => {
     expect(route('POST', '/api/pair')!.waitMs).toBe(PAIR_WAIT_MS)
     expect(route('GET', '/api/pairs')!.waitMs).toBe(30_000)
   })
+  it('declares the cards between computers as the devices\' requests', () => {
+    expect(DEVICES_REQUESTS).toEqual(['harness_devices_list', 'harness_device_settings', 'pet_preview', 'pet_apply', 'pet_reset', 'pet_status',
+      'devices_ws', 'notice_post', 'notice_answer', 'notice_close'])
+  })
   it('sends a window\'s ⌘K and its answer to a spoken task to the devices, as a request they declare', () => {
     expect(SERVICE_WS_FRAMES.map((each) => [each.frame, each.type, each.result])).toEqual([
       ['route_task', 'devices_ws', 'route_result'], ['route_send', 'devices_ws', 'route_send_result'], ['voice_route_reply', 'devices_ws', undefined]])

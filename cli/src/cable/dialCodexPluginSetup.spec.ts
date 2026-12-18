@@ -326,6 +326,29 @@ describe('createDialCodexPluginSetup', () => {
     for (const home of [a, b]) expect(r.fake(home).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
   })
 
+  // A dial elsewhere seen while the start's pass runs (#5597): the pass asked then runs once more after it.
+  it('a pass asked while one runs runs once more after it, and serves the homes as they are then', async () => {
+    const r = rig()
+    const a = codexHome(), b = codexHome()
+    for (const home of [a, b]) r.options.set(home, { bin: binary() })
+    r.state.homes = [a]
+    let open!: () => void
+    const gate = new Promise<void>((resolve) => { open = resolve })
+    const setup = r.make({ codex: async (home) => {
+      await gate
+      return r.fake(home).run
+    } })
+    const first = setup.pass()
+    // The first pass waits on its lookup, its homes read.
+    await settled()
+    const second = setup.pass()
+    r.state.homes = [a, b]
+    open()
+    await Promise.all([first, second])
+    expect(r.state.recorded).toEqual({ [a]: VERSION, [b]: VERSION })
+    expect(r.fake(b).calls).toEqual(['--version', `plugin marketplace add ${r.marketplace}`, ADD])
+  })
+
   it('trust is written after the install and again after an update', async () => {
     const r = rig()
     const home = codexHome('model = "gpt-5"\n')

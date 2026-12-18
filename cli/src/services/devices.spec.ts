@@ -62,7 +62,7 @@ import { cursorDataDir } from '../engines/cursor/contract.js'
 import { routeVoiceTask } from '../lib/voiceRouter.js'
 import { DIAL_FILE_METRICS, DIAL_USAGE_FILE } from '../lib/dialUsageContract.js'
 import { NOTICE_AGENT_MS } from '../lib/dialNotice.js'
-import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
+import { DEVICES_FALLBACKS, DEVICES_REQUESTS, emptyPorts, ServiceUnavailableError, type AgentView, type Asker, type CoreApi, type CorePorts, type DevicesPort, type TurnDelivery } from '../core/api.js'
 import { deviceErrorText } from '../core/cardText.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import type { ObservedAsked, ObservedHookEvent } from '../core/observedHook.js'
@@ -103,7 +103,7 @@ import { RECORDED_HERDR } from '../testing/recordedHerdr.js'
 import { RECORDED_KITTY } from '../testing/recordedKitty.js'
 import { RECORDED_ORCA_AGENTS, RECORDED_ORCA_WORKTREES } from '../testing/recordedOrca.js'
 import { RECORDED_WEZTERM } from '../testing/recordedWezterm.js'
-import type { Fleet, FleetDeps } from './fleet.js'
+import type { Fleet, FleetDeps, LaneEvent } from './fleet.js'
 import type { DevicesDeps } from './devices.js'
 import {
   ATTACH_MAX_BYTES, ATTACH_PER_SECOND, FRONT_MAX_BYTES, FRONT_PER_SECOND, NOTICE_CARDS_MAX_BYTES, NOTICE_CARDS_PER_SECOND, NOTICE_MAX_BYTES, NOTICE_PER_SECOND, NOTIFY_MAX_BYTES, NOTIFY_PER_SECOND, NUDGE_MAX_BYTES, NUDGE_PER_SECOND, QUOTA_MAX_BYTES, QUOTA_PER_SECOND, REFUSED, TAB_MAX_BYTES, TAB_PER_SECOND, TABS_MAX_BYTES, TABS_PER_SECOND, THREAD_MAX_BYTES, THREAD_PER_SECOND, UNLOCK_MAX_BYTES, UNLOCK_PER_SECOND, LOCK_MAX_BYTES, LOCK_PER_SECOND,
@@ -855,7 +855,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -945,6 +945,8 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
       if (processGroups.held) await new Promise<void>((resolve) => { processGroups.land.push(resolve) })
       return processGroups.answer
     },
+    // No machine pinned unless the spec pins its own: no spec reads this computer's trust.
+    peers: over.peers ?? { get: () => null },
     dialogs: over.dialogs,
   })
   const port = ports.devices as DevicesPort
@@ -1297,6 +1299,22 @@ describe('the dial stream, for Orca\'s Harness Device plugin (docs/specs/2026-11
       { attached: true, agent: { name: 'api', app: 'Orca' } },
       { attached: false },
     ])
+  })
+
+  // #5597: the lane's hello says whether a dial is greeted here, so the account's other computers post their notices to
+  // it, and a first dial reads the list (fleet.ts). One state, the dial's: the fleet tells `watching` for the first dial
+  // and the last alone, and the backend reads the count only as above 0.
+  it('tells the fleet a dial attaching and the last going, its hello saying 1 then 0', () => {
+    const listener = fakeListener()
+    start({ listen: listener.listen })
+    const fleet = seen.fleet!
+    const told: number[] = []
+    fleet.answers = { dialsChanged: () => { told.push(fleet.deps.dials()) } }
+    expect(fleet.deps.dials()).toBe(0)
+    seen.host.watching!(true)
+    seen.host.watching!(false)
+    expect(told).toEqual([1, 0])
+    expect(fleet.calls.filter(([member]) => member === 'dialsChanged')).toHaveLength(2)
   })
 
   it('the stream\'s open, its end and its count go to the devices\' log', async () => {
@@ -22672,6 +22690,37 @@ describe('the dial setup, from the devices\' own process (cable/dialSetup.ts)', 
     expect(claude.looked).toEqual([])
   })
 
+  // #5597: another linked machine of the account shows a dial, at the devices' start (machines.json) or as the list is
+  // read: the agents are set up as for a dial here, recorded as the account's.
+  describe('when the list shows a dial elsewhere', () => {
+    const studio = { machineId: 'machine-b', computerId: 'computer-b', name: 'Studio', status: 'running', dial: true }
+    const pinned: NonNullable<DevicesDeps['peers']> = {
+      get: (machineId) => machineId === studio.machineId ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null }
+    const reads = () => fakeCore({ dataDir, account: { machines: vi.fn(async () => ({ status: 200, body: { success: true, data: { machines: [studio] } } })) } })
+
+    it('sets up the skill and both plugins when the list shows a dial elsewhere', async () => {
+      const claude = fakeClaude()
+      // Another app's homes still read, so the start's pass waits: the list's read is the first moment.
+      const orcaHomes = fakeOrcaHomes()
+      orcaHomes.held = true
+      start({ core: reads(), peers: pinned, listen: fakeListener().listen, claude: claude.found, orcaHomes })
+      expect(existsSync(join(dataDir, 'dial-setup.json'))).toBe(false)
+      await seen.fleet!.deps.machines.refresh()
+      expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
+      await eventually(() => expect(claude.calls).toContain('plugin install harness-device@openharness --scope user'))
+      expect(readSetup(dataDir)).toMatchObject({ dial: false, accountDial: true })
+    })
+
+    it('the devices\' start sets them up when machines.json shows a dial elsewhere', async () => {
+      writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [{ ...studio, state: 'ready', authMode: 'self', local: false }] }))
+      const claude = fakeClaude()
+      await start({ core: reads(), peers: pinned, listen: fakeListener().listen, claude: claude.found }).orcaHomes.landed()
+      expect(held(env.CODEX_HOME)).toBe(DIAL_SKILLS.codex)
+      await eventually(() => expect(claude.calls).toContain('plugin install harness-device@openharness --scope user'))
+      expect(readSetup(dataDir)).toMatchObject({ dial: false, accountDial: true })
+    })
+  })
+
   it('once a dial attached, the devices\' start sets the homes up, once Orca\'s homes are read', async () => {
     dialOnce()
     await start({ faults: ['fleet'], listen: fakeListener().listen }).orcaHomes.landed()
@@ -31841,5 +31890,805 @@ describe('the Eye (docs/plans/2026-12-11-eye-host-design.md)', () => {
     expect(atClose).toEqual({ capturing: { done: 5, why: NO_EYE }, waiting: { done: 5, why: NO_EYE }, files: [] })
     // The Eye stops the look no one will take, and its red dot goes off with it.
     expect(fake.received.filter(({ t }) => t === 'eye.close')).toEqual([{ t: 'eye.close', ask: running, why: 'cancelled' }])
+  })
+})
+
+// #5597: the cards between computers of one account. Only another computer of the account, listed here and pinned, may
+// post, sync, answer or close one (cable/noticeFrames.ts noticeSender).
+describe('the cards between computers of one account', () => {
+  const B = 'machine-b'
+  const C = 'machine-c'
+  const ID = '0a1b2c3d'
+  const AGENT = '3f2a9c1e-7b4d-4e8a-9c2b-1d5e6f7a8b9c'
+  /** Another computer of the account, as the core names its asker over that computer's own link. */
+  const from = (machineId: string): Asker => ({ local: false, owner: true, accountOwner: true, connection: 'remote', machine: { machineId, label: null } })
+  const listed = { status: 200, body: { success: true, data: { machines: [
+    { machineId: 'machine-1', computerId: 'computer-1', name: 'This', status: 'running' },
+    { machineId: B, computerId: 'computer-b', name: 'Studio', status: 'running' },
+    { machineId: C, computerId: 'computer-c', name: 'Laptop', status: 'running' },
+  ] } } }
+  /** This computer with B and C on its list (or [list]), B alone pinned, and h1 a Harness agent here. */
+  const linked = async (over: Parameters<typeof start>[0] = {}, list: object = listed) => {
+    const sessions = [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[]
+    const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => list as typeof listed) }, agents: { advertised: vi.fn(() => sessions) } })
+    const started = start({ core, peers: { get: (machineId) => machineId === B ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null }, ...over })
+    await seen.fleet!.deps.machines.refresh()
+    // The fleet places every agent but h1 on B, as its router does once B listed them.
+    seen.fleet!.answers.machineOf = ((agentId: string) => agentId === 'h1' ? 'machine-1' : B) as never
+    return { ...started, sessions }
+  }
+
+  it('refuses notice frames from this computer, a guest, a device, another account and an unlinked machine', async () => {
+    const { requests } = await linked()
+    const askers: Asker[] = [
+      from('machine-1'),
+      { local: false, owner: false, accountOwner: false, guest: 'acct-2', connection: 'remote', machine: { machineId: B, label: null } },
+      { local: false, owner: false, accountOwner: false, connection: 'remote' },
+      { local: false, owner: true, accountOwner: false, connection: 'remote', machine: { machineId: B, label: null } },
+      from(C),
+    ]
+    for (const asker of askers) {
+      expect(await requests.notice_post({ kind: 'sync', machineId: asker.machine?.machineId, held: [] }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+      expect(await requests.notice_answer({ id: ID, close: true }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+      expect(await requests.notice_close({ machineId: asker.machine?.machineId, ids: [ID] }, asker, never)).toEqual({ error: 'NOT_ALLOWED' })
+    }
+    expect(logs.filter((line) => line.startsWith('[device] notice'))).toEqual(['[device] notice · refused · self',
+      '[device] notice · refused · guest', '[device] notice · refused · not_owner', '[device] notice · refused · unpinned'])
+  })
+
+  // A devices process woken by a host's sync knows this computer's machine id once the core's view lands (devicesProcess.ts
+  // refresh); inside the core's process, where nothing reads it again, it is not ready.
+  it('answers a sync that came before this computer\'s machine id once the core\'s view names it, never with none', async () => {
+    let id = ''
+    const refresh = vi.fn(async () => { id = 'machine-1' })
+    const core = fakeCore({ dataDir, machine: { id: vi.fn(() => id) }, account: { machines: vi.fn(async () => listed) } })
+    const { requests, port } = start({ core, refresh, peers: { get: (machineId) => machineId === B ? { machineId, pub: 'pub', label: 'Studio', linkedAt: 1 } : null } })
+    await seen.fleet!.deps.machines.refresh()
+    refresh.mockClear()
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never))
+      .toEqual({ ok: true, post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [] }, gone: [] })
+    expect(refresh).toHaveBeenCalledTimes(1)
+    await port.stop()
+    id = ''
+    const inCore = start({ core, peers: { get: () => null } })
+    expect(await inCore.requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)).toEqual({ error: 'NOT_READY' })
+  })
+
+  it('answers closed to an answer for a card it no longer holds', async () => {
+    const { requests } = await linked()
+    expect(await requests.notice_answer({ id: ID, reply: 'Yes' }, from(B), never)).toEqual({ outcome: 'closed' })
+    expect(await requests.notice_answer({ id: ID, close: true }, from(B), never)).toEqual({ outcome: 'closed' })
+  })
+
+  it('takes a linked machine\'s post, answers its sync with the cards open here, and closes at its word', async () => {
+    const listener = fakeListener()
+    const { requests } = await linked({ listen: listener.listen })
+    seen.host.watching!(true)
+    const { id } = listener.notice({ text: 'Waiting · Merge it?', engine: 'claude', sessionId: 's-h1' }) as { id: string }
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: ['0000000a'] }, from(B), never)).toEqual({
+      ok: true,
+      post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [
+        { id, kind: 'waiting', line: 'Waiting · Merge it?', sound: false, agent: { id: 'h1', name: expect.any(String), engine: 'claude', pane: true } },
+      ] },
+      gone: ['0000000a'],
+    })
+    const card = { id: ID, kind: 'waiting', line: 'Waiting · Deploy?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: false } }
+    expect(await requests.notice_post({ kind: 'post', machineId: B, restored: false, cards: [card] }, from(B), never))
+      .toEqual({ taken: [ID], limited: [], dial: true })
+    expect(await requests.notice_close({ machineId: B, ids: [ID] }, from(B), never)).toEqual({ closed: 1 })
+    // A host's ✕ on this computer's card closes it here.
+    expect(await requests.notice_answer({ id, close: true }, from(B), never)).toEqual({ outcome: 'closed' })
+    expect((listener.noticeList({ engine: 'claude', sessionId: 's-h1' }) as { cards: unknown[] }).cards).toEqual([])
+  })
+
+  // A dial host: B's cards on the dials here, B's answer to their Reply and ✕, and the syncs that bring them back.
+  const AGENT2 = '9c2b1d5e-6f7a-4b8c-8e4a-3f2a9c1e7b4d'
+  /** B's card as its post carries it, its agent outside a pane unless [over] says. */
+  const farCard = (over: Record<string, unknown> = {}) => ({ id: ID, kind: 'waiting', line: 'Waiting · Deploy?', sound: true,
+    agent: { id: AGENT, name: 'api', engine: 'claude', pane: false }, ...over })
+  type Requests = Awaited<ReturnType<typeof linked>>['requests']
+  const post = (requests: Requests, cards: unknown[], restored = false) =>
+    requests.notice_post({ kind: 'post', machineId: B, restored, cards }, from(B), never)
+  /** The requests the devices ask on the fleet's lane, recorded, each answered by [answer]. */
+  const lane = (answer: (type: string) => unknown) => {
+    const asked: unknown[][] = []
+    seen.fleet!.answers.laneAsk = (async (machineId: string, type: string, payload: Record<string, unknown>, timeoutMs: number) => {
+      asked.push([machineId, type, payload, timeoutMs])
+      return answer(type)
+    }) as never
+    return asked
+  }
+  /** B's answer to a sync: its open cards as a restored post, and the held ids it no longer holds. */
+  const synced = (cards: unknown[] = [], gone: string[] = []) =>
+    ({ ok: true, answer: { ok: true, post: { kind: 'post', machineId: B, restored: true, cards }, gone } })
+  /** The Needs you rows of B's cards. */
+  const remoteRows = () => seen.host.needRows!().filter(({ id }) => /^r[0-9a-f]{8}$/.test(id))
+  const asQuestion = (line: string) => [{ key: 'notice', q: line, options: [] }]
+  const onLane = () => seen.fleet!.calls.find(([name]) => name === 'onLane')![1][0] as (event: LaneEvent) => void
+
+  it('syncs every linked machine when a dial attaches, and one that comes online', async () => {
+    let now = 0
+    await linked({ now: () => now })
+    const asked = lane(() => synced())
+    seen.host.watching!(true)
+    // B alone: C is on the list, and not pinned here.
+    expect(asked).toEqual([[B, 'notice_post', { kind: 'sync', machineId: 'machine-1', held: [] }, 25_000]])
+    const { machines } = seen.fleet!.deps
+    const flap = (machineId: string) => {
+      machines.applyLive([{ machineId, online: false }])
+      machines.applyLive([{ machineId, online: true }])
+    }
+    flap(B)
+    // Within its minute: once.
+    expect(asked).toHaveLength(1)
+    now = 60_000
+    flap(B)
+    flap(C)
+    expect(asked.map(([machineId]) => machineId)).toEqual([B, B])
+  })
+
+  it('shows the cards a sync brings back with no ring, and closes the gone ones', async () => {
+    const { requests } = await linked()
+    let answer!: (value: unknown) => void
+    lane(() => new Promise((resolve) => { answer = resolve }))
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    const [gone] = remoteRows()
+    seen.cable.calls.length = 0
+    answer(synced([farCard({ id: '0a1b2c3e', line: 'Waiting · Ship it?', agent: { id: AGENT2, name: 'web', pane: true } })], [ID]))
+    await eventually(() => expect(remoteRows().map(({ text }) => text)).toEqual(['Waiting · Ship it?']))
+    const [shown] = remoteRows()
+    expect(shown).toMatchObject({ agentId: AGENT2, where: 'web · Studio' })
+    expect(shown.newAt).toBeUndefined()
+    expect(calls('question')).toEqual([])
+    expect(calls('hold')).toEqual([[AGENT2, `shown:${shown.id}`, asQuestion('Waiting · Ship it?')]])
+    await eventually(() => expect(calls('questionClose')).toEqual([[gone.agentId, `shown:${gone.id}`]]))
+  })
+
+  it('takes nothing with no dial attached, and says so', async () => {
+    const { requests } = await linked()
+    let answer!: (value: unknown) => void
+    lane(() => new Promise((resolve) => { answer = resolve }))
+    expect(await post(requests, [farCard()])).toEqual({ taken: [], limited: [], dial: false })
+    expect(remoteRows()).toEqual([])
+    // A sync's answer that lands after the dial went shows nothing either.
+    seen.host.watching!(true)
+    seen.host.watching!(false)
+    answer(synced([farCard()]))
+    await landed()
+    expect(remoteRows()).toEqual([])
+    expect([...calls('question'), ...calls('hold')]).toEqual([])
+  })
+
+  it('rings another machine\'s card once on every dial, as its question', async () => {
+    let now = 0
+    const { requests } = await linked({ now: () => now })
+    lane(() => synced())
+    seen.host.watching!(true)
+    expect(await post(requests, [farCard()])).toEqual({ taken: [ID], limited: [], dial: true })
+    const [row] = remoteRows()
+    expect(row).toMatchObject({ kind: 'card', act: 'v', where: 'api · Studio', text: 'Waiting · Deploy?', newAt: 0, takes: true })
+    expect(calls('question')).toEqual([[row.agentId, `shown:${row.id}`, asQuestion('Waiting · Deploy?')]])
+    // Named as its agent on that computer, the computer's name from this one's list.
+    expect((seen.dial as unknown as DaemonCableHost).describe(row.agentId)).toEqual({ name: 'api', engine: 'claude', machine: 'Studio' })
+    expect(seen.host.noticeRows!()).toContainEqual({ agentId: row.agentId, machineId: B, question: true, text: 'Waiting · Deploy?' })
+    // Posted again a second on, its words changed: refreshed in place, never rung again.
+    now = 1_000
+    expect(await post(requests, [farCard({ line: 'Waiting · Deploy now?' })])).toEqual({ taken: [ID], limited: [], dial: true })
+    expect(calls('question')).toHaveLength(1)
+    expect(calls('hold')).toEqual([[row.agentId, `shown:${row.id}`, asQuestion('Waiting · Deploy now?')]])
+    expect(remoteRows()).toMatchObject([{ id: row.id, text: 'Waiting · Deploy now?', newAt: 0 }])
+    // A dial plugged in again is told it again, as a dial keeps its questions in its RAM, with no ring.
+    seen.host.watching!(false)
+    seen.cable.calls.length = 0
+    seen.host.watching!(true)
+    await eventually(() => expect(calls('hold')).toEqual([[row.agentId, `shown:${row.id}`, asQuestion('Waiting · Deploy now?')]]))
+    expect(calls('question')).toEqual([])
+  })
+
+  it('shows a restored or repeated card with no ring', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard()], true)
+    // One its computer says may not sound, as its limits did.
+    await post(requests, [farCard({ id: '0a1b2c3e', line: 'Waiting · Quiet?', sound: false, agent: { id: AGENT2, name: 'web', pane: true } })])
+    const rows = remoteRows()
+    expect(rows.map(({ newAt }) => newAt)).toEqual([undefined, undefined])
+    expect(calls('question')).toEqual([])
+    expect(calls('hold')).toEqual([
+      [rows[0].agentId, `shown:${rows[0].id}`, asQuestion('Waiting · Deploy?')],
+      [AGENT2, `shown:${rows[1].id}`, asQuestion('Waiting · Quiet?')],
+    ])
+  })
+
+  it('holds a pane agent\'s card behind its open question', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    seen.host.watching!(true)
+    seen.fleet!.events!({ machineId: B, kind: 'question', agentId: AGENT, requestId: 'q1', questions: [] })
+    seen.cable.calls.length = 0
+    await post(requests, [farCard({ agent: { id: AGENT, name: 'api', engine: 'claude', pane: true } })])
+    expect(remoteRows()).toEqual([])
+    expect([...calls('question'), ...calls('hold')]).toEqual([])
+    seen.fleet!.events!({ machineId: B, kind: 'questionClosed', agentId: AGENT, requestId: 'q1' })
+    await eventually(() => expect(calls('question')).toHaveLength(1))
+    const [row] = remoteRows()
+    expect(row).toMatchObject({ agentId: AGENT, newAt: expect.any(Number) })
+    expect(calls('question')).toEqual([[AGENT, `shown:${row.id}`, asQuestion('Waiting · Deploy?')]])
+    // Its next question takes the card's place again; past the sixty-four agents' questions kept, the oldest's no more.
+    seen.fleet!.events!({ machineId: B, kind: 'question', agentId: AGENT, requestId: 'q2', questions: [] })
+    expect(remoteRows()).toEqual([])
+    for (let n = 0; n < 64; n++) seen.fleet!.events!({ machineId: B, kind: 'question', agentId: `far-${n}`, requestId: 'q', questions: [] })
+    expect(remoteRows()).toMatchObject([{ agentId: AGENT }])
+  })
+
+  it('sends a Reply back and shows how it went', async () => {
+    const { requests } = await linked()
+    const told: unknown[] = [{ outcome: 'sent' }, { outcome: 'held' }, { outcome: 'not sent', message: 'Not sent. Its session changed.' }]
+    const asked = lane((type) => type === 'notice_post' ? synced()
+      : told.length > 0 ? { ok: true, answer: told.shift() } : { ok: false, error: 'TIMEOUT' })
+    seen.host.watching!(true)
+    const words = ['Sent', 'Held', 'Refused', 'Late']
+    const ids = words.map((_, n) => `0a1b2c${(0x3d + n).toString(16)}`)
+    await post(requests, words.map((word, n) => farCard({ id: ids[n], line: `Waiting · ${word}?` })))
+    const send = (word: string) => {
+      const { id, agentId } = remoteRows().find(({ text }) => text === `Waiting · ${word}?`)!
+      const pinned = seen.host.replyPin!(id, agentId)
+      if (!pinned.ok) throw new Error(pinned.why)
+      return seen.host.sendReply!(pinned.pin, 'Go ahead')
+    }
+    expect(await send('Sent')).toEqual({ ok: true })
+    expect(await send('Held')).toEqual({ ok: true, queued: true })
+    expect(await send('Refused')).toEqual({ ok: false, message: 'Not sent. Its session changed.' })
+    expect(await send('Late')).toEqual({ ok: false, message: 'Not sent: Studio did not answer.' })
+    // Each to its own computer by the card's id there.
+    expect(asked.filter(([, type]) => type === 'notice_answer'))
+      .toEqual(ids.map((id) => [B, 'notice_answer', { id, reply: 'Go ahead' }, 15_000]))
+    // One sent or held leaves the dials as a local Reply's card does; one not sent stays, to try again.
+    expect(remoteRows().map(({ text }) => text)).toEqual(['Waiting · Refused?', 'Waiting · Late?'])
+  })
+
+  it('says a Reply that cannot go, and never words of the other computer a dial cannot draw', async () => {
+    const { requests, core } = await linked()
+    let land!: (value: unknown) => void
+    const told: unknown[] = [{ outcome: 'maybe' }, { outcome: 'not sent', message: 'x'.repeat(240) }, { outcome: 'not sent', message: 7 }]
+    lane((type) => type === 'notice_post' ? synced() : told.length > 0 ? { ok: true, answer: told.shift() }
+      : new Promise((resolve) => { land = resolve }))
+    seen.host.watching!(true)
+    await post(requests, [farCard({ agent: { id: AGENT, name: 'api', pane: false } })])
+    const [{ id, agentId }] = remoteRows()
+    // Named with no engine its computer gave; none for an agent it holds no card of.
+    const host = seen.dial as unknown as DaemonCableHost
+    expect(host.describe(agentId)).toEqual({ name: 'api', engine: '', machine: 'Studio' })
+    expect(host.describe('n00000000')).toBeUndefined()
+    // Another agent's row: nothing to answer.
+    expect(seen.host.replyPin!(id, AGENT2)).toEqual({ ok: false, why: 'gone' })
+    const pinned = seen.host.replyPin!(id, agentId)
+    if (!pinned.ok) throw new Error(pinned.why)
+    // An answer it cannot read, and words too long or not words, are said in its own.
+    for (let n = 0; n < 3; n++) expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Not sent. Try again.' })
+    // One answer a card at a time.
+    const first = seen.host.sendReply!(pinned.pin, 'Go')
+    expect(seen.host.replyPin!(id, agentId)).toEqual({ ok: false, why: 'sending' })
+    expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Still sending.' })
+    land({ ok: true, answer: { outcome: 'sent' } })
+    expect(await first).toEqual({ ok: true })
+    expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+    // A computer gone from this one's list since is named as none.
+    await post(requests, [farCard({ id: '0a1b2c3e' })], true)
+    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: listed.body.data.machines.slice(0, 1) } } })
+    await seen.fleet!.deps.machines.refresh()
+    expect(host.describe(remoteRows()[0].agentId)).toMatchObject({ machine: 'that computer' })
+  })
+
+  // Its computer holds the card no more (answered there, or closed): the row goes, and is never tried again (final review).
+  it('drops the row when its computer answers a Reply that the card is closed', async () => {
+    const { requests } = await linked()
+    lane((type) => type === 'notice_post' ? synced() : { ok: true, answer: { outcome: 'closed' } })
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    const [{ id, agentId }] = remoteRows()
+    const pinned = seen.host.replyPin!(id, agentId)
+    if (!pinned.ok) throw new Error(pinned.why)
+    expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Answered elsewhere.' })
+    expect(remoteRows()).toEqual([])
+    await eventually(() => expect(calls('questionClose')).toEqual([[agentId, `shown:${id}`]]))
+  })
+
+  it('sends a ✕ back and drops the row', async () => {
+    const { requests } = await linked()
+    const asked = lane((type) => type === 'notice_post' ? synced() : { ok: true, answer: { outcome: 'closed' } })
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    const [row] = remoteRows()
+    expect(seen.host.needsIgnore!(row.id, 'card')).toBe(true)
+    expect(remoteRows()).toEqual([])
+    expect(asked.filter(([, type]) => type === 'notice_answer')).toEqual([[B, 'notice_answer', { id: ID, close: true }, 15_000]])
+    await eventually(() => expect(calls('questionClose')).toEqual([[row.agentId, `shown:${row.id}`]]))
+    // Once: a second press clears nothing, and sends nothing.
+    expect(seen.host.needsIgnore!(row.id, 'card')).toBe(false)
+    expect(asked.filter(([, type]) => type === 'notice_answer')).toHaveLength(1)
+    // One its computer never heard is said in the log, by fixed words.
+    seen.fleet!.answers.laneAsk = (async () => ({ ok: false, error: 'TIMEOUT' })) as never
+    await post(requests, [farCard({ id: '0a1b2c3e' })], true)
+    expect(seen.host.needsIgnore!(remoteRows()[0].id, 'card')).toBe(true)
+    await eventually(() => expect(logs).toContain('[device] notice · close · failed · Error'))
+  })
+
+  it('says where a tapped card is and opens nothing', async () => {
+    const { requests, core } = await linked()
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard(), farCard({ id: '0a1b2c3e', agent: { id: AGENT2, name: 'web', pane: true } })])
+    const host = seen.dial as unknown as DaemonCableHost
+    const ON = { ok: false, line: { kind: 'on_machine', name: 'Studio' } }
+    for (const { id, agentId } of remoteRows()) {
+      // Its row, and its question.
+      expect(await host.openAgent(agentId, undefined, id)).toEqual(ON)
+      expect(await host.openAgent(agentId, 'question')).toEqual(ON)
+    }
+    expect(vi.mocked(core.clients.sendLocal).mock.calls.filter(([frame]) => frame.type === 'dial_open')).toEqual([])
+    // A pane agent of that computer with no card of it here opens as it did.
+    await requests.notice_close({ machineId: B, ids: ['0a1b2c3e'] }, from(B), never)
+    expect(await host.openAgent(AGENT2, 'question')).not.toEqual(ON)
+  })
+
+  it('closes a lost machine\'s cards after 60 s with no ring, and shows them again with no second ring when it comes online', async () => {
+    vi.useFakeTimers()
+    const { requests } = await linked({ now: () => Date.now() })
+    const syncs = [synced(), synced([farCard()], [])]
+    const asked = lane(() => syncs.shift())
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    const [row] = remoteRows()
+    // Its lane gone, and back within the minute: kept.
+    onLane()({ kind: 'gone', machineId: B })
+    await vi.advanceTimersByTimeAsync(59_000)
+    onLane()({ kind: 'alive', machineId: B })
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(remoteRows()).toHaveLength(1)
+    // Shown offline on the live list: closed a minute on, with no ring.
+    seen.fleet!.deps.machines.applyLive([{ machineId: B, online: false }])
+    seen.fleet!.events!({ machineId: B, kind: 'state', state: 'offline' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toEqual([])
+    expect(calls('questionClose')).toEqual([[row.agentId, `shown:${row.id}`]])
+    // Online again: its sync's answer shows its card, with no second ring.
+    seen.fleet!.deps.machines.applyLive([{ machineId: B, online: true }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(asked.map(([, , payload]) => payload)).toEqual([
+      { kind: 'sync', machineId: 'machine-1', held: [] }, { kind: 'sync', machineId: 'machine-1', held: [] },
+    ])
+    expect(remoteRows()).toMatchObject([{ text: 'Waiting · Deploy?', newAt: undefined }])
+    expect(calls('question')).toHaveLength(1)
+  })
+
+  // A list row behind the fleet's own word: B said ready, so its row is no reason to lose it; another's still is (final
+  // review).
+  it('keeps a machine\'s cards when the fleet hears it ready while its list row still says offline', async () => {
+    vi.useFakeTimers()
+    const { requests } = await linked({ now: () => Date.now() })
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    await vi.advanceTimersByTimeAsync(0)
+    seen.fleet!.deps.machines.applyLive([{ machineId: B, online: false }])
+    seen.fleet!.events!({ machineId: B, kind: 'state', state: 'ready' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toHaveLength(1)
+    seen.fleet!.events!({ machineId: C, kind: 'state', state: 'ready' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toEqual([])
+  })
+
+  // The lane's own socket dropped (a backend redeploy) said every machine gone: back, the machines the live list shows
+  // ready are back at once, not at the router's next ask (final review).
+  it('takes the machines the live list shows ready as back when the lane opens again', async () => {
+    vi.useFakeTimers()
+    const { requests } = await linked({ now: () => Date.now() })
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    // The sync the dial's attach asked has landed.
+    await vi.advanceTimersByTimeAsync(0)
+    onLane()({ kind: 'gone', machineId: B })
+    await vi.advanceTimersByTimeAsync(30_000)
+    onLane()({ kind: 'open' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toHaveLength(1)
+
+    // One the live list shows offline is still lost.
+    seen.fleet!.deps.machines.applyLive([{ machineId: B, online: false }])
+    onLane()({ kind: 'gone', machineId: B })
+    onLane()({ kind: 'open' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(remoteRows()).toEqual([])
+  })
+
+  it('gives a pane agent\'s card a row of its own when the fleet does not place that agent on its computer', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    seen.fleet!.answers.machineOf = ((agentId: string) => agentId === AGENT2 ? C : '') as never
+    seen.host.watching!(true)
+    await post(requests, [farCard({ agent: { id: AGENT2, name: 'web', engine: 'claude', pane: true } })])
+    const [row] = remoteRows()
+    expect(row.agentId).toMatch(/^n[0-9a-f]{8}$/)
+    expect(row).toMatchObject({ where: 'web · Studio', newAt: expect.any(Number) })
+  })
+
+  it('gives a pane agent\'s card a row of its own while the fleet places no agent, or fails', async () => {
+    const { requests } = await linked()
+    lane(() => synced())
+    delete seen.fleet!.answers.machineOf
+    seen.host.watching!(true)
+    await post(requests, [farCard({ agent: { id: AGENT2, name: 'web', engine: 'claude', pane: true } })])
+    seen.fleet!.answers.machineOf = (() => { throw new Error('lost') }) as never
+    await post(requests, [farCard({ id: '0a1b2c3e', agent: { id: AGENT, name: 'api', engine: 'claude', pane: true } })])
+    expect(remoteRows().map(({ agentId }) => agentId)).toEqual([expect.stringMatching(/^n[0-9a-f]{8}$/), expect.stringMatching(/^n[0-9a-f]{8}$/)])
+  })
+
+  it('counts it as a remote wait', async () => {
+    vi.useFakeTimers()
+    const { requests, port } = await linked({ now: () => Date.now() })
+    lane(() => synced())
+    seen.host.watching!(true)
+    const AGENT3 = '1d5e6f7a-8b9c-4d2e-9f3a-2c1b0a9e8d7c'
+    await post(requests, [farCard(), farCard({ id: '0a1b2c3e', agent: { id: AGENT2, name: 'web', pane: true } }),
+      farCard({ id: '0a1b2c3f', agent: { id: AGENT3, name: 'docs', pane: true } })])
+    await vi.advanceTimersByTimeAsync(1_000)
+    port.desk([AGENT2], true)
+    const tapped = remoteRows().find(({ agentId }) => agentId === AGENT3)!
+    seen.host.tapped!(AGENT3, tapped.id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    // Its computer closed them at 2 s: the one the person never was on here is a remote ring that cleared; the one whose
+    // tile is on the window in front, and the one tapped, are not.
+    expect(await requests.notice_close({ machineId: B, ids: [ID, '0a1b2c3e', '0a1b2c3f'] }, from(B), never)).toEqual({ closed: 3 })
+    expect(await ringsCounted(port)).toEqual({ dial_ring_wait_remote: 3, dial_ring_wait_remote_cleared_5s: 1, dial_ring_installation_days: 1 })
+  })
+
+  // The card's home (Task 15): a computer with no dial of its own offers its cards to the account's dial hosts.
+  const D = 'machine-d'
+  const E = 'machine-e'
+  /** The list with B, C, D and E, each of [dials] showing a dial. */
+  const dialList = (dials: readonly string[]) => ({ status: 200, body: { success: true, data: { machines: [
+    { machineId: 'machine-1', computerId: 'computer-1', name: 'This', status: 'running' },
+    ...[[B, 'Studio'], [C, 'Laptop'], [D, 'Shared'], [E, 'Mini']].map(([machineId, name]) =>
+      ({ machineId, computerId: `computer-${machineId}`, name, status: 'running', ...(dials.includes(machineId) && { dial: true }) })),
+  ] } } })
+  /** B and E pinned, D pinned as another account's share, C not at all. */
+  const pins: NonNullable<DevicesDeps['peers']> = { get: (machineId) =>
+    machineId === B || machineId === E ? { machineId, pub: 'pub', label: machineId, linkedAt: 1 }
+      : machineId === D ? { machineId, pub: 'pub', label: 'Shared', linkedAt: 1, shared: true } : null }
+  const dialHere = (on: boolean) => { (seen.cable as unknown as { connected: boolean }).connected = on }
+  /** The card's home: no dial attached here, the list as [dials] says, and h1 a Harness agent in a pane here. */
+  const home = async (dials: readonly string[], over: Parameters<typeof start>[0] = {}) => {
+    const listener = fakeListener()
+    const started = await linked({ listen: listener.listen, peers: pins, ...over }, dialList(dials))
+    vi.mocked(started.core.agents.byAgent).mockImplementation((agentId: string) => {
+      const session = started.sessions.find((one) => one.agentId === agentId)
+      return session && { ...session, active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] } as unknown as AgentView
+    })
+    dialHere(false)
+    return { ...started, listener }
+  }
+  /** Every request the devices ask on the lane, recorded; a post answered by [take] with its host and card. */
+  const hostsTake = (take: (machineId: string, id: string) => unknown) => {
+    const asked: Array<[string, string, Record<string, unknown>, number]> = []
+    seen.fleet!.answers.laneAsk = (async (machineId: string, type: string, payload: Record<string, unknown>, timeoutMs: number) => {
+      asked.push([machineId, type, payload, timeoutMs])
+      return type === 'notice_post' ? take(machineId, (payload.cards as Array<{ id: string }>)[0].id) : { ok: true, answer: { closed: 1 } }
+    }) as never
+    return asked
+  }
+  const took = (id: string) => ({ ok: true, answer: { taken: [id], limited: [], dial: true } })
+  const ASK = { text: 'Waiting · Deploy?', engine: 'claude', sessionId: 's-h1' }
+  const posts = (asked: ReturnType<typeof hostsTake>) => asked.filter(([, type]) => type === 'notice_post')
+  const closes = (asked: ReturnType<typeof hostsTake>) => asked.filter(([, type]) => type === 'notice_close')
+  const close = (machineId: string, id: string) => [machineId, 'notice_close', { machineId: 'machine-1', ids: [id] }, 15_000]
+  const fleetCalls = (...names: string[]) => seen.fleet!.calls.filter(([name]) => names.includes(name))
+  const cardsOf = (listener: ReturnType<typeof fakeListener>, sessionId = 's-h1') =>
+    (listener.noticeList({ engine: 'claude', sessionId }) as { cards: Array<{ id: string }> }).cards
+
+  it('posts a notice to every linked dial host and answers shown when one takes it', async () => {
+    const { listener } = await home([B, E])
+    // Studio takes it; Mini has not answered yet.
+    const asked = hostsTake((machineId, id) => machineId === B ? took(id) : new Promise(() => {}))
+    const answer = await listener.notice(ASK) as { result: string; id: string }
+    expect(answer).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    const card = { id: answer.id, kind: 'waiting', line: 'Waiting · Deploy?', sound: true, agent: { id: 'h1', name: expect.any(String), engine: 'claude', pane: true } }
+    expect(posts(asked)).toEqual([B, E].map((machineId) =>
+      [machineId, 'notice_post', { kind: 'post', machineId: 'machine-1', restored: false, cards: [card] }, 15_000]))
+    // Kept here, its home: its agent lists it.
+    expect(cardsOf(listener)).toMatchObject([{ id: answer.id }])
+    // The same need again is its open card: answered at once, and posted nowhere again.
+    expect(listener.notice(ASK)).toEqual(answer)
+    expect(posts(asked)).toHaveLength(2)
+  })
+
+  // The devices' own process reads the core's agents as a dial's list is built: with no dial here, a Harness agent made
+  // since its last read was unknown, and its card went to the hosts as an outside session's.
+  it('reads the core\'s agents once more for a notice of an agent it does not know, and posts it as that agent\'s', async () => {
+    const H2 = { agentId: 'h2', registeredAt: 2, engine: 'claude', sessionId: 's-h2' } as RegisteredSession
+    let armed = false
+    let sessions: RegisteredSession[] = []
+    const refresh = vi.fn(async () => { if (armed && !sessions.includes(H2)) sessions.push(H2) })
+    const started = await home([B], { refresh })
+    sessions = started.sessions
+    armed = true
+    refresh.mockClear()
+    const asked = hostsTake((_machineId, id) => took(id))
+    const answer = await started.listener.notice({ ...ASK, sessionId: 's-h2' }) as { result: string; id: string }
+    expect(answer).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    expect(posts(asked)[0]![2].cards).toEqual([
+      { id: answer.id, kind: 'waiting', line: 'Waiting · Deploy?', sound: true, agent: { id: 'h2', name: expect.any(String), engine: 'claude', pane: true } },
+    ])
+    expect(refresh).toHaveBeenCalledTimes(1)
+    // One it knows is read nothing for.
+    await started.listener.notice(ASK)
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('posts a notice as an outside session\'s when the core\'s view does not come in a second', async () => {
+    vi.useFakeTimers()
+    const refresh = vi.fn(async () => {})
+    const { listener } = await home([B], { refresh, now: () => Date.now() })
+    refresh.mockImplementation(() => new Promise<void>(() => {}))
+    refresh.mockClear()
+    const asked = hostsTake((_machineId, id) => took(id))
+    let answer: unknown
+    void Promise.resolve(listener.notice({ ...ASK, sessionId: 's-out' })).then((said) => { answer = said })
+    await vi.advanceTimersByTimeAsync(999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    expect((posts(asked)[0]![2].cards as Array<{ agent: unknown }>)[0]!.agent).toMatchObject({ pane: false })
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
+  // Only a card offered to the hosts alone is posted as its agent's: a dial here rings it as it always has, and with no
+  // host there is nowhere to post it.
+  for (const [dials, here, result] of [[[B], true, 'shown'], [[], false, 'no dial']] as const) {
+    it(`answers an outside session's notice at once, reading no core view, ${here ? 'with a dial here' : 'with no dial host'}`, async () => {
+      const refresh = vi.fn(async () => {})
+      const { listener } = await home(dials, { refresh })
+      dialHere(here)
+      refresh.mockImplementation(() => new Promise<void>(() => {}))
+      refresh.mockClear()
+      const answer = listener.notice({ ...ASK, sessionId: 's-out' })
+      expect(answer).not.toBeInstanceOf(Promise)
+      expect(answer).toMatchObject({ result })
+      expect(refresh).not.toHaveBeenCalled()
+    })
+  }
+
+  it('answers no dial, stores nothing, and names each host that did not answer in 3 s', async () => {
+    vi.useFakeTimers()
+    const { listener } = await home([B, E], { now: () => Date.now() })
+    let late!: (answer: unknown) => void
+    // Studio runs an older CLI; Mini answers past the 3 s.
+    const asked = hostsTake((machineId) => machineId === B ? { ok: false, error: 'UNSUPPORTED' } : new Promise((resolve) => { late = resolve }))
+    let answer: unknown
+    void (listener.notice(ASK) as Promise<unknown>).then((told) => { answer = told })
+    await vi.advanceTimersByTimeAsync(2_999)
+    expect(answer).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(answer).toEqual({ result: 'no dial', missed: ['Studio', 'Mini'] })
+    expect(cardsOf(listener)).toEqual([])
+    // Mini takes it late: closed there at once, as no card was made here.
+    const [[, , { cards: [{ id }] }]] = posts(asked) as Array<[string, string, { cards: Array<{ id: string }> }, number]>
+    late(took(id))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(closes(asked)).toEqual([close(E, id)])
+  })
+
+  it('answers limited when a host limited it and none took it, and withdraws it', async () => {
+    const { listener } = await home([B, E])
+    const asked = hostsTake((machineId, id) => ({ ok: true, answer: { taken: [], limited: machineId === B ? [id] : [], dial: true } }))
+    expect(await listener.notice(ASK)).toEqual({ result: 'limited' })
+    expect(cardsOf(listener)).toEqual([])
+    expect(posts(asked)).toHaveLength(2)
+    expect(closes(asked)).toEqual([])
+  })
+
+  it('never posts to an unpinned or shared machine', async () => {
+    const { listener } = await home([C, D])
+    const asked = hostsTake((_, id) => took(id))
+    expect(listener.notice(ASK)).toEqual({ result: 'no dial' })
+    expect(asked).toEqual([])
+    expect(fleetCalls('laneEstablish')).toEqual([])
+    expect(fleetCalls('laneForSend').filter(([, [hold]]) => hold === true)).toEqual([])
+  })
+
+  it('answers no dial at once with no dial anywhere, posting nothing', async () => {
+    const { listener } = await home([])
+    const asked = hostsTake((_, id) => took(id))
+    expect(listener.notice(ASK)).toEqual({ result: 'no dial' })
+    expect(asked).toEqual([])
+  })
+
+  it('answers no dial at once against an old backend, with no lane and no read loop', async () => {
+    vi.useFakeTimers()
+    const { listener, requests, core } = await home([], { now: () => Date.now() })
+    const { machines } = seen.fleet!.deps
+    // The fleet's own read when the list is shown stale: at most once in 45 s (fleet.ts readList).
+    seen.fleet!.answers.readList = () => { void machines.refresh({ maxAgeMs: 45_000 }) }
+    await vi.advanceTimersByTimeAsync(46_000)
+    const reads = () => vi.mocked(core.account.machines).mock.calls.length
+    const before = reads()
+    const sync = () => requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never)
+    // A dial host's sync wakes it over the lane it already holds: answered, and the list read once.
+    expect(await sync()).toMatchObject({ ok: true, gone: [] })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reads()).toBe(before + 1)
+    // The old backend's rows say no dial still.
+    expect(listener.notice(ASK)).toEqual({ result: 'no dial' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await sync()).toMatchObject({ ok: true })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(reads()).toBe(before + 1)
+    expect(fleetCalls('laneForSend').filter(([, [hold]]) => hold === true)).toEqual([])
+  })
+
+  it('rings its own dial and posts too; the same need again posts nothing', async () => {
+    const { listener } = await home([B])
+    dialHere(true)
+    const asked = hostsTake((_, id) => took(id))
+    // Its own dial answers at once.
+    const answer = listener.notice(ASK) as { result: string; id: string }
+    expect(answer).toEqual({ result: 'shown', id: expect.stringMatching(/^[0-9a-f]{8}$/) })
+    await landed()
+    expect(calls('question')).toEqual([['h1', expect.stringMatching(/^shown:/), expect.anything()]])
+    expect(posts(asked)).toEqual([[B, 'notice_post', { kind: 'post', machineId: 'machine-1', restored: false,
+      cards: [expect.objectContaining({ id: answer.id, sound: true })] }, 15_000]])
+    expect(listener.notice(ASK)).toEqual(answer)
+    await landed()
+    expect(posts(asked)).toHaveLength(1)
+    expect(calls('question')).toHaveLength(1)
+  })
+
+  it('delivers a Reply from a host and closes the card everywhere', async () => {
+    const { listener, requests } = await home([B, E])
+    const asked = hostsTake((_, id) => took(id))
+    const sent = vi.spyOn(seen.dial as unknown as DaemonCableHost, 'sendTurn').mockResolvedValue({ ok: true })
+    const { id } = await listener.notice(ASK) as { id: string }
+    expect(await requests.notice_answer({ id, reply: 'Ship it' }, from(B), never)).toEqual({ outcome: 'sent' })
+    expect(sent).toHaveBeenCalledWith('h1', expect.stringContaining('Ship it'), 'card', undefined)
+    expect(cardsOf(listener)).toEqual([])
+    await landed()
+    expect(closes(asked)).toEqual([close(B, id), close(E, id)])
+  })
+
+  it('closes the card on every host for --done, its 24 hours, a ✕ from a host and a Reply on its own dial', async () => {
+    vi.useFakeTimers()
+    const { listener, requests } = await home([B], { now: () => Date.now() })
+    dialHere(true)
+    const asked = hostsTake((_, id) => took(id))
+    vi.spyOn(seen.dial as unknown as DaemonCableHost, 'sendTurn').mockResolvedValue({ ok: true })
+    // One card from each of four sessions, each rung once here and posted once to Studio.
+    const ring = (sessionId: string) => (listener.notice({ ...ASK, sessionId }) as { id: string }).id
+    const [replied, done, ignored, aged] = ['s-h1', 's-2', 's-3', 's-4'].map(ring)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(calls('question')).toHaveLength(4)
+    expect(posts(asked).map(([machineId, , payload]) => [machineId, (payload.cards as Array<{ id: string; sound: boolean }>)[0]]))
+      .toEqual([replied, done, ignored, aged].map((id) => [B, expect.objectContaining({ id, sound: true })]))
+    // A Reply on its own dial.
+    const pinned = seen.host.replyPin!(replied, 'h1')
+    if (!pinned.ok) throw new Error(pinned.why)
+    expect(await seen.host.sendReply!(pinned.pin, 'Ship it')).toEqual({ ok: true })
+    // Its agent's --done.
+    expect(listener.noticeDone({ engine: 'claude', sessionId: 's-2' }, done)).toEqual({ closed: 1 })
+    // A ✕ from Studio.
+    expect(await requests.notice_answer({ id: ignored, close: true }, from(B), never)).toEqual({ outcome: 'closed' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(closes(asked)).toEqual([close(B, replied), close(B, done), close(B, ignored)])
+    // Its 24 hours.
+    await vi.advanceTimersByTimeAsync(24 * 3_600_000)
+    expect(closes(asked)).toEqual([close(B, replied), close(B, done), close(B, ignored), close(B, aged)])
+    expect(posts(asked)).toHaveLength(4)
+  })
+
+  it('answers a sync with its open cards and the gone ids, ringing none', async () => {
+    const { listener, requests } = await home([B])
+    hostsTake((_, id) => took(id))
+    const { id } = await listener.notice(ASK) as { id: string }
+    seen.cable.calls.length = 0
+    seen.fleet!.calls.length = 0
+    expect(await requests.notice_post({ kind: 'sync', machineId: B, held: ['0000000a'] }, from(B), never)).toEqual({
+      ok: true,
+      post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [expect.objectContaining({ id, sound: false })] },
+      gone: ['0000000a'],
+    })
+    await landed()
+    expect([...calls('question'), ...calls('hold')]).toEqual([])
+    // Its row says it has a dial: the list is not stale.
+    expect(fleetCalls('readList')).toEqual([])
+  })
+
+  it('closes a card whose agent left on every host, and posts it again restored when the agent is found', async () => {
+    const { listener, port, sessions } = await home([B])
+    const asked = hostsTake((_, id) => took(id))
+    const { id } = await listener.notice(ASK) as { id: string }
+    port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+    await landed()
+    expect(closes(asked)).toEqual([close(B, id)])
+    // The same session, found again under another agent.
+    sessions[0] = { ...sessions[0], agentId: 'h9' }
+    await seen.fleet!.deps.refresh!()
+    await landed()
+    expect(posts(asked)).toEqual([
+      [B, 'notice_post', expect.objectContaining({ restored: false }), 15_000],
+      [B, 'notice_post', { kind: 'post', machineId: 'machine-1', restored: true,
+        cards: [expect.objectContaining({ id, sound: false, agent: expect.objectContaining({ id: 'h9' }) })] }, 15_000],
+    ])
+  })
+
+  it('posts a card again restored when its agent is reopened under the same id, ringing none', async () => {
+    const { listener, port } = await home([B])
+    const asked = hostsTake((_, id) => took(id))
+    const { id } = await listener.notice(ASK) as { id: string }
+    port.card({ type: 'agent_deleted', payload: { agentId: 'h1' } })
+    seen.cable.calls.length = 0
+    // The core reopens it under its own id, read as a list is built.
+    await seen.fleet!.deps.refresh!()
+    await landed()
+    expect(posts(asked).at(-1)).toEqual([B, 'notice_post', { kind: 'post', machineId: 'machine-1', restored: true,
+      cards: [expect.objectContaining({ id, sound: false, agent: expect.objectContaining({ id: 'h1' }) })] }, 15_000])
+    expect(posts(asked)).toHaveLength(2)
+    expect(calls('question')).toEqual([])
+  })
+
+  it('reads the list once when a host says it has no dial, and lets the lane go', async () => {
+    const { listener, core } = await home([B])
+    const { machines } = seen.fleet!.deps
+    seen.fleet!.answers.readList = () => { void machines.refresh() }
+    // Studio's dial was unplugged: its row still says one, as no change of a dial is pushed.
+    hostsTake(() => ({ ok: true, answer: { taken: [], limited: [], dial: false } }))
+    vi.mocked(core.account.machines).mockResolvedValue(dialList([]) as never)
+    seen.fleet!.calls.length = 0
+    expect(await listener.notice(ASK)).toEqual({ result: 'no dial', missed: ['Studio'] })
+    await eventually(() => expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]]]))
+    expect(fleetCalls('readList')).toHaveLength(1)
+  })
+
+  it('holds the send-only lane only while the account has a dial elsewhere and none is attached here', async () => {
+    // machines.json, as the gateway wrote it, shows Studio's dial at the start.
+    writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [
+      { machineId: B, name: 'Studio', state: 'ready', authMode: 'self', local: false, dial: true },
+    ] }))
+    const core = fakeCore({ dataDir, account: { machines: vi.fn(async () => dialList([B]) as typeof listed) } })
+    start({ core, peers: pins, listen: fakeListener().listen })
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([['laneForSend', [true]], ['laneEstablish', [B]]])
+    seen.fleet!.calls.length = 0
+    // A dial attached here holds the lane for itself.
+    seen.host.watching!(true)
+    seen.host.watching!(false)
+    expect(fleetCalls('laneForSend')).toEqual([['laneForSend', [false]], ['laneForSend', [true]]])
+    seen.fleet!.calls.length = 0
+    // No dial anywhere now: let go, and nothing more held.
+    vi.mocked(core.account.machines).mockResolvedValue(dialList([]) as never)
+    await seen.fleet!.deps.machines.refresh()
+    expect(fleetCalls('laneForSend', 'laneEstablish')).toEqual([['laneForSend', [false]]])
+    seen.fleet!.calls.length = 0
+    seen.host.watching!(true)
+    seen.host.watching!(false)
+    expect(fleetCalls('laneForSend', 'laneEstablish').filter(([, [hold]]) => hold !== false)).toEqual([])
+  })
+
+  it('says yes at the second look while a host took a card in the last minute, or the list shows a dial', async () => {
+    let now = 0
+    const { listener, core } = await home([B], { now: () => now })
+    hostsTake((_, id) => took(id))
+    const nudge = (sessionId: string) => (listener.nudge({ engine: 'claude', sessionId, ask: true }) as { nudge: boolean }).nudge
+    // The list shows Studio's dial.
+    expect(nudge('s-1')).toBe(true)
+    await listener.notice(ASK)
+    // Its row says none now; Studio took a card a moment ago.
+    vi.mocked(core.account.machines).mockResolvedValue(dialList([]) as never)
+    await seen.fleet!.deps.machines.refresh()
+    now = 59_999
+    expect(nudge('s-2')).toBe(true)
+    now = 60_000
+    expect(nudge('s-3')).toBe(false)
   })
 })

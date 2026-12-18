@@ -56,8 +56,31 @@ const SHELL_MS = 600_000
 const COUNTED: Record<Extract<ClaudeSetup, { ok: true }>['outcome'], DialSetupCount> =
   { installed: 'set up', updated: 'updated', absent: 'left removed', current: 'current' }
 
+/** [run] one at a time. One asked while another runs runs once more after it, attached if any of its askers was, and
+ *  each of those askers gets that run's result: a moment that comes during a pass (a dial elsewhere seen during the
+ *  start's) is never lost. One rerun at most, never a queue, as it reads everything anew. Codex's setup shares it. */
+export function oneAtATime<T>(run: (attached: boolean) => Promise<T>): (attached?: boolean) => Promise<T> {
+  let running: Promise<T> | undefined
+  let rerun: { attached: boolean; result: Promise<T> } | undefined
+  // Still running while a rerun is queued: one asked between this run's end and the rerun's start joins the rerun.
+  const begin = (attached: boolean): Promise<T> => (running = run(attached).finally(() => { if (!rerun) running = undefined }))
+  return (attached = false) => {
+    if (!running) return begin(attached)
+    if (rerun) {
+      rerun.attached ||= attached
+      return rerun.result
+    }
+    const again = (): Promise<T> => {
+      const { attached: next } = rerun!
+      rerun = undefined
+      return begin(next)
+    }
+    rerun = { attached, result: running.then(again, again) }
+    return rerun.result
+  }
+}
+
 export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetup {
-  let running = false
   let retryAt = -Infinity
   let shellAt = -Infinity
   /** An undo that failed, or an install that was left and can end after a `disable`: tried at the passes after its hour
@@ -219,9 +242,7 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
   }
 
   return {
-    async pass(attached = false) {
-      if (running) return false
-      running = true
+    pass: oneAtATime(async (attached) => {
       // One answer a pass, so each Orca home's lookup reads the login shell's PATH as the default home's does.
       let shell: boolean | undefined
       const lookup = (): boolean => shell ??= shellNow(attached)
@@ -232,10 +253,8 @@ export function createDialPluginSetup(deps: DialPluginSetupDeps): DialPluginSetu
         return changed
       } catch {
         return failed('error')
-      } finally {
-        running = false
       }
-    },
+    }),
   }
 }
 

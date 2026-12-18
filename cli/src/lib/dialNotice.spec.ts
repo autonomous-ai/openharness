@@ -294,4 +294,19 @@ describe('NoticeLimits', () => {
     time.set(60_000)
     expect(limits.take('a', 'y')).toBe(true)
   })
+
+  // A card no dial took never sounded: its minute and its line are free again, and no other sound is.
+  it('forgets one sound taken, so the next may sound', () => {
+    const time = clock()
+    const limits = new NoticeLimits(time.now)
+    expect(limits.take('a', 'x')).toBe(true)
+    time.set(61_000)
+    expect(limits.take('a', 'y')).toBe(true)
+    limits.untake('b', 'y')
+    limits.untake('a', 'z')
+    expect(limits.take('a', 'w')).toBe(false)
+    limits.untake('a', 'y')
+    expect(limits.take('a', 'x')).toBe(false)
+    expect(limits.take('a', 'y')).toBe(true)
+  })
 })

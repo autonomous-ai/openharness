@@ -269,6 +269,21 @@ describe('the devices\' record of a dial\'s setup', () => {
     }
   })
 
+  it('keeps accountDial when the record is written again', () => {
+    const dataDir = aDataDir()
+    const homes = { claude: [], codex: [] }
+    expect(writeSetup(dataDir, { dial: false, accountDial: true, homes, pluginHomes: [] })).toBeUndefined()
+    expect(readSetup(dataDir)).toEqual({ dial: false, accountDial: true, homes, pluginHomes: [] })
+    // Another save, made from what a read gave, keeps it.
+    expect(writeSetup(dataDir, { ...readSetup(dataDir), plugin: '0.6.59' })).toBeUndefined()
+    expect(JSON.parse(readFileSync(join(dataDir, DIAL_SETUP_FILE), 'utf8'))).toEqual({ dial: false, accountDial: true, plugin: '0.6.59', homes, pluginHomes: [] })
+    // Only true counts: a damaged value reads as none.
+    for (const accountDial of [false, 'true', 1, null]) {
+      writeFileSync(join(dataDir, DIAL_SETUP_FILE), JSON.stringify({ dial: true, accountDial }))
+      expect(readSetup(dataDir), String(accountDial)).toEqual({ dial: true, homes, pluginHomes: [] })
+    }
+  })
+
   it('a file that is there but cannot be read says so, and a removal is not written over it', () => {
     const dataDir = aDataDir()
     writeRemoved(dataDir, 'codex', true)

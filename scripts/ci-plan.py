@@ -352,11 +352,22 @@ LINUX_E2E_APP_EVAL_PATHS = ("cli/src/cable/hosts/", "cli/src/testing/dialAppEval
 # with the command's way there: `harness device` that runs it (cli/src/deviceClaude/command.ts) and the listener's
 # client side and path it asks through (cli/src/devices/listenerClient.ts, listenerPath.ts). A change to one runs them
 # beside the PR's own files; its deletion too, as the Orca paths' does.
-LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts")
+# A card between two computers of one account (#5597) is notifyAcrossMachines': the three frames read from another computer (cli/src/cable/noticeFrames.ts), the
+# dial host's cards from it (remoteNotices.ts), the card's home posting and closing them (noticePosts.ts), the host's
+# syncs (noticeSyncs.ts), the devices' requests for them (cli/src/services/devicesNotices.ts), who the account's dial
+# hosts are (cli/src/lib/accountDial.ts), and the lane and fleet that carry them (cli/src/device/deviceLink.ts,
+# deviceFleet.ts, cli/src/services/fleet.ts).
+LINUX_E2E_DIAL_CARD_FILES = ("cli/e2e/deviceNotify.e2e.ts", "cli/e2e/dialNeeds.e2e.ts", "cli/e2e/dialUsage.e2e.ts",
+                             "cli/e2e/notifyAcrossMachines.e2e.ts")
 LINUX_E2E_DIAL_CARD_PATHS = ("cli/src/cable/notices.ts", "cli/src/services/devices.ts", "cli/src/lib/dialNotice.ts",
                              "cli/src/devices/notice.ts", "cli/src/cable/noticeFile.ts", "cli/src/cable/notifyMode.ts",
                              "cli/src/services/devicesListener.ts", "cli/src/deviceClaude/command.ts",
-                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts")
+                             "cli/src/devices/listenerClient.ts", "cli/src/devices/listenerPath.ts",
+                             "cli/src/cable/noticeFrames.ts", "cli/src/cable/remoteNotices.ts",
+                             "cli/src/cable/noticePosts.ts", "cli/src/cable/noticeSyncs.ts",
+                             "cli/src/services/devicesNotices.ts", "cli/src/lib/accountDial.ts",
+                             "cli/src/device/deviceLink.ts", "cli/src/device/deviceFleet.ts",
+                             "cli/src/services/fleet.ts")
 # The rows of a dial that says `needs`, drawn by cli/src/cable/needs.ts, the words its Voice and Clarify send the agent
 # with the card quoted (cli/src/cable/noticeReply.ts), the send that answers that card alone or refuses
 # (cli/src/cable/replySends.ts) and whether Clarify is on (cli/src/cable/noticeRules.ts): dialNeeds alone plugs one in

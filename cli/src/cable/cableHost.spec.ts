@@ -1463,6 +1463,28 @@ describe('the dial with no window: this computer\'s agents', () => {
     expect(w.log).toHaveBeenCalledWith('cable: ignored open for unknown agent gone')
   })
 
+  // #5597: another computer's card on a dial host. Its agent is that computer's, which nothing here opens.
+  it('says where another computer\'s card is, tapped, and opens nothing', async () => {
+    const told: string[] = []
+    const elsewhere = vi.fn((id: string, _row?: string) => id === 'n1' ? 'Studio' : undefined)
+    const openEnded = vi.fn()
+    const w = wiring({ sessions, opened: (_machine, id) => told.push(`opened ${id}`), tapped: (id) => told.push(`tapped ${id}`),
+      tappedUnlisted: (id) => told.push(`unlisted ${id}`), elsewhere, openEnded })
+    const host = new DaemonCableHost(w, fleetOf([]))
+    host.setRegistry(new HostRegistry([host.harness]))
+    const ON = { ok: false, line: { kind: 'on_machine', name: 'Studio' } }
+    // Its row, and its question.
+    expect(await host.openAgent('n1', undefined, 'r0a1b2c3d')).toEqual(ON)
+    expect(await host.openAgent('n1', 'question')).toEqual(ON)
+    expect(elsewhere.mock.calls).toEqual([['n1', 'r0a1b2c3d'], ['n1', undefined]])
+    // The person's tap is told; nothing opened, and no failed open counted: saying where it is is its answer.
+    expect(told).toEqual(['tapped n1'])
+    expect(openEnded).not.toHaveBeenCalled()
+    // A swipe past it is only a look, and asks nothing.
+    await host.openAgent('n1', undefined, undefined, true)
+    expect(elsewhere).toHaveBeenCalledTimes(2)
+  })
+
   it('describe names a kept agent with this computer', () => {
     const host = new DaemonCableHost(wiring({ sessions }), fleetOf([]))
     host.setRegistry(new HostRegistry([host.harness, keeping(undefined)]))

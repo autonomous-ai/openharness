@@ -29,6 +29,9 @@ export const TOAST_LINES = {
   refused: 'Not sent: {app} refused it.',
   // A pane's app with a setting only the person can change (#5345): its host names the kind (PaneLineKind).
   rex_remote_control: 'Rex: turn on Remote Control',
+  // Another computer's card on a dial host (#5597): its agent is that computer's, which nothing here opens. {name} is that
+  // computer's name on this one's list.
+  on_machine: 'On {name}',
 } as const
 
 export type ToastKind = keyof typeof TOAST_LINES

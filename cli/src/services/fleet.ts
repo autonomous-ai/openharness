@@ -16,9 +16,10 @@
 import { env } from '../config/env.js'
 import { FAIL, later, type CoreApi, type PortFallbacks, type RouteAnswer, type SendResult, type ForkResult } from '../core/api.js'
 import { DeviceFleet } from '../device/deviceFleet.js'
-import { DeviceLink } from '../device/deviceLink.js'
+import { DeviceLink, SESSION_GONE } from '../device/deviceLink.js'
 import type { MachineListCache } from '../device/machineList.js'
 import { MachinePeerStore } from '../lib/e2ee/machinePeers.js'
+import { errorKind } from '../lib/log.js'
 import { routeVoiceTask, type RouterAgent, type RouterContinuity } from '../lib/voiceRouter.js'
 import type { CableAgent, CableMachine, CableMachineSource } from '../cable/cableSession.js'
 import type { FleetEvent } from '../cable/machineFleet.js'
@@ -76,14 +77,37 @@ export interface FleetRouting {
   release(immediate?: boolean): void
 }
 
+/** A machine gone on the lane or alive on it, or the lane's own socket open (DeviceLink.onOpen). */
+export type LaneEvent = { kind: 'gone' | 'alive'; machineId: string } | { kind: 'open' }
+/** What a notice asks another computer of the account, sealed for it alone (#5597). */
+export type LaneAskType = 'notice_post' | 'notice_answer' | 'notice_close'
+/** A notice request's outcome: its machine's answer, or why there was none (its code, an older CLI's UNSUPPORTED,
+ *  NOT_LINKED, E2EE_SESSION_GONE, a timeout). A refusal is an answer, as for the dial's routing: up to sixteen machines
+ *  refusing alike must not read as the fleet failing. */
+export type LaneAnswer = { ok: true; answer: Record<string, unknown> } | { ok: false; error: string }
+
 /** The fleet as the devices hold it: ⌘K's two requests — which agent a typed task belongs to, on any of
  *  the owner's machines, and delivering it to that agent's own machine — the routing the dial asks of it,
- *  the cards the other machines send, and stopping the lane to them. */
+ *  the cards the other machines send, the lane this computer's notices take to the account's dials elsewhere,
+ *  and stopping the lane to them. */
 export interface Fleet extends FleetRouting {
   routeTask(text: string): Promise<RouteAnswer>
   routeSend(agentId: string, text: string): SendResult | Promise<SendResult>
   /** The other machines' cards, for the dial. Returns how to stop hearing them. */
   onEvent(listener: (event: FleetEvent) => void): () => void
+  /** Hold the lane, send-only while no dial holds it, to post this computer's notices (DeviceLink.holdForSend). */
+  laneForSend(hold: boolean): void
+  /** Start the sealed session with a machine before a notice needs it, so a notice does not wait for the handshake. */
+  laneEstablish(machineId: string): void
+  /** One notice request, sealed for [machineId] and answered only under its session with this daemon. */
+  laneAsk(machineId: string, type: LaneAskType, payload: Record<string, unknown>, timeoutMs: number): Promise<LaneAnswer>
+  /** The dials greeted here changed: the hello says so, and a first one reads the list. */
+  dialsChanged(): void
+  /** Read the list once, unless it was read within 45 s: it was shown stale. */
+  readList(): void
+  /** Each machine that went away on the lane, or answered under its own session, and the lane's socket opening. Returns
+   *  how to stop hearing. */
+  onLane(listener: (event: LaneEvent) => void): () => void
   stop(): void
 }
 
@@ -98,6 +122,7 @@ export const FLEET_FALLBACKS: PortFallbacks<Fleet> = {
   routeTask: later({ agentId: '', machineId: '', name: '', confidence: 0, reason: FLEET_UNAVAILABLE, candidates: [], weighed: 0, machines: 0, via: '' }),
   routeSend: { ok: false, machine: '', reason: FLEET_UNAVAILABLE },
   onEvent: () => {},
+  laneForSend: undefined, laneEstablish: undefined, laneAsk: later(FAIL), dialsChanged: undefined, readList: undefined, onLane: () => {},
   stop: undefined,
   listMachines: later(FAIL), listAgentsFlat: later(FAIL), activityTimes: later(FAIL), agentTotal: FAIL, describe: FAIL, noteAgent: FAIL,
   machineOf: FAIL, knows: FAIL, isLocalAgent: FAIL, sendTurn: FAIL, lastRouted: FAIL, spokeTo: FAIL, stopTurn: FAIL,
@@ -132,6 +157,8 @@ export interface FleetDeps {
   desk(): string[]
   /** Read this computer's agents again before a list is built from them (FleetLocal.refresh). */
   refresh?: () => Promise<void>
+  /** How many dials are greeted on this computer now: said in the lane's hello, and what keeps the list read. */
+  dials(): number
 }
 
 /** Start the fleet: what ⌘K and the dial reach it through. The router itself is returned beside it, for
@@ -144,9 +171,22 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
   // Signed out there is nothing to fetch and a fetch would only earn a 401 that empties the wheel, so the
   // core answers with the one row this daemon can speak for (`account.machines`).
   const refreshMachineList = (): void => { void deps.machines.refresh({ maxAgeMs: MACHINE_LIST_MAX_AGE_MS }) }
-  refreshMachineList()
-  const machineListTimer = setInterval(refreshMachineList, MACHINE_LIST_REFRESH_MS)
-  machineListTimer.unref?.()
+  // Read at the start and every 5 minutes only while a dial is greeted here (#5597, Q6): a devices process woken for the
+  // notices of a computer with no dial has the list from machines.json (the cache loads it) and then live on its lane,
+  // and reads it only when the list is shown stale (readList). So it holds no timer either.
+  let dials = deps.dials()
+  let machineListTimer: NodeJS.Timeout | null = null
+  const followDials = (): void => {
+    if (dials > 0 && !machineListTimer) {
+      refreshMachineList()
+      machineListTimer = setInterval(refreshMachineList, MACHINE_LIST_REFRESH_MS)
+      machineListTimer.unref?.()
+    } else if (dials === 0 && machineListTimer) {
+      clearInterval(machineListTimer)
+      machineListTimer = null
+    }
+  }
+  followDials()
   // A machine added, renamed or removed: read now. Who uses a harness here (`harness_shares`) is not the list.
   const stopNotices = core.account.onNotice((notice) => {
     if (notice.type === 'machines_changed' && notice.reason !== 'harness_shares') void deps.machines.refresh({ maxAgeMs: 0 })
@@ -169,6 +209,7 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     // Read fresh for the same reason: it is '' until the daemon has resolved this computer's machine, and
     // the echo guard must start working the moment it is not.
     localMachineId: () => core.machine.id(),
+    dials: () => deps.dials(),
     log: (line) => console.log(`[device] ${line}`),
   })
   const devices = new DeviceFleet({
@@ -236,13 +277,60 @@ export function startFleet(core: CoreApi, deps: FleetDeps): { fleet: Fleet; rout
     release: (immediate) => router.release(immediate),
     // The other machines' cards, for the dial's screen. The router notes their machines itself, above.
     onEvent: (listener) => devices.onEvent(listener),
+    // This computer's notices, to the account's dials elsewhere (#5597). A failure is the log's, by its kind only: no
+    // machine id, no words of the backend's.
+    laneForSend: (hold) => {
+      void link.holdForSend(hold).catch((error: unknown) => console.log(`[device] lane · hold · ${errorKind(error)}`))
+    },
+    laneEstablish: (machineId) => {
+      void link.establish(machineId).catch((error: unknown) => console.log(`[device] lane · establish · ${errorKind(error)}`))
+    },
+    laneAsk: (machineId, type, payload, timeoutMs) => laneAsk(link, machineId, type, payload, timeoutMs),
+    dialsChanged: () => {
+      link.dialsChanged()
+      dials = deps.dials()
+      followDials()
+    },
+    readList: refreshMachineList,
+    onLane: (listener) => {
+      const stopGone = link.onGone((machineId) => listener({ kind: 'gone', machineId }))
+      const stopAlive = link.onAlive((machineId) => listener({ kind: 'alive', machineId }))
+      const stopOpen = link.onOpen(() => listener({ kind: 'open' }))
+      return () => { stopGone(); stopAlive(); stopOpen() }
+    },
     stop: () => {
-      clearInterval(machineListTimer)
+      if (machineListTimer) clearInterval(machineListTimer)
       stopNotices()
       link.stop()
     },
   }
   return { fleet, router }
+}
+
+/**
+ * One notice request on the lane, sealed only, its refusal an answer.
+ *
+ * ASKED ONCE MORE ON A NEW SESSION when the machine no longer knows the one it was sealed under (E2EE_SESSION_GONE): the
+ * backend holds at most 16 machines on a lane and lets the one used longest ago go, and the far machine then refuses
+ * what comes next. The lane has dropped that session, so the next ask says hello first. Within the request's own time,
+ * so a sync still hears within its bound; a second refusal is the answer. Sent again on the far side's word, which the
+ * relay could forge: harmless for a notice, which each side reads by its card id (a post taken twice is one card, a
+ * close or an answer of a closed card is refused), unlike a turn (deviceLink.ts `refused`).
+ */
+async function laneAsk(link: DeviceLink, machineId: string, type: LaneAskType, payload: Record<string, unknown>, timeoutMs: number): Promise<LaneAnswer> {
+  const until = Date.now() + timeoutMs
+  const ask = async (ms: number): Promise<LaneAnswer> => {
+    try {
+      return { ok: true, answer: await link.rpc(type, payload, machineId, { sealedOnly: true, timeoutMs: ms }) }
+    } catch (error) {
+      // The lane fails a request with an Error whose message is a code or its own words, never the far side's.
+      return { ok: false, error: (error as Error).message }
+    }
+  }
+  const first = await ask(timeoutMs)
+  const left = until - Date.now()
+  if (first.ok || first.error !== SESSION_GONE || left <= 0) return first
+  return ask(left)
 }
 
 /**

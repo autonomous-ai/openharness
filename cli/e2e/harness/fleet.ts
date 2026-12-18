@@ -4,7 +4,8 @@
  * (fakeBackend.ts) and linked the way `harness link connect` leaves two machines — A holds B's key
  * pinned, B trusts A's — so that A's lane to B opens a real end-to-end encrypted session through the
  * fake relay. Machine A can have a dial on a pseudo-terminal (fakeDial.ts), which is what opens that
- * lane: a daemon holds it on a dial's behalf.
+ * lane: a daemon holds it on a dial's behalf. With `mutual`, each pins and trusts the other, as the account's device key
+ * log leaves two computers signed in to it (lib/e2ee/groupSyncer.ts `apply`), so B's lane to A opens too.
  *
  * Nothing reaches beyond this machine. Every URL the daemon has a setting for points at the fake, and
  * `assertLocalOnly` refuses to start a daemon whose environment names anything else.
@@ -13,8 +14,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { b64e, newIdentity, type Identity } from '../../src/lib/e2ee/core.js'
 import { IsolatedDaemon, type DaemonOptions } from './daemon.js'
-import { FakeBackend, type FakeMachine } from './fakeBackend.js'
-import { FakeDial } from './fakeDial.js'
+import { FakeBackend, type FakeBackendOptions, type FakeMachine } from './fakeBackend.js'
+import { FakeDial, type FakeDialOptions } from './fakeDial.js'
 
 export interface FleetMachine extends FakeMachine {
   daemon: IsolatedDaemon
@@ -27,14 +28,28 @@ export interface Fleet {
   b: FleetMachine
   /** A's dial, when it has one. */
   dial: FakeDial | null
+  /** A's second dial, beside the first, when it has one. */
+  secondDial: FakeDial | null
+  /** With `plugLater`: A's dials plugged in now, found at A's next scan. */
+  plug(): Promise<void>
   close(): Promise<void>
 }
 
 export interface FleetOptions {
   /** Plug a dial into A: its attach is what opens A's lane to B. */
   dialOnA?: boolean
+  /** A second dial on A, beside the first: a dial of another kind, by what it says in its greeting. */
+  secondDialOnA?: FakeDialOptions
+  /** A's dials are plugged in by `plug`, once A runs, not before it starts: its devices start only then. */
+  plugLater?: boolean
+  /** Each pins and trusts the other, not only A pins B and B trusts A. */
+  mutual?: boolean
   envA?: Record<string, string>
   envB?: Record<string, string>
+  /** What both daemons run, and B's fake Claude Code's version. */
+  scriptPath?: string
+  claudeVersionB?: string
+  backend?: FakeBackendOptions
 }
 
 /** Every daemon setting whose default is a server somewhere else, all pointed at the fake. */
@@ -86,8 +101,10 @@ export async function writeE2ee(daemon: IsolatedDaemon, files: Record<string, un
 }
 
 /** A daemon for one machine of the account, signed in to the fake backend and nothing else. */
-export async function signedInDaemon(backend: FakeBackend, spec: FakeMachine, env: Record<string, string> = {}, scriptPath?: string, trustPrompt?: boolean): Promise<IsolatedDaemon> {
-  const daemon = await IsolatedDaemon.create({ ...(scriptPath ? { scriptPath } : {}), ...(trustPrompt ? { trustPrompt } : {}), env: { ...remoteSettings(backend), ADAPTER_COMPUTER_ID: spec.computerId, ...env } })
+export async function signedInDaemon(backend: FakeBackend, spec: FakeMachine, env: Record<string, string> = {}, scriptPath?: string, trustPrompt?: boolean,
+  claudeVersion?: string): Promise<IsolatedDaemon> {
+  const daemon = await IsolatedDaemon.create({ ...(scriptPath ? { scriptPath } : {}), ...(trustPrompt ? { trustPrompt } : {}), ...(claudeVersion ? { claudeVersion } : {}),
+    env: { ...remoteSettings(backend), ADAPTER_COMPUTER_ID: spec.computerId, ...env } })
   assertLocalOnly(daemon.env, backend)
   await signIn(daemon, spec)
   return daemon
@@ -141,13 +158,14 @@ export async function startPhoneMachine(options: { env?: Record<string, string>;
 }
 
 export async function startFleet(options: FleetOptions = {}): Promise<Fleet> {
-  const backend = await FakeBackend.start()
+  const backend = await FakeBackend.start(options.backend)
   const specs: Array<FakeMachine & { identity: Identity }> = [
     { machineId: 'a1'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000a', name: 'machine-a', token: 'e2e-token-machine-a', identity: newIdentity() },
     { machineId: 'b2'.repeat(16), computerId: 'e2e-computer-0000-0000-00000000000b', name: 'machine-b', token: 'e2e-token-machine-b', identity: newIdentity() },
   ]
   for (const spec of specs) backend.addMachine(spec)
   const dial = options.dialOnA ? await FakeDial.open() : null
+  const secondDial = dial && options.secondDialOnA ? await FakeDial.open({ mac: 'e2:e0:00:00:00:02', ...options.secondDialOnA }) : null
   const created: IsolatedDaemon[] = []
   try {
     const machines: FleetMachine[] = []
@@ -155,31 +173,46 @@ export async function startFleet(options: FleetOptions = {}): Promise<Fleet> {
       const own: DaemonOptions['env'] = index === 0
         ? { ...(dial ? { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: dial.path } : {}), ...options.envA }
         : { ...options.envB }
-      const daemon = await signedInDaemon(backend, spec, own)
+      const daemon = await signedInDaemon(backend, spec, own, options.scriptPath, undefined, index === 1 ? options.claudeVersionB : undefined)
       created.push(daemon)
       machines.push({ ...spec, daemon })
     }
     const [a, b] = machines
+    // Two dials, or dials plugged in later, are a list the daemon reads at every scan (cable/cableFleet.ts
+    // testDialDiscovery), and its core looks at for a dial's port (core/devicesWake.ts).
+    const listed = join(a.daemon.root, 'dials.json')
+    const plugged = [dial, secondDial].flatMap((each, index) => each ? [{ serial: index ? 'E2E-DIAL-2' : 'E2E-DIAL', path: each.path }] : [])
+    const plug = () => writeFile(listed, JSON.stringify(plugged))
+    if (dial && (secondDial || options.plugLater)) {
+      await (options.plugLater ? writeFile(listed, '[]') : plug())
+      a.daemon.env.HARNESSD_TEST_DIAL_PORT = listed
+    }
     const linkedAt = Date.now()
     // A pinned B's key when it linked to B; B trusts A back, as a machine (lib/e2ee/manager.ts onPeerLinked).
+    const pin = (m: FleetMachine) => [{ machineId: m.machineId, pub: b64e(m.identity.pub), label: m.name, linkedAt }]
+    const trust = (m: FleetMachine) => [{ identityPub: b64e(m.identity.pub), label: m.name, pairedAt: linkedAt, role: 'web', machineId: m.machineId, kind: 'machine' }]
     await writeE2ee(a.daemon, {
       'identity.json': { priv: b64e(a.identity.priv), pub: b64e(a.identity.pub) },
-      'machinePeers.json': [{ machineId: b.machineId, pub: b64e(b.identity.pub), label: b.name, linkedAt }],
+      'machinePeers.json': pin(b),
+      ...(options.mutual ? { 'paired.json': trust(b) } : {}),
     })
     await writeE2ee(b.daemon, {
       'identity.json': { priv: b64e(b.identity.priv), pub: b64e(b.identity.pub) },
-      'paired.json': [{ identityPub: b64e(a.identity.pub), label: a.name, pairedAt: linkedAt, role: 'web', machineId: a.machineId, kind: 'machine' }],
+      'paired.json': trust(a),
+      ...(options.mutual ? { 'machinePeers.json': pin(a) } : {}),
     })
     await Promise.all(machines.map((machine) => machine.daemon.start()))
     return {
-      backend, a, b, dial,
+      backend, a, b, dial, secondDial, plug,
       async close() {
+        await secondDial?.close()
         await dial?.close()
         await Promise.allSettled(machines.map((machine) => machine.daemon.close()))
         await backend.close()
       },
     }
   } catch (error) {
+    await secondDial?.close()
     await dial?.close()
     await Promise.allSettled(created.map((daemon) => daemon.close()))
     await backend.close()

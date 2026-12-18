@@ -157,6 +157,9 @@ export interface CableHostWiring {
    *  Harness pane, while that stop's Needs you row is open (#5545). A dial older than `needs` knows that stop only by the
    *  agent that died. */
   tapOpens?: (agentId: string) => string | undefined
+  /** The name of the other computer whose card that tap is on, its row's ([rowId]) or the one its agent shows: nothing here
+   *  opens that computer's agent, so the tap says where the card is (#5597). Undefined for any other. */
+  elsewhere?: (agentId: string, rowId?: string) => string | undefined
   /** Who sent a notice, for an agent no list holds: `describe` asks it last, after the outside agents and the fleet. */
   noticeFrom?: (agentId: string) => { name: string; engine: string; machine: string } | undefined
   /** A person's tap on an agent no list holds, which nothing here opens: the notice desk ends its card when its notice
@@ -1436,6 +1439,12 @@ export class DaemonCableHost implements CableHost {
       }
       this.endWaiting({ outcome: 'failed', code: 'desktop_no_window' })
       if (counted) this.wiring.tapped?.(agentId, rowId)
+    }
+    // Another computer's card, tapped or its question opened: it opens nothing, and says where it is. A swipe only looks.
+    // Saying so is the tap's answer, never a failed open.
+    const elsewhere = swipe ? undefined : this.wiring.elsewhere?.(agentId, rowId)
+    if (elsewhere !== undefined) {
+      return Promise.resolve({ ok: false as const, line: { kind: 'on_machine' as const, name: elsewhere } })
     }
     // A Needs you row outlives its outside agent's listing (an engine stopped mid-turn, #5545): a person's tap on that row
     // still opens it, through the source that keeps its place. A swipe, a question screen or a tap with no row never does.
