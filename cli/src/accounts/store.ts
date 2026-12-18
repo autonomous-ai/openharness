@@ -1,0 +1,559 @@
+/**
+ * What the accounts service keeps, in two files of this computer, and the one writer of both:
+ * - `accounts.json`: the account folders, whose each was when last read, the one in use, the removed; by key, the names,
+ *   places and numbers (shared.ts), also of accounts only other computers have; the limits set aside here; and what each
+ *   linked computer last said. An account is its key there: no email, organization, plan or login.
+ * - `accounts-state.json`: the cooldowns.
+ *
+ * Read once at the start, then answered from memory. Each change is written in turn, and its promise ends once it is on
+ * the disk: one whose write fails changes nothing.
+ */
+import { realpath as realpathAsGiven } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join, relative, sep } from 'node:path'
+import { isDeepStrictEqual, promisify } from 'node:util'
+import { harnessRoot } from '../config/harnessHome.js'
+import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
+import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
+import { accountHome } from '../lib/accountHome.js'
+import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
+import { readLinkedCodexHomes } from '../lib/codexHomes.js'
+import { defaultCodexHome } from '../lib/codexProfiles.js'
+import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
+import {
+  AHEAD_MAX_MS, byPlace, changeAt, dealt, fields, isName, KEY, merged, numbersOf, SHARED_MAX, sharedFrom,
+} from './shared.js'
+import type { Account, AccountEngine, Cooldown, Heard, LimitWindow, SharedAccount, UsageWindow } from './types.js'
+
+const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
+const WINDOWS: readonly LimitWindow[] = ['five_hour', 'seven_day', 'model']
+const ACCOUNTS_FILE = 'accounts.json'
+const STATE_FILE = 'accounts-state.json'
+const COOLDOWNS_MAX = 64
+/** Of one linked computer: accounts an engine, and readings of each. */
+const HEARD_ACCOUNTS_MAX = 32
+const HEARD_WINDOWS_MAX = 8
+/** How long a look waits for one folder. */
+export const LOOK_MS = 2_000
+/** For what this computer wrote itself: its clock may have been set back since, and no name goes for that. */
+const ANY_TIME = Number.MAX_SAFE_INTEGER
+
+export interface StoreDeps {
+  machineId: string
+  now(): number
+  /** Where System default's folders are, and what names another. This computer's unless given. */
+  home?: string
+  environment?: NodeJS.ProcessEnv
+}
+
+export interface AccountStore {
+  /** Looks at the folders: which are linked, which are there, which are one. At the start, for a list, before a choice and
+   *  a switch. Until then they are as the last look found them. */
+  look(): Promise<void>
+  /** System default first, then linked folders in order, without the removed. One that is gone still lists. */
+  list(engine: AccountEngine): Account[]
+  /** System default when none is picked, or the one that is has gone. */
+  inUse(engine: AccountEngine): Account
+  /** Also sets the limits that account is at aside, here alone, each until it ends. False: no such account, or its folder
+   *  is gone. */
+  use(engine: AccountEngine, id: string): Promise<boolean>
+  /** These two and `setKey` answer the records they changed, for the other computers: a folder nobody has signed in to has
+   *  none. Null, and nothing is changed: an id of no account, or System default, which takes no name and no place. */
+  order(engine: AccountEngine, ids: readonly string[]): Promise<SharedAccount[] | null>
+  /** Null also for a name no computer would keep. */
+  rename(id: string, name: string | null): Promise<SharedAccount[] | null>
+  shared(): SharedAccount[]
+  /** What another computer sent: the ones that changed anything here. */
+  hear(entries: readonly SharedAccount[], now: number): Promise<SharedAccount[]>
+  /** Whose the folder is. Null: nobody's. Its row then still shows the account it was. */
+  setKey(id: string, key: string | null): Promise<SharedAccount[]>
+  /** A folder that is linked already. One that was removed is back with its name, place and number. */
+  add(engine: AccountEngine, home: string): Promise<Account>
+  /** A mark here: the lists of linked folders are the models service's to write. */
+  remove(id: string): Promise<void>
+  /** What is chosen by: none ended, none set aside here. */
+  cooldowns(now: number): Cooldown[]
+  /** What is shown: none ended. */
+  limits(now: number): Cooldown[]
+  /** The ones that changed anything. */
+  cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
+  /** A reading taken [at] shows room: the cooldown with its `ended`, for the other computers. Null when none is older.
+   *  [model]: whose week it is, for `model`. One model's room ends no other's. */
+  endCooldown(
+    engine: AccountEngine, key: string, window: LimitWindow, model: string | undefined, at: number,
+  ): Promise<Cooldown | null>
+  /** What a linked computer said, in place of all it said before. */
+  heard(entry: Heard): Promise<void>
+  elsewhere(): Heard[]
+  /** [machineIds]: the computers that are linked. What any other said goes. */
+  unlinked(machineIds: readonly string[]): Promise<void>
+}
+
+/** What a row shows of an account, kept with its folder until somebody signs in there. */
+type Row = Omit<SharedAccount, 'engine' | 'key'>
+
+interface Folder {
+  id: string
+  engine: AccountEngine
+  /** As it was linked, the text a launch is given. Null: System default. */
+  home: string | null
+  /** What `home` really is: one folder may be linked by two paths. */
+  real: string
+  made: boolean
+  key: string | null
+  /** Whose row it has: the last account signed in there. None yet: the row is `own`. */
+  account?: string
+  own?: Row
+  linked: boolean
+  there: boolean
+  inUse?: true
+  removed?: true
+}
+
+type Limit = Pick<Cooldown, 'engine' | 'key' | 'window' | 'model' | 'until'>
+
+interface Accounts { folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; heard: Heard[] }
+interface State { cooldowns: Cooldown[] }
+
+export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
+  const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
+  const state = stateFile<State>(join(dataDir, STATE_FILE), ({ cooldowns }) => ({ cooldowns: cooldownsFrom(cooldowns, deps.now()) }))
+  const see = folderReader()
+  let last: Promise<unknown> = Promise.resolve()
+
+  /** One change at a time, each made on a copy of what the last one left: [make]'s answer is given once that is saved. */
+  function change<T, A>(file: StateFile<T>, make: (draft: T) => A | Promise<A>): Promise<A> {
+    const done = last.then(async () => {
+      const draft = structuredClone(file.read())
+      const answer = await make(draft)
+      await file.save(draft)
+      return answer
+    })
+    last = done.catch(() => {})
+    return done
+  }
+
+  const shown = (folder: Folder): Account => {
+    const { id, engine, home, made, key } = folder
+    const row = rowOf(accounts.kept(), folder)
+    const number = home === null ? null : numbersOf(records(accounts.kept(), engine)).get(row!.key)!
+    return { id, engine, home, name: row?.name?.value ?? null, made, key, number }
+  }
+  const limits = (now: number) => state.kept().cooldowns.filter((each) => each.until > now && each.ended === undefined)
+
+  /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. */
+  async function look(draft: Accounts, engine: AccountEngine, adding?: string): Promise<Folder | undefined> {
+    const home = deps.home ?? accountHome(), environment = deps.environment ?? process.env
+    const paths = new Set(engine === 'claude' ? readLinkedPaths() : readLinkedCodexHomes())
+    if (adding !== undefined) paths.add(adding)
+    // Claude Code's login with no folder named also has a file in the home itself, which no launch takes as a folder.
+    const defaults = engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home]
+      : [defaultCodexHome(home, environment)]
+    const [harness, standards, linked] = await Promise.all([
+      see(join(harnessRoot('data', home), `${engine}-profiles`)),
+      Promise.all(defaults.map(see)),
+      Promise.all([...paths].map(see)),
+    ])
+    const left = new Set(draft.folders.filter((folder) => folder.engine === engine && folder.home !== null))
+    const take = (is: (folder: Folder) => boolean): Folder | undefined => {
+      const found = [...left].find(is)
+      if (found) left.delete(found)
+      return found
+    }
+    const seen = linked.filter((each) => each !== null)
+    const reals = [...new Set(seen.map((each) => each.real))].filter((real) => !standards.some((each) => each?.real === real))
+    // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
+    const known = reals.map((real) => take((folder) => folder.real === real))
+    reals.forEach((real, i) => {
+      const ways = seen.filter((each) => each.real === real)
+      const folder = known[i] ?? take(({ home: path }) => ways.some((way) => way.home === path)) ?? newFolder(engine, '')
+      if (!draft.folders.includes(folder)) draft.folders.push(folder)
+      const way = ways.find((each) => each.home === folder.home) ?? ways[0]
+      Object.assign(folder, {
+        id: profileId(deps.machineId, engine, way.path), home: way.home, real, linked: true, there: true,
+        made: harness !== null && isInside(harness.real, real),
+      })
+      if (adding !== undefined && ways.some((each) => each.home === adding)) delete folder.removed
+      if (!folder.removed) stand(draft, folder, deps.now())
+    })
+    // A path that leads to another account's folder, or to System default's, is no account of its own.
+    for (const { home: path } of seen) paths.delete(path)
+    for (const folder of left) Object.assign(folder, { linked: paths.has(folder.home!), there: false })
+    standard(draft, engine).id = profileId(deps.machineId, engine, 'default')
+    const added = seen.find((each) => each.home === adding)
+    return added && (draft.folders.find((folder) => folder.engine === engine && folder.there && folder.real === added.real)
+      ?? standard(draft, engine))
+  }
+
+  return {
+    look: () => change(accounts, async (draft) => { for (const engine of ENGINES) await look(draft, engine) }),
+    list: (engine) => {
+      const from = accounts.kept()
+      const added = from.folders.filter((folder) => folder.engine === engine && isAdded(folder))
+        .map((folder) => ({ folder, row: rowOf(from, folder)! })).sort((a, b) => byPlace(a.row, b.row))
+      return [standard(from, engine), ...added.map(({ folder }) => folder)].map(shown)
+    },
+    inUse: (engine) => {
+      const from = accounts.kept()
+      return shown(from.folders.find((folder) => folder.engine === engine && folder.inUse && folder.linked && folder.there)
+        ?? standard(from, engine))
+    },
+    use: (engine, id) => change(accounts, (draft) => {
+      const ofEngine = draft.folders.filter((folder) => folder.engine === engine)
+      const picked = ofEngine.find((folder) => folder.id === id && folder.linked && folder.there && !folder.removed)
+      if (!picked) return false
+      for (const folder of ofEngine) delete folder.inUse
+      picked.inUse = true
+      const now = deps.now()
+      const at = limits(now).filter((each) => each.engine === engine && each.key === picked.key).map(limitOf)
+      const others = draft.aside.filter((each) => each.until > now && !at.some((one) => isSameLimit(one, each)))
+      draft.aside = lastEnding([...others, ...at])
+      return true
+    }),
+    order: (engine, ids) => change(accounts, (draft) => {
+      const added = draft.folders.filter((folder) => folder.engine === engine && isAdded(folder))
+      const moved = ids.map((id) => added.find((folder) => folder.id === id))
+      if (moved.includes(undefined)) return null
+      return put(draft, dealt(records(draft, engine), moved.map((folder) => rowOf(draft, folder!)!.key), deps.now()))
+    }),
+    rename: (id, name) => change(accounts, (draft) => {
+      const folder = draft.folders.find((each) => each.id === id && isAdded(each))
+      const typed = name === null ? null : name.trim()
+      if (!folder || !isName(typed)) return null
+      const row = rowOf(draft, folder)!
+      // Also when it reads the same: another computer may have given another since, and this is the later word.
+      return put(draft, [{ ...row, name: { value: typed, at: changeAt(deps.now(), row.name?.at) } }])
+    }),
+    shared: () => accounts.kept().accounts,
+    hear: (entries, now) => change(accounts, (draft) => {
+      const before = new Map(draft.accounts.map((each) => [idOf(each), each]))
+      const after = new Map(before)
+      for (const each of sharedFrom(entries, now)) after.set(idOf(each), merged(after.get(idOf(each)), each))
+      draft.accounts = [...after.values()]
+      forgetOldest(draft)
+      return draft.accounts.filter((each) => !isDeepStrictEqual(each, before.get(idOf(each))))
+    }),
+    setKey: (id, key) => change(accounts, (draft) => {
+      const folder = draft.folders.find((each) => each.id === id && !each.removed)
+      if (!folder) return []
+      folder.key = key
+      if (key === null || folder.home === null || key === folder.account) return []
+      const { engine, own } = folder
+      const { place } = rowOf(draft, folder)!
+      folder.account = key
+      delete folder.own
+      const known = draft.accounts.find((each) => each.engine === engine && each.key === key)
+      if (known) {
+        // The account's own name stays. Without one, what was typed for the folder is its name, as the later word.
+        if (known.name?.value || !own?.name?.value) return []
+        return put(draft, [{ ...known, name: { value: own.name.value, at: changeAt(own.name.at, known.name?.at) } }])
+      }
+      const made: SharedAccount = own ? { engine, key, ...own }
+        : { engine, key, place: { value: place.value, at: 0 }, number: nextNumber(draft, engine, deps.now()) }
+      draft.accounts.push(made)
+      forgetOldest(draft)
+      return [made]
+    }),
+    add: async (engine, home) => {
+      const id = await change(accounts, async (draft) => {
+        const folder = await look(draft, engine, home)
+        if (!folder) throw new Error('the folder to add is not there')
+        return folder.id
+      })
+      return shown(accounts.kept().folders.find((folder) => folder.id === id)!)
+    },
+    remove: (id) => change(accounts, (draft) => {
+      const folder = draft.folders.find((each) => each.id === id && each.home !== null)
+      if (!folder) return
+      // Nobody looks at who is signed in there any more, so nothing is said of it.
+      Object.assign(folder, { removed: true, key: null })
+      delete folder.inUse
+    }),
+    cooldowns: (now) => {
+      const aside = accounts.kept().aside.filter((each) => each.until > now)
+      return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))
+    },
+    limits,
+    cool: (entries, now) => change(state, (draft) => {
+      const before = draft.cooldowns
+      const after = before.filter((each) => each.until > now)
+      for (const each of cooldownsFrom(entries, now)) {
+        const mine = after.findIndex((one) => isSameLimit(one, each))
+        if (mine < 0) after.push(each)
+        else after[mine] = laterOf(after[mine], each)
+      }
+      draft.cooldowns = lastEnding(after)
+      return draft.cooldowns.filter((each) => !before.some((one) => isDeepStrictEqual(one, each)))
+    }),
+    endCooldown: (engine, key, window, model, at) => change(state, (draft) => {
+      const cooling = draft.cooldowns.find((each) => isSameLimit(each, { engine, key, window, model })
+        && each.until > deps.now() && each.ended === undefined && each.hitAt <= at)
+      if (!cooling) return null
+      cooling.ended = at
+      return cooling
+    }),
+    heard: (entry) => change(accounts, (draft) => {
+      const said = heardFrom(entry, deps.now() + AHEAD_MAX_MS)
+      if (!said) return
+      draft.heard = [...draft.heard.filter((each) => each.machineId !== said.machineId), said]
+        .sort((a, b) => a.at - b.at).slice(-ACCOUNT_MACHINES_MAX)
+    }),
+    elsewhere: () => accounts.kept().heard,
+    unlinked: (machineIds) => change(accounts, (draft) => {
+      draft.heard = draft.heard.filter((each) => machineIds.includes(each.machineId))
+    }),
+  }
+}
+
+/** The kept keys alone, by account id, for another service. It changes nothing: the file is the store's to set aside. */
+export function readAccountKeys(dataDir: string): Readonly<Record<string, string>> {
+  const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
+  const folders = read.state === 'ok' ? items(read.value.folders) : []
+  return Object.fromEntries(folders.map(fields).flatMap(({ id, key }) => typeof id === 'string' && isKey(key) ? [[id, key]] : []))
+}
+
+interface StateFile<T> {
+  /** What is in it. While it could not be read, as an empty one. */
+  kept(): T
+  /** The same, to change. One that could not be read is read again, and throws while it can't be: nothing is written over
+   *  it. */
+  read(): T
+  save(next: T): Promise<void>
+}
+
+function stateFile<T>(file: string, from: (value: Record<string, unknown>) => T): StateFile<T> {
+  const empty = from({})
+  let kept: T | undefined
+  const read = (): T => kept ??= from(requireState(file, jsonObject, 'cache') ?? {})
+  try { read() } catch { /* logged by its reader, and read again at the next change */ }
+  return {
+    kept: () => kept ?? empty,
+    read,
+    save: async (next) => {
+      if (isDeepStrictEqual(next, kept)) return
+      try {
+        await atomicWriteJsonAsync(file, next, 'cache', { durable: true })
+      } catch (error) {
+        // It is in place, and only its folder didn't confirm the flush.
+        if (!(error instanceof AtomicWriteUnconfirmed)) throw error
+      }
+      kept = next
+    },
+  }
+}
+
+/** [home]: as it was linked. [path]: its real path, in the letter case it was given, which `profileId` is of everywhere.
+ *  [real]: the same in the folder's own case, one for all the paths to it. */
+interface Seen { home: string; path: string; real: string }
+
+/**
+ * Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone after LOOK_MS, and
+ * isn't asked again until it has answered: each question holds one of the process's few file threads, and every change
+ * waits for the look before it.
+ */
+function folderReader(): (home: string) => Promise<Seen | null> {
+  const silent = new Set<string>()
+  return async (home) => {
+    if (silent.has(home)) return null
+    const asked = seenAt(home)
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        silent.add(home)
+        void asked.then(() => silent.delete(home))
+        resolve(null)
+      }, LOOK_MS)
+    })
+    try { return await Promise.race([asked, late]) } finally { clearTimeout(timer) }
+  }
+}
+
+const realPathAsGiven = promisify(realpathAsGiven)
+
+async function seenAt(home: string): Promise<Seen | null> {
+  // On Windows it also keeps a network path from being asked for.
+  if (!homeIsAbsolute(home)) return null
+  try {
+    if (!(await stat(home)).isDirectory()) return null
+    const path = await realPathAsGiven(home)
+    // Some Windows drives can't say a folder's own case.
+    return { home, path, real: await realpath(home).catch(() => path) }
+  } catch {
+    return null
+  }
+}
+
+function isInside(folder: string, path: string): boolean {
+  const rest = relative(folder, path)
+  return rest !== '' && rest.split(sep)[0] !== '..' && !isAbsolute(rest)
+}
+
+/** System default's, which every file read has. */
+const standard = (from: Accounts, engine: AccountEngine): Folder =>
+  from.folders.find((folder) => folder.engine === engine && folder.home === null)!
+
+const isAdded = (folder: Folder): boolean => folder.home !== null && folder.linked && !folder.removed
+
+const newFolder = (engine: AccountEngine, home: string | null): Folder =>
+  ({ id: '', engine, home, real: '', made: false, key: null, linked: true, there: true })
+
+/** Gives [folder] a row when it has none: last in the order, with the next number. */
+function stand(draft: Accounts, folder: Folder, now: number): void {
+  if (rowOf(draft, folder)) return
+  const places = records(draft, folder.engine).map((each) => each.place.value)
+  delete folder.account
+  folder.own = {
+    // Added in the same moment, or after one whose computer's clock is ahead, it is last all the same.
+    place: { value: Math.max(now, ...places.map((place) => place + 1)), at: 0 },
+    number: nextNumber(draft, folder.engine, now),
+  }
+}
+
+const nextNumber = (draft: Accounts, engine: AccountEngine, now: number): SharedAccount['number'] =>
+  ({ value: Math.max(0, ...numbersOf(records(draft, engine)).values()) + 1, at: now })
+
+/** The record [folder] shows: its account's, or its own under the folder's id, which no other computer is told. System
+ *  default shows its account's, if that was ever added somewhere. */
+function rowOf(from: Accounts, folder: Folder): SharedAccount | undefined {
+  const { id, engine, home, key, account, own } = folder
+  if (own) return { engine, key: id, ...own }
+  const whose = home === null ? key : account
+  return from.accounts.find((each) => each.engine === engine && each.key === whose)
+}
+
+/** All that has a place and a number in [engine]'s order: the accounts, and the folders nobody has signed in to, the
+ *  removed among them, for their return. */
+function records(from: Accounts, engine: AccountEngine): SharedAccount[] {
+  return [
+    ...from.accounts.filter((each) => each.engine === engine),
+    ...from.folders.filter((folder) => folder.engine === engine && folder.own).map((folder) => rowOf(from, folder)!),
+  ]
+}
+
+/** Saves [changed] where each is kept: those of accounts are answered, for the other computers. */
+function put(draft: Accounts, changed: readonly SharedAccount[]): SharedAccount[] {
+  return changed.filter((record) => {
+    const { engine, key, ...row } = record
+    const folder = draft.folders.find((each) => each.own && each.id === key)
+    if (folder) folder.own = row
+    else draft.accounts = draft.accounts.map((each) => each.engine === engine && each.key === key ? record : each)
+    return !folder
+  })
+}
+
+const idOf = ({ engine, key }: SharedAccount): string => `${engine} ${key}`
+
+/** Past SHARED_MAX of an engine, those on no folder here go, the longest unchanged first. */
+function forgetOldest(draft: Accounts): void {
+  const here = new Set(draft.folders.filter((folder) => !folder.removed).flatMap(({ key, account }) => [key, account]))
+  const changedAt = ({ name, place, number }: SharedAccount) => Math.max(name?.at ?? 0, place.at, number.at)
+  for (const engine of ENGINES) {
+    const all = draft.accounts.filter((each) => each.engine === engine)
+    const oldest = all.filter((each) => !here.has(each.key)).sort((a, b) => changedAt(a) - changedAt(b))
+    const gone = new Set(oldest.slice(0, Math.max(0, all.length - SHARED_MAX)))
+    draft.accounts = draft.accounts.filter((each) => !gone.has(each))
+  }
+}
+
+const limitOf = ({ engine, key, window, model, until }: Limit): Limit =>
+  ({ engine, key, window, ...(model ? { model } : {}), until })
+
+/** One limit is one window of one account, and for `model` of one model. */
+const isSameLimit = (a: Omit<Limit, 'until'>, b: Omit<Limit, 'until'>): boolean =>
+  a.engine === b.engine && a.key === b.key && a.window === b.window && a.model === b.model
+
+const lastEnding = <T extends Limit>(limits: readonly T[]): T[] =>
+  [...limits].sort((a, b) => b.until - a.until).slice(0, COOLDOWNS_MAX)
+
+/** Two words of one limit: each part's latest, so that every computer makes the same of them, whichever it hears first. */
+const laterOf = (a: Cooldown, b: Cooldown): Cooldown =>
+  cooldown({ ...a, until: Math.max(a.until, b.until) }, Math.max(a.hitAt, b.hitAt), Math.max(a.ended ?? -1, b.ended ?? -1))
+
+/** A limit that was met again after the reading that ended it has not ended. */
+const cooldown = (limit: Limit, hitAt: number, ended: number | undefined): Cooldown =>
+  ({ ...limitOf(limit), hitAt, ...(ended !== undefined && ended >= hitAt ? { ended } : {}) })
+
+// What is read, from the files or from another computer: a record out of its bounds is dropped, and its neighbors stay.
+
+const items = (value: unknown): unknown[] => Array.isArray(value) ? value : []
+const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
+const isKey = (value: unknown): value is string => typeof value === 'string' && KEY.test(value)
+const isTime = (value: unknown, latest: number): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= latest
+
+function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts {
+  const folders = items(value.folders).flatMap((entry) => folderFrom(entry) ?? [])
+  const from: Accounts = {
+    folders: [
+      ...ENGINES.map((engine) => folders.find((folder) => folder.engine === engine && folder.home === null)
+        ?? { ...newFolder(engine, null), id: profileId(deps.machineId, engine, 'default') }),
+      ...folders.filter((folder) => folder.home !== null),
+    ],
+    accounts: sharedFrom(value.accounts, ANY_TIME),
+    aside: items(value.aside).flatMap((entry) => limitFrom(entry, ANY_TIME) ?? []),
+    heard: items(value.heard).flatMap((entry) => heardFrom(entry, ANY_TIME) ?? []),
+  }
+  for (const folder of from.folders) if (folder.home !== null && !folder.removed) stand(from, folder, deps.now())
+  return from
+}
+
+function folderFrom(entry: unknown): Folder | null {
+  const { id, engine, home, real, made, key, account, own, linked, there, inUse, removed } = fields(entry)
+  if (!isEngine(engine) || typeof id !== 'string' || typeof real !== 'string') return null
+  if (home !== null && typeof home !== 'string') return null
+  const [row] = sharedFrom([{ ...fields(own), engine, key: id }], ANY_TIME)
+  return {
+    id, engine, home, real, made: made === true, key: isKey(key) ? key : null,
+    ...(isKey(account) ? { account } : row ? { own: rowIn(row) } : {}),
+    linked: linked === true, there: there === true,
+    ...(inUse === true ? { inUse } : {}), ...(removed === true ? { removed } : {}),
+  }
+}
+
+const rowIn = ({ name, place, number }: SharedAccount): Row => ({ ...(name ? { name } : {}), place, number })
+
+function limitFrom(entry: unknown, latest: number): Limit | null {
+  const { engine, key, window, model, until } = fields(entry)
+  if (!isEngine(engine) || !isKey(key) || !isTime(until, latest)) return null
+  const which = windowFrom(window, model)
+  return which && { engine, key, ...which, until }
+}
+
+function windowFrom(window: unknown, model: unknown): { window: LimitWindow; model?: string } | null {
+  if (!WINDOWS.includes(window as LimitWindow)) return null
+  if (window !== 'model') return { window: window as LimitWindow }
+  return model !== null && isName(model) ? { window, model } : null
+}
+
+function cooldownsFrom(value: unknown, now: number): Cooldown[] {
+  const latest = now + AHEAD_MAX_MS
+  return items(value).flatMap((entry) => {
+    const { hitAt, ended } = fields(entry), limit = limitFrom(entry, latest)
+    if (!limit || limit.until <= now || !isTime(hitAt, latest) || (ended !== undefined && !isTime(ended, latest))) return []
+    return [cooldown(limit, hitAt, ended)]
+  })
+}
+
+function heardFrom(entry: unknown, latest: number): Heard | null {
+  const { machineId, at, accounts } = fields(entry)
+  if (typeof machineId !== 'string' || !machineId || !isTime(at, latest) || !Array.isArray(accounts)) return null
+  const read = { claude: new Set<string>(), codex: new Set<string>() }
+  return {
+    machineId, at, accounts: accounts.flatMap((each) => {
+      const { engine, key, windows } = fields(each)
+      if (!isEngine(engine) || !isKey(key) || !Array.isArray(windows)) return []
+      if (read[engine].has(key) || read[engine].size === HEARD_ACCOUNTS_MAX) return []
+      read[engine].add(key)
+      const readings = windows.flatMap((window) => readingFrom(window, latest) ?? [])
+      return [{ engine, key, windows: readings.slice(0, HEARD_WINDOWS_MAX) }]
+    }),
+  }
+}
+
+function readingFrom(entry: unknown, latest: number): UsageWindow | null {
+  const { window, model, usedPercent, resetsAt, at } = fields(entry)
+  const which = windowFrom(window, model)
+  if (!which || !Number.isFinite(usedPercent) || (usedPercent as number) < 0) return null
+  if ((resetsAt !== null && !isTime(resetsAt, latest)) || !isTime(at, latest)) return null
+  return { ...which, usedPercent: usedPercent as number, resetsAt, at }
+}

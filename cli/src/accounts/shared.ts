@@ -10,9 +10,9 @@ export const NAME_MAX = 64
 export const SHARED_MAX = 64
 
 /** How far ahead another computer's clock may be, as for a cooldown. */
-const AHEAD_MAX_MS = 31 * 24 * 60 * 60_000
+export const AHEAD_MAX_MS = 31 * 24 * 60 * 60_000
 /** `accountKey`'s form (lib/quotaReports.ts). */
-const KEY = /^[0-9a-f]{16}$/
+export const KEY = /^[0-9a-f]{16}$/
 
 interface Said<T> { value: T; at: number }
 
@@ -132,8 +132,9 @@ function said<T>(entry: unknown, latest: number, is: (value: unknown) => value i
     ? { value, at: at as number } : null
 }
 
-const isName = (value: unknown): value is string | null => value === null
+/** Whether a name is one every computer keeps: what is typed here is checked by it too. */
+export const isName = (value: unknown): value is string | null => value === null
   || typeof value === 'string' && value !== '' && value === value.trim() && [...value].length <= NAME_MAX && !/\p{Cc}/u.test(value)
 
-const fields = (value: unknown): Record<string, unknown> =>
+export const fields = (value: unknown): Record<string, unknown> =>
   value && typeof value === 'object' ? value as Record<string, unknown> : {}
