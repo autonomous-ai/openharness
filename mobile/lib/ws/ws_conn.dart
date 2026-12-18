@@ -977,13 +977,18 @@ class WsConn {
   };
 
   /// What a shared window acts on itself, on the connection of its own that carries it
-  /// (`sharing/shared_window.dart`): a shares read, typing stopped, a terminal ended. The computer
+  /// (`sharing/shared_window.dart`): a shares read, typing stopped, a terminal ended; and a shared
+  /// agent's chat, whose pages, pushes and answers the phone shows as the owner's. The computer
   /// seals all it passes on of a window (remoteWindows.ts `toClient`), so one in the clear is the
   /// relay's, and goes nowhere (#5592 security review).
   static const _isolatedSealedOnly = {
     'observer_share_changed',
     'terminal_closed',
     'terminal_error',
+    'observer_chat_page',
+    'observer_chat_events',
+    'observer_chat_read_result',
+    'observer_chat_send_result',
   };
 
   /// [sealed]: the frame was opened with this connection's E2EE session, so the machine sent it.
@@ -1092,6 +1097,13 @@ class WsConn {
     'dial_focus',
     // Which share of another account's, on whose machine: never written to this phone's log.
     'shared_window_open',
+    // A shared agent's chat on that window: the owner's transcript, and what the guest typed.
+    'observer_chat_read',
+    'observer_chat_read_result',
+    'observer_chat_page',
+    'observer_chat_events',
+    'observer_chat_send',
+    'observer_chat_send_result',
     'ping',
     'pong',
     // Every agent's live chat, pushed to every client selecting the machine

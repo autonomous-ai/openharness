@@ -223,6 +223,26 @@ class SharedWindow {
     return conn.sendTerminalFrame(type, payload);
   }
 
+  /// Asks the owner through the carrying computer, as a shared agent's chat is read and sent
+  /// (`observer_chat_read`, `observer_chat_send`), answered as [WsConn.request] is. A [StateError],
+  /// and nothing sent, unless live on a ready connection: one not ready would hold the request for
+  /// its next session, which carries no window. [timeout]: the owner's computer reads a chat page
+  /// for up to 10 s, behind the carrying computer and the relay.
+  Future<Map<String, dynamic>> request(
+    String type,
+    Map<String, dynamic> payload, {
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final conn = _conn;
+    if (_over ||
+        _status != SharedWindowStatus.live ||
+        conn == null ||
+        !conn.isReady) {
+      throw StateError('shared window not live');
+    }
+    return conn.request(type, payload: payload, timeout: timeout);
+  }
+
   /// False, and nothing leaves the phone, while [readOnly] or not live.
   Future<bool> sendBinary(Uint8List localFrame) async {
     final conn = _conn;
