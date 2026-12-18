@@ -31,6 +31,7 @@ import { buildContext, formatContext, type Context, type SpawnCount, type SpawnR
 import { formatNext, type NextStep } from './next.js'
 import { ON_MACHINE, PS_USAGE, SHOW_USAGE, WAIT_USAGE } from './readUsage.js'
 import { AgentClientError, openDaemon, whereFor, type Daemon, type Where } from './daemon.js'
+import { deskDoor, fullLine, fullTabs, type DeskDoor } from './deskTab.js'
 import { Ledger, ledgerPath, type Pending, type Started, type Told } from './ledger.js'
 import { lineByCode, messagesRpc, refusalOf, type Rpc } from '../messages/rpc.js'
 import { PERSON_AGENT_ID, REPLY_BY_CODE, REPLY_OFF_TEXT } from '../messages/replyLocal.js'
@@ -48,6 +49,8 @@ export interface ClientDeps {
   where?: () => Where
   open?: (where: Where, machineId?: string) => Promise<Daemon>
   ledger?: (dataDir: string) => Ledger
+  /** The account's desk, through the daemon the caller runs on. */
+  desk?: (where: Where) => DeskDoor
   out?: (line: string) => void
   err?: (line: string) => void
   now?: () => number
@@ -232,6 +235,7 @@ function setup(deps: ClientDeps) {
     where: deps.where ?? (() => whereFor(pane)),
     open: deps.open ?? ((where: Where, machineId?: string) => openDaemon(where, machineId)),
     ledger: deps.ledger ?? ((dataDir: string) => new Ledger(ledgerPath(dataDir))),
+    desk: deps.desk ?? deskDoor,
     out: deps.out ?? ((line: string) => console.log(line)),
     err: deps.err ?? ((line: string) => console.error(line)),
     now: deps.now ?? Date.now,
@@ -1006,8 +1010,9 @@ function machinesForContext(where: Where): NewMachine[] {
 }
 
 /** Where the caller is and what it may do (context.ts), from what `opened` read: this machine's live harnesses only,
- *  so it costs no other machine a question. No limit counts them (#5656). */
-function contextFor(s: Setup, o: Opened): Context {
+ *  so it costs no other machine a question. No limit counts them (#5656). [full]: that its tab is full, which only
+ *  `whoami` asks. */
+function contextFor(s: Setup, o: Opened, full: string | null = null): Context {
   const live = new Set(o.frames.filter((f) => f.status === 'active').map((f) => memberKey(o.where.machineId, f.id)))
   const waiting = o.asked.filter((a) => a.state !== 'failed').map((a) => a.row)
   const caller = o.caller
@@ -1016,11 +1021,20 @@ function contextFor(s: Setup, o: Opened): Context {
     signedIn: !!readAuthSession(), switchOn: startsOn(o.where.dataDir),
     check: caller ? spawnCheck(caller, o.ledger, s.now(), waiting) : null,
     count: caller ? spawnCount(caller, live, o.ledger, s.now(), waiting) : null,
+    full, tabStep: tabStep(s.env),
     limits: SPAWN_LIMITS, machines: machinesForContext(o.where),
   })
 }
 
 // ── whoami ─────────────────────────────────────────────────────────────────────────────────────────
+
+/** That every tab showing the caller is full, as `harness new` refuses it (#5656); null with room, or when the desk
+ *  cannot be read: it starts then too. */
+async function tabFull(s: Setup, o: Opened): Promise<string | null> {
+  if (!o.caller || o.caller.outside) return null
+  const full = fullTabs(await s.desk(o.where).tabs() ?? [], o.caller)
+  return full.length ? fullLine(full) : null
+}
 
 export function whoamiCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(WHOAMI_USAGE, deps, wantsJson, argv, async (s) => {
@@ -1028,7 +1042,9 @@ export function whoamiCommand(argv: readonly string[], deps: ClientDeps = {}): P
     if (names.length || machine !== null) throw new UsageError('harness whoami takes no names and no --machine: it is about you, here.')
     const o = await opened(s)
     try {
-      const context = contextFor(s, o)
+      let context = contextFor(s, o)
+      // Read only when nothing else refuses a start: the desk is the backend's, up to 3 s away.
+      if (context.canStart?.ok) context = contextFor(s, o, await tabFull(s, o))
       s.out(flags.has('--json') ? JSON.stringify({ context }, null, 1) : formatContext(context))
       return EXIT.ok
     } finally { o.daemon.close() }

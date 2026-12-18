@@ -13,7 +13,7 @@ export type SpawnReason = 'DEPTH' | 'START_RATE'
 /** One caller's counts: its open harnesses, its starts in the window, its depth. */
 export interface SpawnCount { open: number; starts: number; depth: number; oldestStartAt: number | null }
 
-export type CanStartReason = 'SIGNED_OUT' | 'SWITCH_OFF' | 'ORPHAN' | SpawnReason
+export type CanStartReason = 'SIGNED_OUT' | 'SWITCH_OFF' | 'ORPHAN' | 'TAB_FULL' | SpawnReason
 
 export interface ContextInput {
   /** The agent calling, or null: the person, or what is left of an agent ([orphan]). */
@@ -26,6 +26,10 @@ export interface ContextInput {
   switchOn: boolean
   check: { reason: SpawnReason; message: string } | null
   count: SpawnCount | null
+  /** That every tab showing the caller is full (deskTab.ts `fullLine`), else null: a start beside it is refused (#5656). */
+  full: string | null
+  /** How this caller starts a harness in a tab it names (commands.ts `tabStep`). */
+  tabStep: string
   limits: { perWindow: number; windowMs: number; depth: number }
   /** The account's machines, this one included (marked `current`); empty when they could not be read. */
   machines: readonly NewMachine[]
@@ -69,13 +73,14 @@ export function buildContext(i: ContextInput): Context {
   } : null
   const no = (reason: CanStartReason, message: string, fix: string | null = null, fixBy: 'person' | 'you' | null = null) =>
     ({ ok: false, reason, message, fix, fixBy })
-  // In the order a start is refused: who may start at all (the pane, the account), then the limits (`spawnCheck`).
+  // In the order a start is refused: who may start at all (the pane, the account), the limits (`spawnCheck`), its tab.
   const canStart: NonNullable<Context['canStart']> =
     i.orphan && !i.caller ? no('ORPHAN', 'This pane\'s harness is no longer running. Only the person can start or close harnesses here.', null, 'person')
     : !i.signedIn ? no('SIGNED_OUT', 'This computer is signed out of Harness, and starting is the account\'s choice.', `harness login, then ${TURN_ON}`, 'person')
     : !i.switchOn ? no('SWITCH_OFF', 'The person has not turned on "Agents can start other agents".', TURN_ON_ONCE_ASKED, 'person')
     : i.check?.reason === 'DEPTH' ? no('DEPTH', 'An agent started you, and only one level is allowed. Do the work yourself, or say in your answer what else is needed.')
     : i.check?.reason === 'START_RATE' ? no('START_RATE', `${i.limits.perWindow} starts in ${minutes} minutes.`, null, 'you')
+    : i.full ? no('TAB_FULL', i.full, i.tabStep, 'you')
     : { ok: true, reason: null, message: '', fix: null, fixBy: null }
   return { caller, canStart, quota, machines }
 }
@@ -96,6 +101,7 @@ export function formatContext(c: Context): string {
     : 'Ask the person to run, in their own terminal'
   const can = s.ok ? 'Can start harnesses: yes.'
     : s.reason === 'START_RATE' && c.quota?.nextStartAt ? `Can start harnesses: not until ${hhmm(c.quota.nextStartAt)} (${s.message.replace(/\.$/, '')}).`
+    : s.reason === 'TAB_FULL' ? `Can start harnesses: only in another tab. ${s.message} Close one in it, or: ${s.fix}`
     : `Can start harnesses: no. ${s.message}${s.fix ? ` ${asking}: ${s.fix}` : ''}`
   if (!c.quota) return [who, can].join('\n')
   const shown = c.machines.slice(0, MACHINES_SHOWN).map((m) => `${oneLine(m.name, 24)} (${m.state})`)
