@@ -18,10 +18,13 @@ const sizes = (name: string) => ['100x30', '80x24', '60x20'].map(size => `${name
 const PERMISSIONS = ['approval-network-0.178.0-from-source.txt', ...sizes('approval-terminal-input'),
   ...sizes('approval-patch'), ...sizes('permissions-request')]
 const QUESTIONS = [...sizes('mcp-tool-approval'), ...sizes('mcp-elicitation'), ...sizes('request-user-input')]
+// Plan mode's `Implement this plan?` (#5653): a permission too, its own describe below pins its three rows.
+const PLAN = sizes('plan-implementation')
+const CAPTURES = [...PERMISSIONS, ...QUESTIONS, ...PLAN]
 const FIXTURES = 'engines/codex/__fixtures__/'
 const dir = new URL('./__fixtures__/', import.meta.url)
 const own = (name: string) => readFileSync(new URL(name, dir), 'utf8')
-const prefixes = [...new Set([...PERMISSIONS, ...QUESTIONS].map(file => file.replace(/-0\.178\.0-.*$/, '-0.178.0-')))]
+const prefixes = [...new Set(CAPTURES.map(file => file.replace(/-0\.178\.0-.*$/, '-0.178.0-')))]
 const read = (file: string, kind: 'permission' | 'question') =>
   readCapture('codex', { file: FIXTURES + file, version: '0.178.0' }, kind)
 
@@ -37,7 +40,7 @@ const aboveReadyComposer = (capture: string) => {
 
 describe('Codex 0.178.0 approvals and questions', () => {
   it('reads every capture of these screens here', () => {
-    expect([...PERMISSIONS, ...QUESTIONS].sort())
+    expect([...CAPTURES].sort())
       .toEqual(readdirSync(dir).filter(name => prefixes.some(prefix => name.startsWith(prefix))).sort())
   })
 
@@ -69,7 +72,7 @@ describe('Codex 0.178.0 approvals and questions', () => {
     expect(screen.inspect(own('workspace-owner-nudge-0.178.0-from-source.txt')).messageHold).toBe('permission_open')
   })
 
-  it.each([...PERMISSIONS, ...QUESTIONS])('reads no question from %s\'s rows above a ready composer', (file) => {
+  it.each(CAPTURES)('reads no question from %s\'s rows above a ready composer', (file) => {
     expect(screen.inspect(aboveReadyComposer(own(file))))
       .toMatchObject({ question: null, dialog: null, messageHold: null })
   })
@@ -128,5 +131,50 @@ describe('the Luna Reserve upsell (#5653)', () => {
       .toMatchObject({ dialog: null, messageHold: 'question_open', question: { kind: 'question' } })
     const idle = replaced(own('codex-0.178.0-idle-100x30.txt'), [[/^─{3,}\s*$/, [...quoted, '', '─'.repeat(100)]]])
     expect(screen.inspect(idle)).toMatchObject({ question: null, dialog: null, messageHold: null })
+  })
+})
+
+/** Plan mode's `Implement this plan?` (`chatwidget/plan_implementation.rs` at rust-v0.178.0): each row is the person's
+ *  yes or no to the plan, so the dial answers all three as a permission (#5653). */
+describe('the plan prompt (#5653)', () => {
+  const capture = own('plan-implementation-0.178.0-100x30.txt')
+  const yes = 'Yes, implement this plan'
+  const clear = 'Yes, clear context and implement'
+  const no = 'No, stay in Plan mode'
+  const readsAsPermission = (pane: string, labels: string[]) => {
+    const reading = screen.inspect(pane)
+    expect(reading).toMatchObject({ messageHold: 'permission_open', dialog: null, question: { kind: 'question' } })
+    const question = reading.question!
+    if (question.kind !== 'question') throw new Error('not a question')
+    expect(isApprovalDialog(question)).toBe(true)
+    expect(question.rows.map(row => row.label)).toEqual(labels)
+    expect(question.rows.some(row => row.onComputer)).toBe(false)
+  }
+
+  it.each(PLAN)('reads %s as a permission whose three rows the dial answers (#5653)', (file) => {
+    readsAsPermission(own(file), [yes, clear, no])
+    expect(read(file, 'permission')).toBe('reads')
+  })
+
+  // Row 2's description with the context's usage, wrapped under its column as snapshot
+  // `plan_implementation_popup_context_usage` wraps it.
+  it('reads the plan prompt with row 2\'s description wrapped', () => {
+    readsAsPermission(replaced(capture, [[/^\s*2\. Yes, clear context and implement/, [
+      `  2. ${clear}  Start a fresh thread (current context:`,
+      `${' '.repeat(39)}89% used)`,
+    ]]]), [yes, clear, no])
+  })
+
+  // With no approved plan Codex disables row 2: unnumbered, dim, its reason after the description
+  // (`list_selection_view.rs`, `selection_row_layout.rs`), and row 3 numbered 2.
+  it('reads the plan prompt with row 2 disabled', () => {
+    readsAsPermission(replaced(capture, [
+      [/^\s*› 1\. Yes, implement this plan/, [`› 1. ${yes}${' '.repeat(21)}Switch to Default and start coding`]],
+      [/^\s*2\. Yes, clear context and implement/, [
+        `\x1b[2m     ${clear} (disabled)  Fresh thread with this plan (disabled: No approved\x1b[0m`,
+        `\x1b[2m${' '.repeat(50)}plan available)\x1b[0m`,
+      ]],
+      [/^\s*3\. No, stay in Plan mode/, [`  2. ${no}${' '.repeat(24)}Continue planning with the model`]],
+    ]), [yes, no])
   })
 })
