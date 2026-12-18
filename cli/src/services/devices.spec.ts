@@ -1114,6 +1114,27 @@ const fakeReads = (...pids: number[]) => {
   return { add, asked, reads, table }
 }
 
+/** The turn starts the dial's usage counts and ring counts were told, as `usage <agent>` and `rings <agent>`: watched
+ *  from the devices' start, so called before them. */
+const startsCounted = (): string[] => {
+  const told: string[] = []
+  const usage = dialUsageModule.createDialUsage
+  vi.spyOn(dialUsageModule, 'createDialUsage').mockImplementation((deps) => {
+    const made = usage(deps)
+    const started = made.turnStarted.bind(made)
+    made.turnStarted = (agentId, byPerson) => { told.push(`usage ${agentId}`); started(agentId, byPerson) }
+    return made
+  })
+  const rings = ringCountsModule.createRingCounts
+  vi.spyOn(ringCountsModule, 'createRingCounts').mockImplementation((deps) => {
+    const made = rings(deps)
+    const started = made.turnStarted.bind(made)
+    made.turnStarted = (agentId, byPerson) => { told.push(`rings ${agentId}`); started(agentId, byPerson) }
+    return made
+  })
+  return told
+}
+
 /** What a press on that card answers, as its recording begins. */
 const pinned = (id: string, agentId: string): ReplyPin => {
   const answer = (seen.dial as unknown as DaemonCableHost).replyPin(id, agentId)
@@ -13299,26 +13320,6 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       describe('closed by its agent\'s next turn start with no dial attached (#5681)', () => {
         const R = '/codex/sessions/r-cx-1.jsonl'
         const CODEX_OUTSIDE = { engine: 'codex', sessionId: 'cx-1', transcriptPath: R } as const
-        /** The turn starts the dial's usage counts and ring counts were told, as `usage <agent>` and `rings <agent>`: watched
-         *  from the devices' start, so called before them. */
-        const startsCounted = (): string[] => {
-          const told: string[] = []
-          const usage = dialUsageModule.createDialUsage
-          vi.spyOn(dialUsageModule, 'createDialUsage').mockImplementation((deps) => {
-            const made = usage(deps)
-            const started = made.turnStarted.bind(made)
-            made.turnStarted = (agentId, byPerson) => { told.push(`usage ${agentId}`); started(agentId, byPerson) }
-            return made
-          })
-          const rings = ringCountsModule.createRingCounts
-          vi.spyOn(ringCountsModule, 'createRingCounts').mockImplementation((deps) => {
-            const made = rings(deps)
-            const started = made.turnStarted.bind(made)
-            made.turnStarted = (agentId, byPerson) => { told.push(`rings ${agentId}`); started(agentId, byPerson) }
-            return made
-          })
-          return told
-        }
         /** [counts]: what the next start tells the dial's counts. A Harness agent's start no device streams counts nothing; an
          *  outside agent's start is its own hook's, never gated, and counts as before. */
         interface Source { core?: () => CoreApi; stop(port: DevicesPort, listener: Listener): Promise<void>; next(port: DevicesPort): void; counts?: string[] }
@@ -33304,6 +33305,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     stop(): Promise<void>
   }
 
+  /** The agents of a computer that are Codex, the others Claude Code. */
+  const CODEX = [7, 8, 9]
   /** The [n]th Harness agent of a computer, and the shell its pane is once its engine left it mid-turn. */
   const agentOf = (side: Pick<Side, 'machineId'>, n: number) => `${side.machineId === A ? 'a' : 'b'}${n}000000-0000-4000-8000-000000000001`
   const shellOf = (side: Pick<Side, 'machineId'>, n: number) => `${side.machineId === A ? 'a' : 'b'}${n}000000-0000-4000-8000-000000000002`
@@ -33359,10 +33362,12 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       const own = join(folder, machineId)
       mkdirSync(own, { recursive: true })
       writeFileSync(join(own, 'dial-notify.json'), '{"mode":"you"}\n')
-      const numbers = [1, 2, 3, 4, 5, 6]
+      const numbers = [1, 2, 3, 4, 5, 6, ...CODEX]
       const running = { active: true, runtimes: [{ backend: 'tmux', paneId: '%1' }] }
-      const agents = numbers.map((n) => ({ agentId: agentOf(self, n), registeredAt: 1, engine: 'claude', sessionId: `s-${machineId}-${n}`, ...running }))
+      const agents = numbers.map((n) => ({ agentId: agentOf(self, n), registeredAt: 1, engine: CODEX.includes(n) ? 'codex' : 'claude',
+        sessionId: `s-${machineId}-${n}`, ...running }))
       const shells = numbers.map((n) => ({ agentId: shellOf(self, n), registeredAt: 2, engine: 'terminal', ...running }))
+      const hears = new Set<(event: TurnDelivery) => void>()
       const core = fakeCore({
         dataDir: own,
         machine: { id: vi.fn(() => machineId), computerId: vi.fn(() => `computer-${machineId}`), name: vi.fn(() => NAMES[machineId]) },
@@ -33372,6 +33377,16 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           all: vi.fn(() => agents as unknown as AgentView[]),
           advertised: vi.fn(() => agents as unknown as RegisteredSession[]),
           byAgent: vi.fn((agentId: string) => [...agents, ...shells].find((agent) => agent.agentId === agentId) as unknown as AgentView),
+        },
+        // A card's or a row's words reach its pane as they are handed over.
+        turns: {
+          onDelivery: vi.fn((hear: (event: TurnDelivery) => void) => {
+            hears.add(hear)
+            return () => { hears.delete(hear) }
+          }),
+          deliver: vi.fn((_agentId: string, _text: string, deliveryId: string) => {
+            for (const hear of hears) hear({ deliveryId, sessionId: 's', state: 'delivered' })
+          }),
         },
       })
       const way: Side['way'] = (_ask, go) => go()
@@ -33510,6 +33525,135 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     const { local, remote } = await parity([made, closed], (machineId) => ({ dialogs: (reads[machineId] = fakeReads()).reads }))
     expect(local.map(({ pro }) => pro)).toEqual([[expect.objectContaining({ kind: 'pane', act: '', text: TRUST, ring: true })], []])
     expect(remote).toEqual(local)
+  })
+
+  // The stop reaches a computer's devices as the plugin's StopFailure report of a Claude Code, or as a Codex pane's failed
+  // turn (#5343).
+  describe('a quota stop (#5343)', () => {
+    const WORDS = 'Go on after lunch'
+    // With no reset time, whose line would be this machine's zone's.
+    const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!.text
+    const speaks: Over = () => ({ transcribe: async () => WORDS })
+    const ofAgent = (side: Side, n: number, payload: Payload) => side.started.port.card({ type: 'commander_event', agentId: agentOf(side, n), payload })
+    const reported = (side: Side, n: number, kind: 'weekly' | 'credits' = 'weekly') =>
+      side.listener.quota({ engine: 'claude', sessionId: `s-${side.machineId}-${n}`, kind })
+    const codexFailed = (side: Side, n: number) => {
+      ofAgent(side, n, { kind: 'processing', text: 'Working' })
+      ofAgent(side, n, { kind: 'error', text: deviceErrorText(USAGE, 'codex') })
+    }
+    /** That agent's next turn starts, which no device streams from a computer with no dial (#5681). */
+    const turnStarts = (side: Side, n: number) => ofAgent(side, n, { kind: 'turn_started', ...(side.machineId === B && { unstreamed: true }) })
+    /** The person speaks a Reply on that dial's row, and its words are taken down. */
+    const speak = async (dial: Dial, { id, agentId } = onlyRow(dial)) => {
+      const answers = () => dial.heard.filter(({ t }) => t === 'voice.transcript' || t === 'voice.error')
+      const before = answers().length
+      dial.voice({ agentId, replyId: id })
+      await eventually(() => expect(answers()).toHaveLength(before + 1))
+      return answers().at(-1)!
+    }
+    const delivered = (side: Side) => vi.mocked(side.core.turns.deliver).mock.calls.map(([agentId, words]) => [agentId, words])
+    const quotaLines = (side: Side) => said(side, '[device] quota')
+
+    // Another agent's each time: the same one's second is quiet by the notify limits.
+    it.each<[string, readonly [number, number, number], (side: Side, n: number) => void]>([
+      ['Claude Code, by its hook\'s report', [1, 2, 3], reported], ['Codex, by its failed turn', [7, 8, 9], codexFailed],
+    ])('%s: made, answered by a Reply, made again and ignored, made again and over at its agent\'s next turn, as if its agent ran on A',
+      async (_, [first, second, third], stop) => {
+        const made = (n: number): Step => (_p, on) => stop(on, n)
+        const repliedOnPro: Step = (p) => speak(p.pro)
+        const nextTurn: Step = (_p, on) => turnStarts(on, third)
+        const { local, remote } = await parity([made(first), repliedOnPro, made(second), ignoredOnPro, made(third), nextTurn], speaks)
+        const row = [expect.objectContaining({ kind: 'pane', act: 'v', text: 'Usage limit reached', ring: true })]
+        expect(local.map(({ pro }) => pro)).toEqual([row, [], row, [], row, []])
+        expect(remote).toEqual(local)
+      })
+
+    it('a stop past its computer\'s notify limits comes quiet, as if its agent ran on A', async () => {
+      const made = (kind: 'weekly' | 'credits'): Step => (_p, on) => reported(on, 1, kind)
+      const { local, remote } = await parity([made('weekly'), made('credits')])
+      expect(local.map(({ pro }) => pro.map(({ text, ring }) => [text, ring]))).toEqual([[['Usage limit reached', true]], [['Out of credits', undefined]]])
+      expect(remote).toEqual(local)
+    })
+
+    it('the words of a Reply on A reach its agent there once, though its answer is asked twice, and the row goes from both', async () => {
+      const p = await pair({ over: speaks })
+      codexFailed(p.b, 7)
+      await settle()
+      p.a.way = async (_ask, go) => { await go(); return go() }
+      expect(await speak(p.pro)).toMatchObject({ t: 'voice.transcript', text: WORDS })
+      await settle()
+      expect([delivered(p.a), delivered(p.b)]).toEqual([[], [[agentOf(p.b, 7), WORDS]]])
+      expect([rowsOn(p.pro), rowsOn(p.round), ownRows(p.b)]).toEqual([[], [], []])
+      expect(quotaLines(p.b)).toEqual(['[device] quota · codex · usage · rang', '[device] quota · closed · replied'])
+      expect(quotaLines(p.a)).toEqual([])
+    })
+
+    it('a Reply its computer did not answer leaves the row, to try again, and one on a row gone there takes it away', async () => {
+      const p = await pair({ over: speaks })
+      reported(p.b, 1)
+      await settle()
+      const row = onlyRow(p.pro)
+      p.a.way = async () => ({ ok: false, error: 'TIMEOUT' })
+      expect(await speak(p.pro)).toMatchObject({ t: 'voice.error', message: 'Not sent: Studio did not answer.' })
+      expect(onlyRow(p.pro).id).toBe(row.id)
+      p.a.way = async () => ({ ok: true, answer: { outcome: 'closed' } })
+      expect(await speak(p.pro)).toMatchObject({ t: 'voice.error', message: 'Answered elsewhere.' })
+      await settle()
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+      expect(delivered(p.b)).toEqual([])
+    })
+
+    it('a row with no Reply of its own takes none from A', async () => {
+      const p = await pair({ over: speaks })
+      stopTurn(p.b)
+      await settle()
+      const { id, agentId } = onlyRow(p.pro)
+      expect(p.a.host.replyPin!(id, agentId)).toEqual({ ok: false, why: 'gone' })
+    })
+
+    describe('the counts', () => {
+      it('its ring is one wait on A, answered by a Reply there, and no ring on B', async () => {
+        const p = await pair({ over: speaks })
+        reported(p.b, 1)
+        await settle()
+        await speak(p.pro)
+        await settle()
+        // Gone within 5 s of its ring, by the person.
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual({ dial_ring_wait_remote: 1, dial_ring_installation_days: 1 })
+        expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ dial_remote_row_quota_shown: 1, dial_remote_row_quota_rang: 1, dial_remote_row_quota_closed: 1 })
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+        expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_quota: 1 })
+      })
+
+      it.each<[string, number, (side: Side, n: number) => void]>([
+        ['Claude Code', 1, reported], ['Codex', 7, codexFailed],
+      ])('%s: the turn start that ends it, streamed to no device, is counted as none on B, and the row closes on A', async (_, n, stop) => {
+        const told = startsCounted()
+        const p = await pair()
+        stop(p.b, n)
+        await settle()
+        expect(onlyRow(p.pro)).toMatchObject({ ring: true })
+        turnStarts(p.b, n)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+        expect(quotaLines(p.b).at(-1)).toBe('[device] quota · closed · turn')
+        expect(told).toEqual([])
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+        expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_quota: 1 })
+      })
+
+      it.each<[string, number, (side: Side, n: number) => void]>([
+        ['Claude Code', 1, reported], ['Codex', 7, codexFailed],
+      ])('%s: with a dial on B too, its failed turn rang there once, beside the wait on A', async (_, n, stop) => {
+        const p = await pair({ listed: [A, B] })
+        await p.plug(p.b, [PRO])
+        await settle()
+        stop(p.b, n)
+        await settle()
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 })
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual({ dial_ring_wait_remote: 1, dial_ring_installation_days: 1 })
+      })
+    })
   })
 
   // The design, On B 2, with the open scan and herdr's source for full parity (the leader's option 2, 2026-12-18). With no
