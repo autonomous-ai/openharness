@@ -200,6 +200,9 @@ cc "${cc_flags[@]}" -DHOST_ESP_LOG_HOOK -o "$out/test_touch_health" "$here/test_
 cc "${cc_flags[@]}" -I"$fw/main/board" -o "$out/test_touch_open" "$here/test_touch_open.c" \
    "$fw/main/display/touch_gt911.c" "$fw/main/display/gt911_config.c"
 "$out/test_touch_open"
+# sys/cpu_load.h (#5473): the CPU's minute from two run-time snapshots, its wrap and its line's bound.
+cc "${cc_flags[@]}" -o "$out/test_cpu_load" "$here/test_cpu_load.c"
+"$out/test_cpu_load"
 # gt911_config.c (#5613): the hardware team's sensitivity, on the block the module ships with (docs/gt911-config-shipped.txt).
 cc "${cc_flags[@]}" -o "$out/test_gt911_config" "$here/test_gt911_config.c" "$fw/main/display/gt911_config.c"
 "$out/test_gt911_config" "$fw/../docs/gt911-config-shipped.txt"

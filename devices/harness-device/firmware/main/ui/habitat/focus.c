@@ -108,10 +108,22 @@ static const char *const RELAXING[] = {
  */
 static const char *const RESTING_MUTE[] = {HOLD_FOR_TABS, TAP_THE_NAME};
 static const char *const RELAXING_MUTE[] = {HOLD_TABS, TAP_NAME};
+/*
+ * A DIAL NO ONE CAN TOUCH (board.h TOUCH_NONE, #5669): every line that teaches a tap or a hold asks for what it cannot
+ * do. It keeps the lines that ask nothing of the hands: RESTING's first seven and RELAXING's last four. An agent
+ * without voice there has no line left, and its face says none.
+ */
+enum { RESTING_SAID = 7, RELAXING_SAID = 4 };
+#define RELAXING_SAID_AT (RELAXING + sizeof RELAXING / sizeof RELAXING[0] - RELAXING_SAID)
+// With no agents at all (#5669): what to do, the same each time.
+#define NO_AGENTS_LINE "Start one on your computer."
 static bool voice_ok = true;
 void ht_focus_set_voice(bool can_talk) { voice_ok = can_talk; }
 static bool hold_apps;
 void ht_focus_set_hold_apps(bool apps) { hold_apps = apps; }
+static bool touch_ok = true, no_agents;
+void ht_focus_set_touch(bool can_touch) { touch_ok = can_touch; }
+void ht_focus_set_no_agents(bool none) { no_agents = none; }
 static struct {
     bool showing;           // the last home face drawn was a resting one
     char who[64];           // ... for this recipient
@@ -137,12 +149,15 @@ static const char *pick_line(const ht_character_face_t *f, const char *const *li
 }
 static const char *resting_line(const ht_character_face_t *f)
 {
+    if (no_agents) return NO_AGENTS_LINE;
+    if (!touch_ok) return voice_ok ? pick_line(f, RESTING, RESTING_SAID) : "";
     const char *line = voice_ok ? pick_line(f, RESTING, sizeof RESTING / sizeof RESTING[0])
                                 : pick_line(f, RESTING_MUTE, sizeof RESTING_MUTE / sizeof RESTING_MUTE[0]);
     return hold_apps && !strcmp(line, HOLD_FOR_TABS) ? HOLD_FOR_APPS : line;
 }
 static const char *relaxing_line(const ht_character_face_t *f)
 {
+    if (!touch_ok) return voice_ok ? pick_line(f, RELAXING_SAID_AT, RELAXING_SAID) : "";
     const char *line = voice_ok ? pick_line(f, RELAXING, sizeof RELAXING / sizeof RELAXING[0])
                                 : pick_line(f, RELAXING_MUTE, sizeof RELAXING_MUTE / sizeof RELAXING_MUTE[0]);
     // The hint says what a hold does (the PM, 2026-11-15): where it opens APPS it names the apps, as often as the tabs.

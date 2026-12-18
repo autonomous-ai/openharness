@@ -27,6 +27,7 @@ code = r'''
 
 #include <assert.h>
 #include <pthread.h>
+#include <stdarg.h>
 #include <setjmp.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -46,6 +47,7 @@ code = r'''
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 #include "sys/ram_telemetry.h"
+#include "sys/cpu_load.h"
 #include "sys/last_words.h"
 #include "pro_display.h"
 #include "pro_frame.h"
@@ -107,6 +109,25 @@ BaseType_t xSemaphoreGiveRecursive(SemaphoreHandle_t m) {
     return pdTRUE;
 }
 int64_t esp_timer_get_time(void) { return (int64_t)now * 1000; }
+// With the log hook on, the log lines' own calls are compiled in: their sources stand in here.
+const char *esp_err_to_name(esp_err_t code) { (void)code; return "?"; }
+uint32_t pro_cable_seq_gaps(void) { return 0; }
+// What pro_app said last of a wake (#5473): the "glass: lit in" line, as the Pro logs it.
+static char LIT_LINE[96], LOAD_LINE[200];
+// The asks' lines (#5643), in order, the level's "W: " included.
+static struct { int n; char line[8][64]; } LOGS;
+void host_esp_logi(const char *tag, const char *fmt, ...)
+{
+    (void)tag;
+    char line[640];
+    va_list args;
+    va_start(args, fmt);
+    vsnprintf(line, sizeof line, fmt, args);
+    va_end(args);
+    if (!strncmp(line, "glass: lit in ", 14)) snprintf(LIT_LINE, sizeof LIT_LINE, "%s", line);
+    if (!strncmp(line, "load ", 5)) snprintf(LOAD_LINE, sizeof LOAD_LINE, "%s", line);
+    if (strstr(line, "ask") && LOGS.n < 8) snprintf(LOGS.line[LOGS.n++], sizeof LOGS.line[0], "%s", line);
+}
 // The render task is kept, not run: render_runs() turns its loop a given number of times on the test's clock.
 static TaskFunction_t RENDER_TASK;
 static int RENDER_PASSES;   // the passes left; the wait after the last one leaves the loop
@@ -140,6 +161,22 @@ static bool UNCONFIRMED;   // fw_update_unconfirmed: a fresh install, not confir
 bool fw_update_unconfirmed(void) { return UNCONFIRMED; }
 static int ALIVE_LINES;   // the heartbeat's RAM line with the field measures
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { CHECK(!strcmp(tag, "alive") && m); ALIVE_LINES++; }
+// A snapshot a minute apart, one idle task: enough for the heartbeat's `load` line to be written. CPU_EMPTY: the next
+// one could not be taken (n 0).
+static bool CPU_EMPTY;
+void cpu_load_sample(cpu_snapshot_t *out)
+{
+    static uint32_t at;
+    at += 60000000u;
+    memset(out, 0, sizeof *out);
+    if (CPU_EMPTY) {
+        CPU_EMPTY = false;
+        return;
+    }
+    out->at = at;
+    out->n = 1;
+    out->task[0] = (cpu_task_t){ .id = 1, .run = at, .core = 0, .name = "IDLE0" };
+}
 // The supply's minute read (board/power_pro.c, test_power_pins.c): I2C, so outside pro_app's lock, and under its own
 // crumb, so a hang in it is not taken for the render's.
 static int POWER_READS;
@@ -223,20 +260,6 @@ bool pro_cable_ask(const char *agent, const char *ask) {
     snprintf(AK.ask, sizeof AK.ask, "%s", ask);
     return !AK.fail;
 }
-// What the code logs (HOST_ESP_LOG_HOOK): the asks' lines (#5643), in order, the level's "W: " included.
-static struct { int n; char line[8][64]; } LOGS;
-void host_esp_logi(const char *tag, const char *fmt, ...) {
-    (void)tag;
-    char line[256];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(line, sizeof line, fmt, ap);
-    va_end(ap);
-    if (strstr(line, "ask") && LOGS.n < 8) snprintf(LOGS.line[LOGS.n++], sizeof LOGS.line[0], "%s", line);
-}
-// Named only by log lines (the alive line's, the touch health's), which the hook compiles in.
-const char *esp_err_to_name(esp_err_t code) { (void)code; return "err"; }
-uint32_t pro_cable_seq_gaps(void) { return 0; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
@@ -4696,6 +4719,91 @@ static void render_runs(int passes) {
     if (!setjmp(RENDER_OUT)) RENDER_TASK(NULL);
 }
 
+// A dark glass builds no scene (#5473): a cable update while dark only marks it, and the first lit pass builds it once.
+static void dark_builds_no_scene(void) {
+    static ht_scene_t scene;
+    setup();
+    pro_app_take_scene(&scene);   // whatever setup left
+    pro_app_host_sleep();
+    CHECK(pro_app_asleep());
+    pro_app_take_scene(&scene);   // the sleep's own change, if any
+    pro_app_turn("a1", "started", "Working", 0);
+    pro_app_turn("a1", "activity", "Editing", 0);
+    CHECK(!pro_app_take_scene(&scene));   // dark: nothing built
+    CHECK(!pro_app_take_scene(&scene));
+    pro_app_wake(PRO_WAKE_TOUCH);
+    CHECK(pro_app_take_scene(&scene));    // lit: the changes are built, once
+    CHECK(!pro_app_take_scene(&scene) && LOCK_DEPTH == 0);
+}
+
+// A wake is timed from the call that lights a dark glass to the first frame out after it, once, with what woke it (#5473).
+static void wake_time_logged(void) {
+    pro_app_start();
+    CHECK(RENDER_TASK);
+    setup();
+    render_runs(2);
+    pro_app_host_sleep();
+    render_runs(1);   // dark: the backlight goes off
+    CHECK(pro_app_asleep());
+    LIT_LINE[0] = 0;
+    pro_app_wake(PRO_WAKE_TOUCH);
+    now += 7;
+    render_runs(1);
+    CHECK(!strcmp(LIT_LINE, "glass: lit in 7 ms (touch)"));
+    LIT_LINE[0] = 0;
+    now += 1000;
+    pro_app_turn("a1", "started", "Working", 0);   // a lit frame with no wake before it: no line
+    render_runs(1);
+    CHECK(!LIT_LINE[0]);
+    pro_app_host_sleep();
+    render_runs(1);
+    pro_app_wake(PRO_WAKE_ALERT);
+    now += 12;
+    render_runs(1);
+    CHECK(!strcmp(LIT_LINE, "glass: lit in 12 ms (alert)") && LOCK_DEPTH == 0);
+}
+
+// The minute's `load` line (#5473) says whether the glass was lit, dark or both over that minute.
+static void load_line_by_glass(void) {
+    pro_app_start();
+    CHECK(RENDER_TASK);
+    setup();
+    render_runs(1);
+    now += 60000;
+    render_runs(1);   // a heartbeat: the minute before it starts the load's
+    now += 60000;
+    LOAD_LINE[0] = 0;
+    render_runs(1);
+    CHECK(!strncmp(LOAD_LINE, "load glass=lit ", 15));
+    pro_app_host_sleep();
+    render_runs(1);
+    now += 60000;
+    LOAD_LINE[0] = 0;
+    render_runs(1);
+    CHECK(!strncmp(LOAD_LINE, "load glass=dark ", 16));
+    now += 30000;
+    pro_app_wake(PRO_WAKE_TOUCH);
+    render_runs(1);
+    now += 30000;
+    LOAD_LINE[0] = 0;
+    render_runs(1);
+    CHECK(!strncmp(LOAD_LINE, "load glass=mixed ", 17) && LOCK_DEPTH == 0);
+    // A snapshot not taken: neither the minute it ends nor the one it starts has a line, and then the lines come back.
+    pro_app_host_wake();   // unlocked: the glass stays lit through the minutes below
+    render_runs(1);
+    CPU_EMPTY = true;
+    now += 60000;
+    LOAD_LINE[0] = 0;
+    render_runs(1);
+    CHECK(!LOAD_LINE[0]);
+    now += 60000;
+    render_runs(1);
+    CHECK(!LOAD_LINE[0]);
+    now += 60000;
+    render_runs(1);
+    CHECK(!strncmp(LOAD_LINE, "load glass=lit ", 15));
+}
+
 static void heartbeat_reads_the_supply_once(void) {
     pro_app_start();
     CHECK(RENDER_TASK);
@@ -4752,7 +4860,7 @@ int main(int argc, char **argv) {
         {"pro_app_test_link_drop", pro_app_test_link_drop}, {"pro_app_test_relink", pro_app_test_relink},
         {"card_drag_never_fires_a_button", card_drag_never_fires_a_button},
         {"needs_text_keeps_its_ellipsis", needs_text_keeps_its_ellipsis},
-        {"field_measures", field_measures}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once},
+        {"field_measures", field_measures}, {"dark_builds_no_scene", dark_builds_no_scene}, {"heartbeat_reads_the_supply_once", heartbeat_reads_the_supply_once}, {"wake_time_logged", wake_time_logged}, {"load_line_by_glass", load_line_by_glass},
         {"pro_app_test_relink_ends_lost_turn", pro_app_test_relink_ends_lost_turn},
         {"pro_app_test_library_rows_and_the_turn", pro_app_test_library_rows_and_the_turn},
         {"pro_app_test_other_computer_mid_sweep", pro_app_test_other_computer_mid_sweep}, {"pro_app_test_step_after_done", pro_app_test_step_after_done},
@@ -4894,12 +5002,11 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
         # The callbacks run on the cable_link task's 12 KB stack, the touch task's contact path on 10 KB: no frame of
         # pro_app.c, pro_touch.c or the glue may pass 1 KB.
         for guarded in (APP / "pod_glue.c", APP / "pro_app.c", APP / "pro_touch.c"):
-            subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1",
+            subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-DHOST_ESP_LOG_HOOK", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1",
                             *extra, *include, "-c", str(guarded), "-o", os.devnull], check=True)
         executable = directory / ("pro_app_" + label.split()[0])
-        # HOST_ESP_LOG_HOOK: the log lines reach the test's host_esp_logi, which keeps the asks' (#5643).
-        command = [cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g", sanitize, recover,
-                   "-DHOST_ESP_LOG_HOOK", *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
+        command = [cc, "-std=c11", "-D_DEFAULT_SOURCE", "-DHOST_ESP_LOG_HOOK", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g", sanitize, recover,
+                   *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
         subprocess.run(command, check=True)
         only = [os.environ["PRO_APP_TEST"]] if os.environ.get("PRO_APP_TEST") else []   # one replay by name, for debugging
         # toast_lines_fit reads the daemon's toast lines from the fixture the CLI's test writes (#5364).

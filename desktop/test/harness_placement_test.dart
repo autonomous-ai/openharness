@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/state/pane_preset.dart';
@@ -562,10 +563,36 @@ void main() {
     expect(search.selected!.isCreate, isTrue);
   });
 
+  test(
+    'signed out, a tab takes the 128th harness and refuses the 129th',
+    () async {
+      final app = createApp(agents: deskMaxPanes + 1);
+      addTearDown(app.dispose);
+      for (var i = 0; i < deskMaxPanes - 1; i++) {
+        await app.addAgentToSwarm('m', 'a$i');
+      }
+
+      await app.assignAgentToPane(null, 'm', 'a${deskMaxPanes - 1}');
+      expect(app.lastError, isNull);
+      expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
+
+      await app.assignAgentToPane(null, 'm', 'a$deskMaxPanes');
+      expect(
+        app.lastError,
+        'This tab holds 128 panes. Open another tab to add more.',
+      );
+      expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
+      expect(
+        app.activeSwarm.panes.any((pane) => pane.agentId == 'a$deskMaxPanes'),
+        isFalse,
+      );
+    },
+  );
+
   test('new tab can open from a full tab; current tab can still focus an existing pane', () async {
-    final app = createApp();
+    final app = createApp(agents: deskMaxPanes + 1);
     addTearDown(app.dispose);
-    for (var i = 0; i < AppNotifier.maxPanes; i++) {
+    for (var i = 0; i < deskMaxPanes; i++) {
       await app.addAgentToSwarm('m', 'a$i');
     }
     final pane = picker(app, HarnessPlacement.currentTab);
@@ -578,7 +605,7 @@ void main() {
     expect(pane.actionLabel(pane.selected), 'Focus pane');
     expect(tab.canCreate, isTrue);
     expect(tab.selected!.isCreate, isTrue);
-    expect(tab.capacity, AppNotifier.maxPanes);
+    expect(tab.capacity, deskMaxPanes);
     tab.setQuery('Agent 0');
     final selected = tab.selected!.id;
     expect(tab.changePlacement(HarnessPlacement.currentTab), isTrue);
@@ -590,7 +617,7 @@ void main() {
     expect(tab.actionLabel(tab.selected), 'Focus pane');
     expect(tab.changePlacement(HarnessPlacement.newTab), isTrue);
     expect(tab.selected!.id, selected);
-    expect(tab.capacity, AppNotifier.maxPanes);
+    expect(tab.capacity, deskMaxPanes);
     expect(tab.canCreate, isTrue);
     expect(tab.actionLabel(tab.selected), 'Open in new tab');
   });
@@ -599,27 +626,30 @@ void main() {
   testWidgets('a full tab says so in the picker, and how to add more', (
     tester,
   ) async {
-    final app = createApp(connected: true);
+    final app = createApp(connected: true, agents: deskMaxPanes + 1);
     addTearDown(app.dispose);
-    for (var i = 0; i < AppNotifier.maxPanes; i++) {
+    for (var i = 0; i < deskMaxPanes; i++) {
       await app.addAgentToSwarm('m', 'a$i');
     }
     await mount(tester, app);
     await openHarnessPicker(tester);
     await tester.enterText(
       find.byKey(const ValueKey('swarm-search-input')),
-      'Agent 69',
+      'Agent $deskMaxPanes',
     );
     await tester.pump();
-    expect(resourceSearch(tester).selected?.agentId, 'a69');
+    expect(resourceSearch(tester).selected?.agentId, 'a$deskMaxPanes');
     expect(
       find.text('This tab is full. Open a new tab to add more.'),
       findsOneWidget,
     );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
-    expect(app.activeSwarm.panes, hasLength(AppNotifier.maxPanes));
-    expect(app.activeSwarm.panes.any((pane) => pane.agentId == 'a69'), isFalse);
+    expect(app.activeSwarm.panes, hasLength(deskMaxPanes));
+    expect(
+      app.activeSwarm.panes.any((pane) => pane.agentId == 'a$deskMaxPanes'),
+      isFalse,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 

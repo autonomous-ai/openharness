@@ -24,6 +24,7 @@
 #include "pro_frame.h"
 #include "sys/config_store.h"
 #include "sys/ram_telemetry.h"
+#include "sys/cpu_load.h"
 
 #include "esp_heap_caps.h"
 #include "esp_task_wdt.h"
@@ -59,6 +60,7 @@ void audio_beep(void) {}
 bool pro_cable_send_notif_read(const char *a, const char *t) { (void)a; (void)t; return true; }
 bool pro_settings_muted(void) { return true; }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+void cpu_load_sample(cpu_snapshot_t *out) { memset(out, 0, sizeof *out); }
 void power_read_supply(void) {}
 bool fw_was_updated(char *version, size_t cap) { (void)version; (void)cap; return false; }
 bool fw_update_unconfirmed(void) { return false; }

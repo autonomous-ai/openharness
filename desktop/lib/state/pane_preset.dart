@@ -1,6 +1,6 @@
 import 'dart:ui' show Rect;
 
-import 'desk_sync.dart' show deskMaxPanes;
+import 'desk_sync.dart' show deskMaxArrangedTiles;
 
 /// The named shapes a grid of tiles can take.
 ///
@@ -76,7 +76,8 @@ enum PanePreset {
   mainOverGrid,
 
   /// List (#5144): a column of the tab's panes and only the selected one
-  /// drawn. Not a grid shape: it is written for every count at once
+  /// drawn. Not a grid shape: it is written for every count 2 to
+  /// [deskMaxArrangedTiles] at once and holds at every count
   /// (`Swarm.inList`), and wherever a grid's geometry is asked of it — the
   /// desk's frozen arrangement, an older Desktop, the solo and zoom paths —
   /// it is the count's default grid.
@@ -287,7 +288,8 @@ enum PanePreset {
     return _legacyIds[id];
   }
 
-  /// The Layout palette's cards: the grid shapes, then List.
+  /// The Layout palette's cards: the grid shapes, then List. Past
+  /// [deskMaxArrangedTiles] tiles that is Main left and List.
   static List<PanePreset> paletteFor(int count) =>
       count < 2 ? const [] : [...forCount(count), PanePreset.list];
 
@@ -333,22 +335,26 @@ enum PanePreset {
       PanePreset.mainOverGrid,
       PanePreset.cols5,
     ],
-    _ => [
+    // Past 20 the right half scrolls under a still main pane (#5612): the
+    // one grid shape that stays usable at a hundred tiles.
+    > deskMaxArrangedTiles => const [PanePreset.mainAndGrid],
+    _ => const [
       PanePreset.balanced2,
       PanePreset.balanced3,
       PanePreset.balanced4,
       PanePreset.balanced5,
-      // Offered for every count a desk tab can hold, and no further.
-      if (count <= deskMaxPanes) ...[
-        PanePreset.mainAndGrid,
-        PanePreset.mainOverGrid,
-      ],
+      PanePreset.mainAndGrid,
+      PanePreset.mainOverGrid,
     ],
   };
 
   /// Saved automatic/regular grids remain valid even though the picker now
   /// offers explicit, filled arrangements. Do not silently discard their IDs.
+  /// Past [deskMaxArrangedTiles] tiles only Main left and List draw, so a
+  /// shape saved there by an older build reads as the default.
   bool supportsCount(int count) => switch (this) {
+    _ when count > deskMaxArrangedTiles =>
+      this == PanePreset.mainAndGrid || this == PanePreset.list,
     PanePreset.splitLong || PanePreset.columns => count == 2,
     PanePreset.rows => count >= 2 && count <= 4,
     PanePreset.twoOverOne ||
@@ -393,7 +399,8 @@ enum PanePreset {
     return parts.join(';');
   }
 
-  /// What a grid of this size looks like when nobody has chosen.
+  /// What a grid of this size looks like when nobody has chosen. Past
+  /// [deskMaxArrangedTiles] tiles it is Main left, which is never written.
   static PanePreset? defaultFor(int count) {
     return switch (count) {
       < 2 => null,
@@ -401,6 +408,7 @@ enum PanePreset {
       3 => PanePreset.cols3,
       4 => PanePreset.quad,
       5 => PanePreset.middleMain,
+      > deskMaxArrangedTiles => PanePreset.mainAndGrid,
       _ => PanePreset.auto,
     };
   }

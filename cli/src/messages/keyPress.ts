@@ -97,8 +97,8 @@ export function createKeyPress(deps: KeyPressDeps): (request: KeyPressRequest, a
   const refused = new Map<string, { sender: string; result: KeyPressResult }>()
   /** Each sender's keys pressed here in the last minute: the sending computer keeps it to 60, and so does this one, so a
    *  computer of the account that does not (one changed, or from before its rate) presses no more here (security
-   *  review, 2026-12-11). The senders are any harness of the account's tabs, which the desk caps at 24 tabs of 64 panes,
-   *  and the map is pruned to the last minute at each use: no sender that went quiet stays. */
+   *  review, 2026-12-11). The senders are any harness of the account's tabs, which the desk caps at 24 tabs of 128
+   *  panes, and the map is pruned to the last minute at each use: no sender that went quiet stays. */
   const rate = new KeyRate()
   /** Each sender's keys of the commands refused here and kept in the history, in the last minute, as many as it may
    *  press and apart from them: a sender refused again and again fills the history no faster than it presses keys

@@ -242,6 +242,24 @@ export const voiceQuotaService = {
     return snapshot(machineId, dayKey, resetAt, usage?.usedMs ?? 0, limitSeconds)
   },
 
+  /**
+   * What is left today in the account's bucket, the one {@link reserveForUser} charges: the streaming voice socket
+   * reads it at open, as a stream does not know its length until it ends, and stops the stream before it would pass it.
+   */
+  async snapshotForUser(userId: string, autonomousEnv: string, now = new Date()): Promise<VoiceQuotaSnapshot> {
+    if (!userId) throw new Error('voice userId is required')
+    const bucket = userVoiceBucket(userId)
+    const { dayKey, resetAt } = utcWindow(now)
+    const [limitSeconds, usage] = await Promise.all([
+      limitForUser(userId, autonomousEnv),
+      prisma.machineVoiceDailyUsage.findUnique({
+        where: { machineId_dayKey: { machineId: bucket, dayKey } },
+        select: { usedMs: true },
+      }),
+    ])
+    return snapshot(bucket, dayKey, resetAt, usage?.usedMs ?? 0, limitSeconds)
+  },
+
   async reserve(
     machineId: string,
     uploadId: string,
