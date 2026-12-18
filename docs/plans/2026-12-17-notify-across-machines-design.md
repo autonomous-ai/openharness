@@ -115,8 +115,9 @@ old backend leaves `notify` answering `no dial` at once.
 
 - **The dial host wakes B** (the leader, Q1 (c)). A's devices send each linked machine of the account a
   `notice_post` of kind `sync` (the first of the PM's three entries; no fourth) when a dial attaches on A, and when a
-  linked machine comes online on A's live list (`machines_status`), at most once a minute a machine: one inside the
-  minute goes once it is over. The sync is A's own word that it has a dial, so B takes it with no list read, as it takes
+  linked machine comes online on A's live list (`machines_status`). A dial back on A is told at once, at most three syncs
+  a minute a machine however sent; a coming online, at most one a minute. What is past either goes once a minute has
+  passed since the last. The sync is A's own word that it has a dial, so B takes it with no list read, as it takes
   A's answer to a post that it has none. The sync names the card ids A holds from that machine (none at a fresh attach).
   B's core starts B's devices on demand to route it (`core/serviceLinks.ts:119`, up to 20 s), and B's handler answers
   **ok**: B's open cards that A does not hold, as a `restored` post (no ring), and the ids A holds that B no longer

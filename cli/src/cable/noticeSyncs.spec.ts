@@ -141,7 +141,7 @@ describe('NoticeSyncs', () => {
     k.fail('UNSUPPORTED') // not an Error: no code to trust
     await settled()
     expect(h.apply).not.toHaveBeenCalled()
-    // One line a sync, at most one a minute for each of 16 machines: the second of a kind is the one a replug's was.
+    // One line a sync, at most three a minute for each of 16 machines: the second of a kind is the one a replug's was.
     expect(h.log.mock.calls.map(([line]) => line.slice('[device] notice · sync · '.length))).toEqual([
       'unreadable', 'unreadable', 'unsupported', 'unsupported', 'not_allowed', 'error', 'error', 'unreadable', 'error',
     ])
