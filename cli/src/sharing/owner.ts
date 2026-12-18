@@ -14,9 +14,9 @@ import { ownerHandshake, signedOwnerHandshake, type ObserverCipher, type OwnerKe
 import { HarnessCollaborationStore, linkVisibility, type CommentAuthor } from './collaboration.js'
 import type { ControlEnd, ControlHistoryStore } from './controlHistory.js'
 import { GuestStreams, type ShareMeasure } from './guestStreams.js'
-import { inputFrame } from './input.js'
+import { chatContentError, inputFrame } from './input.js'
 import { laterSessionShown } from './laterSessions.js'
-import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ } from './protocol.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND, CHAT_SEND_RESULT } from './protocol.js'
 import { rosterGrants } from './rosterGrants.js'
 import type { ShareToolLink, ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
@@ -42,6 +42,8 @@ const OBSERVER_FRAMES = new Set(['terminal_capabilities', 'terminal_open', 'term
 /** The longest `before` a Chat read keeps: a cursor longer than a mark holds is none Share handed (chat.ts). */
 const CHAT_BEFORE_MAX = 256
 const sameMark = (a: ChatMark, b: ChatMark): boolean => a.sessionId === b.sessionId && a.cursor === b.cursor
+/** Why a Chat request was refused, in the fixed words a guest's phone knows. */
+type ChatRefusal = 'NOT_ALLOWED' | 'VIEW_ONLY' | 'NOT_HELD' | 'INVALID' | 'TOO_LARGE' | 'UNAVAILABLE'
 /** What reads an observer's terminal: the owner's own read-only stream manager, or the core's (`streams`). */
 export type ObserverStreams = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop'>
 
@@ -299,6 +301,9 @@ export class HarnessShareOwner {
     const write = this.writes(observer, grant)
     // A guest whose invitation no longer lets it type loses control before anything it sent is looked at.
     if (!write) void this.guests.closeGuest(connId, 'removed')
+    // A Chat message is answered as a Chat request, whoever sent it and whatever agent it names: its refusal is a send
+    // result too (`chatSend`), never a terminal's error.
+    if (frame.type === CHAT_SEND) { await this.chatSend(connId, observer, grant, p); return }
     // A Chat read is answered with a page whatever agent it names: its refusal is a page too (`chatRead`).
     const otherAgent = frame.type !== CHAT_READ && p.agentId !== observer.grant.agentId
       && (p.agentId !== undefined || frame.type === 'terminal_open')
@@ -553,20 +558,20 @@ export class HarnessShareOwner {
    */
   private async chatRead(connId: string, observer: Observer, p: Payload): Promise<void> {
     const grant = this.invitation(observer), chat = this.chat
-    if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, p.requestId, 'NOT_ALLOWED'); return }
-    if (!chat) { this.refuseChat(connId, p.requestId, 'UNAVAILABLE'); return }
+    if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'NOT_ALLOWED'); return }
+    if (!chat) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
     const before = typeof p.before === 'string' && p.before.length >= 1 && p.before.length <= CHAT_BEFORE_MAX ? p.before : undefined
     let mark: ChatMark | null | undefined, page: ChatPage
     try {
       if (grant.mark === null || grant.mark.sessionId === null) await this.takeMarks([grant])
       mark = this.invitation(observer)?.mark
-      if (!mark) { this.refuseChat(connId, p.requestId, 'UNAVAILABLE'); return }
+      if (!mark) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
       observer.chatMark = mark
       page = await chat.read(connId, grant.agentId, mark, before)
     } catch {
       // A newest page that failed leaves nothing followed; a page back that failed leaves the window's live as it was.
       if (before === undefined) chat.unfollow(connId)
-      this.refuseChat(connId, p.requestId, 'UNAVAILABLE'); return
+      this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return
     }
     const now = this.observers.get(connId) === observer ? this.invitation(observer) : null
     if (!now?.mark || !sameMark(now.mark, mark)) { chat.unfollow(connId); return }
@@ -574,9 +579,28 @@ export class HarnessShareOwner {
       ...(page.before === undefined ? {} : { before: page.before }), more: page.more } })
     this.measure('share_chat_read')
   }
-  /** A refused Chat request: its code to the guest, then a count and a line in fixed words, never what the guest sent. */
-  private refuseChat(connId: string, requestId: unknown, code: 'NOT_ALLOWED' | 'UNAVAILABLE'): void {
-    this.send(connId, { type: CHAT_PAGE, payload: { requestId, error: code } })
+  /**
+   * A guest's message in a shared agent's Chat (#5676), sent to the agent as the owner's own apps send one: only while
+   * its invitation lets it type (`writes`, asked as for every input frame, so a revoke still waiting its turn refuses
+   * it) and it holds control of the pane, as its keys reach the pane only then. Refused by the first of these it fails,
+   * in this order, then for what it says.
+   */
+  private async chatSend(connId: string, observer: Observer, grant: HarnessGrant | null, p: Payload): Promise<void> {
+    if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, 'NOT_ALLOWED'); return }
+    const refusal = !this.writes(observer, grant) ? 'VIEW_ONLY' : !this.guests.holds(connId) ? 'NOT_HELD'
+      : chatContentError(p.content)
+    if (refusal) { this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, refusal); return }
+    // A guest who writes has a tool connection (`writes`), and so a Chat.
+    if (!await this.chat!.send(grant.agentId, p.content as string)) {
+      this.refuseChat(connId, CHAT_SEND_RESULT, p.requestId, 'UNAVAILABLE'); return
+    }
+    this.send(connId, { type: CHAT_SEND_RESULT, payload: { requestId: p.requestId, ok: true } })
+    this.measure('share_chat_send')
+  }
+  /** A refused Chat request: its code to the guest in the answer its request takes, then a count and a line in fixed
+   *  words, never what the guest sent. */
+  private refuseChat(connId: string, answer: typeof CHAT_PAGE | typeof CHAT_SEND_RESULT, requestId: unknown, code: ChatRefusal): void {
+    this.send(connId, { type: answer, payload: { requestId, error: code } })
     this.measure('share_chat_refused')
     console.log(`[share] chat ${code}`)
   }

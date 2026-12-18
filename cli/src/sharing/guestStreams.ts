@@ -25,8 +25,9 @@ export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_ref
   | 'input_refused_outer' | 'input_refused_agent' | 'input_refused_piece' | 'input_refused_busy' | 'input_refused_late'
   | 'input_refused_frame' | 'revoke_closed_control'
   | 'write_granted_told' | `tool_link_failed ${string}` | 'tool_link_lost'
-  // A page of a shared agent's Chat served, or a Chat request refused (owner.ts `chatRead`).
-  | 'share_chat_read' | 'share_chat_refused'
+  // A page of a shared agent's Chat served, a guest's message in it sent, or a Chat request refused (owner.ts `chatRead`,
+  // `chatSend`).
+  | 'share_chat_read' | 'share_chat_send' | 'share_chat_refused'
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
   connect(handlers: ToolLinkHandlers): Promise<Link>
@@ -144,6 +145,12 @@ export class GuestStreams {
 
   owns(connId: string, streamId: unknown): boolean {
     return typeof streamId === 'string' && this.streams.get(streamId)?.connId === connId
+  }
+
+  /** Whether the guest holds control of its pane now: a stream it opened here controls. Its Chat message goes only
+   *  then, as its keys reach the pane only then (owner.ts `chatSend`, #5676). */
+  holds(connId: string): boolean {
+    return [...this.streams.values()].some((stream) => stream.connId === connId && stream.controls)
   }
 
   async frame(connId: string, guest: { agentId: string; name: string }, type: string, payload: Payload,
@@ -440,7 +447,7 @@ export class GuestStreams {
    *  reopen is still on its way. */
   private settle(connId: string, end: ControlEnd, by?: string): void {
     const guest = this.guests.get(connId)!
-    const controls = [...this.streams.values()].some((stream) => stream.connId === connId && stream.controls)
+    const controls = this.holds(connId)
     if (controls === guest.held || (!controls && guest.reopening)) return
     guest.held = controls
     this.deps.control(controls ? { connId, held: true } : { connId, held: false, end, ...(by === undefined ? {} : { by }) })
