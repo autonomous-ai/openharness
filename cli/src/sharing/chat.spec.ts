@@ -10,9 +10,15 @@ type Payload = Record<string, unknown>
 interface Raw { type: string; payload: Payload }
 interface FakeTurn { cursor: string | null; events: Raw[]; clipped?: true }
 
+/** The replay's closing event (engines/claude/normalize.ts, codex/normalizer.ts): the core leaves it on the newest page
+ *  alone, an empty session's too (engines/kit/history.ts `pagedHistory`). */
+const DONE: Raw = { type: 'done', payload: { result: 'success' } }
+const COMPACTED: Raw = { type: 'context_compact', payload: { message: 'Conversation compacted' } }
+
 /**
  * The owner's daemon as Share's chat line asks it: `session_get {sessionId, limit: 1, before?}` answered as the core
- * pages a transcript (lib/transcriptPages.ts), one turn a page, newest first. Each request moves [clock] on by [step].
+ * pages a transcript (lib/transcriptPages.ts), one turn a page, newest first, the newest ending in `DONE`. Each request
+ * moves [clock] on by [step].
  */
 class FakeDaemon implements ChatRequests {
   asked: Payload[] = []
@@ -32,10 +38,11 @@ class FakeDaemon implements ChatRequests {
     const before = payload.before as string | undefined
     const end = before === undefined ? turns.length : turns.findIndex((held) => held.cursor === before)
     if (end < 0) return { events: [], hasMore: false, oldestCursor: null, staleCursor: true }
+    const closing = before === undefined ? [DONE] : []
     // The core's empty window before a cursor still names that cursor (TranscriptPager.byRecord).
-    if (end === 0) return { events: [], hasMore: false, oldestCursor: before ?? null }
+    if (end === 0) return { events: closing, hasMore: false, oldestCursor: before ?? null }
     const newest = turns[end - 1]
-    return { events: newest.events, hasMore: end > 1, oldestCursor: newest.cursor, ...(newest.clipped ? { clipped: true } : {}) }
+    return { events: [...newest.events, ...closing], hasMore: end > 1, oldestCursor: newest.cursor, ...(newest.clipped ? { clipped: true } : {}) }
   }
 }
 
@@ -96,6 +103,18 @@ describe('a shared agent\'s chat page', () => {
     const empty = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', null) })
     expect(contents(empty)).toEqual(of('c1', 'c2', 'c3'))
     expect(empty.more).toBe(false)
+  })
+
+  it('reads every turn of a session that held none when the grant began, though its empty page named a cursor', async () => {
+    // A Codex rollout before its first turn: lines that replay to nothing, its page named by its start.
+    const s1: FakeTurn[] = [{ cursor: 'codex:0', events: [] }]
+    const daemon = new FakeDaemon({ s1 })
+    const at = await markOf(daemon, 's1')
+    expect(at).toEqual(mark('s1', null))
+    s1.push(turn('codex:2', 'answer codex:2'), turn('codex:5', 'answer codex:5'))
+    const page = await chatPage(daemon, { sessionId: 's1', mark: at! })
+    expect(contents(page)).toEqual(of('codex:2', 'codex:5'))
+    expect(page).toMatchObject({ before: 'codex:2', more: false })
   })
 
   it('shows nothing of a session whose engine gives no cursor', async () => {
@@ -229,6 +248,27 @@ describe('one turn of history', () => {
     expect(await turnBefore(answering({ hasMore: false, oldestCursor: null }), 's1')).toBeNull()
   })
 
+  it('is none for a session that holds no turn yet: its newest page holds only what is outside any turn', async () => {
+    // A Claude Code session just after `/clear`, as the owner's daemon answers it (#5676, end to end step 12).
+    expect(await turnBefore(answering({ events: [DONE], oldestCursor: null, hasMore: false }), 's1')).toBeNull()
+    expect(await turnBefore(answering({ events: [COMPACTED, DONE], oldestCursor: null, hasMore: false }), 's1')).toBeNull()
+    // A Codex rollout before its first turn names its start.
+    expect(await turnBefore(answering({ events: [DONE], oldestCursor: 'codex:0', hasMore: false }), 's1')).toBeNull()
+  })
+
+  it('is a turn while its page holds anything of one, or turns lie before it: one with no cursor stays without', async () => {
+    // A turn a guest sees nothing of is a turn all the same: taken for the session's start, it would make a mark from
+    // which the guest reads it once the engine gives cursors.
+    for (const first of [{ type: 'user_message', payload: { content: 'hi' } }, { type: 'thinking_delta', payload: { content: 'hm' } },
+      { type: 'subagent_finished', payload: { id: 't1', status: 'completed' } }]) {
+      expect(await turnBefore(answering({ events: [first, DONE], hasMore: false, oldestCursor: null }), 's1')).toBe(NO_CURSOR)
+    }
+    expect(await turnBefore(answering({ events: [DONE], hasMore: true, oldestCursor: null }), 's1')).toBe(NO_CURSOR)
+    expect(await turnBefore(answering({ events: [DONE], hasMore: true, oldestCursor: 'c4' }), 's1')).toEqual({ cursor: 'c4', events: [], hasMore: true })
+    expect(await turnBefore(answering({ events: [COMPACTED], hasMore: true, oldestCursor: 'mid-turn', clipped: true }), 's1'))
+      .toEqual({ cursor: 'mid-turn', events: [], hasMore: true, cut: true })
+  })
+
   it('is a turn with no events when turns lie before it: never taken for the session\'s start', async () => {
     expect(await turnBefore(answering({ events: [], hasMore: true, oldestCursor: 'c4' }), 's1')).toEqual({ cursor: 'c4', events: [], hasMore: true })
     expect(await turnBefore(answering({ events: [], hasMore: true, oldestCursor: null }), 's1')).toBe(NO_CURSOR)
@@ -271,6 +311,13 @@ describe('the grant\'s mark', () => {
     expect(await markOf(daemon, 's2')).toBeNull()
     s1.push(turn('c3', 'answer c3'))
     expect(await markOf(daemon, 's1')).toEqual({ sessionId: 's1', cursor: 'c3' })
+  })
+
+  it('is the session\'s start, for the owner to save, while the session holds no turn yet, cursor or none', async () => {
+    // As a session just after `/clear` is answered (#5676). With no mark saved, the next pass would take the session's
+    // first turn after the grant for the mark's own, which a guest never sees.
+    expect(await markOf(answering({ events: [DONE], oldestCursor: null, hasMore: false }), 's1')).toEqual(mark('s1', null))
+    expect(await markOf(answering({ events: [DONE], oldestCursor: 'codex:0', hasMore: false }), 's1')).toEqual(mark('s1', null))
   })
 
   it('is taken at a turn with nothing to show yet, not at the session\'s start', async () => {

@@ -10,10 +10,14 @@ type Payload = Record<string, unknown>
 interface Raw { type: string; payload: Payload }
 interface FakeTurn { cursor: string | null; events: Raw[]; clipped?: true }
 
+/** The replay's closing event (engines/claude/normalize.ts, codex/normalizer.ts): the core leaves it on the newest page
+ *  alone, an empty session's too (engines/kit/history.ts `pagedHistory`). */
+const DONE: Raw = { type: 'done', payload: { result: 'success' } }
+
 /**
  * Share's chat lines to the owner's daemon: `session_get {limit: 1, before?}` answered as the core pages a transcript
- * (lib/transcriptPages.ts), one turn a page, newest first; a watch, an unwatch and a message taken. A held daemon
- * answers only when let go; a failing one as a lost line does.
+ * (lib/transcriptPages.ts), one turn a page, newest first, the newest ending in `DONE`; a watch, an unwatch and a
+ * message taken. A held daemon answers only when let go; a failing one as a lost line does.
  */
 class FakeLinks {
   asked: Payload[] = []
@@ -45,9 +49,10 @@ class FakeLinks {
     const before = payload.before as string | undefined
     const end = before === undefined ? turns.length : turns.findIndex((held) => held.cursor === before)
     if (end < 0) return { events: [], hasMore: false, oldestCursor: null, staleCursor: true }
-    if (end === 0) return { events: [], hasMore: false, oldestCursor: before ?? null }
+    const closing = before === undefined ? [DONE] : []
+    if (end === 0) return { events: closing, hasMore: false, oldestCursor: before ?? null }
     const newest = turns[end - 1]
-    return { events: [...newest.events], hasMore: end > 1, oldestCursor: newest.cursor, ...(newest.clipped ? { clipped: true } : {}) }
+    return { events: [...newest.events, ...closing], hasMore: end > 1, oldestCursor: newest.cursor, ...(newest.clipped ? { clipped: true } : {}) }
   }
   /** A post's line opens at once, and asks [still] as the real one does. */
   async post(type: string, payload: Payload, still?: () => boolean): Promise<Posted> {
@@ -513,6 +518,33 @@ describe('following a shared agent live', () => {
     expect(t.pushes('g1')).toEqual([['turn_started', ...of('c1')], [...of('c2'), 'turn_ended']])
   })
 
+  it('pushes the words of a later session\'s turn to a guest who opened Chat while it was empty, and reads it none', async () => {
+    // After a `/clear`: the new session is live only, and the first read after its turn ended holds all of it (#5676,
+    // end to end step 12, where the guest got the turn's end alone).
+    const s1 = turns('c', 2)
+    const s2: FakeTurn[] = []
+    const t = setup({ s1, s2 }, { a1: 's2' })
+    const m = mark('s1', 'c1')
+    expect(await t.chat.read('g1', 'a1', m)).toEqual({ events: [], more: false })
+    s2.push(turn('d1', 'answer d1'))
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    await quiet()
+    expect(t.pushes('g1')).toEqual([[...of('d1'), 'turn_ended']])
+    expect(await t.chat.read('g1', 'a1', m)).toEqual({ events: [], more: false })
+
+    // It follows on from there: its next turn is pushed once.
+    s2.push(turn('d2'))
+    t.chat.heard('a1', 'agent_activity', working)
+    await settle()
+    say(s2[1], 'answer d2')
+    await nextSecond()
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    await quiet()
+    expect(t.pushes('g1')).toEqual([[...of('d1'), 'turn_ended'], ['turn_started', 'ask d2'], ['answer d2', 'turn_ended']])
+  })
+
   it('pushes nothing, not even a turn\'s start, for a session whose newest turn has no cursor', async () => {
     const s1 = [turn(null, 'hello')]
     const t = setup({ s1 })
@@ -655,6 +687,27 @@ describe('following a shared agent live', () => {
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started'], ['turn_ended'], ['turn_started'], [...of('c2'), 'turn_ended']])
+  })
+
+  it('shows a mark that found no session nothing of the first turn of a session bound but empty at its read', async () => {
+    // Bound means Codex's first turn has started: what it writes may have begun before the grant, so the session's
+    // start is never this mark, only the first turn written there (leader, 2026-12-18).
+    const s1: FakeTurn[] = []
+    const fenced: ChatMark[] = []
+    const t = setup({ s1 }, { a1: 's1' }, undefined, { saveSessionMark: (_agentId, fence) => { fenced.push(fence) } })
+    const m = mark(null, null)
+    expect(await t.chat.read('g1', 'a1', m)).toEqual({ events: [], more: false })
+    expect(fenced).toEqual([])
+    s1.push(turn('c1', 'reply to a prompt from before the grant'))
+    t.chat.heard('a1', 'agent_activity', working)
+    await settle()
+    s1.push(turn('c2', 'answer c2'))
+    await nextSecond()
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c2'), 'turn_ended']])
+    expect(fenced).toEqual([mark('s1', 'c1')])
+    expect(contents(await t.chat.read('g1', 'a1', m))).toEqual(of('c2'))
   })
 
   it('pushes a guest nothing until its read says where it joined, and only what came after', async () => {
