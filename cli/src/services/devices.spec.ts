@@ -84,6 +84,8 @@ import type { VscodeEditor, VscodeExtensionDeps } from '../devices/vscodeExtensi
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import { STOP_HOOK_GRACE_MS } from '../core/turns/turnHooks.js'
 import type { FleetEvent } from '../cable/machineFleet.js'
+import { DeviceFleet } from '../device/deviceFleet.js'
+import type { DeviceFrame, DeviceLink, Undelivered } from '../device/deviceLink.js'
 import * as engineHomes from '../lib/engineHomes.js'
 import { claudeProjectsRoots, codexHomeRoots } from '../lib/engineHomes.js'
 import { CLAUDE_TRUST_PROMPT } from '../lib/__fixtures__/takeoverScreens.js'
@@ -33283,6 +33285,14 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     asked: Asked[]
     /** What its lane does with a request, [go] being its one delivery; delivered once unless a spec says. */
     way: (ask: Asked, go: () => Promise<LaneAnswer>) => Promise<LaneAnswer>
+    /** A card of its core: to its own devices, and to the other computer's while a dial there watches it. */
+    card(frame: Record<string, unknown>): void
+    /** What the way there does with the card of a turn's end, [go] being its arrival: after its row's post unless a spec
+     *  says. What its turn told as it worked came long before. */
+    crossing: (go: () => void) => void
+    /** The other computer's card, or words to its agent that may be lost, as its fleet hears them (device/deviceFleet.ts). */
+    hears: (frame: DeviceFrame) => void
+    undelivered: (what: Undelivered) => void
     started: ReturnType<typeof start>
     listener: ReturnType<typeof fakeListener>
     host: CableHostWiring
@@ -33332,8 +33342,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
 
   /** The steps of a stopped turn (#5545): the engine of that computer's [n]th agent left its pane mid-turn, and the pane
    *  closed. */
-  const stopTurn = (side: Side, n = 1) => side.started.port.card({ type: 'agent_deleted', payload: { agentId: agentOf(side, n), stoppedIn: shellOf(side, n) } })
-  const closePlace = (side: Side, n = 1) => side.started.port.card({ type: 'agent_deleted', payload: { agentId: shellOf(side, n) } })
+  const stopTurn = (side: Side, n = 1) => side.card({ type: 'agent_deleted', payload: { agentId: agentOf(side, n), stoppedIn: shellOf(side, n) } })
+  const closePlace = (side: Side, n = 1) => side.card({ type: 'agent_deleted', payload: { agentId: shellOf(side, n) } })
 
   const ends: Array<() => Promise<void>> = []
   // Before the file's own, which takes the data folder and the fake clock away.
@@ -33390,7 +33400,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         },
       })
       const way: Side['way'] = (_ask, go) => go()
-      return { machineId, core, folder: own, logs: [], asked: [], way } as unknown as Side
+      const crossing: Side['crossing'] = (go) => { setTimeout(go, 100) }
+      return { machineId, core, folder: own, logs: [], asked: [], way, crossing } as unknown as Side
     }
     const a = computer(A)
     const b = computer(B)
@@ -33421,13 +33432,27 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           return typeof answer.error === 'string' ? { ok: false, error: answer.error } : { ok: true, answer }
         })
       }) as never
+      const link = {
+        onFrame: (hears: Side['hears']) => { side.hears = hears },
+        onUndelivered: (undelivered: Side['undelivered']) => { side.undelivered = undelivered },
+        onAlive: () => {}, onGone: () => {},
+      } as unknown as DeviceLink
+      new DeviceFleet({ list: side.fleet.deps.machines, link, hasPeerLink: () => true, log: () => {} }).onEvent((event) => side.fleet.events!(event))
+      side.card = (frame) => {
+        started.port.card(frame)
+        const to = other(side)
+        if (!(to.cable as unknown as { connected: boolean }).connected) return
+        const go = () => to.hears(structuredClone({ ...frame, machineId: side.machineId }) as DeviceFrame)
+        if ((frame.payload as Payload).kind === 'processing') go()
+        else side.crossing(go)
+      }
       started.port.swarms(null)
       await side.fleet.deps.machines.refresh()
     }
     const lists = async () => { for (const side of [a, b]) await side.fleet.deps.machines.refresh() }
     const plug: Pair['plug'] = async (on, hellos) => {
       connected(on, hellos.length > 0)
-      return dialsOn(on, hellos, ends)
+      return dialsOn(on, hellos, ends, ['summary', 'turnDone', 'turnError'])
     }
     const unplug: Pair['unplug'] = async (on, dials) => {
       for (const dial of dials) await dial.pull()
@@ -33455,18 +33480,30 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
 
   /** The fields parity compares, of a needs frame's row: all but its id, agent, names, place and age. */
   const twin = ({ kind, act, text, opts, ring, take }: Item) => ({ kind, act, text, opts, ring, take })
-  type Seen = Record<'pro' | 'round', Array<ReturnType<typeof twin>>>
+  /** What a dial is told beside its rows: each card and its end, all but whose it is. */
+  const CARDS: readonly unknown[] = ['turn.error', 'summary', 'question', 'question.close', 'notif.seen']
+  const cardsOf = (heard: Dial['heard']) => heard.filter(({ t }) => CARDS.includes(t))
+    .map(({ agentId: _agent, name: _name, engine: _engine, machine: _machine, seq: _seq, ...card }) => card)
+  /** A dial's last rows after a step, by twin, and what that step told it: its cards, and how many rows it rang. */
+  interface Told { rows: Array<ReturnType<typeof twin>>; cards: Payload[]; rings: number }
+  type Seen = Record<'pro' | 'round', Told>
+  const rowsOf = (seen: readonly Seen[]) => seen.map(({ pro }) => pro.rows)
   type Step = (p: Pair, on: Side) => unknown
-  /** Runs [steps] on a fresh pair, once with the need made on A and once on B. Gives A's two dials' last rows, by twin,
-   *  after each step. */
+  /** Runs [steps] on a fresh pair, once with the need made on A and once on B. Gives what A's two dials were told by each
+   *  step. */
   const parity = async (steps: readonly Step[], over?: Over): Promise<{ local: Seen[]; remote: Seen[] }> => {
     const run = async (which: 'a' | 'b') => {
       const p = await pair({ over })
       const after: Seen[] = []
       for (const step of steps) {
+        const before = [p.pro, p.round].map(({ heard }) => heard.length)
         await step(p, p[which])
         await settle()
-        after.push({ pro: rowsOn(p.pro).map(twin), round: rowsOn(p.round).map(twin) })
+        const [pro, round] = [p.pro, p.round].map((dial, n): Told => {
+          const heard = dial.heard.slice(before[n])
+          return { rows: rowsOn(dial).map(twin), cards: cardsOf(heard), rings: ringsOn({ ...dial, heard }) }
+        })
+        after.push({ pro, round })
       }
       await p.stop()
       return after
@@ -33490,8 +33527,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     const madeAgain: Step = (_p, on) => stopTurn(on, 2)
     const closed: Step = (_p, on) => closePlace(on, 2)
     const { local, remote } = await parity([made, ignoredOnPro, madeAgain, closed])
-    expect(local[0].pro).toEqual([expect.objectContaining({ kind: 'pane', act: '', text: STOPPED_LINE, ring: true })])
-    expect(local.map(({ pro }) => pro.length)).toEqual([1, 0, 1, 0])
+    expect(local[0].pro.rows).toEqual([expect.objectContaining({ kind: 'pane', act: '', text: STOPPED_LINE, ring: true })])
+    expect(rowsOf(local).map((rows) => rows.length)).toEqual([1, 0, 1, 0])
     expect(remote).toEqual(local)
   })
 
@@ -33499,13 +33536,13 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   it('a dialog in a Harness pane: made, ignored on the Pro and closed, made by another agent and closed, as if its agent ran on A', async () => {
     const DIALOGS = ['account', 'trust'] as const
     const dialogIn = (n: 1 | 2): Step => (_p, on) =>
-      on.started.port.card({ type: 'commander_question', agentId: agentOf(on, n), payload: { requestId: `d_${n}`, questions: [], dialog: DIALOGS[n - 1] } })
+      on.card({ type: 'commander_question', agentId: agentOf(on, n), payload: { requestId: `d_${n}`, questions: [], dialog: DIALOGS[n - 1] } })
     const closed = (n: 1 | 2): Step => (_p, on) =>
-      on.started.port.card({ type: 'commander_question_close', agentId: agentOf(on, n), payload: { requestId: `d_${n}` } })
+      on.card({ type: 'commander_question_close', agentId: agentOf(on, n), payload: { requestId: `d_${n}` } })
     // What the core says as a dial comes is quiet for 5 s (needs.ts PANE_SETTLE_MS).
     const settled: Step = () => vi.advanceTimersByTimeAsync(5_000)
     const { local, remote } = await parity([settled, dialogIn(1), ignoredOnPro, closed(1), dialogIn(2), closed(2)])
-    expect(local.map(({ pro }) => pro)).toEqual([[],
+    expect(rowsOf(local)).toEqual([[],
       [expect.objectContaining({ kind: 'pane', act: '', text: 'Choose a Claude account', ring: true })], [], [],
       [expect.objectContaining({ kind: 'pane', act: '', text: 'Trust this folder?', ring: true })], []])
     expect(remote).toEqual(local)
@@ -33523,7 +33560,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       engine: 'claude', sessionId: 'sess-1', event: 'session-start', cwd: '/work/api', callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: {},
     })
     const { local, remote } = await parity([made, closed], (machineId) => ({ dialogs: (reads[machineId] = fakeReads()).reads }))
-    expect(local.map(({ pro }) => pro)).toEqual([[expect.objectContaining({ kind: 'pane', act: '', text: TRUST, ring: true })], []])
+    expect(rowsOf(local)).toEqual([[expect.objectContaining({ kind: 'pane', act: '', text: TRUST, ring: true })], []])
     expect(remote).toEqual(local)
   })
 
@@ -33534,7 +33571,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     // With no reset time, whose line would be this machine's zone's.
     const USAGE = QUOTA_CASES.find((c) => c.row === 'Codex no time')!.text
     const speaks: Over = () => ({ transcribe: async () => WORDS })
-    const ofAgent = (side: Side, n: number, payload: Payload) => side.started.port.card({ type: 'commander_event', agentId: agentOf(side, n), payload })
+    const ofAgent = (side: Side, n: number, payload: Payload) => side.card({ type: 'commander_event', agentId: agentOf(side, n), payload })
     const reported = (side: Side, n: number, kind: 'weekly' | 'credits' = 'weekly') =>
       side.listener.quota({ engine: 'claude', sessionId: `s-${side.machineId}-${n}`, kind })
     const codexFailed = (side: Side, n: number) => {
@@ -33564,15 +33601,198 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         const nextTurn: Step = (_p, on) => turnStarts(on, third)
         const { local, remote } = await parity([made(first), repliedOnPro, made(second), ignoredOnPro, made(third), nextTurn], speaks)
         const row = [expect.objectContaining({ kind: 'pane', act: 'v', text: 'Usage limit reached', ring: true })]
-        expect(local.map(({ pro }) => pro)).toEqual([row, [], row, [], row, []])
+        expect(rowsOf(local)).toEqual([row, [], row, [], row, []])
         expect(remote).toEqual(local)
       })
 
     it('a stop past its computer\'s notify limits comes quiet, as if its agent ran on A', async () => {
       const made = (kind: 'weekly' | 'credits'): Step => (_p, on) => reported(on, 1, kind)
       const { local, remote } = await parity([made('weekly'), made('credits')])
-      expect(local.map(({ pro }) => pro.map(({ text, ring }) => [text, ring]))).toEqual([[['Usage limit reached', true]], [['Out of credits', undefined]]])
+      expect(rowsOf(local).map((rows) => rows.map(({ text, ring }) => [text, ring]))).toEqual([[['Usage limit reached', true]], [['Out of credits', undefined]]])
       expect(remote).toEqual(local)
+    })
+
+    // One stop reaches A twice: its row, by B's post, and its turn's end, a card of the fleet's. They are one need there, as
+    // the row and the card of one computer's agent are (#5343): one entry and one ring, in either order.
+    describe('beside its turn\'s card', () => {
+      const { needs: _needs, ...OLDER } = ROUND
+      const LIMIT = 'Usage limit reached'
+      const atOnce: Side['crossing'] = (go) => go()
+      const works = (side: Side, n: number) => ofAgent(side, n, { kind: 'processing', text: 'Working' })
+      /** A Claude Code's turn in a pane that stopped on its limit ends as an ordinary one. */
+      const ends = (side: Side, n: number) => {
+        ofAgent(side, n, { kind: 'done', text: 'done' })
+        ofAgent(side, n, { kind: 'summary', text: 'done', recap: 'Claude stopped.', tier: 'alert' })
+      }
+      const failed = (side: Side, n: number, text = 'The server is overloaded') => ofAgent(side, n, { kind: 'error', text })
+      /** The sounds that dial made for what [heard] holds: a failed turn, an end told as news, a row's ring. */
+      const sounds = (heard: Dial['heard']) => [
+        ...heard.filter(({ t, tier }) => t === 'turn.error' || (t === 'summary' && tier === 'alert')).map(({ t }) => t),
+        ...heard.filter(({ t }) => t === 'needs').flatMap(({ items }) => items as Item[]).filter(({ ring }) => ring).map(() => 'row'),
+      ]
+      const errorsOn = (dial: Dial) => cardsOf(dial.heard).filter(({ t }) => t === 'turn.error').map(({ message }) => message)
+
+      it.each<[string, 'you' | 'full', boolean, string]>([
+        ['its row first, in Needs you', 'you', true, 'row'], ['its card first, in Needs you', 'you', false, 'row'],
+        ['its row first, in All', 'full', true, 'row'], ['its card first, in All', 'full', false, 'summary'],
+      ])('Claude Code, %s: one entry and one ring, as if its agent ran on A', async (_, mode, rowFirst, sound) => {
+        const heard: Dial['heard'][] = []
+        const steps: Step[] = [
+          (p) => p.a.listener.notify(mode),
+          (_p, on) => works(on, 1),
+          (_p, on) => rowFirst ? reported(on, 1) : ends(on, 1),
+          (_p, on) => rowFirst ? ends(on, 1) : reported(on, 1),
+          (p) => { heard.push(p.pro.heard, p.round.heard) },
+        ]
+        const { local, remote } = await parity(steps)
+        expect(heard.map(sounds)).toEqual([[sound], [sound], [sound], [sound]])
+        expect(rowsOf(local).at(-1)).toEqual([expect.objectContaining({ kind: 'pane', act: 'v', text: LIMIT })])
+        expect(remote).toEqual(local)
+      })
+
+      it('Codex, its card first: it rang, and the row takes its place with no ring of its own', async () => {
+        const p = await pair()
+        p.b.crossing = atOnce
+        codexFailed(p.b, 7)
+        await settle()
+        for (const dial of [p.pro, p.round]) {
+          expect(sounds(dial.heard)).toEqual(['turn.error'])
+          // The card's news goes as the row comes: one entry.
+          expect(cardsOf(dial.heard).map(({ t }) => t)).toEqual(['turn.error', 'notif.seen'])
+          expect(onlyRow(dial)).toMatchObject({ kind: 'pane', act: 'v', text: LIMIT, take: true })
+        }
+        expect(p.a.host.newsKept!(agentOf(p.b, 7))).toBe(false)
+      })
+
+      it('a row past its computer\'s notify limits stays quiet, and stands for its turn\'s card as if its agent ran on A', async () => {
+        const stop = (kind: 'weekly' | 'credits', rowFirst: boolean): Step => (_p, on) => {
+          works(on, 1)
+          if (rowFirst) reported(on, 1, kind)
+          ends(on, 1)
+          if (!rowFirst) reported(on, 1, kind)
+        }
+        const next: Step = (_p, on) => turnStarts(on, 1)
+        const { local, remote } = await parity([stop('weekly', true), next, stop('credits', true), next, stop('weekly', false)])
+        expect(local.map(({ pro }) => pro.rings)).toEqual([1, 0, 0, 0, 0])
+        expect(rowsOf(local).at(-1)).toEqual([expect.objectContaining({ text: LIMIT })])
+        expect(remote).toEqual(local)
+      })
+
+      // A dial that says no `needs` has no row: it keeps what it is told today, once, in the row's words if that came first.
+      it.each<[string, boolean, string]>([
+        ['its row first, in the row\'s words', true, LIMIT], ['its card first, as the card says it', false, deviceErrorText(USAGE, 'codex')],
+      ])('a dial whose firmware is older than needs is told the failed turn once, %s', async (_, rowFirst, message) => {
+        const p = await pair({ dials: [PRO, OLDER] })
+        if (!rowFirst) p.b.crossing = atOnce
+        codexFailed(p.b, 7)
+        await settle()
+        expect(errorsOn(p.round)).toEqual([message])
+        expect(sounds(p.pro.heard)).toEqual([rowFirst ? 'row' : 'turn.error'])
+      })
+
+      it('its card past the window, or of another turn, agent or computer, is told as it is', async () => {
+        const p = await pair()
+        reported(p.b, 1)
+        await settle()
+        // Another agent's there.
+        works(p.b, 2)
+        failed(p.b, 2)
+        p.a.fleet.events!({ kind: 'error', machineId: 'machine-c', agentId: 'c1000000-0000-4000-8000-000000000001', text: 'A third computer\'s', recap: '' })
+        await settle()
+        expect(errorsOn(p.pro)).toEqual(['A third computer\'s', 'The server is overloaded'])
+        await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS)
+        failed(p.b, 1, 'Long after its row')
+        await settle()
+        // Its next turn's start closed the row of one made now.
+        reported(p.b, 3)
+        await settle()
+        turnStarts(p.b, 3)
+        works(p.b, 3)
+        failed(p.b, 3, 'Its next turn')
+        await settle()
+        expect(errorsOn(p.pro).slice(2)).toEqual(['Long after its row', 'Its next turn'])
+        expect(errorsOn(p.round)).toEqual(errorsOn(p.pro))
+      })
+
+      it('a row a sync brought is no news: a card after it is told as it is, and it leaves one before it', async () => {
+        const p = await pair({ dials: [] })
+        reported(p.b, 1)
+        await settle()
+        const [pro] = await p.plug(p.a, [PRO])
+        await settle()
+        expect(onlyRow(pro)).toMatchObject({ text: LIMIT })
+        works(p.b, 1)
+        failed(p.b, 1)
+        await settle()
+        expect(errorsOn(pro)).toEqual(['The server is overloaded'])
+        expect(cardsOf(pro.heard).filter(({ t }) => t === 'notif.seen')).toEqual([])
+      })
+
+      // No turn of its agent's ended: words of the person may be lost on the way there.
+      it('words to its agent that may not have arrived are told as they are, beside the row', async () => {
+        const p = await pair()
+        const lost = () => p.a.undelivered({ machineId: B, type: 'message', agentId: agentOf(p.b, 1) })
+        const WORDS_LOST = 'May not have reached Studio. Check before sending again.'
+        lost()
+        await settle()
+        reported(p.b, 1)
+        await settle()
+        lost()
+        await settle()
+        expect(errorsOn(p.pro)).toEqual([WORDS_LOST, WORDS_LOST])
+        expect(cardsOf(p.pro.heard).map(({ t }) => t)).toEqual(['turn.error', 'turn.error'])
+        expect(ringsOn(p.pro)).toBe(1)
+      })
+
+      // The ring the person heard, once.
+      const WAIT = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
+      const FAILED = { dial_ring_failed_remote: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 }
+      const ROW = { dial_remote_row_quota_shown: 1 }
+      const RANG = { ...ROW, dial_remote_row_quota_rang: 1 }
+      const claude = (rowFirst: boolean) => async (side: Side) => {
+        works(side, 1)
+        const both = [() => reported(side, 1), () => ends(side, 1)]
+        for (const one of rowFirst ? both : both.reverse()) {
+          one()
+          await settle()
+        }
+      }
+      const codex = (rowFirst: boolean) => (side: Side) => {
+        if (!rowFirst) side.crossing = atOnce
+        codexFailed(side, 7)
+      }
+      it.each<[string, 'you' | 'full', ReadonlyArray<Record<string, unknown>>, (side: Side) => unknown, Record<string, number>, Record<string, number>]>([
+        ['Codex, its row first', 'you', [PRO, OLDER], codex(true), WAIT, RANG],
+        ['Codex, its card first', 'you', [PRO, OLDER], codex(false), FAILED, ROW],
+        ['Claude Code, its row first', 'full', [PRO], claude(true), WAIT, RANG],
+        ['Claude Code, its card first, which rang', 'full', [PRO], claude(false), FAILED, ROW],
+        ['Claude Code, its card first, which is silent in Needs you', 'you', [PRO], claude(false), WAIT, RANG],
+        ['Codex, its row first, to a dial with no rows', 'you', [OLDER], codex(true), FAILED, ROW],
+        ['Codex, its card first, to a dial with no rows', 'you', [OLDER], codex(false), FAILED, ROW],
+        ['Claude Code, its row first, to a dial with no rows', 'you', [OLDER], claude(true), FAILED, ROW],
+      ])('counts one ring on A, the one heard, and none on B: %s', async (_, mode, dials, stop, ring, row) => {
+        const p = await pair({ dials })
+        p.a.listener.notify(mode)
+        await stop(p.b)
+        await settle()
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ring)
+        expect(await countsOf(p.a, 'dial_remote_row_')).toEqual(row)
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+      })
+
+      it('a quiet row names the kind of the ring its turn\'s card made, and counts none of its own', async () => {
+        const p = await pair()
+        reported(p.b, 1)
+        await settle()
+        turnStarts(p.b, 1)
+        works(p.b, 1)
+        failed(p.b, 1)
+        await settle()
+        reported(p.b, 1, 'credits')
+        await settle()
+        expect(ringsOn(p.pro)).toBe(1)
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual({ ...WAIT, ...FAILED, dial_ring_wait_remote_cleared_5s: 1 })
+      })
     })
 
     it('the words of a Reply on A reach its agent there once, though its answer is asked twice, and the row goes from both', async () => {
@@ -33633,6 +33853,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         stop(p.b, n)
         await settle()
         expect(onlyRow(p.pro)).toMatchObject({ ring: true })
+        // A heard the turn that stopped at work, as it does today.
+        told.splice(0)
         turnStarts(p.b, n)
         await settle()
         for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
@@ -33905,7 +34127,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   // Review Focus 2: the wire names an agent by its UUID alone.
   it('a row the wire refuses is left out, said once by its kind, and the others still go', async () => {
     const p = await pair()
-    p.b.started.port.card({ type: 'agent_deleted', payload: { agentId: agentOf(p.b, 1), stoppedIn: 'shell-1' } })
+    p.b.card({ type: 'agent_deleted', payload: { agentId: agentOf(p.b, 1), stoppedIn: 'shell-1' } })
     stopTurn(p.b, 2)
     await settle()
     stopTurn(p.b, 3)
@@ -33942,7 +34164,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   it('a question told again as a dial comes is quiet there, with the lane held long before it, and one asked as the lane takes over is new', async () => {
     const p = await pair()
     await vi.advanceTimersByTimeAsync(60_000)
-    const asked = (n: number) => p.b.started.port.card({ type: 'commander_question', agentId: agentOf(p.b, n), payload: { requestId: `r${n}`, questions: [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }] } })
+    const asked = (n: number) => p.b.card({ type: 'commander_question', agentId: agentOf(p.b, n), payload: { requestId: `r${n}`, questions: [{ key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }] } })
     const [own] = await p.plug(p.b, [PRO])
     asked(1)
     await settle()
@@ -34031,7 +34253,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     it('a dialog is counted by its row and its ring on A alone', async () => {
       const p = await pair()
       await vi.advanceTimersByTimeAsync(5_000)
-      p.b.started.port.card({ type: 'commander_question', agentId: agentOf(p.b, 1), payload: { requestId: 'd_1', questions: [], dialog: 'trust' } })
+      p.b.card({ type: 'commander_question', agentId: agentOf(p.b, 1), payload: { requestId: 'd_1', questions: [], dialog: 'trust' } })
       await settle()
       expect(said(p.b, '[device] dialog')).toEqual(['[device] dialog · trust · rang'])
       expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ dial_remote_row_dialog_shown: 1, dial_remote_row_dialog_rang: 1 })

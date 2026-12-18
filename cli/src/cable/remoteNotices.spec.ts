@@ -364,7 +364,7 @@ describe('RemoteNotices rows', () => {
 
   const S1: RemoteRow = {
     row: 'ra0000000', machineId: M1, id: 's00000001', kind: 'stopped', line: 'Stopped · Interrupted', where: 'Harness', act: '',
-    agentId: PANE.id, agent: PANE, sound: true, at: WALL,
+    agentId: PANE.id, agent: PANE, sound: true, at: WALL, made: 0,
   }
 
   it('shows each new row on a row id of its own, rung when it sounds and is not restored', () => {
@@ -386,6 +386,8 @@ describe('RemoteNotices rows', () => {
     // A restored row is shown and never rung.
     expect(remote.post(M2, rowPost(M2, [rowCard('s00000001')], { restored: true }))).toEqual({ taken: ['s00000001'], limited: [] })
     expect(rowChanges.at(-1)).toEqual({ added: [held({ row: 'ra0000002', machineId: M2, id: 's00000001' })], rang: [], changed: [], closed: [] })
+    // Nor was it made now: a quota stop's card after it is another turn's (devices.ts remoteQuotaNew).
+    expect(remote.remoteRow('ra0000002')).not.toHaveProperty('made')
   })
 
   // Review Focus 1: the lane asks again after E2EE_SESSION_GONE (fleet.ts laneAsk), so one post can come twice.
