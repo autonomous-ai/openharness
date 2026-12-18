@@ -1,6 +1,7 @@
 import { removeRegistryAgent } from '../testing/registryFixtures.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { link, lstat, mkdtemp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { readdirSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -27,6 +28,10 @@ vi.mock('node:fs/promises', async importOriginal => {
     }
     return handle
   } }
+})
+vi.mock('node:fs', async importOriginal => {
+  const real = await importOriginal<typeof import('node:fs')>()
+  return { ...real, readdirSync: vi.fn(real.readdirSync) }
 })
 vi.mock('./sqliteRead.js', () => ({ sqliteReadAll: vi.fn() }))
 let root: string
@@ -461,6 +466,32 @@ it('reads another harness\'s checkpoint once, however often each one\'s files ar
   expect(store.deletionFiles({ ...other, codexHome: null })).toHaveLength(3)
   for (const path of store.deletionFiles(row)) await rm(path)
   expect(store.deletionFiles(row)).toEqual([])
+})
+
+it('finds the files of a harness of any other engine by its one key, with no look at the folder', async () => {
+  const claude: RegisteredSession = { ...row, agentId: 'agent', engine: 'claude', codexHome: null, sessionId: '', transcriptPath: null }
+  await store.save(claude, { screen: 'unsent work' })
+  await earlierRelease({ ...row, agentId: 'another-agent' })
+  const read = vi.spyOn(secureState, 'readPrivateStateFile')
+  vi.mocked(readdirSync).mockClear()
+  expect(store.deletionFiles(claude)).toHaveLength(2)
+  expect(vi.mocked(readdirSync).mock.calls.filter(([path]) => path === directory)).toEqual([])
+  expect(read).toHaveBeenCalledOnce()
+})
+
+it('a checkpoint of the same harness as another engine is not a Codex\'s, and does not stop its purge', async () => {
+  const codex: RegisteredSession = { ...row, sessionId: '', transcriptPath: null }
+  await store.save({ ...codex, engine: 'terminal', codexHome: null }, { screen: 'a shell' })
+  expect(store.deletionFiles(codex)).toEqual([])
+})
+
+it('reads a checkpoint that cannot be read once, not at each purge', async () => {
+  const nobodys = `${'0'.repeat(64)}.json`
+  await earlierRelease(row)
+  await writeFile(join(directory, nobodys), '{incomplete', { mode: 0o600 })
+  const read = vi.spyOn(secureState, 'readPrivateStateFile')
+  for (let purge = 0; purge < 3; purge++) expect(store.deletionFiles(row)).toHaveLength(3)
+  expect(read.mock.calls.filter(([path]) => path.endsWith(nobodys))).toHaveLength(1)
 })
 
 it('refuses to purge a checkpoint of this harness it cannot read, or one that names another file', async () => {

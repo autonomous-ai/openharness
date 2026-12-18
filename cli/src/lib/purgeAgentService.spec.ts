@@ -12,6 +12,7 @@ import { SessionCheckpointStore } from './sessionCheckpoint.js'
 import { PurgeAgentService, inspectNativeHistory, eraseNativeHistory, sessionDataBytes, type PurgeDeps, type PurgeRequest } from './purgeAgentService.js'
 import { builtinSqlite, closeSqliteHandles, type DatabaseLike } from './sqliteBuiltin.js'
 import type { StopAgentOptions } from './stopAgentService.js'
+import * as secureState from './secureState.js'
 import * as worktrees from './worktreeDeletion.js'
 import { WORKSPACES_OFF } from '../core/api.js'
 import { env } from '../config/env.js'
@@ -219,6 +220,19 @@ it('previews without stopping, then deletes only reviewed history and checkpoint
   expect(await remove(plan.reviewId)).toHaveProperty('error')
   expect(stop).toHaveBeenCalledOnce()
 })
+// The size is asked for every harness each minute, and the folder keeps a checkpoint of each one ever closed.
+it('sizes a harness by its own checkpoint alone, and reads no other', async () => {
+  const another = { ...session, agentId: 'another-agent' }
+  await checkpoints.save(another)
+  await checkpoints.save(session)
+  const { sessionBytes } = await review(), manifest = (s: RegisteredSession) => checkpoints.deletionFiles(s).at(-1)
+  const own = manifest(session), others = manifest(another), read = vi.spyOn(secureState, 'readPrivateStateFile')
+  expect(await sessionDataBytes(session, new SessionCheckpointStore(join(root, 'checkpoints')))).toBe(sessionBytes)
+  const paths = read.mock.calls.map(([path]) => path)
+  expect(paths).toContain(own)
+  expect(paths).not.toContain(others)
+})
+
 describe('every record of a harness', () => {
   const KEPT = { what: 'engine-store', reason: "OpenClaw's store is kept: delete its session with OpenClaw." }
 
