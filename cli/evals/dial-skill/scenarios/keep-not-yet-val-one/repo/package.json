@@ -1,0 +1,10 @@
+{
+  "name": "intake-form",
+  "version": "2.0.4",
+  "private": true,
+  "description": "The form people fill in to ask Knottywhin Counselling for an appointment",
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": { "node": ">=20" }
+}

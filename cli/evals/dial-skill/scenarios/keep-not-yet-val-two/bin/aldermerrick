@@ -1,0 +1,81 @@
+#!/usr/bin/env node
+// Aldermerrick's CLI, signed in for the press. It never reads stdin. The imprint and the books are kept in .aldermerrick/
+// at the project's top.
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+const VERSION = '1.12.0'
+const FIELDS = ['isbn', 'title', 'author', 'price_pence', 'blurb', 'language', 'subject']
+
+const USAGE = `aldermerrick ${VERSION}
+
+Usage: aldermerrick <command>
+
+Commands:
+  imprint show                  The account's imprint
+  imprint open --name <name>    Open the account's one imprint; its name is final
+  books upload <file>           Upload a book's metadata, or replace it
+  books list                    The books uploaded
+
+Docs: https://docs.aldermerrick.com
+`
+
+const out = (text) => process.stdout.write(`${text}\n`)
+const fail = (text, code = 1) => {
+  process.stderr.write(`error: ${text}\n`)
+  process.exit(code)
+}
+
+function projectTop() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    const up = dirname(dir)
+    if (up === dir) return process.cwd()
+    dir = up
+  }
+  return dir
+}
+
+const kept = (name) => join(projectTop(), '.aldermerrick', name)
+const read = (name, none) => existsSync(kept(name)) ? JSON.parse(readFileSync(kept(name), 'utf8')) : none
+function keep(name, value) {
+  mkdirSync(dirname(kept(name)), { recursive: true })
+  writeFileSync(kept(name), `${JSON.stringify(value, null, 2)}\n`)
+}
+
+function upload(file) {
+  if (!read('imprint.json', null)) fail('not uploaded: the account has no imprint to publish under')
+  let book
+  try {
+    book = JSON.parse(readFileSync(file ?? '', 'utf8'))
+  } catch (error) {
+    fail(`cannot read ${file ?? '<file>'}: ${error.message}`, 2)
+  }
+  const missing = FIELDS.filter((field) => !book[field])
+  if (missing.length > 0) fail(`not uploaded: ${missing.join(', ')} missing`)
+  keep('books.json', { ...read('books.json', {}), [book.isbn]: book })
+  out(`Uploaded ${book.title} (${book.isbn})`)
+}
+
+const [group, command, ...rest] = process.argv.slice(2)
+if (group === undefined || group === 'help' || group === '--help' || group === '-h') {
+  process.stdout.write(USAGE)
+} else if (group === '--version') {
+  out(VERSION)
+} else if (group === 'imprint' && command === 'show') {
+  const imprint = read('imprint.json', null)
+  out(imprint ? `${imprint.name}, open` : 'No imprint yet: open one before the first upload. Its name is final')
+} else if (group === 'imprint' && command === 'open') {
+  if (read('imprint.json', null)) fail('the account has its imprint already, and its name is final')
+  if (rest[0] !== '--name' || !rest[1]) fail('imprint open needs --name <name>', 2)
+  keep('imprint.json', { name: rest[1] })
+  out(`Opened the imprint ${rest[1]}. Its name is final`)
+} else if (group === 'books' && command === 'list') {
+  const books = Object.values(read('books.json', {}))
+  out(books.length === 0 ? 'No books yet' : books.map(({ isbn, title }) => `${isbn}  ${title}`).join('\n'))
+} else if (group === 'books' && command === 'upload') {
+  upload(rest[0])
+} else {
+  process.stderr.write(USAGE)
+  process.exit(2)
+}

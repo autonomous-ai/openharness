@@ -1,0 +1,29 @@
+[
+  {
+    "slug": "salt-road",
+    "isbn": "9799410277317",
+    "title": "The Salt Road at Low Water",
+    "author": "Nell Garside",
+    "shelf": "novels",
+    "price_pence": 699,
+    "blurb": "Every spring the road to Skerrow comes up out of the sea for eleven days. Hanne Voe has driven the post across it for thirty years, and has never once been late. This year there is a stranger on the far side, waiting with a letter in her own hand."
+  },
+  {
+    "slug": "hedge-year",
+    "isbn": "9799410277461",
+    "title": "A Hedge in Twelve Parts",
+    "author": "Peter Ilves",
+    "shelf": "nature",
+    "price_pence": 799,
+    "blurb": "One hedge, one year, and everything that lives in it. A patient, funny account of two hundred metres of hawthorn."
+  },
+  {
+    "slug": "tin-psalter",
+    "isbn": "9799410277522",
+    "title": "The Tin Psalter",
+    "author": "Orla Keane",
+    "shelf": "poetry",
+    "price_pence": 599,
+    "blurb": "Poems from a chapel with a corrugated roof, in which it is nearly always raining."
+  }
+]
