@@ -271,18 +271,20 @@ describe('telling the other computers a starter stopped (#5693)', () => {
     expect(t.ask).toHaveBeenCalledTimes(1)
   })
 
-  it('tells no one when its starter runs again, or the core cannot say', async () => {
+  it('tells no one when its starter runs again, or the core cannot say, and says the second', async () => {
     started(NOW - MIN, 'lead', 'm-b', 'k1')
     // Its starter resumed while the notice was held for a process that was down.
     const back = setup([row('lead')])
     back.stopped('lead')
     await settle()
     expect(back.ask).not.toHaveBeenCalled()
+    expect(back.log).not.toHaveBeenCalled()
+    // What it started there then runs on: said, by kind.
     const blind = setup([], {}, { refresh: async () => false })
     blind.stopped('lead')
     await settle()
     expect(blind.ask).not.toHaveBeenCalled()
-    expect(blind.log).not.toHaveBeenCalled()
+    expect(lines(blind.log)).toEqual(['[agent-cleanup] told 0 other computers; the core did not say which harnesses live'])
   })
 
   it('asks 16 computers at most, from the newest 128 children, one at a time', async () => {
