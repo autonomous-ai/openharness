@@ -860,7 +860,7 @@ afterEach(() => {
 /** What cli.js carries for Claude Code's marketplace, cut to its own file. */
 const CLAUDE_PLUGIN: ClaudePluginFiles = { files: { '.claude-plugin/marketplace.json': '{"name":"openharness"}\n' }, executable: [] }
 
-function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers'] } = {}) {
+function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolean; testDialPort?: string; readUsage?: DevicesDeps['readUsage']; now?: () => number; decideTier?: DevicesDeps['decideTier'] | null; refresh?: DevicesDeps['refresh']; agentsRead?: DevicesDeps['agentsRead']; onFirstView?: DevicesDeps['onFirstView']; orca?: DevicesDeps['orca']; orcaReads?: DevicesDeps['orcaReads']; codex?: DevicesDeps['codex']; herdr?: DevicesDeps['herdr']; hc?: DevicesDeps['hc']; cmux?: DevicesDeps['cmux'] | null; cmuxEvents?: DevicesDeps['cmuxEvents']; opencode?: DevicesDeps['opencode']; claudeAppStore?: DevicesDeps['claudeAppStore']; codexAppThreads?: DevicesDeps['codexAppThreads'] | null; bundleId?: DevicesDeps['bundleId'] | null; storePackageFolder?: DevicesDeps['storePackageFolder']; listen?: DevicesDeps['listen']; tty?: DevicesDeps['tty']; tabProcess?: DevicesDeps['tabProcess']; ttyReaders?: DevicesDeps['ttyReaders']; claude?: DevicesDeps['claude'] | null; codexFound?: DevicesDeps['codexFound'] | null; claudePlugin?: DevicesDeps['claudePlugin'] | null; orcaHomes?: ReturnType<typeof fakeOrcaHomes> | null; vscodeExtension?: DevicesDeps['vscodeExtension'] | null; cursorExtension?: DevicesDeps['cursorExtension'] | null; orcaPlugin?: DevicesDeps['orcaPlugin'] | null; claudeFullscreen?: null; claudeManagedSettings?: string; raise?: DevicesDeps['raise'] | null; windowsRaise?: DevicesDeps['windowsRaise'] | null; transcribe?: DevicesDeps['transcribe']; watchStore?: DevicesDeps['watchStore']; rexReads?: DevicesDeps['rexReads']; rex?: DevicesDeps['rex']; dialogs?: DevicesDeps['dialogs']; peers?: DevicesDeps['peers']; log?: DevicesDeps['log'] } = {}) {
   const core = over.core ?? fakeCore({ dataDir })
   const apps = over.orca ?? orca
   // None, and no read under way, unless the spec gives its own; null leaves the devices to read this computer's.
@@ -907,7 +907,7 @@ function start(over: { core?: CoreApi; faults?: string[]; cableDisabled?: boolea
     storePackageFolder: over.storePackageFolder ?? (async () => null),
     decideTier: over.decideTier === null ? undefined : over.decideTier ?? (async () => ({ tier: 'alert', by: 'test', detail: '', ms: 0 })),
     faults: new Set(over.faults ?? []),
-    log: (line) => { logs.push(line) },
+    log: over.log ?? ((line) => { logs.push(line) }),
     onExit,
     onCoreGone: (run) => { gone.push(run) },
     onCoreConnected: (run) => { connected.push(run) },
@@ -985,6 +985,77 @@ const turnTo = (agentId: string): void => {
   const host = seen.dial as unknown as DaemonCableHost
   host.focus(agentId)
   host.turned()
+}
+
+/** `voice`: a whole recording, begun as given. */
+interface Dial {
+  say(message: Record<string, unknown>): void
+  voice(begin: Record<string, unknown>): void
+  heard: Array<Record<string, unknown>>
+  /** Its cable is pulled. */
+  pull(): Promise<void>
+}
+/** Dials on cable sessions of their own on the devices [on] holds, as the fleet keeps one a dial: what the devices tell the
+ *  fleet of questions, drawers and rows reaches every one, and [also] what they tell of turns' ends. On the clock the
+ *  session's frames read, so no spec gives the devices another. Each one's end goes to [ends] as it opens. */
+const dialsOn = async (
+  on: Pick<typeof seen, 'dial' | 'cable'>, hellos: ReadonlyArray<Record<string, unknown>>, ends: Array<() => Promise<void>>,
+  also: ReadonlyArray<'summary' | 'turnDone' | 'turnError'> = [],
+): Promise<Dial[]> => {
+  const { dial, cable } = on
+  const sessions: CableSession[] = []
+  for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', 'stoppedMidTurn', ...also] as const) {
+    const fake = cable as unknown as Record<string, (...args: unknown[]) => Promise<void>>
+    const record = fake[name].bind(fake)
+    fake[name] = async (...args) => {
+      await record(...args)
+      await Promise.all(sessions.map((session) => (session[name] as (...given: unknown[]) => Promise<void>).apply(session, args)))
+    }
+  }
+  const dials: Dial[] = []
+  for (const [n, hello] of hellos.entries()) {
+    const heard: Dial['heard'] = []
+    let feed = (_bytes: Buffer): void => {}
+    const say: Dial['say'] = (message) =>
+      feed(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
+    const dialLog = new DialLog(join(dataDir, `dial-${n}`))
+    const session = new CableSession(dial as unknown as DaemonCableHost, dialLog, async (onData) => {
+      const decoder = new CableDecoder()
+      feed = onData
+      return {
+        path: `/dev/dial-${n}`,
+        isOpen: true,
+        write: async (bytes) => decoder.feed(Buffer.from(bytes), ({ type, payload }) => {
+          if (type !== CableType.Json) return
+          const message = JSON.parse(Buffer.from(payload).toString('utf8')) as Record<string, unknown>
+          heard.push(message)
+          // A dial that says nothing for long has its port opened again.
+          if (message.t === 'ping') say({ t: 'pong' })
+        }),
+        close: async () => {},
+      }
+    })
+    ends.push(async () => {
+      await session.stop()
+      await dialLog.flush()
+    })
+    session.start()
+    await vi.advanceTimersByTimeAsync(0)
+    if ('needs' in hello) (cable as unknown as { needs: boolean }).needs = true
+    say({ t: 'hello', mac: `aa:0${n}`, ...hello })
+    await eventually(() => expect(heard.some(({ t }) => t === 'notif.replace')).toBe(true))
+    sessions.push(session)
+    let uploads = 0
+    const voice: Dial['voice'] = (begin) => {
+      const uploadId = `u${++uploads}`
+      say({ t: 'voice.begin', uploadId, ...begin })
+      for (const pcm of heardClip()) feed(Buffer.from(encodeCableFrame(CableType.Pcm, pcm)))
+      say({ t: 'voice.end', uploadId })
+    }
+    dials.push({ say, voice, heard, pull: () => session.stop() })
+  }
+  await vi.advanceTimersByTimeAsync(0)
+  return dials
 }
 
 /** What a press on that card answers, as its recording begins. */
@@ -12070,79 +12141,14 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       await vi.advanceTimersByTimeAsync(3_000)
     }
 
-    /** `voice`: a whole recording, begun as given. */
-    interface Dial {
-      say(message: Record<string, unknown>): void
-      voice(begin: Record<string, unknown>): void
-      heard: Array<Record<string, unknown>>
-      /** Its cable is pulled. */
-      pull(): Promise<void>
-    }
     const ROUND = { product: 'harness', proto: 3, fw: '0.1.6', appFilter: 'v1', questionTier: 'v1' }
     const NEEDS = { ...ROUND, needs: 'v1' }
     const POD = { product: 'harness', proto: 3, fw: '0.1.16', board: 'pro', swarms: 'members-v1', appFilter: 'v1' }
-    /** Dials on cable sessions of their own, as the fleet keeps one a dial: what the devices tell the fleet of questions,
-     *  drawers and rows reaches every one, and [also] what they tell of turns' ends. On the clock the session's frames read, so
-     *  no spec gives the devices another. */
-    const plugged = async (
-      hellos: ReadonlyArray<Record<string, unknown>>, run: (dials: Dial[]) => Promise<void>,
-      also: ReadonlyArray<'summary' | 'turnDone' | 'turnError'> = [],
-    ) => {
-      const sessions: CableSession[] = []
+    /** Dials on these devices while [run] does. */
+    const plugged = async (hellos: ReadonlyArray<Record<string, unknown>>, run: (dials: Dial[]) => Promise<void>, also: Parameters<typeof dialsOn>[3] = []) => {
       const ends: Array<() => Promise<void>> = []
-      for (const name of ['question', 'questionClose', 'hold', 'replaceNotifications', 'syncNeeds', 'quotaReplaced', 'stoppedMidTurn', ...also] as const) {
-        const fake = seen.cable as unknown as Record<string, (...args: unknown[]) => Promise<void>>
-        const record = fake[name].bind(fake)
-        fake[name] = async (...args) => {
-          await record(...args)
-          await Promise.all(sessions.map((session) => (session[name] as (...given: unknown[]) => Promise<void>).apply(session, args)))
-        }
-      }
       try {
-        const dials: Dial[] = []
-        for (const [n, hello] of hellos.entries()) {
-          const heard: Dial['heard'] = []
-          let feed = (_bytes: Buffer): void => {}
-          const say: Dial['say'] = (message) =>
-            feed(Buffer.from(encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify(message), 'utf8'))))
-          const dialLog = new DialLog(join(dataDir, `dial-${n}`))
-          const session = new CableSession(host(), dialLog, async (onData) => {
-            const decoder = new CableDecoder()
-            feed = onData
-            return {
-              path: `/dev/dial-${n}`,
-              isOpen: true,
-              write: async (bytes) => decoder.feed(Buffer.from(bytes), ({ type, payload }) => {
-                if (type !== CableType.Json) return
-                const message = JSON.parse(Buffer.from(payload).toString('utf8')) as Record<string, unknown>
-                heard.push(message)
-                // A dial that says nothing for long has its port opened again.
-                if (message.t === 'ping') say({ t: 'pong' })
-              }),
-              close: async () => {},
-            }
-          })
-          ends.push(async () => {
-            await session.stop()
-            await dialLog.flush()
-          })
-          session.start()
-          await vi.advanceTimersByTimeAsync(0)
-          if ('needs' in hello) cable().needs = true
-          say({ t: 'hello', mac: `aa:0${n}`, ...hello })
-          await eventually(() => expect(heard.some(({ t }) => t === 'notif.replace')).toBe(true))
-          sessions.push(session)
-          let uploads = 0
-          const voice: Dial['voice'] = (begin) => {
-            const uploadId = `u${++uploads}`
-            say({ t: 'voice.begin', uploadId, ...begin })
-            for (const pcm of heardClip()) feed(Buffer.from(encodeCableFrame(CableType.Pcm, pcm)))
-            say({ t: 'voice.end', uploadId })
-          }
-          dials.push({ say, voice, heard, pull: () => session.stop() })
-        }
-        await vi.advanceTimersByTimeAsync(0)
-        await run(dials)
+        await run(await dialsOn(seen, hellos, ends, also))
       } finally {
         for (const end of ends) await end()
       }
