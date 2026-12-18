@@ -364,6 +364,14 @@ void main() {
       expect(daemon.messages.single['agentIds'], ['a0', 'a1']);
       expect(studio.steps, ['children']);
       expect(studio.messages.single['agentIds'], ['s0']);
+      // Both computers hear the tab's every harness: none of them is counted
+      // as a child left behind.
+      for (final asked in [daemon, studio]) {
+        expect(
+          asked.messages.single['closing'],
+          unorderedEquals(['a0', 'a1', 's0']),
+        );
+      }
       await tester.tap(_button('Close all'));
       await tester.pumpAndSettle();
       expect(daemon.steps.where((s) => s == 'children'), hasLength(1));

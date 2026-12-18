@@ -145,6 +145,7 @@ void main() {
     expect(daemon.sent.single, {
       'action': 'children',
       'agentIds': ['b8'],
+      'closing': ['b8'],
     });
 
     daemon.children = (_) => _refuse('UNKNOWN_ACTION');
@@ -189,6 +190,7 @@ void main() {
       ('m', _agent('b9', 'Builder09', status: 'stopped')),
     ]);
     expect(daemon.sent.single['agentIds'], ['b8', 's1']);
+    expect(daemon.sent.single['closing'], ['b8', 's1']);
     expect(find.text('Close 2 harnesses?'), findsOneWidget);
     expect(find.text('It started 3 harnesses here.'), findsOneWidget);
     expect(_button('Only these'), findsOneWidget);
@@ -217,6 +219,11 @@ void main() {
     expect(daemon.sent.single['agentIds'], ['b8']);
     expect(studio.sent.single['agentIds'], ['s1']);
     expect(old.sent.single['agentIds'], ['o1']);
+    // Each computer hears every harness the close stops: one of them may be
+    // a child of a parent on another computer, which closes anyway.
+    for (final asked in [daemon, studio, old]) {
+      expect(asked.sent.single['closing'], ['b8', 's1', 'o1']);
+    }
     expect(find.text('Close 3 harnesses?'), findsOneWidget);
     expect(
       find.text('It started 3 harnesses: 2 here, 1 on Mac Studio.'),
@@ -282,10 +289,12 @@ void main() {
         {
           'action': 'children',
           'agentIds': ['b8'],
+          'closing': ['b8'],
         },
         {
           'action': 'children',
           'agentIds': ['b8'],
+          'closing': ['b8'],
           'away': true,
         },
       ]);
@@ -350,14 +359,21 @@ void main() {
     expect(find.textContaining('It started'), findsNothing);
   });
 
-  testWidgets('Return is Close all, Escape is Cancel', (tester) async {
+  testWidgets('Cancel has focus, so Return is Cancel; Escape is Cancel', (
+    tester,
+  ) async {
     final daemon = _Daemon()..children = (_) async => _counted(2);
     final app = _app({'m': daemon});
 
     var result = await _warn(tester, app, [('m', _builder08)]);
+    expect(
+      Focus.of(tester.element(find.text('Cancel'))).hasPrimaryFocus,
+      isTrue,
+    );
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(result()!.choice, CloseChildren.all);
+    expect(result()!.choice, CloseChildren.cancel);
+    expect(daemon.actions, ['children']);
 
     result = await _warn(tester, app, [('m', _builder08)]);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -518,6 +534,53 @@ void main() {
       kept.complete({'notKept': <Object>[]});
       await tester.pumpAndSettle();
       expect(result()!.choice, CloseChildren.all);
+    },
+  );
+
+  testWidgets(
+    'a guest on a shared computer: its counts, Close all and Cancel, no Only',
+    (tester) async {
+      final daemon = _Daemon()..children = (_) async => _counted(2);
+      final shared = _Daemon()..children = (_) async => _counted(1);
+      final app = _app({'m': daemon, 'm2': shared});
+      app.machineStates['m2'] = MachineState(
+        const Machine(
+          machineId: 'm2',
+          authMode: MachineAuthMode.remote,
+          name: 'Mac Studio',
+          machineShare: MachineShare(
+            ownerName: 'Owner',
+            ownerEmail: 'owner@example.com',
+            via: 'email',
+            added: false,
+          ),
+        ),
+      );
+
+      var result = await _warn(tester, app, [('m2', _agent('s1', 'Scout'))]);
+      expect(find.text('Close Scout?'), findsOneWidget);
+      expect(find.text('It started 1 harness on Mac Studio.'), findsOneWidget);
+      expect(_button('Close all'), findsOneWidget);
+      expect(_button('Cancel'), findsOneWidget);
+      expect(find.textContaining('Only'), findsNothing);
+      await tester.tap(_button('Close all'));
+      await tester.pumpAndSettle();
+      expect(result()!.choice, CloseChildren.all);
+
+      // With the person's own computer too: keep_children is the owner's,
+      // so Only could not keep the shared computer's.
+      result = await _warn(tester, app, [
+        ('m', _builder08),
+        ('m2', _agent('s1', 'Scout')),
+      ]);
+      expect(
+        find.text('It started 3 harnesses: 2 here, 1 on Mac Studio.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Only'), findsNothing);
+      await tester.tap(_button('Cancel'));
+      await tester.pumpAndSettle();
+      expect(result()!.choice, CloseChildren.cancel);
     },
   );
 

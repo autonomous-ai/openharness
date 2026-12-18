@@ -82,11 +82,17 @@ void main() {
         {'machineId': 'm4', 'name': 'Old laptop'},
       ],
     };
-    final answer = (await app.childrenOf('m', ['lead'], away: true))!;
+    final answer = (await app.childrenOf(
+      'm',
+      ['lead'],
+      closing: ['lead'],
+      away: true,
+    ))!;
     expect(connection.sent, [
       {
         'action': 'children',
         'agentIds': ['lead'],
+        'closing': ['lead'],
         'away': true,
       },
     ]);
@@ -110,10 +116,11 @@ void main() {
       ],
       'notAsked': <Object>[],
     };
-    final first = (await app.childrenOf('m', ['lead']))!;
+    final first = (await app.childrenOf('m', ['lead'], closing: ['lead']))!;
     expect(connection.sent.last, {
       'action': 'children',
       'agentIds': ['lead'],
+      'closing': ['lead'],
     });
     expect(first.away.single.count, isNull);
     expect(first.any, isTrue);
@@ -123,13 +130,27 @@ void main() {
       'away': <Object>[],
       'notAsked': <Object>[],
     };
-    expect((await app.childrenOf('m', ['lead']))!.any, isFalse);
+    expect(
+      (await app.childrenOf('m', ['lead'], closing: ['lead']))!.any,
+      isFalse,
+    );
+  });
+
+  test('closing carries at most 128 ids, the first ones', () async {
+    connection.reply = (_) async => {
+      'here': 0,
+      'away': <Object>[],
+      'notAsked': <Object>[],
+    };
+    final ids = [for (var i = 0; i < 130; i++) 'h$i'];
+    await app.childrenOf('m', ['lead'], closing: ids);
+    expect(connection.sent.single['closing'], ids.take(128).toList());
   });
 
   test('an older computer (UNKNOWN_ACTION) gives null, logged as children ask: old', () async {
     final log = _captureLog();
     connection.reply = (_) => _refuse('UNKNOWN_ACTION');
-    expect(await app.childrenOf('m', ['lead']), isNull);
+    expect(await app.childrenOf('m', ['lead'], closing: ['lead']), isNull);
     expect(_closeWarnings(log), ['children ask: old']);
   });
 
@@ -137,23 +158,33 @@ void main() {
     final log = _captureLog();
 
     connection.reply = (_) => _refuse('MESSAGES_UNAVAILABLE');
-    final unavailable = (await app.childrenOf('m', ['lead']))!;
+    final unavailable = (await app.childrenOf(
+      'm',
+      ['lead'],
+      closing: ['lead'],
+    ))!;
     expect(unavailable.unchecked, isTrue);
     expect(unavailable.any, isTrue);
 
     connection.reply = (_) => _refuse('OWNER_REQUIRED');
-    final refused = (await app.childrenOf('m', ['lead']))!;
+    final refused = (await app.childrenOf('m', ['lead'], closing: ['lead']))!;
     expect(refused.unchecked, isTrue);
     expect(refused.any, isTrue);
 
     connection.reply = (_) async => {'here': 'two'};
-    final unreadable = (await app.childrenOf('m', ['lead']))!;
+    final unreadable = (await app.childrenOf(
+      'm',
+      ['lead'],
+      closing: ['lead'],
+    ))!;
     expect(unreadable.unchecked, isTrue);
 
     fakeAsync((async) {
       connection.reply = _silent;
       ChildrenAnswer? timedOut;
-      app.childrenOf('m', ['lead']).then((answer) => timedOut = answer);
+      app
+          .childrenOf('m', ['lead'], closing: ['lead'])
+          .then((answer) => timedOut = answer);
       async.elapse(const Duration(seconds: 14));
       expect(timedOut, isNull);
       async.elapse(const Duration(seconds: 1));
