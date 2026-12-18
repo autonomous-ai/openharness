@@ -178,6 +178,34 @@ its state was unclear, or the exclude line could not be added), `file` (nothing 
 repository state was unclear, the exclude line or the files could not be written, or `.harness`
 is not a plain folder).
 
+`agent_restart` (`{ agentId }`) brings an agent back in its own pane, with its conversation. With `home` it comes back in
+another home of its engine, so on the account signed in there. The caller copies the conversation's files there first.
+A daemon that knows it has `restart-home` in the `features` of its `connected` frame; an older one ignores the field and
+restarts in the same home.
+
+| Field | What it is |
+|---|---|
+| `home` | A Claude Code or Codex home as this computer lists it, or `null` for the default one |
+| `sessionId` | With `home`: the conversation that was copied |
+| `transcriptBytes` | With `home`: its transcript's size as it was copied |
+| `endBackground` | `true` when its running background commands may end; left out, they refuse the restart |
+
+Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 85 seconds, and
+never starts a new conversation. Refused, with nothing closed:
+
+- `INVALID_HOME`: not a home this caller may name, the one it runs in, or sent with `launchArgs` or to `agent_resume`.
+  Claude Code's must be one this computer lists, and so must Codex's unless the owner's app asks.
+- `HOME_UNSUPPORTED`: not a running Claude Code or Codex, or one whose own settings choose its home.
+- `CONVERSATION_NOT_COPIED`: no transcript in that home, or one of another size.
+- `AGENT_CHANGED`: the conversation went on, or the agent changed, since the copy.
+- `SESSION_NOT_IDLE`, with `reason`: `working`, `needs_input`, `draft`, `background`, `used` or `unknown`.
+- `CWD_NOT_FOUND`: the computer that home is on doesn't answer.
+
+When the new home doesn't start, Harness starts the old one. `RESTART_FAILED` then says in `reason` what came of it:
+`old_home`, it runs where it ran, or `none`, neither started. Without a `reason` the outcome isn't known: read the
+agent's home in `agents_list`. With a `creationId`, `agent_create_status` answers `created`, `failed` with `old_home`, or
+`unconfirmed`, with `reason: 'none'` when neither started, and never starts anything again.
+
 `agent_instructions_read` (`{ agentId, name }`) and `agent_instructions_write` (`{ agentId, name, text, version }`)
 read and save an agent's instructions file, `agents/<name>.md` in the folder the agent works in, on the computer it runs
 on, so the owner can edit it from any of their computers. The file goes through neither GitHub nor our servers: the
