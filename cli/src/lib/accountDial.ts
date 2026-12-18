@@ -124,7 +124,7 @@ export function readAccountDials(dataDir: string, linked = linkedIn(new MachineP
 
 /** A dial on a computer that holds no pin here: a card cannot be sealed for it, so it rings nothing. The person is told
  *  which, why and what helps, when no dial here or pinned can take a card: a line for each reason, a frozen list and a
- *  suspended key in one, as one review fixes both (#5597, the PO). Null otherwise. */
+ *  suspended key in one, as one review fixes both (#5597). Null otherwise. */
 export function notLinkedLine(dials: AccountDials): string | null {
   if (dials.here || dials.hosts.length > 0 || dials.unlinked.length === 0) return null
   const of = (reasons: NotLinkedReason[]) => dials.unlinked.filter((m) => reasons.includes(m.reason)).map((m) => m.name)

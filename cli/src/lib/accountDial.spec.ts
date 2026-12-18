@@ -86,7 +86,7 @@ describe('the account\'s machines', () => {
     expect(readAccountDials(dir).hosts).toEqual([{ machineId: 'b', name: 'name-b' }])
   })
 
-  it('says why a dial host holds no pin here, from the device log and the trust group alone (#5597, the PO)', () => {
+  it('says why a dial host holds no pin here, from the device log and the trust group alone (#5597)', () => {
     const trust = (over: Partial<TrustRead> = {}): TrustRead =>
       ({ frozen: false, members: [{ pub: 'k-studio', machineId: 'studio' }], suspended: [], blocked: [], removed: [], ...over })
     // Not in the log this computer verified, or in it and not adopted yet: both sign in and come online, and it is.
@@ -113,7 +113,7 @@ describe('the account\'s machines', () => {
     expect(notLinkedReason('studio', readTrust())).toBe('unpaired')
   })
 
-  it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597, the PO)', () => {
+  it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'account-dial-'))
     const write = (rows: ListedMachine[]) => writeFileSync(join(dir, 'machines.json'), JSON.stringify({ machines: rows }))
     const studio = machine('studio', { name: 'Mac Studio', dial: true })

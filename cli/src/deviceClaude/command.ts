@@ -222,7 +222,7 @@ export async function runDeviceCommand(argv: string[], deps: DeviceDeps): Promis
   }
 }
 
-/** A status's `dial`, only when the account's one dial is on a computer this one never linked (#5597, the PO). */
+/** A status's `dial`, only when the account's one dial is on a computer this one holds no pin for (#5597). */
 function notLinked(deps: DeviceDeps): { dial?: string } {
   const line = notLinkedLine(readAccountDials(deps.dataDir))
   return line ? { dial: line } : {}

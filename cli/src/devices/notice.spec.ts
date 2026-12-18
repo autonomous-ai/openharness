@@ -351,7 +351,7 @@ describe('a dial elsewhere (#5597)', () => {
     expect(wake).not.toHaveBeenCalled()
   })
 
-  it('names a dial host this computer holds no pin for, why, and what helps (#5597, the PO)', async () => {
+  it('names a dial host this computer holds no pin for, why, and what helps (#5597)', async () => {
     const LINE = 'no dial: Mac Studio is not trusted here yet; it will be once both are signed in and online'
     const WHY = 'harness device notify: not linked · not_yet'
     // No devices here: nothing to wake for, so the answer is at once.
