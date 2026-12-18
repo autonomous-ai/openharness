@@ -11183,14 +11183,15 @@ class AppNotifier extends ChangeNotifier {
   static const _sharedChatEvents = 'observer_chat_events';
 
   /// [pane]'s chat with another account's agent, read and followed through the pane's window and
-  /// never the owner's machine: null with no window, or an ended one. Held in memory only, and
-  /// only while the window is ([_dropSharedChat]).
+  /// never the owner's machine: null unless the window is live, as there is nothing to read it on,
+  /// and the page says what the window says instead. Held in memory only, and only while the
+  /// window is ([_dropSharedChat]).
   ChatConversation? sharedChat(TerminalPane pane) {
     final window = _sharedAgents.of(pane);
     final agentId = pane.agentId;
     if (window == null ||
         agentId == null ||
-        window.status == SharedWindowStatus.ended) {
+        window.status != SharedWindowStatus.live) {
       return null;
     }
     final held = chatConversations.sharedOf(pane.machineId, agentId);
@@ -11202,10 +11203,8 @@ class AppNotifier extends ChangeNotifier {
       (before) => _readSharedChat(window, agentId, before),
       streamsText: engine == 'opencode' || engine == 'kilo',
     );
-    // Read as it opens, on this open if the window is live.
-    if (window.status == SharedWindowStatus.live) {
-      _sharedChatReadOn[chat] = window.opens;
-    }
+    // Read as it opens ([ChatConversations.openShared]): on this open.
+    _sharedChatReadOn[chat] = window.opens;
     return chat;
   }
 

@@ -2079,6 +2079,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// The Desktop's line for a shared terminal whose owner is out of reach.
   static const _ownerAwayLine = 'Waiting for the owner to reconnect.';
 
+  /// What a shared terminal says when none of the account's computers can carry it (Decision 13).
+  static const _noComputerLine = 'One of your computers must be on';
+
   /// A hardware key on a write grant's terminal another app holds, as the Desktop's pane takes it:
   /// ⏎ takes the terminal; any other typed key goes nowhere, and the line says so. ⌘ and ⌃ chords
   /// are the app's. Never a read grant's: its keys go nowhere, and nothing offers to take it.
@@ -2177,7 +2180,7 @@ class _TerminalPageState extends State<TerminalPage>
     // None of the account's computers can carry it (Decision 13): the offline state, and the one
     // thing that brings it back. It opens by itself on the machine list's push or the way back.
     SharedWindowStatus.noComputer => const _MachineAway(
-      title: 'One of your computers must be on',
+      title: _noComputerLine,
       line: 'this opens by itself when it’s back',
     ),
     SharedWindowStatus.ownerAway => const _MachineAway(title: _ownerAwayLine),
@@ -2185,6 +2188,18 @@ class _TerminalPageState extends State<TerminalPage>
     SharedWindowStatus.ended => const SizedBox.shrink(),
     _ => _Attaching(key: _skeletonKey),
   };
+
+  /// What stands in another account's agent's chat's place while its window is not live, and there is nothing to
+  /// read it on (#5676): what [_sharedCover] says in the terminal's, in Chat's own style, and [ended]'s words once the
+  /// share ended.
+  static Widget _sharedChatCover(SharedWindowStatus? status, String? ended) =>
+      switch (status) {
+        SharedWindowStatus.noComputer => const ChatNotice(_noComputerLine),
+        SharedWindowStatus.ownerAway => const ChatNotice(_ownerAwayLine),
+        SharedWindowStatus.ended =>
+          ended == null ? const SizedBox.shrink() : ChatNotice(ended),
+        _ => const Center(child: CircularProgressIndicator.adaptive()),
+      };
 
   /// What the bar says of another account's agent, most urgent first (desktop `SharedPaneStatus`).
   static _SharedState _sharedStateOf(
@@ -3055,8 +3070,8 @@ class _TerminalPageState extends State<TerminalPage>
     final navigationBar = _navigationBar;
     // This agent as chat: its conversation over the terminal, which stays attached under it — the
     // open question is read off the terminal's screen and its answer keyed into it.
-    // Another account's agent's comes through its window, and is null once the window has ended: its words take the
-    // chat's place then ([sharedChatEnded]).
+    // Another account's agent's comes through its window, and is null while the window is not live: what the window
+    // says takes the chat's place then ([sharedChatCover]).
     final showsChat = agent != null && !agentGone && _showsChat;
     final chat = !showsChat
         ? null
@@ -3068,9 +3083,8 @@ class _TerminalPageState extends State<TerminalPage>
             agent.sessionId,
             streamsText: agent.engine == 'opencode' || agent.engine == 'kilo',
           );
-    final sharedChatEnded =
-        showsChat && shared && sharedStatus == SharedWindowStatus.ended
-        ? _facts?.sharedEnded
+    final sharedChatCover = showsChat && shared && chat == null
+        ? _sharedChatCover(sharedStatus, _facts?.sharedEnded)
         : null;
     // A guest types in it only while its window is live and it may type; a switch to view keeps the rows.
     final sharedChatWritable =
@@ -3540,11 +3554,11 @@ class _TerminalPageState extends State<TerminalPage>
                                             _setShowsChat(false),
                                       ),
                                     )
-                                  else if (sharedChatEnded != null)
+                                  else if (sharedChatCover != null)
                                     Positioned.fill(
                                       child: ColoredBox(
                                         color: AppPalette.windowBg,
-                                        child: ChatNotice(sharedChatEnded),
+                                        child: sharedChatCover,
                                       ),
                                     ),
                                   // A message that did not go says why, at the chat's foot over its composer:
@@ -3697,7 +3711,7 @@ class _TerminalPageState extends State<TerminalPage>
                           else if (session != null &&
                               !sharedViewOnly &&
                               chat == null &&
-                              sharedChatEnded == null)
+                              sharedChatCover == null)
                             TerminalInputDock(
                               session: session,
                               keyboardUp: _keyBarUp,
