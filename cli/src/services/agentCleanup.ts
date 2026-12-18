@@ -186,7 +186,10 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   /** The pass running over the starters file, and whether a change was heard since it began. */
   let passing: Promise<void> | null = null
   let owed = false
-  let ready = false
+  /** The pass over the starters file as the cleanup first reaches its core (`onCoreReady`). */
+  let firstPass: Promise<void> | null = null
+  /** The start's ask of the starters' computers (`askStarters`): owed until the core could say which harnesses live. */
+  let startAsk: 'owed' | 'asking' | 'asked' = 'owed'
   let looking = false
   let stopped = false
 
@@ -455,11 +458,13 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   /** As the cleanup starts: each computer a live harness here was started from is asked once which of those starters
    *  stopped, as one that stopped while this computer was off or out of reach told it nothing. Only at a start, not when
    *  the relay comes back without one: that event is the core's alone (docs/plans/2026-12-18-cross-computer-harness-design.md,
-   *  "When B comes back"). What it says stopped closes as a told stop does, at the time it gave. */
-  const askStarters = async (): Promise<void> => {
+   *  "When B comes back"). What it says stopped closes as a told stop does, at the time it gave. False: the core could not
+   *  say which harnesses live, and nothing was asked. */
+  const askStarters = async (): Promise<boolean> => {
     // The ledger first, as for a stop: a computer no starter on another ever started a harness on asks its core nothing.
     const remote = new Ledger(ledgerPath(core.dataDir)).latestLines().filter((line) => line.by.machineId !== line.child.machineId)
-    if (!remote.length || !(await refresh())) return
+    if (!remote.length) return true
+    if (!(await refresh())) return false
     const candidates = new Set(core.agents.live()
       .filter((s) => s.startedBy === 'agent' && !s.parentAgentId && !joined.has(s.agentId)).map((s) => s.agentId))
     // Each computer's starters, the newest line's first: the map keeps its computers in the order they came.
@@ -471,7 +476,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       starters.set(line.by.machineId, ids)
     }
     const computers = [...starters].slice(0, START_ASK_COMPUTERS_MAX)
-    if (!computers.length) return
+    if (!computers.length) return true
     const stops: StarterStop[] = []
     const reaches: Reach[] = []
     for (const [machineId, ids] of computers) {
@@ -493,15 +498,21 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     }
     log(`[agent-cleanup] asked ${computers.length} other computer${computers.length === 1 ? '' : 's'} which starters stopped: ${stops.length} stopped${unanswered(reaches)}`)
     await closeStoppedElsewhere(stops)
+    return true
   }
-  /** Once, as the cleanup first reaches its core: what another computer told while it was down, then what the starters'
-   *  computers say stopped meanwhile. A second call does nothing. */
+  /** As the cleanup reaches its core, at each connection: once, what another computer told while it was down; then, once,
+   *  what the starters' computers say stopped meanwhile, at the first connection where the core could say which
+   *  harnesses live (a link that dropped as it was asked comes back as another connection). */
   const onCoreReady = async (): Promise<void> => {
-    if (ready) return
-    ready = true
-    await heard()
-    // Its callers do not wait for it: a rejection would end the process.
-    await askStarters().catch((error: unknown) => log(`[agent-cleanup] could not ask the starters' computers which stopped: ${errorKind(error)}`))
+    await (firstPass ??= heard())
+    if (startAsk !== 'owed') return
+    startAsk = 'asking'
+    // Its callers do not wait for it: a rejection would end the process. One that threw is said, and not asked again.
+    const asked = await askStarters().catch((error: unknown) => {
+      log(`[agent-cleanup] could not ask the starters' computers which stopped: ${errorKind(error)}`)
+      return true
+    })
+    startAsk = asked ? 'asked' : 'owed'
   }
   return { port, look, closeStartedBy, onCoreReady }
 }

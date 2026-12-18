@@ -89,8 +89,9 @@ export function runAgentCleanupService(options: AgentCleanupServiceOptions): Ser
       // closes with it. Delete on or after 2026-12-18.
       else if (payload.kind === 'closed') follow.heard({ kind: 'agent', event: { kind: 'stopped', agentId: payload.agentId } })
     },
-    // What another computer told while this process was down is read once the core can say which harnesses live: at the
-    // first connection alone (services/agentCleanup.ts `onCoreReady`).
+    // What another computer told while this process was down is read once the core can say which harnesses live, and
+    // the starters' computers asked once: at the first connection, or the next where the core could say
+    // (services/agentCleanup.ts `onCoreReady`).
     onConnected: (connection) => {
       core = connection
       void cleanup.onCoreReady()
