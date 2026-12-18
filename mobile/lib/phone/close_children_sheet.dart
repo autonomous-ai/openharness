@@ -27,8 +27,9 @@ class CloseChildrenResult {
 /// computer's list (its close stops nothing), with no children, or on an older computer; no sheet.
 /// Otherwise, an unchecked answer included (children never close without a warning), a sheet that
 /// says how many it started and where, whose lines read again as the other computers answer.
-/// Close all, `Only <name>`, and Cancel; a tap outside is Cancel too. Only keeps before it returns;
-/// a failure is a snackbar, and the answer is `cancel`.
+/// Close all, `Only <name>`, and Cancel; a tap outside is Cancel too. The sheet stays, its rows
+/// off, while Close all drops an earlier keep or Only keeps them; a keep that failed is said on it,
+/// and the person chooses again.
 Future<CloseChildrenResult> warnChildren(
   BuildContext context,
   AppNotifier notifier,
@@ -50,7 +51,6 @@ Future<CloseChildrenResult> warnChildren(
   }
   // The page went while it asked: nothing was warned, so nothing closes.
   if (!context.mounted) return const CloseChildrenResult(CloseChildren.cancel);
-  final messenger = ScaffoldMessenger.maybeOf(context);
   final parents = notifier.stateOf(machineId)?.machine.displayName ?? machineId;
   final answer = ValueNotifier(first);
   var open = true;
@@ -66,54 +66,31 @@ Future<CloseChildrenResult> warnChildren(
       }),
     );
   }
-  CloseChildren? choice;
-  await Navigator.of(context, rootNavigator: true).push(
-    phoneSheetRoute<void>(
+  final chosen = await Navigator.of(context, rootNavigator: true).push(
+    phoneSheetRoute<CloseChildrenResult>(
       context,
-      builder: (sheet) => SafeArea(
+      builder: (_) => SafeArea(
         child: ValueListenableBuilder(
           valueListenable: answer,
           builder: (_, now, _) => _Warning(
-            title: 'Close $name?',
+            notifier: notifier,
+            machineId: machineId,
+            agentId: agentId,
+            name: name,
             lines: [
               childrenLine(now, parents: parents),
               for (final computer in now.notAsked)
                 notAnsweredLine(computer.name),
             ].where((line) => line.isNotEmpty).toList(),
-            only: 'Only $name',
-            onChoose: (picked) {
-              choice = picked;
-              Navigator.of(sheet).pop();
-            },
           ),
         ),
       ),
     ),
   );
   open = false;
-  final picked = choice ?? CloseChildren.cancel;
-  appLog.info('close', 'children: ${picked.name}');
-  if (picked == CloseChildren.all) {
-    // Drops any keep an earlier Only left. Its failure is logged by [AppNotifier.keepChildren] and
-    // the close goes on: a keep it could not drop only keeps children.
-    await notifier.keepChildren(machineId, [agentId], keep: false);
-  } else if (picked == CloseChildren.only) {
-    final (:error, :notKept) = await notifier.keepChildren(machineId, [
-      agentId,
-    ]);
-    if (error != null) {
-      messenger?.showSnackBar(SnackBar(content: Text(error)));
-      return const CloseChildrenResult(CloseChildren.cancel);
-    }
-    return CloseChildrenResult(
-      picked,
-      notKept: [
-        for (final computer in notKept)
-          '$computer did not keep them: they close with $name.',
-      ],
-    );
-  }
-  return CloseChildrenResult(picked);
+  final result = chosen ?? const CloseChildrenResult(CloseChildren.cancel);
+  appLog.info('close', 'children: ${result.choice.name}');
+  return result;
 }
 
 /// [answer] with each computer still counting moved to the ones that did not answer.
@@ -134,33 +111,90 @@ ChildrenAnswer _unanswered(ChildrenAnswer answer) => ChildrenAnswer(
 ///
 /// Its own content in [phoneSheetRoute], not [showPhoneSheet]'s rows: those captions are one line,
 /// cut at the edge and lowercased, and these sentences are the warning.
-class _Warning extends StatelessWidget {
+class _Warning extends StatefulWidget {
   const _Warning({
-    required this.title,
+    required this.notifier,
+    required this.machineId,
+    required this.agentId,
+    required this.name,
     required this.lines,
-    required this.only,
-    required this.onChoose,
   });
 
-  final String title, only;
+  final AppNotifier notifier;
+  final String machineId, agentId, name;
   final List<String> lines;
-  final void Function(CloseChildren choice) onChoose;
+
+  @override
+  State<_Warning> createState() => _WarningState();
+}
+
+class _WarningState extends State<_Warning> {
+  /// Close all's drop or Only's keep is out: every row is off, so nothing is asked twice and
+  /// nothing closes before it lands.
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _choose(CloseChildren picked) async {
+    if (picked == CloseChildren.cancel) {
+      Navigator.of(context)
+          .pop(const CloseChildrenResult(CloseChildren.cancel));
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    // Close all drops any keep an earlier Only left. Its failure is logged by
+    // [AppNotifier.keepChildren] and the close goes on: a keep it could not drop only keeps
+    // children.
+    final only = picked == CloseChildren.only;
+    final (:error, :notKept) = await widget.notifier.keepChildren(
+      widget.machineId,
+      [widget.agentId],
+      keep: only,
+    );
+    if (!mounted) return;
+    if (only && error != null) {
+      setState(() {
+        _busy = false;
+        _error = error;
+      });
+      return;
+    }
+    Navigator.of(context).pop(
+      CloseChildrenResult(
+        picked,
+        notKept: [
+          if (only)
+            for (final computer in notKept)
+              '$computer did not keep them: they close with ${widget.name}.',
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final tty = Tty.of(context);
     Widget choice(String label, CloseChildren picked, Color color) => TtyTap(
-      onTap: () => onChoose(picked),
+      onTap: _busy ? null : () => unawaited(_choose(picked)),
       semanticsLabel: label,
       minHeight: 52,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: Tty.origin),
         child: TtyText(
           label,
-          color: color,
+          color: _busy ? tty.dim : color,
           size: TtySize.row,
           weight: FontWeight.w500,
         ),
+      ),
+    );
+    Widget line(String text, Color color) => Padding(
+      padding: const EdgeInsets.fromLTRB(Tty.origin, 4, Tty.origin, 0),
+      child: Text(
+        text,
+        style: tty.style(size: TtySize.meta, color: color),
       ),
     );
     return SingleChildScrollView(
@@ -172,24 +206,19 @@ class _Warning extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(Tty.origin, 10, Tty.origin, 2),
             child: Text(
-              title,
+              'Close ${widget.name}?',
               style: tty.style(size: TtySize.title, weight: FontWeight.w600),
             ),
           ),
-          for (final line in lines)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Tty.origin, 4, Tty.origin, 0),
-              child: Text(
-                line,
-                style: tty.style(size: TtySize.meta, color: tty.faint),
-              ),
-            ),
+          for (final text in widget.lines) line(text, tty.faint),
+          if (_error case final error?)
+            Semantics(liveRegion: true, child: line(error, tty.red)),
           Padding(
             padding: const EdgeInsets.only(top: 10, bottom: 4),
             child: Container(height: 1, color: tty.dim.withValues(alpha: 0.6)),
           ),
           choice('Close all', CloseChildren.all, tty.red),
-          choice(only, CloseChildren.only, tty.text),
+          choice('Only ${widget.name}', CloseChildren.only, tty.text),
           choice('Cancel', CloseChildren.cancel, tty.faint),
         ],
       ),
