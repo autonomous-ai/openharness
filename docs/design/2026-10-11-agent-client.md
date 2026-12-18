@@ -348,10 +348,11 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
   (`agent_close`), Stop Harness (`agent_delete`), `harness close` and a purge, so the apps, the CLI and an agent closing
   its own are all covered. The core tells the cleanup once the stop is done (`AgentCleanupPort.closed`). Not once the
   starter is live again (resumed while the notice was held for a process that was down), and once for two notices of
-  one stop. A close that fails is tried twice more, five seconds apart, those it left open alone. A retry at which the
-  core could not say which harnesses live leaves them to the next minute look, within the same three tries and with no
-  timer of its own; still open once they are spent so, they are counted in one line (`[agent-cleanup] could not close
-  1 harness (the harness that started it was closed); the core did not say which harnesses live`), no names, no ids.
+  one stop. A close that fails is tried twice more, five seconds apart, those it left open alone. A try at which the
+  core could not say which harnesses live, the first too, leaves the close to the next minute look, within the same
+  three tries and with no timer of its own; still open once they are spent so, what stayed open is counted in one line,
+  no names, no ids: `[agent-cleanup] could not close 1 harness (the harness that started it was closed); the core did
+  not say which harnesses live`, or `could not close what 1 stopped starter started (…)` when no try could say.
   - **Here**, by the core's row (`parentAgentId`), or by the ledger's latest line for one opened in another tab with
     `--tab`.
   - **On another computer** (#5693), by each child's latest line in the ledger: that computer is told the stop once,
@@ -369,18 +370,18 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness here
     was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). One it did
     not reach (out of reach, or no answer within 10 seconds) is asked the same again at each of the cleanup's next 5
-    minute looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. One
-    whose answer the core could not then say which harnesses live to close by is asked again the same way. That
-    computer answers only for agents its own ledger says started harnesses on the asker, and only those whose every row
-    is stopped and whose live row its core does not hold (one it is restoring as it starts is held); what it says
-    stopped closes as a told stop does.
+    minute looks until it answers (`START_ASK_AGAIN_LOOKS`), with no timer of its own; one that refused is not. An
+    answer the core could not then say which harnesses live to close by is not asked again: its close is kept for the
+    next looks as any close is. That computer answers only for agents its own ledger says started harnesses on the
+    asker, and only those whose every row is stopped and whose live row its core does not hold (one it is restoring as
+    it starts is held); what it says stopped closes as a told stop does.
   - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 dropped from a full queue; 1 refused
     UNKNOWN_ACTION` for a stop, `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the
     start's ask, `[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach` for
-    a look that asked again, `[agent-cleanup] closed nothing for 1 stopped starter; the core did not say which harnesses
-    live` for an answer it could not close by, `[agent-cleanup] told 0 other computers; the core did not say which
-    harnesses live` for a stop it could not tell, and each close as any other, `the harness that started it on another
-    computer was closed`.
+    a look that asked again, `[agent-cleanup] could not close what 1 stopped starter started (the harness that started
+    it on another computer was closed); the core did not say which harnesses live` for a stop or an answer it never
+    could close by, `[agent-cleanup] told 0 other computers; the core did not say which harnesses live` for a stop it
+    could not tell, and each close as any other, `the harness that started it on another computer was closed`.
   - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
     Claude Code and Codex harnesses close by the idle rule below, the others stay until the person closes them, as no
     component outside the core hears its relay come back. A stop dropped because 128 already waited for its computer
