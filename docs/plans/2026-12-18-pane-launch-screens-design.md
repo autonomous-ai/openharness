@@ -338,6 +338,8 @@ Red first, at the layer where the behaviour lives:
   14. An approval rung before the bind keeps its id when a device joins after it, and `heldRequestId` accepts it.
       Another approval is never taken for it.
   15. A replaced or evicted launch read logs its end.
+  16. Since #5649 merged: Codex 0.178.0's daemon mismatch (100x30, 60x20) and Windows sandbox setup (both from-source
+      screens) ring before the bind, through the same generic path. These passed at once, with no change to the watcher.
 - **`core/questions.spec.ts`:** `onRekey` moves `openQuestions`, `askedRemotely` and `pending`. `openQuestionFrames`,
   `monitorActivity` and `forgetGone` see the session key after it. The recaps hear `answered` under the agent id and
   `asked` under the session, once.

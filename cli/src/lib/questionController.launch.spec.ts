@@ -57,9 +57,14 @@ describe('a pane read from its launch until it binds (#5650)', () => {
   }
 
   it.each<[AgentEngine, string, string]>([
-    ['claude', CLAUDE_TRUST_PROMPT, 'trust'],
-    ['codex', CODEX_UPDATE_PROMPT, 'update'],
-  ])('%s: a launch screen its reader names rings once before the bind, with no turn and no attach, on a 60-line read', async (engine, screen, kind) => {
+    ['claude', 'trust', CLAUDE_TRUST_PROMPT],
+    ['codex', 'update', CODEX_UPDATE_PROMPT],
+    // #5649's readers: Codex's daemon mismatch, and its Windows sandbox setup, drawn before any session (0.178.0).
+    ['codex', 'daemon', codex('daemon-mismatch-0.178.0-100x30.txt')],
+    ['codex', 'daemon', codex('daemon-mismatch-0.178.0-60x20.txt')],
+    ['codex', 'sandbox', codex('windows-sandbox-0.178.0-from-source.txt')],
+    ['codex', 'sandbox', codex('windows-sandbox-fallback-0.178.0-from-source.txt')],
+  ])('%s at its %s screen, which its reader names, rings once before the bind, with no turn and no attach, on a 60-line read', async (engine, kind, screen) => {
     const t = launching(engine)
     t.state.screen = screen
     t.watcher.readLaunch(t.row)
