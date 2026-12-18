@@ -423,7 +423,7 @@ describe('following a shared agent live', () => {
 
     // Added again, with a new mark: read under it, and no cursor handed under the old one pages.
     const m1 = mark('s1', 'c70')
-    expect(await t.chat.read('g1', 'a1', m1)).toEqual({ events: [], more: false, from: { sessionId: 's1', cursor: 'c70', index: 2 } })
+    expect(await t.chat.read('g1', 'a1', m1)).toEqual({ events: [], more: false })
     t.clear()
     expect(await t.chat.read('g1', 'a1', m1, 'c69')).toEqual({ events: [], more: false })
     t.state.current.a1 = null

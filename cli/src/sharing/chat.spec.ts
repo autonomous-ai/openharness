@@ -56,7 +56,7 @@ describe('a shared agent\'s chat page', () => {
     const daemon = new FakeDaemon({ s1: turns('c', 6) })
     const page = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', 'c3'), laterShown: false })
     expect(contents(page)).toEqual(of('c4', 'c5', 'c6'))
-    expect(page).toMatchObject({ before: 'c4', more: false, from: { sessionId: 's1', cursor: 'c6', index: 2 } })
+    expect(page).toMatchObject({ before: 'c4', more: false })
     expect(daemon.asked).toEqual([
       { type: 'session_get', sessionId: 's1', limit: 1 },
       { type: 'session_get', sessionId: 's1', limit: 1, before: 'c6' },
@@ -68,7 +68,7 @@ describe('a shared agent\'s chat page', () => {
   it('shows none of the turn that was running when the grant began, however it has grown', async () => {
     const daemon = new FakeDaemon({ s1: [...turns('c', 5), turn('c6', 'before the grant', 'after it', 'and more')] })
     const page = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', 'c6'), laterShown: false })
-    expect(page).toEqual({ events: [], more: false, from: { sessionId: 's1', cursor: 'c6', index: 4 } })
+    expect(page).toEqual({ events: [], more: false })
     expect(daemon.asked).toHaveLength(1)
   })
 
@@ -80,7 +80,7 @@ describe('a shared agent\'s chat page', () => {
 
     daemon.asked = []
     const liveOnly = await chatPage(daemon, { sessionId: 's2', mark: mark('s1', 'c3'), laterShown: false })
-    expect(liveOnly).toEqual({ events: [], more: false, from: { sessionId: 's2', cursor: 'd3', index: 2 } })
+    expect(liveOnly).toEqual({ events: [], more: false })
     expect(daemon.asked).toHaveLength(1)
     // A cursor of that session pages nothing either.
     expect(await chatPage(daemon, { sessionId: 's2', mark: mark('s1', 'c3'), laterShown: false, before: 'd3' }))
@@ -137,7 +137,7 @@ describe('a shared agent\'s chat page', () => {
     const alone = await chatPage(one, { sessionId: 's1', mark: mark('s1', null), laterShown: false })
     expect(heads(alone)).toEqual(['v', 'w', 'x', 'y', 'z'])
     expect(bytesOf(alone.events)).toBeLessThanOrEqual(CHAT_PAGE_MAX_BYTES)
-    expect(alone).toMatchObject({ before: 'c1', more: true, from: { cursor: 'c1', index: 7 } })
+    expect(alone).toMatchObject({ before: 'c1', more: true })
   })
 
   it('stops at its deadline with what it has', async () => {
@@ -158,7 +158,7 @@ describe('a shared agent\'s chat page', () => {
     // The transcript was rewritten, or a cursor older than the mark was asked from: nothing read is after the grant.
     const daemon = new FakeDaemon({ s1: turns('c', 3) })
     expect(await chatPage(daemon, { sessionId: 's1', mark: mark('s1', 'c9'), laterShown: false }))
-      .toEqual({ events: [], more: false, from: { sessionId: 's1', cursor: 'c3', index: 2 } })
+      .toEqual({ events: [], more: false })
     expect(await chatPage(daemon, { sessionId: 's1', mark: mark('s1', 'c9'), laterShown: false, before: 'c2' }))
       .toEqual({ events: [], more: false })
   })

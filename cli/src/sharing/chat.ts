@@ -33,9 +33,7 @@ export interface ChatEvent {
   payload: Record<string, unknown>
 }
 export interface Turn { cursor: string; events: ChatEvent[]; hasMore: boolean }
-/** A place in a session: a turn, and how many of its events (as a guest gets them) were seen. */
-export interface Position { sessionId: string; cursor: string; index: number }
-export interface ChatPage { events: ChatEvent[]; before?: string; more: boolean; from?: Position }
+export interface ChatPage { events: ChatEvent[]; before?: string; more: boolean }
 
 export const NO_CURSOR = 'no_cursor'
 
@@ -119,7 +117,6 @@ export async function chatPage(requests: ChatRequests,
   const liveOnly = !inMark && !at.laterShown
   const started = now()
   const kept: ChatEvent[][] = []
-  let from: Position | undefined
   let oldest: string | undefined
   // The JSON of the page's events: its brackets, and a comma or bracket counted with each event.
   let used = 1
@@ -132,7 +129,6 @@ export async function chatPage(requests: ChatRequests,
       break
     }
     if (turn === null) { reachedStart = true; break }
-    if (first && before === undefined) from = { sessionId, cursor: turn.cursor, index: turn.events.length }
     if (liveOnly || turn.cursor === stopAt) break
     const fit = newestThatFit(turn.events, CHAT_PAGE_MAX_BYTES - used)
     if (fit.events.length < turn.events.length) {
@@ -147,9 +143,8 @@ export async function chatPage(requests: ChatRequests,
     if (!turn.hasMore) { reachedStart = true; break }
     if (kept.length >= CHAT_PAGE_TURNS || now() - started >= CHAT_PAGE_DEADLINE_MS) { more = true; break }
   }
-  const where = from ? { from } : {}
-  if (reachedStart && stopAt !== null) return { events: [], more: false, ...where }
-  return { events: kept.reverse().flat(), ...(oldest === undefined ? {} : { before: oldest }), more, ...where }
+  if (reachedStart && stopAt !== null) return { events: [], more: false }
+  return { events: kept.reverse().flat(), ...(oldest === undefined ? {} : { before: oldest }), more }
 }
 
 function isTurn(turn: Turn | null | typeof NO_CURSOR): turn is Turn { return turn !== null && turn !== NO_CURSOR }
