@@ -2876,6 +2876,8 @@ import { ensureDaemonForProgram } from './lib/programDaemon.js'
 import { agentOrigin, closeCommand, deleteCommand, psCommand, replyCommand, resumeCommand, routeCommand, showCommand, tellCommand, waitCommand, watchCommand, whoamiCommand } from './agentClient/commands.js'
 import { agentsHelp, helpFor } from './agentClient/help.js'
 import { openUrlCommand } from './agentClient/openUrl.js'
+import { deskDoor } from './agentClient/deskTab.js'
+import { whereFor } from './agentClient/daemon.js'
 import { harnessRunner, mcpCommand } from './agentClient/mcp.js'
 import { settingsCommand } from './agentClient/settings.js'
 import { mcpServersCommand } from './agentClient/mcpServers.js'
@@ -2917,6 +2919,9 @@ if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
 // On Windows a command reads the process table through the terminal host this account installed, never one its
 // environment names; harnessd's own processes read their host's (lib/windows/commandProcessTable.ts).
 commandProcessTable(cmd)
+
+/** The desk through the daemon `harness new` starts on, at the port it runs on now. */
+const newCommandDesk = () => deskDoor({ ...whereFor(undefined), port: daemonPort() })
 
 switch (cmd) {
   case 'privacy':
@@ -3119,6 +3124,7 @@ switch (cmd) {
       output: (line) => console.log(line),
       error: (line) => console.error(line),
       origin: () => agentOrigin(),
+      desk: newCommandDesk,
     }).then((code) => { process.exitCode = code }).catch(onError)
     break
   case 'ensure': {
@@ -3136,6 +3142,7 @@ switch (cmd) {
           daemonRunning: isDaemonRunning, unreachable: () => daemonUnreachableText(), listMachines: usableMachines,
           connect: (url, headers) => new NewCommandSocket(url, { headers }),
           output: (line) => lines.push(line), error: (line) => lines.push(line),
+          desk: newCommandDesk,
         })
         return { code, lines }
       },

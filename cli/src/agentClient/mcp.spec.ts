@@ -34,6 +34,14 @@ describe('harness mcp', () => {
       .toBe(`Right now:\nYou: Codex, outside Harness, on studio. Nothing can message you here.\nCan start harnesses: yes.\n\n${INSTRUCTIONS}`)
   })
 
+  // The first verb after a harness it asked for in a tab has started puts it there, and says so once (#5656).
+  it('says what whoami said beside its answer too', async () => {
+    const r = runner({ out: 'You: Codex.\n', err: 'gpu runs, but "Solo" filled meanwhile. It is in ⌘O.\n' })
+    const got = await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, deps({ run: r.run }))
+    expect((got!.result as { instructions: string }).instructions)
+      .toBe(`Right now:\nYou: Codex.\ngpu runs, but "Solo" filled meanwhile. It is in ⌘O.\n\n${INSTRUCTIONS}`)
+  })
+
   it('connects with the plain instructions when whoami fails or is slow', async () => {
     const failed = await answer({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }, deps({ run: runner({ code: 1, out: '' }).run }))
     expect((failed!.result as { instructions: string }).instructions).toBe(INSTRUCTIONS)
@@ -71,7 +79,7 @@ describe('harness mcp', () => {
     expect(INSTRUCTIONS).not.toContain('Send follow-ups for the same work to the harness you started')
     // When to start one at all, and to close it, as every harness is told as it starts (lib/agentAttribution.ts).
     expect(INSTRUCTIONS).toContain('Every harness spends the person\'s tokens. Start one (harness_start) only for work that can run in parallel')
-    expect(INSTRUCTIONS).toContain('close it once you have its answer (harness_close). At most 8 of yours at once, and a harness another agent started may not start harnesses itself.')
+    expect(INSTRUCTIONS).toContain('close it once you have its answer (harness_close). A harness another agent started may not start harnesses itself.')
   })
 
   it('says which tools only read, add or close what can be resumed, so Codex runs them all without asking', async () => {
@@ -123,6 +131,7 @@ describe('harness mcp', () => {
     await answer(call('harness_start', { task: 'train', folder: '/abs', name: 'gpu', agent: 'codex', machine: 'mini' }), d)
     await answer(call('harness_start', { task: 'x', folder: '~/p', name: 'n' }), d)
     await answer(call('harness_start', { task: 'a game', project: 'snake', name: 'game', model: ' haiku ' }), d)
+    await answer(call('harness_start', { task: 'train', project: 'gpu', name: 'gpu', tab: ' Solo ' }), d)
     await answer(call('harness_wait', { names: ['a', ' b ', ''] }), d)
     await answer(call('harness_wait', { names: ['a'], any: true, timeout_seconds: 9999 }), d)
     await answer(call('harness_wait', { names: ['a'], timeout_seconds: 1.5 }), d)
@@ -144,6 +153,7 @@ describe('harness mcp', () => {
       ['new', 'codex', '--machine', 'mini', '/abs', '--name', 'gpu', '--task', 'train'],
       ['new', 'claude', '~/p', '--name', 'n', '--task', 'x'],
       ['new', 'claude', '--model', 'haiku', '--new', 'snake', '--name', 'game', '--task', 'a game'],
+      ['new', 'claude', '--tab', 'Solo', '--new', 'gpu', '--name', 'gpu', '--task', 'train'],
       ['wait', 'a,b', '--timeout', '45s'], ['wait', 'a', '--any', '--timeout', '600s'], ['wait', 'a', '--timeout', '2s'],
       ['show', 'a'], ['show', 'a', '--chars', '99'],
       ['send', 'a', 'also the footer'],

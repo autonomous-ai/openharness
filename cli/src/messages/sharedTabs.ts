@@ -50,6 +50,7 @@ import type { QueuedRequest, RequestStore } from './requestStore.js'
 import { cleanName, encodeRoster, fitsRoster, keyChangeBytes, parseRoster, ROSTER_LIMITS, verifyRoster, type KeyChange, type Roster, type RosterHarness, type SignedRoster } from './roster.js'
 import type { ConsentStore } from './consentStore.js'
 import type { RosterStore } from './rosterStore.js'
+import { memberDeskTabId } from './sharedDirectory.js'
 import { SHARED_TAB_LINES, type SharedTabCode } from './sharedTabLines.js'
 import { composeCut, harnessRef, judge, peerKey, PUB, record, same, sameRoster, sharedTabIdOf, shareOf, signedOf, UNNAMED, wireHarness, type ShareView } from './sharedTabsRoster.js'
 import { fitsRequest, REQUEST_ID_LENGTH, type TabContext } from './tabDelivery.js'
@@ -190,6 +191,15 @@ const staleAt = (reply: Reply): number | null => {
   return error?.code === 'STALE_ROSTER' && typeof error.version === 'number' ? error.version : null
 }
 
+/** The shares that can be read, of those the backend listed. */
+const viewsOf = (list: unknown[]): ShareView[] => list.flatMap((s) => { const view = shareOf(s); return view ? [view] : [] })
+/** The desk tab of this account's a listed share is shown in; null when the entry does not say. */
+const deskTabOf = (listed: unknown): string | null => {
+  const share = shareOf(listed)
+  if (!share) return null
+  return share.owner ? share.tabId || null : memberDeskTabId(share.sharedTabId)
+}
+
 export class SharedTabs {
   private readonly links = new Map<string, Link>()
   private readonly queue = new Map<string, Request>()
@@ -303,10 +313,15 @@ export class SharedTabs {
    *  end-to-end tests' backend) kept the account unknown for good, and Agent Messages never crossed a tab (tester,
    *  2026-12-11). */
   private async shares(): Promise<ShareView[] | null> {
+    const list = await this.listing()
+    return list && viewsOf(list)
+  }
+  /** The same list as the backend sent it, with the entries that cannot be read. */
+  private async listing(): Promise<unknown[] | null> {
     const reply = await this.deps.backend('GET', '/api/agent-messages/shares')
     if (reply.status === 404) throw unsupported()
     const list = reply.status === 200 && reply.body.success === true ? record(reply.body.data)?.shares : null
-    return Array.isArray(list) ? list.flatMap((s) => { const view = shareOf(s); return view ? [view] : [] }) : null
+    return Array.isArray(list) ? list : null
   }
   /** A socket is opened again before each use: a gateway that restarted dropped it without a word (gateway/tabRelay.ts).
    *  Not while a takeover waits or stopped it (`takenOver`): opened at once, it would take the tab back too soon. */
@@ -878,6 +893,13 @@ export class SharedTabs {
     })
   }
 
+  /** The last read's answer for `listedDeskTabs`. */
+  private deskTabs: string[] | null = null
+  /** How many reads `untrusted()` began, and which one's shares are kept: one begun earlier that answers later must not
+   *  put back the shares from before it. */
+  private reads = 0
+  private kept = 0
+
   /**
    * The memberships the backend lists for this account that no roster held here verifies, for the person to trust the
    * owner again (`retrustOffer`): no key pinned here (a new data folder, and none of the account's other computers
@@ -886,10 +908,24 @@ export class SharedTabs {
    */
   private pendingByTab = new Map<string, Array<{ id: string; email: string; expiresAt: string }>>()
   async untrusted(): Promise<Array<{ sharedTabId: string; ownerEmail: string }>> {
-    const shares = await this.shares()
-    if (!shares) throw unavailable()
-    this.pendingByTab = new Map(shares.filter((s) => s.owner).map((s) => [s.sharedTabId, s.pending]))
+    const read = ++this.reads
+    const list = await this.listing()
+    if (!list) throw unavailable()
+    const shares = viewsOf(list), tabs = list.map(deskTabOf)
+    if (read > this.kept) {
+      this.kept = read
+      this.pendingByTab = new Map(shares.filter((s) => s.owner).map((s) => [s.sharedTabId, s.pending]))
+      this.deskTabs = tabs.every((tab) => tab !== null) ? tabs : null
+    }
     return this.untrustedOf(shares, await this.self())
+  }
+
+  /** Every desk tab of this account's that is shared with another, either way round and whether or not a roster of it is
+   *  held here, as the last read of `untrusted()` listed the shares. Null when that is not known: not read yet, or a share
+   *  listed whose desk tab cannot be told. `harness new --tab` refuses a tab on this list (#5656), so one that misses a
+   *  shared tab must never look whole. */
+  listedDeskTabs(): string[] | null {
+    return this.deskTabs
   }
 
   /** The owner's pending invitations of a tab, with their ids, as the last read of `untrusted()` listed them; none for

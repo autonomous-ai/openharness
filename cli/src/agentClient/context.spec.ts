@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { buildContext, formatContext, type ContextInput } from './context.js'
 
-const LIMITS = { livePerHarness: 4, perWindow: 20, windowMs: 600_000, depth: 1 }
+const LIMITS = { perWindow: 20, windowMs: 600_000, depth: 1 }
 const lead = { machineId: 'm', agentId: '94d984ee-1111', name: 'lead', engine: 'claude' }
 const input = (over: Partial<ContextInput> = {}): ContextInput => ({
   caller: lead, orphan: false, machine: 'Mac Auto', signedIn: true, switchOn: true, check: null,
-  count: { open: 1, starts: 3, depth: 0, oldestStartAt: null }, limits: LIMITS, machines: [], closeStep: 'harness close <name>', ...over,
+  count: { open: 1, starts: 3, depth: 0, oldestStartAt: null }, limits: LIMITS, machines: [],
+  full: null, tabStep: 'harness new … --tab "<name>"', ...over,
 })
 const office = { machineId: 'o', label: 'office', status: 'running', current: false }
 const lines = (over: Partial<ContextInput>) => formatContext(buildContext(input(over))).split('\n')
@@ -16,11 +17,11 @@ describe('the context block', () => {
     expect(formatContext(c)).toBe([
       'You: Claude Code "lead" (94d984ee), inside Harness, on Mac Auto.',
       'Can start harnesses: yes.',
-      'Yours: 1 open of 4 · 3 of 20 starts in the last 10 minutes · other machines: office (running)',
+      'Yours: 1 open · 3 of 20 starts in the last 10 minutes · other machines: office (running)',
     ].join('\n'))
     expect(c.caller).toEqual({ kind: 'agent', agent: 'Claude Code', name: 'lead', id: '94d984ee-1111', inside: true, machine: 'Mac Auto' })
     expect(c.canStart).toEqual({ ok: true, reason: null, message: '', fix: null, fixBy: null })
-    expect(c.quota).toEqual({ open: 1, maxOpen: 4, starts: 3, maxStarts: 20, windowMinutes: 10, depth: 0, maxDepth: 1, nextStartAt: null })
+    expect(c.quota).toEqual({ open: 1, starts: 3, maxStarts: 20, windowMinutes: 10, depth: 0, maxDepth: 1, nextStartAt: null })
     expect(c.machines).toEqual([{ name: 'office', state: 'running' }])
   })
 
@@ -37,13 +38,30 @@ describe('the context block', () => {
 
   it('each limit, in its own words', () => {
     expect(lines({ check: { reason: 'DEPTH', message: 'x' } })[1]).toBe('Can start harnesses: no. An agent started you, and only one level is allowed. Do the work yourself, or say in your answer what else is needed.')
-    expect(lines({ check: { reason: 'OPEN_LIMIT', message: 'x' }, count: { open: 4, starts: 4, depth: 0, oldestStartAt: null } })[1])
-      .toBe('Can start harnesses: no. You have 4 open, the most. To free a place: harness close <name>')
-    expect(lines({ check: { reason: 'MACHINE_LIMIT', message: 'Agents have 40 harnesses running on this machine, the most allowed. Close some first.' } })[1])
-      .toBe('Can start harnesses: no. Agents have 40 harnesses running on this machine, the most allowed. Close some first.')
     const rate = buildContext(input({ check: { reason: 'START_RATE', message: 'x' }, count: { open: 0, starts: 20, depth: 0, oldestStartAt: Date.parse('2026-10-15T07:22:00Z') } }))
     expect(formatContext(rate).split('\n')[1]).toMatch(/^Can start harnesses: not until \d\d:\d\d \(20 starts in 10 minutes\)\.$/)
     expect(rate.quota?.nextStartAt).toBe('2026-10-15T07:32:00.000Z')
+  })
+
+  it('its tab full: it may start one in another tab, and how (#5656)', () => {
+    const full = '"openharness-01" is full: a tab holds 128 harnesses.'
+    const c = buildContext(input({ full }))
+    expect(formatContext(c).split('\n')).toEqual([
+      'You: Claude Code "lead" (94d984ee), inside Harness, on Mac Auto.',
+      'Can start harnesses: only in another tab. "openharness-01" is full: a tab holds 128 harnesses. Close one in it, or: harness new … --tab "<name>"',
+      'Yours: 1 open · 3 of 20 starts in the last 10 minutes',
+    ])
+    expect(c.canStart).toEqual({ ok: false, reason: 'TAB_FULL', message: full, fix: 'harness new … --tab "<name>"', fixBy: 'you' })
+    // An MCP client may have no shell: it is told its tool.
+    expect(lines({ full, tabStep: 'harness_start (tab: "<name>")' })[1]).toMatch(/ Close one in it, or: harness_start \(tab: "<name>"\)$/)
+  })
+
+  it('what refuses a start in every tab is said before a full one (#5656)', () => {
+    const full = '"openharness-01" is full: a tab holds 128 harnesses.'
+    const reason = (over: Partial<ContextInput>) => buildContext(input({ full, ...over })).canStart?.reason
+    expect(reason({ switchOn: false })).toBe('SWITCH_OFF')
+    expect(reason({ check: { reason: 'DEPTH', message: 'x' } })).toBe('DEPTH')
+    expect(reason({ check: { reason: 'START_RATE', message: 'x' } })).toBe('START_RATE')
   })
 
   it('outside Harness: no pane, nothing can message it', () => {
@@ -72,6 +90,6 @@ describe('the context block', () => {
     expect(first).not.toContain('\n')
     expect(first.length).toBeLessThan(120)
     const ten = Array.from({ length: 10 }, (_, i) => ({ machineId: `o${i}`, label: `box${i}`, status: 'running', current: false }))
-    expect(lines({ machines: ten })[2]).toBe('Yours: 1 open of 4 · 3 of 20 starts in the last 10 minutes · other machines: box0 (running), box1 (running), box2 (running), box3 (running), +6 more')
+    expect(lines({ machines: ten })[2]).toBe('Yours: 1 open · 3 of 20 starts in the last 10 minutes · other machines: box0 (running), box1 (running), box2 (running), box3 (running), +6 more')
   })
 })

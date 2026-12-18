@@ -248,6 +248,12 @@ of a word in it); `@mini`, the old way, is refused with what to type instead. `-
 auto|ask|plan|full`, `--name`, `--new [name]` and `--json` are the rest. There is still no
 `harness split`: panes are arranged in the app.
 
+`--tab "<name>"` opens it in that tab of yours, by the tab's name or the start of its id (8 characters or more); a tab
+you never named is found by its id only. It is refused, with nothing started, when no tab or several have that name,
+the tab is full (a tab holds 128 harnesses), or the tab is shared with another account and the agent asking is not in
+it. With no `--tab`, a harness an agent starts on its own computer opens beside it, and is refused when that tab is
+full.
+
 `harness ps`, `show`, `wait`, `watch` and `close` take `--machine <name>` too, to read, wait for or close a
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
 `harness wait --machine office check` and `harness show --machine office check`.
@@ -380,8 +386,10 @@ its engine (`nohup … &` whose shell exits, `setsid`, a double fork).
 ```
 You: <agent> "<name>" (<id>), inside Harness, on <machine>.
 Can start harnesses: <yes, or no and why>. <who can change it, and the command>
-Yours: <open> open of <max> · <starts> of <max starts> starts in the last <minutes> minutes · other machines: <machine> (<state>), …
+Yours: <open> open · <starts> of <max starts> starts in the last <minutes> minutes · other machines: <machine> (<state>), …
 ```
+
+When its tab is full, the second line is `Can start harnesses: only in another tab.`, with why and how.
 
 Run by the person, it prints the first line only: `You: the person, on <machine>.`
 
