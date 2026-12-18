@@ -460,17 +460,18 @@ void main() {
     });
   });
 
-  test('a read that failed reads again once when its window is live again', () {
+  test('no chat and nothing read until its window is live; a read that '
+      'failed reads again once it is live again', () {
     fakeAsync((async) {
       final rig = phone(async, grants: [grant('x')]);
-      // Asked while the window is still connecting: nothing to ask it on, so failed.
+      // Asked while the window is still connecting: there is nothing to ask it on yet.
       unawaited(rig.app.selectAgent('om', 'x'));
       async.flushMicrotasks();
       final pane = rig.app.paneOfAgent('om', 'x')!;
       final window = windows.single;
-      final chat = rig.app.sharedChat(pane)!;
+      expect(rig.app.sharedChat(pane), isNull);
       async.flushMicrotasks();
-      expect(chat.load, ChatLoad.failed);
+      expect(rig.app.chatConversations.sharedOf('om', 'x'), isNull);
       expect(
         window.requests.where((r) => r.type == 'observer_chat_read'),
         isEmpty,
@@ -480,12 +481,15 @@ void main() {
       async.flushMicrotasks();
       window.answer(readOnly: false);
       async.flushMicrotasks();
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
       expect(asked(window, 'observer_chat_read'), hasLength(1));
 
-      // The window drops with that read out: failed, and read again once it is live.
+      // The window drops with that read out: failed, none shown, and read again once it is live.
       window.lose();
       async.flushMicrotasks();
       expect(chat.load, ChatLoad.failed);
+      expect(rig.app.sharedChat(pane), isNull);
       window.up();
       async.flushMicrotasks();
       window.answer(readOnly: false);

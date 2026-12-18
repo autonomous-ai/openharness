@@ -696,6 +696,58 @@ void main() {
     await leave(tester);
   });
 
+  testWidgets('the chat opened before its window answers: nothing failed or '
+      'asked; one read once live; away, the cover\'s words', (tester) async {
+    await chatViewStore.setShowsChat('om', 'x', true);
+    await openShared(tester, live: false);
+    List<shared.ScriptedRequest> reads() => [
+      for (final request in windows.last.requests)
+        if (request.type == 'observer_chat_read') request,
+    ];
+    Finder notice(String words) => find.descendant(
+      of: find.byType(ChatNotice),
+      matching: find.text(words),
+    );
+
+    // Its computer still dialled: the chat's spinner, and nothing to retry.
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text("Couldn't load the chat."), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+    expect(reads(), isEmpty);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.byType(TerminalInputDock), findsNothing);
+
+    windows.last.up();
+    await tester.pump();
+    windows.last.answer(readOnly: false);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(reads(), hasLength(1));
+    reads().single.answer.complete({
+      'requestId': 'r1',
+      'events': [chatEvent('user_message', 'fix the build')],
+      'more': false,
+    });
+    await tester.pump();
+    expect(find.text('fix the build'), findsOneWidget);
+
+    // The owner goes out of reach: the terminal's cover's words, in the chat's place.
+    unawaited(
+      windows.single.event(sharedWindowClosed, {'code': 'OWNER_OFFLINE'}),
+    );
+    await tester.pump();
+    expect(notice(away), findsOneWidget);
+    expect(find.text('fix the build'), findsNothing);
+    expect(find.byType(ChatComposer), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+
+    // None of the account's computers on: its words too.
+    unawaited(windows.single.event('node_status', {'online': false}));
+    await tester.pump();
+    expect(notice('One of your computers must be on'), findsOneWidget);
+    expect(reads(), hasLength(1));
+    await leave(tester);
+  });
+
   testWidgets('owner away: Reconnecting, and the Desktop\'s line', (
     tester,
   ) async {
