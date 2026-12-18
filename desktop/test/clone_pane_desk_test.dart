@@ -29,9 +29,15 @@ import 'swarm_state_test.dart' show MemoryStore, createApp;
 class _BoundedDesk extends DeskApi {
   static const most = 50;
 
-  /// A backend from before clone tiles: it refuses a write with any clone op
-  /// (400), whole.
+  /// A backend from before clone tiles: it refuses a write with any clone op,
+  /// or a seeded tab's clones (400), whole.
   bool takesClones = true;
+
+  static bool _names(Map<String, dynamic> op) =>
+      '${op['op']}'.startsWith('clone.') ||
+      (op['tabs'] as List? ?? const []).any(
+        (tab) => (tab as Map).containsKey('clones'),
+      );
 
   /// The daemon has no session: a write is answered null, and the window
   /// keeps its tabs to itself until it joins the desk again.
@@ -40,7 +46,7 @@ class _BoundedDesk extends DeskApi {
   @override
   Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) {
     if (signedOut) return Future.value();
-    if (!takesClones && ops.any((op) => '${op['op']}'.startsWith('clone.'))) {
+    if (!takesClones && ops.any(_names)) {
       refusals.add(400);
     }
     if (batches.length < most) return super.deskOps(ops);
@@ -815,7 +821,10 @@ void main() {
     });
   });
 
-  for (final (backend, takesClones) in [('the desk read meanwhile', true)]) {
+  for (final (backend, takesClones) in [
+    ('the desk read meanwhile', true),
+    ('a backend that refuses clone tiles', false),
+  ]) {
     testWidgets('a clone cancelled while its add is out, $backend: an agent '
         'and a name queued behind it are sent, each once', (tester) async {
       final desk = _BoundedDesk()..takesClones = takesClones;
@@ -873,6 +882,27 @@ void main() {
       await _quit(tester, [(app, machine)]);
     });
   }
+
+  testWidgets('a new tab holding a clone, joining a backend that refuses '
+      'clone tiles: the tab goes on the desk without it', (tester) async {
+    final desk = _BoundedDesk()..takesClones = false;
+    final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+    await _sync(tester, app);
+    desk.signedOut = true;
+    final tabId = await _startInNewTab(tester, app);
+    await tester.pump();
+    desk.signedOut = false;
+    await app.deskStartForTest();
+    for (var round = 0; round < 3; round++) {
+      await _sync(tester, app);
+    }
+    expect(_order(app, tabId), ['clone'], reason: 'its clone is running');
+    expect(desk.tab(tabId), isNotNull);
+    await app.assignAgentToPane(null, 'm', 'a7', swarmId: tabId);
+    await _sync(tester, app);
+    expect(desk.tab(tabId)!.panes.map((p) => p.agentId), ['a7']);
+    await _quit(tester, [(app, machine)]);
+  });
 
   List<Object?> cloneOps(DeskApi desk, {int from = 0}) => [
     for (final op in desk.batches.skip(from).expand((ops) => ops))
