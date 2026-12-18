@@ -35,10 +35,10 @@ Future<void> confirmDeleteAgent(
   final machine = notifier.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
   final warned = await warnChildren(context, notifier, machineId, agentId);
-  if (warned == CloseChildren.cancel || !context.mounted) return;
+  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
   // Close all or Only already said yes to stopping it: a second question would ask it again.
   final confirmed =
-      warned != CloseChildren.none ||
+      warned.choice != CloseChildren.none ||
       await confirmPhoneAction(
         context,
         // The Stop row's own icon — see [confirmPhoneAction].
@@ -61,10 +61,12 @@ Future<void> confirmDeleteAgent(
         confirmLabel: 'Stop',
       );
   if (!confirmed || !context.mounted) return;
+  // Held before the stop: the terminal page it was opened from leaves once its pane goes.
+  final messenger = ScaffoldMessenger.maybeOf(context);
   final error = await notifier.deleteAgent(machineId, agentId);
-  if (error == null || !context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)
-      ?.showSnackBar(SnackBar(content: Text(error)));
+  final said = error ?? warned.notKept.join('\n');
+  if (said.isEmpty) return;
+  messenger?.showSnackBar(SnackBar(content: Text(said)));
 }
 
 /// Delete Harness: a harness and its saved conversation, gone for good ([AppNotifier.purgeAgent]) —
@@ -94,7 +96,7 @@ Future<void> confirmPurgeAgent(
   // A running one's delete stops it, so it warns first. Delete's own prompt still follows, as it
   // erases the conversation.
   final warned = await warnChildren(context, notifier, machineId, agentId);
-  if (warned == CloseChildren.cancel || !context.mounted) return;
+  if (warned.choice == CloseChildren.cancel || !context.mounted) return;
   final confirmed = await confirmPhoneAction(
     context,
     icon: LucideIcons.trash300,
@@ -117,7 +119,9 @@ Future<void> confirmPurgeAgent(
   final (:error, :kept) = await notifier.purgeAgent(machineId, agentId);
   // What the machine could not prove safe to erase stays on it: said, so "deleted" never claims
   // more than went.
-  final notice = error ?? (kept.isEmpty ? null : 'Deleted. ${kept.join(' ')}');
-  if (notice == null) return;
-  messenger?.showSnackBar(SnackBar(content: Text(notice)));
+  final said = error != null
+      ? [error]
+      : [if (kept.isNotEmpty) 'Deleted. ${kept.join(' ')}', ...warned.notKept];
+  if (said.isEmpty) return;
+  messenger?.showSnackBar(SnackBar(content: Text(said.join('\n'))));
 }

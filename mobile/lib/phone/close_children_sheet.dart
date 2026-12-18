@@ -14,13 +14,22 @@ import 'tty_controls.dart';
 /// its computer is too old to say, and the close goes as before.
 enum CloseChildren { none, all, only, cancel }
 
+class CloseChildrenResult {
+  const CloseChildrenResult(this.choice, {this.notKept = const []});
+  final CloseChildren choice;
+
+  /// After Only, a line for each other computer that did not keep them: their harnesses there
+  /// close with the agent, so the caller says it once its close went, and not if it did not.
+  final List<String> notKept;
+}
+
 /// Before a close that stops [agentId]: `none` for a harness already stopped or gone from its
 /// computer's list (its close stops nothing), with no children, or on an older computer; no sheet.
 /// Otherwise, an unchecked answer included (children never close without a warning), a sheet that
 /// says how many it started and where, whose lines read again as the other computers answer.
 /// Close all, `Only <name>`, and Cancel; a tap outside is Cancel too. Only keeps before it returns;
 /// a failure is a snackbar, and the answer is `cancel`.
-Future<CloseChildren> warnChildren(
+Future<CloseChildrenResult> warnChildren(
   BuildContext context,
   AppNotifier notifier,
   String machineId,
@@ -31,12 +40,16 @@ Future<CloseChildren> warnChildren(
       ?.agents
       .where((agent) => agent.id == agentId)
       .firstOrNull;
-  if (agent == null || agent.isStopped) return CloseChildren.none;
+  if (agent == null || agent.isStopped) {
+    return const CloseChildrenResult(CloseChildren.none);
+  }
   final name = agent.name;
   final first = await notifier.childrenOf(machineId, [agentId]);
-  if (first == null || !first.any) return CloseChildren.none;
+  if (first == null || !first.any) {
+    return const CloseChildrenResult(CloseChildren.none);
+  }
   // The page went while it asked: nothing was warned, so nothing closes.
-  if (!context.mounted) return CloseChildren.cancel;
+  if (!context.mounted) return const CloseChildrenResult(CloseChildren.cancel);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final parents = notifier.stateOf(machineId)?.machine.displayName ?? machineId;
   final answer = ValueNotifier(first);
@@ -90,19 +103,17 @@ Future<CloseChildren> warnChildren(
     ]);
     if (error != null) {
       messenger?.showSnackBar(SnackBar(content: Text(error)));
-      return CloseChildren.cancel;
+      return const CloseChildrenResult(CloseChildren.cancel);
     }
-    if (notKept.isNotEmpty) {
-      messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            '${notKept.join(', ')} did not keep them: they close with $name.',
-          ),
-        ),
-      );
-    }
+    return CloseChildrenResult(
+      picked,
+      notKept: [
+        for (final computer in notKept)
+          '$computer did not keep them: they close with $name.',
+      ],
+    );
   }
-  return picked;
+  return CloseChildrenResult(picked);
 }
 
 /// [answer] with each computer still counting moved to the ones that did not answer.

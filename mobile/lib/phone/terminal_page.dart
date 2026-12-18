@@ -1909,12 +1909,19 @@ class _TerminalPageState extends State<TerminalPage>
         widget.machineId,
         widget.agentId,
       );
-      if (warned == CloseChildren.cancel || !mounted) return null;
-      return widget.notifier.restartAgentWithPermission(
+      if (warned.choice == CloseChildren.cancel || !mounted) return null;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final error = await widget.notifier.restartAgentWithPermission(
         widget.machineId,
         widget.agentId,
         mode,
       );
+      if (error == null && warned.notKept.isNotEmpty) {
+        messenger?.showSnackBar(
+          SnackBar(content: Text(warned.notKept.join('\n'))),
+        );
+      }
+      return error;
     }
     final session = await _sessionForInput(why: 'permission');
     if (session == null) return "Couldn't reach the agent's terminal.";
@@ -4500,7 +4507,7 @@ class _TerminalPageState extends State<TerminalPage>
       widget.machineId,
       widget.agentId,
     );
-    if (warned == CloseChildren.cancel || !mounted) return;
+    if (warned.choice == CloseChildren.cancel || !mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final shell = PhoneShellScope.maybeOf(context);
     // A veil for the whole switch, the page held under it: several round trips to the computer,
@@ -4512,8 +4519,10 @@ class _TerminalPageState extends State<TerminalPage>
       widget.agentId,
       picked,
     );
-    final said = result.error ?? result.notice;
-    if (said != null) messenger?.showSnackBar(SnackBar(content: Text(said)));
+    final said = result.error ?? [?result.notice, ...warned.notKept].join('\n');
+    if (said.isNotEmpty) {
+      messenger?.showSnackBar(SnackBar(content: Text(said)));
+    }
     final next = result.agentId;
     if (result.error != null || next == null || next == widget.agentId) {
       // Nothing replaces this page: the veil goes, and a pane that went meanwhile is left as usual.
@@ -4587,6 +4596,7 @@ class _TerminalPageState extends State<TerminalPage>
     final messenger = ScaffoldMessenger.maybeOf(context);
     // The queued Stop closes what it started too, unless the person keeps them; Keep running
     // closes nothing.
+    var notKept = const <String>[];
     if (!queued) {
       final warned = await warnChildren(
         context,
@@ -4594,7 +4604,8 @@ class _TerminalPageState extends State<TerminalPage>
         widget.machineId,
         widget.agentId,
       );
-      if (warned == CloseChildren.cancel || !mounted) return;
+      if (warned.choice == CloseChildren.cancel || !mounted) return;
+      notKept = warned.notKept;
     }
     final error = queued
         ? await widget.notifier.keepRunning(widget.machineId, widget.agentId)
@@ -4603,7 +4614,11 @@ class _TerminalPageState extends State<TerminalPage>
     messenger?.showSnackBar(
       SnackBar(
         content: Text(
-          error ?? (queued ? 'Keeps running.' : 'Stops after it finishes.'),
+          error ??
+              [
+                queued ? 'Keeps running.' : 'Stops after it finishes.',
+                ...notKept,
+              ].join('\n'),
         ),
       ),
     );
