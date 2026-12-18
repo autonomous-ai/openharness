@@ -1,0 +1,143 @@
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, type PathLike } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { performance } from 'node:perf_hooks'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { FileLockBusy } from './fileLock.js'
+import { processLockIdentity } from './processLiveness.js'
+import {
+  addStarterStop, ensureStarterStops, readStarterStops, STARTER_STOP_KEPT_MS, STARTER_STOPS_MAX, starterStopOf, starterStopsPath,
+  type StarterStop,
+} from './starterStops.js'
+
+// Every rename, passed through (lib/secureState.ts imports node:fs too): a write is seen to land whole.
+const disk = vi.hoisted(() => ({ renames: [] as Array<[from: string, to: string]> }))
+vi.mock('node:fs', async (original) => {
+  const actual = await original<typeof import('node:fs')>()
+  return { ...actual,
+    renameSync: (from: PathLike, to: PathLike) => { disk.renames.push([String(from), String(to)]); return actual.renameSync(from, to) },
+  }
+})
+
+const dirs: string[] = []
+const fresh = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), 'starter-stops-'))
+  dirs.push(dir)
+  return dir
+}
+afterEach(() => {
+  disk.renames = []
+  vi.restoreAllMocks()
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+const stop = (agentId: string, at: number, machineId = 'machine-a'): StarterStop => ({ machineId, agentId, at })
+const body = (dir: string): unknown => JSON.parse(readFileSync(starterStopsPath(dir), 'utf8'))
+const renamedOnto = (dir: string): Array<[from: string, to: string]> => disk.renames.filter(([, to]) => to === starterStopsPath(dir))
+
+describe('the starters file', () => {
+  it('keeps a stop once, the later time winning', () => {
+    const dir = fresh()
+    addStarterStop(dir, stop('lead', 5), 10)
+    addStarterStop(dir, stop('lead', 9), 10)
+    addStarterStop(dir, stop('lead', 3), 10)
+    expect(readStarterStops(dir, 10)).toEqual([stop('lead', 9)])
+    // The same agent id on another computer is another starter.
+    addStarterStop(dir, stop('lead', 4, 'machine-c'), 10)
+    expect(readStarterStops(dir, 10)).toHaveLength(2)
+  })
+
+  it('drops a stop after 24 hours, and the oldest past 64', () => {
+    const now = 2 * STARTER_STOP_KEPT_MS
+    const many = fresh()
+    for (let i = 1; i <= STARTER_STOPS_MAX + 1; i++) addStarterStop(many, stop(`s${i}`, now - 1_000 + i), now)
+    const kept = readStarterStops(many, now)!
+    expect(kept).toHaveLength(STARTER_STOPS_MAX)
+    expect(new Set(kept.map((s) => s.agentId))).toEqual(new Set(Array.from({ length: STARTER_STOPS_MAX }, (_, i) => `s${i + 2}`)))
+
+    const dir = fresh()
+    writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: [
+      stop('old', now - STARTER_STOP_KEPT_MS), stop('young', now - STARTER_STOP_KEPT_MS + 1),
+    ] }))
+    expect(readStarterStops(dir, now)).toEqual([stop('young', now - STARTER_STOP_KEPT_MS + 1)])
+    addStarterStop(dir, stop('new', now), now)
+    expect(body(dir)).toEqual({ version: 1, starters: [stop('young', now - STARTER_STOP_KEPT_MS + 1), stop('new', now)] })
+  })
+
+  it('writes the file whole and owner-only', () => {
+    const dir = fresh()
+    addStarterStop(dir, stop('lead', 5), 10)
+    expect(body(dir)).toEqual({ version: 1, starters: [stop('lead', 5)] })
+    if (process.platform !== 'win32') expect(statSync(starterStopsPath(dir)).mode & 0o777).toBe(0o600)
+    const renames = renamedOnto(dir)
+    expect(renames).toHaveLength(1)
+    expect(renames[0][0]).not.toBe(starterStopsPath(dir))
+    expect(dirname(renames[0][0])).toBe(dir)
+    // Neither the temporary file nor the lock is left.
+    expect(readdirSync(dir)).toEqual(['agent-cleanup-starters.json'])
+  })
+
+  it('leaves out what is not a stop', () => {
+    const good = stop('lead', 5)
+    for (const bad of [
+      stop('../x', 5), stop('x'.repeat(129), 5), stop('lead', 5, '../x'), stop('lead', 5, 'x'.repeat(129)),
+      { ...good, at: '5' }, stop('lead', NaN), stop('lead', -1), stop('lead', 0), stop('lead', Infinity),
+      null, 'lead', [good], { machineId: 'machine-a', at: 5 },
+    ]) expect(starterStopOf(bad), JSON.stringify(bad)).toBeNull()
+    // Ids and a time only: nothing else an entry carries is kept.
+    expect(starterStopOf({ ...good, name: 'a name' })).toEqual(good)
+    expect(starterStopOf(stop('x'.repeat(128), 5))).toEqual(stop('x'.repeat(128), 5))
+
+    const dir = fresh()
+    writeFileSync(starterStopsPath(dir), JSON.stringify({ version: 1, starters: [
+      stop('../x', 5), stop('x'.repeat(129), 5), { ...good, at: '5' }, stop('lead', NaN), stop('lead', -1), { ...good, name: 'a name' },
+    ] }))
+    expect(readStarterStops(dir, 10)).toEqual([good])
+    addStarterStop(dir, stop('other', 6), 10)
+    expect(body(dir)).toEqual({ version: 1, starters: [good, stop('other', 6)] })
+  })
+
+  it('reads a file it cannot parse as none, and never writes over one it cannot read', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const garbled = fresh()
+    writeFileSync(starterStopsPath(garbled), '{"version":1,"start')
+    expect(readStarterStops(garbled, 10)).toEqual([])
+    expect(warn).toHaveBeenCalled()
+
+    if (process.platform === 'win32' || process.getuid?.() === 0) return
+    const dir = fresh()
+    addStarterStop(dir, stop('lead', 5), 10)
+    const bytes = readFileSync(starterStopsPath(dir))
+    chmodSync(starterStopsPath(dir), 0o000)
+    try {
+      expect(readStarterStops(dir, 10)).toBeNull()
+      expect(() => addStarterStop(dir, stop('other', 6), 10)).toThrow()
+    } finally { chmodSync(starterStopsPath(dir), 0o600) }
+    expect(readFileSync(starterStopsPath(dir))).toEqual(bytes)
+  })
+
+  it('creates the file only when it is not there', () => {
+    const dir = fresh()
+    ensureStarterStops(dir)
+    expect(body(dir)).toEqual({ version: 1, starters: [] })
+    addStarterStop(dir, stop('lead', 5), 10)
+    disk.renames = []
+    ensureStarterStops(dir)
+    expect(renamedOnto(dir)).toEqual([])
+    expect(body(dir)).toEqual({ version: 1, starters: [stop('lead', 5)] })
+  })
+
+  it('gives up on a lock held past a quarter of a second', () => {
+    const dir = fresh()
+    const lock = `${starterStopsPath(dir)}.lock`
+    const holder = JSON.stringify({ pid: process.pid, ...processLockIdentity(process.pid) })
+    writeFileSync(lock, holder)
+    const started = performance.now()
+    expect(() => addStarterStop(dir, stop('lead', 5), 10)).toThrow(FileLockBusy)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(250)
+    expect(() => ensureStarterStops(dir)).toThrow(FileLockBusy)
+    expect(existsSync(starterStopsPath(dir))).toBe(false)
+    // A live owner's lock is its own.
+    expect(readFileSync(lock, 'utf8')).toBe(holder)
+  })
+})
