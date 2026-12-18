@@ -141,7 +141,7 @@ function hooksOf(block: HookBlock, harness: boolean): HookBlock[] {
 }
 
 /** Harness's way to a connected service (lib/connectors/agents.ts), which it writes into each folder itself. */
-function isConnection(server: unknown): boolean {
+export function isConnection(server: unknown): boolean {
   if (!isRecord(server)) return false
   const { args, url } = server
   return Array.isArray(args) && /(?:^|[\\/])mcp-shim\.mjs$/.test(String(args[0]))
@@ -171,7 +171,7 @@ const ADDRESS_SIGN_IN = /https?:\/\/[^\s/@:]+@/i
  * Whether [value] holds a key, a token or a password itself, by the name it has or by its look. No rule sees every one,
  * so it leans to yes: what it takes for one stays behind and is counted.
  */
-function holdsKey(value: unknown, name = ''): boolean {
+export function holdsKey(value: unknown, name = ''): boolean {
   if (typeof value === 'string') return isKey(name, value) || textHoldsKey(value)
   // An option and its value are two items of a command's arguments.
   if (Array.isArray(value)) return value.some((item) => holdsKey(item, name)) || textHoldsKey(value.filter((item) => typeof item === 'string').join(' '))

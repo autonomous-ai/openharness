@@ -14,6 +14,7 @@ import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
 import { claudeSetup } from './claudeSetup.js'
+import { codexSetup } from './codexSetup.js'
 import { copyFile, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
 
@@ -58,7 +59,7 @@ export interface SetupDeps {
 /** `changed`: files and keys written. `left`: what System default has that could not come. */
 export interface SetupResult { changed: number; left: number }
 
-const PARTS: Partial<Record<AccountEngine, EngineSetup>> = { claude: claudeSetup }
+const PARTS: Partial<Record<AccountEngine, EngineSetup>> = { claude: claudeSetup, codex: codexSetup }
 
 const MB = 1024 * 1024
 const MOST = { files: 10_000, bytes: 200 * MB }
