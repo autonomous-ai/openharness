@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CHAT_PAGE_MAX_BYTES, type ChatEvent, type ChatPage } from './chat.js'
-import { CHAT_HANDED_MAX, CHAT_PUSH_TURNS, CHAT_READS_AT_ONCE, CHAT_READ_EVERY_MS, ShareChat } from './chatLive.js'
+import { CHAT_HANDED_MAX, CHAT_PUSH_TURNS, CHAT_READS_AT_ONCE, CHAT_READ_EVERY_MS, ShareChat, type ShareChatDeps } from './chatLive.js'
 import { ChatUnavailable, type Posted } from './chatLinks.js'
 import type { ChatMark } from './grants.js'
 
@@ -77,7 +77,8 @@ const contents = (page: ChatPage) => words(page.events)
 const mark = (sessionId: string | null, cursor: string | null): ChatMark => ({ sessionId, cursor })
 const working = { agentId: 'a1', state: 'working' }
 
-function setup(sessions: Record<string, FakeTurn[]>, current: Record<string, string | null> = { a1: 's1' }, now?: () => number) {
+function setup(sessions: Record<string, FakeTurn[]>, current: Record<string, string | null> = { a1: 's1' }, now?: () => number,
+  more: Partial<ShareChatDeps> = {}) {
   const links = new FakeLinks(sessions)
   const state = { current, later: true }
   const pushed: Array<{ connId: string; agentId: string; events: ChatEvent[] }> = []
@@ -87,6 +88,7 @@ function setup(sessions: Record<string, FakeTurn[]>, current: Record<string, str
     laterShown: () => state.later,
     push: (connId, agentId, events) => { pushed.push({ connId, agentId, events }) },
     ...(now ? { now } : {}),
+    ...more,
   })
   /** What [connId] was pushed, as words, a push at a time. */
   const pushes = (connId: string) => pushed.filter((push) => push.connId === connId).map((push) => words(push.events))
@@ -479,6 +481,33 @@ describe('following a shared agent live', () => {
     expect(t.pushes('g1')).toEqual([['turn_started', ...of('c2')], [...of('c3'), 'turn_ended']])
     // Read again on the same window: from where it began, not from the session's start.
     expect(contents(await t.chat.read('g1', 'a1', m))).toEqual(of('c2', 'c3'))
+  })
+
+  it("hands the owner, once, where a mark that found no session has its guest's Chat begin", async () => {
+    const s1 = [turn('c1')]
+    const s2: FakeTurn[] = []
+    const fenced: Array<[string, ChatMark, string]> = []
+    const t = setup({ s1, s2 }, { a1: 's1', a2: null }, undefined, { saveSessionMark: (...args) => { fenced.push(args) } })
+    // Met in a read.
+    await t.chat.read('g1', 'a1', mark(null, null))
+    expect(fenced).toEqual([['a1', mark('s1', 'c1'), 'g1']])
+    s1.push(turn('c2', 'answer c2'))
+    t.chat.heard('a1', 'agent_activity', working)
+    await settle()
+    await t.chat.read('g1', 'a1', mark(null, null))
+    expect(fenced).toHaveLength(1)
+
+    // Met in a push, by a first session bound after the read.
+    await t.chat.read('g2', 'a2', mark(null, null))
+    t.state.current.a2 = 's2'
+    s2.push(turn('d1', 'answer d1'))
+    t.chat.heard('a2', 'agent_activity', { agentId: 'a2', state: 'working' })
+    await settle()
+    s2.push(turn('d2', 'answer d2'))
+    await nextSecond()
+    t.chat.heard('a2', 'turn_ended', { agentId: 'a2', state: 'idle' })
+    await settle()
+    expect(fenced).toEqual([['a1', mark('s1', 'c1'), 'g1'], ['a2', mark('s2', 'd1'), 'g2']])
   })
 
   it('shows a mark that found no session nothing of a first session bound after the read, though empty at first', async () => {
