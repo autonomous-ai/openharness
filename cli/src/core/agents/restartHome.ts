@@ -227,7 +227,8 @@ const REPAIR_MS = 4_000
 export interface HomeRestartDeps extends HomeLaunchDeps, RelaunchCommitDeps {
   registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'beginHomeRestart' | 'setLaunch'>
   paneSwapDeps: PaneSwap['paneSwapDeps']
-  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'>
+  /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   /** The one gate of the agents' input, the host move's too. */
   gate: Pick<MoveGate, 'hold' | 'touched' | 'release' | 'refuseQueued'>
   idle: IdleCheck
@@ -483,7 +484,10 @@ export function createHomeRestart(deps: HomeRestartDeps): {
   return {
     async run(session, place, ask, operation) {
       session = structuredClone(session)
+      // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
+      // Once its route is held (whileHeld) no pass marks it.
       const current = () => !halted && operation() && matchesLaunchReceipt(registry.byAgent(session.agentId), session)
+        && !deps.agentReconciler.endedWithServer?.(session)
       const prepared = await prepareHomeRestart(deps, session, ask, current)
       if (!prepared.ok) return prepared
       if (!current()) return changed()
