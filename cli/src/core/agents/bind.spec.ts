@@ -871,7 +871,7 @@ describe('binding a running process to its session', () => {
       }
 
       it('reads the continuation tail only when the transcript moved or a marker waits', async () => {
-        const { transcript, pass } = bound()
+        const { run, transcript, pass } = bound()
         for (let n = 0; n < 3; n++) await pass()
         expect(continuationOf).toHaveBeenCalledTimes(1)
         // It grew.
@@ -883,9 +883,11 @@ describe('binding a running process to its session', () => {
         appendFileSync(transcript, '{"type":"continued-in","continuedInSessionId":"s2"}\n')
         await pass(); await pass(); await pass()
         expect(continuationOf).toHaveBeenCalledTimes(5)
-        vi.mocked(continuationOf).mockResolvedValue(null)
+        // By the passes that come: it asks for none sooner.
+        expect(await run.binding.bindObservedAgent(observed())).toBeUndefined()
+        vi.mocked(continuationOf).mockClear().mockResolvedValue(null)
         await pass(); await pass()
-        expect(continuationOf).toHaveBeenCalledTimes(6)
+        expect(continuationOf).toHaveBeenCalledTimes(1)
       })
 
       it('keeps a marker it found due until the agent is on it, but not one written before its process started', async () => {

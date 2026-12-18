@@ -317,9 +317,10 @@ export function createBinding({
   }
   /**
    * Each agent's transcript as its last continuation look found it, agentId → the path, its size and time stated before
-   * that read, and whether it found a marker the agent is not on yet (`waiting`). A marker is the file's last record, so
-   * a transcript whose size and time have not moved holds none it did not hold then. A new agent's entry first lets go
-   * of those whose agent the registry no longer has, so it holds the live rows' at most.
+   * that read, and whether it found a marker the agent is not on yet, or could not read the tail (`waiting`): then each
+   * pass that comes looks again, and asks for none sooner. A marker is the file's last record, so a transcript whose size
+   * and time have not moved holds none it did not hold then. A new agent's entry first lets go of those whose agent the
+   * registry no longer has, so it holds the live rows' at most.
    */
   const continuations = new Map<string, { path: string; size: number; mtimeMs: number; waiting: boolean }>()
   const lookedAt = (agentId: string, path: string, before: { size: number; mtimeMs: number } | null, waiting: boolean): void => {
@@ -332,8 +333,8 @@ export function createBinding({
    * observation that has not changed (discovery.ts `onUnchanged`, #5674): a row with no conversation is repaired and a
    * held one revalidated; OpenClaw's footer, Copilot's lock and a Hermes's own record are read on every pass by their own
    * rules; a hold a failed read set waits for a pass that reads completely; and a conversation that may continue in
-   * another file is looked for once its transcript moved, or while the last look found a marker waiting. Its tail was
-   * read on every pass before, for every bound Claude Code (#5674).
+   * another file is looked for once its transcript moved, or while the last look found a marker waiting or could not
+   * read the tail. That tail was read on every pass before, for every bound Claude Code (#5674).
    */
   const due = async (row: RegisteredSession): Promise<boolean> => {
     if (!row.sessionId || row.identityHold || readHolds.has(row.agentId)) return true
@@ -969,7 +970,8 @@ export function createBinding({
         if (!located) return
         const continuation = located.value
         // A marker the agent is not on yet is looked at again though its transcript no longer grows: its file holds no
-        // turn yet, another agent holds its session and may let it go, or it is not bound yet below.
+        // turn yet, another agent holds its session and may let it go, or it is not bound yet below. So is a tail that
+        // could not be read.
         lookedAt(agent.agentId, path, before, waiting || (!!continuation && continuation.sessionId !== agent.sessionId))
         if (!continuation || continuation.sessionId === agent.sessionId
           || registry.has(continuation.sessionId) || isRecentlyDeleted(continuation.sessionId)) return

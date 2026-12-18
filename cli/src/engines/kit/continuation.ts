@@ -2,8 +2,8 @@
  * A conversation continued in another file, as an engine's session store declares it (`continuation`). Moved
  * from lib/sessionRepair.ts (claudeContinuation), whose every answer this reproduces
  * (engines/sessionStore.golden.spec.ts). Cheap and bounded: a reconciler pass asks it once the transcript moved, or
- * while a marker waits for its file's first turn (core/agents/bind.ts `due`), so a continuation that is real binds on
- * the pass after its first turn lands.
+ * while a marker waits for its file's first turn or the tail could not be read (core/agents/bind.ts `due`), so a
+ * continuation that is real binds on the pass after its first turn lands.
  */
 import { dirname, join } from 'node:path'
 import type { SessionStoreContract } from '../facets/sessionStore.js'
@@ -73,13 +73,15 @@ async function hasConversationTurn(rule: Continuation, path: string): Promise<bo
 /**
  * The session a transcript's last record says the conversation continued in, once that file holds a turn. [waiting] is
  * told of a marker whose file is not there or holds no turn yet: the transcript that ends in it does not grow, and only
- * that file's first turn makes it a continuation.
+ * that file's first turn makes it a continuation. And of a tail that could not be read (no file descriptor left, a lock
+ * on Windows): it may end in a marker, and then the transcript does not grow either.
  */
 export async function continuedIn(rule: Continuation, transcriptPath: string, waiting?: () => void): Promise<{ sessionId: string; transcriptPath: string } | null> {
   let tail: string
   try {
     tail = await tailBytes(transcriptPath, rule.tailBytes)
   } catch {
+    waiting?.()
     return null
   }
   const lines = tail.split('\n').map((line) => line.trim()).filter(Boolean)
