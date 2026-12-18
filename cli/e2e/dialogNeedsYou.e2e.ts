@@ -61,7 +61,9 @@ describe('an engine waits on a dialog', () => {
     const asked = client.next((frame: Frame) => frame.type === 'commander_question' && frame.agentId === agent.id
       && frame.payload?.dialog === 'account' && frame.payload?.questions?.length === 0, 15_000, 'commander_question with the account dialog')
     client.send('message', { agentId: agent.id, content: '!account' })
-    const { requestId } = payloadOf(await asked)
+    const { requestId, line } = payloadOf(await asked)
+    // The frame carries Harness's own line for the kind, so an app shows it without knowing the kind (#5694).
+    expect(line).toBe(LINE)
     expect(await d.capture(agent.tmuxPane)).toContain(EMAIL)
 
     // It reads as needs-you, even with its turn open, and in the client's line, never the dialog's words.

@@ -2,8 +2,6 @@
 // bookkeeping around two frames — `commander_question` and its close — which is
 // what decides whether a row can lie: a question that outlives its dialog, a
 // wait clock that resets itself, a stale close wiping a live question.
-import 'dart:io';
-
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +16,8 @@ import 'package:harness/core/local_key_value_store.dart';
 import 'package:harness/notify/agent_alerts.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/state/pending_question.dart';
+
+import 'support/cli_dialog_lines.dart';
 
 /// A key/value store that lives in memory. Tests must never touch the real one.
 class _Memory implements LocalKeyValueStore {
@@ -153,6 +153,7 @@ void main() {
           'requestId': 'd_1',
           'questions': <dynamic>[],
           'dialog': 'daemon',
+          'line': "Fix Codex's server?",
         })!.line,
         "Fix Codex's server?",
       );
@@ -168,22 +169,91 @@ void main() {
       }
     });
 
-    // The daemon's devices write the same seventeen lines (cli/src/cable/dialogLines.ts):
-    // a dial shows one dialog in one set of words, whichever way it heard of it.
-    // A line holding an apostrophe is double-quoted there (#5623).
-    test('a dialog\'s lines are the CLI\'s, word for word (#5479, #5623)', () {
-      final table = File('../cli/src/cable/dialogLines.ts').readAsStringSync();
-      final body = RegExp(r'DIALOG_LINES[^{]*\{([^}]*)\}')
-          .firstMatch(table)!
-          .group(1)!;
-      final cli = {
-        for (final m in RegExp(
-          r'''(\w+): (?:'([^']*)'|"([^"]*)")''',
-        ).allMatches(body))
-          m.group(1)!: m.group(2) ?? m.group(3)!,
-      };
-      expect(cli, hasLength(17));
-      expect(dialogLines, cli);
+    PendingQuestion dialogOf(Map<String, dynamic> payload) =>
+        PendingQuestion.fromPayload(
+          machineId: 'm1',
+          agentId: 'a1',
+          payload: payload,
+          now: DateTime(2026),
+        )!;
+
+    // The daemon sends each kind with its line from the CLI's one table
+    // (cli/src/lib/dialogLines.ts), so the window draws a kind it has never
+    // heard of without a release of its own.
+    test('each kind shows the line its daemon sent (#5694)', () {
+      final lines = cliDialogLines();
+      expect(lines, hasLength(17));
+      lines.forEach((kind, line) {
+        final dialog = dialogOf({
+          'requestId': 'd_$kind',
+          'questions': <dynamic>[],
+          'dialog': kind,
+          'line': line,
+        });
+        expect(dialog.dialog, kind);
+        expect(dialog.line, line);
+        // A reconnect's re-announce keeps the line with the clock.
+        expect(dialog.withSince(DateTime(2027)).line, line);
+      });
+    });
+
+    test('a daemon from before #5694 sends no line: Needs you', () {
+      for (final kind in cliDialogLines().keys) {
+        expect(
+          dialogOf({
+            'requestId': 'd_$kind',
+            'questions': <dynamic>[],
+            'dialog': kind,
+          }).line,
+          'Needs you',
+          reason: kind,
+        );
+      }
+    });
+
+    test('the line sent wins, for a kind this window knows or not', () {
+      expect(
+        dialogOf({
+          'requestId': 'd_1',
+          'questions': <dynamic>[],
+          'dialog': 'trust',
+          'line': 'Trust it?',
+        }).line,
+        'Trust it?',
+      );
+      expect(
+        dialogOf({
+          'requestId': 'd_1',
+          'questions': <dynamic>[],
+          'dialog': 'later',
+          'line': 'Do the new thing?',
+        }).line,
+        'Do the new thing?',
+      );
+    });
+
+    test('a line is kept only as 1 to 80 characters of a string, trimmed', () {
+      String lineOf(Object? line) => dialogOf({
+        'requestId': 'd_1',
+        'questions': <dynamic>[],
+        'dialog': 'sign_in',
+        'line': line,
+      }).line;
+      expect(lineOf('  Sign in  '), 'Sign in');
+      expect(lineOf('x' * 80), 'x' * 80);
+      // Counted by code point, as on the phone: 80 emoji are 160 UTF-16 units
+      // and still fit.
+      expect(lineOf('😀' * 80), '😀' * 80);
+      for (final line in <Object?>[
+        '',
+        '   ',
+        'x' * 81,
+        42,
+        null,
+        ['Sign in'],
+      ]) {
+        expect(lineOf(line), 'Needs you', reason: '$line');
+      }
     });
 
     test(
@@ -205,6 +275,7 @@ void main() {
             'requestId': 'd_1',
             'questions': <dynamic>[],
             'dialog': 'trust',
+            'line': 'Trust this folder?',
           }).line,
           'Trust this folder?',
         );
@@ -213,6 +284,7 @@ void main() {
             'requestId': 'd_1',
             'questions': <dynamic>[],
             'dialog': 'bypass',
+            'line': 'Allow bypass mode?',
           }).line,
           'Allow bypass mode?',
         );

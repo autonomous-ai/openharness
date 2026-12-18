@@ -14,7 +14,7 @@ import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/terminal_pane.dart';
 
 import 'pane_list_column_test.dart' show paneListActivityInk, paneListLineInks;
-import 'support/resource_picker.dart' show resourceSearch;
+import 'support/resource_picker.dart' show resourceField, resourceSearch;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -152,22 +152,34 @@ void main() {
     }),
   );
 
-  // A dialog's wait has no words, so its row in the harnesses that need input
-  // says its state alone: never the state and a separator with nothing after,
-  // which the picker's row and its screen reader line both show.
+  // A dialog's row in the harnesses that need input reads its state and its
+  // line, as a question's reads its words (#5694), and is found by that line.
+  // An older daemon sends no line: the row still says Needs you, never a bare
+  // separator (#5479).
   testWidgets(
-    'a dialog in the harnesses needing input reads its state, with no bare '
-    'separator (#5479)',
+    'a dialog in the harnesses needing input reads its line and is found by '
+    'it (#5479, #5694)',
     (tester) async {
       final app = createApp(connected: true);
       final pane = app.adoptSessionForTest(terminal('a0', []));
       final asking = app.adoptSessionForTest(terminal('a1', []));
+      final older = app.adoptSessionForTest(terminal('a2', []));
       await mount(tester, app);
       await app.handleMachineEventForTest('m', {
         'type': 'commander_question',
         'agentId': pane.agentId,
         'payload': {
           'requestId': 'd_x',
+          'questions': <dynamic>[],
+          'dialog': 'trust',
+          'line': 'Trust this folder?',
+        },
+      });
+      await app.handleMachineEventForTest('m', {
+        'type': 'commander_question',
+        'agentId': older.agentId,
+        'payload': {
+          'requestId': 'd_y',
           'questions': <dynamic>[],
           'dialog': 'account',
         },
@@ -197,9 +209,17 @@ void main() {
           resourceSearch(tester).rows
               .singleWhere((row) => row.agentId == of.agentId)
               .detail;
-      expect(detailOf(pane), 'Needs input');
+      expect(detailOf(pane), 'Needs input · Trust this folder?');
+      expect(detailOf(older), 'Needs input · Needs you');
       // A question keeps its words after its state.
       expect(detailOf(asking), 'Needs input · Which folder?');
+
+      // Its line finds it, as a question's words find the question.
+      await tester.enterText(resourceField, 'trust folder');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(resourceSearch(tester).rows.map((row) => row.agentId), [
+        pane.agentId,
+      ]);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
