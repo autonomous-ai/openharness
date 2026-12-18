@@ -482,6 +482,41 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Cancel and Escape are held while a keep is in flight, so a keep never lands after a Cancel',
+    (tester) async {
+      final daemon = _Daemon()..children = (_) async => _counted(2);
+      final app = _app({'m': daemon});
+      var kept = Completer<Map<String, dynamic>>();
+      daemon.keep = (_) => kept.future;
+
+      var result = await _warn(tester, app, [('m', _builder08)]);
+      await tester.tap(_button('Only Builder08'));
+      await tester.pump();
+      expect(_held(tester, 'Cancel'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(result(), isNull);
+      expect(find.text('Close Builder08?'), findsOneWidget);
+      kept.complete({'notKept': <Object>[]});
+      await tester.pumpAndSettle();
+      expect(result()!.choice, CloseChildren.only);
+
+      // Close all's drop, the same.
+      kept = Completer<Map<String, dynamic>>();
+      result = await _warn(tester, app, [('m', _builder08)]);
+      await tester.tap(_button('Close all'));
+      await tester.pump();
+      expect(_held(tester, 'Cancel'), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(result(), isNull);
+      kept.complete({'notKept': <Object>[]});
+      await tester.pumpAndSettle();
+      expect(result()!.choice, CloseChildren.all);
+    },
+  );
+
   testWidgets('an automatic name gives way to its title, as everywhere', (
     tester,
   ) async {
