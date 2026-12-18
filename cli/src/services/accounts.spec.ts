@@ -10,6 +10,27 @@ import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
 
+/** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
+const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0 }))
+vi.mock('../lib/engineAccount.js', async (original) => ({
+  ...await original<typeof import('../lib/engineAccount.js')>(),
+  claudeStatus: async () => { real.status++; return { loggedIn: false } },
+  codexSignedIn: async () => { throw new Error('no Codex is asked here') },
+}))
+vi.mock('../lib/loginShellEnv.js', async (original) => ({
+  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => real.shell,
+}))
+vi.mock('../agentClient/daemon.js', async (original) => ({
+  ...await original<typeof import('../agentClient/daemon.js')>(),
+  openDaemon: async (_where: unknown, machineId: string) => ({
+    request: async (type: string) => { real.asked.push(`${machineId} ${type}`); return { error: 'UNSUPPORTED' } }, close: () => {},
+  }),
+}))
+
+vi.mock('../accounts/computers.js', () => ({
+  accountMachines: async () => [{ machineId: 'studio', name: 'Studio', state: 'ready', authMode: 'self', local: false }], isLinked: () => true,
+}))
+
 type Json = Record<string, any> // eslint-disable-line @typescript-eslint/no-explicit-any
 const MINUTE = 60_000, HOUR = 60 * MINUTE
 const NOW = 1_790_000_000_000
@@ -176,16 +197,16 @@ describe('the list', () => {
   it('comes after 20 s with what is known when an engine does not answer, and has the rest the next time', async () => {
     link('work')
     people = { work: signedIn(X) }
-    let answer = (_: Identity): void => {}
+    let answer: ((identity: Identity) => void) | undefined
     const service = started({ identities: { read: (account) => nameOf(account) === 'work' ? new Promise((resolve) => { answer = resolve }) : Promise.resolve({ state: 'out' }) } })
     await settled()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const late = list(service)
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0), { interval: 0 }).catch(() => {})
-    await vi.advanceTimersByTimeAsync(25_000)
+    while (!answer) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(20_000)
     expect(rows(await late, 'state')).toEqual([['out'], ['unknown']])
     vi.useRealTimers()
-    answer(people.work)
+    answer!(people.work)
     await settled()
     expect(rows(claude(await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })), 'state')).toEqual([['out'], ['in']])
   })
@@ -285,6 +306,34 @@ describe('what the other computers hold', () => {
     people = { work: signedIn(X) }
     await list(service)
     expect((await service.ask('accounts_sync', {}, AWAY)).accounts).toEqual([there(X, read(40))])
+  })
+})
+
+describe('its own parts', () => {
+  it("read an account's settings with the shell's environment, where there are any, and ask a linked computer over the daemon's line", async () => {
+    link('key'); link('none')
+    writeFileSync(join(home, 'key', 'settings.json'), '\uFEFF{"apiKeyHelper":"/made/up"}')
+    writeFileSync(join(folder('shell'), 'settings.json'), '{"apiKeyHelper":"/made/up"}')
+    writeFileSync(join(folder('codex'), 'config.toml'), 'model_provider = "made-up"')
+    real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), {
+      home, now: () => now,
+    })
+    const answer = await requests.accounts_list!({}, HERE) as Json
+    expect(answer.engines.map((engine: Json) => rows(engine, 'state').flat())).toEqual([['apiKey', 'apiKey', 'out'], ['apiKey']])
+    expect(real.status).toBe(1)
+    expect(real.asked).toContain('studio accounts_sync')
+  })
+
+  it('that has settings no one can read is unknown, and no engine is asked', async () => {
+    link('broken')
+    writeFileSync(join(home, 'broken', 'settings.json'), Buffer.from([0xff, 0xfe, 0x7b]))
+    real.shell = { CLAUDE_CONFIG_DIR: join(home, 'broken'), CODEX_HOME: join(home, 'codex') }
+    real.status = 0
+    mkdirSync(join(home, 'codex')); writeFileSync(join(home, 'codex', 'config.toml'), 'model_provider = "made-up"')
+    const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home })
+    expect(rows(claude(await requests.accounts_list!({}, HERE) as Json), 'state')).toEqual([['unknown'], ['unknown']])
+    expect(real.status).toBe(0)
   })
 })
 
@@ -393,6 +442,8 @@ describe('a part that fails', () => {
     link('a'); link('b')
     people = { a: signedIn(X), b: signedIn(Y) }
     const service = started(over)
+    // The first one also sends the new accounts to the others.
+    await list(service)
     await settled()
     logged = []; now += 2 * MINUTE
     expect((await list(service)).accounts).toHaveLength(3)
@@ -408,9 +459,20 @@ describe('a part that fails', () => {
     writeFileSync(join(root, 'data'), 'a file in the place of the folder')
     logged = []
     link('b')
-    expect((await list(service)).accounts).toHaveLength(2)
+    people = { a: signedIn(X) }
+    expect(rows(await list(service), 'key', 'state')).toEqual([[null, 'out'], [X, 'in']])
+    expect(logged.filter((line) => line.startsWith('[accounts] key not kept'))).toHaveLength(1)
     expect(logged.filter((line) => line.startsWith('[accounts] folders not looked at'))).toHaveLength(1)
     expect(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('a'), name: 'Work' })).toEqual({ error: 'INTERNAL' })
+  })
+
+  it('store, as it starts: one line, and it answers', async () => {
+    rmSync(join(root, 'data'), { recursive: true })
+    writeFileSync(join(root, 'data'), 'a file in the place of the folder')
+    link('a')
+    const service = started()
+    await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] folders not looked at'))).toHaveLength(1))
+    expect((await service.ask('accounts_sync')).accounts).toEqual([])
   })
 
   it('no email, organization, name or folder is in a line of any request', async () => {
