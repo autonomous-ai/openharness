@@ -33,6 +33,8 @@ describe('a crashed clone, for real', () => {
     await writeCloneMarker(staging, git.pid!)
     expect(await cleanCloneStagings(root)).toEqual({ killed: 1, removed: 1 })
     await vi.waitFor(() => { expect(processExists(git.pid!)).toBe(false); expect(processExists(child)).toBe(false) }, { timeout: 5000, interval: 50 })
+    // Seen gone: afterEach kills neither pid, which another process may have by then.
+    started.splice(0)
     expect(await readdir(root)).toEqual(['child.pid'])
   }, 20_000)
 })

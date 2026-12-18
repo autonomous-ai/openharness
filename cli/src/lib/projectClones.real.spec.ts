@@ -41,7 +41,9 @@ describe('Cancel, for real', () => {
     await vi.waitFor(async () => expect(await clones.watch(destination, undefined, {})).toMatchObject({ clone: { phase: 'receiving', percent: 10 } }),
       { timeout: 15_000, interval: 100 })
     const [staging] = (await readdir(root)).filter(name => name.startsWith('.harness-clone-'))
-    const git = JSON.parse(await readFile(join(root, staging!, 'owner.json'), 'utf8')) as { pid: number }
+    // The marker is written once the process table has answered, which a loaded runner can hold past git's first line.
+    const git = await vi.waitFor(async () => JSON.parse(await readFile(join(root, staging!, 'owner.json'), 'utf8')) as { pid: number },
+      { timeout: 10_000, interval: 50 })
     const tree = [git.pid, ...(await readFile(pids, 'utf8')).split(' ').map(Number)]
     expect(tree.every(processExists)).toBe(true)
 
@@ -50,6 +52,8 @@ describe('Cancel, for real', () => {
     expect(Date.now() - asked).toBeLessThan(11_000)
     expect(await created).toMatchObject({ code: 'CLONE_CANCELLED' })
     await vi.waitFor(() => { for (const pid of tree) expect(processExists(pid), String(pid)).toBe(false) }, { timeout: 5000, interval: 50 })
+    // Seen gone: afterEach kills none of these pids, which another process may have by then.
+    await rm(pids)
     expect((await readdir(root)).filter(name => name.startsWith('.harness-clone-'))).toEqual([])
     expect(await readdir(root)).not.toContain('repo')
   }, 40_000)
