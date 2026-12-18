@@ -3025,8 +3025,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     followHosts()
     if (skill && hosts().length > 0) part.call('skill', () => skillPassed(skill.accountDialSeen()))
   }))
-  /** A list that names a dial host with no dial, or a dial host as none: read once more, which the fleet bounds to once in
-   *  45 s, so a burst reads once (Review Focus 4). */
+  /** A list that names a dial host with no dial: read once more, which the fleet bounds to once in 45 s, so a burst reads
+   *  once (Review Focus 4). */
   const listStale = (): void => fleet?.readList()
 
   // Another computer's cards on the dials here: each agent's newest as its question, rung once, and every one a row of the
@@ -5564,9 +5564,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       linked,
       // With no dial attached it takes nothing, and says so: the card's computer answers `no dial` (Review Focus 4).
       posted: (from, post) => dialOn ? { ...remote.post(from, post), dial: true } : { taken: [], limited: [], dial: false },
-      // A sync comes from a dial host only: a row that says no dial is behind.
+      // A sync comes from a dial host only, so it is that computer's own word that it has a dial: taken as it is, with no
+      // read, as one a moment before its dial came back said none (#5597).
       synced: (from, sync) => {
-        if (!machines.find(from)!.dial) listStale()
+        machines.applyLive([{ machineId: from, online: true, dial: true }])
         return posts.synced(sync)
       },
       closed: (from, ids) => remote.close(from, ids),

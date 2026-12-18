@@ -7,7 +7,7 @@ import { codeOrLength } from '../lib/log.js'
 import { parseNoticeSyncAnswer, type NoticeSyncAnswer } from './noticeFrames.js'
 
 /** At most one sync a minute for each machine, so one that flaps online and offline, or a dial plugged in again and
- *  again, costs that computer one request a minute. */
+ *  again, costs that computer one request a minute. What came inside it is owed, and sent once it is over. */
 export const NOTICE_SYNC_MS = 60_000
 /** The other computer's core starts its devices on demand for up to 20 s (core/serviceLinks.ts), plus margin. */
 export const NOTICE_SYNC_WAIT_MS = 25_000
@@ -41,7 +41,8 @@ export class NoticeSyncs {
    *  heard from: the real pair's first sync went while their session was being made, and was never sent again (#5597,
    *  the real check). Owed until a sync is answered or refused. The first resend goes at once, as the session that was
    *  being made comes up; a resend that failed (true here) goes no sooner than a minute after the last send, so a
-   *  machine that answers but cannot take a sync is asked once a minute at most. At most the 16 machines synced. */
+   *  machine that answers but cannot take a sync is asked once a minute at most. So is one whose attach or coming online
+   *  fell inside its minute (#5597: a replug then was never told). At most the 16 machines synced. */
   private readonly owed = new Map<string, boolean>()
 
   constructor(private readonly deps: NoticeSyncsDeps) {}
@@ -77,7 +78,10 @@ export class NoticeSyncs {
   private sync(machineId: string): void {
     const now = this.deps.now()
     const last = this.sentAt.get(machineId)
-    if (last !== undefined && now - last < NOTICE_SYNC_MS) return
+    if (last !== undefined && now - last < NOTICE_SYNC_MS) {
+      if (!this.owed.has(machineId)) this.owe(machineId, true)
+      return
+    }
     // Counted from the send, whatever comes back, so a failed sync is not tried again before its minute.
     for (const [id, at] of this.sentAt) if (now - at >= NOTICE_SYNC_MS) this.sentAt.delete(id)
     this.sentAt.set(machineId, now)

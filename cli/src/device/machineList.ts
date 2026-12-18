@@ -285,6 +285,8 @@ export class MachineListCache {
         changed = true
         if (next === 'ready') cameOnline.push(id)
       }
+      // A read in flight may have begun before that dial came, and would undo it: read again after it (#5597).
+      if (r.dial === true && !row.dial && this.reading) unknown = true
       if (r.dial === true) row.dial = true
       else if (r.dial === false) delete row.dial
     }
