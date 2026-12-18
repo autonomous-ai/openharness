@@ -77,6 +77,8 @@ export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): Ser
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
       const { account: id } = payload
       if (id === undefined) return signIns.read(payload)
+      // The accounts are the person's own: not for who this computer is shared with, its `owner` too (core/api.ts `Asker`).
+      if (!asker.local && asker.accountOwner !== true) return { error: 'OWNER_REQUIRED' }
       // An added account, whose folder is asked for at each request: one removed meanwhile is signed in no further. One
       // look at a time, so that a cancel never passes its start, which would then start a login that nobody is at.
       const look = looked.then(() => typeof id === 'string' ? readAccountFolder(core.dataDir, id) : null)
