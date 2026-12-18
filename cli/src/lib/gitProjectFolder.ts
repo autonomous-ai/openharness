@@ -14,6 +14,7 @@ import { ProjectFolderError, projectsRoot, type GitProjectFolder } from './proje
 import { githubAliases, resolveHost } from './sshHosts.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 import { gitPath } from './gitOnPath.js'
+import { progressLines, type CloneNumbers } from './cloneProgress.js'
 import { scmByKind } from '../scm/scmProjects.js'
 import type { ScmLaunchRecord } from '../scm/types.js'
 
@@ -124,7 +125,7 @@ export async function prepareGitFolder(
       if (await holdsRepository(destination, project.repositoryUrl, resolve)) return destination
       throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” was created while cloning. Select that folder from your projects.`)
     }
-    await rename(checkout, destination)
+    await moveIntoPlace(checkout, destination)
     const alias = parseGitHubRepository(used)?.alias
     options.onCloned?.({ url: used, ...(alias ? { alias } : {}) })
     return destination
@@ -274,6 +275,12 @@ async function packBytes(destination: string): Promise<number> {
   return total
 }
 
+/** Git's own process, as a clone's caller holds it: its pid (its group's, but on Windows), and when it has ended. */
+export interface RunningGit { pid: number | undefined; closed: Promise<void> }
+
+/** What a clone reports as it goes: git's receiving and resolving lines, then the pack its checkout fetches. */
+export type CloneReport = CloneNumbers | { phase: 'checking_out'; bytes: number }
+
 /** No shell interpolation or interactive password prompt. Diagnostics stay
  * bounded and private; only actionable, credential-free messages reach the UI.
  *
@@ -281,17 +288,26 @@ async function packBytes(destination: string): Promise<number> {
  * checkout's own, then whatever `blame` or another branch's checkout reads). lampOS (576 MB pack, about 4,400 branches)
  * took 48 s in full on MACs-Mac-Studio and longer than the 5 minutes once allowed on a slower Mac; blob-less, 6 s. The
  * fetch rule is then widened to every branch, so `git fetch origin X && git checkout X` works as in a full clone.
- * [options] are for tests: `git` the command, `stallMs` the no-progress window, `lookMs` how often its pack is looked at. */
+ * `onProgress` hears git's progress as numbers (lib/cloneProgress.ts), and `onSpawn` git's process the moment it starts,
+ * before anything is awaited: its caller marks the staging with it and stops it on Cancel (#5664).
+ * [options] are for tests: `git` the command, `stallMs` the no-progress window, `lookMs` how often its pack is looked at,
+ * `platform` the OS. */
 export async function cloneRepository(url: string, destination: string, gitEnv?: NodeJS.ProcessEnv,
-  options: { git?: string; stallMs?: number; lookMs?: number } = {}): Promise<void> {
+  options: { git?: string; stallMs?: number; lookMs?: number; platform?: NodeJS.Platform;
+    onProgress?: (report: CloneReport) => void; onSpawn?: (git: RunningGit) => void } = {}): Promise<void> {
   const git = options.git ?? await gitPath().catch(() => { throw gitUnavailable() })
+  const platform = options.platform ?? process.platform
   return new Promise((resolve, reject) => {
     const env = cloneEnvironment(gitEnv ?? process.env, 20)
+    // A large repository's paths pass Windows' 260 characters inside the projects folder: git then fails the checkout
+    // ("Filename too long") unless it is told it may use the long form.
+    const longPaths = platform === 'win32' ? ['-c', 'core.longpaths=true'] : []
     // Its own process group, so a stalled clone's remote helper and index-pack stop with it.
-    const child = spawn(git, ['clone', '--progress', '--filter=blob:none', '--single-branch', '--', url, destination], {
-      stdio: ['ignore', 'ignore', 'pipe'], env, ...ownProcessGroup(),
+    const child = spawn(git, [...longPaths, 'clone', '--progress', '--filter=blob:none', '--single-branch', '--', url, destination], {
+      stdio: ['ignore', 'ignore', 'pipe'], env, ...ownProcessGroup(platform),
     })
-    let diagnostic = '', stalled = false
+    options.onSpawn?.({ pid: child.pid, closed: new Promise(ended => { child.once('close', () => ended()); child.once('error', () => ended()) }) })
+    let diagnostic = '', stalled = false, resolved = false
     const stall = setTimeout(() => {
       stalled = true
       void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a stalled clone: ${problem}`) })
@@ -300,14 +316,24 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
     let packed = 0
     const look = setInterval(() => {
       void packBytes(destination).then(bytes => {
-        if (bytes > packed && !stalled) stall.refresh()
+        if (bytes > packed && !stalled) {
+          stall.refresh()
+          // After its history, a blob-less clone's checkout fetches the files quietly: its pack is its progress.
+          if (resolved) options.onProgress?.({ phase: 'checking_out', bytes })
+        }
         packed = Math.max(packed, bytes)
       })
     }, options.lookMs ?? CLONE_LOOK_MS)
     look.unref()
+    const read = progressLines()
     child.stderr?.on('data', (chunk: Buffer) => {
       if (!stalled) stall.refresh()
-      diagnostic = (diagnostic + chunk.toString()).slice(-8192)
+      const text = chunk.toString()
+      diagnostic = (diagnostic + text).slice(-8192)
+      for (const numbers of read(text)) {
+        if (numbers.phase === 'resolving' && numbers.percent === 100) resolved = true
+        options.onProgress?.(numbers)
+      }
     })
     child.on('error', () => {
       clearTimeout(stall)
@@ -328,6 +354,25 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
       }
     })
   })
+}
+
+/** The codes a Windows scanner (Defender, an indexer, a sync client) answers a rename with while it holds a file it is
+ *  reading in a folder just written: a moment later the same rename goes through. */
+const HELD = new Set(['EPERM', 'EBUSY'])
+
+/** Moves a finished clone from its staging into the projects folder: one rename, inside one volume (the staging is in the
+ *  projects folder). On Windows a held file is waited out, [tries] tries [gapMs] apart, then the clone fails. */
+export async function moveIntoPlace(checkout: string, destination: string, options: { rename?: (from: string, to: string) => Promise<void>;
+  tries?: number; gapMs?: number; platform?: NodeJS.Platform } = {}): Promise<void> {
+  const move = options.rename ?? rename
+  const tries = (options.platform ?? process.platform) === 'win32' ? options.tries ?? 5 : 1
+  for (let attempt = 1; ; attempt++) {
+    try { return await move(checkout, destination) } catch (error) {
+      if (tries === 1 || !HELD.has((error as NodeJS.ErrnoException).code ?? '')) throw error
+      if (attempt >= tries) throw new ProjectFolderError('CLONE_FAILED', 'Could not move the clone into your projects: another program held one of its files. Retry.')
+      await new Promise(next => setTimeout(next, options.gapMs ?? 200))
+    }
+  }
 }
 
 function gitUnavailable(): ProjectFolderError {
@@ -359,6 +404,7 @@ function gitsReason(diagnostic: string): string {
 
 /** What git's diagnostic of a failed clone becomes. A private GitHub repository answers "not found" without access. */
 export function cloneFailure(diagnostic: string): ProjectFolderError {
+  if (/no space left on device/i.test(diagnostic)) return new ProjectFolderError('CLONE_DISK_FULL', 'The disk is full. Free some space, then retry.')
   // First: ssh's warning about a changed key also says "Password authentication is disabled".
   if (/host key verification failed/i.test(diagnostic)) {
     return new RepositoryHostKeyError('CLONE_FAILED', "The selected machine doesn't trust GitHub's SSH host key. Check it by connecting once with ssh -T git@github.com, then retry.")

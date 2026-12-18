@@ -379,11 +379,11 @@ describe('the project clone of a large repository', () => {
     // It runs a real git clone, which took over the default 5 s on a loaded CI runner.
   }, 60_000)
 
-  /** A stand-in for git at [root]/fake-git: [body] runs for [command] (`clone` by default); anything else succeeds. Its pid
-   *  is written to [root]/pid. */
+  /** A stand-in for git at [root]/fake-git: [body] runs for [command] (`clone` by default), whose pid is written to
+   *  [root]/pid; anything else succeeds. */
   async function fakeGit(body: string, command = 'clone'): Promise<string> {
     const path = join(root, `fake-git-${command}`)
-    writeExecutable(path, `#!/bin/sh\necho $$ > '${join(root, 'pid')}'\n[ "$1" = ${command} ] || exit 0\n${body}\n`)
+    writeExecutable(path, `#!/bin/sh\n[ "$1" = ${command} ] || exit 0\necho $$ > '${join(root, 'pid')}'\n${body}\n`)
     return path
   }
   const running = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
@@ -477,7 +477,7 @@ describe('the project clone of a large repository', () => {
   it('progress lines reach onProgress', async () => {
     const lines = ['Receiving objects:  10% (1/10)', 'Receiving objects:  50% (5/10), 1.00 MiB | 1.00 MiB/s',
       'Receiving objects: 100% (10/10), 2.00 MiB | 1.00 MiB/s, done.', 'Resolving deltas: 100% (4/4), done.']
-    const git = await fakeGit(`printf '${lines.slice(0, 3).join('\\r')}\\r' >&2\nprintf '${lines[3]}\\n' >&2\nexit 0`)
+    const git = await fakeGit(`printf '%b' '${lines.slice(0, 3).join('\\r')}\\r' >&2\nprintf '%b' '${lines[3]}\\n' >&2\nexit 0`)
     const progress: unknown[] = []
     await cloneRepository('https://github.com/owner/repo', join(root, 'checkout'), process.env, { git, onProgress: n => progress.push(n) })
     expect(progress.map(n => [(n as { phase: string }).phase, (n as { percent?: number }).percent]))
