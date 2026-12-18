@@ -81,7 +81,7 @@ export interface LaunchPublicationInput {
   subscriptionModel?: string | null
   runtimes?: readonly TerminalRuntimeRef[]
   primaryRuntimeKey?: string
-  /** The home this publication settles, with the path, the mark and `resumeOnly` as they are from then on. */
+  /** The home this publication settles, with the path and `resumeOnly` as they are from then on. */
   home?: HomeFacts & { resumeOnly: boolean }
 }
 
@@ -109,8 +109,8 @@ function ownershipIdentity(row: RegisteredSession | undefined): string | undefin
     externalToken: row.externalResume?.token, evidenceRevision: row.evidenceRevision })
 }
 
-/** An agent's home with what goes with it: the transcript there, and the home its conversation belongs to when that is another. */
-export interface HomeFacts { home: string | null; transcriptPath: string; conversationHome?: string | null }
+/** An agent's home with the transcript there. */
+export interface HomeFacts { home: string | null; transcriptPath: string }
 
 /** `home`: where a launch is on its way to, until the engine is proven there. The row keeps the home it is leaving. */
 export type AgentLaunch =
@@ -126,10 +126,9 @@ export type AgentLaunch =
    */
   | { state: 'held'; service: string; detail: string; nativeToken?: string; startsAgain?: true }
 
-/** The facts of [row] once it runs in [to]. The mark is kept from A to B to C, and gone back in A. */
-export function homeFacts(row: RegisteredSession, to: string | null, transcriptPath: string): HomeFacts {
-  const own = row.claudeConversationHome === undefined ? row.claudeHome ?? null : row.claudeConversationHome
-  return { home: to, transcriptPath, ...(row.engine === 'claude' && own !== to ? { conversationHome: own } : {}) }
+/** The facts of a row once it runs in [to]. */
+export function homeFacts(_row: RegisteredSession, to: string | null, transcriptPath: string): HomeFacts {
+  return { home: to, transcriptPath }
 }
 
 /** The home [row]'s launch is on its way to. */
@@ -290,9 +289,6 @@ export interface RegisteredSession {
    * resume come back in the same account.
    */
   claudeHome?: string | null
-  /** The home this Claude Code conversation belongs to, when it runs in another. `null`: the machine's default. Absent:
-   *  it runs in its own. */
-  claudeConversationHome?: string | null
   /**
    * The Hermes home this session's history lives in — `~/.hermes/profiles/<name>` for an agent started
    * with `hermes -p <name>`, null for this machine's default home.
@@ -789,7 +785,7 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
   // `forkedFrom` is out too, so an invalid one is dropped rather than spread back in as-is.
   // `swarmSkill` is a Swarm role a build before the Swarm was deleted (2026-11-14) saved: dropped, and gone from the file at
   // its next write. Remove it from here on or after 2027-01-14.
-  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, claudeConversationHome: rawConversationHome, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
+  const { identityHold: _identityHold, evidenceRevision: _revision, interpretationHold: _interpretation, admissionHold: _admission, lastOpenedAt: rawOpenedAt, closePlan: rawClosePlan, forkedFrom: rawForkedFrom, scmLaunch: rawScmLaunch, launchModel: rawLaunchModel, externalResume: _externalResume, startedBy: rawStartedBy, parentAgentId: rawParentAgentId, launchArgs: rawLaunchArgs, browser: rawBrowser, quietTitle: rawQuietTitle, firstTask: _firstTask, firstTaskTyped: _firstTaskTyped, creationId: rawCreationId, openclawLocal: rawOpenclawLocal, earlierSessionIds: rawEarlierSessionIds, hermesHomeDerived: _hermesHomeDerived, swarmSkill: _retiredSwarmSkill, ...rest } = row as Partial<RegisteredSession> & { swarmSkill?: unknown }
   const lastOpenedAt = normalizedOpenedAt(rawOpenedAt)
   // Out of the spread for the same reason: a half-formed record is dropped, never relaunched with.
   const scmLaunch = parseScmLaunchRecord(rawScmLaunch)
@@ -805,7 +801,6 @@ export function strictPersistedRow(raw: unknown): RegisteredSession | null {
     ...(openclawLocal ? { openclawLocal } : {}),
     ...(earlierSessionIds ? { earlierSessionIds } : {}),
     ...storedHermesHomeDerived(row),
-    ...(storedHome(rawConversationHome) ? { claudeConversationHome: rawConversationHome } : {}),
     ...(scmLaunch ? { scmLaunch } : {}),
     ...(launchModel ? { launchModel } : {}),
     ...(launchArgs ? { launchArgs } : {}),
@@ -952,17 +947,12 @@ function normalizedForkedFrom(value: unknown): { forkedFrom: ForkOrigin } | Reco
   }
 }
 
-/** A saved home: an absolute folder, or `null` for the machine's default. */
-function storedHome(value: unknown): value is string | null {
-  return value === null || typeof value === 'string' && isAbsolute(value)
-}
-
+/** A saved home is an absolute folder, or `null` for the machine's default. */
 function storedHomeFacts(value: unknown): HomeFacts | undefined {
   if (!value || typeof value !== 'object') return undefined
-  const { home, transcriptPath, conversationHome } = value as Record<keyof HomeFacts, unknown>
-  if (!storedHome(home) || typeof transcriptPath !== 'string' || !isAbsolute(transcriptPath)
-    || conversationHome !== undefined && !storedHome(conversationHome)) return undefined
-  return { home, transcriptPath, ...(conversationHome !== undefined ? { conversationHome } : {}) }
+  const { home, transcriptPath } = value as Record<keyof HomeFacts, unknown>
+  if (home !== null && (typeof home !== 'string' || !isAbsolute(home)) || typeof transcriptPath !== 'string' || !isAbsolute(transcriptPath)) return undefined
+  return { home, transcriptPath }
 }
 
 function normalizedLaunch(value: unknown): AgentLaunch | undefined {
@@ -1611,7 +1601,6 @@ class Registry {
           grid: normalizedGridAssignment(raw.grid),
           codexHome: typeof rawCodexHome === 'string' && rawCodexHome ? rawCodexHome : null,
           claudeHome: typeof raw?.claudeHome === 'string' && raw.claudeHome ? raw.claudeHome : null,
-          ...(storedHome(raw.claudeConversationHome) ? { claudeConversationHome: raw.claudeConversationHome } : {}),
           hermesHome: typeof raw?.hermesHome === 'string' && raw.hermesHome ? raw.hermesHome : null,
           ...storedHermesHomeDerived(raw),
           ...(typeof raw?.openclawStateDir === 'string' && raw.openclawStateDir ? { openclawStateDir: raw.openclawStateDir } : {}),
@@ -2162,12 +2151,10 @@ class Registry {
               active: true, launch: { state: 'ready' as const, ...(home ? { home } : {}) }, touchedAt: Date.now() })
             delete candidate.creationId
             if (requested.home) {
-              const { home, transcriptPath, conversationHome, resumeOnly } = requested.home
+              const { home, transcriptPath, resumeOnly } = requested.home
               // Settled there already: its conversation and path are the ones its engine announced.
               if (!isIn(row, home)) candidate.transcriptPath = transcriptPath
               candidate[homeField(candidate.engine)] = home
-              if (conversationHome !== undefined) candidate.claudeConversationHome = conversationHome
-              else delete candidate.claudeConversationHome
               if (resumeOnly) candidate.resumeOnly = true
               else delete candidate.resumeOnly
             }
@@ -2575,8 +2562,6 @@ class Registry {
         // it forward or the very first SessionStart hook would silently wipe the agent's profile.
         codexHome: homes.codexHome ?? (refusedHome ? null : reportedHome),
         claudeHome: homes.claudeHome,
-        // And the home its conversation belongs to: dropped at the first hook, the next start would not know it had moved.
-        ...(existing?.claudeConversationHome !== undefined ? { claudeConversationHome: existing.claudeConversationHome } : {}),
         // The home the gate looked this session up in, or whatever the row already knew. Carried
         // forward like every field here: a bind REBUILDS the row, and a home dropped at the first hook
         // would send the mirror back to the default store (openharness#191).

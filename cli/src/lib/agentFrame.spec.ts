@@ -312,7 +312,7 @@ describe('agentFrame', () => {
   })
 
   it.each(['starting', 'ready'] as const)('never sends the home a launch is on its way to: %s', async state => {
-    const home = { home: '/homes/b', transcriptPath: '/homes/b/projects/p/s1.jsonl', conversationHome: null }
+    const home = { home: '/homes/b', transcriptPath: '/homes/b/projects/p/s1.jsonl' }
     const frame = await agentFrame({ ...session(null), launch: { state, home } }, { selectedModel: null, terminalAvailable: true })
     expect(frame.launch).toEqual({ state })
     expect(JSON.stringify(frame)).not.toContain('/homes/b')

@@ -150,30 +150,22 @@ async function underway(engine: Engine, home = homeB, transcriptPath = at(engine
 async function moved(home = homeB, transcriptPath = at('claude', homeB)): Promise<RegisteredSession> {
   const { agentId, facts } = await underway('claude', home, transcriptPath)
   expect((await lib.registry.confirmLaunch(agentId, { processIdentity: oldProcess, home: { ...facts, resumeOnly: true } })).state).toBe('confirmed')
-  expect(lib.registry.byAgent(agentId)).toMatchObject({ claudeHome: home, claudeConversationHome: null, transcriptPath, resumeOnly: true })
+  expect(lib.registry.byAgent(agentId)).toMatchObject({ claudeHome: home, transcriptPath, resumeOnly: true })
   write.images = 0
   return structuredClone(lib.registry.byAgent(agentId)!)
 }
 
 it.each(engines.flatMap(engine => [true, false].map(resumeOnly => [engine, resumeOnly] as const)))(
-  'the publication changes the home, the transcript, the mark and resumeOnly in one write: %s, resumeOnly %s', async (engine, resumeOnly) => {
+  'the publication changes the home, the transcript and resumeOnly in one write: %s, resumeOnly %s', async (engine, resumeOnly) => {
     const { registry } = lib, { agentId, facts } = await underway(engine), [{ resumeOnly: _recorded, ...saved }] = disk() as [RegisteredSession]
     const publication = await registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly } })
-    const settled = { ...saved, transcriptPath: at(engine, homeB), ...(engine === 'claude' ? { claudeHome: homeB, claudeConversationHome: null } : { codexHome: homeB }),
+    const settled = { ...saved, transcriptPath: at(engine, homeB), ...(engine === 'claude' ? { claudeHome: homeB } : { codexHome: homeB }),
       ...(resumeOnly ? { resumeOnly } : {}), launch: { state: 'ready' }, processIdentity: newProcess, touchedAt: expect.any(Number) }
     expect(write.images).toBe(1)
     expect(disk()).toEqual([settled])
     expect(publication).toEqual({ state: 'confirmed', entry: registry.byAgent(agentId) })
     expect(registry.byAgent(agentId)).toEqual({ ...settled, evidenceRevision: expect.any(Number) })
   })
-
-it('a conversation back in its own home keeps no mark', async () => {
-  const { registry, homeFacts } = lib, row = await moved(), facts = homeFacts(row, null, at('claude', homeA))
-  await registry.beginHomeRestart(row.agentId, token, facts)
-  expect((await registry.confirmLaunch(row.agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: true } })).state).toBe('confirmed')
-  expect(disk()[0]).toMatchObject({ claudeHome: null, transcriptPath: at('claude', homeA) })
-  expect(disk()[0]).not.toHaveProperty('claudeConversationHome')
-})
 
 // Codex names its rollout by its home's real path, and the list may hold a link to that home. Windows follows no link.
 it.skipIf(process.platform === 'win32').each(engines)('takes the transcript\'s real path under a home named through a link: %s', async engine => {
@@ -250,9 +242,9 @@ it.skipIf(process.platform === 'win32')('confirms the same facts after one lost 
   const { registry } = lib, { agentId, facts } = await underway('claude')
   write.loseSync = true
   expect(await registry.confirmLaunch(agentId, { processIdentity: newProcess, home: { ...facts, resumeOnly: false } }))
-    .toMatchObject({ state: 'confirmed', entry: { claudeHome: homeB, claudeConversationHome: null, transcriptPath: at('claude', homeB) } })
+    .toMatchObject({ state: 'confirmed', entry: { claudeHome: homeB, transcriptPath: at('claude', homeB) } })
   expect(write.images).toBe(2)
-  expect(disk()[0]).toMatchObject({ claudeHome: homeB, claudeConversationHome: null, transcriptPath: at('claude', homeB), launch: { state: 'ready' } })
+  expect(disk()[0]).toMatchObject({ claudeHome: homeB, transcriptPath: at('claude', homeB), launch: { state: 'ready' } })
 })
 
 /** The engine found in the pane, its process recorded, before it has said where it runs. */

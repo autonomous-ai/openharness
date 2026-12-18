@@ -203,9 +203,8 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     const a = home(engine, 'a'), b = home(engine, 'b'), session = row(engine, a), deps = world()
     const { into, back } = await prepared(deps, session, ask(b), always)
 
-    const mark = engine === 'claude' ? { claudeConversationHome: a } : {}
-    expect(into.row).toEqual({ ...session, ...inHome(b), ...mark, transcriptPath: join(b, PLACE[engine]) })
-    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE[engine]), ...(engine === 'claude' ? { conversationHome: a } : {}) })
+    expect(into.row).toEqual({ ...session, ...inHome(b), transcriptPath: join(b, PLACE[engine]) })
+    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE[engine]) })
     expect(into.overrides.env[VARIABLE[engine]]).toBe(b)
     expect(into.overrides.clearPaneEnv).toEqual([])
     expect(into.permission).toEqual({ permissionMode: 'auto', bypassPermission: true })
@@ -226,7 +225,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     const standard = home(engine, join('home', `.${engine}`)), a = home(engine, 'a'), deps = world()
     const { into } = await prepared(deps, row(engine, a), ask(null), always)
     // A Codex row names its home, the default's too, as a create's does.
-    expect(into.facts).toEqual({ home: engine === 'codex' ? standard : null, transcriptPath: join(standard, PLACE[engine]), ...(engine === 'claude' ? { conversationHome: a } : {}) })
+    expect(into.facts).toEqual({ home: engine === 'codex' ? standard : null, transcriptPath: join(standard, PLACE[engine]) })
     expect(into.row).toMatchObject(inHome(engine === 'codex' ? standard : null))
     expect(into.overrides.env[VARIABLE[engine]]).toBe(engine === 'codex' ? standard : undefined)
     expect(into.overrides.clearPaneEnv).toEqual(engine === 'codex' ? [] : ['CLAUDE_CONFIG_DIR'])
@@ -238,7 +237,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     home(engine, join('home', `.${engine}`))
     const b = home(engine, 'b'), session = row(engine, null)
     const { into, back } = await prepared(world(), session, ask(b), always)
-    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE[engine]), ...(engine === 'claude' ? { conversationHome: null } : {}) })
+    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE[engine]) })
     expect(back.row).toEqual(session)
     expect(back.facts).toEqual({ home: null, transcriptPath: session.transcriptPath })
   })
@@ -446,38 +445,12 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
   })
 })
 
-describe('the home a Claude Code conversation belongs to', () => {
-  it('is kept from A to B to C', async () => {
-    home('claude', 'a')
-    const b = home('claude', 'b'), c = home('claude', 'c'), a = join(root, 'a')
-    const { into, back } = await prepared(world({ port: 0 }), row('claude', b, { claudeConversationHome: a }), ask(c), always)
-    expect(into.facts.conversationHome).toBe(a)
-    expect(back.facts.conversationHome).toBe(a)
-    expect(back.overrides.clearPaneEnv).toEqual([])
-  })
-
-  it.each(['its own name', 'a link to it'])('is dropped back in it, by %s', async (by) => {
-    const a = home('claude', 'a'), b = home('claude', 'b'), to = by === 'its own name' ? a : link(a, 'listed')
-    const { into } = await prepared(world({ port: 0 }), row('claude', b, { claudeConversationHome: a }), ask(to), always)
-    expect(into.facts).toEqual({ home: to, transcriptPath: join(to, PLACE.claude) })
-    expect(into.row).not.toHaveProperty('claudeConversationHome')
-  })
-
-  it('is the default one where its conversations are kept there by setting', async () => {
-    home('claude', join('home', 'kept')); const b = home('claude', 'b')
-    fixture.environment.CLAUDE_PROJECTS_DIR = join(root, 'home', 'kept', 'projects')
-    const session = row('claude', null, { transcriptPath: join(root, 'home', 'kept', PLACE.claude) })
-    const { into } = await prepared(world({ port: 0 }), session, ask(b), always)
-    expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE.claude), conversationHome: null })
-  })
-
-  it('is not looked for on a computer that does not answer', async () => {
-    const away = join(root, 'away'), b = home('claude', 'b'), c = home('claude', 'c')
-    vi.mocked(checkFolderAgain).mockImplementation(async (path) => path === away ? 'not-answering' : 'folder')
-    const { into } = await prepared(world({ port: 0 }), row('claude', b, { claudeConversationHome: away }), ask(c), always)
-    expect(into.facts.conversationHome).toBe(away)
-    expect(fixture.touched).not.toContain(away)
-  })
+it('leaves the default home whose Claude Code conversations a setting keeps elsewhere', async () => {
+  home('claude', join('home', 'kept')); const b = home('claude', 'b')
+  fixture.environment.CLAUDE_PROJECTS_DIR = join(root, 'home', 'kept', 'projects')
+  const session = row('claude', null, { transcriptPath: join(root, 'home', 'kept', PLACE.claude) })
+  const { into } = await prepared(world({ port: 0 }), session, ask(b), always)
+  expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE.claude) })
 })
 
 const OLD: ProcessIdentity = { pid: 7001, startMarker: 'old', executable: '/fixture/engine' }

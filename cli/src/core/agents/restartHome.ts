@@ -101,10 +101,8 @@ function homeIn(engine: SessionStoreEngine, environment: Readonly<Record<string,
 }
 
 /** [session] as [facts] make it. */
-function rowWith(session: RegisteredSession, { home, transcriptPath, conversationHome }: HomeFacts): RegisteredSession {
-  const { claudeConversationHome: _left, ...row } = session
-  return { ...row, ...(session.engine === 'codex' ? { codexHome: home } : { claudeHome: home }), transcriptPath,
-    ...(conversationHome !== undefined ? { claudeConversationHome: conversationHome } : {}) }
+function rowWith(session: RegisteredSession, { home, transcriptPath }: HomeFacts): RegisteredSession {
+  return { ...session, ...(session.engine === 'codex' ? { codexHome: home } : { claudeHome: home }), transcriptPath }
 }
 
 /** The home's variable where [overrides] set none. */
@@ -147,17 +145,12 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   const newHomeAnswers = ask.home === null || await answers(ask.home)
   if (!current()) return changed()
   if (!newHomeAnswers) return notAnswering()
-  // Back in the conversation's own home by another name of it: one folder is one home, and the mark goes.
-  const own = session.claudeConversationHome
-  const ownAgain = !!own && ask.home !== null && await answers(own) && realFolder(own) === realFolder(ask.home)
-  if (!current()) return changed()
-  const factsIn = (home: string | null, path: string) => homeFacts(ownAgain ? { ...session, claudeConversationHome: ask.home } : session, home, path)
 
   const authority = { id: session.agentId, current }
   const old = await deps.native(engine, session, authority)
   if (!current()) return changed()
   if (!old.ok) return refuse(old.error, old.detail)
-  const next = await deps.native(engine, rowWith(session, factsIn(ask.home, transcriptPath)), authority)
+  const next = await deps.native(engine, rowWith(session, homeFacts(session, ask.home, transcriptPath)), authority)
   if (!current()) return changed()
   if (!next.ok) return refuse(next.error, next.detail)
 
@@ -186,7 +179,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   if (!current()) return changed()
   if (!back.ok) return back
 
-  const facts = factsIn(engine === 'codex' ? to : ask.home, copy), row = rowWith(session, facts)
+  const facts = homeFacts(session, engine === 'codex' ? to : ask.home, copy), row = rowWith(session, facts)
   let elsewhere = false
   let hooks: Parameters<NativeLaunch['prepareHooks']> = [0, current]
   // The hooks are the launch's first write in the new home, and its own settings (a harness's from the Store) are known
