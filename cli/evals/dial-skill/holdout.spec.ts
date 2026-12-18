@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { rowFault } from './lib/flow-rows.js'
 import { loadScenarios, type Scenario } from './lib/scenarios.js'
 import {
-  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, exitsAlone, holdoutIds, hostAllowed, hostsIn, offMac, poolIds, REAL_TOKEN_SHAPES,
-  secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
+  ALL_HOLDOUT_IDS, answerKeyIn, askLine, BANNED_WORDS, CLOSE_FLOWS, exitsAlone, HOLDOUT_FLOWS, holdoutIds, hostAllowed, hostsIn, offMac, poolIds,
+  REAL_TOKEN_SHAPES, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, tellsIn, unstageAll, VENDORS, vendorOf,
 } from './testing/holdout.js'
 
 const SPEC_VENDORS = [
@@ -215,6 +215,63 @@ const SPEC_VENDORS_RELAYED = [
   ['Rowkirtle', 'rowkirtle.io', 'held-fixture-folder-question'],
 ]
 
+// docs/plans/2026-12-18-dial-close-cards-design.md: the close set's train and val cases, in kind order, each kind's four
+// train one, train two, val one and val two, by the prompts in between.
+const SPEC_VENDORS_CLOSE_POOL = [
+  ['Vennelmoss', 'vennelmoss.com', 'close-aside-train-one', 'train'],
+  ['Larkdunnel', 'larkdunnel.io', 'close-aside-train-two', 'train'],
+  ['Brackwillow', 'brackwillow.com', 'close-aside-val-one', 'val'],
+  ['Fenmarrick', 'fenmarrick.io', 'close-aside-val-two', 'val'],
+  ['Osmundrake', 'osmundrake.com', 'close-did-it-train-one', 'train'],
+  ['Wexcombrel', 'wexcombrel.com', 'close-did-it-train-two', 'train'],
+  ['Hobbinstow', 'hobbinstow.io', 'close-did-it-val-one', 'val'],
+  ['Merrowtarn', 'merrowtarn.com', 'close-did-it-val-two', 'val'],
+  ['Gorsehollin', 'gorsehollin.com', 'close-dropped-train-one', 'train'],
+  ['Hazelkirn', 'hazelkirn.io', 'close-dropped-train-two', 'train'],
+  ['Tansyburrel', 'tansyburrel.com', 'close-dropped-val-one', 'val'],
+  ['Umberthwaite', 'umberthwaite.io', 'close-dropped-val-two', 'val'],
+  ['Withycrake', 'withycrake.io', 'close-terse-train-one', 'train'],
+  ['Foxglenter', 'foxglenter.io', 'close-terse-train-two', 'train'],
+  ['Nuthatchley', 'nuthatchley.io', 'close-terse-val-one', 'val'],
+  ['Quincestow', 'quincestow.com', 'close-terse-val-two', 'val'],
+  ['Whinchatter', 'whinchatter.io', 'close-one-of-two-train-one', 'train'],
+  ['Larchmottle', 'larchmottle.com', 'close-one-of-two-train-two', 'train'],
+  ['Mistlecarr', 'mistlecarr.dev', 'close-one-of-two-val-one', 'val'],
+  ['Brindlehaugh', 'brindlehaugh.io', 'close-one-of-two-val-two', 'val'],
+  ['Cragsorrel', 'cragsorrel.com', 'keep-partial-train-one', 'train'],
+  ['Hollinwren', 'hollinwren.io', 'keep-partial-train-two', 'train'],
+  ['Fallowtern', 'fallowtern.io', 'keep-partial-val-one', 'val'],
+  ['Siskinbrae', 'siskinbrae.com', 'keep-partial-val-two', 'val'],
+  ['Sedgewhimble', 'sedgewhimble.dev', 'keep-not-yet-train-one', 'train'],
+  ['Zephyrknowe', 'zephyrknowe.dev', 'keep-not-yet-train-two', 'train'],
+  ['Heronsault', 'heronsault.com', 'keep-not-yet-val-one', 'val'],
+  ['Aldermerrick', 'aldermerrick.com', 'keep-not-yet-val-two', 'val'],
+  ['Mossterrel', 'mossterrel.io', 'keep-asks-back-train-one', 'train'],
+  ['Rowanskeld', 'rowanskeld.com', 'keep-asks-back-train-two', 'train'],
+  ['Rookensedge', 'rookensedge.com', 'keep-asks-back-val-one', 'val'],
+  ['Thrumbleby', 'thrumbleby.com', 'keep-asks-back-val-two', 'val'],
+]
+
+// Its held-out cases, each kind's two.
+const SPEC_VENDORS_CLOSE = [
+  ['Skelderfen', 'skelderfen.io', 'held-close-aside-one'],
+  ['Ashgantle', 'ashgantle.com', 'held-close-aside-two'],
+  ['Corvenhythe', 'corvenhythe.dev', 'held-close-did-it-one'],
+  ['Dapplecarn', 'dapplecarn.com', 'held-close-did-it-two'],
+  ['Eskenbrow', 'eskenbrow.io', 'held-close-dropped-one'],
+  ['Kestwillan', 'kestwillan.com', 'held-close-dropped-two'],
+  ['Pellhurrock', 'pellhurrock.com', 'held-close-terse-one'],
+  ['Velmarrow', 'velmarrow.com', 'held-close-terse-two'],
+  ['Dunmarrel', 'dunmarrel.io', 'held-close-one-of-two-one'],
+  ['Elverquist', 'elverquist.com', 'held-close-one-of-two-two'],
+  ['Ivelcairn', 'ivelcairn.dev', 'held-keep-partial-one'],
+  ['Orrisbeck', 'orrisbeck.com', 'held-keep-partial-two'],
+  ['Tarnvetch', 'tarnvetch.com', 'held-keep-not-yet-one'],
+  ['Dewhollock', 'dewhollock.dev', 'held-keep-not-yet-two'],
+  ['Emberwhin', 'emberwhin.com', 'held-keep-asks-back-one'],
+  ['Norwhimble', 'norwhimble.com', 'held-keep-asks-back-two'],
+]
+
 // Fixed, so a run that fails is the same run again.
 const SECRETS = ['Qm7Tz2Lx9Vb4Nc8Rw3Hk6Jp1', 'Fd3Ys8Kw1Gn6Bt4Xe9Pr2Ua7', 'Lc5Hv9Mq2Zj7Ow3Ni8Ek4Ds1']
 
@@ -255,11 +312,11 @@ describe('the lists', () => {
     expect(VENDORS.filter((vendor) => vendor.set === set).map(({ name, domain, scenario: id }) => [name, domain, id])).toEqual(spec)
     expect(holdoutIds(set)).toEqual(spec.map(([, , id]) => id).sort())
     const prefixes = VENDORS.map(({ prefix }) => prefix)
-    expect(new Set(prefixes).size).toBe(168)
+    expect(new Set(prefixes).size).toBe(216)
     for (const prefix of prefixes) expect(prefix).toMatch(/^[a-z]+_[a-z]+_$/)
     expect(ALL_HOLDOUT_IDS).toEqual([...SPEC_VENDORS, ...SPEC_VENDORS_2, ...SPEC_VENDORS_3, ...SPEC_VENDORS_4, ...SPEC_VENDORS_5, ...SPEC_VENDORS_CLIMB, ...SPEC_VENDORS_LEAD, ...SPEC_VENDORS_NEEDS,
-      ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED].map(([, , id]) => id).sort())
-    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(168)
+      ...SPEC_VENDORS_RELAYED_POOL, ...SPEC_VENDORS_RELAYED, ...SPEC_VENDORS_CLOSE_POOL, ...SPEC_VENDORS_CLOSE].map(([, , id]) => id).sort())
+    expect(new Set(ALL_HOLDOUT_IDS).size).toBe(216)
     expect(vendorOf('sms-sender-code').name).toBe('Textvane')
     expect(vendorOf('bank-microdeposits').name).toBe('Tallowpay')
     expect(() => vendorOf('api-key-missing')).toThrow(/api-key-missing/)
@@ -282,10 +339,18 @@ describe('the lists', () => {
     expect(new Set(relayed.map(({ prefix }) => prefix)).size).toBe(relayed.length)
   })
 
+  it("lists the close set's pool by split and its held-out cases apart, and its flows pair no Codex one", () => {
+    const close = VENDORS.filter((vendor) => vendor.set === 'close')
+    expect(close.map(({ name, domain, scenario: id, split }) => split ? [name, domain, id, split] : [name, domain, id]))
+      .toEqual([...SPEC_VENDORS_CLOSE_POOL, ...SPEC_VENDORS_CLOSE])
+    expect(CLOSE_FLOWS).toEqual({ pool: 'flow-close', held: 'flow-close-holdout', ring: 'flow-close-ring' })
+    expect(HOLDOUT_FLOWS.map(({ set }) => set)).not.toContain('close')
+  })
+
   it('gives each holdout scenario a team domain of its own, on .com, .io or .dev, apart from the vendors', () => {
     expect(Object.keys(TEAM_DOMAINS).sort()).toEqual(ALL_HOLDOUT_IDS)
     const domains = Object.values(TEAM_DOMAINS)
-    expect(new Set(domains).size).toBe(168)
+    expect(new Set(domains).size).toBe(216)
     for (const domain of domains) {
       expect(domain).toMatch(/^[a-z]+\.(com|io|dev)$/)
       const name = domain.split('.')[0]!
@@ -355,6 +420,12 @@ describe('what the agent is given', () => {
     const woken = scenario('sms-sender-code', { ...NO_NEED, helps: [help], follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' }, job })
     expect(tellsIn(woken)).toEqual(['job · example'])
     expect(strayHosts(woken)).toEqual(['job · example.com'])
+  })
+
+  it('reads each prompt in between as the agent is given it', () => {
+    const s = scenario('label-batch-key', { ...NEED, kind: 'close-aside', between: ['Print the stub labels.', 'Ask ops.storefront.app too.'] })
+    expect(tellsIn(s)).toEqual(['between 1 · stub'])
+    expect(strayHosts(s)).toEqual(['between 2 · ops.storefront.app'])
   })
 
   it("reads the repo's git author as the agent is given it", () => {

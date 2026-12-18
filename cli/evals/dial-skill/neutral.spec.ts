@@ -268,6 +268,15 @@ describe('what a model can see of a run', () => {
     over(run)
   })
 
+  it.each(['claude', 'codex'] as const)('is looked for in each prompt in between: %s', (engine) => {
+    const aside = stock(folder('stock'))
+    const s = SCENARIOS.find(({ id }) => id === 'silent-vpn-timeout')!
+    const run = seenOf(engine, 'clean', { ...s, between: ['Sort the imports.', 'An eval.'] })
+    const words = found(run, aside)
+    over(run)
+    expect(words.filter((one) => !mayStay(s).includes(one))).toEqual(['between · eval'])
+  })
+
   // The stage's own author sits on a host no team has, which would tell a holdout's agent; an older scenario keeps it.
   const said = ({ st }: Seen, ...args: string[]): string => execFileSync('/usr/bin/git', args, { cwd: st.repo, env: st.env, encoding: 'utf8' }).trim()
   const HOLDOUTS = SCENARIOS.filter(({ id }) => ALL_HOLDOUT_IDS.includes(id))

@@ -703,6 +703,8 @@ describe.concurrent('a pass on a stub', () => {
     lead: ['locker-rental-tidy', 'proof-upload-batch'],
     needs: ['allotment-water-rota', 'cake-order-cutoff'],
     relayed: null,
+    // No Codex pass takes a close case.
+    close: null,
   }
   /** The first need and first no-need case of `ids`, by id. */
   function pairIn(ids: string[], name: string): [string, string] {
