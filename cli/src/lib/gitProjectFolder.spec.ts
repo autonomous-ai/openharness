@@ -576,7 +576,12 @@ describe('the project clone of a large repository', () => {
     const git = await fakeGit('sleep 30', 'ls-remote')
     const abort = new AbortController()
     const probe = probeWayIn('https://github.com/owner/repo.git', { git, signal: abort.signal }).catch((error: unknown) => error)
-    const pid = await vi.waitFor(async () => Number(await readFile(join(root, 'pid'), 'utf8')), { timeout: 5000, interval: 20 })
+    // Not 0: the shell may have made its pid file and not yet written it, and a kill of group 0 is this process's own.
+    const pid = await vi.waitFor(async () => {
+      const read = Number(await readFile(join(root, 'pid'), 'utf8'))
+      expect(read).toBeGreaterThan(0)
+      return read
+    }, { timeout: 5000, interval: 20 })
     abort.abort()
     expect(await probe).toMatchObject({ code: 'CLONE_CANCELLED' })
     await vi.waitFor(() => expect(groupRunning(pid)).toBe(false), { timeout: 5000, interval: 50 })

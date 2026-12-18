@@ -140,27 +140,33 @@ export interface Cloned { cwd: string; url: string; via: GitHubRepository['trans
  * its progress told, then the move into place. A destination that appeared meanwhile is kept when it holds the
  * repository, and the clone refused PROJECT_EXISTS when it holds anything else.
  *
- * `stop()` is Cancel's: git is killed with everything it started (its group; its tree on Windows), its close waited for
- * at most [CANCEL_CLOSE_MS], and its staging removed. A stop that comes once git has ended kills nothing: its pid may
+ * `stop()` is Cancel's: a way in being asked is given up, git is killed with everything it started (its group; its tree
+ * on Windows) and its close waited for at most [CANCEL_CLOSE_MS]; the run's end then removes its staging. A stop that comes once git has ended kills nothing: its pid may
  * already be another process's (Windows reuses them quickly). A stop that comes once the move has begun removes nothing
  * and lets it finish: the folder is then in place and the run ends as done, never half moved (#5664 review I1).
  */
 export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) => void, options: {
-  git?: string; env?: NodeJS.ProcessEnv; probe?: (url: string) => Promise<void>
+  git?: string; env?: NodeJS.ProcessEnv; probe?: (url: string, signal?: AbortSignal) => Promise<void>
   clone?: (url: string, destination: string) => Promise<void>; resolveHost?: HostResolver; githubAliases?: () => Promise<string[]>
   rename?: (from: string, to: string) => Promise<void>
 } = {}): CloneRun & { done: Promise<Cloned> } {
   // Beside its destination: the move into place is then one rename on one volume, and startup cleanup finds it there.
   const root = dirname(job.destination)
   let staging: string | undefined, git: RunningGit | undefined, stopped = false, gitClosed = false, moving = false
-  const cancelled = () => new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
+  // A stop while a way in is asked ends the run at once, and the probe's git with it: it waited out the probe's 15 s,
+  // past the Desktop's own wait for its Cancel (#5664 review M3).
+  const abort = new AbortController()
+  const aborted = new Promise<never>((_, no) => abort.signal.addEventListener('abort', () => no(cloneCancelled()), { once: true }))
+  aborted.catch(() => {})
   const done = (async (): Promise<Cloned> => {
     const repository = parseGitHubRepository(job.url)
     if (!repository) throw new ProjectFolderError('INVALID_REPOSITORY', 'Enter a GitHub URL or owner/repository.')
     progress({ phase: 'connecting' })
-    const used = await wayIn(repository, { cloneFallback: job.cloneFallback === true, githubAliases: options.githubAliases,
-      probe: options.probe ?? (url => probeWayIn(url, { ...(options.git ? { git: options.git } : {}), ...(options.env ? { env: options.env } : {}) })) })
-    if (stopped) throw cancelled()
+    const used = await Promise.race([aborted, wayIn(repository, { cloneFallback: job.cloneFallback === true, githubAliases: options.githubAliases,
+      signal: abort.signal,
+      probe: options.probe ?? ((url, signal) => probeWayIn(url, { ...(options.git ? { git: options.git } : {}), ...(options.env ? { env: options.env } : {}),
+        ...(signal ? { signal } : {}) })) })])
+    if (stopped) throw cloneCancelled()
     staging = await mkdtemp(join(root, STAGING_PREFIX))
     const checkout = join(staging, 'checkout')
     let marked: Promise<void> = Promise.resolve()
@@ -176,7 +182,7 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
       },
     })))(used, checkout)
     await marked
-    if (stopped) throw cancelled()
+    if (stopped) throw cloneCancelled()
     // From here the checkout goes into place: a stop no longer removes it (in the same turn as the check above).
     moving = true
     const answered = parseGitHubRepository(used)!
@@ -193,15 +199,17 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
     done,
     stop: async () => {
       stopped = true
+      abort.abort()
       if (!git || moving) return
       if (!gitClosed) {
         const problem = await stopTree(git.pid)
         if (problem) console.error(`[project] could not stop a clone: ${problem}`)
       }
+      // The staging is removed by the run's own end, once git has closed: a large checkout's removal takes longer than
+      // a Cancel should wait for its answer (#5664 review M3).
       let late: ReturnType<typeof setTimeout> | undefined
       await Promise.race([git.closed, new Promise<void>(next => { late = setTimeout(next, CANCEL_CLOSE_MS) })])
       clearTimeout(late)
-      if (staging && !moving) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
     },
   }
 }
@@ -212,8 +220,8 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
  * (`cloneFallback` only). Only then is the repository cloned, once: each refused way was a whole clone before, minutes of
  * a large repository's pack each (#5664).
  */
-async function wayIn(repository: GitHubRepository, options: { cloneFallback?: boolean; probe?: (url: string) => Promise<void>;
-  githubAliases?: () => Promise<string[]> }): Promise<string> {
+async function wayIn(repository: GitHubRepository, options: { cloneFallback?: boolean; probe?: (url: string, signal?: AbortSignal) => Promise<void>;
+  githubAliases?: () => Promise<string[]>; signal?: AbortSignal }): Promise<string> {
   // The aliases are read only once GitHub has refused: a computer that answers at once never runs ssh for them.
   // cloneAttempts with them keeps the order it had without them, so the ways so far stay a prefix.
   let attempts = options.cloneFallback ? cloneAttempts(repository, []) : [repository.url]
@@ -222,10 +230,11 @@ async function wayIn(repository: GitHubRepository, options: { cloneFallback?: bo
   for (let index = 0; ; index++) {
     const url = attempts[index]!
     try {
-      await (options.probe ?? probeWayIn)(url)
+      await (options.probe ?? ((each, signal) => probeWayIn(each, signal ? { signal } : {})))(url, options.signal)
       if (index > 0) logAttempt(url, 'answered')
       return url
     } catch (error) {
+      if (options.signal?.aborted) throw cloneCancelled()
       logAttempt(url, error instanceof ProjectFolderError ? error instanceof RepositoryAccessError ? 'refused' : error.code : 'failed')
       // Only a refusal or an untrusted host key is worth another way in: a network failure or a timeout would fail every
       // one of them. An alias may carry its own HostKeyAlias, and https never looks at ssh's keys.
@@ -253,6 +262,10 @@ function cloneEnvironment(base: NodeJS.ProcessEnv, connectTimeout: number): Node
     GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? `ssh -oBatchMode=yes -oConnectTimeout=${connectTimeout}` }
 }
 
+function cloneCancelled(): ProjectFolderError {
+  return new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
+}
+
 function unreachable(): ProjectFolderError {
   return new ProjectFolderError('CLONE_UNREACHABLE', 'Could not reach GitHub. Check the connection, then retry.')
 }
@@ -263,8 +276,10 @@ function unreachable(): ProjectFolderError {
  * when it fails any other way or does not answer by the deadline (it is then stopped, with what it started), and
  * GIT_UNAVAILABLE when git cannot start. What it prints is discarded: only its stderr's last 8 KB are read, for the kind.
  */
-export async function probeWayIn(url: string, options: { git?: string; env?: NodeJS.ProcessEnv; deadlineMs?: number; graceMs?: number } = {}): Promise<void> {
+export async function probeWayIn(url: string, options: { git?: string; env?: NodeJS.ProcessEnv; deadlineMs?: number; graceMs?: number;
+  signal?: AbortSignal } = {}): Promise<void> {
   const git = options.git ?? await gitPath().catch(() => { throw gitUnavailable() })
+  if (options.signal?.aborted) throw cloneCancelled()
   return new Promise((resolve, reject) => {
     const child = spawn(git, ['ls-remote', '--heads', '--', url, 'HEAD'], {
       stdio: ['ignore', 'ignore', 'pipe'], env: cloneEnvironment(options.env ?? process.env, 10), ...ownProcessGroup(),
@@ -277,11 +292,20 @@ export async function probeWayIn(url: string, options: { git?: string; env?: Nod
       // A kill that did not end it (see [KILLED_CLOSE_MS]) still ends the start.
       grace = setTimeout(() => reject(unreachable()), options.graceMs ?? KILLED_CLOSE_MS)
     }, options.deadlineMs ?? PROBE_MS)
+    // Cancel: its git is stopped with what it started, and the start ends now, not at its close.
+    const cancel = () => {
+      clearTimeout(deadline)
+      clearTimeout(grace)
+      void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a probe: ${problem}`) })
+      reject(cloneCancelled())
+    }
+    options.signal?.addEventListener('abort', cancel, { once: true })
     child.stderr?.on('data', (chunk: Buffer) => { diagnostic = (diagnostic + chunk.toString()).slice(-8192) })
-    child.on('error', () => { clearTimeout(deadline); clearTimeout(grace); reject(gitUnavailable()) })
+    child.on('error', () => { clearTimeout(deadline); clearTimeout(grace); options.signal?.removeEventListener('abort', cancel); reject(gitUnavailable()) })
     child.on('close', (code) => {
       clearTimeout(deadline)
       clearTimeout(grace)
+      options.signal?.removeEventListener('abort', cancel)
       if (late) return reject(unreachable())
       if (code === 0) return resolve()
       const failure = cloneFailure(diagnostic)
