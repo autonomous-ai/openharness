@@ -18,7 +18,8 @@
 enum { PET_SIDE = 260,   // the 1x square: at 2x it is 520, wide enough for every pet's WORK and RELAX scenes at exactly 2x
        ALT_SIDE = 280,   // ... but Claude's builder (WORK_ALT): its sweat drop flies off left while the hammer is out right, 273 px
                          // across, so 546 at 2x; a 560 square keeps it at exactly 2x (pixel art has no zoom between 1x and 2x)
-       STATUS_CY = 636, BUBBLE_TOP = 96, TAIL = 22, GAP = 30 };
+       STATUS_CY = 636, BUBBLE_TOP = 96, TAIL = 22, GAP = 30,
+       PET_HIT_W = 300 };   // the pet's hold (ph_asks): Claude's idle ink at 2x spans 290 px
 
 // The pet, 2x, its feet on `foot`, centred on cx. An engine with no pet: its 72 px logo or the ">_" outline. Returns the top of what is drawn.
 int ph_room_pet(ht_scene_t *s, const pod_model_t *m, const pod_agent_t *a, pod_scene_t scene, int cx, int foot, uint32_t now_ms, uint32_t started_ms)
@@ -77,6 +78,9 @@ static int speech(ht_scene_t *s, ph_bubble_kind_t kind, const char *text, int ma
     return by;
 }
 
+// The room's pet for its asks: PET_HIT_W about cx, from the top of what is drawn to its feet.
+static ph_pet_t room_pet(int cx, int top, int foot) { return (ph_pet_t){cx - PET_HIT_W / 2, top, PET_HIT_W, foot - top, false}; }
+
 void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t now_ms)
 {
     ht_scene_t *s = f->scene;
@@ -93,9 +97,11 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
         capitalise(verb, sizeof verb, a->verb[0] ? a->verb : "Working");
         pod_fmt_elapsed(t, sizeof t, pod_agent_secs(a, now_ms));
         snprintf(line, sizeof line, "%s" ELL " %s", verb, t);
-        thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
+        const bool open = f->asks >= POD_ASKS_OPEN;   // the open asks are its thought, and the line dims behind them
+        if (!open) thought(s, a->activity[0] ? a->activity : verb, &ph_sb_32, 40, 560, 2, cx, top, pod_pet_xmas_reach(a->engine, scene));
         int w = ht_pro_width(&ph_sb_34, line);
-        ph_text(s, (POD_W - w) / 2, STATUS_CY, w + 2, &ph_sb_34, PH_ROOM_GREEN, line);
+        ph_text(s, (POD_W - w) / 2, STATUS_CY, w + 2, &ph_sb_34, open ? ph_mix(PH_ROOM_GREEN, PH_AGENT_BG, PH_ASKS_DIM) : PH_ROOM_GREEN, line);
+        ph_asks(f, room_pet(cx, top, foot));
         return;
     }
     if (st == POD_ASKING) {
@@ -107,9 +113,12 @@ void ph_room(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint32_t 
     }
     const int cx = 360, foot = 566;
     int top = ph_room_pet(s, m, a, scene, cx, foot, now_ms, 0);
-    const pod_xmas_reach_t hat = pod_pet_xmas_reach(a->engine, scene);
-    if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top, hat);
-    else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);
+    if (f->asks < POD_ASKS_OPEN) {   // open, the asks are its thought
+        const pod_xmas_reach_t hat = pod_pet_xmas_reach(a->engine, scene);
+        if (st == POD_OFFLINE) thought(s, "My machine is offline.", &ph_sb_32, 60, 480, 2, cx, top, hat);
+        else thought(s, "z z z", &ph_sb_32, 120, 190, 1, cx, top, hat);
+    }
+    ph_asks(f, room_pet(cx, top, foot));
 }
 
 // An idle agent with a recap is a RECAP frame (pod_model_opens_on_recap); if a render comes before the nav's flip, it draws the recap, never a room.

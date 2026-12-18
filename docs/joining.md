@@ -153,6 +153,8 @@ Every session and subagent follows these. They are linked, not repeated here.
 - [Isolated end-to-end testing](development.md#isolated-end-to-end-testing) for every end-to-end check.
 - [Feature design rules](feature-design-rules.md): a change that stores, syncs or exposes data has a Design section in
   its spec first.
+- [One Harness, every computer](../AGENTS.md#code-standards) (14): a proposal or spec says how the feature works on and
+  for the person's other computers, and what cannot, with why.
 - UI copy and elements: the [Naming System](naming-system.md) and the
   [desktop design doc](../desktop/design/desktop-design-system.md) (the doc and its gallery change in the same pull
   request). Every Desktop feature gets a Flutter test that clicks through it as a person does.

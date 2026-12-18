@@ -12,7 +12,9 @@ export const NOTICE_SYNC_MS = 60_000
 /** The other computer's core starts its devices on demand for up to 20 s (core/serviceLinks.ts), plus margin. */
 export const NOTICE_SYNC_WAIT_MS = 25_000
 
-/** The failures logged by their code. Any other is `error`: another computer's error is never logged as it came. */
+/** The failures logged by their code. Any other is `error`: another computer's error is never logged as it came. Every
+ *  sync's outcome is logged, `ok` too: at most one a minute for each of 16 machines, and a line once a kind hid the real
+ *  pair's second failure, a replug's, behind the first (#5597). */
 const FAILURE_CODES: ReadonlySet<string> = new Set(['UNSUPPORTED', 'NOT_ALLOWED', 'NOT_LINKED'])
 
 export interface NoticeSyncsDeps {
@@ -35,7 +37,12 @@ export interface NoticeSyncsDeps {
 export class NoticeSyncs {
   /** When each machine was last asked, only those asked within the minute: no timer, the clock is compared. */
   private readonly sentAt = new Map<string, number>()
-  private readonly logged = new Set<string>()
+  /** The machines whose last sync failed on the way (no sealed session yet, a timeout), each sent again when it is next
+   *  heard from: the real pair's first sync went while their session was being made, and was never sent again (#5597,
+   *  the real check). Owed until a sync is answered or refused. The first resend goes at once, as the session that was
+   *  being made comes up; a resend that failed (true here) goes no sooner than a minute after the last send, so a
+   *  machine that answers but cannot take a sync is asked once a minute at most. At most the 16 machines synced. */
+  private readonly owed = new Map<string, boolean>()
 
   constructor(private readonly deps: NoticeSyncsDeps) {}
 
@@ -51,6 +58,22 @@ export class NoticeSyncs {
     if (this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) this.sync(machineId)
   }
 
+  /** [machineId] answered under a sealed session (the lane's `alive`): a sync it is owed goes now, inside its minute. */
+  alive(machineId: string): void {
+    const resent = this.owed.get(machineId)
+    if (resent === undefined || !this.deps.dialHere()) return
+    if (!this.deps.machines().slice(0, ACCOUNT_MACHINES_MAX).some((m) => m.machineId === machineId)) {
+      this.owed.delete(machineId)
+      return
+    }
+    const now = this.deps.now()
+    const last = this.sentAt.get(machineId)
+    if (resent && last !== undefined && now - last < NOTICE_SYNC_MS) return
+    this.owed.delete(machineId)
+    this.sentAt.set(machineId, now)
+    void this.ask(machineId, true)
+  }
+
   private sync(machineId: string): void {
     const now = this.deps.now()
     const last = this.sentAt.get(machineId)
@@ -58,27 +81,37 @@ export class NoticeSyncs {
     // Counted from the send, whatever comes back, so a failed sync is not tried again before its minute.
     for (const [id, at] of this.sentAt) if (now - at >= NOTICE_SYNC_MS) this.sentAt.delete(id)
     this.sentAt.set(machineId, now)
-    void this.ask(machineId)
+    this.owed.delete(machineId)
+    void this.ask(machineId, false)
   }
 
-  private async ask(machineId: string): Promise<void> {
+  /** [resend]: whether this is a resend; a failure on the way is owed again either way, a resend's no sooner than its
+   *  minute. */
+  private async ask(machineId: string, resend: boolean): Promise<void> {
     const payload = { kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId) }
     let answer: Record<string, unknown>
     try {
       answer = await this.deps.ask(machineId, payload, NOTICE_SYNC_WAIT_MS)
     } catch (error) {
       const code = codeOrLength(error instanceof Error ? error.message : '')
+      // A refusal (an older CLI, not allowed, not linked) is the same at the next answer: only the way is owed again.
+      if (!FAILURE_CODES.has(code)) this.owe(machineId, resend)
       return this.failed(FAILURE_CODES.has(code) ? code.toLowerCase() : 'error')
     }
     const read = parseNoticeSyncAnswer(answer, machineId)
     if (!read) return this.failed('unreadable')
+    this.deps.log('[device] notice · sync · ok')
     this.deps.apply(machineId, read)
   }
 
-  /** Once for each kind: a flapping machine's failures would fill the log. */
+  private owe(machineId: string, resend: boolean): void {
+    this.owed.delete(machineId)
+    this.owed.set(machineId, resend)
+    // The oldest goes first past the account's linked machines: one that left them is not heard from again.
+    if (this.owed.size > ACCOUNT_MACHINES_MAX) this.owed.delete(this.owed.keys().next().value!)
+  }
+
   private failed(kind: string): void {
-    if (this.logged.has(kind)) return
-    this.logged.add(kind)
     this.deps.log(`[device] notice · sync · ${kind}`)
   }
 }
