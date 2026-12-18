@@ -48,7 +48,10 @@ const handable = (before: unknown): before is string | undefined =>
   before === undefined || typeof before === 'string' && before.length >= 1 && before.length <= CHAT_BEFORE_MAX
 const sameMark = (a: ChatMark, b: ChatMark): boolean => a.sessionId === b.sessionId && a.cursor === b.cursor
 /** Why a Chat request was refused, in the fixed words a guest's phone knows. */
-type ChatRefusal = 'NOT_ALLOWED' | 'VIEW_ONLY' | 'NOT_HELD' | 'INVALID' | 'TOO_LARGE' | 'UNAVAILABLE'
+type ChatRefusal = 'NOT_ALLOWED' | 'UNSUPPORTED' | 'VIEW_ONLY' | 'NOT_HELD' | 'INVALID' | 'TOO_LARGE' | 'UNAVAILABLE'
+/** The engines whose agents have a Chat for guests: Claude Code and Codex alone (leader, D2a), whose transcripts give
+ *  the cursors a guest's Chat is told by (chat.ts). */
+const CHAT_ENGINES: ReadonlySet<string | undefined> = new Set(['claude', 'codex'])
 /** What reads an observer's terminal: the owner's own read-only stream manager, or the core's (`streams`). */
 export type ObserverStreams = Pick<TerminalStreamManager, 'handleFrame' | 'closeConnection' | 'stop'>
 
@@ -541,10 +544,15 @@ export class HarnessShareOwner {
   private sessionOf(agentId: string): string | null {
     return this.deps.resolveAgent(agentId)?.sessionId || null
   }
+  /** Whether [agentId] is an agent here whose engine has a Chat for guests (`CHAT_ENGINES`). */
+  private chats(agentId: string): boolean {
+    return CHAT_ENGINES.has(this.deps.resolveAgent(agentId)?.engine)
+  }
   /**
    * Marks each of [grants] whose mark is not taken yet, or found no session: one read of each agent's transcript as it
    * stands now, for all of that agent's grants, saved only while each grant is as it was given (grants.ts `marked`,
-   * `sessionMarked`). An agent Share cannot resolve, or a read that fails, leaves them as they are, to be marked later.
+   * `sessionMarked`). An agent Share cannot resolve, or a read that fails, leaves them as they are, to be marked later;
+   * one whose engine has no Chat is never read.
    * Every agent is asked at once: ShareChat reads four at a time, one read for each agent whoever waits on it.
    */
   private async takeMarks(grants: readonly HarnessGrant[]): Promise<void> {
@@ -553,7 +561,7 @@ export class HarnessShareOwner {
     const byAgent = new Map<string, HarnessGrant[]>()
     for (const grant of grants) byAgent.set(grant.agentId, [...byAgent.get(grant.agentId) ?? [], grant])
     await Promise.all([...byAgent].map(([agentId, theirs]) =>
-      this.deps.resolveAgent(agentId) ? this.markAgent(chat, agentId, theirs).catch(ignore) : undefined))
+      this.chats(agentId) ? this.markAgent(chat, agentId, theirs).catch(ignore) : undefined))
   }
   /** One read of where [agentId]'s transcript stands now, the mark of each of [theirs]; none while its newest turn has no
    *  cursor (A6), and a read that fails throws. */
@@ -585,6 +593,7 @@ export class HarnessShareOwner {
   private async chatRead(connId: string, observer: Observer, p: Payload): Promise<void> {
     const grant = this.invitation(observer), chat = this.chat
     if (!grant || p.agentId !== grant.agentId) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'NOT_ALLOWED'); return }
+    if (!this.chats(grant.agentId)) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNSUPPORTED'); return }
     if (!chat) { this.refuseChat(connId, CHAT_PAGE, p.requestId, 'UNAVAILABLE'); return }
     const before = p.before
     // Any other is answered as a cursor Share did not hand is (chatLive.ts): an empty page, the daemon not asked. Read
@@ -634,8 +643,8 @@ export class HarnessShareOwner {
     this.measure('share_chat_read')
   }
   /**
-   * A guest's message in a shared agent's Chat (#5676), sent to the agent as the owner's own apps send one: only while
-   * its invitation lets it type (`writes`, asked as for every input frame, so a revoke still waiting its turn refuses
+   * A guest's message in a shared agent's Chat (#5676), sent to the agent as the owner's own apps send one: only to an
+   * agent whose engine has a Chat (`CHAT_ENGINES`), while its invitation lets it type (`writes`, asked as for every input frame, so a revoke still waiting its turn refuses
    * it) and it holds control of the pane, as its keys reach the pane only then. Refused by the first of these it fails,
    * in this order, then for what it says. Asked again as the chat line opens: the owner may take any of them away
    * meanwhile.
@@ -655,10 +664,11 @@ export class HarnessShareOwner {
     this.measure('share_chat_send')
   }
   /** Why the guest on [connId] may not send in [agentId]'s Chat under [grant], as the store holds it now: its window
-   *  closed, not its agent's, view only, or not holding control; null when it may. */
+   *  closed, not its agent's, an engine with no Chat, view only, or not holding control; null when it may. */
   private sendRefusal(connId: string, observer: Observer, grant: HarnessGrant | null, agentId: unknown): ChatRefusal | null {
     return this.observers.get(connId) !== observer || !grant || agentId !== grant.agentId ? 'NOT_ALLOWED'
-      : !this.writes(observer, grant) ? 'VIEW_ONLY' : !this.guests.holds(connId) ? 'NOT_HELD' : null
+      : !this.chats(grant.agentId) ? 'UNSUPPORTED' : !this.writes(observer, grant) ? 'VIEW_ONLY'
+        : !this.guests.holds(connId) ? 'NOT_HELD' : null
   }
   /** A refused Chat request: its code to the guest in the answer its request takes, then a count and a line in fixed
    *  words, never what the guest sent. */
