@@ -61,3 +61,23 @@ describe("an account's usage, as usage_read says it", () => {
     expect(close).toHaveBeenCalledTimes(1)
   })
 })
+
+describe("the sign-ins into an account's folder, ended", () => {
+  it('asks for all of them, by the account alone', async () => {
+    const { core, request, close } = door({ ok: true, state: 'cancelled' })
+    await core.endSignIn('id-1')
+    expect(request.mock.calls).toEqual([['engine_sign_in', { account: 'id-1', cancel: true }]])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  // An older one refuses a cancel with no operation id, and one that answers anything else has not ended them.
+  it.each<[string, Record<string, unknown> | Error, string]>([
+    ['refused', { error: 'ACCOUNT_NOT_FOUND', detail: 'No such account.' }, 'ACCOUNT_NOT_FOUND'],
+    ['answered with a sign-in that goes on', { ok: true, state: 'checking' }, 'INVALID_REPLY'],
+    ['not answered in time', new AgentClientError('TIMEOUT', 'late'), 'TIMEOUT'],
+  ])('rejects when %s, and leaves no line open', async (_, reply, code) => {
+    const { core, close } = door(reply)
+    await expect(core.endSignIn('id-1')).rejects.toMatchObject({ code })
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+})
