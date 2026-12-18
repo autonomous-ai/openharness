@@ -1211,7 +1211,8 @@ function selectedRuntimeKey(runtimes: readonly TerminalRuntimeRef[], requested: 
 
 function isWithin(root: string, file: string): boolean {
   const rel = relative(root, file)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`/`) && !rel.startsWith(`\\`))
+  // On Windows a file on another drive is answered as an absolute path.
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith(`/`) && !rel.startsWith(`\\`) && !isAbsolute(rel))
 }
 
 /**

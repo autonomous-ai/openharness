@@ -1919,7 +1919,8 @@ function rebootedSinceSnapshot(bootFile) {
 
 function isWithin(root, file) {
   const rel = relative(root, file)
-  return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\'))
+  // On Windows a file on another drive is answered as an absolute path.
+  return rel === '' || (!rel.startsWith('..') && !rel.startsWith('/') && !rel.startsWith('\\') && !isAbsolute(rel))
 }
 
 /** [filePath] is a transcript of this account's under [folder]: the sessions folder [engine]'s command names unless given. */
