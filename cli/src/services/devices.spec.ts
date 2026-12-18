@@ -15,7 +15,7 @@ import { heardClip } from '../cable/__fixtures__/heardClip.js'
 import { AT_C, QUOTA_CASES } from '../cable/__fixtures__/quotaStops.js'
 import { CableSession } from '../cable/cableSession.js'
 import { localOffsetMin } from '../cable/dialClock.js'
-import { limitMenu, menuCard } from '../cable/limitMenu.js'
+import { MENU_LINES, limitMenu, menuCard } from '../cable/limitMenu.js'
 import { DialLog } from '../cable/dialLog.js'
 import type { VoiceEnd } from '../cable/dialUsage.js'
 import { DIAL_USAGE_WRITE_MS, DialUsageFile } from '../cable/dialUsageFile.js'
@@ -33273,7 +33273,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   type Asked = { type: string; payload: Payload }
   type LaneAnswer = { ok: true; answer: unknown } | { ok: false; error: string }
   type Item = { id: string; agentId: string; kind: string; act: string; text: string; where: string; opts?: unknown; ring?: true; take?: true }
-  type Card = { id: string; sound: boolean; agent: { name: string } }
+  type Card = { id: string; kind: string; sound: boolean; agent: { name: string } }
 
   /** One computer: its core, which outlives its devices, and its devices now. */
   interface Side {
@@ -33588,6 +33588,17 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       await eventually(() => expect(answers()).toHaveLength(before + 1))
       return answers().at(-1)!
     }
+    const { needs: _needs, ...OLDER } = ROUND
+    const LIMIT = 'Usage limit reached'
+    const atOnce: Side['crossing'] = (go) => go()
+    const works = (side: Side, n: number) => ofAgent(side, n, { kind: 'processing', text: 'Working' })
+    /** A Claude Code's turn in a pane that stopped on its limit ends as an ordinary one. */
+    const ends = (side: Side, n: number) => {
+      ofAgent(side, n, { kind: 'done', text: 'done' })
+      ofAgent(side, n, { kind: 'summary', text: 'done', recap: 'Claude stopped.', tier: 'alert' })
+    }
+    const WAIT = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
+    const FAILED = { dial_ring_failed_remote: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 }
     const delivered = (side: Side) => vi.mocked(side.core.turns.deliver).mock.calls.map(([agentId, words]) => [agentId, words])
     const quotaLines = (side: Side) => said(side, '[device] quota')
 
@@ -33615,15 +33626,6 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     // One stop reaches A twice: its row, by B's post, and its turn's end, a card of the fleet's. They are one need there, as
     // the row and the card of one computer's agent are (#5343): one entry and one ring, in either order.
     describe('beside its turn\'s card', () => {
-      const { needs: _needs, ...OLDER } = ROUND
-      const LIMIT = 'Usage limit reached'
-      const atOnce: Side['crossing'] = (go) => go()
-      const works = (side: Side, n: number) => ofAgent(side, n, { kind: 'processing', text: 'Working' })
-      /** A Claude Code's turn in a pane that stopped on its limit ends as an ordinary one. */
-      const ends = (side: Side, n: number) => {
-        ofAgent(side, n, { kind: 'done', text: 'done' })
-        ofAgent(side, n, { kind: 'summary', text: 'done', recap: 'Claude stopped.', tier: 'alert' })
-      }
       const failed = (side: Side, n: number, text = 'The server is overloaded') => ofAgent(side, n, { kind: 'error', text })
       /** The sounds that dial made for what [heard] holds: a failed turn, an end told as news, a row's ring. */
       const sounds = (heard: Dial['heard']) => [
@@ -33745,8 +33747,6 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       })
 
       // The ring the person heard, once.
-      const WAIT = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
-      const FAILED = { dial_ring_failed_remote: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 }
       const ROW = { dial_remote_row_quota_shown: 1 }
       const RANG = { ...ROW, dial_remote_row_quota_rang: 1 }
       const claude = (rowFirst: boolean) => async (side: Side) => {
@@ -33874,6 +33874,278 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         await settle()
         expect(await countsOf(p.b, 'dial_ring_')).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 })
         expect(await countsOf(p.a, 'dial_ring_')).toEqual({ dial_ring_wait_remote: 1, dial_ring_installation_days: 1 })
+      })
+    })
+
+    // Claude Code's own menu after a turn that ended on its limit (#5326): the stop's one need, drawn as Claude Code asks it
+    // on a dial that picks (the Pro), its quota row on one that does not (the round). It reaches A twice: B's row, and the
+    // core's question, a card of the fleet's.
+    describe("Claude Code's usage-limit menu (#5326)", () => {
+      const MENU_Q = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+        options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
+      const [STOP, WAIT_HERE] = MENU_Q.options
+      const asks = (side: Side, n = 1) =>
+        side.card({ type: 'commander_question', agentId: agentOf(side, n), payload: { requestId: `m_${n}`, questions: [MENU_Q] } })
+      const closesMenu = (side: Side, n = 1) =>
+        side.card({ type: 'commander_question_close', agentId: agentOf(side, n), payload: { requestId: `m_${n}` } })
+      /** What the core answers a pick with: whether it typed it. */
+      const typed = (side: Side, sent = true) => { vi.mocked(side.core.questions.answerReviewed).mockResolvedValue(sent) }
+      const typedIn = (side: Side) => vi.mocked(side.core.questions.answerReviewed).mock.calls
+        .map(([{ agentId, requestId, answers }]) => [agentId, requestId, answers[MENU_Q.key]])
+      const menuOn = (dial: Dial) => rowsOn(dial).find(({ act }) => act === 'm')
+      const pick = (p: Pair, key: string) => p.pro.say({ t: 'needs.pick', id: menuOn(p.pro)?.id, key })
+      const picksAsked = (side: Side) => side.asked.filter(({ type, payload }) => type === 'notice_answer' && 'pick' in payload).map(({ payload }) => payload.pick)
+      const menuLines = (side: Side) => said(side, '[device] limit menu')
+      /** Past what the core says as a dial comes, quiet for 5 s (needs.ts PANE_SETTLE_MS). */
+      const past5s = () => vi.advanceTimersByTimeAsync(5_000)
+      const settled = async (over: Parameters<typeof pair>[0] = {}) => {
+        const p = await pair(over)
+        typed(p.b)
+        await past5s()
+        return p
+      }
+
+      const ready: Step = (_p, on) => {
+        typed(on)
+        return past5s()
+      }
+      const quotaMade: Step = (_p, on) => reported(on, 1)
+      const menuAsked: Step = (_p, on) => asks(on)
+      const menuClosed: Step = (_p, on) => closesMenu(on)
+      const nextTurn: Step = (_p, on) => turnStarts(on, 1)
+      const picked = (key: string): Step => (p) => pick(p, key)
+      it.each<[string, readonly Step[], ReadonlyArray<[string | null, string | null, number, number]>]>([
+        ['after its quota row, wait picked, closed, and its next turn', [quotaMade, menuAsked, picked('wait'), menuClosed, nextTurn],
+          [['v', 'v', 1, 1], ['m', 'v', 0, 0], ['m', 'v', 0, 0], [null, 'v', 0, 0], [null, null, 0, 0]]],
+        ['after its quota row, upgrade picked', [quotaMade, menuAsked, picked('upgrade')], [['v', 'v', 1, 1], ['m', 'v', 0, 0], ['m', 'v', 0, 0]]],
+        ['before its quota row', [menuAsked, quotaMade], [['m', null, 1, 0], ['m', 'v', 0, 1]]],
+        ['after its quota row, ignored on the Pro', [quotaMade, menuAsked, ignoredOnPro], [['v', 'v', 1, 1], ['m', 'v', 0, 0], [null, 'v', 0, 0]]],
+        ['after its turn\'s end and its quota row', [(_p, on) => { works(on, 1); ends(on, 1) }, quotaMade, menuAsked],
+          [[null, null, 0, 0], ['v', 'v', 1, 1], ['m', 'v', 0, 0]]],
+      ])('%s, as if its agent ran on A', async (_, steps, acts) => {
+        const { local, remote } = await parity([ready, ...steps])
+        // The Pro has the menu's row in its quota row's place, the round dial its quota row, and each rings the need once.
+        const act = ({ rows }: Told) => rows.length > 1 ? 'two' : rows[0]?.act ?? null
+        expect(local.slice(1).map(({ pro, round }) => [act(pro), act(round), pro.rings, round.rings])).toEqual(acts)
+        expect(remote).toEqual(local)
+      })
+
+      it('a pick on A is typed there once, in the menu\'s words, and goes with the menu\'s close', async () => {
+        const p = await settled()
+        reported(p.b, 1)
+        asks(p.b)
+        await settle()
+        let land = (): void => {}
+        const landing = new Promise<void>((resolve) => { land = resolve })
+        // Its lane delivers it twice, and the person presses Send again as it is on its way, and once it was typed.
+        p.a.way = async (_ask, go) => { await landing; await go(); return go() }
+        pick(p, 'stop')
+        pick(p, 'stop')
+        await settle()
+        expect(picksAsked(p.a)).toEqual(['stop'])
+        land()
+        await settle()
+        pick(p, 'wait')
+        await settle()
+        expect([typedIn(p.a), typedIn(p.b)]).toEqual([[], [[agentOf(p.b, 1), 'm_1', STOP]]])
+        expect([menuLines(p.a), menuLines(p.b)]).toEqual([[], ['[device] limit menu · stop · sent']])
+        closesMenu(p.b)
+        await settle()
+        expect(menuOn(p.pro)).toBeUndefined()
+      })
+
+      it('a pick refused in the pane says so on A', async () => {
+        const p = await settled()
+        typed(p.b, false)
+        asks(p.b)
+        await settle()
+        pick(p, 'wait')
+        await settle()
+        expect(typedIn(p.b)).toEqual([[agentOf(p.b, 1), 'm_1', WAIT_HERE]])
+        expect(menuOn(p.pro)).toMatchObject({ act: 'm', text: MENU_LINES.closed })
+      })
+
+      // Upgrade types nothing, so a choice after it is the first one typed.
+      it('stop picked just after upgrade is typed there', async () => {
+        const p = await settled()
+        asks(p.b)
+        await settle()
+        pick(p, 'upgrade')
+        await settle()
+        expect([menuOn(p.pro)?.text, typedIn(p.b)]).toEqual([MENU_LINES.upgrade, []])
+        pick(p, 'stop')
+        await settle()
+        expect(typedIn(p.b)).toEqual([[agentOf(p.b, 1), 'm_1', STOP]])
+      })
+
+      it('a pick its computer did not answer leaves the row, to try again, and one on a menu gone there takes it away', async () => {
+        const p = await settled()
+        asks(p.b)
+        await settle()
+        const { id } = menuOn(p.pro)!
+        p.a.way = async () => ({ ok: false, error: 'TIMEOUT' })
+        pick(p, 'stop')
+        await settle()
+        expect(menuOn(p.pro)?.id).toBe(id)
+        expect(said(p.a, '[device] notice · pick')).toEqual(['[device] notice · pick · failed · Error'])
+        p.a.way = (_ask, go) => go()
+        // The close of the menu there is lost on its way.
+        p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
+        closesMenu(p.b)
+        await settle()
+        expect(menuOn(p.pro)?.id).toBe(id)
+        pick(p, 'stop')
+        await settle()
+        expect([menuOn(p.pro), typedIn(p.b)]).toEqual([undefined, []])
+      })
+
+      it('a pick on another row of B\'s asks B nothing', async () => {
+        const p = await settled()
+        reported(p.b, 1)
+        await settle()
+        expect(p.a.host.needsPick!(onlyRow(p.pro).id, 'stop')).toBe(false)
+        expect(p.a.host.needsPick!('rffffffff', 'stop')).toBe(false)
+        expect(picksAsked(p.a)).toEqual([])
+      })
+
+      describe('the counts', () => {
+        const shown = (...kinds: string[]) => Object.fromEntries(kinds.map((kind) => [`dial_remote_row_${kind}`, 1]))
+        const quota = (p: Pair) => reported(p.b, 1)
+        const menu = (p: Pair) => asks(p.b)
+        const turn = (p: Pair) => {
+          works(p.b, 1)
+          ends(p.b, 1)
+        }
+        // Past RING_CLEAR_MS, after which the first one's ring is counted already.
+        it.each<[string, number]>([['at once', 0], ['a second later', 1_000], ['ten seconds later', 10_000]])(
+          'the quota row then its menu, and the menu then its quota row, are one ring on A and none on B: %s', async (_, later) => {
+            for (const [first, second, rows] of [
+              [quota, menu, shown('quota_shown', 'quota_rang', 'menu_shown')],
+              [menu, quota, shown('quota_shown', 'quota_rang', 'menu_shown', 'menu_rang')],
+            ] as const) {
+              for (const crossing of [atOnce, undefined]) {
+                const p = await settled()
+                if (crossing) p.b.crossing = crossing
+                first(p)
+                await vi.advanceTimersByTimeAsync(later)
+                second(p)
+                await settle()
+                expect([ringsOn(p.pro), ringsOn(p.round)]).toEqual([1, 1])
+                expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+                expect(await countsOf(p.a, 'dial_remote_row_')).toEqual(rows)
+                expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+                await p.stop()
+              }
+            }
+          })
+
+        it.each([['the quota row first', quota, menu], ['the menu first', menu, quota]] as const)('both in one post are one ring: %s', async (_, first, second) => {
+          const p = await pair({ listed: [] })
+          let answer = (): void => {}
+          const answered = new Promise<void>((resolve) => { answer = resolve })
+          // Made while the post of every row is on its way, they go together after it.
+          p.b.way = async (_ask, go) => { const told = await go(); await answered; return told }
+          await p.listed(A)
+          await past5s()
+          first(p)
+          second(p)
+          answer()
+          await settle()
+          expect(rowPosts(p.b).map((rows) => rows.map(({ kind }) => kind).sort())).toEqual([['menu', 'quota']])
+          expect([ringsOn(p.pro), ringsOn(p.round)]).toEqual([1, 1])
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+        })
+
+        it.each<[string, 'you' | 'full', ReadonlyArray<Record<string, unknown>>, ReadonlyArray<(p: Pair) => void>, Record<string, number>]>([
+          ['its turn\'s card, which rang, then its quota row and its menu', 'full', [PRO], [turn, quota, menu], FAILED],
+          ['its turn\'s card, which rang, then its menu and its quota row', 'full', [PRO], [turn, menu, quota], FAILED],
+          ['its menu and its quota row, to a dial with no rows', 'you', [OLDER], [quota, menu], WAIT],
+          ['its quota row and its turn\'s card, then its menu, to a dial with no rows', 'you', [OLDER], [quota, turn, menu], FAILED],
+        ])('one ring on A: %s', async (_, mode, dials, made, ring) => {
+          const p = await settled({ dials })
+          p.a.listener.notify(mode)
+          for (const make of made) {
+            make(p)
+            await settle()
+          }
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual(ring)
+        })
+
+        it('the menu of a quiet quota row rings nothing on A, as it rings nothing there', async () => {
+          const p = await settled()
+          reported(p.b, 1)
+          await settle()
+          turnStarts(p.b, 1)
+          await vi.advanceTimersByTimeAsync(10_000)
+          reported(p.b, 1, 'credits')
+          await settle()
+          asks(p.b)
+          await settle()
+          expect(ringsOn(p.pro)).toBe(1)
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual({ ...WAIT, dial_ring_wait_remote_cleared_5s: 1 })
+        })
+
+        // An older CLI there posts no row: the question is all A hears of the stop, told again as its lane comes back.
+        it('the menu of a computer that posts no rows is one ring on A, over with the menu', async () => {
+          const p = await settled()
+          p.b.way = async () => ({ ok: false, error: 'UNSUPPORTED' })
+          for (let n = 0; n < 2; n++) {
+            asks(p.b)
+            await settle()
+            closesMenu(p.b)
+            await settle()
+          }
+          await past5s()
+          asks(p.b)
+          await past5s()
+          asks(p.b)
+          await settle()
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual({ ...WAIT, dial_ring_wait_remote: 3, dial_ring_wait_remote_cleared_5s: 2 })
+        })
+
+        // The stop goes on past its menu: its quota row stays until the agent's next turn.
+        it('a menu closed while its quota row stays clears nothing', async () => {
+          const p = await settled()
+          reported(p.b, 1)
+          await settle()
+          asks(p.b)
+          await settle()
+          closesMenu(p.b)
+          await past5s()
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+        })
+
+        it('a pick on A is the person\'s there', async () => {
+          const p = await settled()
+          asks(p.b)
+          await settle()
+          pick(p, 'wait')
+          await settle()
+          closesMenu(p.b)
+          turnStarts(p.b, 1)
+          await settle()
+          expect(typedIn(p.b)).toHaveLength(1)
+          // Gone within 5 s of its ring, by the person.
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+          expect(await countsOf(p.a, 'dial_used_')).toEqual({ dial_used_installation_days: 1 })
+          expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+        })
+
+        it('with a dial on B too, the menu rang there once, beside the wait on A, and a pick on A is no press on it', async () => {
+          const p = await settled({ listed: [A, B] })
+          await p.plug(p.b, [PRO])
+          await past5s()
+          asks(p.b)
+          await settle()
+          pick(p, 'wait')
+          await settle()
+          closesMenu(p.b)
+          await settle()
+          expect(typedIn(p.b)).toHaveLength(1)
+          expect([await countsOf(p.b, 'dial_used_'), await countsOf(p.b, 'dial_wait_dial_')]).toEqual([{}, {}])
+          expect(await countsOf(p.b, 'dial_ring_')).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 })
+          expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+        })
       })
     })
   })

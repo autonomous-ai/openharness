@@ -31,6 +31,11 @@ const rowCard = (id = S1, sound = true): NoticeRowCard =>
   ({ id, kind: 'stopped', line: STOPPED_LINE, where: 'Harness', act: '', sound, agent: AGENT_CARD })
 const quotaCard: NoticeRowCard =
   { id: U1, kind: 'quota', line: 'Usage limit · resets 3:50pm', where: 'Harness', act: 'v', sound: true, agent: AGENT_CARD }
+// Claude Code's usage-limit menu (#5326), in the place of that quota row on a dial that picks.
+const M1 = 'q0a1b2c3d'
+const OPTS = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at 3:50pm' }, { key: 'upgrade', label: 'Upgrade' }] as const
+const menuCard = (sound: boolean, more: Partial<NoticeRowCard> = {}): NoticeRowCard =>
+  ({ ...quotaCard, id: M1, kind: 'menu', act: 'm', opts: [...OPTS], pick: true, sound, ...more })
 const rowsPost = (rows: NoticeRowCard[], all = false) =>
   ({ kind: 'post', machineId: SELF, restored: false, cards: [], rows, ...(all && { all: true }) })
 const rowsClose = (...ids: string[]) => ({ machineId: SELF, ids })
@@ -558,15 +563,17 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
 })
 
 describe('rowKindOf', () => {
-  it('is the kind of a stopped row, a dialog and one of a quota stop, and none for a card, another computer\'s row or a row of a kind not posted yet', () => {
+  it('is the kind of a stopped row, a dialog, one of a quota stop and its menu, and none for a card, another computer\'s row or a row of a kind not posted yet', () => {
     expect(rowKindOf(need(S1, 1))).toBe('stopped')
     expect(rowKindOf(need('d0a1b2c3d', 1))).toBe('dialog')
     expect(rowKindOf(need(U1, 1, undefined, { act: 'v' }))).toBe('quota')
+    expect(rowKindOf(need(M1, 1, undefined, { act: 'm' }))).toBe('menu')
     for (const row of [
       need('0a1b2c3d', 1, undefined, { kind: 'card', act: 'v' }),
       need('r0a1b2c3d', 1, undefined, { kind: 'card', act: 'v' }),
       need('w0a1b2c3d', 1, undefined, { kind: 'wait' }),
       need('q0a1b2c3d', 1),
+      need('r0a1b2c3d', 1, undefined, { act: 'm' }),
     ]) expect(rowKindOf(row)).toBeUndefined()
   })
 })
@@ -596,6 +603,39 @@ describe('RowsOut', () => {
     out.answered(next.seq, [], true)
     // Taken, they stay posted.
     expect(told(out.changed([...rows, need(S3, 3, 160)]))).toEqual({ post: [], close: [], all: false })
+  })
+
+  // A dial here that rang the quota row rings its menu no more (NeedsDial.frame): nor does one elsewhere.
+  it('posts a menu with its choices and the quota row it stands for, quiet once that row was told', () => {
+    const line = { text: quotaCard.line }
+    const quota = need(U1, 1, 150, { ...line, act: 'v' })
+    const beside: NeedRow = { ...quota, pick: false }
+    const menu = need(M1, 2, 150, { ...line, act: 'm', opts: [...OPTS], pick: true, replaces: U1 })
+    const { out, refused } = rowsOut()
+    out.begin(100)
+    const first = out.changed([quota])
+    expect(first.post).toEqual([quotaCard])
+    out.answered(first.seq, [], true)
+    const next = out.changed([beside, menu])
+    expect(next.post).toEqual([{ ...quotaCard, pick: false, sound: false }, menuCard(false, { replaces: U1 })])
+    // No host took the menu's: told again, it is still that row's one ring.
+    out.answered(next.seq, [M1], true)
+    expect(out.changed([beside, menu]).post).toEqual([menuCard(false, { replaces: U1 })])
+
+    // Both in one post: the quota row sounds for the two.
+    const both = rowsOut()
+    both.out.begin(100)
+    const whole = both.out.changed([beside, menu])
+    expect(whole.post).toEqual([{ ...quotaCard, pick: false }, menuCard(false, { replaces: U1 })])
+    // And again when no host took either.
+    both.out.answered(whole.seq, [U1, M1], false)
+    expect(both.out.changed([beside, menu]).post).toEqual(whole.post)
+
+    // One asked before its quota row came stands for none, and sounds by itself.
+    const alone = rowsOut()
+    alone.out.begin(100)
+    expect(alone.out.changed([need(M1, 1, 150, { ...line, act: 'm', opts: [...OPTS], pick: true })]).post).toEqual([menuCard(true)])
+    expect([refused, both.refused, alone.refused]).toEqual([[], [], []])
   })
 
   it('posts a changed row again with no sound, and closes a row that went', () => {

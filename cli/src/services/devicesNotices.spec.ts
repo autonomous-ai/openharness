@@ -212,6 +212,15 @@ describe('deviceNoticeRequests', () => {
     expect(answered).toHaveBeenCalledTimes(1)
   })
 
+  // Upgrade types nothing, so a choice after it on the same row is the first typed (cable/needs.ts pick).
+  it('applies another choice picked on the same row', async () => {
+    const answered = vi.fn(async (): Promise<NoticeAnswerOutcome> => ({ outcome: 'sent' }))
+    const { requests } = setup({ answered })
+    await requests.notice_answer({ id: MENU, pick: 'upgrade' }, own, never)
+    await requests.notice_answer({ id: MENU, pick: 'stop' }, own, never)
+    expect(answered.mock.calls).toEqual([[B, { id: MENU, pick: 'upgrade' }], [B, { id: MENU, pick: 'stop' }]])
+  })
+
   // A pick is no Reply sent again, nor a ✕: within the wait after either on the same row, it is applied, and the others
   // after it are too.
   it('keeps a pick apart from a Reply and a ✕ on the same row', async () => {
