@@ -1,0 +1,425 @@
+# A large repository clones in its own pane, and the Desktop never locks (#5664)
+
+## What and why
+
+Starting a new harness from a large GitHub repository locks the Desktop for 10 to 20 minutes. New Harness clones before
+the harness exists and cannot be closed meanwhile, and on this computer the Desktop's own clone is a full clone, killed
+at 5 minutes a try, tried again by each way in. Ken's design (approach A, approved by Ken and the PM): Start closes the
+dialog at once, and the new pane opens where it was placed, showing the clone's progress and `Cancel`. The rest of the
+app stays usable. When the clone ends, the agent starts in that pane. On a failure, the pane says why and offers `Retry`
+and `Choose folder`. Several clones run at once, one per pane.
+
+The PM's conditions: the clone lives in the workspaces component, never the core; clones run in bounded numbers;
+Cancel kills the whole process group; no credentialed URL in a log; the Desktop's own clone goes in the same PR.
+
+Not in scope: other slow starts that hold the dialog (a worktree from a large repository, an engine install); the
+Store's package clones (`cli/src/dsh/install.ts`); the phone's screens (Open question 3).
+
+## How it works today (main 3804df09e2)
+
+**The Desktop (this computer's clone)**
+- New Harness can't close while it submits: `canPop: !_submitting` (`desktop/lib/widgets/new_agent_dialog.dart:895`).
+  `_submit` (`:669`) awaits `notifier.createAgent` (`:760`), then pops (`:823`). The New Harness box
+  (`desktop/lib/state/new_harness.dart:4109`, `busy`) waits on the same call.
+- `createAgent` (`desktop/lib/state/app_state.dart:15202`) follows the create (`_createFollowingHold`, `:15303`). For
+  this computer (`machine.isLocalMachine`, `:15738`) it first prepares the folder itself (`prepareLocalProjectFolder`,
+  `:15168`, then `:15754`), then sends `agent_create` with a plain `cwd`.
+- `ProjectFolderRequest.prepareLocal` (`desktop/lib/core/project_folder.dart:211`) runs `RepositoryClone.run`
+  (`:238-243`).
+- `RepositoryClone` (`desktop/lib/core/repository_clone.dart`):
+  - a full clone, `git clone -- <url> <staging>` (`:259`), killed at 5 minutes (`:269`);
+  - a refusal or an untrusted host key moves to the next way: the pasted address, the other transport, then the SSH
+    aliases (`_cloneWithAccess`, `:216-247`), each a whole clone into a new staging;
+  - staging `.harness-clone-*` beside the destination, renamed into place (`:181`), removed in `finally` (`:191-194`).
+- Its other caller is the Swarm's project dialog (`desktop/lib/widgets/swarm_dialogs.dart:113-128` →
+  `clone_repository_dialog.dart`), reachable only from the unmaintained `swarm_screen.dart:6830`.
+- The pane is placed only after the agent exists: `assignAgentToPane(null, …, agent.id, split: …)`
+  (`app_state.dart:16101`).
+
+**A remote machine (the daemon's clone)**
+- The Desktop sends `agent_create` with `projectSource: 'remote'` and `repositoryUrl`
+  (`project_folder.dart:184-204`); so does the phone (`mobile/lib/core/project_folder.dart:111`).
+- The core answers `pending` after 5 s (`cli/src/lib/agentCreationReceipt.ts:318`) and keeps going.
+- Its create asks workspaces for the folder (`cli/src/core/agents/launches.ts:157`, `prepareFolder`,
+  `cloneFallback: true` for the person's own start). It waits up to `PREPARE_FOLDER_MS` = 60 min
+  (`cli/src/core/workspacesLink.ts:35`, `:119-123`). Until workspaces say they make folders, the create is held up to 10
+  min (`launches.ts:96-118`).
+- The Desktop polls `agent_create_status` every 2 s (`heldCreationInterval`, `app_state.dart:15272`). It waits at most
+  1 min once starting (`startingCreationWait`, `:15281`), and the dialog stays busy all that time.
+
+**The CLI's clone** (`cli/src/lib/gitProjectFolder.ts`, in the workspaces service)
+- It is already partial: `git clone --progress --filter=blob:none --single-branch` (`:237`). It runs in its own process
+  group (`ownProcessGroup`, `:238`; `lib/windows/noWindow.ts:10`).
+- It already has the stall watchdog: stopped after `CLONE_STALL_MS` = 2 min with no stderr and no pack growth (`:201-210`,
+  `:241-252`). `stopTree` kills the group (`-pid` SIGKILL, or `taskkill /T /F` on Windows: `lib/gitProject.ts:493`).
+- It still clones once per way in (`:118-140`): the same loop as the Desktop's, each refusal a new clone and staging.
+- It names each failure by kind (`cloneFailure`, `:307`): access, host key, other. A detail is passed through `plain()`
+  (`:292`), which cuts credentials.
+- `logAttempt` (`:193`) logs `owner/name` and the alias with each failed way.
+- The ways (`githubRepository.ts:100`) are the pasted one, the other transport, and at most 3 SSH aliases
+  (`MAX_CLONE_ALIASES`, `:96`; `sshHosts.ts:80`). That is at most 5.
+
+**The workspaces component**
+- `services/workspaces.ts` runs in the edge host (`harnessd/services.ts:101`); the core's side is `core/workspacesLink.ts`.
+- Today only the core asks it anything (`services/workspacesProcess.ts:145`): `prepareFolder`, `describeWorkspace`,
+  `reviewWorktree`, `removeWorktree`. It pushes nothing to the apps.
+- The apps reach a service through requests it declares (`cli/src/services/AGENTS.md`, "Adding a service" 2). The core
+  routes them, answers `SERVICE_UNAVAILABLE` while the service is down, and gives an answer 30 s unless `LONG_ANSWERS`
+  says otherwise (`core/api.ts:791`).
+- One service already holds a request until it has news: `machine_addon`, up to 20 s (`api.ts:795`).
+- The core offers services no push to every app on every machine. `clients.windows` reaches this computer's windows only
+  (`api.ts:342`). Each per-connection stream (`viewerFrame`, `browserFrame`) is a core addition for one component.
+
+**Remote machines and the phone** reach a daemon through this computer's daemon (`app_state.dart:12417`), sealed
+end to end. A request type that carries what a person typed must be on the E2EE lists: `cli/src/lib/e2ee/core.ts:374`,
+`desktop/lib/e2ee/envelope.dart:59` and `mobile/lib/e2ee/envelope.dart:18`.
+
+**Panes**
+- A tile (`desktop/lib/state/terminal_pane.dart:31`) is the intent apart from the session. `agentId == null` means "about
+  the machine" (`:102`). No tile stands for a start that has no agent yet.
+- The layout survives a restart by `{machineId, agentId}` (`PaneLayoutEntry`, `:175`; `pane_layout_store.dart:21`), and
+  an entry with no agent is dropped. The desk syncs `{machineId, agentId}` only (`desk_sync.dart:70-84`).
+
+**Measures**
+- A service counts fixed names through `core.count` (`api.ts:234`), from `lib/productUsageContract.ts`, with the backend's
+  copy kept identical (`backend/src/lib/productUsage.ts`). `agent_create` is counted as `create` (`productUsageSignals.ts`).
+  No clone has its own count.
+
+## Approaches
+
+Ken picked A: the pane comes at once. The code forces these choices:
+
+1. **The clone stays inside `agent_create`.** The core already asks workspaces for the folder and starts the agent after
+   it, under a durable creation receipt. So the agent starts in the pane when the clone ends, even with the Desktop
+   closed, and a Desktop restart loses nothing. This computer's Desktop moves to the remote path
+   (`projectSource: 'remote'`), and its own clone is deleted.
+2. **Progress is a held request, not a push frame.** A push to every app on every machine would be a new mechanism in
+   the core for one component (cli/AGENTS.md rule 7). `project_clone_watch` is answered when the clone moves, or after
+   20 s, as `machine_addon` is.
+3. **A clone is keyed by its destination** (projects root + repository name), never by the create's id. The core passes
+   workspaces no new field, and two starts of the same repository share one clone.
+
+## Design
+
+### The protocol
+
+Start, result and retry are the requests that exist: `agent_create` (`projectSource: 'remote'`, `repositoryUrl`, a
+`creationId`), then `agent_create_status`. Workspaces adds two requests for the apps, `WORKSPACES_REQUESTS` in
+`core/api.ts`. Both are owner only (`asker.owner`; a guest gets `OWNER_REQUIRED`), and both are on the three E2EE lists.
+
+- `project_clone_watch {repositoryUrl, after?}` → `{revision, clone}`. It answers at once when the clone's `revision` is
+  past `after` (or `after` is absent), else when it next changes, else after 20 s with the same revision. `clone` is
+  null when no clone into that destination is running or ended in the last 60 s. Otherwise:
+  ```
+  { repository: 'owner/name',            // never the URL
+    phase: 'waiting' | 'connecting' | 'receiving' | 'resolving' | 'checking_out' | 'done' | 'failed' | 'cancelled',
+    ahead?: number,                      // waiting: clones before it
+    percent?: number,                    // 0-100, receiving and resolving
+    bytes?: number,                      // received so far
+    secondsLeft?: number,                // receiving, once known
+    failure?: { code, detail } }         // failed: the create's own code and words
+  ```
+  It answers at most once a second for each clone, and holds at most 16 watches for each connection. A watch is dropped
+  when its connection closes (`closed`).
+- `project_clone_cancel {repositoryUrl}` → `{cancelled: boolean}`. Workspaces stop the clone (below). The create waiting
+  on it is answered `CLONE_CANCELLED`, and its receipt says `failed`.
+- A malformed `repositoryUrl` → `INVALID_REPOSITORY`. An older CLI answers `UNSUPPORTED`: the pane then shows the
+  clone with no numbers and no `Cancel`, and follows `agent_create_status` every 10 s.
+
+### The clone steps (workspaces, `lib/gitProjectFolder.ts`)
+
+1. **Admission.** A registry keyed by destination. A start whose destination is being cloned from the same repository
+   joins that clone; one from another repository is refused `PROJECT_EXISTS`. At most 3 clones run at once; up to 16
+   more wait in order (`waiting`, with `ahead`); past that, the start is refused `CLONE_BUSY` ("Mac Studio is cloning 19
+   repositories. Retry when one ends.").
+2. **The way in (`connecting`).** Each way, in `cloneAttempts` order, gets one `git ls-remote --heads -- <url> HEAD`.
+   The probe uses the clone's environment (`GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=Never`, ssh `BatchMode=yes`,
+   `ConnectTimeout=10`), its own process group, a 15 s deadline, and stdout capped at 64 KB.
+   - A refusal or an untrusted host key moves on to the next way. The aliases are read only after the first refusal, as
+     today.
+   - The first way that answers is the one cloned.
+   - A timeout or a network failure ends here (`CLONE_UNREACHABLE`): it would fail every way.
+   - Worst case: one 15 s timeout, plus about 1 s for each of at most 4 refusals.
+3. **One clone** by that way: the `cloneRepository` of today, partial and single-branch, into a fresh staging
+   `<root>/.harness-clone-<random>/checkout`. Before git starts, the staging gets a marker `owner.json`:
+   `{pid, startedAt}` of git's group, no URL. On Windows, `-c core.longpaths=true` is added.
+4. **Progress.** Git's stderr is split on `\r` and `\n`:
+   - `Receiving objects: 48% (…), 1.30 GiB | 5.00 MiB/s` gives `percent`, `bytes` and the rate.
+   - `Resolving deltas: 92%` gives `resolving`.
+   - The blob-less checkout's own fetch shows progress only to a terminal, so `checking_out` takes `bytes` from the pack
+     look that exists (`CLONE_LOOK_MS`).
+   - `secondsLeft = (bytes / (percent / 100) - bytes) / rate`, given once `percent` ≥ 5, rounded to whole minutes
+     above 2 minutes.
+   - Only the numbers are kept. Git's words stay in the 8 KB diagnostic, as today.
+5. **No fixed kill.** Only the stall watchdog stops a clone: 2 min with no stderr and no pack growth (`CLONE_TIMEOUT`,
+   as today). The core's backstop `PREPARE_FOLDER_MS` is Open question 1.
+6. **Into place.** The staging is renamed to `<root>/<name>`. This is one rename on one volume. On Windows, an `EPERM`
+   or `EBUSY` from a scanner holding a file is retried 5 times, 200 ms apart, then fails `CLONE_FAILED`. A destination
+   that appeared meanwhile is kept when it holds the repository, as today.
+7. **Cancel** (`project_clone_cancel`, or the stop of the service): `stopTree(pid)` kills the whole group (SIGKILL to
+   `-pid`; `taskkill /T /F` on Windows). The process's `close` is awaited (bounded 10 s), then the staging is removed.
+   Every create waiting on the clone is answered `CLONE_CANCELLED`. A clone still `waiting` leaves the queue with no
+   process to stop.
+8. **Cleanup after a crash.** When workspaces start, each `<root>/.harness-clone-*` is checked. One with a marker whose
+   group is alive and whose start time matches is killed (`stopTree`). Then every staging is removed: no live clone
+   exists before the registry has one. Without a marker, a staging older than 1 h is removed (stagings made before this
+   build).
+
+### Bounded concurrency
+
+At most **3** clones run at once on a machine, and **16** wait. Clones share one connection: a fourth splits the
+bandwidth and adds nothing. Each runs git's `index-pack` on every core, and a large pack's index takes hundreds of MB.
+Three keeps a laptop usable and still lets several panes clone. The numbers are constants, checked against the measures
+below (Scale).
+
+### The pane
+
+A tile that stands for a start with no agent yet: a terminal tile with `agentId == null` and a `clone` record
+`{machineId, creationId, repository (owner/name), attempt}`. The record is the tile's own, so the agent fills the same
+tile in place (`assignAgentToPane(pane.id, …)`), with the same id and keys and no reshuffle. A tile with `clone` set is
+never read as "about the machine".
+
+`createAgent` with a repository source places this tile at once, where the create would have put its pane: the same
+`split`, `placement` and new-tab rules (`app_state.dart:16087-16109`). It sends `agent_create`, and returns `null`. So the
+New Harness dialog and the box close as on any success. Their own checks (machine, engine, URL) still come first, in the
+dialog.
+
+```
+┌ big-repo ────────────────────────────────────┐
+│                                              │
+│            Cloning owner/big-repo            │
+│   ▓▓▓▓▓▓▓▓▓░░░░░░░░░  48% · 1.3 GB · 2m left  │
+│                   Cancel                     │
+│                                              │
+└──────────────────────────────────────────────┘
+```
+
+| Phase | Line (body 13) | Under it (metadata 12, tabular figures) | Buttons |
+| --- | --- | --- | --- |
+| waiting | `Waiting to clone owner/big-repo` | `2 ahead` | Cancel |
+| connecting | `Cloning owner/big-repo` | indeterminate bar | Cancel |
+| receiving | `Cloning owner/big-repo` | bar, `48% · 1.3 GB · 2m left` | Cancel |
+| resolving | `Cloning owner/big-repo` | bar, `Resolving · 92%` | Cancel |
+| checking_out | `Cloning owner/big-repo` | indeterminate bar, `Checking out · 1.4 GB` | Cancel |
+| done | `Starting Claude Code` | spinner | none |
+| failed | the failure line (below) | none | Retry (blue), Choose folder |
+
+- The tile's header shows the repository's name (`big-repo`) and the machine, as any tile's does. The bar repaints only
+  on a new answer.
+- `Cancel` sends `project_clone_cancel` and closes the tile once the create answers. The tile's × does the same.
+- `Retry` sends a new `agent_create` (a new `creationId`) with the same choices, in the same tile.
+- `Choose folder` closes the tile and opens New Harness on the same machine, engine and task, with Local folder chosen,
+  placed where the tile was.
+
+Failure lines, by code (two short sentences at most; `Mac Studio` is the machine's name):
+
+| Code | Line |
+| --- | --- |
+| access denied (`access: 'denied'`) | `No access to owner/big-repo on Mac Studio.` |
+| host key | `Mac Studio doesn't trust GitHub's SSH key. Run ssh -T git@github.com there, then retry.` |
+| `CLONE_UNREACHABLE` | `Could not reach GitHub from Mac Studio. Check the connection, then retry.` |
+| `CLONE_TIMEOUT` | `Cloning stopped making progress. Check the connection, then retry.` |
+| `GIT_UNAVAILABLE` | `Git isn't installed on Mac Studio. Install it, then retry.` |
+| `PROJECT_EXISTS` | `big-repo already exists in your projects. Choose it as a folder.` |
+| `CLONE_DISK_FULL` (git's "No space left on device") | `Mac Studio's disk is full. Free some space, then retry.` |
+| `CLONE_BUSY` | `Mac Studio is cloning 19 repositories. Retry when one ends.` |
+| `SERVICE_UNAVAILABLE` (workspaces restarted) | `Harness restarted while cloning. Retry.` |
+| other `CLONE_FAILED` | the CLI's detail, as today (`git said: …`) |
+
+### How the agent starts
+
+The core's create goes on by itself once `prepareFolder` answers (`launches.ts:157-207`). When the watch says `done`,
+`failed` or `cancelled`, or answers `clone: null`, the tile asks `agent_create_status` once:
+- `created`: the agent goes into this tile (`assignAgentToPane(pane.id, …)`), and `Cloned via <alias>` is announced as
+  today.
+- `failed`: the failure line.
+- `pending`: it watches again.
+
+### A Desktop restart
+
+Clone tiles are kept apart from the layout, under their own key `clone_panes_v1` in the same local store:
+`{machineId, swarmId, index, creationId, repository: 'owner/name', engine}`. An older build never reads that key, so
+it drops nothing else. They never go into the desk (`desk_sync.dart` keeps `{machineId, agentId}` only).
+
+On launch, each record's tile is restored at its index, and it asks `agent_create_status`:
+- `created`: the agent fills the tile.
+- `pending`: it watches.
+- `failed`: its line.
+- `missing`: `This start is no longer on Mac Studio.` with Retry.
+
+### The phone
+
+The phone already starts clones through `agent_create`. It may ask `project_clone_watch` and `project_clone_cancel` as
+the Desktop does: they are on its E2EE list in this PR. Whether its New page shows the numbers in this PR is Open
+question 3.
+
+### Removing the Desktop's own clone
+
+In the same PR:
+- Delete `desktop/lib/core/repository_clone.dart` and its test.
+- Delete `widgets/clone_repository_dialog.dart` and its test, and the Swarm project dialog's Clone button
+  (`swarm_dialogs.dart:113-128`, `:198`): the Swarm is unmaintained, and this is the change its build needs.
+- Remove `prepareLocal`'s repository branch with its `createClone` and `onClonedVia` (`project_folder.dart:213-243`).
+- Remove from `app_state.dart` `rememberClonedVia`, `_clonedViaFolders` and the local clone in
+  `_createAgentWithReceipt` (`:15736-15812`). A repository source now goes to this computer's daemon as
+  `projectSource: 'remote'`; a new or worktree source keeps its local preparation.
+- `RepositoryCloneException`, used by worktrees and folders too, moves to `project_folder.dart` as
+  `ProjectFolderException`, and `github_repository.dart` is imported where the re-export served. `SshHosts` stays: New
+  Harness reads pasted aliases with it (`new_harness.dart:3622`).
+
+## Bounds (docs/feature-design-rules.md, tech limits)
+
+| What | Bound |
+| --- | --- |
+| Ways probed | ≤ 5 (2 + `MAX_CLONE_ALIASES` 3), 15 s each; a timeout ends the probe |
+| Clones at once / waiting, per machine | 3 / 16; past that `CLONE_BUSY` |
+| Stall | 2 min with no stderr and no pack growth (unchanged) |
+| Watch | held ≤ 20 s; ≤ 1 answer/s per clone; ≤ 16 watches per connection; an answer < 512 B |
+| Diagnostic kept | 8 KB of stderr per clone (unchanged); probe stdout ≤ 64 KB, discarded |
+| Ended clone kept for watchers | 60 s |
+| Cancel | kill, then `close` waited ≤ 10 s, then the staging removed |
+| Clone tiles | within the desk's 20 panes per tab (`deskMaxPanes`) |
+
+- Hot paths: none. No terminal I/O, connection or rendering path changes. The bar repaints only on a new answer (≤ 1/s).
+- An idle daemon does no work: no timer runs with no clone. A running clone keeps today's one pack look every 5 s.
+- Desktop at rest: unchanged. A tile that is waiting or done draws nothing that animates.
+
+## Design (docs/feature-design-rules.md)
+
+1. **Growth.** Records and what deletes each:
+
+   | Record | Created | Updated | Ends | Lost (crash) | Deleted |
+   | --- | --- | --- | --- | --- | --- |
+   | Workspaces clone record (memory) | first `prepareFolder` for a destination | each progress line, ≤ 1/s | done, failed, cancelled | edge host restart (the create fails `SERVICE_UNAVAILABLE`) | 60 s after it ends |
+   | Staging folder + `owner.json` | clone start | git writes it | renamed into place, or removed | left on disk | the next workspaces start (step 8) |
+   | Desktop `clone_panes_v1` entry | tile placed | its attempt (Retry) | agent placed, Cancel, ×, Choose folder | kept; restored | with its tile; and when its machine leaves the account or its tab closes |
+   | Creation receipt (exists) | `agent_create` | as today | as today | as today | as today |
+
+2. **Concurrency.** The registry is keyed by destination, so one clone runs per destination. Only workspaces write it,
+   in one process. Joining, cancel and the rename run in one turn of the registry. A create that joins and one that
+   cancels: cancel wins, and both are answered `CLONE_CANCELLED`. Retry is a new `creationId`, so the receipt never
+   runs one start twice. A double `Cancel` finds no clone and answers `cancelled: false`.
+3. **Read cost.**
+   - A watch answer is < 512 B, at most 1/s per clone.
+   - At the bound (19 clones, 16 watches per connection) one window receives ≤ 16 answers/s, about 8 KB/s.
+   - Nothing is read from a database.
+   - A clone's end reaches its watchers as `done`, `failed` or `cancelled`. After 60 s, `clone: null` sends them to
+     `agent_create_status`.
+   - Tests assert the rate and the size.
+4. **Scale.** At 10x (30 tiles cloning at once on one machine), 3 run and 16 wait; the rest are refused in words.
+   - Warned first by the counts `clone_waited` and `clone_busy` (Measures), and by the 5-minute duration buckets.
+   - Measured on a thin slice: three clones of lampOS (576 MB pack) at once on the Mac Studio. Record each clone's time
+     and the edge host's RSS, against one clone alone.
+5. **Compatibility.**
+   - A new Desktop with an older CLI: the create works. The watch answers `UNSUPPORTED`, and the tile shows the clone
+     with no numbers and no Cancel, following `agent_create_status` every 10 s.
+   - This computer's CLI may be older than its Desktop too: its daemon already takes `projectSource: 'remote'`
+     (launches.ts), so the create works there the same way, with no numbers and no Cancel until the CLI updates.
+   - An older Desktop with a new CLI: nothing changes for it. It sends no watch, and its local clone is its own.
+   - An older phone: unchanged.
+   - Readers of the new codes (`CLONE_CANCELLED`, `CLONE_UNREACHABLE`, `CLONE_BUSY`, `CLONE_DISK_FULL`), found by a
+     search of `CLONE_FAILED` and `CLONE_TIMEOUT`:
+     - `app_state.dart` `refusedBeforeLaunch` (`:15886`) and `_creationFailureMessage` (`:15490`);
+     - `mobile/lib/state/app_state.dart:7370` creation failures;
+     - `productUsageSignals.ts`'s `LAUNCH_ERROR_CODES` (`harness new` prints the detail, and reads no code);
+     - the backend's copy of the contract.
+
+     An unknown code reads as `other`, as today.
+6. **Migration and rollback.** No stored data changes shape. `clone_panes_v1` is a new local key, and a rolled-back
+   Desktop ignores it. A rolled-back CLI answers the watch `UNSUPPORTED` (as 5). No production data. Order: the CLI and
+   the backend's contract copy first, then the Desktop (which works with either, as 5).
+7. **Audience.**
+   - The watch and cancel are owner only, enforced by the daemon (`asker.owner`). They are sealed over the relay (E2EE
+     lists).
+   - The watch carries `owner/name` and numbers, never the URL, an alias or git's words. A failure's detail is the
+     create's own, through `plain()`.
+   - Logs and measures: below. Nothing reaches an agent's terminal.
+   - Shares: a guest gets `OWNER_REQUIRED`.
+   - A rolled-back release shows nothing new.
+8. **Identity.**
+   - The clone runs as the daemon's user, with that computer's git credentials and SSH keys: the machine owner's own
+     start, as today (`cloneFallback`).
+   - A guest's start keeps `cloneFallback: false` (one way, no alias), and its tile gets no progress.
+   - When no credential works, the failure is `No access`. There is no fallback to another account but the owner's own
+     aliases.
+9. **Failure.** Each failure's line is in the table above; the person sees it in the tile, with Retry and Choose
+   folder.
+   - Workspaces restart mid-clone: the create fails `SERVICE_UNAVAILABLE`; the staging is removed at the next start.
+   - The machine goes offline: the tile keeps its last numbers under the machine's offline header, and watches again
+     when it is back.
+   - The Desktop quits: the clone and the start go on (receipt); the tile is restored.
+   - Every failure is counted by kind.
+10. **Platforms.** macOS, Linux and Windows; see Platforms.
+
+## Measures
+
+Fixed names in `lib/productUsageContract.ts` and the backend's copy, counted by workspaces through `core.count`. The
+workspaces process wires `count` as `agentBrowserProcess.ts:99` does. There is no URL, repository, alias, path or git
+text in any of them.
+
+- `clone_started`, `clone_ok`, `clone_failed`, `clone_cancelled`
+- `clone_ok_under_1m`, `clone_ok_1m_to_5m`, `clone_ok_5m_to_15m`, `clone_ok_over_15m`
+- `clone_failed_<kind>`: `access`, `host_key`, `unreachable`, `stalled`, `git_missing`, `exists`, `disk_full`, `busy`,
+  `other`
+- `clone_via_https`, `clone_via_ssh`, `clone_via_alias` (the way that answered)
+- `clone_waited` (it queued), `clone_joined` (it shared another start's clone)
+
+Logs:
+- One line per clone end: `[project] clone ok over ssh in 3m` / `failed: stalled`. Kind only.
+- `logAttempt` drops `owner/name` and the alias's name. It keeps `over https|ssh|ssh alias`.
+
+## Platforms
+
+- **macOS, Linux:** a group is `detached: true`, killed by `-pid` SIGKILL. The marker's start time is read from `ps -o
+  lstart= -p <pid>`. Paths are POSIX.
+- **Windows:** no process groups. The tree is killed with `taskkill /pid <pid> /T /F` (`stopTree`), so git's
+  `remote-https` and `index-pack` children go with it. Cleanup after a crash checks the pid's image is `git.exe` and its
+  start time matches before `taskkill`: a reused pid is never killed. `core.longpaths=true`. The rename is retried on
+  `EPERM` and `EBUSY` (step 6). The projects root may be on another drive than `%TEMP%`; the staging is inside the root,
+  so the rename never crosses volumes.
+- Tested where it runs: the daemon specs on all three in PR CI, with `.real` specs for the kill per platform. The
+  Flutter click-through on macOS, Linux and Windows. A real large clone on macOS (Mac Studio) and Windows (Dell, or the
+  UTM VM).
+
+## Tests
+
+- **The red test** (committed, `desktop/test/clone_pane_test.dart`): a machine that holds the clone's `agent_create`.
+  Start must close New Harness at once and open a tile with `Cloning owner/big-repo` and `Cancel`, and the other pane
+  must take a click and a key meanwhile. On main the dialog stays, its Start disabled.
+- **The Flutter click-through**, extending that file, on a remote machine and this computer:
+  - Use another tab while the clone runs.
+  - Watch the numbers move; `Cancel` stops it and the tile closes.
+  - A refusal shows its line; `Retry` sends a new `agent_create` and fills the same tile.
+  - `Choose folder` opens New Harness on Local folder.
+  - `done` puts the agent in the same tile id.
+  - A restart restores the tile from `clone_panes_v1`.
+  - An `UNSUPPORTED` watch shows no numbers and no Cancel.
+- **The daemon** (`gitProjectFolder.spec.ts`, `workspaces.spec.ts`, `workspacesProcess.spec.ts`), with a fake `git`
+  script:
+  - progress lines become phases, numbers and `secondsLeft`;
+  - a stall stops at the window (small `stallMs`);
+  - the probe: a refusal moves on, a hang stops at its deadline with `CLONE_UNREACHABLE`, at most 5 ways, one clone;
+  - Cancel kills a fake git that spawned a child, both gone (`.real` spec per platform), and the staging is removed;
+  - the 4th clone waits and the 20th is refused;
+  - two starts share one clone;
+  - crash cleanup kills a live marked group and removes stagings;
+  - owner-only and malformed requests;
+  - the watch's hold, rate and size;
+  - no URL in any log line or count.
+- **End to end** (`cli/e2e/`, real daemon, a fake `git` on `PATH` that clones slowly): `agent_create` from a repository,
+  `project_clone_watch` moves, `project_clone_cancel` kills the group, and the edge host killed mid-clone fails the
+  create and leaves no staging after restart.
+- **Gallery:** a `clone-pane` section in `test/elements_gallery_test.dart` (receiving, waiting and failed, light and
+  dark), and the design doc's section in the same PR.
+
+## Open questions for the leader
+
+1. **The core's 60-minute backstop** (`PREPARE_FOLDER_MS`, `workspacesLink.ts:35`) cuts a clone that is still making
+   progress after an hour. A queued clone's wait counts too. Raising it is one constant in the core. *Default:* raise it
+   to 4 h, a backstop only; the stall watchdog stays the real limit.
+2. **The tile's ×** while cloning. *Default:* × is Cancel, with no confirmation. A tile hidden while its clone goes on
+   would start an agent nobody sees.
+3. **The phone's New page** in this PR, or a follow-up item. *Default:* a follow-up item. The protocol and the E2EE
+   entries land here, so the phone needs no CLI change.
+4. **3 running and 16 waiting** per machine. *Default:* as written, revisited with `clone_waited` and `clone_busy`
+   after a week.
