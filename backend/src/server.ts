@@ -17,6 +17,7 @@ import { handleDeviceUpgrade } from './lib/deviceWs.js'
 import { handleWebUpgrade } from './lib/webWs.js'
 import { handleManagerUpgrade } from './lib/managerWs.js'
 import { handleAdapterUpgrade } from './lib/adapterWs.js'
+import { createVoiceStreamUpgrade, VOICE_STREAM_PATH } from './lib/voiceStreamWs.js'
 import { logger } from './utils/logger.js'
 import { registerSecurityHeaders } from './middlewares/securityHeaders.js'
 import { metrics, metricsAddress, startMetricsServer } from './lib/metrics.js'
@@ -49,6 +50,9 @@ import { endpointOf, refusedUpgrade, startWsCounterLog, watchUpgrade } from './l
 process.on('unhandledRejection', (reason) => {
   logger.error('unhandledRejection', reason instanceof Error ? reason : new Error(String(reason)))
 })
+
+// Made once at start, which is when a missing Deepgram key is said: the route then answers 503.
+const handleVoiceStreamUpgrade = createVoiceStreamUpgrade({ apiKey: env.DEEPGRAM_API_KEY })
 
 // Handshakes in flight: each one holds a raw socket AND an outbound SSO profile call (5s timeout) before
 // we know whether it is legitimate. Without a ceiling, a flood of junk tokens is a cheap way to pin file
@@ -129,6 +133,11 @@ const app = Fastify({
       // SSO access token as the first subprotocol, plus a required `?computer=` id.
       if (path === '/api/device-ws') {
         handleDeviceUpgrade(req, socket, head)
+        return
+      }
+      // The daemon's streaming speech for a Pro's Talk turn, relayed to Deepgram's live API (#5666).
+      if (path === VOICE_STREAM_PATH) {
+        handleVoiceStreamUpgrade(req, socket, head)
         return
       }
       // Inverted transport: all WS is now terminated above (web-ws / manager-ws / commander-ws / voice).

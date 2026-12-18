@@ -1461,8 +1461,10 @@ static void render_home(ht_scene_t *f)
         (a->tool[0] ? a->tool : "Working") : "";
     // The hint takes the activity's row too: a working agent would otherwise hide it behind its verb.
     if (s.voice_retry_until && s.hint[0]) activity = "";
-    // The face has a row for the name and one for `activity`, so the name stays still.
-    const char *caption = a ? a->name : "Choose a pane";
+    // The face has a row for the name and one for `activity`, so the name stays still. With no agents at all there is
+    // no pane to choose: the face says so, and its line where to start one (#5669).
+    const char *caption = a ? a->name : s.count ? "Choose a pane" : "No agents yet";
+    ht_focus_set_no_agents(!s.count);
     // The Needs you rows, past the 8 sent too; ordinary notices add nothing (#4940). The ring shows whenever one
     // waits, the pill only where nothing else has the lower edge.
     unsigned waiting = (unsigned)ht_needs_bell(&needs);

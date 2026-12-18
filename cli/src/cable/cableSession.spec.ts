@@ -42,6 +42,7 @@ import { FULL_TEXT_MAX_BYTES, maskFullText, maskRecapText } from '../lib/recapMa
 import type { RegisteredSession } from '../lib/registry.js'
 import { ringOn } from '../testing/dialRing.js'
 import { jsonTokens } from '../testing/jsonTokens.js'
+import { CIRCLE_OTA_KEY } from './fwPush.js'
 
 // The voice router as it runs, watched: what it weighs, and the ranking it asks of the backend, leave this computer.
 const router = vi.hoisted(() => ({ routed: [] as unknown[], ranked: [] as unknown[] }))
@@ -1448,6 +1449,22 @@ describe('cable session', () => {
       expect(lines.filter((line) => line.includes('firmware 9.9.9'))).toEqual([])
       expect(offers(port)).toBe(0)
       expect((session as unknown as { transfer: unknown }).transfer).toBeNull()
+      await session.stop()
+    })
+
+    it('asks for the dial image for a dial whose board read no touch (#5669)', async () => {
+      // A user's dial on 0.1.0 said hw "notouch" and was logged "no image channel" on every connect, so it never
+      // left 0.1.0. Its board name comes from the dial firmware's own table: it is the dial, and gets the dial's image.
+      const lines: string[] = []
+      const asked: string[] = []
+      const { session, port } = await connect(makeHost({
+        firmwareFor: async (_running: string, key: string) => { asked.push(key); return null },
+        log: (l: string) => lines.push(l),
+      }))
+      port.say({ ...hi, hw: 'notouch' })
+      await settle()
+      expect(asked).toEqual([CIRCLE_OTA_KEY])
+      expect(lines.filter((l) => l.includes('no image channel'))).toEqual([])
       await session.stop()
     })
 

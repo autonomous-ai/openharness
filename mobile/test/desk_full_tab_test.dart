@@ -16,13 +16,13 @@ import 'viewer_app_fixture.dart' as viewer;
 ///
 /// ⚠️ The regression this is here for: a harness added on the phone to a full tab showed in it at
 /// once (the replay had no cap), then the desk's answer took it away again, and nobody was told.
-/// The phone now refuses the 21st itself, in the desktop's words.
+/// The phone now refuses the 129th itself, in the desktop's words.
 void main() {
-  const refusal = 'This tab holds 20 harnesses. Close one, then try again.';
+  const refusal = 'This tab holds 128 harnesses. Close one, then try again.';
   const refusalForNew = 'This tab is full. Open a new tab to start a harness.';
 
-  /// `m`'s four running agents, then sixteen more: a tab at the cap.
-  final fullIds = [...pagerAgentIds, for (var i = 0; i < 16; i++) 'p$i'];
+  /// `m`'s four running agents, then 124 more: a tab at the cap.
+  final fullIds = [...pagerAgentIds, for (var i = 0; i < 124; i++) 'p$i'];
   DeskTab fullTab() => deskTab('full', 'Full', fullIds);
 
   List<String> agentsOf(List<DeskTab> tabs, String tabId) => [
@@ -47,7 +47,7 @@ void main() {
       desk.pause();
     });
 
-    test('adding a 21st to a full tab sends nothing and says why', () async {
+    test('adding a 129th to a full tab sends nothing and says why', () async {
       final said = desk.addToTab('full', (machineId: 'm', agentId: 'new'));
       await pumpEventQueue();
 
@@ -213,7 +213,7 @@ void main() {
     () async {
       final rig = viewer.viewerApp();
       rig.api.deskTabs = [
-        deskTab('full', 'Full', ['a', for (var i = 0; i < 19; i++) 'p$i']),
+        deskTab('full', 'Full', ['a', for (var i = 0; i < 127; i++) 'p$i']),
       ];
       rig.api.onMachines = () async => [viewer.remoteMachine('m')];
       final answers = rig.conn('m').answers;
@@ -250,7 +250,7 @@ void main() {
       'harness is stopped first', () async {
     final rig = viewer.viewerApp();
     rig.api.deskTabs = [
-      deskTab('full', 'Full', ['a', for (var i = 0; i < 19; i++) 'p$i']),
+      deskTab('full', 'Full', ['a', for (var i = 0; i < 127; i++) 'p$i']),
     ];
     rig.api.onMachines = () async => [viewer.remoteMachine('m')];
     final answers = rig.conn('m').answers;

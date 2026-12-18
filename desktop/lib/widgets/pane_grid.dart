@@ -10,7 +10,8 @@ import 'dart:typed_data';
 
 import 'package:harness/shared/theme/app_icons.dart';
 import 'package:desktop_drop/desktop_drop.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox;
@@ -30,6 +31,7 @@ import '../shared/theme/appearance_prefs_store.dart';
 import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
+import '../state/desk_sync.dart' show deskMaxArrangedTiles;
 import '../state/harness_sessions.dart' show heldLaunchDetail;
 import '../state/pane_preset.dart';
 import '../state/pane_arrangement.dart';
@@ -364,6 +366,27 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   /// is under the person's pointer.
   bool _sizedByHand = false;
 
+  /// What the last build culled against, and the shown panes painted now
+  /// (#5612). A scroll that changes which are painted tells only the layers
+  /// of the tiles that flipped ([_PaneLayer.inView]): it rebuilds no pane and
+  /// not the canvas.
+  _Cull? _cull;
+  final _inView = ValueNotifier<Set<int>>(const {});
+
+  /// The area's scroll offsets now: zero along an axis not yet attached.
+  Offset get _areaOffset => Offset(
+    _horizontalScroll.hasClients ? _horizontalScroll.offset : 0,
+    _scroll.hasClients ? _scroll.offset : 0,
+  );
+
+  void _onAreaScrolled() {
+    if (_cull case final cull?) _setInView(cull.onstageAt(_areaOffset));
+  }
+
+  void _setInView(Set<int> onstage) {
+    if (!setEquals(onstage, _inView.value)) _inView.value = onstage;
+  }
+
   /// List's divider mid-drag (#5308): the block drawn for that agent's row
   /// until the drag ends, and the block drawn before it began. Never stored:
   /// the width is written once, at the end.
@@ -413,6 +436,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     _activeId = widget.notifier.activeSwarmId;
     _focusRequest = widget.notifier.paneFocusRequest;
     widget.notifier.addListener(_onAppChanged);
+    _scroll.addListener(_onAreaScrolled);
+    _horizontalScroll.addListener(_onAreaScrolled);
     terminalFontStore.addListener(_onFontChanged);
     appearancePrefsStore.addListener(_onFontChanged);
   }
@@ -508,13 +533,35 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     bool correctingLayout = false,
     bool sideways = true,
   }) {
+    if (_viewportSize == null || !_scroll.hasClients) return;
+    final from = _areaOffset;
+    final to = _revealedFrom(from, sideways: sideways);
+    for (final (scroll, current, target) in [
+      (_scroll, from.dy, to.dy),
+      (_horizontalScroll, from.dx, to.dx),
+    ]) {
+      if (!scroll.hasClients || target == current) continue;
+      if (correctingLayout) {
+        // Correct before the scroll view lays out, without notifying during
+        // layout. Both axes retain their controllers and terminal children.
+        scroll.position.correctPixels(target);
+      } else {
+        scroll.jumpTo(target);
+      }
+    }
+  }
+
+  /// The offsets [_revealFocusedPane] scrolls the area to from [from]: [from]
+  /// when no shown pane is focused. [sideways] false keeps [from]'s
+  /// horizontal offset.
+  Offset _revealedFrom(Offset from, {bool sideways = true}) {
     final viewport = _viewportSize;
-    if (viewport == null || !_scroll.hasClients) return;
+    if (viewport == null) return from;
     final app = widget.notifier;
     final minimum = _MinTile.of(context);
     final panes = _shownPanes();
     final index = panes.indexWhere((p) => p.id == app.focusedPaneId);
-    if (index < 0) return;
+    if (index < 0) return from;
     final Rect rect;
     final Size canvas;
     if (_inList) {
@@ -534,50 +581,40 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     }
     // Scrolls the least that puts the offset between [low] and [high], the
     // offsets at which the pane shows best.
-    void reveal(
-      ScrollController scroll,
+    double reveal(
+      double current,
       double low,
       double high,
       double viewportExtent,
       double canvasExtent,
-    ) {
-      if (!scroll.hasClients) return;
-      final current = scroll.offset;
-      final target = current
-          .clamp(low, high)
-          .clamp(
-            0.0,
-            (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
-          );
-      if (target != current) {
-        if (correctingLayout) {
-          // Correct before the scroll view lays out, without notifying during
-          // layout. Both axes retain their controllers and terminal children.
-          scroll.position.correctPixels(target);
-        } else {
-          scroll.jumpTo(target);
-        }
-      }
-    }
+    ) => current
+        .clamp(low, high)
+        .clamp(
+          0.0,
+          (canvasExtent - viewportExtent).clamp(0.0, double.infinity),
+        );
 
     // A pane taller than the area is drawn as tall as the area and whole at
     // every offset across it (_StickyTile); a wider one shows its start.
     final tall = rect.height > viewport.height;
     final wide = rect.width > viewport.width;
-    reveal(
-      _scroll,
-      tall ? rect.top : rect.bottom - viewport.height,
-      tall ? rect.bottom - viewport.height : rect.top,
-      viewport.height,
-      canvas.height,
-    );
-    if (!sideways) return;
-    reveal(
-      _horizontalScroll,
-      wide ? rect.left : rect.right - viewport.width,
-      rect.left,
-      viewport.width,
-      canvas.width,
+    return Offset(
+      !sideways
+          ? from.dx
+          : reveal(
+              from.dx,
+              wide ? rect.left : rect.right - viewport.width,
+              rect.left,
+              viewport.width,
+              canvas.width,
+            ),
+      reveal(
+        from.dy,
+        tall ? rect.top : rect.bottom - viewport.height,
+        tall ? rect.bottom - viewport.height : rect.top,
+        viewport.height,
+        canvas.height,
+      ),
     );
   }
 
@@ -593,6 +630,7 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
     _idleFocus.dispose();
     _scroll.dispose();
     _horizontalScroll.dispose();
+    _inView.dispose();
     super.dispose();
   }
 
@@ -791,10 +829,12 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
           };
           canvas = Size(drawn.width, drawn.height);
           // Dividers resize the recorded layout, so none while a narrower
-          // drawing stands in for it.
+          // drawing stands in for it, and none past the tiles a tab sizes by
+          // hand (#5612).
           if (_shownZoom == null &&
               pinned == null &&
               identical(drawn, layout) &&
+              visible.length <= deskMaxArrangedTiles &&
               layout.arrangement?.dividers.isNotEmpty == true) {
             dividers = _resizeLayer(layout);
           }
@@ -820,6 +860,24 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
             _revealOnAttach = true;
           }
         }
+        // Only the shown tiles in view are painted (#5612), at the offsets
+        // this frame lays out at. A reveal corrects them telling no listener:
+        // above, already applied, or on the first layout once the area
+        // attaches, from zero, to the offsets read here before it does. The
+        // scroll views hold them inside the canvas. The rest stay shown and
+        // laid out at their rectangle, their layers culled.
+        final cull = _cull = _Cull(
+          rectangles,
+          canvas: canvas,
+          viewport: constraints.biggest,
+          floor: minimum,
+          focused: app.focusedPaneId,
+        );
+        _setInView(
+          cull.onstageAt(
+            _scroll.hasClients ? _areaOffset : _revealedFrom(Offset.zero),
+          ),
+        );
         final retainedIds = app.allPanes.map((pane) => pane.id).toSet();
         _inputLayers.removeWhere((id, _) => !retainedIds.contains(id));
         final scrollBehavior = ScrollConfiguration.of(context);
@@ -893,6 +951,8 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
                                         pane.id,
                                         () => GlobalKey<_PaneLayerState>(),
                                       ),
+                                      id: pane.id,
+                                      inView: _inView,
                                       session: pane.session,
                                       visible: rectangles.containsKey(pane.id),
                                       presentation: _presentation(
@@ -1171,6 +1231,48 @@ class _SwarmCanvasState extends State<_SwarmCanvas> {
   }
 }
 
+/// Which shown tiles are painted (#5612): the focused one, which keeps the
+/// keyboard wherever the area is scrolled, and those whose rectangle meets the
+/// viewport made one floor tile larger each way, so the next row is drawn
+/// before it scrolls in. A tile taller than the area spans the canvas it stays
+/// in view across ([_StickyTile]), so it meets the viewport at every offset.
+class _Cull {
+  _Cull(
+    this._rectangles, {
+    required this._canvas,
+    required this._viewport,
+    required Size floor,
+    required this._focused,
+  }) : _margin = Size(floor.width + kPaneGap, floor.height + kPaneGap);
+
+  final Map<int, Rect> _rectangles;
+  final Size _canvas, _viewport, _margin;
+  final int? _focused;
+
+  /// The tiles painted with the area scrolled to [offset], held inside the
+  /// canvas as the scroll views hold it.
+  Set<int> onstageAt(Offset offset) {
+    final left = offset.dx.clamp(
+      0.0,
+      math.max(0.0, _canvas.width - _viewport.width),
+    );
+    final top = offset.dy.clamp(
+      0.0,
+      math.max(0.0, _canvas.height - _viewport.height),
+    );
+    final view = Rect.fromLTRB(
+      left - _margin.width,
+      top - _margin.height,
+      left + _viewport.width + _margin.width,
+      top + _viewport.height + _margin.height,
+    );
+    return {
+      for (final MapEntry(key: id, value: rect) in _rectangles.entries)
+        if (id == _focused || rect.overlaps(view)) id,
+    };
+  }
+}
+
 /// Convert the same unit rectangles used by the layout picker and keyboard
 /// navigation to pixels. A boundary at fraction f maps to f * (extent + gap);
 /// subtracting one gap from each tile preserves spanning and nested cuts.
@@ -1422,15 +1524,27 @@ class _PresetCells extends StatelessWidget {
 
 /// A hidden view retains its last configuration and geometry. Status changes
 /// update a replaced session; showing it applies fresh machine/agent metadata.
+///
+/// A shown tile out of view is culled the same way (#5612): not painted, its
+/// tickers and focus off. It follows the scroll by itself through [inView],
+/// changing only that and keeping its child, so a scroll rebuilds no pane and
+/// not the canvas. Its terminal stays shown at its rectangle and takes its
+/// size there while muted ([TerminalPanel]). What it presents is taken when it
+/// is painted again.
 class _PaneLayer extends StatefulWidget {
   const _PaneLayer({
     super.key,
+    required this.id,
+    required this.inView,
     required this.session,
     required this.visible,
     required this.presentation,
     required this.child,
   });
 
+  /// The pane's id, and the shown panes painted now.
+  final int id;
+  final ValueListenable<Set<int>> inView;
   final TerminalSession? session;
   final bool visible;
   final Object? presentation;
@@ -1442,12 +1556,27 @@ class _PaneLayer extends StatefulWidget {
 
 class _PaneLayerState extends State<_PaneLayer> {
   final _focus = FocusNode(canRequestFocus: false, skipTraversal: true);
-  late Widget _layer = _buildLayer();
+
+  /// The child drawn, and what it was taken with.
+  late Widget _child;
+  late bool _shown;
+  late TerminalSession? _session;
+  late Object? _presented;
+
+  late bool _painted;
+  late Widget _layer;
+
+  bool get _paintedNow =>
+      widget.visible && widget.inView.value.contains(widget.id);
 
   @override
   void initState() {
     super.initState();
-    prepareInput(widget.visible);
+    _take();
+    _painted = _paintedNow;
+    _layer = _buildLayer();
+    widget.inView.addListener(_onInView);
+    prepareInput(_painted);
   }
 
   void prepareInput(bool visible) {
@@ -1458,12 +1587,37 @@ class _PaneLayerState extends State<_PaneLayer> {
   @override
   void didUpdateWidget(_PaneLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    prepareInput(widget.visible);
-    if (oldWidget.visible != widget.visible ||
-        oldWidget.presentation != widget.presentation ||
-        !identical(oldWidget.session, widget.session)) {
+    if (!identical(oldWidget.inView, widget.inView)) {
+      oldWidget.inView.removeListener(_onInView);
+      widget.inView.addListener(_onInView);
+    }
+    _sync();
+  }
+
+  void _onInView() {
+    if (_paintedNow != _painted) setState(_sync);
+  }
+
+  void _sync() {
+    final painted = _paintedNow;
+    prepareInput(painted);
+    final culled = widget.visible && !painted;
+    final taken =
+        widget.visible != _shown ||
+        !identical(widget.session, _session) ||
+        (!culled && widget.presentation != _presented);
+    if (taken) _take();
+    if (taken || painted != _painted) {
+      _painted = painted;
       _layer = _buildLayer();
     }
+  }
+
+  void _take() {
+    _child = widget.child;
+    _shown = widget.visible;
+    _session = widget.session;
+    _presented = widget.presentation;
   }
 
   @override
@@ -1474,18 +1628,19 @@ class _PaneLayerState extends State<_PaneLayer> {
 
   @override
   void dispose() {
+    widget.inView.removeListener(_onInView);
     _focus.dispose();
     super.dispose();
   }
 
   Widget _buildLayer() => Offstage(
-    offstage: !widget.visible,
+    offstage: !_painted,
     child: TickerMode(
-      enabled: widget.visible,
+      enabled: _painted,
       child: Focus.withExternalFocusNode(
         focusNode: _focus,
         includeSemantics: false,
-        child: widget.child,
+        child: _child,
       ),
     ),
   );
@@ -1972,7 +2127,12 @@ class _PaneCell extends StatelessWidget {
         valueListenable: appearancePrefsStore,
         builder: (context, prefs, _) => LayoutBuilder(
           builder: (context, constraints) {
-            if (visible) pane.lastViewSize = constraints.biggest;
+            // Laid out at the size it is shown at, culled ones too: a tab
+            // switched away keeps every tile there, so none is remounted when
+            // it comes back.
+            if (visible || hiddenAtShownSize) {
+              pane.lastViewSize = constraints.biggest;
+            }
             return _build(context, prefs);
           },
         ),

@@ -2083,6 +2083,80 @@ static void focus_working_no_alert(void)
     puts("Working face: no pet alert over the working scene for Claude, Codex and Muse PASS");
 }
 
+/*
+ * A DIAL NO ONE CAN TOUCH, AND ONE WITH NO AGENTS (#5669). A board whose touch chip never answered (board.h TOUCH_NONE)
+ * is told so (ht_focus_set_touch): its lines never ask for a tap or a hold, on the resting face (Cursor: runs 8 and 9)
+ * and the relaxing one (Claude: run 10), still at random and never twice running; an agent without voice there has
+ * none left, and the face says nothing. With no agents at all (ht_focus_set_no_agents) the line is "Start one on your
+ * computer.", every time, in two lines of Inter 36 within the resting column's 276 px.
+ */
+static void focus_touchless_and_empty(void)
+{
+    ht_character_t c = {0};
+    assert(ht_character_select(&c, HT_CHARACTER_FOCUS));
+    static const char *const said_lines[] = {"Let'sbuildit", "Doanything", "What'snext?", "Readywhenyouare",
+                                             "Saytheword", "Makeithappen", "Startsomething", "Yourmove", "Askaway"};
+    ht_focus_set_touch(false);
+    for (int mute = 0; mute < 2; mute++) {
+        ht_focus_set_voice(!mute);
+        for (int relaxing = 0; relaxing < 2; relaxing++) {
+            ht_character_face_t f = {.recipient = "Payments refactor", .engine = relaxing ? "claude" : "cursor",
+                                     .activity = "", .status = "", .mood = HT_CHARACTER_IDLE};
+            char last[64] = "";
+            int kinds = 0;
+            char seen[10][64];
+            for (int visit = 0; visit < 300; visit++) {
+                ht_scene_t scene;
+                f.activity = "Working"; f.elapsed = 3; f.clock_ms = 7u + (uint32_t)visit * 613u;
+                ht_scene_clear(&scene, 0);
+                ht_character_face(&scene, &c, &f, 0xffff, "");   // away: the working line
+                f.activity = ""; f.elapsed = 0;
+                ht_scene_clear(&scene, 0);
+                ht_character_face(&scene, &c, &f, 0xffff, "");   // back to resting
+                char said[64];
+                if (relaxing) snprintf(said, sizeof said, "%s", scene.runs[10].text);
+                else snprintf(said, sizeof said, "%s%s", scene.runs[8].text, scene.runs[9].text);
+                squeeze(said);
+                assert(scene.count >= 11);
+                if (mute) { assert(!said[0]); continue; }   // no line that asks nothing of the hands or the voice
+                assert(said[0] && !strstr(said, "Tap") && !strstr(said, "Hold") && strcmp(said, last));
+                bool listed = false;
+                for (unsigned k = 0; k < sizeof said_lines / sizeof said_lines[0]; k++) listed |= !strcmp(said, said_lines[k]);
+                assert(listed);
+                snprintf(last, sizeof last, "%s", said);
+                bool known = false;
+                for (int k = 0; k < kinds; k++) known |= !strcmp(seen[k], said);
+                if (!known && kinds < 10) snprintf(seen[kinds++], sizeof seen[0], "%s", said);
+            }
+            if (!mute) assert(kinds == (relaxing ? 4 : 7));   // every one of them comes up
+        }
+    }
+    ht_focus_set_voice(true);
+    ht_focus_set_touch(true);
+
+    // No agents at all: the same line on every visit, touch or not, in two lines inside the column.
+    ht_focus_set_no_agents(true);
+    for (int touch = 0; touch < 2; touch++) {
+        ht_focus_set_touch(touch);
+        for (int visit = 0; visit < 20; visit++) {
+            ht_character_face_t f = {.recipient = "No agents yet", .engine = "", .activity = "", .status = "",
+                                     .mood = HT_CHARACTER_IDLE, .clock_ms = 1u + (uint32_t)visit * 977u};
+            ht_scene_t scene;
+            ht_scene_clear(&scene, 0);
+            ht_character_face(&scene, &c, &f, 0xffff, "");
+            char said[64];
+            snprintf(said, sizeof said, "%s%s", scene.runs[8].text, scene.runs[9].text);
+            squeeze(said);
+            assert(!strcmp(said, "Startoneonyourcomputer."));
+            for (int i = 8; i < 10; i++)
+                assert(scene.runs[i].text[0] && scene.runs[i].font == &ht_lv_inter_36.base && scene.runs[i].w <= 276 &&
+                       scene.runs[i].x >= (466 - 276) / 2 && scene.runs[i].x + scene.runs[i].w <= (466 + 276) / 2);
+        }
+    }
+    ht_focus_set_no_agents(false);
+    ht_focus_set_touch(true);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) { fprintf(stderr, "usage: test_character <pet_min.hpet> [--custom-only]\n"); return 2; }
@@ -2094,6 +2168,6 @@ int main(int argc, char **argv)
     if (argc > 2 && !strcmp(argv[2], "--custom-only")) { custom_pet(); return 0; }
     assert(HT_CHARACTER_COUNT == 1 && !strcmp(ht_character_name(HT_CHARACTER_FOCUS), "Focus"));
     clocks(); faces(); caption_ink(); focus_face();
-    focus_relaxing(); focus_builder(); focus_working_no_alert(); custom_pet();
+    focus_relaxing(); focus_builder(); focus_working_no_alert(); focus_touchless_and_empty(); custom_pet();
     printf("Characters: Focus, eight moods, three recaps, pause/mic/wrap/swap and %u exact incremental redraws PASS\n", redraws);
 }

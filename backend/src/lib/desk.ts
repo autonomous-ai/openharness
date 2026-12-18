@@ -10,14 +10,18 @@
 import { z } from 'zod'
 
 export const DESK_MAX_TABS = 24      // the window's own ceiling (localWsServer.ts, appSwarmsFrom)
-export const DESK_MAX_PANES = 20     // the apps' own desk cap (`deskMaxPanes`, Desktop and mobile): pane.add, layout entries
 /**
- * The apps' own ceiling (`AppNotifier.maxPanes`, Desktop and mobile). Read leniently, write strictly: a stored or seeded
- * tab of up to this many panes is kept whole, and only pane.add is held to DESK_MAX_PANES, so a rollback, or a lower cap
- * later, never loses a tab or a pane for the count alone. A stored tab this backend cannot parse (more panes than this,
- * a pane or a field it does not know) is still dropped whole (parseTabs).
+ * The apps' one cap (`deskMaxPanes`, Desktop and phone), one number for reads and writes: pane.add, a stored or seeded
+ * tab, a preset's key and an arrangement's tiles in the schema. A stored tab of more is not served and is kept as
+ * stored, as any tab this backend cannot parse (UnreadTab).
  */
-export const DESK_READ_MAX_PANES = 64
+export const DESK_MAX_PANES = 128
+/**
+ * The most tiles an arrangement (`sizes`) the desk keeps may have. Past 20 tiles a tab is Main left or List and is never
+ * sized by hand (Desktop `deskMaxArrangedTiles`); and 16 arrangements of 128 tiles a tab would put a full seed over the
+ * 2 MiB body bound (routes/desk.ts).
+ */
+export const DESK_MAX_ARRANGED_TILES = 20
 export const DESK_NAME_MAX = 80
 
 const id = z.string().min(1).max(64).regex(/^[A-Za-z0-9_-]+$/)
@@ -26,14 +30,14 @@ const agentId = z.string().min(1).max(160)
 const name = z.string().trim().min(1).max(DESK_NAME_MAX)
 
 export const deskPaneSchema = z.object({ machineId, agentId }).strict()
-// A preset's key is the pane count it is for, 2 to the apps' ceiling, written as JSON writes a number ('10', never '010').
-const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2 && Number(k) <= DESK_READ_MAX_PANES)
+// A preset's key is the pane count it is for, 2 to the apps' cap, written as JSON writes a number ('10', never '010').
+const presetKey = z.string().regex(/^[1-9][0-9]*$/).refine((k) => Number(k) >= 2 && Number(k) <= DESK_MAX_PANES)
 /**
  * How the tab's tiles are laid out — the same on every computer since 2026-09-22 (owner: "máy kia không
  * có layout"). `presets` is pane-count → the named shape chosen; `sizes` is the window's arrangement
  * keys → tiles as fractions of the canvas (`[left, top, right, bottom]`, 0..1), which is why they travel:
  * a window of any size draws them. Focus, zoom and pins stay each window's own.
- * Its shape takes any tab an app can hold; what the desk keeps of it is held to the cap (layoutKept).
+ * Its shape takes any tab an app can hold; what the desk keeps of it is held to DESK_MAX_ARRANGED_TILES (layoutKept).
  */
 const tile = z.tuple([z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1), z.number().min(0).max(1)])
 /** A window keeps 64 arrangements of its own (Desktop, `savePaneSizes`); the desk keeps 16 of them (layoutKept). */
@@ -42,7 +46,7 @@ const DESK_LAYOUT_SIZES_MAX = 64
 const atMostSizes = z.unknown().refine((v) => typeof v !== 'object' || v === null || Object.keys(v).length <= DESK_LAYOUT_SIZES_MAX)
 export const deskLayoutSchema = z.object({
   presets: z.record(presetKey, z.string().min(1).max(32)).optional(),
-  sizes: atMostSizes.pipe(z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_READ_MAX_PANES))).optional(),
+  sizes: atMostSizes.pipe(z.record(z.string().min(1).max(80), z.array(tile).min(2).max(DESK_MAX_PANES))).optional(),
   // The terminal client's (hn) exact arrangement, as tmux writes a layout (`acfd,120x31,0,0{…}`):
   // other terminals lay the tab out so; the desktop and phone keep to presets and sizes.
   tmux: z.string().min(1).max(4096).optional(),
@@ -52,7 +56,7 @@ export const deskTabSchema = z.object({
   id,
   name,
   nameIsCustom: z.boolean().optional(),
-  panes: z.array(deskPaneSchema).max(DESK_READ_MAX_PANES),
+  panes: z.array(deskPaneSchema).max(DESK_MAX_PANES),
   layout: deskLayoutSchema.optional(),
 }).strict()
 // A tab as stored: a layout that does not parse (a key of a later backend's) is dropped, never the tab and its panes.
@@ -60,7 +64,16 @@ const storedTabSchema = deskTabSchema.extend({ layout: deskLayoutSchema.optional
 
 export type DeskPane = z.infer<typeof deskPaneSchema>
 export type DeskTab = z.infer<typeof deskTabSchema>
-export interface DeskDoc { revision: number; tabs: DeskTab[] }
+/**
+ * A stored tab this backend cannot read whole: a later backend's (more panes, a field it does not know). It is never
+ * served and no op changes it, closes it or reuses its id, and every write stores it as it was, at its place: a backend
+ * rolled back below what was written must not erase the tab on the next write. A close is kept out too: no app this
+ * backend serves sees the tab, and an app of the later backend closes it once that backend is back. It counts toward
+ * DESK_MAX_TABS.
+ */
+export interface UnreadTab { id: string; unread: unknown }
+export type StoredTab = DeskTab | UnreadTab
+const isUnread = (tab: StoredTab): tab is UnreadTab => 'unread' in tab
 
 export const deskOpSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('tab.create'), id, name, nameIsCustom: z.boolean().optional(), index: z.number().int().min(0).optional() }).strict(),
@@ -84,41 +97,49 @@ export const deskOpsBodySchema = z.object({
 }).strict()
 
 /**
- * `tabs` as stored (Json), validated tab by tab and kept as tabKept keeps them: every read path (this route,
- * agentMessages) serves a tab of up to DESK_READ_MAX_PANES whole. A tab that does not parse is dropped rather than served.
+ * `tabs` as stored (Json), validated tab by tab and kept as tabKept keeps them. A tab with an id that does not parse is
+ * an UnreadTab; an item with no id or an id already seen is no tab anything can name, and is dropped.
  */
-export function parseTabs(raw: unknown): DeskTab[] {
+export function storedTabs(raw: unknown): StoredTab[] {
   if (!Array.isArray(raw)) return []
-  const out: DeskTab[] = []
+  const out: StoredTab[] = []
   const seen = new Set<string>()
   for (const item of raw) {
+    const tabId = id.safeParse((item as { id?: unknown } | null)?.id)
+    if (!tabId.success || seen.has(tabId.data)) continue
+    seen.add(tabId.data)
     const parsed = storedTabSchema.safeParse(item)
-    if (!parsed.success || seen.has(parsed.data.id)) continue
-    seen.add(parsed.data.id)
-    out.push(tabKept(parsed.data))
-    if (out.length >= DESK_MAX_TABS) break
+    out.push(parsed.success ? tabKept(parsed.data) : { id: tabId.data, unread: item })
   }
   return out
 }
 
+/** What apps are served: the tabs this backend reads, at most DESK_MAX_TABS. */
+export const servedTabs = (tabs: StoredTab[]): DeskTab[] =>
+  tabs.filter((t): t is DeskTab => !isUnread(t)).slice(0, DESK_MAX_TABS)
+
+/** What a write stores: every tab, an UnreadTab as it was. */
+export const tabsToStore = (tabs: StoredTab[]): unknown[] => tabs.map((t) => isUnread(t) ? t.unread : t)
+
+/** The tabs every read path (the desk route, agentMessages) serves, each of up to DESK_MAX_PANES whole. */
+export const parseTabs = (raw: unknown): DeskTab[] => servedTabs(storedTabs(raw))
+
 /** At most 16 arrangements per tab — a window keeps 64 of its own, but the desk carries what matters. */
 const DESK_MAX_SIZES = 16
 /**
- * What the desk keeps of a layout: its entries for up to DESK_MAX_PANES panes, then the last 16 arrangements. An entry
- * over the cap (a preset for more panes, an arrangement of more tiles: harnesses beside viewers) is dropped, never
- * refused: a 400 would hold every later desk write of that window behind its batch.
+ * What the desk keeps of a layout: every preset (the schema holds their keys to DESK_MAX_PANES), its arrangements of up
+ * to DESK_MAX_ARRANGED_TILES tiles, then the last 16 of those. An arrangement of more tiles is dropped, never refused:
+ * a 400 would hold every later desk write of that window behind its batch.
  */
 function layoutKept(layout: DeskLayout, dropped?: DeskDropped): DeskLayout {
   const out: DeskLayout = {}
-  const allPresets = Object.entries(layout.presets ?? {})
-  const presets = allPresets.filter(([count]) => Number(count) <= DESK_MAX_PANES)
-  if (presets.length) out.presets = Object.fromEntries(presets)
+  if (layout.presets && Object.keys(layout.presets).length) out.presets = layout.presets
   if (layout.tmux) out.tmux = layout.tmux
   const allSizes = Object.entries(layout.sizes ?? {})
-  const underCap = allSizes.filter(([, tiles]) => tiles.length <= DESK_MAX_PANES)
-  const sizes = underCap.slice(-DESK_MAX_SIZES)
+  const arranged = allSizes.filter(([, tiles]) => tiles.length <= DESK_MAX_ARRANGED_TILES)
+  const sizes = arranged.slice(-DESK_MAX_SIZES)
   if (sizes.length) out.sizes = Object.fromEntries(sizes)
-  if (dropped) dropped.layoutEntries += allPresets.length - presets.length + allSizes.length - underCap.length
+  if (dropped) dropped.layoutEntries += allSizes.length - arranged.length
   return out
 }
 
@@ -136,7 +157,7 @@ function tabKept({ layout, ...tab }: DeskTab, dropped?: DeskDropped): DeskTab {
 }
 
 /**
- * What a batch of writes dropped over the cap — a pane.add on a full tab, a layout entry for more panes — for the one
+ * What a batch of writes dropped over the cap — a pane.add on a full tab, an arrangement of more tiles — for the one
  * log line its route writes (routes/desk.ts). Reads are not counted: what they drop was written by another backend.
  */
 export interface DeskDropped { panes: number; layoutEntries: number }
@@ -147,17 +168,27 @@ const clampIndex = (index: number | undefined, length: number): number =>
 /**
  * Apply one op to a copy of `tabs`. Returns the new list and whether anything changed — an op that
  * finds its tab gone, or its pane already there, changes nothing and says so. What it drops over the
- * cap is added to `dropped`.
+ * cap is added to `dropped`. An op only ever adds a DeskTab, so a list of DeskTabs stays one.
  */
-export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean } {
-  const next = tabs.map((t) => ({ ...t, panes: [...t.panes] }))
-  const at = (tabId: string) => next.findIndex((t) => t.id === tabId)
+export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean }
+export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped): { tabs: StoredTab[]; changed: boolean }
+export function applyDeskOp(tabs: StoredTab[], op: DeskOp, dropped?: DeskDropped): { tabs: StoredTab[]; changed: boolean } {
+  const next: StoredTab[] = tabs.map((t) => isUnread(t) ? t : { ...t, panes: [...t.panes] })
+  // An id an UnreadTab holds is taken (create, seed) but names no tab an op may change (UnreadTab).
+  const taken = (tabId: string) => next.some((t) => t.id === tabId)
+  const at = (tabId: string) => next.findIndex((t) => t.id === tabId && !isUnread(t))
+  const tabAt = (i: number) => next[i] as DeskTab
+  // An app's index counts the tabs it is served: the place of that tab among all, or the end.
+  const place = (index: number | undefined): number => {
+    const served = next.flatMap((t, i) => isUnread(t) ? [] : [i])
+    return index !== undefined && index < served.length ? served[index] : next.length
+  }
   switch (op.op) {
     case 'tab.create': {
-      if (at(op.id) >= 0) return { tabs: next, changed: false }        // already there: the same click twice
+      if (taken(op.id)) return { tabs: next, changed: false }        // already there: the same click twice
       if (next.length >= DESK_MAX_TABS) return { tabs: next, changed: false }
       const tab: DeskTab = { id: op.id, name: op.name, panes: [], ...(op.nameIsCustom ? { nameIsCustom: true } : {}) }
-      next.splice(clampIndex(op.index, next.length), 0, tab)
+      next.splice(place(op.index), 0, tab)
       return { tabs: next, changed: true }
     }
     case 'tab.close': {
@@ -169,24 +200,26 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped):
     case 'tab.rename': {
       const i = at(op.id)
       if (i < 0) return { tabs: next, changed: false }
-      const custom = op.nameIsCustom ?? next[i].nameIsCustom
-      if (next[i].name === op.name && !!next[i].nameIsCustom === !!custom) return { tabs: next, changed: false }
-      next[i] = { ...next[i], name: op.name, ...(custom ? { nameIsCustom: true } : {}) }
-      if (!custom) delete next[i].nameIsCustom
+      const tab = tabAt(i)
+      const custom = op.nameIsCustom ?? tab.nameIsCustom
+      if (tab.name === op.name && !!tab.nameIsCustom === !!custom) return { tabs: next, changed: false }
+      const renamed: DeskTab = { ...tab, name: op.name, ...(custom ? { nameIsCustom: true } : {}) }
+      if (!custom) delete renamed.nameIsCustom
+      next[i] = renamed
       return { tabs: next, changed: true }
     }
     case 'tab.move': {
       const i = at(op.id)
       if (i < 0) return { tabs: next, changed: false }
       const [tab] = next.splice(i, 1)
-      const dest = clampIndex(op.index, next.length)
+      const dest = place(op.index)
       next.splice(dest, 0, tab)
       return { tabs: next, changed: dest !== i }
     }
     case 'pane.add': {
       const i = at(op.tabId)
       if (i < 0) return { tabs: next, changed: false }
-      const panes = next[i].panes
+      const panes = tabAt(i).panes
       if (panes.some((p) => samePane(p, op))) return { tabs: next, changed: false }
       if (panes.length >= DESK_MAX_PANES) {
         if (dropped) dropped.panes++
@@ -198,7 +231,7 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped):
     case 'pane.remove': {
       const i = at(op.tabId)
       if (i < 0) return { tabs: next, changed: false }
-      const panes = next[i].panes
+      const panes = tabAt(i).panes
       const j = panes.findIndex((p) => samePane(p, op))
       if (j < 0) return { tabs: next, changed: false }
       panes.splice(j, 1)
@@ -207,7 +240,7 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped):
     case 'pane.move': {
       const i = at(op.tabId)
       if (i < 0) return { tabs: next, changed: false }
-      const panes = next[i].panes
+      const panes = tabAt(i).panes
       const j = panes.findIndex((p) => samePane(p, op))
       if (j < 0) return { tabs: next, changed: false }
       const [pane] = panes.splice(j, 1)
@@ -218,15 +251,15 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped):
     case 'tab.layout': {
       const i = at(op.id)
       if (i < 0) return { tabs: next, changed: false }
-      const tab = tabKept({ ...next[i], layout: op.layout }, dropped)
-      if (JSON.stringify(next[i].layout ?? null) === JSON.stringify(tab.layout ?? null)) return { tabs: next, changed: false }
+      const tab = tabKept({ ...tabAt(i), layout: op.layout }, dropped)
+      if (JSON.stringify(tabAt(i).layout ?? null) === JSON.stringify(tab.layout ?? null)) return { tabs: next, changed: false }
       next[i] = tab
       return { tabs: next, changed: true }
     }
     case 'seed': {
       let changed = false
       for (const tab of op.tabs) {
-        if (at(tab.id) >= 0 || next.length >= DESK_MAX_TABS) continue
+        if (taken(tab.id) || next.length >= DESK_MAX_TABS) continue
         next.push(tabKept(tab, dropped))
         changed = true
       }
@@ -235,7 +268,9 @@ export function applyDeskOp(tabs: DeskTab[], op: DeskOp, dropped?: DeskDropped):
   }
 }
 
-export function applyDeskOps(tabs: DeskTab[], ops: DeskOp[], dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean } {
+export function applyDeskOps(tabs: DeskTab[], ops: DeskOp[], dropped?: DeskDropped): { tabs: DeskTab[]; changed: boolean }
+export function applyDeskOps(tabs: StoredTab[], ops: DeskOp[], dropped?: DeskDropped): { tabs: StoredTab[]; changed: boolean }
+export function applyDeskOps(tabs: StoredTab[], ops: DeskOp[], dropped?: DeskDropped): { tabs: StoredTab[]; changed: boolean } {
   let current = tabs
   let changed = false
   for (const op of ops) {

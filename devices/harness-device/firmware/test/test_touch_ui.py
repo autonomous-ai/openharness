@@ -5149,6 +5149,30 @@ int main(int argc, char **argv) {
     ui_swarms_replace(s.tabs,s.tab_count,"tab-0"); assert(ht_workspace_refresh(&workspace,workspace.serial,11));
     s.count=0; s.active=-1; ui_workspace_applied("tab-0",12); ui_land_after_reload();
     assert(!s.loading && s.view==HOME && !active() && !starts);
+    // No agents at all (#5669): the face says so and where to start one, never "Choose a pane" and a random line.
+    {
+        scene_take();
+        bool caption=false, start=false;
+        for(int i=0;i<scene.count;i++) {
+            const ht_run_t *r=&scene.runs[i];
+            caption|=r->arc==1 && !strcmp(r->text,"No agents yet");
+            start|=!strncmp(r->text,"Start one on",12);
+            assert(strcmp(r->text,"Choose a pane") && !strstr(r->text,"Tap") && !strstr(r->text,"Hold"));
+        }
+        assert(caption && start);
+        portrait(dir,"no-agents-yet");
+        // A dial no one can touch (#5669): with an agent and no touch, its lines ask for no tap or hold either.
+        ht_focus_set_touch(false);
+        workspace_setup();
+        const uint32_t was_ms=fake_ms;
+        for(int visit=0;visit<40;visit++) {
+            active()->busy=true; scene_take(); active()->busy=false; fake_ms=was_ms+977u*(uint32_t)(visit+1); scene_take();
+            for(int i=0;i<scene.count;i++) assert(!strstr(scene.runs[i].text,"Tap") && !strstr(scene.runs[i].text,"Hold"));
+        }
+        portrait(dir,"touchless-resting");
+        fake_ms=was_ms;
+        ht_focus_set_touch(true);
+    }
     workspace_setup(); habitat_touch(true,233,230,1000); habitat_touch(true,233,230,1700);
     habitat_touch(true,100,230,1800); habitat_touch_cancel(); habitat_touch(false,100,230,1900);
     assert(!tab_switches && !starts && s.view==TABS);
