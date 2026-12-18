@@ -242,6 +242,11 @@ async function wayIn(repository: GitHubRepository, options: { cloneFallback?: bo
  *  trouble, and every other way would wait the same. */
 export const PROBE_MS = 15_000
 
+/** How long a probe or a clone stopped at its deadline or its stall may take to close before it is given up anyway: a
+ *  kill that fails (taskkill refused, a process in uninterruptible I/O, a child that left its group holding stderr)
+ *  brings no `close`, and the clone would hold one of its three slots until the core's 4 h backstop (#5664 review M2). */
+export const KILLED_CLOSE_MS = 10_000
+
 /** The environment git runs a clone or a probe in: it never prompts, and ssh gives up rather than asking. */
 function cloneEnvironment(base: NodeJS.ProcessEnv, connectTimeout: number): NodeJS.ProcessEnv {
   return { ...base, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never',
@@ -258,21 +263,25 @@ function unreachable(): ProjectFolderError {
  * when it fails any other way or does not answer by the deadline (it is then stopped, with what it started), and
  * GIT_UNAVAILABLE when git cannot start. What it prints is discarded: only its stderr's last 8 KB are read, for the kind.
  */
-export async function probeWayIn(url: string, options: { git?: string; env?: NodeJS.ProcessEnv; deadlineMs?: number } = {}): Promise<void> {
+export async function probeWayIn(url: string, options: { git?: string; env?: NodeJS.ProcessEnv; deadlineMs?: number; graceMs?: number } = {}): Promise<void> {
   const git = options.git ?? await gitPath().catch(() => { throw gitUnavailable() })
   return new Promise((resolve, reject) => {
     const child = spawn(git, ['ls-remote', '--heads', '--', url, 'HEAD'], {
       stdio: ['ignore', 'ignore', 'pipe'], env: cloneEnvironment(options.env ?? process.env, 10), ...ownProcessGroup(),
     })
     let diagnostic = '', late = false
+    let grace: ReturnType<typeof setTimeout> | undefined
     const deadline = setTimeout(() => {
       late = true
       void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a probe: ${problem}`) })
+      // A kill that did not end it (see [KILLED_CLOSE_MS]) still ends the start.
+      grace = setTimeout(() => reject(unreachable()), options.graceMs ?? KILLED_CLOSE_MS)
     }, options.deadlineMs ?? PROBE_MS)
     child.stderr?.on('data', (chunk: Buffer) => { diagnostic = (diagnostic + chunk.toString()).slice(-8192) })
-    child.on('error', () => { clearTimeout(deadline); reject(gitUnavailable()) })
+    child.on('error', () => { clearTimeout(deadline); clearTimeout(grace); reject(gitUnavailable()) })
     child.on('close', (code) => {
       clearTimeout(deadline)
+      clearTimeout(grace)
       if (late) return reject(unreachable())
       if (code === 0) return resolve()
       const failure = cloneFailure(diagnostic)
@@ -363,7 +372,7 @@ export type CloneReport = CloneNumbers | { phase: 'checking_out'; bytes: number 
  * [options] are for tests: `git` the command, `stallMs` the no-progress window, `lookMs` how often its pack is looked at,
  * `platform` the OS. */
 export async function cloneRepository(url: string, destination: string, gitEnv?: NodeJS.ProcessEnv,
-  options: { git?: string; stallMs?: number; lookMs?: number; platform?: NodeJS.Platform;
+  options: { git?: string; stallMs?: number; graceMs?: number; lookMs?: number; platform?: NodeJS.Platform;
     onProgress?: (report: CloneReport) => void; onSpawn?: (git: RunningGit) => void } = {}): Promise<void> {
   const git = options.git ?? await gitPath().catch(() => { throw gitUnavailable() })
   const platform = options.platform ?? process.platform
@@ -378,9 +387,16 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
     })
     options.onSpawn?.({ pid: child.pid, closed: new Promise(ended => { child.once('close', () => ended()); child.once('error', () => ended()) }) })
     let diagnostic = '', stalled = false, resolved = false
+    let grace: ReturnType<typeof setTimeout> | undefined
+    const stallFailure = () => {
+      const last = lastLine(diagnostic)
+      return new ProjectFolderError('CLONE_TIMEOUT', `Cloning stopped making progress${last ? ` (git's last words: ${last})` : ''}. Check the connection and retry.`)
+    }
     const stall = setTimeout(() => {
       stalled = true
       void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a stalled clone: ${problem}`) })
+      // A kill that did not end it (see [KILLED_CLOSE_MS]) still ends the clone.
+      grace = setTimeout(() => { clearInterval(look); reject(stallFailure()) }, options.graceMs ?? KILLED_CLOSE_MS)
     }, options.stallMs ?? CLONE_STALL_MS)
     stall.unref()
     let packed = 0
@@ -407,16 +423,15 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
     })
     child.on('error', () => {
       clearTimeout(stall)
+      clearTimeout(grace)
       clearInterval(look)
       reject(gitUnavailable())
     })
     child.on('close', (code) => {
       clearTimeout(stall)
+      clearTimeout(grace)
       clearInterval(look)
-      if (stalled) {
-        const last = lastLine(diagnostic)
-        reject(new ProjectFolderError('CLONE_TIMEOUT', `Cloning stopped making progress${last ? ` (git's last words: ${last})` : ''}. Check the connection and retry.`))
-      }
+      if (stalled) reject(stallFailure())
       else if (code !== 0) reject(cloneFailure(diagnostic))
       else {
         execFile(git, ['-C', destination, 'config', 'remote.origin.fetch', ALL_BRANCHES], { env, timeout: 10_000, killSignal: 'SIGKILL' },
