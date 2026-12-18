@@ -7,7 +7,11 @@
 
 **Architecture:** `CoreApi.questions.open(agentId)` reads the core's map of open questions. The devices process asks it
 once, over the link it already has, at the start of a turn whose agent has a question open. The marks that guessed
-(`askedStopped`, `noteAsked`, `turnsRunning`, the error card's, `queuedOpen`'s) and the core's `sayHeld` go.
+(`askedStopped`, `noteAsked`, `turnsRunning`, the error card's, `queuedOpen`'s) go.
+
+**Changed after the review (2026-12-19):** Tasks 3 and 4 are dropped, and the core's `sayHeld` stays. The phone lets go
+of a question at its turn's end and needs it said again (design, decision 2). What this plan says below of `sayHeld`
+going, and that no other client needs it, is wrong.
 
 **Tech Stack:** TypeScript, Node 24.22.3, Vitest with fake timers, the CLI end-to-end harness (`IsolatedDaemon`,
 `FakeBackend`, `FakeDial`, `startFleet`).
@@ -72,7 +76,8 @@ round trip later, after the recaps told the start. They get the queued id, or th
 One reader needs a change: the devices of the person's other computer (`farQueued`), in Task 3.
 
 **During an update** the devices and the core can differ for a moment. New devices on an old core drop the row at the
-start, as today. Old devices on a new core ring a queued question's next once more. Neither loses a ring.
+start, as today, and a queued question's too, which comes back as a dial attaches. Old devices on a new core ring a
+queued question's next once more. Neither loses a ring.
 
 ## Files
 
@@ -81,7 +86,7 @@ In the core's process:
 - `cli/src/core/questions.ts`: `openRequestId`, the lookup.
 - `cli/src/core/main.ts`: wires `open`.
 - `cli/src/core/devicesLink.ts`: the query `openQuestion`.
-- `cli/src/lib/questionController.ts`: `sayHeld` goes.
+- `cli/src/lib/questionController.ts`: comments only.
 
 Outside it:
 - `cli/src/services/devices.ts`: asks at a start; the marks go.
@@ -342,7 +347,7 @@ if (noted) void core.questions.open(agentId).then((held) => part.call('dial', ()
 
 ---
 
-### Task 3: A queued question from another computer keeps its place
+### Task 3 (dropped): A queued question from another computer keeps its place
 
 The dial host of the person's other computer keeps a queued question's place through a start only if it was said again
 (`farQueued.said`). Without `sayHeld`, the next one would ring there a second time. That host cannot ask the far core:
@@ -374,7 +379,7 @@ said again gets today. A close lost on the way still outlives one turn at most.
 
 ---
 
-### Task 4: The core no longer says the queued question again
+### Task 4 (dropped): The core no longer says the queued question again
 
 **Files:**
 - Modify: `cli/src/lib/questionController.ts` (`start`, `sayHeld`)
@@ -457,7 +462,7 @@ container, set up as `.github/actions/cli-e2e-setup` sets up CI. In `cli/`, one 
 - `dialNeeds.e2e.ts`: #5682's case, a dialog's row that stays through its failed turn's late start and goes with the
   screen. The marks are gone, so it passes only on the core's answer.
 - `dialStopped.e2e.ts`: #5681's case, a quota row that goes at the next turn with no dial plugged in.
-- `codexQueuedQuestion.e2e.ts`: #5520's, one ring and the next question in its place, with nothing said again.
+- `codexQueuedQuestion.e2e.ts`: #5520's, one ring and the next question in its place.
 - `fleet.e2e.ts`: Task 5, the condition, with its milliseconds. CI's `linux-e2e` runs it for this pull request.
 
 By hand on GitHub, the first three run under **CI → Run workflow**, scope `linux-e2e`.
@@ -492,7 +497,7 @@ runs `devices.spec.ts` again.
 **The person's other computers (AGENTS.md 14):**
 - The computer the agent lives on decides its row. Its question reaches the dials of the other computers as a question
   and closes there when that computer's core closes it. The rows themselves do not cross yet (#5683).
-- A question Codex queued rings once for its turn on the other computers too. Nothing new is sent between computers.
+- Nothing new is sent between computers.
 - What cannot: a computer that is off cannot answer, and its cards close after a minute, as today.
 
 **Known, and accepted:**
@@ -501,5 +506,6 @@ runs `devices.spec.ts` again.
 - A core that restarts as the devices ask drops the row at that start, then says a dialog still drawn again, which may
   ring again.
 
-**Core:** `core/api.ts`, `core/questions.ts`, `core/main.ts`, `core/devicesLink.ts`, `lib/questionController.ts`. No
-line of `architecture.coreFiles.txt` changes. Builder07's review: head `<sha>`, line hash `<hash>`.
+**Core:** `core/api.ts`, `core/questions.ts`, `core/main.ts`, `core/devicesLink.ts`, and comments in
+`lib/questionController.ts`. No line of `architecture.coreFiles.txt` changes. Builder07's review: head `<sha>`, line
+hash `<hash>`.

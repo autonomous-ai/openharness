@@ -75,10 +75,19 @@ answers with "still open" keeps the menu; otherwise the menu goes at that start.
   late. A row that stays a little too long is better than a lost one.
 - The plain quota row is not a question. It still closes at the next start (#5681).
 
-**2. The queued question (#5520) uses the same read.** Today the devices keep a queued row through a start only if the
-core said it again just before: a second way to learn the same thing. The devices' "said again" mark goes, and so does
-the core's `sayHeld`, which exists only for it, so the core ends up smaller. `cli/src/lib/questionController.ts` joins
-the core review.
+**2. The queued question (#5520) uses the same read.** The devices kept a queued row through a start only if the core
+said it again just before: a second way to learn the same thing. That mark goes, and the devices ask instead.
+
+The core's `sayHeld`, which says it again, was to go too. It stays, as the review of the branch proved it has two other
+listeners:
+
+- **The phone** lets go of a question at its turn's end. Codex ends a turn and starts the next in one batch when an
+  answer or a message comes in the middle of one. Not said again, a queued question that still waits would be lost on
+  the phone until it reconnects, on phones already installed too.
+- **The devices of the person's other computer** keep a queued question's place through a start only when it is said
+  again, and nothing new is sent between computers.
+
+Only `sayHeld`'s comments change in `cli/src/lib/questionController.ts`.
 
 ## On the person's other computers (AGENTS.md 14)
 
