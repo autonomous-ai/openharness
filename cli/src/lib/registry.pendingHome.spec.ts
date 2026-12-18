@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { HomeFacts, RegisteredSession } from './registry.js'
+import type { HomeFacts, RegisteredSession, RegisterInput } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
 const write = vi.hoisted(() => ({ refuse: undefined as string | undefined, images: 0, loseSync: false }))
@@ -66,10 +66,11 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-/** An agent in home A, bound to its conversation and then restarted there: the row a restart into home B begins from. */
-async function running(engine: Engine): Promise<RegisteredSession> {
+/** An agent in home A, bound to its conversation and then restarted there: the row a restart into home B begins from.
+ *  Codex's names its home, unless [named] says it runs in the default. */
+async function running(engine: Engine, named = engine === 'codex'): Promise<RegisteredSession> {
   const { registry } = lib
-  const { agentId } = (await registry.openPendingAgent({ engine, runtimes: [runtime], cwd: root, ...(engine === 'codex' ? { codexHome: homeA } : {}) }))!
+  const { agentId } = (await registry.openPendingAgent({ engine, runtimes: [runtime], cwd: root, ...(named ? { codexHome: homeA } : {}) }))!
   registry.updateProcessIdentity(agentId, oldProcess)
   expect(await registry.register({ engine, sessionId: id, transcriptPath: at(engine, homeA), cwd: root, runtimes: [runtime],
     processIdentity: oldProcess })).not.toBeNull()
@@ -132,8 +133,8 @@ it('a launch in the row\'s own home ends the pending one', async () => {
 })
 
 /** An agent on its way from home A to [home], recorded, its old engine stopped. */
-async function underway(engine: Engine, home = homeB, transcriptPath = at(engine, home)) {
-  const row = await running(engine), facts = lib.homeFacts(row, home, transcriptPath)
+async function underway(engine: Engine, home = homeB, transcriptPath = at(engine, home), named?: boolean) {
+  const row = await running(engine, named), facts = lib.homeFacts(row, home, transcriptPath)
   expect(await lib.registry.beginHomeRestart(row.agentId, token, facts)).not.toBeNull()
   write.images = 0
   return { agentId: row.agentId, facts }
@@ -246,4 +247,138 @@ it.skipIf(process.platform === 'win32')('confirms the same facts after one lost 
     .toMatchObject({ state: 'confirmed', entry: { claudeHome: homeB, claudeConversationHome: null, transcriptPath: at('claude', homeB) } })
   expect(write.images).toBe(2)
   expect(disk()[0]).toMatchObject({ claudeHome: homeB, claudeConversationHome: null, transcriptPath: at('claude', homeB), launch: { state: 'ready' } })
+})
+
+/** The engine found in the pane, its process recorded, before it has said where it runs. */
+async function found(...to: Parameters<typeof underway>) {
+  const row = await underway(...to)
+  expect((await lib.registry.confirmLaunch(row.agentId, { processIdentity: newProcess })).state).toBe('confirmed')
+  write.images = 0
+  return row
+}
+/** The engine's own hook, as the hook server hands it over. */
+const hook = (engine: Engine, transcriptPath: string, over: Partial<RegisterInput> = {}, verifiedNativeSource = true) => lib.registry.register({
+  engine, sessionId: id, transcriptPath, cwd: root, runtimes: [runtime], processIdentity: newProcess, hookEvent: 'SessionStart', ...over,
+}, { verifiedNativeSource })
+/** The home, the path and the launch of the only row on disk. */
+const place = () => {
+  const [{ codexHome, claudeHome, transcriptPath, launch }] = disk() as [RegisteredSession]
+  return { home: codexHome ?? claudeHome ?? null, transcriptPath, launch }
+}
+
+it.each(engines)('the engine\'s first hook settles the pending home with the path it announces, in one write: %s', async engine => {
+  const { agentId } = await found(engine)
+  const bound = await hook(engine, at(engine, homeB))
+  expect(write.images).toBe(1)
+  expect(place()).toEqual({ home: homeB, transcriptPath: at(engine, homeB), launch: { state: 'ready' } })
+  expect(disk()[0]).toMatchObject({ agentId, sessionId: id, processIdentity: newProcess, resumeOnly: true })
+  expect(bound).toMatchObject({ isNew: false, entry: lib.registry.byAgent(agentId) })
+})
+
+it.each(engines)('a first hook from the old home ends the pending one: %s', async engine => {
+  await found(engine)
+  expect(await hook(engine, at(engine, homeA))).toMatchObject({ isNew: false })
+  expect(place()).toEqual({ home: engine === 'codex' ? homeA : null, transcriptPath: at(engine, homeA), launch: { state: 'ready' } })
+})
+
+// The default is the daemon's own home and every adopted one, home B too: the named home is asked about first.
+it.each([['the default\'s', () => null, () => homeA], ['the named home\'s', () => homeB, () => homeB]] as const)(
+  'on the way back to the default, the first hook settles it: %s', async (_which, home, from) => {
+    const row = await moved()
+    await lib.registry.beginHomeRestart(row.agentId, token, lib.homeFacts(row, null, at('claude', homeA)))
+    await lib.registry.confirmLaunch(row.agentId, { processIdentity: newProcess })
+    expect(await hook('claude', at('claude', from()))).not.toBeNull()
+    expect(place()).toEqual({ home: home(), transcriptPath: at('claude', from()), launch: { state: 'ready' } })
+  })
+
+it('a first hook that names another conversation in the pending home settles it too', async () => {
+  const next = '44444444-4444-4444-8444-444444444444', transcriptPath = join(dirname(at('codex', homeB)), `rollout-${next}.jsonl`)
+  writeFileSync(transcriptPath, JSON.stringify({ type: 'session_meta', payload: { id: next, cwd: root, source: 'cli' } }) + '\n')
+  const { agentId } = await found('codex')
+  expect(await hook('codex', transcriptPath, { sessionId: next })).toMatchObject({ isNew: true, rebound: id, entry: { agentId } })
+  expect(place()).toEqual({ home: homeB, transcriptPath, launch: { state: 'ready' } })
+})
+
+/** That [hooked] changed nothing: the home is still pending, in memory and on disk. */
+async function pendsThrough(agentId: string, hooked: () => Promise<unknown>) {
+  const row = structuredClone(lib.registry.byAgent(agentId)), saved = disk()
+  expect(await hooked()).toBeNull()
+  expect(lib.registry.byAgent(agentId)).toEqual(row)
+  await lib.registry.flush()
+  expect(disk()).toEqual(saved)
+  expect(saved[0]!.launch).toHaveProperty('home')
+}
+
+it.each(engines.flatMap(engine => [[engine, 'no verified process'], [engine, 'no hook of its engine']] as const))(
+  'only a hook of the engine in the row settles it: %s, %s', async (engine, what) => {
+    const { agentId } = await found(engine)
+    for (const home of [homeB, homeA]) await pendsThrough(agentId, () => what === 'no verified process'
+      ? hook(engine, at(engine, home), { processIdentity: undefined }) : hook(engine, at(engine, home), {}, false))
+    expect(await hook(engine, at(engine, homeB))).not.toBeNull()
+  })
+
+it.each<[string, Engine, () => string, () => string | undefined]>([
+  ['neither home holds', 'codex', () => join(root, 'home-c'), () => undefined],
+  ['the old home holds, from a Codex that says it runs in the new one', 'codex', () => homeA, () => homeB],
+  ['the new home holds, from a Codex that says it runs in the old one', 'codex', () => homeB, () => homeA],
+  ['neither home holds, as the Codex says', 'codex', () => join(root, 'home-c'), () => join(root, 'home-c')],
+  ['neither home holds, Claude Code\'s', 'claude', () => homeA, () => undefined],
+])('a transcript %s settles nothing, and is said once without its path', async (_what, engine, from, codexHome) => {
+  let agentId: string
+  if (engine === 'codex') {
+    mkdirSync(dirname(at('codex', join(root, 'home-c'))), { recursive: true })
+    writeFileSync(at('codex', join(root, 'home-c')), readFileSync(at('codex', homeA)))
+    ;({ agentId } = await found('codex'))
+  } else {
+    const row = await moved(), homeC = join(root, 'home-c')
+    agentId = row.agentId
+    await lib.registry.beginHomeRestart(agentId, token, lib.homeFacts(row, homeC, at('claude', homeC)))
+    await lib.registry.confirmLaunch(agentId, { processIdentity: newProcess })
+  }
+  const log = vi.spyOn(console, 'log')
+  await pendsThrough(agentId, () => hook(engine, at(engine, from()), { codexHome: codexHome() }))
+  expect(log.mock.calls).toEqual([[expect.stringContaining(agentId.slice(0, 8))]])
+  expect(String(log.mock.calls[0])).not.toContain(root)
+})
+
+it('a Codex that names the home its transcript is in settles it, the default\'s too', async () => {
+  const { agentId } = await found('codex', homeB, at('codex', homeB), false)
+  expect(await hook('codex', at('codex', homeB), { codexHome: homeB })).not.toBeNull()
+  expect(place()).toMatchObject({ home: homeB, transcriptPath: at('codex', homeB) })
+  await lib.registry.beginHomeRestart(agentId, token, lib.homeFacts(lib.registry.byAgent(agentId)!, null, at('codex', homeA)))
+  await lib.registry.confirmLaunch(agentId, { processIdentity: newProcess })
+  expect(await hook('codex', at('codex', homeA), { codexHome: homeA })).not.toBeNull()
+  expect(place()).toMatchObject({ home: null, transcriptPath: at('codex', homeA) })
+})
+
+// Codex names its rollout by its home's real path, and the list may hold a link to that home. Windows follows no link.
+it.skipIf(process.platform === 'win32').each(engines)('a home named through a link settles as it was named: %s', async engine => {
+  const link = join(root, 'link-b')
+  symlinkSync(homeB, link)
+  await found(engine, link)
+  expect(await hook(engine, at(engine, homeB), engine === 'codex' ? { codexHome: link } : {})).not.toBeNull()
+  expect(place()).toMatchObject({ home: link, transcriptPath: at(engine, homeB) })
+})
+
+it.each(engines)('a transcript not written yet is waited for, the home still pending: %s', async engine => {
+  const { agentId } = await found(engine), written = readFileSync(at(engine, homeB))
+  rmSync(at(engine, homeB))
+  await expect(hook(engine, at(engine, homeB))).rejects.toThrow('not yet available')
+  expect(lib.registry.byAgent(agentId)?.launch).toHaveProperty('home')
+  writeFileSync(at(engine, homeB), written)
+  expect(await hook(engine, at(engine, homeB))).not.toBeNull()
+  expect(place()).toMatchObject({ home: homeB, transcriptPath: at(engine, homeB) })
+})
+
+it.each(engines)('discovery that finds the engine by its pane keeps the agent and the pending home, and fills none: %s', async engine => {
+  const { registry } = lib, { agentId, facts } = await underway(engine, homeB, at(engine, homeB), false)
+  const opened = await registry.openProcessAgent({ engine, runtimes: [runtime], cwd: root, processIdentity: newProcess,
+    ...(engine === 'codex' ? { codexHome: homeB } : { claudeHome: homeB }) })
+  expect(opened).toMatchObject({ isNew: false, evicted: [], entry: { agentId } })
+  if (engine === 'codex') expect(registry.setCodexHome(agentId, homeB)).toBe(false)
+  await registry.flush()
+  expect(place()).toEqual({ home: null, transcriptPath: at(engine, homeA), launch: { state: 'ready', home: facts } })
+  expect(disk()).toHaveLength(1)
+  expect(await hook(engine, at(engine, homeB))).not.toBeNull()
+  expect(place()).toEqual({ home: homeB, transcriptPath: at(engine, homeB), launch: { state: 'ready' } })
 })
