@@ -122,7 +122,7 @@ asking computer (B can ask about nothing else). An id is `stopped` only when A's
 (a harness closed with its conversation kept, which is what a stop leaves). An id A does not know, or a core still
 restoring its agents at start, says nothing: unknown is never closed. A stopped starter is handled as if it had been
 told, with the answer's time. A that does not answer: nothing is closed. One ask per computer, 10 s, once per start of
-the cleanup.
+the cleanup, made at its first connection to the core where the core can say which harnesses live.
 
 Only at a start, not when B's relay connection comes back without a restart (the leader, 2026-12-18): that event is
 the core's alone (`core/main.ts`, the backend socket's status), and a core signal only this would use breaks the core

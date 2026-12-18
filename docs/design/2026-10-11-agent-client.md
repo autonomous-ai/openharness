@@ -360,10 +360,11 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     64 at most, each 24 hours from when it heard it, ids and times only) and closes nothing itself. Its cleanup watches
     the file and closes by its own ledger and its own record of which harnesses the person joined, only those whose
     latest line is older than the stop: a line after it is a run the starter began since.
-  - **A computer that was off** heard no stop. Its cleanup asks once, as it first connects to its core
-    (`onCoreReady`): each computer a live harness here was started from, 16 at most, is asked which of those starters,
-    64 at most, stopped (`starters_live`). That computer answers only for agents its own ledger says started harnesses
-    on the asker, and only those whose every row is stopped; what it says stopped closes as a told stop does.
+  - **A computer that was off** heard no stop. Its cleanup asks once, as it first connects to its core and the core
+    says which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness
+    here was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). That
+    computer answers only for agents its own ledger says started harnesses on the asker, and only those whose every row
+    is stopped; what it says stopped closes as a told stop does.
   - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 refused UNKNOWN_ACTION` for a stop,
     `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the start's ask, and each close
     as any other, `the harness that started it on another computer was closed`.
