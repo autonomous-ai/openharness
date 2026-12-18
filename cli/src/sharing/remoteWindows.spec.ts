@@ -12,6 +12,7 @@ import { sealTerminalBinary } from '../lib/e2ee/terminalSeal.js'
 import { RelayConnectError } from '../lib/relayFrames.js'
 import { encodeTerminalLocal, TerminalBinaryKind, type TerminalBinaryClear } from '../lib/terminalBinary.js'
 import { INPUT_PIECE_BYTES } from './input.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND_RESULT } from './protocol.js'
 import { RELAY_MESSAGES_PER_SECOND } from './relay.js'
 import { RemoteShareWindows, SHARED_WINDOW_OPEN, type RemoteAsker } from './remoteWindows.js'
 
@@ -809,6 +810,65 @@ describe("a window's share of this computer's backend link", () => {
     }
     expect(heard()).toHaveLength(2)
     expect(measured).toEqual(['remote_window_capped progress'])
+  })
+})
+
+describe("a window's chat budget", () => {
+  // A shared agent's Chat (#5676): its pages, live pushes and answers pass in a budget of their own, so a Chat open
+  // never darkens the window's terminal, nor its terminal the Chat.
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] }); vi.setSystemTime(0) })
+  afterEach(() => { vi.useRealTimers() })
+
+  const passed = (count: number, send: () => boolean) => {
+    let went = 0
+    for (let index = 0; index < count; index++) if (send()) went++
+    return went
+  }
+  const error = () => ({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_STREAM_NOT_FOUND' } })
+  /** Each chat frame the owner or the relay sends a window, by turns. */
+  const CHAT_TYPES = [CHAT_PAGE, CHAT_EVENTS, CHAT_SEND_RESULT, `${CHAT_READ}_result`]
+  const chatFrame = (index: number) => ({ type: CHAT_TYPES[index % CHAT_TYPES.length], payload: { requestId: `q${index}`, agentId: 'a1' } })
+  /** A page as large as the owner sends one: 256 KiB of event JSON. */
+  const page = { type: CHAT_PAGE, payload: { requestId: 'q', events: [{ type: 'text_delta', content: 'x'.repeat(256 * 1024) }], more: true } }
+
+  it("passes chat frames when the window's other JSON frames spent theirs, and those when chat spent its own", async () => {
+    const { sink } = await opened('c1')
+    let index = 0
+    expect(passed(10, () => sink.sendFrame(error()))).toBe(9)
+    expect(passed(4, () => sink.sendFrame(chatFrame(index++)))).toBe(4)
+    const { sink: other } = await opened('c2')
+    expect(passed(121, () => other.sendFrame(chatFrame(index++)))).toBe(120)
+    expect(passed(9, () => other.sendFrame(error()))).toBe(9)
+  })
+
+  it('passes 120 chat frames a minute, each type counted, and says the 121st once', async () => {
+    const { sink } = await opened('c1')
+    told.length = 0
+    measured.length = 0
+    let index = 0
+    expect(passed(120, () => sink.sendFrame(chatFrame(index++)))).toBe(120)
+    expect(new Set(told.map(([, type]) => type))).toEqual(new Set(CHAT_TYPES))
+    expect(passed(10, () => sink.sendFrame(chatFrame(index++)))).toBe(0)
+    expect(measured).toEqual(['remote_window_capped chat'])
+  })
+
+  it('stops the page past 4 MiB a minute, and passes it in the next', async () => {
+    const { sink } = await opened('c1')
+    measured.length = 0
+    // A 256 KiB page is ~342 KiB on the link once sealed: 11 fit in 4 MiB.
+    expect(passed(16, () => sink.sendFrame(page))).toBe(11)
+    expect(measured).toEqual(['remote_window_capped chat'])
+    vi.setSystemTime(60_000)
+    expect(sink.sendFrame(page)).toBe(true)
+  })
+
+  it("passes no chat frame before the window's open is answered", async () => {
+    const asked = windows.open('c1', open('r1'), owner)
+    openings[0].sink.sendFrame(connected(false))
+    for (let index = 0; index < CHAT_TYPES.length; index++) expect(openings[0].sink.sendFrame(chatFrame(index))).toBe(false)
+    openings[0].resolve(spiedSession())
+    await asked
+    expect(told).toEqual([['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: false }]])
   })
 })
 
