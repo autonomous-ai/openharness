@@ -5,6 +5,8 @@
  * PERF_SECONDS=60, PERF_AGENTS=25, PERF_ACTIVE=4, PERF_WARMUP_SECONDS=20, PERF_HISTORY_MIB=1.
  * PERF_STREAMS=4 (at most PERF_AGENTS): the terminal streams the two windows hold open, one an agent, as a tab
  * showing every pane does.
+ * PERF_AGENTS goes up to 128. PERF_WARM_ROUNDS (0-5, default 5) sets the warm turns; PERF_IDLE_ONLY=1 skips the
+ * active window. Each window reports the children the core spawned (`spawns`, the exec worker's as `worker:`).
  * PERF_PROFILE=1 adds node --cpu-prof; PERF_HEAP=1 writes snapshots AFTER measurement windows.
  * PERF_REPORT=<file> writes JSON; raw artifacts stay in its recorded private temporary directory.
  * Run alone. CPU is the core's process CPU (100% = one logical CPU), never the master's/children's.
@@ -404,7 +406,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
       for (const window of windows) window.stop()
       for (let i = 0; i < streams; i++) await windows[i % 2].open(saved[i].id)
       for (const window of windows) window.start()
-      for (let round = 0; round < 5; round++) {
+      for (let round = 0; round < knob('PERF_WARM_ROUNDS', 5, 0, 5); round++) {
         for (let i = 0; i < saved.length; i += 4) await Promise.all(saved.slice(i, i + 4).map(agent => turn(agent.id, `warm ${round}`)))
       }
       if (historyMiB) for (let i = 0; i < saved.length; i += 4) {
@@ -440,7 +442,7 @@ describe.runIf(process.env.PERF === '1')('core CPU and memory under a working de
         expect(Number.isFinite(report.ps_ms_p50) && Number.isFinite(report.ps_ms_p95)).toBe(true)
       }
       await phase('populated-idle', false)
-      await phase('active', true)
+      if (process.env.PERF_IDLE_ONLY !== '1') await phase('active', true)
       if (measureControls) await phase('model-control', false, true)
       if (measureQuestions) await phase('questions', false, false, true)
       report.agents = saved
