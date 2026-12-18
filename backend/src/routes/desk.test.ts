@@ -9,7 +9,7 @@ vi.mock('../lib/bus.js', () => ({ publishDeskChanged: mocks.changed }))
 vi.mock('../lib/ssoAuth.js', async original => ({ ...await original<typeof import('../lib/ssoAuth.js')>(), authenticateAccessToken: mocks.auth }))
 import { deskRoutes } from './desk.js'
 import {
-  applyDeskOp, applyDeskOps, deskLayoutSchema, deskTabSchema, parseTabs,
+  applyDeskOp, applyDeskOps, deskLayoutSchema, deskOpSchema, deskTabSchema, parseTabs,
   DESK_MAX_ARRANGED_TILES, DESK_MAX_PANES, DESK_MAX_TABS, DESK_NAME_MAX, type DeskLayout, type DeskTab,
 } from '../lib/desk.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
@@ -242,6 +242,93 @@ describe('desk ops — the merge rule', () => {
   })
 })
 
+// #5664: a start from a repository is a tile on the desk while it clones, beside the tab's panes.
+const clone = (creationId: string, index: number, machineId = 'm1') =>
+  ({ machineId, creationId, repository: 'owner/big-repo', engine: 'codex', index })
+const cloneId = (n: number) => `c${n}`.padEnd(32, '0')
+
+describe('desk clones — a tile whose agent does not exist yet', () => {
+  it('adds a clone once, moves it by its add, removes it, and changes nothing on a tab that is gone', () => {
+    const add = { op: 'clone.add' as const, tabId: 'a', ...clone(cloneId(1), 1) }
+    let r = applyDeskOp([tab('a', [['m1', 'x']])], add)
+    expect(r.changed).toBe(true)
+    expect(r.tabs[0]).toEqual({ ...tab('a', [['m1', 'x']]), clones: [clone(cloneId(1), 1)] })
+    expect(applyDeskOp(r.tabs, add).changed).toBe(false)                         // the same click twice
+    r = applyDeskOp(r.tabs, { ...add, index: 0 })
+    expect(r.changed).toBe(true)
+    expect(r.tabs[0].clones).toEqual([clone(cloneId(1), 0)])
+    r = applyDeskOp(r.tabs, { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) })
+    expect(r.tabs[0]).toEqual(tab('a', [['m1', 'x']]))
+    expect(applyDeskOp(r.tabs, { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) }).changed).toBe(false)
+    expect(applyDeskOp(r.tabs, { ...add, tabId: 'gone' }).changed).toBe(false)
+  })
+
+  it('the agent fills its tile in one write: the clone leaves and the agent lands at its place', () => {
+    const start = applyDeskOp([tab('a', [['m1', 'x'], ['m1', 'y']])], { op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 1) }).tabs
+    const r = applyDeskOps(start, [
+      { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) },
+      { op: 'pane.add', tabId: 'a', machineId: 'm1', agentId: 'big', index: 1 },
+    ])
+    expect(r.tabs[0]).toEqual(tab('a', [['m1', 'x'], ['m1', 'big'], ['m1', 'y']]))
+  })
+
+  it('counts a clone among the 128 tiles of a tab: past them neither a pane nor a clone lands', () => {
+    const dropped = { panes: 0, layoutEntries: 0 }
+    const full = applyDeskOp([tab('a', panesOf(127))], { op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 127) }).tabs
+    expect(full[0].clones).toHaveLength(1)
+    let r = applyDeskOp(full, { op: 'pane.add', tabId: 'a', machineId: 'm2', agentId: 'z' }, dropped)
+    expect(r.changed).toBe(false)
+    r = applyDeskOp(full, { op: 'clone.add', tabId: 'a', ...clone(cloneId(2), 0) }, dropped)
+    expect(r.changed).toBe(false)
+    expect(dropped).toEqual({ panes: 2, layoutEntries: 0 })
+    // A full tab's clone still filled by its agent: the clone leaves first.
+    r = applyDeskOps(full, [
+      { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) },
+      { op: 'pane.add', tabId: 'a', machineId: 'm1', agentId: 'big' },
+    ])
+    expect(r.tabs[0].panes).toHaveLength(128)
+    expect(r.tabs[0].clones).toBeUndefined()
+  })
+
+  it('leaves the clones alone under an older app\'s pane ops, which count agents only', () => {
+    const start = applyDeskOp([tab('a', [['m1', 'x']])], { op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 0) }).tabs
+    const r = applyDeskOps(start, [
+      { op: 'pane.add', tabId: 'a', machineId: 'm1', agentId: 'y', index: 0 },
+      { op: 'pane.move', tabId: 'a', machineId: 'm1', agentId: 'x', index: 0 },
+      { op: 'tab.rename', id: 'a', name: 'Home', nameIsCustom: true },
+    ])
+    expect(r.tabs[0].clones).toEqual([clone(cloneId(1), 0)])
+    expect(r.tabs[0].panes).toEqual([{ machineId: 'm1', agentId: 'x' }, { machineId: 'm1', agentId: 'y' }])
+  })
+
+  it('reads, seeds and serves a tab with clones; a clone past 128 tiles, or twice, is not kept', () => {
+    const withClones = { ...tab('a', panesOf(2)), clones: [clone(cloneId(1), 0), clone(cloneId(2), 5, 'm2')] }
+    expect(deskTabSchema.safeParse(withClones).success).toBe(true)
+    expect(parseTabs([withClones])).toEqual([withClones])
+    expect(applyDeskOp([], { op: 'seed', tabs: [withClones] }).tabs).toEqual([withClones])
+    const twice = { ...tab('b'), clones: [clone(cloneId(1), 0), clone(cloneId(1), 3)] }
+    expect(parseTabs([twice])).toEqual([{ ...tab('b'), clones: [clone(cloneId(1), 0)] }])
+    const over = { ...tab('c', panesOf(127)), clones: [clone(cloneId(1), 0), clone(cloneId(2), 1)] }
+    expect(parseTabs([over])[0].clones).toEqual([clone(cloneId(1), 0)])
+  })
+
+  it('takes only a clone whose fields are what an app writes: owner/name, never an address', () => {
+    const ok = { op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 0) }
+    expect(deskOpSchema.safeParse(ok).success).toBe(true)
+    for (const bad of [
+      { ...ok, repository: 'https://github.com/owner/big-repo.git' },
+      { ...ok, repository: 'git@alias:owner/big-repo' },
+      { ...ok, repository: 'owner' },
+      { ...ok, creationId: 'short' },
+      { ...ok, creationId: 'x'.repeat(97) },
+      { ...ok, engine: '' },
+      { ...ok, engine: 'e'.repeat(65) },
+      { ...ok, index: -1 },
+      { ...ok, task: 'secret' },
+    ]) expect(deskOpSchema.safeParse(bad).success).toBe(false)
+  })
+})
+
 describe('desk routes', () => {
   let app: FastifyInstance
   beforeEach(async () => {
@@ -469,6 +556,14 @@ describe('desk routes', () => {
     const res = await app.inject({ method: 'POST', url: '/api/desk/ops', headers: { ...auth, 'content-type': 'application/json' }, payload: body })
     expect(res.statusCode).toBe(200)
     expect(mocks.prisma.desk.updateMany).toHaveBeenCalledWith({ where: { userId: 'u1', revision: 1 }, data: { revision: 2, tabs } })
+  })
+
+  it('writes a clone.add and serves the tab with it; refuses a clone carrying an address (400)', async () => {
+    mocks.prisma.desk.findUnique.mockResolvedValue({ revision: 2, tabs: [tab('a')] })
+    mocks.prisma.desk.updateMany.mockResolvedValue({ count: 1 })
+    const res = await post([{ op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 0) }])
+    expect(res.json().data).toEqual({ revision: 3, tabs: [{ ...tab('a'), clones: [clone(cloneId(1), 0)] }] })
+    expect((await post([{ op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 0), repository: 'https://github.com/o/r' }])).statusCode).toBe(400)
   })
 
   it('gives up after five lost races rather than spinning', async () => {
