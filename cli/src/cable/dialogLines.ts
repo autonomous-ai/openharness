@@ -1,10 +1,10 @@
 import type { PersonDialog } from '../engines/facets/screen.js'
 import { DIALOG_LINES } from '../lib/dialogLines.js'
+import { lineOf } from '../lib/knownLine.js'
 
-/** [kind]'s fixed line, from the one table the core also sends (#5694). Read directly, not by `lineOf`: these lines
- *  fill no slot, and the known-line check does not walk the core's files, so the table could not be its argument. */
+/** [kind]'s fixed line, from the one table the core also sends (#5694), by `lineOf`, as the known-line check reads it. */
 export function dialogLine(kind: PersonDialog): string {
-  return DIALOG_LINES[kind]
+  return lineOf(DIALOG_LINES, kind)
 }
 
 /** A code another process sent is a dialog only when the table names it: own keys alone, so `toString` is none. */

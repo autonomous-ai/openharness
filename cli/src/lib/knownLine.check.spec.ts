@@ -14,7 +14,6 @@ import { DeviceLine } from '../cable/deviceLine.js'
 import { MessageError } from '../messages/model.js'
 import { NotSentError, RefusedError } from '../messages/rpc.js'
 import { answerFailure, KIND_OF_CODE, SHARED_MACHINE_LINES } from '../services/sharedMachines.js'
-import { CORE_FILES, readPathList } from '../testing/coreGate.js'
 import { AccountLine } from './accountLine.js'
 import { BackendLine } from './backendLine.js'
 import { GatewayError } from './connectors/gateway.js'
@@ -213,7 +212,7 @@ function walk(sources: readonly Source[]): Walked {
   /**
    * The nearest binding of [id], up its scopes: a function-like's parameter, a name declared inside (`'local'`), or at
    * the file's top its origin (null when the file binds none). A near-copy of architecture.spec.ts's `shadowed`, not
-   * shared with it: that one walks the core's files for a global, this one the files outside the core for a binding.
+   * shared with it: that one walks the core's files for a global, this one cli/src's files for a binding.
    */
   const bindingOf = (file: Parsed, id: ts.Identifier): { parameter: ts.ParameterDeclaration } | 'local' | Origin | null => {
     const binds = (binding: ts.BindingName): boolean => (ts.isIdentifier(binding) ? binding.text === id.text
@@ -533,9 +532,10 @@ function walk(sources: readonly Source[]): Walked {
   return { findings, knownLineClasses: knownLineClasses.sort(), tables: [...tableSites].sort(), tableArguments }
 }
 
-/** Every source file under cli/src but specs, tests, `testing/` and the core's files. */
+/** Every source file under cli/src but specs, tests and `testing/`. The core's files too: the dialogs' table is in
+ *  lib/dialogLines.ts, which the core's process loads to send each dialog's line (#5694), and a table the walk skipped
+ *  would be words no rule reads, and no table `lineOf` could be given. */
 function realTree(): Source[] {
-  const core = new Set(readPathList(join(SRC, CORE_FILES)))
   const sources: Source[] = []
   const visit = (folder: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
@@ -543,7 +543,7 @@ function realTree(): Source[] {
       const path = relative(SRC, full).split(sep).join('/')
       if (entry.isDirectory()) {
         if (path !== 'testing') visit(full)
-      } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts') && !entry.name.endsWith('.test.ts') && !core.has(path)) {
+      } else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts') && !entry.name.endsWith('.test.ts')) {
         sources.push({ path, text: readFileSync(full, 'utf8') })
       }
     }
