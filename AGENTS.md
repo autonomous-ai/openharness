@@ -65,10 +65,15 @@ The core is the one process every agent depends on (`cli/src/core/`). Protect it
    traffic is end-to-end encrypted. No feature goes into [the daemon core](#the-daemon-core).
    Exception: Harness Device app (`device-app/`): Rust + Tauri, UI webview TypeScript.
 10. **Every platform.** The pull request names the platforms it affects and it is tested where it runs. Windows looks
-    and works as on a Mac ([Windows rules](docs/windows-rules.md)).
+    and works as on a Mac ([Windows rules](docs/windows-rules.md)). Every computer too: see 14.
 11. **Readable.** Names and copy follow the [Naming System](docs/naming-system.md). Comments say why.
 12. **One task, one pull request**, with its evidence: the red-then-green test, numbers, screenshots, platforms.
 13. **Code over prompts.** A rule a program can check is code.
+14. **One Harness, every computer.** A person's computers are one Harness to them. What they see, set, are told and
+    can do is the same whichever computer they sit at and whichever computer it lives on: an agent, a tab, a setting,
+    an account, a limit, a notice. That holds from a feature's first pull request, not as a later fix. Only what cannot
+    be differs (a computer that is off, a file or device that lives on one), and the person is told why. A spec built
+    for one computer only is not done.
 
 # Merge and release
 
