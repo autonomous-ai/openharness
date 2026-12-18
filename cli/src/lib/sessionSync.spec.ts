@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
 import { agentFrame } from './agentFrame.js'
-import { registry, type RegisteredSession } from './registry.js'
+import { registry, RegistryOwnershipChanged, type RegisteredSession } from './registry.js'
 import { createSessionSync, reconcilePass, type SessionSyncDeps } from './sessionSync.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
+import { TerminalAgentReconciler, type TerminalAgentReconcilerDeps } from './terminalAgentReconciler.js'
 
 // A registry write the disk stalls past its deadline fails by design (the product's 5 s bound); no case here means it
 // to. A loaded runner expired one (#5240): the deadline, and the clock a write checks it on, are held off the host's.
@@ -115,6 +116,7 @@ describe('the safety pass', () => {
       sessions: () => live.sessions,
       project: (s) => agentFrame(s, { selectedModel: null, terminalAvailable: true }),
       read: async () => { read() },
+      look: () => {},
       announceAll: () => all,
       announce,
       sync,
@@ -147,6 +149,7 @@ describe('the safety pass', () => {
       sessions: () => live.sessions,
       project: async (s) => { if (fail && s.agentId === a.agentId) throw new TypeError('x'); return agentFrame(s, { selectedModel: null, terminalAvailable: true }) },
       read: async () => { fail = true },
+      look: () => {},
       announceAll: () => false,
       announce: vi.fn(),
       sync,
@@ -165,6 +168,7 @@ describe('the safety pass', () => {
         return agentFrame(s, { selectedModel: null, terminalAvailable: true })
       },
       read: async () => { round = 2 },
+      look: () => {},
       announceAll: () => connected,
       announce,
       sync,
@@ -179,6 +183,7 @@ describe('the safety pass', () => {
       sessions: () => live.sessions,
       project: (s) => { if (s.agentId === a.agentId) throw new URIError('x'); return agentFrame(s, { selectedModel: null, terminalAvailable: true }) },
       read,
+      look: () => {},
       announceAll: () => false,
       announce: vi.fn(),
       sync,
@@ -192,5 +197,31 @@ describe('the safety pass', () => {
     await run(() => {}, true)
     expect(told(announce)).toEqual(['agent-a', 'agent-b'])
     expect(sync).not.toHaveBeenCalled()
+  })
+
+  // It once waited for that pass, so one that failed, or a tmux that hung, left a client that reconnected with no agent
+  // until the next reconnect or safety pass (#5674).
+  it.each<[string, () => Promise<never>]>([
+    ['fails', async () => { throw new RegistryOwnershipChanged('the owner changed') }],
+    ['never ends', () => new Promise<never>(() => {})],
+  ])('announces every agent though the discovery pass it asks for %s', async (_what, probe) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const asked = vi.fn(probe)
+    const reconciler = new TerminalAgentReconciler({ current: () => [], backends: [], backendOrder: [], onDiscovered: () => undefined,
+      onObserved: () => undefined, onDormant: () => {}, onRemoved: () => {}, probe: asked } satisfies TerminalAgentReconcilerDeps)
+    const { live, sync, announce, told } = pass()
+    await reconcilePass({
+      sessions: () => live.sessions,
+      project: (s) => agentFrame(s, { selectedModel: null, terminalAvailable: true }),
+      read: async () => {},
+      look: () => reconciler.nudge(),
+      announceAll: () => true,
+      announce,
+      sync,
+    })
+    expect(asked).toHaveBeenCalledOnce()
+    expect(told(announce)).toEqual(['agent-a', 'agent-b'])
+    reconciler.stop()
+    warn.mockRestore()
   })
 })
