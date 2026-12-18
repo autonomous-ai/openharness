@@ -324,7 +324,7 @@ The Pro takes the frame whole or not at all: a field missing, of another type, n
 and the last clock stays. The info line names the first field that failed: `clock dropped: <epochS|offsetMin|h24>`.
 
 A `clock` frame the guard or the parser refuses keeps the last clock too; the warning says
-`frame refused by the guard: <clock|other> · <reason> · <n> B` or `frame did not parse: <clock|other> · <n> B`, with no
+`frame refused by the guard: <clock|other>, <reason>, <n> B` or `frame did not parse: <clock|other>, <n> B`, with no
 name, id or text. A link loss keeps the clock; a reboot clears it.
 
 **`wake: "v1"` and `glass: "v1"`: the computer unlocked and locked** (#5553). The daemon sends `{t:"wake"}` and

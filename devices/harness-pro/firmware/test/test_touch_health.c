@@ -56,7 +56,7 @@ int main(void)
     // TOUCH_STUCK_AFTER in a row: one line, with the kind and the count, and none for the many after it.
     for (int i = 0; i < TOUCH_STUCK_AFTER; i++) touch_health_read(ESP_ERR_TIMEOUT, 5, 3000 + (uint32_t)i * 20);
     assert(stats().stuck && s_line_count == 1);
-    assert(strcmp(s_lines[0], "W: touch: i2c stuck · ESP_ERR_TIMEOUT · 8 failed reads") == 0);
+    assert(strcmp(s_lines[0], "W: touch: i2c stuck, ESP_ERR_TIMEOUT, 8 failed reads") == 0);
     for (int i = 0; i < 500; i++)
         touch_health_read(i % 2 ? ESP_ERR_INVALID_STATE : ESP_ERR_TIMEOUT, 5, 3200 + (uint32_t)i * 20);
     assert(s_line_count == 1);
@@ -65,7 +65,7 @@ int main(void)
     // The first good read after it: one line, with how many failed and over how long, from the first of them.
     touch_health_read(ESP_OK, 2, 13180);
     assert(!stats().stuck && s_line_count == 2);
-    assert(strcmp(s_lines[1], "touch: i2c back · 508 failed reads over 10180 ms") == 0);
+    assert(strcmp(s_lines[1], "touch: i2c back, 508 failed reads over 10180 ms") == 0);
     touch_health_read(ESP_OK, 2, 13200);
     assert(s_line_count == 2);
 
@@ -83,13 +83,13 @@ int main(void)
     touch_health_watch(20000 + TOUCH_SILENT_MS);
     assert(s_line_count == 0);
     touch_health_watch(20001 + TOUCH_SILENT_MS);
-    assert(s_line_count == 1 && strcmp(s_lines[0], "W: touch: task silent · 2001 ms") == 0);
+    assert(s_line_count == 1 && strcmp(s_lines[0], "W: touch: task silent, 2001 ms") == 0);
     touch_health_watch(80000);
     touch_health_watch(140000);
     assert(s_line_count == 1);
     touch_health_pass(141000);
     touch_health_watch(141020);
-    assert(s_line_count == 2 && strcmp(s_lines[1], "touch: task back · silent 121000 ms") == 0);
+    assert(s_line_count == 2 && strcmp(s_lines[1], "touch: task back, silent 121000 ms") == 0);
     // A loop that keeps passing is never told again.
     touch_health_pass(201000);
     touch_health_watch(201020);

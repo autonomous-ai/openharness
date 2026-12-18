@@ -285,6 +285,9 @@ describe('--list and --done', () => {
 
 describe('a dial elsewhere (#5597)', () => {
   const HOST = { machineId: 'm-studio', name: 'Mac Studio' }
+  /** What machines.json says of the account's dials: [hosts] linked here, [unlinked] not. */
+  const dials = (hosts: typeof HOST[], unlinked: typeof HOST[] = []) =>
+    ({ hosts, unlinked: unlinked.map((m) => ({ ...m, reason: 'not_yet' as const })), here: false })
   type Answer = Record<string, unknown> | number | null
   /** The devices' listener answers [answers] in turn, each a null with `no listener` until one is not. */
   function listener(...answers: Answer[]) {
@@ -298,8 +301,8 @@ describe('a dial elsewhere (#5597)', () => {
   it('wakes the devices for a dial elsewhere, then shows the card', async () => {
     const ask = listener(null, { result: 'shown', id: '3f9a1c2e' })
     const wake = vi.fn(async () => true)
-    const hosts = vi.fn(() => [HOST])
-    expect(await notify(['Q'], null, { env: CLAUDE, ask, wake, hosts })).toMatchObject({ code: 0, out: ['shown 3f9a1c2e'], err: [] })
+    const hosts = vi.fn(() => dials([HOST]))
+    expect(await notify(['Q'], null, { env: CLAUDE, ask, wake, dials: hosts })).toMatchObject({ code: 0, out: ['shown 3f9a1c2e'], err: [] })
     expect(wake.mock.calls).toEqual([[5_000]])
     expect(ask.mock.calls.map((call) => (call as unknown[])[0])).toEqual([
       { type: 'notice', text: 'Q', engine: 'claude', sessionId: 'sess-1' },
@@ -308,7 +311,7 @@ describe('a dial elsewhere (#5597)', () => {
     // --list and --done never wake the devices.
     for (const words of [['--list'], ['--done', 'all']]) {
       const quiet = vi.fn(async () => true)
-      expect(await notify(words, null, { env: CLAUDE, ask: listener(null), wake: quiet, hosts }), JSON.stringify(words))
+      expect(await notify(words, null, { env: CLAUDE, ask: listener(null), wake: quiet, dials: hosts }), JSON.stringify(words))
         .toMatchObject({ code: 0, out: [], err: [] })
       expect(quiet).not.toHaveBeenCalled()
     }
@@ -318,19 +321,19 @@ describe('a dial elsewhere (#5597)', () => {
     const said = 'harness device notify: devices did not start in 5 s'
     // No wake within 5 s: the notice is not asked again.
     const once = listener(null, { result: 'shown' })
-    expect(await notify(['Q'], null, { ask: once, wake: async () => false, hosts: () => [HOST] }))
+    expect(await notify(['Q'], null, { ask: once, wake: async () => false, dials: () => dials([HOST]) }))
       .toMatchObject({ code: 0, out: ['no dial'], err: [said] })
     expect(once).toHaveBeenCalledTimes(1)
     // Woken, and still no listener.
     const twice = listener(null)
-    expect(await notify(['Q', '--json'], null, { ask: twice, wake: async () => true, hosts: () => [HOST] }))
+    expect(await notify(['Q', '--json'], null, { ask: twice, wake: async () => true, dials: () => dials([HOST]) }))
       .toMatchObject({ code: 0, out: ['{"result":"no dial"}'], err: [said] })
     expect(twice).toHaveBeenCalledTimes(2)
   })
 
   it('answers no dial at once with no dial elsewhere, or a list with no dial flag', async () => {
     const wake = vi.fn(async () => true)
-    expect(await notify(['Q'], null, { ask: listener(null), wake, hosts: () => [] })).toMatchObject({ code: 0, out: ['no dial'], err: [] })
+    expect(await notify(['Q'], null, { ask: listener(null), wake, dials: () => dials([]) })).toMatchObject({ code: 0, out: ['no dial'], err: [] })
     // An old backend's rows carry no dial: machines.json read as it is, with no host in it.
     const dataDir = mkdtempSync(join(tmpdir(), 'notice-'))
     writeFileSync(join(dataDir, 'machines.json'), JSON.stringify({ machines: [
@@ -341,10 +344,29 @@ describe('a dial elsewhere (#5597)', () => {
     expect(ask).toHaveBeenCalledTimes(1)
     expect(wake).not.toHaveBeenCalled()
     // Another null than no listener is no reason to wake: the devices run.
-    const hosts = vi.fn(() => [HOST])
-    expect(await notify(['Q'], null, { wake, hosts }, 'timeout before headers (5004 ms)')).toMatchObject({ out: ['no dial'] })
-    expect(hosts).not.toHaveBeenCalled()
+    const hosts = vi.fn(() => dials([HOST]))
+    expect(await notify(['Q'], null, { wake, dials: hosts }, 'timeout before headers (5004 ms)')).toMatchObject({ out: ['no dial'] })
+    // Read once, for the answer's words alone.
+    expect(hosts).toHaveBeenCalledTimes(1)
     expect(wake).not.toHaveBeenCalled()
+  })
+
+  it('names a dial host this computer holds no pin for, why, and what helps (#5597)', async () => {
+    const LINE = 'no dial: Mac Studio is not trusted here yet; it will be once both are signed in and online'
+    const WHY = 'harness device notify: not linked · not_yet'
+    // No devices here: nothing to wake for, so the answer is at once.
+    const wake = vi.fn(async () => true)
+    expect(await notify(['Q'], null, { ask: listener(null), wake, dials: () => dials([], [HOST]) })).toMatchObject({ code: 0, out: [LINE], err: [WHY] })
+    expect(wake).not.toHaveBeenCalled()
+    expect(await notify(['Q', '--json'], null, { ask: listener(null), wake, dials: () => dials([], [HOST]) }))
+      .toMatchObject({ code: 0, out: ['{"result":"no dial","unlinked":[{"name":"Mac Studio","reason":"not_yet"}]}'], err: [WHY] })
+    // The devices run and answer no dial: the same line.
+    expect(await notify(['Q'], { result: 'no dial' }, { dials: () => dials([], [HOST]) })).toMatchObject({ out: [LINE] })
+    // A dial it can reach that took nothing: no line of the unlinked one, and nothing read for a card shown.
+    expect(await notify(['Q'], { result: 'no dial' }, { dials: () => dials([HOST], [{ machineId: 'm-air', name: 'MacBook Air' }]) })).toMatchObject({ out: ['no dial'] })
+    const read = vi.fn(() => dials([], [HOST]))
+    expect(await notify(['Q'], { result: 'shown' }, { dials: read })).toMatchObject({ out: ['shown'] })
+    expect(read).not.toHaveBeenCalled()
   })
 
   it('names each host that did not answer', async () => {
