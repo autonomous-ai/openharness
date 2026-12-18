@@ -146,7 +146,7 @@ export class ShareChat {
       if (sessionId === null) { reader.join = null; return empty() }
       const at = reader.fence ?? reader.mark
       // A later session than the mark's is live-only (A4): its page is empty, and says only where live begins.
-      const [page, newest] = await this.pageAndNewest({ sessionId, mark: at, laterShown: false })
+      const [page, newest] = await this.pageAndNewest({ sessionId, mark: at })
       const join: Place = newest === NO_CURSOR ? { sessionId, cursor: null, index: 0, blind: true }
         : { sessionId, cursor: newest?.cursor ?? null, index: newest?.events.length ?? 0 }
       reader.join = join
@@ -222,7 +222,7 @@ export class ShareChat {
     if (!reader || reader.agentId !== agentId || !sameMark(reader.mark, mark) || sessionId === null
       || !reader.handed.some((given) => given.sessionId === sessionId && given.cursor === before)) return empty()
     const at = reader.fence ?? reader.mark
-    const page = await chatPage(this.requests, { sessionId, mark: at, laterShown: false, before }, this.now)
+    const page = await chatPage(this.requests, { sessionId, mark: at, before }, this.now)
     this.hand(reader, sessionId, page.before)
     return page
   }

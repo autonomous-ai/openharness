@@ -113,16 +113,15 @@ export async function markOf(requests: ChatRequests, sessionId: string | null): 
 
 /**
  * A page of [at.sessionId]'s turns after the mark, newest first, its events oldest first, from [at.before] when given.
- * The mark's session reads back to the mark; a later session reads from its start when it is shown, and is otherwise
- * live-only: the page is empty, and only says where live begins (A4).
+ * The mark's session reads back to the mark; a later session is live-only: the page is empty, and only says where live
+ * begins (A4).
  */
 export async function chatPage(requests: ChatRequests,
-  at: { sessionId: string; mark: ChatMark; laterShown: boolean; before?: string }, now: () => number = Date.now): Promise<ChatPage> {
+  at: { sessionId: string; mark: ChatMark; before?: string }, now: () => number = Date.now): Promise<ChatPage> {
   const { sessionId, mark, before } = at
   const inMark = sessionId === mark.sessionId
   // A null cursor is the session's start: it was empty when the grant began (A5).
   const stopAt = inMark ? mark.cursor : null
-  const liveOnly = !inMark && !at.laterShown
   const started = now()
   const kept: ChatEvent[][] = []
   let oldest: string | undefined
@@ -146,7 +145,7 @@ export async function chatPage(requests: ChatRequests,
       break
     }
     if (turn === null) { reachedStart = true; break }
-    if (liveOnly || turn.cursor === stopAt || turn.cut) break
+    if (!inMark || turn.cursor === stopAt || turn.cut) break
     const fit = newestThatFit(turn.events, CHAT_PAGE_MAX_BYTES - used)
     if (fit.events.length < turn.events.length) {
       // A turn too large for a page alone gives its newest events; any other waits for the next page.
