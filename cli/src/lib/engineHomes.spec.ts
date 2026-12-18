@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { env } from '../config/env.js'
+import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import {
   adoptEngineHomes, adoptHomes, claudeProjectsRoots, codexHomeRoots, launchClaudeConfigDir, launchCodexHome, launchHomeOf, movedEngineHomes, movedHomes,
   ownHomeOf, profileEnvironment, resetEngineHomes, sessionClaudeHome, sessionCodexHome, sessionFolderOf, sessionRoots,
@@ -304,9 +305,9 @@ describe('the homes the person moved', () => {
       expect(homeHolding('codex', join(real, rollout), [other, null])).toBeUndefined()
       adoptEngineHomes({ CODEX_HOME: link }, defaults)
       expect(homeHolding('codex', join(real, rollout), [other, null])).toBeNull()
-      // A home that is gone holds nothing, nor does one that cannot be looked up.
+      // A home that is gone holds nothing. One that could not be looked up may hold it: that is no answer.
       expect(homeHolding('codex', join(root, 'gone', rollout), [other, link, null])).toBeUndefined()
-      expect(homeHolding('codex', join(root, 'no\0home', rollout), [other, link, null])).toBeUndefined()
+      expect(() => homeHolding('codex', join(root, 'no\0home', rollout), [other, link, null])).toThrow(IdentityReadUnavailable)
     })
 
     it('two homes that share one sessions folder are told apart by the home the path names', () => {

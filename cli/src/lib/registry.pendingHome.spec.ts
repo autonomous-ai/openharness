@@ -8,6 +8,8 @@ import type { HomeFacts, RegisteredSession, RegisterInput } from './registry.js'
 import { REGISTRY_WRITE_DEADLINE_MS } from './registryPersistence.js'
 
 const write = vi.hoisted(() => ({ refuse: undefined as string | undefined, images: 0, loseSync: false, wait: undefined as undefined | (() => Promise<void>) }))
+/** A folder whose lookup cannot finish, as on a drive that does not answer. */
+const unread = vi.hoisted(() => ({ path: undefined as string | undefined }))
 vi.mock('node:fs', async original => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual, renameSync: (...args: Parameters<typeof actual.renameSync>) => {
@@ -16,6 +18,9 @@ vi.mock('node:fs', async original => {
   }, fsyncSync: (fd: number) => {
     if (write.loseSync && write.images) { write.loseSync = false; throw Object.assign(new Error('fixture'), { code: 'EIO' }) }
     return actual.fsyncSync(fd)
+  }, lstatSync: (...args: Parameters<typeof actual.lstatSync>) => {
+    if (unread.path !== undefined && String(args[0]) === unread.path) throw Object.assign(new Error('fixture'), { code: 'EIO' })
+    return actual.lstatSync(...args)
   } }
 })
 vi.mock('node:perf_hooks', async original => ({ ...await original<object>(), performance: { now: () => 0 } }))
@@ -64,7 +69,7 @@ beforeEach(async () => {
   lib.registry.load()
 })
 afterEach(async () => {
-  write.refuse = undefined; write.loseSync = false; write.wait = undefined
+  write.refuse = undefined; write.loseSync = false; write.wait = undefined; unread.path = undefined
   if (server) await new Promise<void>(done => { server!.close(() => done()) })
   server = undefined
   await lib.registry.flush().catch(() => {})
@@ -427,6 +432,22 @@ it.each(engines)('the engine\'s hook binds after the publication it waited for: 
   await vi.waitFor(() => expect(bound).toHaveBeenCalledOnce(), { timeout: 10_000 })
   expect(place()).toMatchObject({ home: homeB, transcriptPath: at(engine, homeB) })
   expect(registry.byAgent(agentId)).toMatchObject({ agentId, sessionId: id, processIdentity: newProcess })
+})
+
+// What was not looked up says nothing of where the transcript is. Taken for neither home, a Codex's hook was refused for
+// good; a Claude Code's settled the row in the default, whose adopted homes hold the same folder.
+it.skipIf(process.platform === 'win32').each(engines)('a lookup of the two homes that cannot finish holds the hook, and the next one settles: %s', async engine => {
+  const link = join(root, 'link-b')
+  symlinkSync(homeB, link)
+  const { agentId } = await found(engine, link, at(engine, link), false), { post, bound } = await hookServer(), before = place()
+  unread.path = link
+  expect(await post(engine, link, id, at(engine, homeB))).toEqual({ pending: true })
+  expect(lib.registry.byAgent(agentId)?.launch).toHaveProperty('home')
+  expect(place()).toEqual(before)
+  unread.path = undefined
+  await post(engine, link, id, at(engine, homeB))
+  await vi.waitFor(() => expect(bound).toHaveBeenCalled(), { timeout: 10_000 })
+  expect(place()).toEqual({ home: link, transcriptPath: at(engine, homeB), launch: { state: 'ready' } })
 })
 
 // Codex names its rollout by its home's real path: the settled row keeps the path its engine announced.
