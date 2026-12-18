@@ -9988,11 +9988,12 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
       expect(features((await greeted(appHost(FULL).host, ROUND)).port)).toEqual(NINE)
     })
 
-    // The dial says it picks a usage-limit menu's row in its hello (#5326): the daemon names nothing more.
-    it('every name a welcome can carry is 14, under the 16 the dial reads, a dial that picks too', async () => {
+    // The dial says it picks a usage-limit menu's row in its hello (#5326): the daemon names nothing more. A Pro's held pet
+    // asks (#5643): the fifteenth.
+    it('every name a welcome can carry is 15, under the 16 the dial reads, a dial that picks too', async () => {
       const all = features((await greeted(appHost({ ...FULL, playerLibrary: async () => [] }).host,
         { ...POD, needs: 'v1', needsPick: 'v1' })).port)
-      expect(all).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'form', 'selection', 'visit',
+      expect(all).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'ask', 'form', 'selection', 'visit',
         'question.review', 'apps.switch', 'question.tier', 'needs', 'needsText', 'needsIgnore', 'settings'])
       expect(all.length).toBeLessThanOrEqual(16)
     })
@@ -11170,17 +11171,18 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING,
       ],
     ]
-    /** A Pro: the round dial's, with its card given back after the turn starts, and a resync. */
+    /** A Pro: the round dial's, with its card given back after the turn starts, and a resync. Its welcome names `ask`
+     *  since #5643, a name an older Pro reads as nothing. */
     const OLD_PRO = [
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'settings'), ...LISTS, drawer(),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'ask', 'question.tier', 'settings'), ...LISTS, drawer(),
         drawer(ROW.card), ASK.card, PING,
         drawer(ROW.wait, ROW.card), ASK.wait, ASK.pane,
         STARTED, drawer(ROW.pane, ROW.wait, ROW.card), SUMMARY, drawer(ROW.pane, ROW.wait, ROW.card),
         CLOSE.wait, CLOSE.pane, drawer(ROW.card, ROW.h3News),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'settings'), ...LISTS, drawer(ROW.card, ROW.h3News),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'ask', 'question.tier', 'settings'), ...LISTS, drawer(ROW.card, ROW.h3News),
         ...LISTS, drawer(ROW.card, ROW.h3News),
         ...LISTS, drawer(ROW.card, ROW.h3News),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING,
@@ -11214,14 +11216,14 @@ describe('the Needs you rows (docs/plans/2026-11-30-notice-reply-design.md, "The
      *  again, unchanged. */
     const NEW_PRO = [
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'ask', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(), needs(),
         drawer(), PING, needs(ITEM.card(1, NEW)),
         drawer(), ASK.pane, needs(ITEM.pane(1, NEW), ITEM.wait(1, NEW), ITEM.card(2, TAKE)),
         STARTED, drawer(ROW.pane), SUMMARY, drawer(ROW.pane, ROW.a1News),
         CLOSE.wait, CLOSE.pane, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(4, TAKE)),
       ],
       [
-        welcome('voice.draft', 'agents.refresh', 'resync', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
+        welcome('voice.draft', 'agents.refresh', 'resync', 'ask', 'question.tier', 'needs', 'needsText', 'settings'), ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
         ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
         ...LISTS, drawer(ROW.a1News, ROW.h3News), needs(ITEM.card(0)),
         CLOSE.card, drawer(ROW.a1News, ROW.h3News), PING, needs(),
@@ -14175,7 +14177,7 @@ describe('the app filter', () => {
       })
     })
 
-    it('the welcome names apps.switch, question.tier and resync, eleven names in all', async () => {
+    it('the welcome names apps.switch, question.tier, resync and ask, twelve names in all', async () => {
       const { host } = appHost({
         form: async () => ({ ok: false, active: false, error: 'test' }),
         visit: async () => ({ ok: false, active: false, error: 'test' }),
@@ -14186,7 +14188,7 @@ describe('the app filter', () => {
       const { session, port } = await pro(host)
       try {
         const features = port.sent.find((m) => m.t === 'welcome')?.features as string[]
-        expect(features).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings'])
+        expect(features).toEqual(['voice.draft', 'agents.refresh', 'player.library', 'resync', 'ask', 'form', 'selection', 'visit', 'question.review', 'apps.switch', 'question.tier', 'settings'])
         // Past sixteen the firmware reads none of them (cable_features.c returns 0).
         expect(features.length).toBeLessThanOrEqual(16)
       } finally { await session.stop() }
@@ -16643,5 +16645,166 @@ describe('the clock frame', () => {
     later(port, 600_000)
     await tick()
     expect(frames(port)).toEqual([])
+  })
+})
+
+// A held pet's two buttons on a Harness Pro (#5643): Status and Needs me, each a fixed prompt typed to that agent as the
+// person's own words go to it. The frames are devices/harness-pro/docs/cable.md's.
+describe("a Pro's ask", () => {
+  const STATUS = "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble."
+  const NEEDS = 'What needs me right now? List only what waits on me (a decision, an answer, a review, a sign-in, a step on a device), most urgent first, a line each with the one thing you need from me. If nothing does, say so in one line.'
+  const HELLO = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.16', proto: 3, ...PRO }
+  const ROUND = { t: 'hello', product: 'harness', mac: 'aa:bb', fw: '0.1.6', proto: 3, appFilter: 'v1', questionTier: 'v1' }
+  /** The id and the name no log line may carry. */
+  const AGENT: CableAgent = { id: 'agent-7f3c', name: 'Payroll secrets', engine: 'claude' }
+  const answers = (port: LoopbackPort) => port.sent.filter((m) => m.t === 'ask.done')
+  const welcomed = (port: LoopbackPort) => port.sent.find((m) => m.t === 'welcome')?.features as string[]
+
+  /** A session on a port that says [hello] (none when null), its monotonic clock held: its own log, and what it counts. */
+  async function pro(over: Partial<CableHost> = {}, hello: Record<string, unknown> | null = HELLO) {
+    vi.useFakeTimers({ toFake: ['performance'] })
+    onTestFinished(() => { vi.useRealTimers() })
+    const lines: string[] = []
+    const counted: Array<[string | undefined, string]> = []
+    const host = makeHost({
+      listAgents: async () => [...AGENTS, AGENT], agentTotal: () => AGENTS.length + 1,
+      log: (line) => lines.push(line), asked: (ask, outcome) => counted.push([ask, outcome]), ...over,
+    })
+    const c = await connect(host)
+    onTestFinished(() => c.session.stop())
+    if (hello) {
+      c.port.say(hello)
+      await vi.waitFor(() => expect(c.port.types()).toContain('agents.end'))
+    }
+    return { ...c, lines, counted }
+  }
+
+  it("the welcome names ask to a Pro and a Max, and not to a round dial", async () => {
+    expect(welcomed((await pro()).port)).toContain('ask')
+    expect(welcomed((await pro({}, { ...HELLO, board: 'max', hw: 'harness-max' })).port)).toContain('ask')
+    expect(welcomed((await pro({}, ROUND)).port)).not.toContain('ask')
+  })
+
+  it.each([['status', STATUS], ['needs', NEEDS]])('%s on an agent of its list types its prompt to that agent, and is answered done',
+    async (ask, prompt) => {
+      const { host, port, counted } = await pro()
+      expect(port.sent.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['a1', 'a2', AGENT.id])
+      port.say({ t: 'ask', agent: AGENT.id, ask })
+      await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask, ok: true }]))
+      expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, prompt, undefined, TELL]])
+      expect(counted).toEqual([[ask, 'sent']])
+    })
+
+  it.each<[string, CableHost['sendTurn']]>([
+    ['refused by its machine', () => ({ ok: false, machine: 'office-imac', reason: 'unreachable' })],
+    ['refused by its app', async () => ({ ok: false, message: 'Payroll secrets did not answer.' })],
+    ['thrown', async () => { throw new Error('gone') }],
+  ])('one whose words were %s is answered not done', async (how, sendTurn) => {
+    const { port, counted, lines } = await pro({ sendTurn: vi.fn(sendTurn) })
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: false }]))
+    expect(counted).toEqual([['status', 'refused']])
+    expect(lines.filter((line) => line.startsWith('cable: ask'))).toEqual(how === 'thrown' ? ['cable: ask → failed · Error'] : [])
+  })
+
+  it('before the welcome is refused unanswered and types nothing; after it, the same is typed', async () => {
+    const { host, port, counted } = await pro({}, null)
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(counted).toEqual([['status', 'refused']]))
+    await settle()
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    expect(port.sent).toEqual([])
+    port.say(HELLO)
+    await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: true }]))
+    expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, STATUS, undefined, TELL]])
+  })
+
+  it('from a dial whose welcome named no ask is refused unanswered, and types nothing', async () => {
+    const { host, port, counted } = await pro({}, ROUND)
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    await vi.waitFor(() => expect(counted).toEqual([['needs', 'refused']]))
+    await settle()
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    expect(answers(port)).toEqual([])
+  })
+
+  it('for an agent its list does not hold is answered not done, and types nothing', async () => {
+    const { host, port, counted } = await pro()
+    port.say({ t: 'ask', agent: 'gone-1', ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: 'gone-1', ask: 'status', ok: false }]))
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    expect(counted).toEqual([['status', 'refused']])
+  })
+
+  it.each<[string, Record<string, unknown>, 'status' | 'needs' | undefined]>([
+    ['an ask other than the two', { agent: AGENT.id, ask: 'later' }, undefined],
+    ['an ask in other letters', { agent: AGENT.id, ask: 'Status' }, undefined],
+    ['an extra field', { agent: AGENT.id, ask: 'status', text: 'rm -rf ~' }, 'status'],
+    ['no ask', { agent: AGENT.id }, undefined],
+    ['no agent', { ask: 'needs' }, 'needs'],
+    ['an agent that is no string', { agent: 7, ask: 'status' }, 'status'],
+  ])('with %s is refused unanswered, and types nothing', async (_, frame, kind) => {
+    const { host, port, counted } = await pro()
+    port.say({ t: 'ask', ...frame })
+    await vi.waitFor(() => expect(counted).toEqual([[kind, 'refused']]))
+    await settle()
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    expect(answers(port)).toEqual([])
+  })
+
+  // Drained, never waited for: vi.waitFor moves a faked clock at each poll, past the 5 s this test holds to the millisecond.
+  it("a second of the same agent within 5 s is dropped, another agent's is not, and after 5 s it is typed again", async () => {
+    const { host, port, counted } = await pro()
+    const answered = async (n: number) => {
+      for (let i = 0; i < 50 && answers(port).length < n; i++) await settle()
+      expect(answers(port)).toHaveLength(n)
+    }
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await answered(1)
+    vi.advanceTimersByTime(4_999)
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    await answered(2)
+    port.say({ t: 'ask', agent: 'a1', ask: 'needs' })
+    await answered(3)
+    vi.advanceTimersByTime(1)
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    await answered(4)
+    expect(answers(port).map(({ agent, ask, ok }) => `${agent} ${ask} ${ok}`)).toEqual([
+      `${AGENT.id} status true`, `${AGENT.id} needs false`, 'a1 needs true', `${AGENT.id} needs true`])
+    expect(vi.mocked(host.sendTurn).mock.calls.map(([agent, text]) => [agent, text]))
+      .toEqual([[AGENT.id, STATUS], ['a1', NEEDS], [AGENT.id, NEEDS]])
+    expect(counted).toEqual([['status', 'sent'], ['needs', 'refused'], ['needs', 'sent'], ['needs', 'sent']])
+  })
+
+  it('a double tap while the first is still on its way types once', async () => {
+    let deliver!: () => void
+    const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { deliver = () => resolve({ ok: true }) }))
+    const { port } = await pro({ sendTurn })
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: false }]))
+    deliver()
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
+    expect(answers(port)[1]).toEqual({ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: true })
+    expect(sendTurn).toHaveBeenCalledTimes(1)
+  })
+
+  it('its own log says no agent, name or prompt: an ask is counted by the host, by its kind and outcome alone', async () => {
+    const { port, lines, counted } = await pro()
+    lines.length = 0
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(1))
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
+    port.say({ t: 'ask', agent: 'gone-1', ask: 'needs' })
+    await vi.waitFor(() => expect(answers(port)).toHaveLength(3))
+    port.say({ t: 'ask', agent: AGENT.id, ask: 'later' })
+    await vi.waitFor(() => expect(counted).toHaveLength(4))
+    expect(counted).toEqual([['status', 'sent'], ['needs', 'refused'], ['needs', 'refused'], [undefined, 'refused']])
+    for (const line of lines) expect(line).not.toMatch(/agent-7f3c|gone-1|Payroll|Status update|needs me/)
+    expect(lines.filter((line) => line.startsWith('cable: ask'))).toEqual([])
   })
 })

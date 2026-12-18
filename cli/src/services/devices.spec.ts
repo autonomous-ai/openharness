@@ -14606,6 +14606,24 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
           expect(left(listener, 's-h1')).toEqual([PROCEEDING])
         })
 
+        // A Pro's Status on a held pet (#5643): its fixed prompt goes as the person's own words to it go, delivered once
+        // under a dial: id, and the Pro is answered done.
+        it("a Pro's Status is delivered to it as its words are, and answered done", async () => {
+          const STATUS = "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble."
+          const { core, delivered, tell } = paneRig()
+          await plugged([POD], async ([pro]) => {
+            expect(framed(pro, 'agent').map(({ id }) => id)).toContain('h1')
+            pro.say({ t: 'ask', agent: 'h1', ask: 'status' })
+            await eventually(() => expect(framed(pro, 'ask.done')).toEqual([expect.objectContaining({ agent: 'h1', ask: 'status', ok: true })]))
+            expect(delivered()).toEqual(['h1', STATUS, DIAL_ID])
+            tell('delivered')
+            await vi.advanceTimersByTimeAsync(PANE_TOLD_MS)
+            expect(framed(pro, 'toast')).toEqual([])
+          })
+          expect(core.turns.deliver).toHaveBeenCalledTimes(1)
+          expect(core.turns.send).not.toHaveBeenCalled()
+        })
+
         // paneAgent takes none whose engine stopped: there is no pane to deliver into, and the router sends them as before.
         it('plain voice to it once its engine stopped goes by turns.send, never by a delivery', async () => {
           const core = paned(() => [{ agentId: 'h1', registeredAt: 1, engine: 'claude', sessionId: 's-h1' }] as RegisteredSession[],

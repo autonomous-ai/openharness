@@ -498,6 +498,34 @@ describe('the computer locked (#5553)', () => {
   })
 })
 
+// A Pro's Status and Needs me on a held pet (#5643): each ask a line of the fleet's log with no dial's id, as the glass is
+// counted, and never its agent or the agent's name.
+describe("a Pro's ask (#5643)", () => {
+  it('is counted untagged, by its kind and outcome alone', async () => {
+    const f = fixture()
+    f.host.listAgents = async () => [{ id: 'agent-7f3c', name: 'Payroll secrets', engine: 'codex' }]
+    try {
+      f.fleet.start()
+      await vi.waitFor(() => expect(f.ports).toHaveLength(2))
+      const [pro, round] = f.ports
+      pro.say({ t: 'hello', product: 'harness', mac: pro.path, fw: 'fixture', proto: 3, board: 'pro', swarms: 'members-v1' })
+      round.say({ t: 'hello', product: 'harness', mac: round.path, fw: 'fixture', proto: 3 })
+      await vi.waitFor(() => { for (const p of f.ports) expect(p.sent.some(m => m.t === 'agents.end')).toBe(true) })
+      expect(pro.sent.filter(m => m.t === 'agent').map(m => m.id)).toEqual(['agent-7f3c'])
+      const before = vi.mocked(f.host.log).mock.calls.length
+      const answers = () => pro.sent.filter(m => m.t === 'ask.done')
+      pro.say({ t: 'ask', agent: 'agent-7f3c', ask: 'status' })
+      await vi.waitFor(() => expect(answers()).toHaveLength(1))
+      pro.say({ t: 'ask', agent: 'agent-7f3c', ask: 'needs' })
+      await vi.waitFor(() => expect(answers()).toHaveLength(2))
+      expect(vi.mocked(f.host.sendTurn).mock.calls.map(([agent, text]) => [agent, text.split(':')[0]])).toEqual([['agent-7f3c', 'Status update']])
+      const lines = vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line)
+      expect(lines.filter(line => line.startsWith('cable: ask'))).toEqual(['cable: ask status · sent', 'cable: ask needs · refused'])
+      for (const line of lines) expect(line).not.toMatch(/agent-7f3c|Payroll/)
+    } finally { await f.fleet.stop() }
+  })
+})
+
 describe('USB dial fleet', () => {
   it('releases every dial on a macOS user switch and reconnects only when its account returns', async () => {
     const f = fixture()
