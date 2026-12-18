@@ -879,6 +879,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // own, and what becomes of each, told back to whoever made it, in this process or in its own.
   // A read-only view of agents' terminals for an experiment's viewers, told to its process (core/terminalWatch.ts).
   const terminalWatch = createTerminalWatch({ terminals, resolve: (id) => registry.resolve(id), watchers: new Set(Object.keys(EXPERIMENTS)), moveGate,
+    onPaneOutput: () => discoveryActivity(),
     tell: (service, viewer, output) => serviceLinksRef?.notify(service, { type: 'service_event', payload: { kind: 'watch', viewer, output } }) ?? false })
   let quietTurnRef: ((agentId: string) => void) | null = null
   // A title an engine gives from a line typed for its agent alone never names it (core/agents/quietTitles.ts). Each discovery
