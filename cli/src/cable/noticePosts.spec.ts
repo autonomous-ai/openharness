@@ -310,6 +310,7 @@ describe('NoticePosts', () => {
     t.posts.repost(card())
     t.to(A.machineId)[1].fail(new Error(`notice_post timed out at ${D.name}`))
     t.to(C.machineId)[1].fail(new Error('UNSUPPORTED'))
+    t.to(D.machineId)[1].fail(`${D.name} is gone`)
     await flush()
     expect(t.logs.slice(2)).toEqual(['[device] notice · post · error', '[device] notice · post · UNSUPPORTED'])
 
@@ -399,10 +400,11 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     t.to(A.machineId)[2].answer(took())
     t.to(C.machineId)[2].answer({ taken: [], limited: [], dial: false })
     t.to(D.machineId)[2].fail(new Error('E2EE_SESSION_GONE'))
-    t.to(E.machineId)[2].answer(took())
+    t.to(E.machineId)[2].fail(`${E.name} is gone`)
     await flush()
     expect(t.logs.slice(12)).toEqual([
       '[device] row · post · all · taken', '[device] row · post · all · no dial', '[device] row · post · all · E2EE_SESSION_GONE',
+      '[device] row · post · all · error',
     ])
     expect(t.logs.join('\n')).not.toMatch(new RegExp([S1, S2, U1, SELF, A.machineId, A.name, E.name, AGENT, STOPPED_LINE].join('|')))
   })
@@ -532,11 +534,14 @@ describe('RowsOut', () => {
   const told = ({ post, close, all }: RowsChange) => ({ post, close, all })
 
   it('posts a row new since posting began with a sound, the first change whole as all, then only what changed', () => {
-    const { out } = rowsOut()
+    const { out, refused } = rowsOut()
     out.begin(100)
-    const rows = [need(S1, 1, 50), need(S2, 2, 150)]
+    // A card and another computer's row cross by their own paths: neither is posted nor refused.
+    const others = [need('0a1b2c3d', 0, 150, { kind: 'card', act: 'v' }), need('r0a1b2c3d', 0, 150, { kind: 'card', act: 'v' })]
+    const rows = [...others, need(S1, 1, 50), need(S2, 2, 150)]
     const first = out.changed(rows)
     expect(told(first)).toEqual({ post: [rowCard(S1, false), rowCard(S2, true)], close: [], all: true })
+    expect(refused).toEqual([])
     out.answered(first.seq, [], true)
     const next = out.changed([...rows, need(S3, 3, 160)])
     expect(told(next)).toEqual({ post: [rowCard(S3, true)], close: [], all: false })
@@ -586,7 +591,9 @@ describe('RowsOut', () => {
     const first = out.changed(rows.slice(0, 40))
     out.answered(first.seq, [], true)
     expect(out.changed(rows.slice(40)).post.every(({ sound }) => sound)).toBe(true)
-    expect(out.changed(rows.slice(0, 2)).post).toEqual([rowCard(sid(0), true), rowCard(sid(1), false)])
+    // One at a time: sid(0) told again would itself push sid(1), then the oldest, out.
+    expect(out.changed(rows.slice(1, 2)).post).toEqual([rowCard(sid(1), false)])
+    expect(out.changed(rows.slice(0, 1)).post).toEqual([rowCard(sid(0), true)])
   })
 
   it('leaves out a row the wire would refuse, told once while it stays out, and posts the rest', () => {
