@@ -381,7 +381,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 10100);
+  tester.view.physicalSize = const Size(760, 10500);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
