@@ -1341,6 +1341,17 @@ describe('owner authority and read-only observation', () => {
         expect(openLines()).toEqual([])
       })
 
+      // Share hands a guest only cursors of 1-256 characters (chat.ts): any other is none it handed.
+      it('answers a read whose before is no cursor an empty page, and asks the daemon nothing', async () => {
+        add('c1')
+        await invite()
+        add('c2', 'c3')
+        const ken = await connect()
+        asked.length = 0
+        for (const before of [5, '', 'x'.repeat(257), null]) expect(await chatRead(ken, { before })).toEqual([EMPTY])
+        expect(asked).toEqual([])
+      })
+
       // Whether a later session shows from its start is laterSessions.ts's to say, asked of the agent's own row.
       it('reads a session the agent moved to after the mark live-only: none of the turns it held as the window opened', async () => {
         add('c1')
