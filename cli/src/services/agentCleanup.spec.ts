@@ -851,6 +851,22 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     ])
   })
 
+  it('takes an answer as closed by once its first try could close by it, the core blind only at a retry (#5693)', async () => {
+    started(50, 'lead', 'kid1')
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> =>
+      ({ stopped: [{ agentId: 'lead', at: 100 }] }))
+    // The core says which harnesses live for the start's ask and the first try, then no more.
+    let refreshes = 0
+    const t = setup([far('kid1')], {}, { ask, refresh: async () => ++refreshes <= 2, refuse: { kid1: { error: 'CLOSE_FAILED' } } })
+    await t.cleanup.onCoreReady()
+    t.tick()!()
+    await settle()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    expect(t.waited).toEqual([CASCADE_RETRY_MS])
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(lines(t.log)).toEqual(['[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped'])
+  })
+
   it('a later file read of a starter the ask closed for closes nothing again', async () => {
     const STOP = NOW - 10 * MIN
     started(STOP - 5 * MIN, 'lead', 'kid1')
