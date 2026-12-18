@@ -37,6 +37,9 @@ class _Daemon extends WsConn {
   children = (_, _) async => _counted(0);
   Map<String, dynamic> keep = {'notKept': <Object>[]};
 
+  /// What `agent_close`'s inspect says the harness is doing.
+  String activity = 'idle';
+
   @override
   Future<Map<String, dynamic>> request(
     String type, {
@@ -50,7 +53,7 @@ class _Daemon extends WsConn {
           : keep;
     }
     if (type != 'agent_close') return {};
-    if (payload['mode'] == 'inspect') return {'activity': 'idle'};
+    if (payload['mode'] == 'inspect') return {'activity': activity};
     await app.handleEventForTest(machineId, {
       'type': 'agent_deleted',
       'payload': {'agentId': payload['agentId']},
@@ -236,6 +239,37 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'Only, then a working session\'s Cancel: the pane stays, and no line says what closed',
+    (tester) async {
+      daemon
+        ..activity = 'working'
+        ..children = ((_, _) async => _counted(2))
+        ..keep = {
+          'notKept': [
+            {'machineId': 'm2', 'name': 'Mac Studio'},
+          ],
+        };
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      unawaited(app.requestClosePane(pane.id));
+      await tester.pumpAndSettle();
+      await tester.tap(_button('Only Work a0'));
+      await tester.pumpAndSettle();
+      // The session close's own review: Cancel keeps it running.
+      expect(_button('Stop'), findsOneWidget);
+      await tester.tap(_button('Cancel'));
+      await tester.pumpAndSettle();
+      expect(app.panes, [pane]);
+      expect(running('a0'), isTrue);
+      expect(
+        find.text('Mac Studio did not keep them: they close with Work a0.'),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 
   testWidgets('Cancel: nothing closed, nothing kept, the pane stays', (
     tester,
