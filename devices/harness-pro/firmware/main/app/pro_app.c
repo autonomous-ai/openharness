@@ -176,6 +176,7 @@ static void voice_abort(void);
 static void voice_reached(const char *agent);
 static bool clarify_effect(const char *agent, const char *row);
 static bool pick_effect(const char *row, const char *key);
+static bool ask_effect(const char *agent, const char *ask);
 static void send_library(uint32_t request, int offset);
 
 // Diego's glass rule (2026-12-16, #5553): a change starts the lit glass's 10 minutes to the rest screen again
@@ -221,6 +222,7 @@ static bool perform(const pod_out_t *o)
     // One that does not go changes nothing more than the notice: the row stays gone on this Pro until the next frame.
     case POD_FX_NEEDS_IGNORE: return pro_cable_needs_ignore(o->row);
     case POD_FX_NEEDS_PICK: return pick_effect(o->row, o->agent);
+    case POD_FX_ASK: return ask_effect(o->agent, o->row);
     case POD_FX_NONE: break;
     }
     return true;
@@ -244,6 +246,9 @@ static void leave(void)
     // Whole texts to ask (needs.text), their retry included: taken at every leave, the tick's too, so it runs while the glass sleeps.
     char asks[2][16];
     const int ask_n = pod_ui_take_text_asks(&s_pod, ms(), asks);
+    // Whether a voice is open, for the pet's hold (pod_ui_voice_out). Read at every entry's end, so the voice's own
+    // begin, result, abort and link drop tell it at once, and a close pro_voice made alone (its 65 s wait) by the tick's.
+    if (pod_ui_voice_out(&s_pod, pro_voice_open())) change();
     pro_app_unlock();
     bool sent = true;
     for (int i = 0; i < n; i++) sent &= perform(&q[i]);
@@ -282,6 +287,7 @@ void pro_app_link(bool up, const char *machine)
     (void)machine;
     if (!up) pro_voice_link_lost();   // the cable is dead: end the recording without telling the daemon (P7)
     pro_app_lock();
+    const uint32_t asks_failed = s_pod.asks_failed;
     if (!up) {
         // A drop clears everything the daemon told us: no busy agent outlives its link (owner decision 1), a sweep
         // is abandoned and the next link starts it again from offset 0.
@@ -318,8 +324,10 @@ void pro_app_link(bool up, const char *machine)
         settle(fx);
         if (s_updated[0]) show_updated();   // the first screen the new image shows with a cable (owner, 2026-10-11): "Updated to X.Y.Z", 3 s
     }
+    const bool ask_lost = s_pod.asks_failed != asks_failed;   // the drop forgot the ask out (pod_ui_link)
     change();
     leave();
+    if (ask_lost) ESP_LOGW(TAG, "ask: failed (link)");
 }
 
 // The unplug took the request in flight and pro_cable drops the page the daemon sends unasked, so a turn that ended
@@ -752,6 +760,44 @@ void pro_app_clarify_result(const char *id, const char *request, bool ok, const 
     leave();
 }
 
+// ---- the two asks (#5643) ------------------------------------------------------------------------------
+
+void pro_app_asks_on(bool on)
+{
+    pro_app_lock();
+    pod_ui_asks_on(&s_pod, on);
+    settle((pod_out_t){0});
+    leave();
+}
+
+// The ask's answer: the daemon's, or `why` it failed here. One that fails (the glue counts it, as the ask out's) logs a
+// line with no id, after the lock.
+static void ask_answer(const char *agent, const char *ask, bool ok, const char *why)
+{
+    pro_app_lock();
+    const uint32_t failed = s_pod.asks_failed;
+    settle(pod_ui_ask_done(&s_pod, agent, ask, ok, ms()));
+    const bool fails = s_pod.asks_failed != failed;
+    leave();
+    if (fails) ESP_LOGW(TAG, "ask: failed (%s)", why);
+}
+
+void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ask_answer(agent, ask, ok, "refused"); }
+
+// The pet's ask, after the lock that took its tap: counted once the cable took it. One that does not go is answered as
+// a refusal: its sending screen goes and "Not sent" says so, its own words, so leave() adds none.
+static bool ask_effect(const char *agent, const char *ask)
+{
+    if (!pro_cable_ask(agent, ask)) {
+        ask_answer(agent, ask, false, "not sent");
+        return true;
+    }
+    pro_app_lock();
+    pod_ui_ask_went(&s_pod, ask);
+    pro_app_unlock();
+    return true;
+}
+
 // ---- the wall clock ---------------------------------------------------------------------------------
 
 void pro_app_wall(uint32_t epoch_s, int offset_min)
@@ -839,7 +885,8 @@ void pro_app_voice_result(int kind, const char *text)
     s_result_arriving = false;   // cleared in the same lock that applies the result: no path out of here leaves it set
     const uint32_t now = ms();
     const bool reply = pod_ui_replying(&s_pod);
-    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page.
+    // A card's Reply ends on the card: reached, its agent's screen (no Working of Talk's); else back on its page. No
+    // ask's screen can be up: the pet takes no hold while a voice is out (pod_ui_voice_out).
     if (reply && kind == PRO_VOICE_OK) (void)pod_ui_reply_reached(&s_pod, text ? text : "", now);
     else if (reply) pod_ui_reply_over(&s_pod, text, now);
     // An error leaves the voice screen; a sent clip stays on it, sending, until its turn speaks.
@@ -1032,6 +1079,7 @@ bool pro_app_sleep(pro_sleep_t why)
             pod_ui_rest_end(&s_pod);
             change();
         }
+        if (pod_ui_asks_close(&s_pod)) change();   // the pet's asks close with the glass
     }
     pro_app_unlock();
     if (dark && s_renderer) xTaskNotifyGive(s_renderer);
@@ -1093,6 +1141,8 @@ void pro_app_field_measures(field_measures_t *out)
     memcpy(wakes, s_wakes, sizeof wakes);
     memcpy(sleeps, s_sleeps, sizeof sleeps);
     const uint32_t deferred = s_deferred, rests = s_rests;
+    const uint32_t asks_status = s_pod.asks_status, asks_needs = s_pod.asks_needs, asks_failed = s_pod.asks_failed,
+                   asks_closed = s_pod.asks_closed;
     pro_app_unlock();
     *out = (field_measures_t){
         .lock_wait_max_us = meter_take(&s_lock_wait),
@@ -1111,6 +1161,10 @@ void pro_app_field_measures(field_measures_t *out)
         .sleeps_locked = sleeps[PRO_SLEEP_LOCKED],
         .sleeps_deferred = deferred,
         .rests = rests,
+        .asks_status = asks_status,
+        .asks_needs = asks_needs,
+        .asks_failed = asks_failed,
+        .asks_closed = asks_closed,
     };
 }
 
@@ -1262,7 +1316,9 @@ void pro_app_tick(void)
         s_wakeq = true;
         change();
     }
+    const uint32_t asks_failed = s_pod.asks_failed;
     if (!pro_app_asleep() && pod_ui_clock_tick(&s_pod, now)) change();
+    const bool unheard = s_pod.asks_failed != asks_failed;   // the ask's answer time ran out (pod_ui_clock_tick)
     // R15: the library sweep (pod_glue.h). The request is pinned by its id; a request nobody answered is retried
     // after 3 s, one that could not be sent after 1 s.
     if (s_linked && pro_cable_library_supported()) {
@@ -1279,6 +1335,7 @@ void pro_app_tick(void)
         }
     }
     leave();
+    if (unheard) ESP_LOGW(TAG, "ask: failed (no answer)");
     if (orphan) voice_abort();
 }
 
@@ -1522,6 +1579,7 @@ void pro_app_start(void)
     s_lock = xSemaphoreCreateRecursiveMutex();
     assert(s_lock);
     pod_ui_init(&s_pod);
+    s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     s_dirty = true;
     pro_frame_init();
     pro_display_set_brightness(config_load_brightness());
@@ -1635,6 +1693,7 @@ void pro_app_test_reset(void)
     atomic_store(&s_wake_pending, false);
     if (!s_lock) s_lock = xSemaphoreCreateRecursiveMutex();
     pod_ui_init(&s_pod);
+    s_pod.voice_refusal = pro_app_voice_block_reason;   // the pet's hold follows the voice gate (#5643)
     memset(s_info, 0, sizeof s_info);
     memset(s_busy, 0, sizeof s_busy);
     memset(s_quest, 0, sizeof s_quest);

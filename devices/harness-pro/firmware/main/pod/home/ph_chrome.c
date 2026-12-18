@@ -51,8 +51,8 @@ pod_scene_t ph_room_scene(const pod_model_t *m, const pod_agent_t *a)
 
 enum { NAME_MAX_W = 640 };
 
-// A title centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at NAME_MAX_W.
-void ph_title(ht_scene_t *s, const char *t, int cy)
+// A title in rgb centred on x = 360 and on y = cy (the room's name), cut with an ellipsis at NAME_MAX_W.
+static void title(ht_scene_t *s, const char *t, int cy, unsigned rgb)
 {
     char buf[sizeof((pod_agent_t *)0)->name + 4];
     snprintf(buf, sizeof buf, "%s", t);
@@ -66,13 +66,15 @@ void ph_title(ht_scene_t *s, const char *t, int cy)
         } while (len > 0 && ht_pro_width(f, buf) > NAME_MAX_W);
     }
     int w = ht_pro_width(f, buf);
-    ph_text(s, (POD_W - w) / 2, cy, w + 2, f, PH_ROOM_INK, buf);
+    ph_text(s, (POD_W - w) / 2, cy, w + 2, f, rgb, buf);
 }
+void ph_title(ht_scene_t *s, const char *t, int cy) { title(s, t, cy, PH_ROOM_INK); }
 
 void ph_room_chrome(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m, const pod_agent_t *a)
 {
     f->scene->background = C(PH_AGENT_BG);
-    ph_title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY);
+    const unsigned ink = f->asks >= POD_ASKS_OPEN ? ph_mix(PH_ROOM_INK, PH_AGENT_BG, PH_ASKS_DIM) : PH_ROOM_INK;   // behind the open asks
+    title(f->scene, a->name, ph_band_count(nav, m, NULL) > 0 ? PH_NAME_CY_BAND : PH_NAME_CY, ink);
 }
 
 // ---- The Needs you band ------------------------------------------------------------------------------------------------------
@@ -113,13 +115,15 @@ void ph_band(pod_out_frame_t *f, const pod_nav_t *nav, const pod_model_t *m)
     const int n = ph_band_count(nav, m, &first);
     if (n <= 0) return;
     ht_scene_t *s = f->scene;
-    const uint16_t fill = C(PH_LETTER_BADGE);
+    const unsigned keep = f->asks >= POD_ASKS_OPEN ? PH_ASKS_DIM : 100;   // behind the open asks, of each colour over the room's ground
+    const unsigned ink = ph_mix(PH_LETTER_INK, PH_AGENT_BG, keep);
+    const uint16_t fill = C(ph_mix(PH_LETTER_BADGE, PH_AGENT_BG, keep));
     ht_pro_rect_aa(s, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H, PH_BAND_H / 2, fill);
     ht_pro_rect(s, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H / 2, 0, fill);   // squares the top corners: the band hangs from the edge
     char t[24];
     snprintf(t, sizeof t, "Needs you \xc2\xb7 %d", n);
     const int tw = ht_pro_width(&ph_sb_22, t), x = (POD_W - (tw + CHEV_GAP + CHEV_W)) / 2;
-    text(s, x, BAND_CY, tw + 2, &ph_sb_22, PH_LETTER_INK, t);
-    chevron(s, x + tw + CHEV_GAP, BAND_CY - CHEV_H / 2, C(PH_LETTER_INK));
+    text(s, x, BAND_CY, tw + 2, &ph_sb_22, ink, t);
+    chevron(s, x + tw + CHEV_GAP, BAND_CY - CHEV_H / 2, C(ink));
     pod_hit_add_id(f, PH_BAND_X, 0, PH_BAND_W, PH_BAND_H, POD_A_NEED_BAND, n, m->needs.row[first].id);
 }
