@@ -51,7 +51,8 @@ a cut title still reads.
   `SessionStart` `clear`, as Claude Code's plan approval.
 - The safety stops are answered on the computer: no row is a one-session allow or a decline. A rewrite forks the chat
   into one Harness does not follow, Daybreak is a lasting setting, and the findings' override acknowledges a safety
-  finding. `app/safety_recourse.rs` and `app/misalignment_policy.rs` draw nothing.
+  finding. `app/safety_recourse.rs` draws nothing. `app/misalignment_policy.rs` opens only what the person opens from
+  the stop (`open_misalignment_review`: its confirmation and the `What we detected` pager), so it is no wait.
 - The recourse reads by two of its own lines (its title, `Enable Daybreak`, `Give feedback`) or by its shape: the title,
   then only numbered rows, then `enter select · esc back` last. The server writes its other rows, so a recourse cut to
   one line of its own reads nothing.

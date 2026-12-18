@@ -190,7 +190,9 @@ export const CODEX_SCREENS: readonly Screen[] = [
   {
     id: 'misalignment',
     since: '0.174.0',
-    // app/misalignment_policy.rs draws nothing: it sends the picker chatwidget/misalignment_policy.rs builds.
+    // app/misalignment_policy.rs opens only what the person opens from the stop (open_misalignment_review: its
+    // confirmation and the `What we detected` pager), no wait; the stop is the picker chatwidget/misalignment_policy.rs
+    // builds.
     sources: ['select:chatwidget/misalignment_policy.rs'],
     outcome: { read: 'safety', captures: [...sized('misalignment-stopped'), ...sized('misalignment-paused')] },
   },
