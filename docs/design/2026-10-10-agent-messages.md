@@ -277,8 +277,12 @@ not come from the computer it names.`; the same holds for a file's chunks, keys,
 `starter_stopped`, `children_live`, `keep_children { from }` and `handed` from another computer; `children_live` and
 `keep_children { from }` are refused from a pane here too (`REMOTE_ONLY`). Closing an agent that started harnesses
 (#5704) adds two requests for the person's own CLI, windows and phone, taken as every request is from whatever may
-control this computer: any process on it counts, an agent's pane here among them, and a device, an observer or a guest
-is refused (`OWNER_REQUIRED`): `children`, how many live harnesses the agents started here and on each other computer,
+control this computer: any process on it counts, an agent's pane here among them, and a device or an observer is
+refused (`OWNER_REQUIRED`). A guest's never reaches the service: the core's guest policy refuses every `agent_messages`
+of a guest with `GUEST_NOT_ALLOWED` (`core/guestPolicy.ts`), and the clients read exactly that code as nothing to count,
+so a guest's close goes as before, with no warning. That is safe: a guest may close only a harness it started, and that
+harness runs as the guest's own user with no Harness token, so it starts no harnesses. The two requests are
+`children`, how many live harnesses the agents started here and on each other computer,
 less those the same close closes (`closing`, 128 at most: a tab's on the Desktop, the agent alone on the phone and the
 CLI), which no computer is asked about, and `keep_children`, Only's keep or, with `keep: false`, Close all's drop. A
 message between two tabs is logged under each end's tabs, marked `to <tab>` or `from <tab>`, never twice in one tab,

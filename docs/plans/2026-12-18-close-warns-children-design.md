@@ -120,10 +120,19 @@ listed as not asked (or that refused `keep`) is named in one line ("Mac Studio d
 it is back, unless you keep them there.").
 
 Children never close without a warning (Ken, 2026-12-18). When the parent's computer cannot answer `children`
-(`MESSAGES_UNAVAILABLE`, no answer within the clients' 15 s, any error but `UNKNOWN_ACTION`), the warning still opens,
-with no count: `Could not check what it started.` and the same three choices. Only a parent's computer that answers
-`UNKNOWN_ACTION` (a CLI too old to know the ask, so it has no keep either) closes as today; the apps log that case by
-kind, and the PR says so. "Only" whose keep fails on the parent's own computer closes nothing, and the person is told.
+(`MESSAGES_UNAVAILABLE`, no answer within the clients' 15 s, any error but `UNKNOWN_ACTION` and `GUEST_NOT_ALLOWED`),
+the warning still opens, with no count: `Could not check what it started.` and the same three choices. Only a parent's
+computer that answers `UNKNOWN_ACTION` (a CLI too old to know the ask, so it has no keep either) closes as today; the
+apps log that case by kind, and the PR says so. "Only" whose keep fails on the parent's own computer closes nothing, and
+the person is told.
+
+A guest on a computer shared with them never meets the warning (the leader, 2026-12-18: no core change). The core's
+guest policy refuses every `agent_messages` of a guest with `GUEST_NOT_ALLOWED` before the messages service hears it
+(`core/guestPolicy.ts`), and the Desktop, the phone and `harness close --machine` read exactly that code as nothing to
+count: no warning, and the close goes as before. Any other refusal still warns. That is safe: a guest may close, stop
+or delete only a harness it started (`agent_close` and `agent_delete` of another are `NOT_YOUR_HARNESS`, `agent_purge`
+is `GUEST_NOT_ALLOWED`), and that harness runs as the guest's own user with no Harness token, so it starts no
+harnesses: there is nothing to count.
 
 ### The Desktop
 
@@ -153,7 +162,8 @@ the Desktop, the choice stands for Stop's confirmation, and Delete's follows the
 
 `harness close <name>` (and `--machine`):
 - reads the counts with `children` (here or on that computer), the harness alone as `closing`;
-- none: closes as today; `UNKNOWN_ACTION` (that computer's CLI is too old): closes as today too;
+- none: closes as today; `UNKNOWN_ACTION` (that computer's CLI is too old) or `GUEST_NOT_ALLOWED` (a guest's, on a
+  computer shared with them): closes as today too;
 - the ask fails or times out: as with children, with `Could not check what it started.` in place of the counts;
 - the person on a terminal (stdin and stdout TTY): asks `Close all, only <name>, or cancel? [a/o/c]`; `c` or anything
   else closes nothing, exit 0;

@@ -409,10 +409,10 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     kept` (or `all`) once a choice, `[agent-cleanup] kept 3 as the person's` for a cascade that kept some,
     `[agent-cleanup] could not forget which harnesses the person kept: <kind>` for one that kept them but could not
     take the entries it used out of the kept file (they lapse within 24 hours), and `[agent-cleanup] could not read
-    which harnesses the person kept; closed none` once, for one that could not read the kept file at any of its tries;
+    which harnesses the person kept; closed none` once, for one whose last try could not read the kept file;
     the apps log `children: all`, `only` or `cancel` once a warning, and `children ask: <kind>`
-    (`old`, `unavailable`, `timeout`, `error`) for an ask that failed. `harness close` keeps no log: the person sees its
-    outcome.
+    (`old`, `guest`, `unavailable`, `timeout`, `error`) for an ask that failed. `harness close` keeps no log: the person
+    sees its outcome.
   - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
     Claude Code and Codex harnesses close by the idle rule below, the others stay until the person closes them, as no
     component outside the core hears its relay come back. A stop dropped because 128 already waited for its computer
