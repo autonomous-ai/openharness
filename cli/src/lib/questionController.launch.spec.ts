@@ -196,27 +196,89 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
-    // A device that joins through the backend (a Wi-Fi device's hello, core/main.ts onCommanderJoin) is told what is open
-    // only by reset: past the cap, the held dialog is told it again from what is held, with no read. A window that comes
-    // is handed it as it attaches (core/questions.ts openQuestionFrames), so clientCame tells nothing.
-    it('a dialog held past its cap is read no more when a device joins or a window comes, and is told again to the device', async () => {
-      const t = launching('claude')
-      const t0 = Date.now()
-      t.state.screen = CLAUDE_TRUST_PROMPT
-      t.watcher.readLaunch(t.row)
-      await t.advance(90 * MINUTE)
-      const read = t.reads.length
-      t.watcher.reset()
-      await t.advance(60 * MINUTE)
-      t.watcher.reset()
-      t.watcher.clientCame()
-      await t.advance(60 * MINUTE)
-      expect(t.reads).toHaveLength(read)
-      expect(afterCap(t.reads, t0)).toEqual([])
-      const told = ['dialog', dialogRequestId('a1', 'trust'), 'a1|trust']
-      expect(t.calls).toEqual([told, told, told])
-      expect(t.ended()).toEqual([`[question] a1 launch read ended · cap · reads=${read}`])
-      expect(vi.getTimerCount()).toBe(0)
+    // Past the cap nothing reads a held dialog on a clock, so its close was never seen: a screen skipped in the pane with
+    // no prompt yet (Codex's update) kept Needs you on until the bind or its row went (finding N2). Each join gives it one
+    // read instead: a client's coming, a device's join, an answer from a client. No clock, and none for nothing held.
+    describe('a dialog held past its cap gets one read a join', () => {
+      const D = dialogRequestId('a1', 'trust')
+      const told = ['dialog', D, 'a1|trust']
+      /** Claude Code at its trust screen from its launch, held past the cap with its slow reads spent. */
+      const heldPastCap = async () => {
+        const t = launching('claude')
+        t.state.screen = CLAUDE_TRUST_PROMPT
+        t.watcher.readLaunch(t.row)
+        await t.advance(90 * MINUTE)
+        return t
+      }
+
+      it('its screen gone, a client that comes gives it one read, and it closes once', async () => {
+        const t = await heldPastCap()
+        const read = t.reads.length
+        t.state.screen = NONE
+        t.watcher.clientCame()
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read + 1)
+        expect(t.calls).toEqual([told, ['gone', D, 'a1']])
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      // A device that joins through the backend (a Wi-Fi device's hello, core/main.ts onCommanderJoin) is told what is
+      // open only by reset: it is told the held dialog from what is held, under the id it rang with, and the read finds
+      // it as held, so nothing changes.
+      it('its screen still there, a device that joins gives it one read: told again under the same id, no new ring', async () => {
+        const t = await heldPastCap()
+        const read = t.reads.length
+        t.watcher.reset()
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read + 1)
+        expect(t.calls).toEqual([told, told])
+        expect(t.ended()).toEqual([`[question] a1 launch read ended · cap · reads=${read}`])
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('many joins in a row: one read each, and no clock left running', async () => {
+        const t = await heldPastCap()
+        const read = t.reads.length
+        for (let join = 0; join < 6; join++) {
+          if (join % 2) t.watcher.reset()
+          else t.watcher.clientCame()
+          await t.advance(POLL_MS * 4)
+          expect(t.reads).toHaveLength(read + join + 1)
+          expect(vi.getTimerCount()).toBe(0)
+        }
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read + 6)
+        expect(t.calls).toEqual([told, told, told, told])
+      })
+
+      it('an approval answered from a client past its cap gets one read, so its close is seen', async () => {
+        const t = launching('claude')
+        t.state.screen = APPROVAL
+        t.watcher.readLaunch(t.row)
+        await t.advance(90 * MINUTE)
+        const [asked] = t.calls.filter(([what]) => what === 'question').map(([, id]) => id)
+        const read = t.reads.length
+        t.state.screen = NONE
+        t.watcher.noteAnswered('a1', asked)
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read + 1)
+        expect(t.calls).toEqual([['question', asked], ['gone', asked, 'a1']])
+        expect(vi.getTimerCount()).toBe(0)
+      })
+
+      it('nothing held past its cap: a join reads nothing', async () => {
+        const t = launching('codex')
+        t.watcher.readLaunch(t.row)
+        await t.advance(3 * 60 * MINUTE)
+        const read = t.reads.length
+        t.watcher.clientCame()
+        t.watcher.reset()
+        t.watcher.noteAnswered('a1', '')
+        await t.advance(60 * MINUTE)
+        expect(t.reads).toHaveLength(read)
+        expect(t.calls).toEqual([])
+        expect(vi.getTimerCount()).toBe(0)
+      })
     })
 
     it('a dialog drawn late in its launch read is read slowly up to its cap, not past it', async () => {
