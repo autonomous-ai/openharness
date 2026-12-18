@@ -24,7 +24,7 @@ import { processStartTicks } from './processLiveness.js'
 import { nativeProcessImages } from './nativeProcessImages.js'
 import { patientExec } from './patientExec.js'
 import { probeExecFile } from './offThreadExec.js'
-import { processIdentityOf, sameProcessIdentity } from './terminalRuntime.js'
+import { processIdentityKey, processIdentityOf, sameProcessIdentity } from './terminalRuntime.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
 // Every `ps` call here: a held event loop must not turn a timeout into an empty answer
@@ -612,25 +612,117 @@ async function darwinProcessImages(rows: readonly ProcessRow[]): Promise<{
   return { images, stale }
 }
 
+/** What enrichment learns of a process's files: its image, and the file of the script it runs. */
+type ImageFacts = Pick<ProcessRow, 'imagePath' | 'imageFileKey' | 'entrypointFileKey'>
+
+/** How a process matches each engine, in the caller's order, and whether it is an unresolved `agent`. */
+export interface ProcessMatches {
+  scores: readonly number[]
+  ambiguous: boolean
+}
+
+/** What a pass reads of an engine process's own state: its profile home, its store's home, its namespace. */
+export interface ProcessHomes {
+  codexHome?: string | null
+  hermesHome?: string | null
+  sandbox?: { cwd: string; hostCwd: string } | 'unseen'
+}
+
+/** Everything a row says of the process it is: one that differs in any of it is another process, whatever its pid. */
+const stampOf = (row: ProcessRow) => JSON.stringify([row.pid, row.startMarker, row.startTicks ?? null, row.executable,
+  row.commandPath ?? null, row.args, row.nativeArgv ?? null])
+
+/**
+ * What discovery learned of each process in the panes, kept while it runs. Every pass read each pane process's
+ * image and entry point again, scored it against every engine and asked its profile home, though none of it
+ * changes while the process runs: at 128 harnesses that was most of an idle core's discovery work (#5674, profiled
+ * 2026-12-18: realpath and stat 139 ms, engine matching 150 ms, profile homes 30 ms a minute).
+ *
+ * Kept by the whole stamp, never the pid alone (exec and pid reuse keep a pid), and by the engine commands'
+ * fingerprint (`generation`): an engine updated on disk is a new generation, and every process is read again. The
+ * caller prunes it to the processes its pass selected, so it holds at most one entry a pane process.
+ */
+export function createProcessFacts() {
+  let fingerprint: string | undefined
+  const kept = new Map<number, { stamp: string; image?: ImageFacts; match?: { evidence: string; value: ProcessMatches } }>()
+  const homes = new Map<number, { key: string; values: ProcessHomes }>()
+  const entry = (row: ProcessRow) => {
+    const stamp = stampOf(row)
+    let fact = kept.get(row.pid)
+    if (fact?.stamp !== stamp) kept.set(row.pid, fact = { stamp })
+    return fact
+  }
+  return {
+    /** The engine commands' fingerprint this pass matches against; another one drops every fact. */
+    generation(next: string): void {
+      if (next === fingerprint) return
+      fingerprint = next
+      kept.clear()
+      homes.clear()
+    },
+    /** Forgets every process but [selected]'s: one gone from the panes is never asked of again. */
+    prune(selected: ReadonlySet<number>): void {
+      for (const pid of kept.keys()) if (!selected.has(pid)) kept.delete(pid)
+      for (const pid of homes.keys()) if (!selected.has(pid)) homes.delete(pid)
+    },
+    image(row: ProcessRow): ImageFacts | undefined {
+      const fact = kept.get(row.pid)
+      return fact?.stamp === stampOf(row) ? fact.image : undefined
+    },
+    keepImage(row: ProcessRow, image: ImageFacts): void {
+      entry(row).image = image
+    },
+    /** [compute]'s answer for [row], kept while the process and the file keys it was scored with are the same. */
+    matches(row: ProcessRow, compute: () => ProcessMatches): ProcessMatches {
+      const fact = entry(row)
+      // A pass whose image read failed scored the process without its file key: a later one that read it scores again.
+      const evidence = `${row.imageFileKey ?? ''}\0${row.entrypointFileKey ?? ''}`
+      if (fact.match?.evidence !== evidence) fact.match = { evidence, value: compute() }
+      return fact.match.value
+    },
+    /** [probe]'s answer for [engine]'s process, kept once it is known; undefined (not known yet) is asked again. */
+    async home<K extends keyof ProcessHomes>(engine: string, identity: ProcessIdentity, name: K,
+      probe: () => Promise<ProcessHomes[K]>): Promise<ProcessHomes[K]> {
+      const key = processIdentityKey(engine, identity)
+      let held = homes.get(identity.pid)
+      if (held?.key !== key) homes.set(identity.pid, held = { key, values: {} })
+      if (held.values[name] !== undefined) return held.values[name]
+      const value = await probe()
+      if (value !== undefined) held.values[name] = value
+      return value
+    },
+  }
+}
+
+export type ProcessFacts = ReturnType<typeof createProcessFacts>
+
 /**
  * Attach executable-image and entrypoint identity to selected process rows.
  *
  * The rows argument is the whole process table used for memo pruning.
- * Only selectedPids are probed: terminal descendants or one saved PID during validation.
+ * Only selectedPids are probed: terminal descendants or one saved PID during validation. With [facts], a process
+ * they know is not read again, and what is read of the others is kept there.
  */
 export async function enrichProcessRows(
   rows: ProcessRow[],
   selectedPids: ReadonlySet<number> = new Set(rows.map((row) => row.pid)),
+  facts?: ProcessFacts,
 ): Promise<ProcessRow[]> {
   const candidates = rows.filter((row) => selectedPids.has(row.pid))
   // Prune the full table so one-pane lookups keep other panes' memo (18 ms/pass, 2026-10-06).
   if (platform() === 'darwin') deletedImages.prune(rows)
   if (!candidates.length) return rows
+  const known = new Map<number, ImageFacts>()
+  const unknown = candidates.filter((row) => {
+    const image = facts?.image(row)
+    if (image) known.set(row.pid, image)
+    return !image
+  })
   const imagePaths = new Map<number, string>()
   const imageIdentities = new Map<number, ReturnType<typeof executableFileIdentity>>()
   let stale = new Set<number>()
   if (platform() === 'linux') {
-    await Promise.all(candidates.map(async (row) => {
+    await Promise.all(unknown.map(async (row) => {
       const procImage = `/proc/${row.pid}/exe`
       const path = await readlink(procImage).catch(() => null)
       if (path) {
@@ -641,28 +733,34 @@ export async function enrichProcessRows(
       }
     }))
   } else if (platform() === 'darwin') {
-    const result = await darwinProcessImages(candidates)
+    const result = await darwinProcessImages(unknown)
     stale = result.stale
     for (const [pid, path] of result.images) {
       imagePaths.set(pid, path)
       imageIdentities.set(pid, executableFileIdentity(path.replace(/ \(deleted\)$/, '')))
     }
   }
+  // Windows reads no image: the entry point is all there is to keep.
+  const readsImages = platform() === 'linux' || platform() === 'darwin'
 
   return rows.filter(row => !stale.has(row.pid)).map((row) => {
     if (!selectedPids.has(row.pid)) return row
+    const kept = known.get(row.pid)
+    if (kept) return { ...row, ...kept }
     const imagePath = imagePaths.get(row.pid)
     const image = imageIdentities.get(row.pid) ?? null
     const entrypoint = processEntrypoint(row.args)
     const entrypointIdentity = entrypoint.includes('/') || entrypoint.includes('\\')
       ? executableFileIdentity(entrypoint)
       : null
-    return {
-      ...row,
+    const read: ImageFacts = {
       ...(imagePath && { imagePath }),
       ...(image && { imageFileKey: image.fileKey }),
       ...(entrypointIdentity && { entrypointFileKey: entrypointIdentity.fileKey }),
     }
+    // An image not read this pass (the helper and lsof both failed) is asked again next pass.
+    if (facts && (imagePath || !readsImages)) facts.keepImage(row, read)
+    return { ...row, ...read }
   })
 }
 
