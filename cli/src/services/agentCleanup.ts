@@ -9,7 +9,8 @@
  *   agents does, once the stop is done (`CoreApi.agents.follow`, `stopped`), held for it while its process is down. Each
  *   other computer of the person's it started harnesses on is told the stop, and closes them by its own record (#5693):
  *   here, a stop another computer told is in `<data>/agent-cleanup-starters.json` (lib/starterStops.ts), and what that
- *   starter started here before it closes the same way.
+ *   starter started here before it closes the same way. A computer that was off or out of reach then heard no stop: as
+ *   its cleanup starts, it asks each starter's computer once which of them stopped (`starters_live`).
  * - **When idle.** A harness another agent started that has sat `IDLE_CLOSE_MS` after its last answer is closed, once
  *   its screen says it is idle (`idle`): never one that works, waits for the person or holds a draft. Looked at every
  *   `LOOK_EVERY_MS`, by when its conversation last moved (`CoreApi.agents.lastActivity`), so a look costs no screen
@@ -37,7 +38,7 @@ import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
-import { ensureStarterStops, readStarterStops, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
+import { ensureStarterStops, readStarterStops, starterStopOf, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 import { messagesRpc, RefusedError } from '../messages/rpc.js'
 import { watchSettingFile } from '../messages/settingWatch.js'
 import { removeSwarmLeftovers } from './swarmLeftovers.js'
@@ -64,6 +65,10 @@ export const ACROSS_MS = 10_000
 /** How long a computer found out of reach is skipped by every stop: its harnesses get the restart check. A tab of 128
  *  agents closing at once would otherwise wait 10 s a stop on a computer that is off (the leader, 2026-12-18). */
 export const SKIP_AWAY_MS = 60_000
+/** As the cleanup starts, this many computers are asked which of their starters stopped, those of the newest lines, one
+ *  at a time, each waited for ACROSS_MS; and of each, this many starters, the newest: what `starters_live` reads. */
+export const START_ASK_COMPUTERS_MAX = 16
+export const START_ASK_IDS_MAX = 64
 /** The stops another computer told that are remembered as handled, the newest: the starters file's 64, and the start's
  *  ask of 16 computers for 64 starters each. */
 export const HANDLED_MAX = 1_088
@@ -120,6 +125,9 @@ const starterKey = (starter: LedgerMember): string => `${starter.machineId}/${st
 
 /** How a request to another computer went. */
 type Reach = 'answered' | 'unreachable' | { refused: string }
+
+/** How a request to another computer that threw went: refused by its code, else not reached. */
+const reachOf = (error: unknown): Reach => (error instanceof RefusedError ? { refused: codeOrLength(error.code) } : 'unreachable')
 
 /** What did not go as asked, by kind: `; 1 out of reach; 1 refused UNKNOWN_ACTION` (refusals by code, in code order). */
 function unanswered(reaches: readonly Reach[]): string {
@@ -272,11 +280,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
         const answer = await ask(machineId, stop, ACROSS_MS)
         reaches.push(answer.heard === true ? 'answered' : { refused: 'INVALID_RESPONSE' })
       } catch (error) {
-        if (error instanceof RefusedError) reaches.push({ refused: codeOrLength(error.code) })
-        else {
-          reaches.push('unreachable')
-          away.set(machineId, now() + SKIP_AWAY_MS)
-        }
+        const reach = reachOf(error)
+        reaches.push(reach)
+        if (reach === 'unreachable') away.set(machineId, now() + SKIP_AWAY_MS)
       }
     }
     const told = reaches.filter((reach) => reach === 'answered').length
@@ -441,11 +447,56 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       unwatch()
     },
   }
-  /** Once, as the cleanup first reaches its core: what another computer told while it was down. A second call does nothing. */
+  /** As the cleanup starts: each computer a live harness here was started from is asked once which of those starters
+   *  stopped, as one that stopped while this computer was off or out of reach told it nothing. Only at a start, not when
+   *  the relay comes back without one: that event is the core's alone (docs/plans/2026-12-18-cross-computer-harness-design.md,
+   *  "When B comes back"). What it says stopped closes as a told stop does, at the time it gave. */
+  const askStarters = async (): Promise<void> => {
+    // The ledger first, as for a stop: a computer no starter on another ever started a harness on asks its core nothing.
+    const remote = new Ledger(ledgerPath(core.dataDir)).latestLines().filter((line) => line.by.machineId !== line.child.machineId)
+    if (!remote.length || !(await refresh())) return
+    const candidates = new Set(core.agents.live()
+      .filter((s) => s.startedBy === 'agent' && !s.parentAgentId && !joined.has(s.agentId)).map((s) => s.agentId))
+    // Each computer's starters, the newest line's first: the map keeps its computers in the order they came.
+    const starters = new Map<string, Set<string>>()
+    for (const line of remote.reverse()) {
+      if (!candidates.has(line.child.agentId)) continue
+      const ids = starters.get(line.by.machineId) ?? new Set<string>()
+      if (ids.size < START_ASK_IDS_MAX) ids.add(line.by.agentId)
+      starters.set(line.by.machineId, ids)
+    }
+    const computers = [...starters].slice(0, START_ASK_COMPUTERS_MAX)
+    if (!computers.length) return
+    const stops: StarterStop[] = []
+    const reaches: Reach[] = []
+    for (const [machineId, ids] of computers) {
+      try {
+        const answer = await ask(machineId, { action: 'starters_live', agentIds: [...ids] }, ACROSS_MS)
+        if (!Array.isArray(answer.stopped)) {
+          reaches.push({ refused: 'INVALID_RESPONSE' })
+          continue
+        }
+        reaches.push('answered')
+        for (const entry of answer.stopped) {
+          // Only a starter asked of that computer, once, at a time it gave: what it says of any other closes nothing.
+          const stop = typeof entry === 'object' ? starterStopOf({ ...entry, machineId }) : null
+          if (stop && ids.delete(stop.agentId)) stops.push(stop)
+        }
+      } catch (error) {
+        reaches.push(reachOf(error))
+      }
+    }
+    log(`[agent-cleanup] asked ${computers.length} other computer${computers.length === 1 ? '' : 's'} which starters stopped: ${stops.length} stopped${unanswered(reaches)}`)
+    await closeStoppedElsewhere(stops)
+  }
+  /** Once, as the cleanup first reaches its core: what another computer told while it was down, then what the starters'
+   *  computers say stopped meanwhile. A second call does nothing. */
   const onCoreReady = async (): Promise<void> => {
     if (ready) return
     ready = true
     await heard()
+    // Its callers do not wait for it: a rejection would end the process.
+    await askStarters().catch((error: unknown) => log(`[agent-cleanup] could not ask the starters' computers which stopped: ${errorKind(error)}`))
   }
   return { port, look, closeStartedBy, onCoreReady }
 }
