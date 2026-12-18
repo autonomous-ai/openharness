@@ -1978,21 +1978,40 @@ function adoptedHomes(engine, p) {
   return homes
 }
 
+/** Whether the sessions folder [root] holds [path] through a link to its home. The home is compared, not the sessions in it,
+ *  which two homes can share. */
+function heldThroughLink(root, path) {
+  const real = (folder) => { try { return realpathSync.native(folder) } catch { return null } }
+  const home = real(dirname(root))
+  for (let at = dirname(path); home && dirname(at) !== at; at = dirname(at)) {
+    if (basename(at) === basename(root) && real(dirname(at)) === home) return true
+  }
+  return false
+}
+
 /**
  * Which home [row]'s conversation is in, the [pending] one or the row's own, by the transcript its engine announced:
- * `registry.register()`'s rule, in the hook's words. A named home comes before the machine's default, and folders are
- * compared by their real paths, as Codex names a rollout by one while a row keeps the home as it was spelled.
- * `undefined`: neither holds it, or this Codex runs in another home than its transcript's.
+ * `registry.register()`'s rule (src/lib/engineHomes.ts homeHolding), in the hook's words. A path is first taken as it is
+ * written, a named home before the machine's default, then through links, as Codex names a rollout by its home's real path
+ * while a row keeps the home as it was spelled. `undefined`: neither holds it, or this Codex runs in another home than
+ * its transcript's.
  */
 function homeAnnounced(engine, row, pending, transcriptPath, p) {
-  const holds = (home) => validTranscriptPath(engine, transcriptPath, p, join(home, engine === 'codex' ? 'sessions' : 'projects'))
-  const reported = engine === 'codex' ? ownCodexHome() : undefined
-  if (reported && !holds(reported)) return undefined
-  const homes = [pending.home, (engine === 'codex' ? row.codexHome : row.claudeHome) || null]
-  const named = homes.find((home) => home !== null && holds(home))
-  if (named || !homes.includes(null)) return named
+  const codex = engine === 'codex'
+  const sessionsIn = (home) => join(home, codex ? 'sessions' : 'projects')
+  const written = (root) => isWithin(root, transcriptPath), linked = (root) => heldThroughLink(root, transcriptPath)
+  const reported = codex ? ownCodexHome() : undefined
+  if (reported && !written(sessionsIn(reported)) && !linked(sessionsIn(reported))) return undefined
+  const homes = [pending.home, (codex ? row.codexHome : row.claudeHome) || null], named = homes.filter((home) => home !== null)
   // Codex's command names the home it is in, so that is the default only when Codex says no other.
-  return !reported && validTranscriptPath(engine, transcriptPath, p) || adoptedHomes(engine, p).some(holds) ? null : undefined
+  const own = homes.includes(null) && !reported ? [codex ? p.codexSessionsDir : p.claudeProjectsDir] : []
+  const defaults = homes.includes(null) ? [...own, ...adoptedHomes(engine, p).map(sessionsIn)] : []
+  const spelled = named.find((home) => written(sessionsIn(home)))
+  const home = spelled ?? (own.some(written) ? null
+    : named.find((home) => linked(sessionsIn(home))) ?? (defaults.some((root) => written(root) || linked(root)) ? null : undefined))
+  // Claude Code's transcript may be in any home of the two, where they share a project; a Codex home's are its own.
+  const roots = codex ? home ? [sessionsIn(home)] : defaults : [...named.map(sessionsIn), ...defaults]
+  return home !== undefined && roots.some((root) => validTranscriptPath(engine, transcriptPath, p, root)) ? home : undefined
 }
 
 function isCodexSubagent(input, p) {
