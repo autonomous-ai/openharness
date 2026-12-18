@@ -193,17 +193,18 @@ restarts in the same home.
 Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 85 seconds, and
 never starts a new conversation. Refused, with nothing closed:
 
-- `INVALID_HOME`: not a home this caller may name, the one it runs in, or sent with `launchArgs` or to `agent_resume`.
+- `INVALID_HOME`: not a home this caller may name, the one it runs in, one on a computer that doesn't answer, or sent
+  with `launchArgs` or to `agent_resume`.
   Claude Code's must be one this computer lists, and so must Codex's unless the owner's app asks.
 - `HOME_UNSUPPORTED`: not a running Claude Code or Codex, or one whose own settings choose its home.
 - `CONVERSATION_NOT_COPIED`: no transcript in that home, or one of another size.
 - `AGENT_CHANGED`: the conversation went on, or the agent changed, since the copy.
 - `SESSION_NOT_IDLE`, with `reason`: `working`, `needs_input`, `draft`, `background`, `used` or `unknown`.
-- `CWD_NOT_FOUND`: the computer that home is on doesn't answer.
 
 When the new home doesn't start, Harness starts the old one. `RESTART_FAILED` then says in `reason` what came of it:
-`old_home`, it runs where it ran, or `none`, neither started. Without a `reason` the outcome isn't known: read the
-agent's home in `agents_list`. With a `creationId`, `agent_create_status` answers `created`, `failed` with `old_home`, or
+`old_home`, it runs where it ran, which is also the answer when it was never stopped, or `none`, neither started.
+Without a `reason` the outcome isn't known, because what runs could not be saved or the old one was told to stop and was
+not seen to: read the agent's home in `agents_list`. With a `creationId`, `agent_create_status` answers `created`, `failed` with `old_home`, or
 `unconfirmed`, with `reason: 'none'` when neither started, and never starts anything again.
 
 `agent_instructions_read` (`{ agentId, name }`) and `agent_instructions_write` (`{ agentId, name, text, version }`)

@@ -65,11 +65,12 @@ Nothing is closed by any of these:
 
 | Answer | When |
 |---|---|
-| `INVALID_HOME` | Malformed, not absolute, not listed for who asks, the home it already runs in, with `launchArgs`, or on `agent_resume` |
+| `INVALID_HOME` | Malformed, not absolute, not listed for who asks, the home it already runs in, on a computer that doesn't answer, with `launchArgs`, or on `agent_resume` |
 | `HOME_UNSUPPORTED` | Not Claude Code or Codex, no conversation, a grid, a held launch, a launch whose own settings choose the home, or a transcript outside the home's sessions folder |
 | `CONVERSATION_NOT_COPIED` | The new home has no file at the transcript's place, or one of another size |
-| `AGENT_CHANGED` | Another session or size inside the hold, or the harness changed or stopped |
-| `SESSION_NOT_IDLE` with `reason` | `working`, `needs_input`, `draft`, `unknown`, `background` (a command runs), `used` (input or a pane opened in the hold) |
+| `AGENT_CHANGED` | Another session or size inside the hold, the harness changed or stopped, or the home of an earlier restart is not settled yet |
+| `SESSION_NOT_IDLE` with `reason` | `working`, `needs_input`, `draft`, `unknown`, `background` (a command runs), `used` (input or a pane opened in the hold, or input already on its way as it began) |
+| `RESTART_FAILED`, `reason: 'old_home'` | The record could not be written, or nothing of the old engine could be stopped: it runs on |
 | Today's codes | `AGENT_NOT_FOUND`, `AGENT_BUSY`, `NATIVE_LAUNCH_HELD`, `GUEST_NOT_ALLOWED`, … as they are |
 
 After the stop:
@@ -79,7 +80,7 @@ After the stop:
 | The new home runs | `{ agent, resumed: true }`: the frame has `sessionId` and `claudeHome` (`null`: the default) or `codexHome` (a path, the default's too) | `{ state: 'created', agent, resumed: true }` |
 | The old home runs | `RESTART_FAILED`, `reason: 'old_home'` | `{ state: 'failed', failure: { code: 'RESTART_FAILED', reason: 'old_home' } }` |
 | None runs | `RESTART_FAILED`, `reason: 'none'` | `{ state: 'unconfirmed', reason: 'none' }` |
-| Not known (the registry could not be written) | `RESTART_FAILED`, no reason | `{ state: 'unconfirmed' }`, also what any receipt says after the core itself restarted: the row then tells the home |
+| Not known (the registry could not be written, or the old engine was told to stop and is not seen to leave) | `RESTART_FAILED`, no reason | `{ state: 'unconfirmed' }`, also what any receipt says after the core itself restarted: the row then tells the home |
 
 At connect, `connected.payload.features` for a tool gains `restart-home` (`LOCAL_TOOL_FEATURES`, `localWsServer.ts`).
 `agent_create` from anyone but the owner's app refuses a `codexHome` that is not listed with `INVALID_CODEX_HOME`, as
@@ -90,17 +91,25 @@ At connect, `connected.payload.features` for a tool gains `restart-home` (`LOCAL
 | Step | Held | Bound | What it does |
 |---|---|---|---|
 | Slow steps | no | their own | Who may send it; old home's launch; new home's launch: native inspection, the copy looked for, trust, hooks, connections |
-| Look | yes | 5 s | Activity, background commands, the session id, the size of the row's own transcript |
+| Look | yes | 5 s | Input already on its way, activity, background commands, the session id, the size of the row's own transcript |
 | Record | yes | 5 s | One durable write before the stop |
-| Stop | yes | 10 s | The old engine, from the process the row had before the record |
+| Stop | yes | 10 s | The old engine, from the process the row had before the record. Not confirmed: one look more, 5 s |
 | First try | yes | 30 s | Prepare, respawn (15 s, `PANE_START_TIMEOUT_MS`), look (8 s and a settle), publish |
 | Second record | yes | 5 s | The old home's launch token; the pending home goes |
 | Second try | yes | 30 s | The same in the old home |
 
-5 + 5 + 10 + 30 + 5 + 30 = 85 s. From the hold to the first thing that ends any part of the engine, three things are
-asked synchronously and together: the gate untouched, `idleCurrent` (latched: once false, false for good), and the
-transcript's size still `transcriptBytes`. After it, only ownership and the step's deadline count. The size is not
-looked at again: an engine adds lines as it exits.
+5 + 5 + 10 + 30 + 5 + 30 = 85 s. From the hold to the first thing that ends any part of the engine, four things are
+asked synchronously and together: the gate untouched, no input under way, `idleCurrent` (latched: once false, false for
+good), and the transcript's size still `transcriptBytes`. After it, only ownership and the step's deadline count. The
+size is not looked at again: an engine adds lines as it exits.
+
+**Input under way** is what passed the gate before the hold, which the gate doesn't count: a message being typed, or
+typed and not taken yet, a cancel's key, a control, a client's keys, a stream's write. Each owner answers for its own.
+
+**A stop not confirmed.** An old engine no signal reached, and alive, is on its row again: `old_home`. One that was
+signalled is waited for, within the look: gone, the restart goes on if the hold is not past 20 s, so that both tries
+still fit in the 85 s; later, none runs (25 s, and a look of 5 s at the pane). Still there, or nobody can say: not
+known. It is given nothing that waits, and no engine is started beside it.
 
 **The gate** stays the one `moveGate` of `core/main.ts`. It reaches the restart as a dependency, as the host move's
 does.
@@ -319,7 +328,7 @@ settleMovesForHandOver(o: { …; restarts?: { stop(): void; settled(): Promise<v
 ```
 
 - **Code:** today's `refuse` holds an agent until the daemon restarts, which a resumable agent must not be. Words for
-  `stopped`, in both files: `This harness did not start again. Resume it.` The delivery state is `rejected`, its reason
+  `stopped`, in both files: `Not sent: this harness is not running.` The delivery state is `rejected`, its reason
   `stopped`.
 - **Red:** two queued, `refuseQueued`: both refused in order with `stopped`, `refused(id)` is false, the next write goes
   through · one that arrives while they are refused is refused too · a stream's keystroke and a message each get the new
@@ -351,11 +360,12 @@ createAgentClosing(…): { closeAgentService; cleanupPreview; idle: IdleCheck }
   `src/core/agents/launches.ts`, `src/backendSocket.ts` (the asker says `ownerApp`), `src/core/main.ts`;
   `launches.spec.ts`, `launchRequests.golden.spec.ts` (cases added), `stateWrites.guard.spec.ts`,
   `architecture.coreFiles.txt`, `architecture.coreSpecs.txt`.
-- **Produces:** `codexHomeListed(home: string): boolean`; `LaunchRequestDeps.codexHomeListed`. Moved as they are: the
-  linked list's readers and `resolveCodexProfilePath`.
-- **Code:** listed is linked (`codex-profiles.json`) or the default. The list stores real paths, so only the home asked
-  about is resolved, and no linked home on a dead volume is touched. A network or device home is not listed. The shell
-  files' discovery stays outside the core.
+- **Produces:** `listedCodexHome(home: string): string | null`, the folder to launch; `LaunchRequestDeps.listedCodexHome`.
+  Moved as they are: the linked list's readers and `resolveCodexProfilePath`.
+- **Code:** for anyone but the owner's app, what the check resolved is what is launched and saved: a link can be
+  pointed elsewhere later. Listed is linked (`codex-profiles.json`) or the default. The list stores real paths, so only
+  the home asked about is resolved, and no linked home on a dead volume is touched. A network or device home is not
+  listed. The shell files' discovery stays outside the core.
 - **Red:** linked, by its real path and through a link to it · the default · not linked · a list another account can
   write lists nothing · `agent_create` with an unlisted `codexHome`: a tool gets `INVALID_CODEX_HOME` and nothing
   starts, the owner's app starts it as today · `architecture.spec.ts` still finds neither `codexProfiles.ts` nor
@@ -375,6 +385,8 @@ into?: {
   row: RegisteredSession
   /** Told once, right before anything of the old engine ends (its server's hold on the conversation included). */
   stopping: () => void
+  /** Told of each signal that went out to the old engine: it can leave at any moment from then on. */
+  signalled: () => void
 }
 ```
 
@@ -454,8 +466,8 @@ export function createHomeRestart(deps: HomeRestartDeps): {
   own launch's facts (`confirmLaunch`'s `home`) with the `resumeOnly` the row had. A launch the guard holds
   in the new home is a try that failed; in the old home the row is marked as today (`guardHold`, `startAgain`).
   Cancelled before the stop: the old process and the old facts are published again (`confirmLaunch` with `home`),
-  guarded by the record alone, so a cancelled job still undoes its own write. A stop not confirmed starts nothing: the
-  old engine is published again if it is alive. After a publication `attachSession(row)` moves the tail to the new file.
+  guarded by the record alone, so a cancelled job still undoes its own write. A stop not confirmed: as
+  "A stop not confirmed" above says. After a publication `attachSession(row)` moves the tail to the new file.
   The gate: `release` when an engine is proven in the pane or nothing was stopped; `refuseQueued` otherwise. Every exit
   ends the hold (`finally`).
 - **Red:**
@@ -483,7 +495,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
 - **Files:** `src/core/agents/restart.ts`, `src/core/agents/launches.ts`, `src/lib/agentCreationReceipt.ts`,
   `src/localWsServer.ts`, `src/core/main.ts`; `restart.spec.ts`, `launches.spec.ts`, `agentCreationReceipt.spec.ts`,
   `localWsServer.spec.ts`, `startupOrder.spec.ts` if the wiring moves it.
-- **Consumes:** `parseHomeAsk`, `createHomeRestart`, `codexHomeListed`, `claudeHomeListed`.
+- **Consumes:** `parseHomeAsk`, `createHomeRestart`, `listedCodexHome`, `claudeHomeListed`.
 - **Produces:** `RestartAgent = (agentId, launchArgs?, ask?: HomeAsk) => …`; `{ state: 'unconfirmed'; reason?: 'none'
   }`.
 - **Code:** the handler keeps its own refusals and hands over where today's path would inspect the engine. A held agent
