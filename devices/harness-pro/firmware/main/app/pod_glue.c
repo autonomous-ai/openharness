@@ -694,8 +694,6 @@ static pod_out_t ask_lift(pod_ui_t *u, bool was, int x, int y, uint32_t now_ms)
     asks_check(u, now_ms);
     if (!was || !u->ask_open || !inside(&u->hit, x, y)) return none;
     const uint8_t k = u->ask_kind;
-    uint32_t *sent = k ? &u->asks_needs : &u->asks_status;
-    if (*sent < UINT32_MAX) (*sent)++;
     u->ask_open = false;
     pod_copy_str(u->ask_out, sizeof u->ask_out, u->ask_agent);
     u->ask_out_kind = k;
@@ -1584,8 +1582,8 @@ bool pod_ui_ask_sending(const pod_ui_t *u) { return pod_ui_talking(u) && u->nav.
 
 void pod_ui_ask_went(pod_ui_t *u, const char *ask)
 {
-    (void)u;
-    (void)ask;
+    uint32_t *sent = !strcmp(ask, ASK_WIRE[1]) ? &u->asks_needs : &u->asks_status;
+    if (*sent < UINT32_MAX) (*sent)++;
 }
 
 pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool ok, uint32_t now_ms)
@@ -1595,6 +1593,7 @@ pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool 
     if (!agent || !ask || !u->ask_out[0] || strcmp(agent, u->ask_out) || strcmp(ask, ASK_WIRE[u->ask_out_kind])) return none;
     u->ask_out[0] = 0;
     if (ok) return pod_ui_sent(u, agent, now_ms);   // as a voice the daemon took: Working until its turn speaks
+    if (u->asks_failed < UINT32_MAX) u->asks_failed++;
     // As a voice that never went: "Not sent", and its own sending screen, while it is up, back to the screen it came
     // from. Over a voice's screen (Talk or a card's Reply, recording or sending) nothing shows: it would read as that
     // voice's.

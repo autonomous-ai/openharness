@@ -98,10 +98,12 @@ static inline int ram_line(char *out, size_t cap, const char *tag, const ram_val
 
 // The glass line (#5553), after the alive tag's RAM line: what darkened the glass, by kind (the computer's lock, the
 // button's hold, the locked minute), the computer's locks a voice held off (deferred), the rest screens shown, and the
-// pet's asks (#5643): sent, by kind, and closed with none sent. Since boot; counts only. Returns snprintf's count.
+// pet's asks (#5643): sent (the cable took them), by kind, failed, and closed with none sent. Since boot; counts only.
+// Returns snprintf's count.
 static inline int glass_line(char *out, size_t cap, const field_measures_t *m)
 {
-    return snprintf(out, cap, "glass sleeps=lock:%u,button:%u,locked:%u deferred=%u rests=%u asks=status:%u,needs:%u,closed:%u",
+    return snprintf(out, cap,
+                    "glass sleeps=lock:%u,button:%u,locked:%u deferred=%u rests=%u asks=status:%u,needs:%u,failed:%u,closed:%u",
                     (unsigned)field_cap(m->sleeps_lock, FIELD_COUNT_CAP),
                     (unsigned)field_cap(m->sleeps_button, FIELD_COUNT_CAP),
                     (unsigned)field_cap(m->sleeps_locked, FIELD_COUNT_CAP),
@@ -109,6 +111,7 @@ static inline int glass_line(char *out, size_t cap, const field_measures_t *m)
                     (unsigned)field_cap(m->rests, FIELD_COUNT_CAP),
                     (unsigned)field_cap(m->asks_status, FIELD_COUNT_CAP),
                     (unsigned)field_cap(m->asks_needs, FIELD_COUNT_CAP),
+                    (unsigned)field_cap(m->asks_failed, FIELD_COUNT_CAP),
                     (unsigned)field_cap(m->asks_closed, FIELD_COUNT_CAP));
 }
 

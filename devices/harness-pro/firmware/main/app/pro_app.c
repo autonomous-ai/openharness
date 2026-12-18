@@ -763,19 +763,31 @@ void pro_app_asks_on(bool on)
     leave();
 }
 
-void pro_app_ask_done(const char *agent, const char *ask, bool ok)
+// The ask's answer: the daemon's, or `why` it failed here. One that fails (the glue counts it, as the ask out's) logs a
+// line with no id, after the lock.
+static void ask_answer(const char *agent, const char *ask, bool ok, const char *why)
 {
     pro_app_lock();
+    const uint32_t failed = s_pod.asks_failed;
     settle(pod_ui_ask_done(&s_pod, agent, ask, ok, ms()));
+    const bool fails = s_pod.asks_failed != failed;
     leave();
+    if (fails) ESP_LOGW(TAG, "ask: failed (%s)", why);
 }
 
-// The pet's ask, after the lock that took its tap. One that does not go is answered as a refusal: its sending screen
-// goes and "Not sent" says so, its own words, so leave() adds none.
+void pro_app_ask_done(const char *agent, const char *ask, bool ok) { ask_answer(agent, ask, ok, "refused"); }
+
+// The pet's ask, after the lock that took its tap: counted once the cable took it. One that does not go is answered as
+// a refusal: its sending screen goes and "Not sent" says so, its own words, so leave() adds none.
 static bool ask_effect(const char *agent, const char *ask)
 {
-    if (pro_cable_ask(agent, ask)) return true;
-    pro_app_ask_done(agent, ask, false);
+    if (!pro_cable_ask(agent, ask)) {
+        ask_answer(agent, ask, false, "not sent");
+        return true;
+    }
+    pro_app_lock();
+    pod_ui_ask_went(&s_pod, ask);
+    pro_app_unlock();
     return true;
 }
 
@@ -1098,7 +1110,8 @@ void pro_app_field_measures(field_measures_t *out)
     memcpy(wakes, s_wakes, sizeof wakes);
     memcpy(sleeps, s_sleeps, sizeof sleeps);
     const uint32_t deferred = s_deferred, rests = s_rests;
-    const uint32_t asks_status = s_pod.asks_status, asks_needs = s_pod.asks_needs, asks_closed = s_pod.asks_closed;
+    const uint32_t asks_status = s_pod.asks_status, asks_needs = s_pod.asks_needs, asks_failed = s_pod.asks_failed,
+                   asks_closed = s_pod.asks_closed;
     pro_app_unlock();
     *out = (field_measures_t){
         .lock_wait_max_us = meter_take(&s_lock_wait),
@@ -1119,6 +1132,7 @@ void pro_app_field_measures(field_measures_t *out)
         .rests = rests,
         .asks_status = asks_status,
         .asks_needs = asks_needs,
+        .asks_failed = asks_failed,
         .asks_closed = asks_closed,
     };
 }
@@ -1271,7 +1285,9 @@ void pro_app_tick(void)
         s_wakeq = true;
         change();
     }
+    const uint32_t asks_failed = s_pod.asks_failed;
     if (!pro_app_asleep() && pod_ui_clock_tick(&s_pod, now)) change();
+    const bool unheard = s_pod.asks_failed != asks_failed;   // the ask's answer time ran out (pod_ui_clock_tick)
     // R15: the library sweep (pod_glue.h). The request is pinned by its id; a request nobody answered is retried
     // after 3 s, one that could not be sent after 1 s.
     if (s_linked && pro_cable_library_supported()) {
@@ -1288,6 +1304,7 @@ void pro_app_tick(void)
         }
     }
     leave();
+    if (unheard) ESP_LOGW(TAG, "ask: failed (no answer)");
     if (orphan) voice_abort();
 }
 

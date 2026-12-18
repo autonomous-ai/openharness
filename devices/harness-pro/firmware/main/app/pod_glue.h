@@ -126,7 +126,8 @@ typedef struct {
     // its hold may open them. ask_open: they are open over the screen they opened on (ask_depth, ask_view, ask_agent).
     // ask_press: this contact began on one of them, ask_kind (0 Status, 1 Needs me), pressed while the finger is on it
     // (ask_on_it). ask_out: the agent ("" none) and the ask (ask_out_kind) that went out at ask_out_ms, until its answer
-    // or POD_ASK_ANSWER_MS. The counts, since boot: the asks sent by kind, and the times they closed with none sent.
+    // or POD_ASK_ANSWER_MS. The counts, since boot: the asks the cable took, by kind (pod_ui_ask_went); those that failed
+    // (ok false, a send the link refused, no answer); and the times they closed with none sent.
     bool asks_on, ask_pet, ask_open, ask_press, ask_on_it;
     uint8_t ask_kind, ask_out_kind, ask_depth;
     pod_view_t ask_view;

@@ -290,8 +290,10 @@ On the Pro (`app/pod_glue.c`, `pod_ui_asks_on`):
   back to the screen it came from, and `Not sent` shows. An answer to another agent or ask, or a second one, changes
   nothing; one that is not whole (an `agentId` empty or of 48 B or more, another `ask`, an `ok` that is not a bool) is
   dropped as malformed.
-- **Counted** on the glass line, since boot, with no id: `asks=status:N,needs:N,closed:N`, the asks sent by kind and the
-  times the two closed with none sent.
+- **Counted** on the glass line, since boot, with no id: `asks=status:N,needs:N,failed:N,closed:N`, the asks the cable
+  took by kind, those that failed (`ok: false`, a send the link refused, no answer within 10 s) and the times the two
+  closed with none sent. Each failure also logs one warning, with no id: `ask: failed (refused)`, `(not sent)` or
+  `(no answer)`.
 
 The Max takes the feature and sends no `ask`: it draws no pet to hold.
 
@@ -353,7 +355,7 @@ the locked minute, never because nobody touched it.
 
 The Pro counts its wakes on the RAM line as `wakes=…,unlock:N`, and on the glass line after it what darkened the glass,
 the `sleep`s a voice held off and the rest screens shown: `glass sleeps=lock:N,button:N,locked:N deferred=N rests=N`,
-then the pet's asks (below): `asks=status:N,needs:N,closed:N`.
+then the pet's asks (above): `asks=status:N,needs:N,failed:N,closed:N`.
 The Max takes both frames and ignores them.
 
 **Voice to the agent the board names.** For a device whose hello says `swarms: "members-v1"` (the Pro and the Max), the
