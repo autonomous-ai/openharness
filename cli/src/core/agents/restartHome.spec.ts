@@ -168,7 +168,6 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     expect(into.row).toEqual({ ...session, ...inHome(b), ...mark, transcriptPath: join(b, PLACE[engine]) })
     expect(into.facts).toEqual({ home: b, transcriptPath: join(b, PLACE[engine]), ...(engine === 'claude' ? { conversationHome: a } : {}) })
     expect(into.overrides.env[VARIABLE[engine]]).toBe(b)
-    expect(into.overrides.native!.movedConversation).toEqual(engine === 'claude' ? { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } : undefined)
     expect(into.overrides.clearPaneEnv).toEqual([])
     expect(into.permission).toEqual({ permissionMode: 'auto', bypassPermission: true })
     expect(into.overrides.native!.ready!()).toBe(true)
@@ -176,9 +175,7 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
     expect(back.row).toEqual(session)
     expect(back.facts).toEqual({ home: a, transcriptPath: join(a, PLACE[engine]) })
     expect(back.overrides.env[VARIABLE[engine]]).toBe(a)
-    expect(back.overrides.native!.movedConversation).toBeUndefined()
-    // A pane on a pty host keeps what it was created with: a launch without the mark takes the mark's variable out.
-    expect(back.overrides.clearPaneEnv).toEqual(engine === 'claude' ? ['CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG'] : [])
+    expect(back.overrides.clearPaneEnv).toEqual([])
     expect(back.overrides.native!.ready!()).toBe(true)
     expect(back.overrides.native!.token).not.toBe(into.overrides.native!.token)
 
@@ -417,7 +414,6 @@ describe('the home a Claude Code conversation belongs to', () => {
     const { into, back } = await prepared(world({ port: 0 }), row('claude', b, { claudeConversationHome: a }), ask(c), always)
     expect(into.facts.conversationHome).toBe(a)
     expect(back.facts.conversationHome).toBe(a)
-    expect(back.overrides.native!.movedConversation).toEqual({ CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
     expect(back.overrides.clearPaneEnv).toEqual([])
   })
 
@@ -426,8 +422,6 @@ describe('the home a Claude Code conversation belongs to', () => {
     const { into } = await prepared(world({ port: 0 }), row('claude', b, { claudeConversationHome: a }), ask(to), always)
     expect(into.facts).toEqual({ home: to, transcriptPath: join(to, PLACE.claude) })
     expect(into.row).not.toHaveProperty('claudeConversationHome')
-    expect(into.overrides.native!.movedConversation).toBeUndefined()
-    expect(into.overrides.clearPaneEnv).toEqual(['CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG'])
   })
 
   it('is the default one where its conversations are kept there by setting', async () => {

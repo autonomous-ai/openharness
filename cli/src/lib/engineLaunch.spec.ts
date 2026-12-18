@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { execFileSync, spawnSync } from 'node:child_process'
 import { constants, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 // Not the faked setTimeout: a case on the fake clock waits for a process in real time.
 import { setTimeout as delay } from 'node:timers/promises'
 import { env } from '../config/env.js'
@@ -785,32 +786,38 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
     // The engine itself first: its name here, its resolved exe on a real Windows (windows/launch.ts).
     expect(windows[0][0]).toMatch(/(?:^|[\\/])claude(?:\.exe)?$/)
     for (const argv of windows) expect(argv).not.toContain('/usr/bin/env')
-    expect(engineLaunchEnv('claude', native, 'win32')).toEqual({ [NATIVE_LAUNCH_MARKER]: 'native-token' })
+    expect(engineLaunchEnv('claude', native, 'win32')).toEqual({ [NATIVE_LAUNCH_MARKER]: 'native-token', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
     expect(engineLaunchEnv('codex', undefined, 'win32')).toBeUndefined()
     // Elsewhere the prefix stays in the argv, as before, and there is no env to add.
     if (process.platform !== 'win32') expect(buildEngineLaunchArgv('claude', { native }, '').slice(0, 2)).toEqual(['/usr/bin/env', `${NATIVE_LAUNCH_MARKER}=native-token`])
     expect(engineLaunchEnv('claude', native, 'darwin')).toBeUndefined()
   })
 
-  describe('a conversation moved to another home (nativeLaunch.ts `movedConversation`)', () => {
-    const own: NativeLaunch = { token: '0f0e0d0c-0b0a-4908-8706-050403020100', opencodeMajor: null,
+  describe('the variables of an engine\'s every run (facets/launch.ts `runEnvironment`)', () => {
+    const native: NativeLaunch = { token: '0f0e0d0c-0b0a-4908-8706-050403020100', opencodeMajor: null,
       environment: { CLAUDE_CONFIG_DIR: '/homes/b' }, proofs: [],
       current: () => true, prepareHooks: async () => true, permission: async () => 'supported' }
-    const moved: NativeLaunch = { ...own, movedConversation: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } }
+    const VARIABLE = 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG'
+    const own = `${VARIABLE}='1' "$harness_engine_bin" "$@"`
 
-    const engine = '"$harness_engine_bin" "$@"'
+    // Every launch of an engine goes through here, whatever it is for: each shape, with and without a native launch.
+    it.runIf(process.platform !== 'win32').each<[string, Parameters<typeof buildEngineLaunchArgv>[1]]>([
+      ['new', {}], ['prepared', { native }], ['resumed', { resumeSessionId: 'abc' }], ['resumed and prepared', { native, resumeSessionId: 'abc' }],
+      ['forked', { native, forkSessionId: 'abc' }], ['installed first', { installFirst: 'true' }], ['on a grid', { extraArgs: ['--model', 'x'], clearEnv: ['ANTHROPIC_API_KEY'] }],
+    ])('Claude Code has its own on the engine\'s run alone: %s', (_shape, options) => {
+      const script = (engine: AgentEngine): string => launchScriptOf(buildEngineLaunchArgv(engine, options, '/bin/zsh'))
+      expect(script('claude').split(own)).toHaveLength(2)
+      expect(script('claude').split(VARIABLE)).toHaveLength(2)
+      expect(script('opencode')).not.toContain(VARIABLE)
+    })
 
-    it.runIf(process.platform !== 'win32')('has its variable on the engine\'s own run alone, and nothing else of the script changes', () => {
-      const script = (native: NativeLaunch): string => launchScriptOf(buildEngineLaunchArgv('claude', { native, resumeSessionId: 'abc' }, '/bin/zsh'))
-      const marked = `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG='1' ${engine}`
-      expect(script(moved).split(marked)).toHaveLength(2)
-      // The guard's held pane, the exit and the shell after it are an unmarked launch's, to the byte.
-      expect(script(own)).toBe(script(moved).replace(marked, engine))
-      expect(script(own)).not.toContain('CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG')
+    it.runIf(process.platform !== 'win32')('Claude Code has its own with no shell to run a script in', () => {
+      expect(buildEngineLaunchArgv('claude', {}, '')).toEqual(['/usr/bin/env', `${VARIABLE}=1`, ...buildEngineCommandArgv('claude', {})])
+      expect(buildEngineLaunchArgv('opencode', {}, '')).toEqual(buildEngineCommandArgv('opencode', {}))
     })
 
     describe.runIf(process.platform !== 'win32').each(['/bin/sh', '/bin/bash', '/bin/zsh', '/bin/dash'].filter(existsSync))('in %s', (real) => {
-      const folder = mkdtempSync(join(tmpdir(), 'harness-moved-'))
+      const folder = mkdtempSync(join(tmpdir(), 'harness-run-env-'))
       afterAll(() => rmSync(folder, { recursive: true, force: true }))
       const says = (who: string): string => `printf '${who}=[%s]\\n' "\${CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG-unset}"\n`
       const binary = join(folder, 'engine')
@@ -818,41 +825,50 @@ printf '%s %s' "$harness_status" "$resumed"`], { encoding: 'utf8', stdio: ['igno
       // The person's shell: the real one for the launch, and once the engine has left, one that says what it was given.
       const shell = join(folder, basename(real))
       writeExecutable(shell, `#!/bin/sh\ncase "$*" in *harness-engine*) exec ${real} "$@";; esac\n${says('shell')}`)
-      const launched = (native: NativeLaunch, command: string): string[] => {
+      const launched = (command: string): string[] => {
         const argv = buildEngineLaunchArgv('claude', { native }, shell, undefined, undefined, NO_TMUX)
         return [...argv.slice(0, argv.indexOf('harness-engine') + 1), command]
       }
       const environment = (value?: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH, HOME: folder, ZDOTDIR: folder, TERM: 'xterm',
         ...(value === undefined ? {} : { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: value }) })
       // A pane: the hand-off to a shell needs a terminal on stdin.
-      const inPane = (native: NativeLaunch, value?: string): string[] => {
-        const argv = launched(native, binary), command = argv.map((arg) => shellSingleQuote(arg)).join(' ')
+      const inPane = (value?: string): string[] => {
+        const argv = launched(binary), command = argv.map((arg) => shellSingleQuote(arg)).join(' ')
         const out = execFileSync('script', process.platform === 'darwin' ? ['-q', '/dev/null', ...argv] : ['-qec', command, '/dev/null'],
           { encoding: 'utf8', env: environment(value), stdio: ['ignore', 'pipe', 'pipe'], timeout: 20_000 })
         return out.match(/(?:engine|shell)=\[\w*\]/g) ?? []
       }
 
       it('the shell after the engine does not have it', () => {
-        expect(inPane(moved)).toEqual(['engine=[1]', 'shell=[unset]'])
-        expect(inPane(own)).toEqual(['engine=[unset]', 'shell=[unset]'])
+        expect(inPane()).toEqual(['engine=[1]', 'shell=[unset]'])
       })
 
       it('the shell after the engine has the person\'s own value again', () => {
-        expect(inPane(moved, '0')).toEqual(['engine=[1]', 'shell=[0]'])
-        expect(inPane(own, '0')).toEqual(['engine=[0]', 'shell=[0]'])
+        expect(inPane('0')).toEqual(['engine=[1]', 'shell=[0]'])
       })
 
       it('an engine that is not there still ends the pane with 127', () => {
-        const argv = launched(moved, join(folder, 'not-here'))
+        const argv = launched(join(folder, 'not-here'))
         expect(spawnSync(argv[0], argv.slice(1), { env: environment(), stdio: 'ignore' }).status).toBe(127)
       })
     })
 
-    it('has it in the pane\'s environment on Windows, where no script exports it', () => {
-      const marker = { [NATIVE_LAUNCH_MARKER]: own.token }
-      expect(engineLaunchEnv('claude', moved, 'win32', {})).toEqual({ ...marker, CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' })
-      expect(engineLaunchEnv('claude', own, 'win32', {})).toEqual(marker)
-      for (const platform of ['darwin', 'linux'] as const) expect(engineLaunchEnv('claude', moved, platform, {})).toBeUndefined()
+    it('Claude Code has its own in the pane\'s environment on Windows, where no script runs it', () => {
+      expect(engineLaunchEnv('claude', native, 'win32', {})).toEqual({ [NATIVE_LAUNCH_MARKER]: native.token, [VARIABLE]: '1' })
+      expect(engineLaunchEnv('claude', undefined, 'win32', {})).toEqual({ [VARIABLE]: '1' })
+      expect(engineLaunchEnv('codex', undefined, 'win32', {})).toBeUndefined()
+      for (const platform of ['darwin', 'linux'] as const) expect(engineLaunchEnv('claude', native, platform, {})).toBeUndefined()
+    })
+
+    // On Windows the variables are the pane's, so whoever builds an engine's launch gives its pane them too.
+    it('every file that builds an engine\'s launch gives its pane the launch\'s variables', () => {
+      const src = fileURLToPath(new URL('..', import.meta.url))
+      const builders = readdirSync(src, { recursive: true, encoding: 'utf8' }).map((file) => file.replaceAll('\\', '/'))
+        .filter((file) => file.endsWith('.ts') && !file.endsWith('.spec.ts') && readFileSync(join(src, file), 'utf8').includes('buildEngineLaunchArgv('))
+        // Its definition, and the restart of a terminal, whose pane is a shell (an engine's goes through swap.ts).
+        .filter((file) => file !== 'lib/engineLaunch.ts' && file !== 'core/agents/restart.ts')
+      expect(builders.sort()).toEqual(['core/agents/create.ts', 'core/agents/fork.ts', 'core/agents/swap.ts', 'core/main.ts', 'lib/resumeAgentService.ts'])
+      for (const file of builders) expect(readFileSync(join(src, file), 'utf8'), file).toContain('engineLaunchEnv(')
     })
   })
 

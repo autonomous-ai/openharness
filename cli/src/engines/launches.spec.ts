@@ -134,8 +134,8 @@ describe('the launch contracts, composed', () => {
     expect(launchField('resumeArgs')).toEqual({ claude: ['--resume'], codex: ['resume'] })
   })
 
-  it('declares what a conversation moved to another home is launched with for Claude Code alone', () => {
-    expect(launchField('movedConversation')).toEqual({ claude: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } })
+  it('declares the variables every run of an engine has for Claude Code alone: its account screen never shows', () => {
+    expect(launchField('runEnvironment')).toEqual({ claude: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } })
   })
 
   it('hands a harness each engine\'s declared flags as argv', () => {
