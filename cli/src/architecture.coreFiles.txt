@@ -46,6 +46,7 @@ core/agents/paneOperations.ts
 core/agents/pendingLaunches.ts
 core/agents/quietTitles.ts
 core/agents/restart.ts
+core/agents/restartHome.ts
 core/agents/restoreLaunch.ts
 core/agents/retarget.ts
 core/agents/swap.ts
@@ -321,6 +322,7 @@ lib/childLocale.ts
 lib/claudeHomes.ts
 lib/closeAgentService.ts
 lib/cloudAgents.ts
+lib/codexHomes.ts
 lib/computerIdentity.ts
 lib/connectors/vaultOps.ts
 lib/conversationIdentity.ts

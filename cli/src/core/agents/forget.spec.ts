@@ -72,6 +72,20 @@ function expectLetGo(deps: ForgetDeps, sessionId: string, agentId: string) {
 }
 
 describe('forgetting a session', () => {
+  // A Stop during a restart or a move: forgotten first, what the gate holds would be dropped and its sender told nothing.
+  it('gives back what the gate holds for a stopped agent before its input is forgotten, and leaves it where the agent stays', async () => {
+    const order: string[] = []
+    const stopping = setup()
+    stopping.deps.refuseHeld = async (id) => { await Promise.resolve(); order.push(`refused ${id}`) }
+    vi.mocked(stopping.deps.input.forget).mockImplementation((id) => { order.push(`forgot ${id}`) })
+    await createForgetSession(stopping.deps)('a1')
+    expect(order).toEqual(['refused a1', 'forgot a1'])
+    const staying = setup()
+    staying.deps.refuseHeld = vi.fn(async () => {})
+    await createForgetSession(staying.deps)('s1', { keepAgent: true })
+    expect(staying.deps.refuseHeld).not.toHaveBeenCalled()
+  })
+
   it.each(['unpublished removal', 'replacement after removal', 'empty unbind', 'replacement after unbind'] as const)(
     'retains readers and notifications when publication cannot prove absence: %s', async phase => {
       const { deps, forgetSession } = setup()

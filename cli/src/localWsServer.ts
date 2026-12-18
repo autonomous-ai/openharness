@@ -27,8 +27,9 @@ const DAEMON_PLATE = 'daemon_plate'
 
 export const LOCAL_WS_PATH = '/api/local-ws'
 export const LOCAL_WS_PROTOCOL_VERSION = 1
-/** What a tool (`harness new`, `harness hardware watch`) may ask of this daemon that an older one would silently ignore. */
-const LOCAL_TOOL_FEATURES = ['openclaw-local', 'dial-watch'] as const
+/** What a tool (`harness new`, `harness hardware watch`) may ask of this daemon that an older one would silently ignore.
+ *  `restart-home`: `agent_restart`'s `home`, which an older one would answer with a restart in the same home. */
+const LOCAL_TOOL_FEATURES = ['openclaw-local', 'dial-watch', 'restart-home'] as const
 
 const LOCAL_IDLE_DEADLINE_MS = 40_000
 // The `ws` library enforces this on EVERY message on this socket, JSON or binary — so it has to

@@ -42,7 +42,8 @@ export type RestartOutcome =
 
 export type RestartAgentReply =
   | { ok: true; session: RegisteredSession; resumed: boolean }
-  | { ok: false; error: string; detail?: string }
+  /** [reason]: what keeps the harness from being restarted now, or which home it runs in after a failure (restartHome.ts). */
+  | { ok: false; error: string; detail?: string; reason?: string }
 
 /** One process replacement per agent, even across clients and different receipt
  * IDs. Stop cancels the work before its next process-changing step. */

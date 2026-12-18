@@ -92,7 +92,9 @@ describe('a guest\'s New Harness', () => {
     expect(guestBackend).toHaveBeenCalledWith('hg_0123456789ab')
     expect(run.tmux.create).not.toHaveBeenCalled()
     // The pane is made on the guest's host, starts in its workspace, and becomes the guest's shell when the engine goes.
-    expect(host.create).toHaveBeenCalledWith(expect.objectContaining({ cwd: windows.workspace, command: ['claude'], afterExit: expect.any(Object) }))
+    expect(host.create).toHaveBeenCalledWith(expect.objectContaining({ cwd: windows.workspace, command: ['claude'],
+      // The guest's own value of it is not known here: empty, which Claude Code reads as none.
+      afterExit: expect.objectContaining({ env: { HARNESS_ENGINE_COMMAND: 'claude', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '' } }) }))
     expect(run.deps.registry.openPendingAgent).toHaveBeenCalledWith(expect.objectContaining({ runtimes: [runtime], guest: 'kim@acme.io' }))
     // A host that is gone is said as such: the owner's pane is never a fallback (it would run as the owner).
     const missing = setup({ answer: windows, guestBackend: () => null })

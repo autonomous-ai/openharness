@@ -1292,9 +1292,32 @@ describe('prepareAgentHandoff: a fork that has no history of its own yet', () =>
       rmSync(ptx)
       d.findTranscript.mockResolvedValue(copy)
       const result = await prepareAgentHandoff(d, request(C, 'fork-1'))
-      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { codexHome: undefined })
+      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { transcriptPath: ptx })
       expect(result.file).not.toBeNull()
       expect(forkMd()).toContain('Add a retry')
+    })
+
+    // A conversation that went on in another home leaves its copy, under the same id, in the one it left.
+    it('looks in the parent\'s home while the parent is still on that session', async () => {
+      const ptx = parentTranscript(), copy = rec('b/p-sess.jsonl', readFileSync(ptx, 'utf8').trim().split('\n'))
+      rmSync(ptx)
+      const d = forkDeps([parentOf('/b/p-sess.jsonl', { claudeHome: '/b' }), forkOf({}, { sessionId: 'p-sess', transcriptPath: ptx })])
+      d.findTranscript.mockImplementation(async (_engine, _id, options) => options.claudeHome === '/b' ? copy : null)
+      await prepareAgentHandoff(d, request(C, 'fork-1'))
+      expect(forkMd()).toContain('Add a retry')
+      expect(d.findTranscript.mock.calls).toEqual([['claude', 'p-sess', { claudeHome: '/b', transcriptPath: '/b/p-sess.jsonl' }]])
+    })
+
+    it('looks in the fork\'s own home first once the parent has gone on to another session, in another home', async () => {
+      const ptx = parentTranscript(), copy = rec('a/p-sess.jsonl', readFileSync(ptx, 'utf8').trim().split('\n'))
+      rmSync(ptx)
+      const stale = rec('c/p-sess.jsonl', [claude.prompt('OLD COPY ask', 0), claude.answer('old', 1)])
+      const parent = parentOf('/c/p-new.jsonl', { sessionId: 'p-new', boundAt: ts(15), claudeHome: '/c' })
+      const d = forkDeps([parent, forkOf({ claudeHome: '/a' }, { sessionId: 'p-sess', transcriptPath: ptx })])
+      d.findTranscript.mockImplementation(async (_engine, _id, options) => options.claudeHome === '/a' ? copy : stale)
+      await prepareAgentHandoff(d, request(C, 'fork-1'))
+      expect(forkMd()).toContain('Add a retry')
+      expect(forkMd()).not.toContain('OLD COPY ask')
     })
 
     it('never falls back to the parent\'s current session', async () => {
@@ -1308,7 +1331,7 @@ describe('prepareAgentHandoff: a fork that has no history of its own yet', () =>
     it('treats a path the daemon will not vouch for the same way', async () => {
       const { d, ptx } = setup({ transcriptOk: () => false })
       await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
-      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { codexHome: undefined })
+      expect(d.findTranscript).toHaveBeenCalledWith('claude', 'p-sess', { transcriptPath: ptx })
       expect(existsSync(ptx)).toBe(true)
     })
 
@@ -1621,16 +1644,15 @@ describe('prepareAgentHandoff: inheritance edge cases (unit verifier)', () => {
     await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
   })
 
-  it('looks a codex parent\'s session up in that parent\'s codex home, and vouches for paths with it', async () => {
-    const seen: Array<[string, string, string | null]> = []
+  it('looks a session a codex parent has left up in the fork\'s codex home, then the parent\'s, and vouches for paths with each', async () => {
+    const seen: Array<[string, string, string | null]> = [], transcriptPath = join(root, 'p-sess-gone.jsonl')
     const parent = parentOf(join(root, 'gone.jsonl'), { engine: 'codex', sessionId: 'p-new', codexHome: '/h/codex' })
-    const d = forkDeps([parent, forkOf({}, { sessionId: 'p-sess', transcriptPath: join(root, 'p-sess-gone.jsonl') })], {
+    const d = forkDeps([parent, forkOf({ engine: 'codex', codexHome: '/h/left' }, { sessionId: 'p-sess', transcriptPath })], {
       transcriptOk: (engine, path, home) => { seen.push([engine, path, home]); return false },
     })
     await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
-    expect(d.findTranscript).toHaveBeenCalledWith('codex', 'p-sess', { codexHome: '/h/codex' })
-    expect(seen.length).toBeGreaterThan(0)
-    for (const [engine, , home] of seen) { expect(engine).toBe('codex'); expect(home).toBe('/h/codex') }
+    expect(d.findTranscript.mock.calls).toEqual(['/h/left', '/h/codex'].map(codexHome => ['codex', 'p-sess', { codexHome, transcriptPath }]))
+    expect(seen).toEqual(['/h/left', '/h/codex'].map(home => ['codex', transcriptPath, home]))
   })
 
   it('nothing for a fork whose own fork time is unknown', async () => {

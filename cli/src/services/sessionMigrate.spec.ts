@@ -96,7 +96,7 @@ describe('agent_session_migrate', () => {
     const findTranscript = vi.fn(async () => rollout)
     const d = deps({}, { resolve: vi.fn(async () => agent({ engine: 'codex', sessionId: 'x1', transcriptPath: '/stale.jsonl', codexHome: '/profile' })), transcriptOk, findTranscript })
     expect(await ask(d, { agentId: 'a1', targetEngine: 'claude' })).toStrictEqual({ engine: 'claude', sessionId: NEW_ID, cwd })
-    expect(findTranscript).toHaveBeenCalledWith('codex', 'x1', { codexHome: '/profile' })
+    expect(findTranscript).toHaveBeenCalledWith('codex', 'x1', { codexHome: '/profile', transcriptPath: '/stale.jsonl' })
     expect(transcriptOk).toHaveBeenCalledWith('codex', rollout, '/profile')
     const folder = join(claudeProjects, cwd.replace(/[^a-zA-Z0-9]/g, '-'))
     expect(readdirSync(folder)).toEqual([`${NEW_ID}.jsonl`])
@@ -143,6 +143,19 @@ describe('agent_session_migrate', () => {
     dead.add('192.0.2.1')
     expect(await ask(deps({}, { resolve: vi.fn(async () => agent({ cwd: '//192.0.2.1/x/p' })) }))).toStrictEqual({ error: 'NO_SESSION' })
     expect(statted.filter((path) => path.includes('192.0.2.1'))).toEqual([])
+  })
+
+  // A conversation that went on in another home leaves its copy, under the same id, in the one it left.
+  it('looks a lost transcript up in the home its row names', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const findTranscript = vi.fn<MigrateDeps['conversations']['findTranscript']>(async (_engine, _id, options) => {
+      if (options.claudeHome !== '/b') throw new Error('more than one transcript matches')
+      return transcript
+    })
+    const d = deps({}, { resolve: vi.fn(async () => agent({ claudeHome: '/b', transcriptPath: '/b/projects/-w/c1.jsonl' })), findTranscript,
+      transcriptOk: vi.fn(async (_engine: string, path: string) => path === transcript) })
+    expect(await ask(d)).not.toHaveProperty('error')
+    expect(findTranscript).toHaveBeenCalledWith('claude', 'c1', { claudeHome: '/b', transcriptPath: '/b/projects/-w/c1.jsonl' })
   })
 
   it('reads only a transcript the core vouches for', async () => {

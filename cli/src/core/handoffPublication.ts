@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks'
 import { controlTranscriptEvidence, transcriptEvidence } from '../engines/transcriptBindings.js'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { nativeFileKey, verifyNativePathFacts } from '../engines/kit/nativePaths.js'
-import { HANDOFF_DEADLINE_MS, HandoffError, handoffExcludeText, handoffSessionFact, nativeContentVersion,
+import { HANDOFF_DEADLINE_MS, HandoffError, forkHolders, handoffExcludeText, handoffSessionFact, nativeContentVersion,
   type HandoffPermit, type PreparedHandoff } from '../lib/handoffAuthority.js'
 import { handoffGitRoute } from '../lib/handoffGit.js'
 import { verifyHandoffVersion } from '../lib/handoffFiles.js'
@@ -86,7 +86,7 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
         for (let index = 0; index < records.length; index++) {
           const owner = records[index], reads = facts.reads.filter(read => read.ownerAgentId === owner.agentId)
           if (reads.length > 1) return hold()
-          let id = owner.sessionId, selectedPath = owner.transcriptPath
+          let id = owner.sessionId, selectedPath = owner.transcriptPath, profile = owner.codexHome ?? undefined
           if (index > 0) {
             const child = records[index - 1], link = child.forkedFrom
             if (!link || typeof link !== 'object' || link.agentId !== owner.agentId
@@ -98,15 +98,20 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
             if (id) {
               const candidates = link.sessionId ? [link.transcriptPath?.includes(id) ? link.transcriptPath : null,
                 owner.sessionId === id ? owner.transcriptPath : null] : [owner.transcriptPath]
-              selectedPath = candidates.find(path => {
-                if (!path || isSubagentTranscript(path)) return false
-                const proof = transcriptEvidence(owner.engine, path, owner.codexHome ?? undefined)
-                proof.verify(); return proof.valid
-              }) ?? null
-              if (!selectedPath) {
-                const found = located.get(locatorKey(owner.engine, id, owner.codexHome ?? undefined))
-                if (found && found.until >= now()) selectedPath = found.path
+              // The same homes, in the same order, as the preparation asked (lib/agentHandoff.ts inheritHistory).
+              const homes = forkHolders(id, owner, child).map(row => row.codexHome ?? undefined)
+              const found = (home?: string) => {
+                const kept = located.get(locatorKey(owner.engine, id, home))
+                return kept && kept.until >= now() ? kept.path : null
               }
+              const chosen = [...candidates.flatMap(path => homes.map(home => ({ home, path }))),
+                ...homes.map(home => ({ home, path: found(home) }))].find(({ home, path }) => {
+                if (!path || isSubagentTranscript(path)) return false
+                const proof = transcriptEvidence(owner.engine, path, home)
+                proof.verify(); return proof.valid
+              })
+              selectedPath = chosen?.path ?? null
+              if (chosen) profile = chosen.home
             }
           }
           const discovered = discoveries.get(facts.sessions[index].fingerprint)
@@ -123,7 +128,7 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
             continue
           }
           const read = reads[0]
-          if (!id || read.sessionId !== id || read.engine !== owner.engine || read.profile !== (owner.codexHome ?? undefined)
+          if (!id || read.sessionId !== id || read.engine !== owner.engine || read.profile !== profile
             || read.cwd !== owner.cwd || (index > 0 || owner.sessionId) && read.path !== selectedPath
             || deps.ownedByOther(id, owner.agentId) || deps.isRecentlyDeleted(id)) return hold()
           const proof = controlTranscriptEvidence(read.engine, read.sessionId, read.path, read.profile, read.cwd)

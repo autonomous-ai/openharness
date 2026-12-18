@@ -108,6 +108,12 @@ describe('agent creation receipts', () => {
     expect(crashed).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps that no engine runs after a restart, which a launch nobody saw the end of does not say', async () => {
+    const { directory, receipts } = fixture(), none: AgentCreationOutcome = { state: 'unconfirmed', reason: 'none' }
+    expect(await receipts.run(id, fingerprint, async () => none)).toEqual(none)
+    expect(new AgentCreationReceipts(directory).status(id)).toEqual(none)
+  })
+
   it('retains the result in memory if completion cannot be saved, with a fail-closed reservation after restart', async () => {
     const { root, directory, receipts } = fixture()
     const moved = join(root, 'unavailable-disk')

@@ -40,6 +40,7 @@ import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { LaunchAuthority, LaunchPreparation } from '../../lib/launchPreparation.js'
 import { createPendingLaunches, type PreparedCreation } from './pendingLaunches.js'
 import type { GuestCreate } from './guestCreate.js'
+import { notAnswering, parseHomeAsk, type HomeAsk } from './restartHome.js'
 import { accountHome } from '../../lib/accountHome.js'
 
 /** Creates an agent (core/agents/create.ts). The orchestrator creates through the same one. */
@@ -51,8 +52,9 @@ export type ForkAgent = NonNullable<BackendSocket['onForkAgent']>
  *  agentId and (best-effort) resuming the same engine session. `resumed` says whether the relaunch
  *  actually resumed the prior conversation or had to fall back to a fresh one (core/agents/restart.ts). `launchArgs` are
  *  the owner's new launch words (an empty list clears them): the relaunch is built with them and saves them on the record
- *  only once the engine is back, so a refused or failed restart saves nothing. */
-export type RestartAgent = (agentId: string, launchArgs?: string[]) => Promise<
+ *  only once the engine is back, so a refused or failed restart saves nothing. `ask`: the home to bring it back in, with the
+ *  same conversation (core/agents/restartHome.ts). */
+export type RestartAgent = (agentId: string, launchArgs?: string[], ask?: HomeAsk) => Promise<
   { ok: true; session: RegisteredSession; resumed: boolean }
   | { ok: false; error: string; detail?: string; reason?: string }
 >
@@ -83,8 +85,12 @@ export interface LaunchRequestDeps {
   modelTarget: (selection: NewAgentModel) => Promise<GridLaunchOverride | null>
   /** A guest's New Harness, as the guest's own OS user (core/agents/guestCreate.ts); null where there is none. */
   guestCreate?: () => GuestCreate | null
-  /** Whether a `claudeHome` is a Claude profile of this machine (lib/claudeProfiles.ts claudeHomeListed); absent, any is. */
+  /** Whether a `claudeHome`, or the home a Claude Code restart names, is a Claude profile of this machine
+   *  (lib/claudeHomes.ts claudeHomeListed); absent, any is. */
   claudeHomeListed?: (claudeHome: string) => boolean
+  /** The real folder of a `codexHome`, or of the home a Codex restart names, when this machine lists it (lib/codexHomes.ts):
+   *  anyone but the owner's app may name no other, and is launched in that folder; absent, none. */
+  listedCodexHome?: (codexHome: string) => string | null
   /** Workspaces, which make the folder a create asks git for (a clone, a worktree, the folder itself on another branch):
    *  the core runs no git. Null while they are off. */
   workspaces: () => WorkspacesPort | null
@@ -102,7 +108,7 @@ export const WORKSPACES_WAIT_MS = 10 * 60_000
 const WORKSPACES_GONE = { state: 'failed' as const, error: 'SERVICE_UNAVAILABLE',
   detail: 'Could not make the project folder: Harness\'s workspaces service was not available for 10 minutes. Try again, or restart Harness.' }
 
-export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, workspaces }: LaunchRequestDeps) {
+export function createLaunchRequests({ receipts, createAgent, prepareCreate, prepareEngine, forkAgent, resumeAgent, restartAgent, byAgent, stoppedAgent, toProject, modelTarget, guestCreate, claudeHomeListed, listedCodexHome, workspaces }: LaunchRequestDeps) {
   /** Since when each create has waited for workspaces, by its creation id: in memory, as its hold is retried in this
    *  core. An entry lasts only while its create waits: it goes when the create goes on, gives up or is cancelled. */
   const waitingSince = new Map<string, number>()
@@ -368,8 +374,9 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
   }
 
   /** Answers `agent_create`. `asker.local` says the frame came from this machine; `asker.guest`, that a guest
-   *  of a machine shared with them asks (core/guestPolicy.ts). */
-  const create = async (payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'>, reply: Reply): Promise<void> => {
+   *  of a machine shared with them asks (core/guestPolicy.ts); `asker.ownerApp`, as `relaunch`'s, that the owner's own
+   *  app does. */
+  const create = async (payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'> & { ownerApp?: boolean }, reply: Reply): Promise<void> => {
     if (asker.guest !== undefined) { await createForGuest(payload, asker.guest, reply); return }
     const engine = payload.engine as AgentEngine | undefined
     const cwd = payload.cwd
@@ -422,13 +429,20 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     // not a guarantee about what arrives on the wire. Absolute as this platform spells it: on Windows a drive-letter path,
     // which a leading-'/' check refused, so a linked profile's agent ran on the default account (#4183).
     const rawCodexHome = typeof payload.codexHome === 'string' ? payload.codexHome : null
-    const codexHome = rawCodexHome && homeIsAbsolute(rawCodexHome) && rawCodexHome.length <= 4096
+    let codexHome = rawCodexHome && homeIsAbsolute(rawCodexHome) && rawCodexHome.length <= 4096
       && !/[\x00-\x1f\x7f]/.test(rawCodexHome)
       ? rawCodexHome
       : null
     if (codexHome && (engine !== 'codex' || grid.state === 'ok')) {
       reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is only valid for codex, without a grid' })
       return
+    }
+    // A home's settings run commands as the owner, so only the owner's own app may name one this machine does not list.
+    // Anyone else's is refused, never dropped: an agent on another account would look like it worked. The look at it is
+    // synchronous, so its drive is asked first whether it answers.
+    if (!asker.ownerApp && payload.codexHome !== undefined && payload.codexHome !== null) {
+      codexHome = codexHome && !await folderNotAnswering(codexHome) ? listedCodexHome?.(codexHome) ?? null : null
+      if (!codexHome) { reply({ error: 'INVALID_CODEX_HOME', detail: 'codexHome is not a Codex profile of this machine' }); return }
     }
     // Claude profiles (CLAUDE_CONFIG_DIR) follow the same rule: Claude only, without a grid.
     const rawClaudeHome = typeof payload.claudeHome === 'string' ? payload.claudeHome : null
@@ -629,6 +643,31 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       || !['ask', 'auto', 'plan', 'full'].includes(permissionMode))) {
       reply({ error: 'INVALID_PERMISSION_MODE' }); return
     }
+    const home = parseHomeAsk(payload)
+    if (home.state !== 'absent') {
+      const refused = home.state === 'invalid' ? home.detail
+        : operation === 'resume' ? 'home is only valid for a restart'
+        : payload.launchArgs !== undefined ? 'home is only valid without launch flags' : null
+      if (refused !== null) { reply({ error: 'INVALID_HOME', detail: refused }); return }
+    }
+    let ask = home.state === 'ok' ? home.ask : undefined
+    if (ask && ask.home !== null) {
+      // One whose restart ended with no engine is among the stopped: its receipt is still asked for below.
+      const known = byAgent(target) ?? stoppedAgent(target)
+      if (!known) { reply({ error: 'AGENT_NOT_FOUND' }); return }
+      // Who may name which home is a create's rule, for the same reason: a home's settings run commands as the owner. Claude
+      // Code's must be one this machine lists, whoever asks, and is launched by its text, which its sign-in goes by; Codex's
+      // too, but for the owner's app, which names any, and is launched as the folder the list's check found.
+      const listed = known.engine === 'claude' ? claudeHomeListed && ((path: string) => claudeHomeListed(path) ? path : null)
+        : known.engine === 'codex' && !asker.ownerApp ? listedCodexHome ?? (() => null) : undefined
+      if (listed) {
+        // The look at it is synchronous: its drive is asked first whether it answers.
+        if (await folderNotAnswering(ask.home)) { const { error, detail } = notAnswering(); reply({ error, detail }); return }
+        const found = listed(ask.home)
+        if (found === null) { reply({ error: 'INVALID_HOME', detail: 'home is not a profile of this machine' }); return }
+        ask = { ...ask, home: found }
+      }
+    }
     // Extra launch flags ride a restart or a resume of an agent the owner may change, and are checked with the engine's
     // own refused list before anything is relaunched. The engine runs them as the owner, so only the owner's own app
     // may send them (a device, an agent's own CLI and a guest may not), as only it may change a permission.
@@ -651,6 +690,7 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
     const invoke = () => operation === 'resume'
       ? (launchArgs ? resumeAgent()!(target, permissionMode as string | undefined, launchArgs)
         : permissionMode === undefined ? restart(target) : resumeAgent()!(target, permissionMode as string))
+      : ask ? restartAgent()!(target, undefined, ask)
       : (launchArgs ? restartAgent()!(target, launchArgs) : restart(target))
     // What the record holds now: the words a successful launch saved, `[]` once cleared. Never on a failure.
     const echo = () => launchArgs ? { launchArgs: byAgent(target)?.launchArgs ?? [] } : {}
@@ -659,12 +699,13 @@ export function createLaunchRequests({ receipts, createAgent, prepareCreate, pre
       if (!validCreationId(creationId)) { reply({ error: 'INVALID_CREATION_ID' }); return }
       try {
         void receipts.run(creationId, creationFingerprint({ operation, agentId: target,
-          ...(permissionMode === undefined ? {} : { permissionMode }), ...(launchArgs ? { launchArgs } : {}) }), async () => {
+          ...(permissionMode === undefined ? {} : { permissionMode }), ...(launchArgs ? { launchArgs } : {}), ...ask }), async () => {
           const result = await invoke()
           if (result.ok) return { state: 'created', agentId: result.session.agentId, resumed: result.resumed }
           // RESTART_FAILED can follow an unobserved relaunch. Never silently
-          // replace that process again when a caller checks this intent.
-          if (result.error === 'RESTART_FAILED' || result.error === 'RESUME_UNCONFIRMED') return { state: 'unconfirmed' }
+          // replace that process again when a caller checks this intent. One into another home says what runs after it.
+          if (result.error === 'RESTART_FAILED' && result.reason === 'none') return { state: 'unconfirmed', reason: 'none' }
+          if ((result.error === 'RESTART_FAILED' && result.reason !== 'old_home') || result.error === 'RESUME_UNCONFIRMED') return { state: 'unconfirmed' }
           return { state: 'failed', error: result.error, ...(result.reason ? { reason: result.reason } : {}),
             ...(result.detail ? { detail: result.detail.slice(0, 2000) } : {}) }
         }).then(async (status) => {

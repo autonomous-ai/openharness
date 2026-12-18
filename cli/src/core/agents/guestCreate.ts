@@ -17,7 +17,7 @@ import { MAX_FIRST_PROMPT_CHARS, permissionModeApproves, permissionModeFlags } f
 import { DEFAULT_HARNESS_PERMISSION } from '../../lib/harnessDefaults.js'
 import { buildHarnessSessionLabel } from '../../lib/harnessSessionLabel.js'
 import type { RegisteredSession } from '../../lib/registry.js'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { shellValues, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { ensureGuestEngine, guestNodeDir, type GuestEngineBackend, type GuestEngineResult } from '../../lib/windows/guestEngine.js'
 import { guestHostHome, WINDOWS_GUEST_SETUP_VERSION } from '../../lib/windows/guestTree.js'
 import { windowsEngineArgv, windowsLaunchRefusal } from '../../lib/windows/launch.js'
@@ -142,8 +142,8 @@ export function createGuestCreate(deps: GuestCreateDeps) {
       spawnCwd: launch.workspace,
       // Windows: the guest's host makes the pane in the workspace; when the engine exits it becomes the guest's
       // shell, as an owner's pane does. Nothing of this account's environment goes in (no `windowsPaneLaunch`:
-      // its PATH is the owner's, which the guest may not read).
-      ...(launch.guestHostUser ? { paneLaunch: { cwd: launch.workspace, afterExit: windowsAfterExit(engine) } } : {}),
+      // its PATH is the owner's, which the guest may not read), so its shell gets no value of the engine's run either.
+      ...(launch.guestHostUser ? { paneLaunch: { cwd: launch.workspace, afterExit: windowsAfterExit(engine, undefined, shellValues(engine as AgentEngine, {})) } } : {}),
       sessionLabel: label,
       argv: () => argv,
       env: launch.env,

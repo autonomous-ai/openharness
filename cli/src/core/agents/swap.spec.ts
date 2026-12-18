@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { windowsAfterExit } from '../../lib/windows/engineStart.js'
+import { shellValues, windowsAfterExit } from '../../lib/windows/engineStart.js'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -151,7 +151,7 @@ describe('the pane-process swap', () => {
     }
   })
 
-  it('sends the launch\'s Windows variables (a native launch\'s marker) in the respawn env, after its own', async () => {
+  it('sends the launch\'s Windows variables (its engine\'s own and a native launch\'s marker) in the respawn env, after its own', async () => {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
     try {
       Object.defineProperty(process, 'platform', { ...platform, value: 'win32' })
@@ -159,10 +159,11 @@ describe('the pane-process swap', () => {
       const native = { token: 'prepared-native' } as NativeLaunch
       await swap.paneSwapDeps(session(), place(), { native, env: { GRID: '1' } }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({
-        command: ['claude'], env: { GRID: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
+        command: ['claude'], env: { GRID: '1', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1', [NATIVE_LAUNCH_MARKER]: 'prepared-native' },
       }))
       // In the agent's folder, which no launch script enters there, and the pane a shell after the engine.
-      expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work', afterExit: windowsAfterExit('claude') }))
+      expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ cwd: '/work',
+        afterExit: windowsAfterExit('claude', undefined, shellValues('claude', process.env)) }))
       // A grid swap's vendor keys: this launch alone does not inherit them from the host.
       await swap.paneSwapDeps(session(), place(), { clearEnv: ['ANTHROPIC_API_KEY'] }).respawn(['claude'])
       expect(tmuxBackend.respawn).toHaveBeenLastCalledWith(runtime, expect.objectContaining({ clearInherited: ['ANTHROPIC_API_KEY'] }))
@@ -441,6 +442,86 @@ describe('the pane-process swap', () => {
         setup(row, { relaunchMarks: { note } }).swap.paneSwapDeps(row, latest).relaunching?.()
       }
       expect(note).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('into another row\'s home', () => {
+    const recorded = { pid: 42, executable: 'codex', startMarker: 'old' }
+    /** The row once its restart is on record: in its old home, with no process. */
+    const row = (over: Partial<RegisteredSession> = {}) => session({ engine: 'codex', codexHome: '/home-a', processIdentity: null, resumeOnly: true, ...over })
+    const into = (over: object = {}) => ({ process: recorded, row: row({ codexHome: '/home-b' }), stopping: vi.fn(), signalled: vi.fn(), ...over })
+
+    it('stops the recorded process, which the row no longer has, in the home it ran in', async () => {
+      const { deps, swap } = setup(row())
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, into()).terminate(250)
+      // Its server is asked with the process too: how that client was started says whose server it is on.
+      expect(deps.stopNative).toHaveBeenCalledWith(row({ processIdentity: recorded }), expect.any(Function))
+      const [target, used, after] = vi.mocked(terminateDeletedAgent).mock.lastCall!
+      expect(target).toEqual(row({ processIdentity: recorded }))
+      expect(after).toBe(250)
+      // The row still has no process, and is still the one being swapped.
+      expect(used.current?.()).toBe(true)
+    })
+
+    it('says once that the old engine is stopping, in one step with the last check and before its server is asked', async () => {
+      const { deps, swap } = setup(row())
+      const calls: string[] = []
+      vi.mocked(deps.stopNative).mockImplementationOnce(async () => { calls.push('stopNative') })
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(async () => { calls.push('signal'); return 'terminated' })
+      const stopping = vi.fn(() => { calls.push('stopping') })
+      const done = swap.paneSwapDeps(row(), place(), {}, null, () => { calls.push('current'); return true }, into({ stopping })).terminate()
+      expect(calls.slice(0, 2)).toEqual(['current', 'stopping'])
+      expect(await done).toBe('terminated')
+      expect(calls.filter(call => call !== 'current')).toEqual(['stopping', 'stopNative', 'signal'])
+    })
+
+    it('says that a signal went out, and not for one that could not be sent', async () => {
+      const { swap } = setup(row()), target = into()
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, target).terminate()
+      const { kill } = vi.mocked(terminateDeletedAgent).mock.lastCall![1]
+      const sent = vi.spyOn(process, 'kill').mockImplementationOnce(() => { throw Object.assign(Error('fixture'), { code: 'EPERM' }) }).mockImplementation(() => true)
+      expect(() => kill(42, 'SIGTERM')).toThrow('fixture')
+      expect(target.signalled).not.toHaveBeenCalled()
+      kill(42, 'SIGTERM')
+      expect(sent).toHaveBeenLastCalledWith(42, 'SIGTERM')
+      expect(target.signalled).toHaveBeenCalledOnce()
+    })
+
+    it('stops nothing, and does not say it is stopping, once the swap no longer holds', async () => {
+      const { deps, swap } = setup(row())
+      const target = into()
+      expect(await swap.paneSwapDeps(row(), place(), {}, null, () => false, target).terminate()).toBe('not-ours')
+      expect(target.stopping).not.toHaveBeenCalled()
+      expect(deps.stopNative).not.toHaveBeenCalled()
+      expect(terminateDeletedAgent).not.toHaveBeenCalled()
+    })
+
+    it('finds the engine gone when no process was recorded', async () => {
+      const real = await vi.importActual<typeof import('../../lib/deleteAgentFallback.js')>('../../lib/deleteAgentFallback.js')
+      vi.mocked(terminateDeletedAgent).mockImplementationOnce(real.terminateDeletedAgent)
+      const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
+      const { swap } = setup(row())
+      expect(await swap.paneSwapDeps(row(), place(), {}, null, () => true, into({ process: null })).terminate()).toBe('gone')
+      expect(kill).not.toHaveBeenCalled()
+    })
+
+    it('prepares the history of the home the launch goes to', async () => {
+      const { deps, swap } = setup(row())
+      await swap.paneSwapDeps(row(), place(), {}, null, () => true, into()).prepareResume!()
+      expect(deps.prepareSessionResume).toHaveBeenCalledExactlyOnceWith(row({ codexHome: '/home-b' }), expect.any(Function))
+    })
+
+    it.each(['claude', 'codex'] as const)('marks where the new %s engine\'s writing begins in that home\'s file', (engine) => {
+      const folder = mkdtempSync(join(tmpdir(), 'swap-into-'))
+      try {
+        const there = join(folder, 'there.jsonl'), here = join(folder, 'here.jsonl')
+        writeFileSync(there, '{"type":"user"}\n')
+        writeFileSync(here, '{"type":"user"}\n{"type":"assistant"}\n')
+        const note = vi.fn()
+        const { swap } = setup(row({ engine }), { relaunchMarks: { note } })
+        swap.paneSwapDeps(row({ engine, transcriptPath: here }), place(), {}, null, () => true, into({ row: row({ engine, transcriptPath: there }) })).relaunching!()
+        expect(note).toHaveBeenCalledExactlyOnceWith('s1', 16, true)
+      } finally { rmSync(folder, { recursive: true, force: true }) }
     })
   })
 

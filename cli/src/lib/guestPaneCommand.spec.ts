@@ -7,13 +7,15 @@ import { GUEST_LAUNCH_ENGINES } from './guestEngines.js'
 import { GUEST_PANE_BOOTSTRAP, guestPaneCommand } from './guestPaneCommand.js'
 
 const account = { user: 'hg_0123456789ab', home: '/Users/Shared/HarnessGuests/hg_0123456789ab', workspace: '/Users/Shared/HarnessGuests/hg_0123456789ab/work' }
+/** What Claude Code's every run has (engines/claude/launch.ts): after the helper's own `env -i`, as part of the command. */
+const OWN = ['/usr/bin/env', 'CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1']
 
 describe('a guest\'s pane', () => {
   it('runs Claude Code as the guest, through the helper, with only the terminal\'s variables', () => {
     const { argv, env } = guestPaneCommand({ account, engine: 'claude', bypassPermission: true, lang: 'vi_VN.UTF-8' })
     expect(argv.slice(0, 8)).toEqual(['/bin/sh', '-c', GUEST_PANE_BOOTSTRAP, 'harness-guest', '/usr/local/libexec/harness/guest-helper', account.user, account.workspace, 'claude'])
     expect(argv.slice(8)).toEqual(['sudo', '-n', '/usr/local/libexec/harness/guest-helper', 'run', account.user, '--cwd', account.workspace,
-      '--pass', 'TERM', '--pass', 'COLORTERM', '--pass', 'LANG', '--', 'claude', '--dangerously-skip-permissions'])
+      '--pass', 'TERM', '--pass', 'COLORTERM', '--pass', 'LANG', '--', ...OWN, 'claude', '--dangerously-skip-permissions'])
     expect(env).toEqual({ TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'vi_VN.UTF-8' })
   })
 
@@ -42,7 +44,7 @@ describe('a guest\'s pane', () => {
   it('takes the engine\'s own flags for the mode the guest chose, in place of all or nothing', () => {
     const { argv } = guestPaneCommand({ account, engine: 'claude', bypassPermission: true,
       permissionFlags: ['--permission-mode', 'auto'], prompt: 'hi' })
-    expect(argv.slice(argv.indexOf('--') + 1)).toEqual(['claude', '--permission-mode', 'auto', 'hi'])
+    expect(argv.slice(argv.indexOf('--') + 1)).toEqual([...OWN, 'claude', '--permission-mode', 'auto', 'hi'])
     expect(argv).not.toContain('--dangerously-skip-permissions')
   })
 
@@ -52,10 +54,10 @@ describe('a guest\'s pane', () => {
 
   it('is made by the guest\'s own host on Windows: the engine itself, with no helper or bootstrap', () => {
     expect(guestPaneCommand({ account, engine: 'claude', bypassPermission: true, platform: 'win32' }))
-      .toEqual({ argv: ['claude', '--dangerously-skip-permissions'], env: {} })
+      .toEqual({ argv: ['claude', '--dangerously-skip-permissions'], env: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } })
     const codex = guestPaneCommand({ account, engine: 'codex', bypassPermission: false,
       permissionFlags: ['--approve-for-me'], prompt: 'Fix the tests', platform: 'win32' })
-    expect(codex.argv).toEqual(['codex', '--approve-for-me', 'Fix the tests'])
+    expect(codex).toEqual({ argv: ['codex', '--approve-for-me', 'Fix the tests'], env: {} })
   })
 })
 
@@ -76,15 +78,15 @@ describe('a guest\'s pane on the guest\'s own sign-in', () => {
       relayFree(command)
       expect(command.env).toEqual({ TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: 'vi_VN.UTF-8' })
       expect(command.argv.slice(command.argv.indexOf('--') + 1))
-        .toEqual([engine, engine === 'claude' ? '--dangerously-skip-permissions' : '--dangerously-bypass-approvals-and-sandbox'])
+        .toEqual([...engine === 'claude' ? OWN : [], engine, engine === 'claude' ? '--dangerously-skip-permissions' : '--dangerously-bypass-approvals-and-sandbox'])
     }
   })
 
-  it('runs the engine itself with nothing added on Windows', () => {
+  it('runs the engine itself on Windows, with nothing of the owner\'s', () => {
     for (const engine of ['claude', 'codex'] as const) {
       const command = guestPaneCommand({ account, engine, bypassPermission: false, platform: 'win32', prompt: 'hi' })
       relayFree(command)
-      expect(command).toEqual({ argv: [engine, 'hi'], env: {} })
+      expect(command).toEqual({ argv: [engine, 'hi'], env: engine === 'claude' ? { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } : {} })
     }
   })
 })

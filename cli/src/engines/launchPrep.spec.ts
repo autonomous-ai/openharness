@@ -14,6 +14,7 @@ describe('folder trust in a network home on Windows', () => {
       const trust = folderTrust(engine, null, environment)!
       expect(trust.trusts('/work')).toBe(false)
       expect(trust.record('/work')).toBe('skipped')
+      expect(trust.recordTrust('/work')).toBe('skipped')
       expect(trustsIn).not.toHaveBeenCalled()
       expect(recordTrustIn).not.toHaveBeenCalled()
     })

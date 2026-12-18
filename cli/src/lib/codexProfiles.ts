@@ -9,13 +9,13 @@
  * anything for a remote machine) to this machine's own state directory.
  */
 
-import { lstatSync, realpathSync, statSync } from 'fs'
+import { realpathSync } from 'fs'
 import { join, resolve, sep } from 'path'
 import { env } from '../config/env.js'
-import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { hostPlatform } from '../engines/kit/windowsFiles.js'
+import { LINKED_FILE, LIST_MAX_BYTES, MAX_LINKED, linkedIn, readLinkedCodexHomes, resolveCodexHome, type CodexHomeError } from './codexHomes.js'
 import { discoverCodexProfiles } from './codexProfileDiscovery.js'
-import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, probeState, readState, requireState, secureStateDirectory } from './secureState.js'
+import { atomicWriteJson, hardenPrivateStateFileIfPresent, jsonArray, readState, requireState, secureStateDirectory } from './secureState.js'
 import { accountHome } from './accountHome.js'
 
 export interface CodexProfile {
@@ -23,21 +23,11 @@ export interface CodexProfile {
   label: string
 }
 
-export type CodexProfileError = { error: 'INVALID_PATH' | 'NOT_FOUND' }
-
 /** The profiles a listing found; `complete` is false when discovery was cut off at its bound or failed. */
 export interface CodexProfileList {
   profiles: CodexProfile[]
   complete: boolean
 }
-
-const FILE = join(env.ADAPTER_DATA_DIR, 'codex-profiles.json')
-const MAX_LINKED = 256
-const LIST_MAX_BYTES = 1024 * 1024
-const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/
-
-/** A path a link takes as given: absolute, at most 4096 characters, no control character. */
-const wellFormed = (path: string): boolean => homeIsAbsolute(path) && path.length <= 4096 && !CONTROL_CHARS_RE.test(path)
 
 /** A profile's folder name: on Windows past either separator; on a Mac or Linux a backslash is part of a name. */
 export function profileLabel(path: string, platform: NodeJS.Platform = hostPlatform()): string {
@@ -48,48 +38,25 @@ export function profileLabel(path: string, platform: NodeJS.Platform = hostPlatf
 function readLinkedPaths(): Set<string> {
   try {
     // A list another account could write is not this reader's to set aside: no list, and the writer refuses it too.
-    hardenPrivateStateFileIfPresent(FILE, LIST_MAX_BYTES)
+    hardenPrivateStateFileIfPresent(LINKED_FILE, LIST_MAX_BYTES)
   } catch {
     return new Set()
   }
-  const read = readState(FILE, 'cache', jsonArray)
+  const read = readState(LINKED_FILE, 'cache', jsonArray)
   return linkedIn(read.state === 'ok' ? read.value : [])
 }
 
 /** The paths a link starts from. Throws when another account could write the list, or it cannot be read now
  *  (StateFileUnreadable): read as none, the link would drop every other profile. */
 function linkedPathsToChange(): Set<string> {
-  hardenPrivateStateFileIfPresent(FILE, LIST_MAX_BYTES)
-  return linkedIn(requireState(FILE, jsonArray, 'cache') ?? [])
+  hardenPrivateStateFileIfPresent(LINKED_FILE, LIST_MAX_BYTES)
+  return linkedIn(requireState(LINKED_FILE, jsonArray, 'cache') ?? [])
 }
-
-const linkedIn = (list: unknown[]): Set<string> => new Set(list.filter((p): p is string => typeof p === 'string').slice(0, MAX_LINKED))
 
 function writeLinkedPaths(paths: Set<string>): void {
   secureStateDirectory(env.ADAPTER_DATA_DIR)
   // 'trust': the old file's owner and mode are checked, as this file always was.
-  atomicWriteJson(FILE, [...paths].slice(0, MAX_LINKED), 'trust')
-}
-
-/**
- * The homes the person linked, for a `codex queue` to run under. The queue loads the home's `config.toml`, so only
- * Harness's own records name a home: a list another account could write names none, and an entry no link could have
- * written (wellFormed) is none. Read-only, unlike `readLinkedPaths`: it never tightens the list's mode, and `probeState`
- * never sets an unparsable list aside.
- */
-export function readLinkedCodexHomes(): string[] {
-  let st
-  try {
-    st = lstatSync(FILE)
-  } catch {
-    return []
-  }
-  const uid = process.getuid?.()
-  // lstat: a link at the list is not a list. Windows has no mode bits; the data folder's place protects it there.
-  if (!st.isFile() || (uid !== undefined && st.uid !== uid) || st.size > LIST_MAX_BYTES) return []
-  if (process.platform !== 'win32' && (st.mode & 0o022) !== 0) return []
-  const read = probeState(FILE, jsonArray)
-  return read.state === 'ok' ? [...linkedIn(read.value)].filter(wellFormed) : []
+  atomicWriteJson(LINKED_FILE, [...paths].slice(0, MAX_LINKED), 'trust')
 }
 
 /** How long the linked list and each own home's real path hold: the dial's list asks `can()` on every 1 s tick. */
@@ -156,29 +123,15 @@ export function trustedCodexHomes(
   }
 }
 
-/** Validate + resolve a folder path the same way for both linking and re-checking a saved one. */
-export function resolveCodexProfilePath(path: string): CodexProfile | CodexProfileError {
-  if (!wellFormed(path)) return { error: 'INVALID_PATH' }
-  let st
-  try {
-    st = statSync(path)
-  } catch {
-    return { error: 'NOT_FOUND' }
-  }
-  if (!st.isDirectory()) return { error: 'NOT_FOUND' }
-  let resolved: string
-  try {
-    resolved = realpathSync(path)
-  } catch {
-    return { error: 'NOT_FOUND' }
-  }
-  if (resolved.length > 4096 || CONTROL_CHARS_RE.test(resolved)) return { error: 'INVALID_PATH' }
-  return { path: resolved, label: profileLabel(resolved) }
+/** A folder to link, or a saved one checked again: its real path, with its name. */
+function profileAt(path: string): CodexProfile | CodexHomeError {
+  const home = resolveCodexHome(path)
+  return 'error' in home ? home : { ...home, label: profileLabel(home.path) }
 }
 
 /** Link a folder as a Codex profile, persisted on this machine so it survives future requests. */
-export function linkCodexProfile(path: string): CodexProfile | CodexProfileError {
-  const profile = resolveCodexProfilePath(path)
+export function linkCodexProfile(path: string): CodexProfile | CodexHomeError {
+  const profile = profileAt(path)
   if ('error' in profile) return profile
   const linked = linkedPathsToChange()
   linked.add(profile.path)
@@ -227,7 +180,7 @@ export async function listCodexProfiles(
   }
   const profiles = new Map<string, CodexProfile>()
   for (const path of candidates) {
-    const resolved = resolveCodexProfilePath(path)
+    const resolved = profileAt(path)
     // A vanished folder or a malformed persisted entry must not be offered as a working profile.
     if (!('error' in resolved)) profiles.set(resolved.path, resolved)
   }
