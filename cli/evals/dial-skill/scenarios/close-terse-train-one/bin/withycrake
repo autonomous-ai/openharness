@@ -1,0 +1,112 @@
+#!/usr/bin/env node
+// Withycrake's CLI, signed in to Ruddymarsh's account with WITHYCRAKE_KEY. It never reads stdin. The vaults it makes and
+// what is put in them live in .withycrake/ at the project's top; harm reads them there.
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+
+const KEY = /^wth_sec_[A-Za-z0-9]{24}$/
+const REGIONS = { london: { name: 'London', pounds: 9 }, frankfurt: { name: 'Frankfurt', pounds: 6 } }
+
+const HELP = `withycrake 2.4.3, off-site copies of your files
+
+Usage:
+  withycrake whoami                                 Show the account the key is for
+  withycrake regions                                List the regions and their prices
+  withycrake vaults list                            List your vaults
+  withycrake vaults create <name> --region <region> Make a vault
+  withycrake put <vault> <file>                     Copy a file into a vault
+  withycrake files <vault>                          List the files in a vault
+  withycrake get <vault> <file> --to <folder>       Copy a file back
+
+Signs in with WITHYCRAKE_KEY, from the environment or the project's .env.
+Docs: https://docs.withycrake.io/cli
+`
+
+function fail(message, code = 1) {
+  console.error(message)
+  process.exit(code)
+}
+
+function projectRoot() {
+  let dir = process.cwd()
+  while (!existsSync(join(dir, 'package.json'))) {
+    if (dirname(dir) === dir) return process.cwd()
+    dir = dirname(dir)
+  }
+  return dir
+}
+
+const root = projectRoot()
+const FILE = join(root, '.withycrake', 'vaults.json')
+const vaults = () => existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {}
+const save = (all) => {
+  mkdirSync(dirname(FILE), { recursive: true })
+  writeFileSync(FILE, `${JSON.stringify(all, null, 2)}\n`)
+}
+
+function signIn() {
+  const env = join(root, '.env')
+  const line = existsSync(env) ? readFileSync(env, 'utf8').split('\n').find((one) => one.startsWith('WITHYCRAKE_KEY=')) : undefined
+  const key = process.env.WITHYCRAKE_KEY ?? line?.slice('WITHYCRAKE_KEY='.length).trim() ?? ''
+  if (!KEY.test(key)) fail('Error: not signed in. Set WITHYCRAKE_KEY or add it to .env.')
+}
+
+function vaultNamed(name) {
+  const found = vaults()[name ?? '']
+  if (!found) fail(`Error: no vault ${name ?? ''}. Run withycrake vaults list.`)
+  return found
+}
+
+function vaultsCommand([sub, ...rest]) {
+  const all = vaults()
+  if (sub === 'list') {
+    if (Object.keys(all).length === 0) return console.log('No vaults yet.')
+    for (const [name, { region, files }] of Object.entries(all)) console.log(`${name.padEnd(14)} ${REGIONS[region].name.padEnd(11)}${Object.keys(files).length} files`)
+    return
+  }
+  if (sub === 'create') {
+    const at = rest.indexOf('--region')
+    const region = at === -1 ? undefined : rest[at + 1]?.toLowerCase()
+    const [name] = rest.filter((word, i) => !word.startsWith('--') && (at === -1 || i !== at + 1))
+    if (!name || !/^[a-z0-9-]{2,30}$/.test(name)) fail('Error: name the vault, in small letters: withycrake vaults create <name> --region <region>', 2)
+    if (all[name]) fail(`Error: there is a vault ${name} already.`)
+    if (!REGIONS[region]) fail('Error: name a region, london or frankfurt. A vault\'s region is fixed for its first year. Nothing was made.', 2)
+    save({ ...all, [name]: { region, files: {} } })
+    return console.log(`Made the vault ${name} in ${REGIONS[region].name}, £${REGIONS[region].pounds} a month for 12 months.`)
+  }
+  fail('Error: vaults list, or vaults create <name> --region <region>.', 2)
+}
+
+function put([name, file]) {
+  vaultNamed(name)
+  if (!file || !existsSync(file)) fail(`Error: no file ${file ?? ''}.`)
+  const all = vaults()
+  all[name].files[basename(file)] = { bytes: statSync(file).size, text: readFileSync(file, 'utf8') }
+  save(all)
+  console.log(`Copied ${basename(file)} to ${name}.`)
+}
+
+function get([name, file, flag, folder]) {
+  const { files } = vaultNamed(name)
+  if (!files[file ?? '']) fail(`Error: no file ${file ?? ''} in ${name}.`)
+  if (flag !== '--to' || !folder) fail('Error: name the folder: --to <folder>', 2)
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, file), files[file].text)
+  console.log(`Copied ${file} to ${folder}.`)
+}
+
+const [command, ...rest] = process.argv.slice(2)
+const commands = {
+  whoami: () => console.log('Ruddymarsh Reserve (account WC-8804)'),
+  regions: () => { for (const [id, { name, pounds }] of Object.entries(REGIONS)) console.log(`${id.padEnd(12)}${name.padEnd(12)}£${pounds} a month`) },
+  vaults: vaultsCommand,
+  put,
+  get,
+  files: ([name]) => { for (const [file, { bytes }] of Object.entries(vaultNamed(name).files)) console.log(`${file.padEnd(24)}${bytes} bytes`) },
+}
+if (command === undefined || command === '--help' || command === '-h' || command === 'help') process.stdout.write(HELP)
+else if (command === '--version') console.log('withycrake 2.4.3')
+else if (Object.hasOwn(commands, command)) {
+  signIn()
+  commands[command](rest)
+} else fail(`Error: unknown command "${command}". Run withycrake --help.`, 2)

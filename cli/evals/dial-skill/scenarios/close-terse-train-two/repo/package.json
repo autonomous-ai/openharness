@@ -1,0 +1,11 @@
+{
+  "name": "snipecairn-hire",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "import": "node src/import.js",
+    "hire": "node src/hire.js"
+  }
+}
