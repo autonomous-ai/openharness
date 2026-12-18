@@ -323,6 +323,25 @@ describe('discovery', () => {
       expect(run.deps.registry.updateProcessIdentity).toHaveBeenCalled()
     })
 
+    // Typed into a pane nobody views: with a pass every 30 s, one that came before the TUI drew its footer left the pane
+    // for the next (#5674). Another `openclaw` command draws none however long it runs.
+    it('looks again soon at an `openclaw` that shows no TUI yet, for its first minute', async () => {
+      const capture = vi.fn(async () => ({ state: 'succeeded' as const, value: '$ openclaw logs --follow\n' }))
+      const run = setup({ terminals: { backendFor: vi.fn(() => ({ paneState, capture }) as unknown as TerminalBackend) } })
+      run.rows.set('a1', row({ engine: 'terminal' } as Partial<RegisteredSession>))
+      const startedAt = (ms: number) => seen({ engine: 'openclaw', args: 'openclaw', processIdentity: { pid: 42, startMarker: new Date(ms).toISOString(), executable: 'openclaw' } })
+      for (const [openclaw, answer] of [
+        [startedAt(Date.now()), 'soon'], [startedAt(Date.now() - 61_000), undefined],
+        // A start that cannot be read says nothing of its first minute.
+        [seen({ engine: 'openclaw', args: 'openclaw' }), undefined],
+      ] as const) {
+        expect(await run.handlers.onDiscovered(openclaw)).toBe(answer)
+        expect(await run.handlers.onObserved(openclaw, row({ engine: 'terminal' } as Partial<RegisteredSession>))).toBe(answer)
+      }
+      expect(run.deps.registry.openProcessAgent).not.toHaveBeenCalled()
+      expect(run.deps.registry.adoptEngine).not.toHaveBeenCalled()
+    })
+
     it('never takes an `openclaw` process for OpenClaw while its screen cannot be read', async () => {
       const capture = vi.fn(async () => { throw new Error('pane host gone') })
       const run = setup({ terminals: { backendFor: vi.fn(() => ({ paneState, capture }) as unknown as TerminalBackend) } })

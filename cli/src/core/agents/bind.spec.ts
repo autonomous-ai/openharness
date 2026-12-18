@@ -2418,6 +2418,121 @@ describe('binding an OpenClaw pane, read from its screen', () => {
     })
   })
 
+  // A pass comes every 30 s in a pane nobody views, not every 5 s (#5674). What takes OpenClaw several reads asks for the
+  // next one within the activity period, and each such ask ends: the pane is back at the backstop's pace after it.
+  describe('the passes over it in a pane nobody views', () => {
+    const START = Date.parse('2026-12-18T10:00:00Z')
+    /** The pane on `agent:main:plain`, its status line saying `line`. */
+    const status = (line: string) => screen('screen-plain').replace(' connected | idle', ` ${line}`)
+    const IDLE = screen('screen-plain')
+    const LOST = status('gateway disconnected: connect ECONNREFUSED 127.0.0.1:18789 | idle')
+    // Stays on an idle pane until its next redraw.
+    const BACK = status('gateway reconnected | idle')
+    let shown = ''
+    /** The seconds at which a pass read the pane. */
+    let reads: number[] = []
+    let run: ReturnType<typeof setup>
+    let row: RegisteredSession
+    let reconciler: TerminalAgentReconciler
+    async function watch(over: Partial<RegisteredSession> = {}) {
+      shown = IDLE
+      reads = []
+      run = setup({ capturePane: vi.fn(async () => { reads.push(Math.round((Date.now() - START) / 1_000)); return shown }), openclawPaneRead: vi.fn(() => true) })
+      const observed = tui({ processIdentity: { pid: 7714, startMarker: new Date(START).toISOString(), executable: 'openclaw' } })
+      row = pane({ sessionId: 'agent:main:plain', active: true, runtimes: [], processIdentity: observed.processIdentity, ...over } as Partial<RegisteredSession>)
+      run.byAgent.set('a1', row)
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(row)
+      reconciler = new TerminalAgentReconciler({ current: () => [row], backends: [], backendOrder: ['tmux'],
+        probe: async () => ({ processTableAvailable: true, targets: [], ambiguousPlacements: new Set(), agents: [observed] }),
+        onDiscovered: run.binding.bindObservedAgent, onObserved: run.binding.bindObservedAgent, onDormant: vi.fn(), onRemoved: vi.fn() })
+      await reconciler.start(30_000)
+    }
+    /** The clock on to `second`; from then on the pane shows `next`. */
+    const until = async (second: number, next = shown) => {
+      await vi.advanceTimersByTimeAsync(START + second * 1_000 - Date.now())
+      shown = next
+    }
+    beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(START) })
+    afterEach(() => reconciler.stop())
+
+    it('idle, it is read at the backstop\'s pace', async () => {
+      await watch()
+      await until(100)
+      expect(reads).toEqual([0, 30, 60, 90])
+    })
+
+    it('a Gateway gone holds it 10 s after a pass first read it gone; a lasting outage keeps no pass coming', async () => {
+      await watch()
+      await until(1, LOST)
+      await until(39)
+      expect(row.identityHold).toBeUndefined()
+      await until(41)
+      expect(row.identityHold).toBe(OPENCLAW_STATES.noGateway)
+      await until(140)
+      expect(reads).toEqual([0, 30, 35, 40, 45, 75, 105, 135])
+    })
+
+    // A turn the Gateway's restart left `running` closes on the second idle read after the drop (engines/openclaw/live.ts).
+    it.each([['its reconnected line', BACK], ['connected', IDLE]])('a Gateway back after an outage, seen by %s, is read idle twice 5 s apart', async (_, back) => {
+      await watch()
+      await until(1, LOST)
+      await until(100, back)
+      await until(190)
+      expect(reads).toEqual([0, 30, 35, 40, 45, 75, 105, 110, 115, 120, 150, 180])
+      expect(vi.mocked(run.deps.openclawPaneRead).mock.calls.slice(6, 8).map(([, reading]) => reading.ready)).toEqual([true, true])
+      // The next drop is as new as the first.
+      shown = LOST
+      await until(216)
+      expect(reads.slice(-2)).toEqual([210, 215])
+    })
+
+    it('a drop and its return both between two passes: the line the return left on the pane is read twice 5 s apart', async () => {
+      await watch()
+      await until(1, BACK)
+      await until(76, IDLE)
+      expect(reads).toEqual([0, 30, 35, 40, 45, 75])
+      // Redrawn since, the same line is another drop's.
+      await until(106, BACK)
+      await until(180)
+      expect(reads.slice(6)).toEqual([105, 135, 140, 145, 150, 180])
+    })
+
+    it('forgets the drops of agents that are gone as it remembers another', async () => {
+      await watch()
+      await until(1, LOST)
+      await until(46)
+      // Its row gone, another agent's drop lets go of its own: back, its outage is new to it.
+      run.byAgent.delete('a1')
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(pane({ agentId: 'a2', sessionId: 'agent:main:plain' }))
+      expect(await run.binding.bindObservedAgent(tui())).toBe('soon')
+      run.byAgent.set('a1', row)
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(row)
+      expect(await run.binding.bindObservedAgent(tui())).toBe('soon')
+    })
+
+    it('a new one binds within 5 s of its footer', async () => {
+      await watch({ sessionId: '', registeredAt: START })
+      vi.mocked(run.deps.registry.register).mockImplementation(async (input) => {
+        row.sessionId = input.sessionId!
+        return { entry: row, ...meta({ isNew: true }) } as never
+      })
+      shown = screen('screen-banner')
+      await until(11, IDLE)
+      expect(row.sessionId).toBe('')
+      await until(15)
+      expect(row.sessionId).toBe('agent:main:plain')
+      await until(80)
+      expect(reads.filter((second) => second > 25)).toEqual([50, 80])
+    })
+
+    it('one that never shows its footer is read every 5 s for its starting minute only', async () => {
+      await watch({ sessionId: '', registeredAt: START })
+      shown = screen('screen-banner')
+      await until(125)
+      expect(reads).toEqual([0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 90, 120])
+    })
+  })
+
   describe('its first task', () => {
     const TASK = 'Fix the parser'
     const ready = screen('screen-plain')
@@ -3685,7 +3800,8 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       expect(run.deps.forgetSession).not.toHaveBeenCalled()
       // Relaunched since, its stream's store is the one the TUI before it named: the new folder is read again.
       vi.mocked(run.deps.openclawStateDir).mockResolvedValue('/new')
-      await run.binding.bindObservedAgent(tui({ processIdentity: { pid: 7715, startMarker: '2026-11-10T09:00:00Z', executable: 'openclaw' } }))
+      // The next pass binds it again: it comes within the activity period (#5674).
+      expect(await run.binding.bindObservedAgent(tui({ processIdentity: { pid: 7715, startMarker: '2026-11-10T09:00:00Z', executable: 'openclaw' } }))).toBe('soon')
       expect(vi.mocked(run.deps.forgetSession).mock.calls).toEqual([['agent:main:plain', { force: true, keepAgent: true, agentId: 'a1' }]])
     })
 
