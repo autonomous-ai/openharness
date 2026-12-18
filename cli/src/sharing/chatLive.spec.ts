@@ -630,6 +630,8 @@ describe('following a shared agent live', () => {
     t.links.release()
     expect((await Promise.all(reads)).map(contents)).toEqual(Array(33).fill(of('c1')))
     expect(t.links.asked).toHaveLength(33)
+    // Each read leaves the line as it ends.
+    expect(contents(await t.chat.read('g34', 'a1', mark('s1', null)))).toEqual(of('c1'))
   })
 
   it("counts a page's wait for a read slot in its deadline", async () => {

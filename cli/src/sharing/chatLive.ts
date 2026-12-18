@@ -35,6 +35,9 @@ export const CHAT_PUSH_TURNS = 4
 export const CHAT_HANDED_MAX = 64
 /** History reads Share has at the daemon at once, for every agent and guest together. */
 export const CHAT_READS_AT_ONCE = 4
+/** Reads waiting for one of those slots, and a guest's reads waiting their turn at one agent, at most: past it a read
+ *  is refused at once, so a flood of them cannot grow Share's memory. A phone reads one page at a time. */
+export const CHAT_WAITING_MAX = 32
 
 export interface ShareChatDeps {
   links: Pick<ChatLinks, 'request' | 'post' | 'watch' | 'unwatch' | 'stop'>
@@ -81,6 +84,8 @@ interface Followed {
   reading: boolean
   /** Asked again while a push read ran. */
   again: boolean
+  /** Its reads without `before` in its line, the one running included. */
+  lined: number
   /** Its reads without `before` and its push reads, one at a time. */
   queue: Promise<unknown>
 }
@@ -114,6 +119,8 @@ export class ShareChat {
   async read(connId: string, agentId: string, mark: ChatMark, before?: string): Promise<ChatPage> {
     if (this.stopped) throw new ChatUnavailable('Share stopped.')
     if (before !== undefined) return this.older(connId, agentId, mark, before)
+    // Its push reads come one at a time (`reading`), so only these can flood the agent's line: one runs, 32 wait.
+    if ((this.agents.get(agentId)?.lined ?? 0) > CHAT_WAITING_MAX) throw new ChatUnavailable('Harness is busy.')
     if (this.observers.get(connId)?.agentId !== agentId) this.unfollow(connId)
     const agent = this.follow(agentId)
     const known = this.observers.get(connId)
@@ -123,6 +130,7 @@ export class ShareChat {
     reader.join = JOINING
     this.observers.set(connId, reader)
     agent.observers.add(connId)
+    agent.lined++
     return this.inTurn(agent, async () => {
       const sessionId = this.deps.sessionOf(agentId)
       if (sessionId === null) { reader.join = null; return empty() }
@@ -135,7 +143,7 @@ export class ShareChat {
       if (at.sessionId === null && join.cursor !== null) reader.fence = { sessionId, cursor: join.cursor }
       this.hand(reader, sessionId, page.before)
       return page
-    })
+    }).finally(() => { agent.lined-- })
   }
 
   /** What the watch told of [agentId]: a turn's start or end, or a question opened or closed, each a push read. */
@@ -226,7 +234,7 @@ export class ShareChat {
     let agent = this.agents.get(agentId)
     if (!agent) {
       agent = { observers: new Set(), at: null, started: false, ended: false, restarted: false, timer: undefined,
-        lastRead: -Infinity, reading: false, again: false, queue: Promise.resolve() }
+        lastRead: -Infinity, reading: false, again: false, lined: 0, queue: Promise.resolve() }
       this.agents.set(agentId, agent)
       void this.deps.links.watch(agentId)
     }
@@ -352,6 +360,7 @@ export class ShareChat {
 
   /** The next read slot to come free: refused once [within] passes first, the read leaving the line. */
   private slot(within: number | undefined): Promise<void> {
+    if (this.waiting.length >= CHAT_WAITING_MAX) return Promise.reject(new ChatUnavailable('Harness is busy.'))
     return new Promise((resolve, reject) => {
       const take = () => { clearTimeout(timer); resolve() }
       const timer = within === undefined ? undefined : setTimeout(() => {
