@@ -20,14 +20,25 @@ typedef _Asked = ({
 class _Machine {
   final asked = <_Asked>[];
 
+  /// The statuses asked while the create was still out, apart from [asked].
+  final early = <_Asked>[];
+  bool _creating = false;
+
   Future<Map<String, dynamic>> request(
     String type,
     Map<String, dynamic> payload,
     Duration timeout,
   ) {
     final answer = Completer<Map<String, dynamic>>();
-    asked.add((type: type, payload: payload, timeout: timeout, answer: answer));
-    return answer.future;
+    (type == 'agent_create_status' && _creating ? early : asked).add((
+      type: type,
+      payload: payload,
+      timeout: timeout,
+      answer: answer,
+    ));
+    if (type != 'agent_create') return answer.future;
+    _creating = true;
+    return answer.future.whenComplete(() => _creating = false);
   }
 
   _Asked get last => asked.last;
@@ -84,6 +95,57 @@ void main() {
         'repositoryUrl': 'https://github.com/owner/big-repo.git',
         'creationId': 'creation-1',
       });
+      f.dispose();
+    });
+  });
+
+  test('asks whether the machine has the start while the create is out; '
+      'missing is asked again, at the short gaps, then every 10 s', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      expect(machine.early.single.payload, {'creationId': 'creation-1'});
+      var asked = 1;
+      for (final gap in const [500, 1000, 2000, 4000, 10000]) {
+        machine.early.last.answer.complete({'state': 'missing'});
+        async.elapse(Duration(milliseconds: gap - 1));
+        expect(machine.early, hasLength(asked), reason: 'not before $gap ms');
+        async.elapse(const Duration(milliseconds: 1));
+        expect(machine.early, hasLength(++asked));
+        expect(f.failure, isNull);
+      }
+      f.dispose();
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
+  test('missing from a status asked before the create answered ends '
+      'nothing', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'pending'});
+      async.flushMicrotasks();
+      machine.early.single.answer.complete({'state': 'missing'});
+      async.flushMicrotasks();
+      expect(f.failure, isNull);
+      expect(f.following, isTrue);
+      f.dispose();
+    });
+  });
+
+  test('a create that never reached the machine: missing once it is over '
+      'says so', () {
+    fakeAsync((async) {
+      final f = follow()..start();
+      async.flushMicrotasks();
+      machine.last.answer.completeError(TimeoutException('create'));
+      async.flushMicrotasks();
+      machine.last.answer.complete(_watch(0, null));
+      async.flushMicrotasks();
+      machine.last.answer.complete({'state': 'missing'});
+      async.flushMicrotasks();
+      expect(f.failure?.code, 'missing');
       f.dispose();
     });
   });

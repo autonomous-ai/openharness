@@ -15,6 +15,7 @@ import 'package:harness/state/desk_sync.dart';
 import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/agent_picker.dart';
+import 'package:harness/ws/ws_conn.dart' show WsRequestFailure;
 
 import 'clone_pane_test.dart' show startFromRepository;
 import 'support/desk_api.dart';
@@ -31,8 +32,13 @@ class _BoundedDesk extends DeskApi {
   /// (400), whole.
   bool takesClones = true;
 
+  /// The daemon has no session: a write is answered null, and the window
+  /// keeps its tabs to itself until it joins the desk again.
+  bool signedOut = false;
+
   @override
   Future<Map<String, dynamic>?> deskOps(List<Map<String, dynamic>> ops) {
+    if (signedOut) return Future.value();
     if (!takesClones && ops.any((op) => '${op['op']}'.startsWith('clone.'))) {
       refusals.add(400);
     }
@@ -594,7 +600,7 @@ void main() {
               .length,
           1,
         );
-        machine.statuses.last.$2.complete({
+        machine.clones.single.$2.complete({
           'creationId': tile.clone!.creationId,
           'state': 'cancelled',
         });
@@ -652,6 +658,244 @@ void main() {
       expect(desk.tab(tabId), isNotNull, reason: 'the tab is on the desk');
     });
   });
+
+  List<Object?> cloneOps(DeskApi desk, {int from = 0}) => [
+    for (final op in desk.batches.skip(from).expand((ops) => ops))
+      if ('${op['op']}'.startsWith('clone.')) op['op'],
+  ];
+
+  group('the desk takes a tile once its computer holds the start', () {
+    testWidgets('no clone.add while the computer does not know it; then '
+        'exactly one', (tester) async {
+      final desk = _BoundedDesk();
+      final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+      machine.holdsStarts = false;
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _sync(tester, app);
+      final tabId = app.activeSwarmId;
+      await mount(tester, app);
+      await startFromRepository(tester);
+      await _sync(tester, app);
+      expect(_cloneTile(app, tabId), isNotNull, reason: 'shown at once');
+      expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
+      expect(desk.tab(tabId)!.clones, isEmpty);
+      expect(cloneOps(desk), isEmpty);
+
+      machine.holdsStarts = true;
+      await tester.pump(const Duration(seconds: 1));
+      for (var round = 0; round < 3; round++) {
+        await _sync(tester, app);
+      }
+      expect(
+        desk.tab(tabId)!.clones.single.creationId,
+        machine.clones.single.$1['creationId'],
+      );
+      expect(cloneOps(desk), ['clone.add']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an answer asked before the add cannot drop the new entry', (
+      tester,
+    ) async {
+      final desk = _BoundedDesk();
+      final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+      machine.holdsEarly = true;
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _sync(tester, app);
+      final tabId = app.activeSwarmId;
+      await mount(tester, app);
+      await startFromRepository(tester);
+      await _sync(tester, app);
+      expect(cloneOps(desk), isEmpty);
+      final (create, answer) = machine.clones.single;
+      final id = create['creationId'];
+      answer.complete({'creationId': id, 'state': 'pending'});
+      await _sync(tester, app);
+      expect(desk.tab(tabId)!.clones.single.creationId, id);
+      // The first status, asked before the create reached the computer.
+      machine.early.first.$2.complete({'creationId': id, 'state': 'missing'});
+      await _sync(tester, app);
+      expect(desk.tab(tabId)!.clones.single.creationId, id);
+      expect(find.textContaining('Cloning owner/big-repo'), findsOneWidget);
+      expect(cloneOps(desk), ['clone.add']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a start that never reached its computer keeps its line and '
+        'Retry here, and is never on the desk', (tester) async {
+      final desk = _BoundedDesk();
+      final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+      machine.holdsStarts = false;
+      addTearDown(() async {
+        machine.endClones();
+        await tester.pumpWidget(const SizedBox());
+        app.dispose();
+      });
+      await _sync(tester, app);
+      final tabId = app.activeSwarmId;
+      await mount(tester, app);
+      await startFromRepository(tester);
+      final (create, answer) = machine.clones.single;
+      answer.completeError(TimeoutException('agent_create'));
+      await tester.pump();
+      machine.watches.last.$2.complete({'revision': 0, 'clone': null});
+      await tester.pump();
+      machine.statuses.last.$2.complete({
+        'creationId': create['creationId'],
+        'state': 'missing',
+      });
+      await _sync(tester, app);
+      expect(
+        find.text('This start is no longer on Test host.'),
+        findsOneWidget,
+      );
+      expect(cloneOps(desk), isEmpty);
+
+      // Retry, the computer back: the new start goes on the desk, once.
+      machine.holdsStarts = true;
+      await tester.tap(find.byKey(const Key('clone-pane-retry')));
+      await _sync(tester, app);
+      expect(
+        desk.tab(tabId)!.clones.single.creationId,
+        machine.clones.last.$1['creationId'],
+      );
+      expect(cloneOps(desk), ['clone.add']);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    for (final closed in [false, true]) {
+      testWidgets('a Retry goes on the desk once the computer holds it'
+          '${closed ? ', its old entry closed elsewhere meanwhile' : ', in '
+                    'the place of its old entry'}', (tester) async {
+        final desk = _BoundedDesk();
+        final (:a, :b, :ma, mb: _, :tabId) = await _cloningOnTwo(tester, desk);
+        final (create, answer) = ma.clones.single;
+        final first = create['creationId'];
+        answer.complete({
+          'creationId': first,
+          'state': 'failed',
+          'failure': {'code': 'CLONE_UNREACHABLE'},
+        });
+        await _sync(tester, a);
+        final tileA = _cloneTile(a, tabId)!, tileB = _cloneTile(b, tabId)!;
+        final before = desk.batches.length;
+        ma.holdsStarts = false;
+        a.retryClonePane(tileA.id);
+        await _sync(tester, a);
+        expect(desk.tab(tabId)!.clones.single.creationId, first);
+        expect(cloneOps(desk, from: before), isEmpty);
+        if (closed) {
+          await b.closePane(tileB.id, swarmId: tabId);
+          await _sync(tester, b);
+          await _sync(tester, a);
+          expect(desk.tab(tabId)!.clones, isEmpty);
+          expect(_cloneTile(a, tabId), same(tileA), reason: 'it starts still');
+        }
+        ma.holdsStarts = true;
+        await tester.pump(const Duration(seconds: 10));
+        await _sync(tester, a);
+        final second = ma.clones.last.$1['creationId'];
+        expect(second, isNot(first));
+        expect(desk.tab(tabId)!.clones.single.creationId, second);
+        expect(cloneOps(desk, from: before), ['clone.remove', 'clone.add']);
+        await _sync(tester, b);
+        expect(_cloneTile(b, tabId)!.clone!.creationId, second);
+        if (!closed) expect(_cloneTile(b, tabId), same(tileB));
+      });
+    }
+  });
+
+  testWidgets('an entry its computer no longer knows ends with its line on '
+      'every Desktop, and stays until it is closed', (tester) async {
+    final desk = _BoundedDesk();
+    final (:a, :b, ma: _, :mb, :tabId) = await _cloningOnTwo(tester, desk);
+    final before = desk.batches.length;
+    final id = desk.tab(tabId)!.clones.single.creationId;
+    mb.statuses.single.$2.complete({'creationId': id, 'state': 'missing'});
+    await mount(tester, b);
+    expect(find.text('This start is no longer on Test host.'), findsOneWidget);
+    expect(find.byKey(const Key('clone-pane-retry')), findsOneWidget);
+    for (var round = 0; round < 3; round++) {
+      await _sync(tester, b);
+      await _sync(tester, a);
+    }
+    expect(desk.batches, hasLength(before));
+    expect(desk.tab(tabId)!.clones, hasLength(1));
+
+    await b.requestClosePane(_cloneTile(b, tabId)!.id);
+    await tester.pumpWidget(const SizedBox());
+    await _sync(tester, b);
+    await _sync(tester, a);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    expect(_order(a, tabId), ['a0']);
+  });
+
+  for (final (why, error) in <(String, Object)>[
+    ('times out', TimeoutException('status')),
+    (
+      'answers an error',
+      const WsRequestFailure(
+        responseType: 'agent_create_status_result',
+        code: 'CREATION_STORAGE_FAILED',
+      ),
+    ),
+  ]) {
+    testWidgets('a computer that $why leaves the entry alone', (tester) async {
+      final desk = _BoundedDesk();
+      final (a: _, :b, ma: _, :mb, :tabId) = await _cloningOnTwo(tester, desk);
+      final before = desk.batches.length;
+      mb.statuses.single.$2.completeError(error);
+      await _sync(tester, b);
+      expect(_order(b, tabId), ['a0', 'clone']);
+      expect(b.cloneFollow(_cloneTile(b, tabId)!.id)!.failure, isNull);
+      expect(desk.batches, hasLength(before));
+      expect(desk.tab(tabId)!.clones, hasLength(1));
+      // Asked again, later: the computer may be back.
+      await tester.pump(const Duration(seconds: 10));
+      expect(mb.statuses, hasLength(2));
+    });
+  }
+
+  for (final gone in ['its entry', 'its whole tab']) {
+    testWidgets('a Desktop back on the desk with an old tile does not put it '
+        'back once $gone left', (tester) async {
+      final desk = _BoundedDesk();
+      final (:a, :b, ma: _, mb: _, :tabId) = await _cloningOnTwo(tester, desk);
+      expect(_order(a, tabId), ['a0', 'clone']);
+      // A's daemon loses its session: A keeps its tabs to itself.
+      desk.signedOut = true;
+      a.renameSwarm(tabId, 'Mine');
+      await _sync(tester, a);
+      desk.signedOut = false;
+      if (gone == 'its entry') {
+        await b.closePane(_cloneTile(b, tabId)!.id, swarmId: tabId);
+      } else {
+        await b.closeSwarm(tabId);
+      }
+      await _sync(tester, b);
+      expect(desk.tab(tabId)?.clones ?? const [], isEmpty);
+      final before = desk.batches.length;
+
+      await a.deskStartForTest();
+      await _sync(tester, a);
+      await _sync(tester, b);
+      expect(desk.tab(tabId)?.clones ?? const [], isEmpty);
+      expect(cloneOps(desk, from: before), isNot(contains('clone.add')));
+      expect(
+        '${desk.batches.skip(before).toList()}',
+        isNot(contains('creationId')),
+      );
+      expect(_cloneTile(a, tabId), isNull);
+    });
+  }
 
   testWidgets("Retry where the start's choices are not held opens New Harness "
       'on its repository and agent; its Start takes the tile away, and the '

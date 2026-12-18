@@ -24,6 +24,14 @@ class SlowCloneMachine extends WsConn {
   final watches = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
   final statuses = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
 
+  /// What it answers a status asked while that start's create is still out:
+  /// `pending`, or `missing` while the create has not reached it.
+  bool holdsStarts = true;
+
+  /// While true, those statuses are held in [early] instead.
+  bool holdsEarly = false;
+  final early = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
+
   /// Every request, in order.
   final asked = <(String, Map<String, dynamic>)>[];
 
@@ -44,6 +52,22 @@ class SlowCloneMachine extends WsConn {
       final watch = Completer<Map<String, dynamic>>();
       watches.add((Map.of(payload), watch));
       return watch.future;
+    }
+    if (type == 'agent_create_status' &&
+        clones.any(
+          (clone) =>
+              !clone.$2.isCompleted &&
+              clone.$1['creationId'] == payload['creationId'],
+        )) {
+      if (holdsEarly) {
+        final status = Completer<Map<String, dynamic>>();
+        early.add((Map.of(payload), status));
+        return status.future;
+      }
+      return Future.value({
+        'creationId': payload['creationId'],
+        'state': holdsStarts ? 'pending' : 'missing',
+      });
     }
     if (type == 'agent_create_status') {
       final status = Completer<Map<String, dynamic>>();
@@ -71,7 +95,7 @@ class SlowCloneMachine extends WsConn {
         'failure': {'code': 'CLONE_FAILED'},
       });
     }
-    for (final (_, held) in [...watches, ...statuses]) {
+    for (final (_, held) in [...watches, ...statuses, ...early]) {
       if (!held.isCompleted) held.completeError(TimeoutException('ended'));
     }
   }
