@@ -1,0 +1,509 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/chat/chat_transcript.dart';
+import 'package:harness_mobile/core/models.dart';
+import 'package:harness_mobile/sharing/shared_window.dart';
+import 'package:harness_mobile/state/terminal_pane.dart';
+import 'package:harness_mobile/ws/ws_conn.dart';
+
+import 'sharing/fake_shared_dial.dart' as shared;
+import 'viewer_app_fixture.dart';
+import 'voice_fakes.dart' show MemoryKeyValueStore;
+
+/// A shared agent's Chat on the phone (#5676), as the app holds it: read and sent through the pane's
+/// window, never the owner's machine; its live events into the chat and never the terminal; and its
+/// rows let go of at once when the window goes (revoke, the share gone, a fifth window, sign-out),
+/// written nowhere.
+void main() {
+  // Pat signs in on this phone, with his own computer `m`. Ann shares harnesses on her computer
+  // `om` with him.
+  Map<String, Object?> grant(
+    String agentId, {
+    String permission = 'write',
+    String engine = 'claude',
+  }) => {
+    'id': 'grant-$agentId',
+    'agentId': agentId,
+    'name': 'Fix $agentId',
+    'engine': engine,
+    'expiresAt': '2027-01-15T00:00:00.000Z',
+    'permission': permission,
+  };
+
+  Machine annMac(List<Map<String, Object?>> grants) => Machine.fromJson({
+    'machineId': 'om',
+    'name': 'Ann Mac',
+    'authMode': 'remote',
+    'status': 'running',
+    'shared': true,
+    'ownerName': 'Ann',
+    'shares': grants,
+  });
+
+  /// Every connection a window dialled, in order.
+  late List<shared.ScriptedConn> windows;
+
+  ViewerRig phone(
+    FakeAsync async, {
+    required List<Map<String, Object?>> grants,
+    MemoryKeyValueStore? storage,
+  }) {
+    final dial = shared.FakeSharedDial();
+    windows = [];
+    final rig = viewerApp(
+      storage: storage,
+      sharedWindowDial:
+          (
+            machineId, {
+            required onEvent,
+            required onStatus,
+            required onBinary,
+          }) {
+            final conn = dial(
+              machineId,
+              onEvent: onEvent,
+              onStatus: onStatus,
+              onBinary: onBinary,
+            );
+            windows.add(conn as shared.ScriptedConn);
+            return conn;
+          },
+    );
+    rig.app
+      ..deafMachineListInterval = const Duration(days: 1)
+      ..asleepMachineListInterval = const Duration(days: 1)
+      ..asleepMachinesListInterval = const Duration(days: 1)
+      ..noMachineListInterval = const Duration(days: 1);
+    rig.api.onMachines = () async => [remoteMachine('m')];
+    rig.api.onShares = () async => [annMac(grants)];
+    rig.conn('m').answers['agents_list'] = (_) => {
+      'agents': [agentJson('a')],
+    };
+    rig.conn('m').answers['terminal_capabilities'] = (_) => capabilities();
+    unawaited(rig.app.bootstrap());
+    async.flushMicrotasks();
+    rig.app.connectionStatusForTest('m', ConnectionStatus.connected);
+    async.flushMicrotasks();
+    return rig;
+  }
+
+  /// A person opens [agentId]: its window's computer comes up and opens the share.
+  TerminalPane openShared(
+    ViewerRig rig,
+    FakeAsync async, {
+    String agentId = 'x',
+    bool readOnly = false,
+  }) {
+    unawaited(rig.app.selectAgent('om', agentId));
+    async.flushMicrotasks();
+    windows.last.up();
+    async.flushMicrotasks();
+    windows.last.answer(readOnly: readOnly);
+    async.flushMicrotasks();
+    return rig.app.paneOfAgent('om', agentId)!;
+  }
+
+  Map<String, dynamic> event(String type, [Map<String, dynamic>? payload]) => {
+    'type': type,
+    'payload': payload ?? <String, dynamic>{},
+  };
+
+  final page = [
+    event('user_message', {'content': 'fix the build'}),
+    event('text_delta', {'content': 'Done.'}),
+  ];
+
+  List<shared.ScriptedRequest> asked(shared.ScriptedConn conn, String type) => [
+    for (final request in conn.requests)
+      if (request.type == type) request,
+  ];
+
+  /// [conn]'s last chat read, answered with [events].
+  void answerRead(
+    FakeAsync async,
+    shared.ScriptedConn conn,
+    List<Map<String, dynamic>> events, {
+    bool more = false,
+    String? before,
+  }) {
+    asked(conn, 'observer_chat_read').last.answer.complete({
+      'requestId': 'r1',
+      'events': events,
+      'more': more,
+      'before': ?before,
+    });
+    async.flushMicrotasks();
+  }
+
+  /// [conn]'s last request of [type] refused with [code].
+  void refuse(
+    FakeAsync async,
+    shared.ScriptedConn conn,
+    String type,
+    String code,
+  ) {
+    asked(conn, type).last.answer.completeError(
+      WsRequestFailure(responseType: '${type}_result', code: code),
+    );
+    async.flushMicrotasks();
+  }
+
+  List<String> rows(ChatConversation chat) => [
+    for (final item in chat.items) item.text,
+  ];
+
+  test('a read: asked on the window for the agent alone, a page lands as rows, written nowhere', () {
+    fakeAsync((async) {
+      final storage = MemoryKeyValueStore();
+      final rig = phone(async, grants: [grant('x')], storage: storage);
+      final pane = openShared(rig, async);
+      final window = windows.single;
+
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
+      // WsConn adds the requestId; nothing else rides with the agent's id on the first read.
+      expect(asked(window, 'observer_chat_read').single.payload, {
+        'agentId': 'x',
+      });
+      // The owner's machine is never dialled for it.
+      expect(rig.conns.keys, isNot(contains('om')));
+
+      answerRead(async, window, page, more: true, before: 'c1');
+      expect(chat.load, ChatLoad.loaded);
+      expect(rows(chat), ['fix the build', 'Done.']);
+      expect(chat.hasMore, isTrue);
+      expect(chat.streamsText, isFalse);
+
+      // Asked again on the next build: the same conversation, and no second read.
+      expect(rig.app.sharedChat(pane), same(chat));
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read'), hasLength(1));
+
+      // Scrolled to the top: the page before the cursor the owner handed back.
+      unawaited(chat.loadOlder());
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read').last.payload, {
+        'agentId': 'x',
+        'before': 'c1',
+      });
+      answerRead(async, window, [
+        event('user_message', {'content': 'run the tests'}),
+      ]);
+      expect(rows(chat), ['run the tests', 'fix the build', 'Done.']);
+      expect(chat.hasMore, isFalse);
+
+      unawaited(rig.app.flushPaneLayout());
+      async.flushMicrotasks();
+      final written = storage.values.values.join('\n');
+      for (final words in ['fix the build', 'Done.', 'run the tests']) {
+        expect(written, isNot(contains(words)));
+      }
+      rig.app.dispose();
+    });
+  });
+
+  test('an OpenCode or Kilo grant streams its text', () {
+    fakeAsync((async) {
+      final rig = phone(
+        async,
+        grants: [
+          grant('x', engine: 'opencode'),
+          grant('y', engine: 'kilo'),
+        ],
+      );
+      expect(rig.app.sharedChat(openShared(rig, async))!.streamsText, isTrue);
+      expect(
+        rig.app.sharedChat(openShared(rig, async, agentId: 'y'))!.streamsText,
+        isTrue,
+      );
+      rig.app.dispose();
+    });
+  });
+
+  test('live events: into the agent\'s chat, never its terminal, never another agent\'s', () {
+    fakeAsync((async) {
+      final rig = phone(async, grants: [grant('x'), grant('y')]);
+      final pane = openShared(rig, async);
+      final window = windows.single;
+      final session = pane.session!;
+      var terminalHeard = 0;
+      session.addListener(() => terminalHeard++);
+
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
+      answerRead(async, window, page);
+
+      unawaited(
+        window.event('observer_chat_events', {
+          'agentId': 'x',
+          'events': [
+            event('turn_started'),
+            event('tool_start', {
+              'id': 't1',
+              'tool': 'Bash',
+              'input': 'npm test',
+            }),
+            event('tool_end', {'id': 't1', 'tool': 'Bash', 'isError': false}),
+            event('text_delta', {'content': 'All green.'}),
+          ],
+        }),
+      );
+      async.flushMicrotasks();
+      expect(rows(chat), ['fix the build', 'Done.', 'npm test', 'All green.']);
+      expect(chat.working, isTrue);
+
+      // Another agent's events on this window reach nothing.
+      unawaited(
+        window.event('observer_chat_events', {
+          'agentId': 'y',
+          'events': [
+            event('text_delta', {'content': 'not yours'}),
+          ],
+        }),
+      );
+      async.flushMicrotasks();
+      expect(rows(chat), ['fix the build', 'Done.', 'npm test', 'All green.']);
+
+      unawaited(
+        window.event('observer_chat_events', {
+          'agentId': 'x',
+          'events': [event('turn_ended')],
+        }),
+      );
+      async.flushMicrotasks();
+      expect(chat.working, isFalse);
+      expect(terminalHeard, 0);
+      expect(pane.session, same(session));
+      rig.app.dispose();
+    });
+  });
+
+  group('gone: the rows are let go of at once', () {
+    /// [pane]'s chat, read with [page].
+    ChatConversation readChat(
+      ViewerRig rig,
+      FakeAsync async,
+      TerminalPane pane,
+      shared.ScriptedConn window,
+    ) {
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
+      answerRead(async, window, page);
+      expect(rows(chat), ['fix the build', 'Done.']);
+      return chat;
+    }
+
+    void expectGone(ViewerRig rig, TerminalPane pane, ChatConversation chat) {
+      expect(chat.items, isEmpty);
+      expect(chat.load, ChatLoad.idle);
+      expect(rig.app.chatConversations.sharedOf('om', pane.agentId!), isNull);
+      expect(rig.app.sharedChat(pane), isNull);
+    }
+
+    test('Access removed', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x')]);
+        final pane = openShared(rig, async);
+        final window = windows.single;
+        final chat = readChat(rig, async, pane, window);
+
+        unawaited(window.event(sharedWindowClosed, {'code': 'ACCESS_REMOVED'}));
+        async.flushMicrotasks();
+        expect(rig.app.sharedWindowStatus(pane), SharedWindowStatus.ended);
+        expectGone(rig, pane, chat);
+
+        // An event that was already on its way lands nowhere.
+        rig.app.chatConversations.ingestShared('om', 'x', [
+          event('text_delta', {'content': 'late'}),
+        ]);
+        expect(chat.items, isEmpty);
+        rig.app.dispose();
+      });
+    });
+
+    test('the share gone from the shares', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x'), grant('y')]);
+        final pane = openShared(rig, async);
+        final chat = readChat(rig, async, pane, windows.single);
+
+        rig.api.onShares = () async => [
+          annMac([grant('y')]),
+        ];
+        unawaited(rig.app.refreshMachines());
+        async.flushMicrotasks();
+        expect(rig.app.sharedWindowStatus(pane), SharedWindowStatus.ended);
+        expectGone(rig, pane, chat);
+        rig.app.dispose();
+      });
+    });
+
+    test('a fifth window evicts the first', () {
+      fakeAsync((async) {
+        final ids = ['x1', 'x2', 'x3', 'x4', 'x5'];
+        final rig = phone(async, grants: [for (final id in ids) grant(id)]);
+        final first = openShared(rig, async, agentId: 'x1');
+        final chat = readChat(rig, async, first, windows.single);
+        for (final id in ids.skip(1)) {
+          openShared(rig, async, agentId: id);
+        }
+        expect(windows.first.closed, isTrue);
+        expectGone(rig, first, chat);
+        rig.app.dispose();
+      });
+    });
+
+    test('the pane closed', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x')]);
+        final pane = openShared(rig, async);
+        final chat = readChat(rig, async, pane, windows.single);
+
+        unawaited(rig.app.closePane(pane.id));
+        async.flushMicrotasks();
+        expectGone(rig, pane, chat);
+        rig.app.dispose();
+      });
+    });
+
+    test('sign-out', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x')]);
+        final pane = openShared(rig, async);
+        final chat = readChat(rig, async, pane, windows.single);
+
+        unawaited(rig.app.logout());
+        async.elapse(const Duration(seconds: 10));
+        expectGone(rig, pane, chat);
+        rig.app.dispose();
+      });
+    });
+  });
+
+  test('a read refused UNSUPPORTED or VIEW_ONLY is unavailable; any other refusal failed', () {
+    fakeAsync((async) {
+      final rig = phone(async, grants: [grant('x'), grant('y'), grant('z')]);
+      final codes = {'x': 'UNSUPPORTED', 'y': 'VIEW_ONLY', 'z': 'NOT_ALLOWED'};
+      final chats = <String, ChatConversation>{};
+      for (final MapEntry(key: agentId, value: code) in codes.entries) {
+        final pane = openShared(rig, async, agentId: agentId);
+        chats[agentId] = rig.app.sharedChat(pane)!;
+        async.flushMicrotasks();
+        refuse(async, windows.last, 'observer_chat_read', code);
+      }
+      expect(chats['x']!.load, ChatLoad.unavailable);
+      expect(chats['y']!.load, ChatLoad.unavailable);
+      expect(chats['z']!.load, ChatLoad.failed);
+      rig.app.dispose();
+    });
+  });
+
+  test('a send: the trimmed words on the window; ok is sent, each refusal its flash', () {
+    fakeAsync((async) {
+      final rig = phone(async, grants: [grant('x')]);
+      final pane = openShared(rig, async);
+      final window = windows.single;
+
+      String? said(void Function() answer, {String text = 'ship it'}) {
+        String? result = 'unanswered';
+        unawaited(
+          rig.app.sendSharedChat(pane, text).then((words) => result = words),
+        );
+        async.flushMicrotasks();
+        answer();
+        async.flushMicrotasks();
+        return result;
+      }
+
+      expect(
+        said(() {
+          expect(asked(window, 'observer_chat_send').last.payload, {
+            'agentId': 'x',
+            'content': '  ship it',
+          });
+          asked(
+            window,
+            'observer_chat_send',
+          ).last.answer.complete({'requestId': 'r', 'ok': true});
+        }, text: '  ship it \n'),
+        isNull,
+      );
+      expect(rig.conns.keys, isNot(contains('om')));
+
+      for (final (code, words) in [
+        ('VIEW_ONLY', '✗ View only'),
+        ('NOT_HELD', '✗ Typing is paused'),
+        ('TOO_LARGE', '✗ not sent'),
+        ('NOT_ALLOWED', '✗ not sent'),
+      ]) {
+        expect(
+          said(() => refuse(async, window, 'observer_chat_send', code)),
+          words,
+          reason: code,
+        );
+      }
+
+      expect(
+        said(() => async.elapse(const Duration(seconds: 31))),
+        '✗ not sent',
+      );
+
+      // The window away: nothing leaves the phone.
+      window.lose();
+      async.flushMicrotasks();
+      final sends = asked(window, 'observer_chat_send').length;
+      expect(said(() {}), '✗ not sent');
+      expect(asked(window, 'observer_chat_send'), hasLength(sends));
+      rig.app.dispose();
+    });
+  });
+
+  test('a read that failed reads again once when its window is live again', () {
+    fakeAsync((async) {
+      final rig = phone(async, grants: [grant('x')]);
+      // Asked while the window is still connecting: nothing to ask it on, so failed.
+      unawaited(rig.app.selectAgent('om', 'x'));
+      async.flushMicrotasks();
+      final pane = rig.app.paneOfAgent('om', 'x')!;
+      final window = windows.single;
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
+      expect(chat.load, ChatLoad.failed);
+      expect(
+        window.requests.where((r) => r.type == 'observer_chat_read'),
+        isEmpty,
+      );
+
+      window.up();
+      async.flushMicrotasks();
+      window.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read'), hasLength(1));
+
+      // The window drops with that read out: failed, and read again once it is live.
+      window.lose();
+      async.flushMicrotasks();
+      expect(chat.load, ChatLoad.failed);
+      window.up();
+      async.flushMicrotasks();
+      window.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read'), hasLength(2));
+      answerRead(async, window, page);
+      expect(rows(chat), ['fix the build', 'Done.']);
+
+      // Loaded: a later drop and return reads nothing.
+      window.lose();
+      async.flushMicrotasks();
+      window.up();
+      async.flushMicrotasks();
+      window.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read'), hasLength(2));
+      expect(rows(chat), ['fix the build', 'Done.']);
+      rig.app.dispose();
+    });
+  });
+}
