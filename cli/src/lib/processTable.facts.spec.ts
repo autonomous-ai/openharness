@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ExecutableFileIdentity } from './engineBin.js'
 import type { NativeProcessImage } from './nativeProcessImages.js'
 import type { ProcessRow } from './processTable.js'
 
@@ -12,7 +13,7 @@ import type { ProcessRow } from './processTable.js'
 
 const os = vi.hoisted(() => ({ platform: 'darwin' as NodeJS.Platform }))
 const nativeImages = vi.hoisted(() => vi.fn())
-const executableFileIdentity = vi.hoisted(() => vi.fn((path: string) => ({ path, realPath: path, fileKey: `key:${path}` })))
+const executableFileIdentity = vi.hoisted(() => vi.fn<(path: string) => ExecutableFileIdentity | null>())
 const readlink = vi.hoisted(() => vi.fn(async (path: string) => `/image${path}`))
 // lsof, the helper's fallback, answers nothing.
 const execFile = vi.hoisted(() => vi.fn((_command, _args, _options, callback: (error: null, stdout: string) => void) => callback(null, '')))
@@ -27,6 +28,7 @@ const { createProcessFacts, enrichProcessRows } = await import('./processTable.j
 const START = 'Fri Dec 18 10:00:00 2026'
 const row = (pid: number, over: Partial<ProcessRow> = {}): ProcessRow =>
   ({ pid, parentPid: 1, executable: 'node', startMarker: START, args: `node /opt/engine-${pid}/cli.js`, ...over })
+const onDisk = (path: string): ExecutableFileIdentity => ({ path, realPath: path, fileKey: `key:${path}` })
 /** The helper names every pid it is asked for, born when `ps` says. */
 const helperSees = () => nativeImages.mockImplementation(async (pids: number[]) => ({
   images: new Map<number, NativeProcessImage>(pids.map(pid => [pid, { path: `/image/${pid}`, startMarker: START }])),
@@ -39,7 +41,7 @@ beforeEach(() => {
   os.platform = 'darwin'
   nativeImages.mockReset()
   helperSees()
-  executableFileIdentity.mockClear()
+  executableFileIdentity.mockReset().mockImplementation(onDisk)
   readlink.mockClear()
 })
 
@@ -85,6 +87,47 @@ describe('process facts', () => {
 
     expect((await pass(facts, [row(10)]))[0].imagePath).toBe('/image/10')
     expect(nativeImages).toHaveBeenCalledOnce()
+  })
+
+  // An engine replaced on disk is gone for a moment. Kept as a fact, that moment left a Cursor or a Grok running as
+  // `agent` with no file to be told by for as long as it ran.
+  it.each([
+    ['entry point', 'darwin', '/opt/engine-10/cli.js', 'entrypointFileKey'],
+    ['entry point', 'linux', '/opt/engine-10/cli.js', 'entrypointFileKey'],
+    ['entry point', 'win32', '/opt/engine-10/cli.js', 'entrypointFileKey'],
+    ['image', 'darwin', '/image/10', 'imageFileKey'],
+    ['image', 'linux', '/proc/10/exe', 'imageFileKey'],
+  ] as const)('looks again for a file that was missing: the %s (%s)', async (_what, platform, missing, key) => {
+    os.platform = platform
+    const facts = createProcessFacts()
+    facts.generation('engines')
+    executableFileIdentity.mockImplementation(path => path === missing ? null : onDisk(path))
+    const [without] = await pass(facts, [row(10)])
+    expect(without[key]).toBeUndefined()
+    executableFileIdentity.mockImplementation(onDisk)
+
+    const [back] = await pass(facts, [row(10)])
+    expect(back[key]).toBe(`key:${missing}`)
+
+    executableFileIdentity.mockClear()
+    expect((await pass(facts, [row(10)]))[0], 'and keeps it then').toEqual(back)
+    expect(executableFileIdentity).not.toHaveBeenCalled()
+  })
+
+  it('asks one stat a pass for an entry point that never exists, and nothing else again', async () => {
+    const facts = createProcessFacts()
+    facts.generation('engines')
+    executableFileIdentity.mockImplementation(path => path.endsWith('.js') ? null : onDisk(path))
+    await pass(facts, [row(10)])
+    executableFileIdentity.mockClear()
+    nativeImages.mockClear()
+
+    await pass(facts, [row(10)])
+    await pass(facts, [row(10)])
+
+    expect(executableFileIdentity.mock.calls).toEqual([['/opt/engine-10/cli.js'], ['/opt/engine-10/cli.js']])
+    // The image it has is kept: the helper is not asked for it again.
+    expect(nativeImages).not.toHaveBeenCalled()
   })
 
   it.each([
