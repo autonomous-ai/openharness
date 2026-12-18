@@ -105,7 +105,7 @@ it('a piece the system writes in parts is written to its end', async () => {
   expect(readFileSync(to).equals(content)).toBe(true)
 })
 
-describe('one file at a time, whoever asks', () => {
+describe('one at a time, whoever asks', () => {
   it('two copies asked at once run one after the other, through the same buffer', async () => {
     const contents = [put(3 * MiB, join(dir, 'a')), put(10, join(dir, 'b'))]
     const order: string[] = []
@@ -126,8 +126,8 @@ describe('one file at a time, whoever asks', () => {
     expect(readFileSync(join(dir, 'b2')).equals(contents[1])).toBe(true)
   })
 
-  it('a settings file is read, and a part removed, after the copy under way', async () => {
-    const content = put(3 * MiB)
+  it.each([['large', 3 * MiB], ['small', 10]])('a settings file is read, and a part removed, after the %s copy under way', async (_, size) => {
+    const content = put(size)
     const settings = join(dir, 'settings.json')
     writeFileSync(settings, '{}')
     const order: string[] = []
@@ -135,12 +135,12 @@ describe('one file at a time, whoever asks', () => {
     const { io } = handles({
       // Asked while the part is being written: a removal that did not wait would take it from under the copy.
       part: () => {
-        asked.push(readSettings(settings).then(() => order.push('read')), removePart(to).then(() => order.push('removed')))
+        asked.push(removePart(to).then(() => order.push('removed')), readSettings(settings).then(() => order.push('read')))
       },
     })
-    await copyFile(from, to, { io }).then(() => order.push('copied'))
+    await copyFile(from, to, { size, io }).then(() => order.push('copied'))
     await Promise.all(asked)
-    expect(order).toEqual(['copied', 'read', 'removed'])
+    expect(order).toEqual(['copied', 'removed', 'read'])
     expect(readFileSync(to).equals(content)).toBe(true)
   })
 
@@ -151,6 +151,94 @@ describe('one file at a time, whoever asks', () => {
     ])
     expect([copied.status, read.status]).toEqual(['rejected', 'rejected'])
     expect(next).toEqual({ status: 'fulfilled', value: { bytes: 10, sha256: sha256(content) } })
+  })
+})
+
+describe('small files, four at once', () => {
+  const small = (name: string, bytes = 1000) => ({ name, content: put(bytes, join(dir, name)) })
+  const arrived = (name: string): Buffer => readFileSync(join(dir, `${name}2`))
+  let open = (): void => {}
+  // A test that failed as a read waited would hold every copy after it.
+  afterEach(() => open())
+  /** Ends once [times] have come to it. */
+  const meeting = (times: number) => {
+    let come = 0
+    const all = new Promise<void>((resolve) => { open = resolve })
+    return () => { if (++come === times) open(); return all }
+  }
+
+  it('each go through their own part of the one buffer: what one read is not written by another', async () => {
+    const files = ['a', 'b', 'c', 'd', 'e', 'f'].map((name) => small(name))
+    const met = meeting(4)
+    const pieces = new Set<string>()
+    let [under, most] = [0, 0]
+    const { io } = handles({
+      from: (handle) => through(handle, 'read', async (read, buffer, ...piece) => {
+        const answer = await read(buffer, ...piece)
+        pieces.add(`${buffer.byteOffset} of ${buffer.buffer.byteLength}`)
+        await met()
+        return answer
+      }),
+    })
+    await Promise.all(files.map(({ name }) => copyFile(join(dir, name), join(dir, `${name}2`), {
+      size: 1000,
+      io: {
+        openFrom: (path) => { most = Math.max(most, ++under); return io.openFrom!(path) },
+        rename: async (a, b) => { await rename(a, b); under-- },
+      },
+    })))
+    for (const { name, content } of files) expect(arrived(name).equals(content), name).toBe(true)
+    expect(most).toBe(4)
+    expect([...pieces].sort()).toEqual([0, 262144, 524288, 786432].map((at) => `${at} of ${MiB}`).sort())
+  })
+
+  it('a slow one holds none of the others', async () => {
+    const files = ['slow', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((name) => small(name))
+    const never = meeting(2)
+    const copy = ({ name }: { name: string }) => copyFile(join(dir, name), join(dir, `${name}2`), {
+      size: 1000, io: name === 'slow' ? { openFrom: async (path) => { await never(); return openTranscript(path) } } : {},
+    })
+    const slow = copy(files[0])
+    for (const some of [files.slice(1, 4), files.slice(4)]) await Promise.all(some.map(copy))
+    for (const { name, content } of files.slice(1)) expect(arrived(name).equals(content), name).toBe(true)
+    expect(existsSync(join(dir, 'slow2'))).toBe(false)
+    open()
+    await slow
+    expect(arrived('slow').equals(files[0].content)).toBe(true)
+  })
+
+  it('wait for a larger one, and it for them', async () => {
+    const files = [small('a'), small('b'), small('large', MiB), small('c'), small('d')]
+    const order: string[] = []
+    const asked = files.map(({ name, content }) => copyFile(join(dir, name), join(dir, `${name}2`), {
+      size: content.length,
+      io: {
+        openFrom: (path) => { order.push(`${name} opens`); return openTranscript(path) },
+        rename: async (a, b) => { await rename(a, b); order.push(`${name} is there`) },
+      },
+    }))
+    const read = readSettings(join(dir, 'a')).then(() => order.push('read'))
+    await Promise.all([...asked, read])
+    expect(order.slice(4, 6)).toEqual(['large opens', 'large is there'])
+    expect(order.slice(0, 4).sort()).toEqual(['a is there', 'a opens', 'b is there', 'b opens'])
+    expect(order.at(-1)).toBe('read')
+    for (const { name, content } of files) expect(arrived(name).equals(content), name).toBe(true)
+  })
+
+  it('one that grew since its size was asked is whole all the same, in small pieces', async () => {
+    const content = put(MiB + 10)
+    const sizes: number[] = []
+    const { io } = handles({ from: (handle) => through(handle, 'read', (read, buffer, offset, length, position) => { sizes.push(length); return read(buffer, offset, length, position) }) })
+    await copyFile(from, to, { size: 10, io })
+    expect(readFileSync(to).equals(content)).toBe(true)
+    expect(Math.max(...sizes)).toBe(MiB / 4)
+  })
+
+  it('one that fails ends for itself alone', async () => {
+    const { content } = small('b')
+    const [gone, there] = await Promise.allSettled([copyFile(join(dir, 'a'), join(dir, 'a2'), { size: 10 }), copyFile(join(dir, 'b'), join(dir, 'b2'), { size: 1000 })])
+    expect([gone.status, there.status]).toEqual(['rejected', 'fulfilled'])
+    expect(arrived('b').equals(content)).toBe(true)
   })
 })
 

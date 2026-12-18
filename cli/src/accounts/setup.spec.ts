@@ -6,8 +6,8 @@ import { notAFile } from '../testing/notAFile.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
-/** Each file opened, each copy started, what a copy fails with, by the end of its path, and what happens as one starts. */
-const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (): void => {} }))
+/** Each file opened, each copy started, what a copy fails with, by the end of its path, and what one waits for first. */
+const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {} }))
 vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
   return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); return actual.openTranscript(path) } }
@@ -16,12 +16,12 @@ vi.mock('./files.js', async (real) => {
   const actual = await real<typeof import('./files.js')>()
   return {
     ...actual,
-    copyFile: async (from: string, to: string) => {
+    copyFile: async (...[from, to, options]: Parameters<typeof actual.copyFile>) => {
       seen.copied.push(to)
-      seen.meanwhile()
+      await seen.meanwhile(to)
       const code = Object.entries(seen.fails).find(([end]) => to.endsWith(end))?.[1]
       if (code) throw Object.assign(new Error(code), { code })
-      return actual.copyFile(from, to)
+      return actual.copyFile(from, to, options)
     },
   }
 })
@@ -40,14 +40,30 @@ beforeEach(() => {
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
-afterEach(() => {
+afterEach(async () => {
+  // A test that failed as a copy waited leaves its call under way, and the next test's would be answered by it.
+  for (const open of held.splice(0)) open()
+  await Promise.allSettled(asked.splice(0))
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })
 
 const account = (over: Partial<Account> = {}): Account =>
   ({ id: '0123456789abcdef', engine: 'claude', home, name: null, made: true, key: null, number: 1, ...over })
-const prepare = (over: Partial<SetupDeps> = {}, of = account()) => prepareSetup(of, source, { dataDir, env: { HOME: person }, ...over })
+const asked: Promise<unknown>[] = []
+const prepare = (over: Partial<SetupDeps> = {}, of = account()) => {
+  const answer = prepareSetup(of, source, { dataDir, env: { HOME: person }, ...over })
+  asked.push(answer)
+  return answer
+}
+const held: (() => void)[] = []
+/** What a copy waits for, until [open]. */
+const hold = () => {
+  let open = (): void => {}
+  const until = new Promise<void>((resolve) => { open = resolve })
+  held.push(open)
+  return { until, open }
+}
 const put = (path: string, text: string, folder = source): void => {
   mkdirSync(dirname(join(folder, path)), { recursive: true })
   writeFileSync(join(folder, path), text)
@@ -120,6 +136,32 @@ describe('what the person has in System default', () => {
     rmSync(source, { recursive: true })
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
     expect(readdirSync(home)).toEqual([])
+  })
+})
+
+describe('a setup of many files', () => {
+  it('is copied four at once, small ones, into folders that are there by then', async () => {
+    for (let i = 0; i < 12; i++) put(`skills/review/deep/er/f${i}.md`, `File ${i}.`)
+    let [under, most] = [0, 0]
+    const four = hold()
+    seen.meanwhile = async () => {
+      most = Math.max(most, ++under)
+      if (under === 4) four.open()
+      await four.until
+      under--
+    }
+    expect(await prepare()).toEqual({ changed: 12, left: 0 })
+    expect(most).toBe(4)
+    for (let i = 0; i < 12; i++) expect(there(`skills/review/deep/er/f${i}.md`)).toBe(`File ${i}.`)
+  })
+
+  it('has a folder the account deleted stay away whole, whichever of its files is looked at first', async () => {
+    put('skills/review/SKILL.md', 'Review it.')
+    await prepare()
+    rmSync(join(home, 'skills/review'), { recursive: true })
+    for (let i = 0; i < 12; i++) put(`skills/review/more/f${i}.md`, 'More.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect(readdirSync(join(home, 'skills'))).toEqual([])
   })
 })
 
@@ -281,19 +323,28 @@ describe('the record', () => {
 })
 
 describe('a call cut short', () => {
-  it('by a full disk says so, and what it had copied is Harness\'s still at the next', async () => {
-    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'First.')
+  it('by a full disk says so once those under way have ended, starts no other, and what it had copied is Harness\'s still at the next', async () => {
+    const names = [...'abcdefghijkl']
+    for (const name of names) put(`skills/${name}/SKILL.md`, 'First.')
+    put('settings.json', '{"model":"opus"}')
     seen.fails['b/SKILL.md'] = 'ENOSPC'
+    const full = hold()
+    seen.meanwhile = async (to) => {
+      if (to.endsWith(join('b', 'SKILL.md'))) setImmediate(full.open)
+      else await full.until
+    }
     await expect(prepare()).rejects.toMatchObject({ code: 'ENOSPC' })
-    expect([there('skills/a/SKILL.md'), there('skills/b/SKILL.md'), there('skills/c/SKILL.md')]).toEqual(['First.', null, null])
+    expect(names.filter((name) => there(`skills/${name}/SKILL.md`) === 'First.')).toEqual(['a', 'c', 'd'])
+    expect(seen.copied).toHaveLength(4)
+    expect(there('settings.json')).toBeNull()
 
     // The process died in the middle of `b`: its part is still there.
-    seen.fails = {}
+    Object.assign(seen, { fails: {}, meanwhile: () => {} })
     put('skills/b/SKILL.md.harness-part', 'Fir', home)
-    expect(await prepare()).toEqual({ changed: 2, left: 0 })
+    expect(await prepare()).toEqual({ changed: 10, left: 0 })
     expect(readdirSync(join(home, 'skills/b'))).toEqual(['SKILL.md'])
-    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, 'Second, longer.')
-    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    for (const name of names) put(`skills/${name}/SKILL.md`, 'Second, longer.')
+    expect(await prepare()).toEqual({ changed: 12, left: 0 })
     expect(there('skills/a/SKILL.md')).toBe('Second, longer.')
   })
 
