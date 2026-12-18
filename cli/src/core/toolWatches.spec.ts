@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { DESK_MAX_PANES } from '../agentClient/deskTab.js'
 import { createToolWatches, TOOL_WATCH_MAX_AGENTS, TOOL_WATCHES_MAX } from './toolWatches.js'
 
 function setup() {
@@ -113,6 +114,12 @@ describe('a tool\'s watch on the harnesses it named', () => {
     expect(watches.watch('local:0', true, ['b'])).toEqual({ ok: true })
     watches.closed('local:1')
     expect(watches.watch('local:more', true, ['a'])).toEqual({ ok: true })
+  })
+
+  it('follows a full tab, and lets each of its harnesses wait (#5656)', () => {
+    // The module holds its own number, as the core loads nothing of the agent client's: this holds the two together.
+    expect(TOOL_WATCH_MAX_AGENTS).toBe(DESK_MAX_PANES)
+    expect(TOOL_WATCHES_MAX).toBe(160)
   })
 
   it('forgets a connection that closed, or that a frame could not reach', () => {
