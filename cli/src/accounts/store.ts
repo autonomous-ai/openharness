@@ -69,6 +69,8 @@ export interface AccountStore {
   /** Null also for a name no computer would keep. */
   rename(id: string, name: string | null): Promise<SharedAccount[] | null>
   shared(): SharedAccount[]
+  /** What an account shows, also one that is on no folder here. Null: it was never added on any computer. */
+  known(engine: AccountEngine, key: string): { name: string | null; number: number } | null
   /** What another computer sent: the ones that changed anything here. */
   hear(entries: readonly SharedAccount[], now: number): Promise<SharedAccount[]>
   /** Whose the folder is. Null: nobody's. Its row then still shows the account it was. */
@@ -241,6 +243,11 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       return put(draft, [{ ...row, name: { value: typed, at: changeAt(deps.now(), row.name?.at) } }])
     }),
     shared: () => accounts.kept().accounts,
+    known: (engine, key) => {
+      const from = accounts.kept()
+      const account = from.accounts.find((each) => each.engine === engine && each.key === key)
+      return account ? { name: account.name?.value ?? null, number: numbersOf(records(from, engine)).get(key)! } : null
+    },
     hear: (entries, now) => change(accounts, (draft) => {
       const before = new Map(draft.accounts.map((each) => [idOf(each), each]))
       const after = new Map(before)
