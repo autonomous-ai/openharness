@@ -282,7 +282,7 @@ it.each(engines)('a first hook from the old home ends the pending one: %s', asyn
 })
 
 // The default is the daemon's own home and every adopted one, home B too: the named home is asked about first.
-it.each([['the default\'s', () => null, () => homeA], ['the named home\'s', () => homeB, () => homeB]] as const)(
+it.each<[string, () => string | null, () => string]>([['the default\'s', () => null, () => homeA], ['the named home\'s', () => homeB, () => homeB]])(
   'on the way back to the default, the first hook settles it: %s', async (_which, home, from) => {
     const row = await moved()
     await lib.registry.beginHomeRestart(row.agentId, token, lib.homeFacts(row, null, at('claude', homeA)))
