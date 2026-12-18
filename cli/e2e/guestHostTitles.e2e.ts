@@ -24,7 +24,7 @@ import { b64e, newIdentity } from '../src/lib/e2ee/core.js'
 import { guestHostHome } from '../src/lib/windows/guestTree.js'
 import { systemProgram } from '../src/lib/windows/powershell.js'
 import { runServiceProcess, type ServiceProcess } from '../src/services/process.js'
-import { IsolatedDaemon, until } from './harness/daemon.js'
+import { IsolatedDaemon, PRODUCT_BACKSTOP, until } from './harness/daemon.js'
 import { FakeBackend } from './harness/fakeBackend.js'
 import { assertLocalOnly, remoteSettings, signIn, writeE2ee } from './harness/fleet.js'
 import { RelayPhone, type PhoneFrame } from './harness/relayPhone.js'
@@ -62,16 +62,15 @@ describe.skipIf(!PTY_HOST || process.platform === 'win32')('a guest\'s harness o
     backend.addUser(kim.token)
     // The core alone, with the token of the one service the test stands in for; every other service runs inside it.
     const token = 'isolated-guest-host-token'
+    // The product's own backstop: at the harness's 5 s a pass would read the title in time with no notice.
     const d = await IsolatedDaemon.create({ noMaster: true, env: {
+      ...PRODUCT_BACKSTOP,
       ...remoteSettings(backend), ADAPTER_COMPUTER_ID: owner.computerId,
       HARNESS_NO_MASTER: '1', HARNESSD_SUPERVISED: '1', HARNESSD_SERVICE_TOKEN: token,
       HARNESSD_SERVICE_PROCESSES: 'sharedMachines', HARNESSD_SERVICES: 'sharedMachines',
     } })
     closing.push(() => d.close())
     onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
-    // The product's own backstop, 30 s: at the harness's 5 s a pass would read the title in time with no notice.
-    delete d.env.TMUX_REAP_INTERVAL_MS
-    delete d.env.TERMINAL_RECONCILE_INTERVAL_MS
     assertLocalOnly(d.env, backend)
     await signIn(d, owner)
     // Kim's computer, as sharing this machine with Kim's account leaves it (gateway/sharedTrust.ts): a guest's.
