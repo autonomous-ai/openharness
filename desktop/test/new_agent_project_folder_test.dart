@@ -168,9 +168,8 @@ void main() {
     });
   }
 
-  testWidgets('Git uses its URL dialog and status retries never clone again', (
-    tester,
-  ) async {
+  testWidgets('Git uses its URL dialog, closes at once and never clones '
+      'twice', (tester) async {
     final connection = _Connection();
     final app = _App(connection, local: false);
     addTearDown(() async {
@@ -194,13 +193,21 @@ void main() {
     expect(payload['projectSource'], 'remote');
     expect(payload['repositoryUrl'], 'https://github.com/owner/repo.git');
     expect(app.prepared, isEmpty);
+    // The clone is the tile's to follow: the form is already gone.
+    expect(find.byKey(const ValueKey('create-agent-submit')), findsNothing);
+    // A lost answer is followed, never sent again as a second clone.
     result.completeError(const WsRequestTimeout('agent_create'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('create-agent-submit')));
+    await tester.pump();
+    expect(connection.calls.last.$1, 'project_clone_watch');
+    expect(
+      connection.calls.where((call) => call.$1 == 'agent_create'),
+      hasLength(1),
+    );
+    connection.calls.last.$3.complete({'revision': 1, 'clone': null});
     await tester.pump();
     expect(connection.calls.last.$1, 'agent_create_status');
     expect(connection.calls.last.$2, {'creationId': payload['creationId']});
     connection.fail();
-    await tester.pumpAndSettle();
+    await tester.pump();
   });
 }

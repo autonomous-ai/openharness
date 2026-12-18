@@ -3802,69 +3802,6 @@ class NewHarnessController extends ChangeNotifier {
 
   static const _startingLine = 'Starting harness…';
 
-  /// A repository whose checkout is already there is used, not cloned, and the
-  /// line said Cloning for that moment anyway. Only the preparation decides,
-  /// and on another computer it says nothing until it is done, so look at the
-  /// same place first and leave the creation itself waiting on nothing.
-  Future<void> _sayWhenCloning(
-    GitHubRepository repository,
-    AgentCreationAttempt attempt,
-  ) async {
-    final free = await _cloneDestinationIsFree(repository);
-    if (!free ||
-        _disposed ||
-        !busy ||
-        !identical(attempt, _attempt) ||
-        status != _startingLine) {
-      return;
-    }
-    status = 'Cloning ${repository.slug}…';
-    notifyListeners();
-  }
-
-  /// Whether nothing is at `<projects folder>/<name>` where the harness will
-  /// run. Saying nothing about a clone is less wrong than announcing one that
-  /// is not happening, so false also covers a computer that cannot say.
-  Future<bool> _cloneDestinationIsFree(GitHubRepository repository) async {
-    final id = _machineId;
-    final home = await _ensureHome(id);
-    if (home == null) return false;
-    final root = _pathsFor(id, home).join(home, 'harnesses');
-    if (app.stateOf(id)?.isLocalMachine == true) {
-      final kind = await FileSystemEntity.type(
-        p.join(root, repository.name),
-        followLinks: false,
-      );
-      return kind == FileSystemEntityType.notFound;
-    }
-    // fs_list_dir (cli fsBrowse.ts) leaves hidden folders out: `.github` would
-    // look free whether it is there or not.
-    if (repository.name.startsWith('.')) return false;
-    // This app is not told which folder that computer's daemon uses: Harness OS
-    // keeps its projects in ~/projects (cli projectsRoot). A case-insensitive
-    // disk holds `Repo` as `repo`, so any spelling may be the same folder.
-    final name = repository.name.toLowerCase();
-    for (final folder in [root, _pathsFor(id, home).join(home, 'projects')]) {
-      final answer = await app.listRemoteFolder(id, folder);
-      // The first clone on that computer: the folder is made for it.
-      if (answer['error'] == 'NOT_FOUND') continue;
-      final entries = answer['entries'];
-      if (answer['error'] != null ||
-          entries is! List ||
-          answer['truncated'] == true) {
-        return false;
-      }
-      final listed = entries.any(
-        (entry) =>
-            entry is Map &&
-            entry['name'] is String &&
-            (entry['name'] as String).toLowerCase() == name,
-      );
-      if (listed) return false;
-    }
-    return true;
-  }
-
   /// Folders another computer has said are there though their parent's listing
   /// leaves them out: fs_list_dir (cli fsBrowse.ts) hides dot folders, so each
   /// is asked about by its own path. Not a [_listings] entry: a failed listing
@@ -4240,12 +4177,6 @@ class NewHarnessController extends ChangeNotifier {
       error = null;
       status = recheck ? 'Checking on the harness…' : _startingLine;
       notifyListeners();
-    }
-    if (!recheck && !asGuest) {
-      // What is sent, not what is shown: a terminal takes no project.
-      if (projectFolderRequest?.repository case final repository?) {
-        unawaited(_sayWhenCloning(repository, attempt));
-      }
     }
     if (model != null && !recheck) {
       await refreshModels();

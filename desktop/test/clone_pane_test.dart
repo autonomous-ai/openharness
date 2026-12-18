@@ -3,6 +3,7 @@
 // with Cancel, and the rest of the app is used while the machine clones.
 import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -142,6 +143,8 @@ void main() {
       await tester.pump();
       expect(typed.single.bytes, [27, 91, 66]);
       expect(machine.clones.single.$2.isCompleted, isFalse);
+      // The terminal holds a tap for its double-tap window (fake time).
+      await tester.pump(kDoubleTapTimeout);
     },
   );
 

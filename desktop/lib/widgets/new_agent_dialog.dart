@@ -1153,10 +1153,6 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                                       overflow: TextOverflow.ellipsis,
                                       _checkingCreation
                                           ? 'Checking status…'
-                                          : _folderSource ==
-                                                    _FolderSource.remote &&
-                                                _preparedFolder == null
-                                          ? 'Cloning and starting…'
                                           : _installing
                                           ? 'Installing ${_labelOf(_harnessId ?? _engine)}…'
                                           : _engineIsTerminal

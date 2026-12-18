@@ -37,6 +37,7 @@ import '../state/pane_list.dart';
 import 'pane_fixed_width.dart';
 import 'pane_list.dart' show PaneListColumn, kPaneListWidth;
 import 'pane_name.dart';
+import '../state/clone_pane.dart';
 import '../state/terminal_pane.dart';
 import '../state/workspace_chrome.dart';
 import '../terminal/terminal_binary.dart';
@@ -44,6 +45,8 @@ import '../terminal/terminal_text.dart';
 import '../terminal/terminal_session.dart';
 import '../theme/app_theme.dart';
 import 'agent_drag.dart';
+import 'clone_pane_view.dart';
+import 'engine_identity.dart' show engineIdentity;
 import 'cloud_chat_pane.dart';
 import 'harness_join_guide_screen.dart';
 import 'link_machine_screen.dart';
@@ -2299,6 +2302,55 @@ class _PaneContent extends StatelessWidget {
             notifier.preparePaneSplit(axis, paneId: pane.id) != null
         ? () => onSplitPane!(pane.id, axis)
         : null;
+
+    // A start from a repository whose agent does not exist yet: the clone,
+    // its numbers and its way out, until the agent fills this same tile.
+    if (pane.clone case final clone?) {
+      final follow = notifier.cloneFollow(pane.id);
+      return Column(
+        children: [
+          _PaneHeader(
+            title: paneName(notifier, pane),
+            onClose: close,
+            activity: machine == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      machine.machine.displayName,
+                      overflow: TextOverflow.ellipsis,
+                      style: grid.AppType.caption(color: AppColors.muted),
+                    ),
+                  ),
+          ),
+          Divider(height: 1, color: AppColors.border),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: follow ?? notifier,
+              builder: (context, _) {
+                final failure = follow?.failure;
+                return ClonePaneView(
+                  repository: clone.repository,
+                  engineLabel: engineIdentity(clone.engine).label,
+                  progress: follow?.progress,
+                  supportsCancel: follow?.supportsCancel ?? false,
+                  failure: failure == null
+                      ? null
+                      : cloneFailureLine(
+                          code: failure.code,
+                          detail: failure.detail,
+                          accessDenied: failure.accessDenied,
+                          machine:
+                              machine?.machine.displayName ?? clone.machineId,
+                          repository: clone.repository,
+                        ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
 
     if (pane.sharedHarness case final grant?) {
       return SharedHarnessPanel(

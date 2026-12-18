@@ -127,6 +127,8 @@ import 'desk_sync.dart';
 import 'machine_profile.dart';
 import 'pane_layout_store.dart';
 import 'profile_cache.dart';
+import 'clone_pane.dart';
+import 'clone_pane_follow.dart';
 import 'terminal_pane.dart';
 import 'device_visit.dart';
 import 'started_children.dart';
@@ -15497,6 +15499,10 @@ class AppNotifier extends ChangeNotifier {
     'PROJECT_EXISTS' ||
     'CLONE_FAILED' ||
     'CLONE_TIMEOUT' ||
+    'CLONE_CANCELLED' ||
+    'CLONE_UNREACHABLE' ||
+    'CLONE_BUSY' ||
+    'CLONE_DISK_FULL' ||
     'GIT_PROJECT_UNAVAILABLE' ||
     'INVALID_BRANCH' ||
     'BRANCH_SWITCH_FAILED' ||
@@ -15734,21 +15740,20 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     var launchChoices = choices;
+    // A repository is cloned by the machine's own daemon, this computer's
+    // included, while its tile shows the clone (#5664).
+    final repositoryUrl = choices['repositoryUrl'];
     if (!creation.awaitingConfirmation &&
         choices['projectSource'] != null &&
+        repositoryUrl == null &&
         machine.isLocalMachine) {
       try {
-        final repository = choices['repositoryUrl'];
         final projectName = choices['projectName'];
         final project =
             creation._projectFolder ??
-            (repository is String
-                ? ProjectFolderRequest.remote(
-                    GitHubRepository.parse(repository)!,
-                  )
-                : ProjectFolderRequest.newProject(
-                    name: projectName is String ? projectName : null,
-                  ));
+            ProjectFolderRequest.newProject(
+              name: projectName is String ? projectName : null,
+            );
         final dshId = choices['dsh'];
         final preparedBefore = creation._preparedFolder;
         creation._preparedFolder ??= await prepareLocalProjectFolder(
@@ -15843,6 +15848,16 @@ class AppNotifier extends ChangeNotifier {
         }
       }
     }
+    // Start closes the form at once: the tile follows the clone and the
+    // start, however long the clone takes (#5664).
+    if (!creation.awaitingConfirmation &&
+        !creation.background &&
+        choices['projectSource'] == 'remote' &&
+        repositoryUrl is String) {
+      return creation._complete(
+        _openClonePane(creation, targetId, launchChoices, repositoryUrl),
+      );
+    }
     final operation = creation.awaitingConfirmation
         ? 'agent_create_status'
         : 'agent_create';
@@ -15887,6 +15902,10 @@ class AppNotifier extends ChangeNotifier {
         'INVALID_PROJECT_SOURCE',
         'INVALID_REPOSITORY',
         'PROJECT_EXISTS',
+        'CLONE_CANCELLED',
+        'CLONE_UNREACHABLE',
+        'CLONE_BUSY',
+        'CLONE_DISK_FULL',
         'CWD_NOT_FOUND',
         'INVALID_CWD',
         'INVALID_ENGINE',
@@ -16109,6 +16128,142 @@ class AppNotifier extends ChangeNotifier {
       intent: AttachIntent.person,
     );
     return null;
+  }
+
+  /// The follow of each clone tile, by the tile's id (#5664).
+  final _cloneFollows = <int, ClonePaneFollow>{};
+
+  /// What [paneId]'s clone tile shows, while it has one.
+  ClonePaneFollow? cloneFollow(int paneId) => _cloneFollows[paneId];
+
+  /// Places the tile that stands for [creation] where its pane would go, and
+  /// starts following its clone. Null once placed; otherwise why not.
+  String? _openClonePane(
+    AgentCreationAttempt creation,
+    String targetId,
+    Map<String, dynamic> choices,
+    String repositoryUrl,
+  ) {
+    final split = creation._split;
+    final placement = creation._placement;
+    final refused = _creationPlacementError(
+      targetId,
+      split,
+      placement: placement,
+    );
+    if (refused != null) return refused;
+    if (placement == HarnessPlacement.newTab) {
+      newSwarm();
+      targetId = activeSwarmId;
+    }
+    final target = swarms.firstWhere((tab) => tab.id == targetId);
+    final pane = TerminalPane(
+      id: _nextPaneId++,
+      machineId: creation._machineId!,
+      clone: ClonePane(
+        machineId: creation._machineId!,
+        creationId: creation._id,
+        repository:
+            GitHubRepository.parse(repositoryUrl)?.slug ?? repositoryUrl,
+        repositoryUrl: repositoryUrl,
+        choices: choices,
+        split: split,
+        placement: placement,
+      ),
+    );
+    final insertion = split == null
+        ? target.panes.length
+        : split.paneIds.indexOf(split.paneId) + 1;
+    target.panes.insert(insertion.clamp(0, target.panes.length), pane);
+    _reflowForNewTile(
+      target,
+      insertion,
+      split: split,
+      autoTile: placement != null,
+    );
+    target.focusedPaneId = pane.id;
+    target.zoomedPaneId = null;
+    if (target == activeSwarm) {
+      selectedMachineId = pane.machineId;
+      if (split != null) _paneFocusRequest++;
+    }
+    _persistLayout();
+    if (target == activeSwarm) _announceAppFocus();
+    _followClone(pane);
+    notifyListeners();
+    return null;
+  }
+
+  void _followClone(TerminalPane pane) {
+    final follow = ClonePaneFollow(
+      clone: pane.clone!,
+      request: (type, payload, timeout) =>
+          _conn(pane.machineId)
+              .request(type, payload: payload, timeout: timeout),
+      onCreated: (answer) => unawaited(_cloneCreated(pane, answer)),
+    );
+    _cloneFollows.remove(pane.id)?.dispose();
+    _cloneFollows[pane.id] = follow;
+    follow.start();
+  }
+
+  /// The agent a clone tile's start made goes into that same tile: same id,
+  /// same place, nothing reshuffled. What any start does with its agent
+  /// happens here too.
+  Future<void> _cloneCreated(
+    TerminalPane pane,
+    Map<String, dynamic> answer,
+  ) async {
+    _cloneFollows.remove(pane.id)?.dispose();
+    final clone = pane.clone;
+    final machine = clone == null ? null : machineStates[clone.machineId];
+    final raw = answer['agent'];
+    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+    if (_disposed || clone == null || machine == null || raw is! Map) return;
+    final Agent agent;
+    try {
+      agent = Agent.fromJson(Map<String, dynamic>.from(raw));
+    } catch (_) {
+      return;
+    }
+    if (clone.choices['prompt'] case final String prompt
+        when prompt.trim().isNotEmpty) {
+      _firstMessages[(clone.machineId, agent.id)] = prompt;
+    }
+    _upsertAgent(machine, agent);
+    _announceClonedVia(_clonedViaOf(answer));
+    final folder = agent.project?.cwd;
+    if (!isInternalLaunchHarness(
+          agent.dsh ?? clone.choices['dsh'] as String?,
+        ) &&
+        folder != null &&
+        folder.isNotEmpty) {
+      unawaited(projectHistory.select(clone.machineId, folder, launched: true));
+    }
+    harnessStats.onAgentSpawned();
+    if (tab == null) {
+      notifyListeners();
+      return;
+    }
+    final firstAgent = tab.panes.every((p) => p.agentId == null);
+    pane
+      ..clone = null
+      ..agentId = agent.id;
+    if (firstAgent &&
+        !tab.nameIsCustom &&
+        !tab.isCompanions &&
+        !tab.isDevices) {
+      tab.titleMachineId = clone.machineId;
+      tab.titleAgentId = agent.id;
+      tab.name = Swarm.titleFor(agent);
+    }
+    if (tab.focusedPaneId == pane.id) machine.activeAgentId = agent.id;
+    _persistLayout();
+    _syncViewerPane(machine, agent);
+    notifyListeners();
+    if (tab == activeSwarm) {
+      await _attachSession(pane, intent: AttachIntent.person);
+    }
   }
 
   _MachineEdit? _pendingMachineEdit(String machineId) {
@@ -19106,6 +19261,35 @@ class AppNotifier extends ChangeNotifier {
     return false;
   }
 
+  /// The tab's layout once a new tile is at [insertion]: a split keeps the
+  /// sizes it was asked for, and an automatic placement reflows the tab.
+  void _reflowForNewTile(
+    Swarm target,
+    int insertion, {
+    PaneSplitRequest? split,
+    bool autoTile = false,
+  }) {
+    final count = target.panes.length;
+    if (autoTile && split == null) {
+      // A new pane reflows the whole tab. Old manual splits and remembered
+      // sizes for this count must not silently override automatic placement.
+      target.forgetPreset(count);
+      target.paneSizes.removeWhere((key, _) => key.startsWith('$count:'));
+      target.arranged = null;
+      target.arrangedKey = null;
+    }
+    if (split != null) {
+      target.pinnedSlots.updateAll(
+        (_, slot) => slot >= insertion ? slot + 1 : slot,
+      );
+      final key = '$count:manual';
+      final after = _balancedIfAsked(split.after, target.arrangedMinimum);
+      target.savePaneSizes(key, after);
+      target.arranged = after;
+      target.arrangedKey = key;
+    }
+  }
+
   Future<void> assignAgentToPane(
     int? paneId,
     String machineId,
@@ -19262,31 +19446,12 @@ class AppNotifier extends ChangeNotifier {
         pendingLayout.tiles.length == targetPanes.length) {
       target.savePaneSizes('${targetPanes.length}:manual', pendingLayout);
     }
-    if (autoTile && split == null) {
-      // A new pane reflows the whole tab. Old manual splits and remembered
-      // sizes for this count must not silently override automatic placement.
-      target.forgetPreset(targetPanes.length);
-      target.paneSizes.removeWhere(
-        (key, _) => key.startsWith('${targetPanes.length}:'),
-      );
-      target.arranged = null;
-      target.arrangedKey = null;
-    }
+    _reflowForNewTile(target, insertion, split: split, autoTile: autoTile);
     if (beside != null) {
       // Pins stay with their panes, wherever the new tile moved them.
       target.pinnedSlots.updateAll(
         (id, _) => targetPanes.indexWhere((p) => p.id == id),
       );
-    }
-    if (split != null) {
-      target.pinnedSlots.updateAll(
-        (_, slot) => slot >= insertion ? slot + 1 : slot,
-      );
-      final key = '${targetPanes.length}:manual';
-      final after = _balancedIfAsked(split.after, target.arrangedMinimum);
-      target.savePaneSizes(key, after);
-      target.arranged = after;
-      target.arrangedKey = key;
     }
     if (firstAgent &&
         !target.nameIsCustom &&
@@ -19464,6 +19629,7 @@ class AppNotifier extends ChangeNotifier {
     TerminalPane pane, {
     required bool sendClose,
   }) async {
+    _cloneFollows.remove(pane.id)?.dispose();
     final terminal = pane.session;
     pane.session = null;
     if (terminal == null) return;
@@ -22813,6 +22979,10 @@ class AppNotifier extends ChangeNotifier {
       cli.waitingNote.removeListener(_loginWaitingChanged);
     }
     paneLanding.dispose();
+    for (final follow in _cloneFollows.values) {
+      follow.dispose();
+    }
+    _cloneFollows.clear();
     _closeOwnerMemories();
     _agentDownloadsTick?.cancel();
     agentPrefetch?.close();

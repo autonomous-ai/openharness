@@ -1,0 +1,238 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../ws/ws_conn.dart' show WsRequestFailure;
+import 'clone_pane.dart';
+
+/// Asks the clone tile's machine one request (`WsConn.request`).
+typedef CloneRequest = Future<Map<String, dynamic>> Function(
+  String type,
+  Map<String, dynamic> payload,
+  Duration timeout,
+);
+
+/// Why a start from a repository ended without its agent: the create's code,
+/// its words, and whether GitHub refused every way in (`access: 'denied'`).
+typedef CloneFailure = ({String code, String? detail, bool accessDenied});
+
+/// One clone tile's follow of its start (#5664, the plan's "Desktop's
+/// follow"): the create, then `project_clone_watch` with the last revision,
+/// then `agent_create_status` once the clone ends. An answer it cannot use is
+/// asked again after [retryAfter], never at once, so a bad answer cannot
+/// loop at network speed. Everything it asks and waits for ends at [dispose].
+class ClonePaneFollow extends ChangeNotifier {
+  ClonePaneFollow({
+    required this.clone,
+    required this.request,
+    required this.onCreated,
+    this.retryAfter = const Duration(seconds: 10),
+  });
+
+  final ClonePane clone;
+  final CloneRequest request;
+
+  /// The machine's answer once the agent exists (`agent` and `clonedVia`).
+  final void Function(Map<String, dynamic> created) onCreated;
+  final Duration retryAfter;
+
+  /// The last watch answer; null before the first.
+  CloneProgress? progress;
+  CloneFailure? failure;
+
+  /// False once the machine refuses the watch (an older CLI, a guest's
+  /// start): the tile then shows no numbers and no Cancel, and only the
+  /// status is followed.
+  bool supportsCancel = true;
+
+  int? _revision;
+  Timer? _timer;
+  bool _disposed = false;
+
+  /// The epoch whose watch is in flight: one watch at a time.
+  int? _watchingIn;
+
+  /// Bumped when the follow ends or starts over: an answer to an older
+  /// request finds it changed and is dropped.
+  int _epoch = 0;
+
+  bool _current(int epoch) => !_disposed && epoch == _epoch;
+
+  void start() => unawaited(_create(_epoch));
+
+  Future<void> _create(int epoch) async {
+    final Map<String, dynamic> answer;
+    try {
+      answer = await request('agent_create', {
+        ...clone.choices,
+        'creationId': clone.creationId,
+      }, const Duration(seconds: 20));
+    } on WsRequestFailure catch (refused) {
+      if (!_current(epoch)) return;
+      // Only an internal error leaves the start's outcome unknown; any other
+      // refusal is the machine checking the request before it kept it.
+      if (refused.code == 'INTERNAL') {
+        _status(epoch);
+      } else {
+        _fail(refused.code, refused.detail);
+      }
+      return;
+    } catch (_) {
+      // A timeout or a lost connection is no proof nothing started.
+      if (_current(epoch)) _follow(epoch);
+      return;
+    }
+    if (_current(epoch)) _settle(epoch, answer);
+  }
+
+  /// What a create or a status says: done one way or the other, or still
+  /// going.
+  void _settle(int epoch, Map<String, dynamic> answer) {
+    switch (answer['state']) {
+      case 'created':
+      case null when answer['agent'] is Map:
+        _end();
+        onCreated(answer);
+      case 'failed':
+        final failed = answer['failure'];
+        if (failed is! Map || failed['code'] is! String) {
+          _follow(epoch, later: true);
+          return;
+        }
+        _fail(
+          failed['code'] as String,
+          failed['detail'] is String ? failed['detail'] as String : null,
+          accessDenied: failed['access'] == 'denied',
+        );
+      case 'cancelled':
+        _fail('CLONE_CANCELLED', null);
+      case 'missing':
+        _fail('missing', null);
+      case 'unavailable':
+        _fail(
+          'unavailable',
+          'This harness started but is no longer available.',
+        );
+      default:
+        // `pending`, `unconfirmed`: still going.
+        _follow(epoch);
+    }
+  }
+
+  /// Goes on following: the watch, or the status alone for a machine that
+  /// cannot be watched.
+  void _follow(int epoch, {bool later = false}) {
+    if (!supportsCancel) {
+      _later(epoch, _status);
+    } else if (later) {
+      _later(epoch, _watch);
+    } else {
+      _watch(epoch);
+    }
+  }
+
+  Future<void> _watch(int epoch) async {
+    if (_watchingIn == epoch) return;
+    _watchingIn = epoch;
+    final Map<String, dynamic> answer;
+    try {
+      answer = await request('project_clone_watch', {
+        'repositoryUrl': clone.repositoryUrl,
+        'after': ?_revision,
+      }, const Duration(seconds: 30));
+    } on WsRequestFailure catch (refused) {
+      if (_watchingIn == epoch) _watchingIn = null;
+      if (!_current(epoch)) return;
+      if (refused.code == 'UNSUPPORTED' || refused.code == 'OWNER_REQUIRED') {
+        supportsCancel = false;
+        notifyListeners();
+      }
+      _follow(epoch, later: true);
+      return;
+    } catch (_) {
+      if (_watchingIn == epoch) _watchingIn = null;
+      if (_current(epoch)) _follow(epoch, later: true);
+      return;
+    }
+    if (_watchingIn == epoch) _watchingIn = null;
+    if (!_current(epoch)) return;
+    final revision = answer['revision'];
+    if (revision is! int || revision < 0) {
+      _follow(epoch, later: true);
+      return;
+    }
+    final moved = revision != _revision;
+    _revision = revision;
+    if (answer['clone'] == null) {
+      _status(epoch);
+      return;
+    }
+    final read = CloneProgress.fromWatch(answer);
+    if (read == null) {
+      _follow(epoch, later: true);
+      return;
+    }
+    if (moved) {
+      progress = read;
+      notifyListeners();
+    }
+    switch (read.phase) {
+      case ClonePhase.done || ClonePhase.failed || ClonePhase.cancelled:
+        _status(epoch);
+      default:
+        _watch(epoch);
+    }
+  }
+
+  Future<void> _status(int epoch) async {
+    final Map<String, dynamic> answer;
+    try {
+      answer = await request('agent_create_status', {
+        'creationId': clone.creationId,
+      }, const Duration(seconds: 10));
+    } catch (_) {
+      if (_current(epoch)) _follow(epoch, later: true);
+      return;
+    }
+    if (!_current(epoch)) return;
+    final id = answer['creationId'];
+    if (id != null && id != clone.creationId) {
+      _follow(epoch, later: true);
+      return;
+    }
+    _settle(epoch, answer);
+  }
+
+  void _later(int epoch, Future<void> Function(int epoch) ask) {
+    _timer?.cancel();
+    _timer = Timer(retryAfter, () {
+      _timer = null;
+      if (_current(epoch)) unawaited(ask(epoch));
+    });
+  }
+
+  void _fail(String code, String? detail, {bool accessDenied = false}) {
+    _end();
+    failure = (code: code, detail: detail, accessDenied: accessDenied);
+    notifyListeners();
+  }
+
+  /// Stops every timer and drops every answer still to come.
+  void _end() {
+    _epoch++;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _end();
+    _disposed = true;
+    super.dispose();
+  }
+}
