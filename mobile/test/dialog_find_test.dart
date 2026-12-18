@@ -98,7 +98,7 @@ void main() {
       await tester.pump(const Duration(seconds: 30));
     }
 
-    test('the CLI table is read', () => expect(lines, hasLength(17)));
+    test('the CLI table is read', () => expect(lines, hasLength(18)));
 
     for (final MapEntry(key: kind, value: line) in lines.entries) {
       testWidgets('Find lists a $kind dialog under needs you, by its line', (
