@@ -450,6 +450,34 @@ void main() {
     },
   );
 
+  testWidgets('an automatic name gives way to its title, as everywhere', (
+    tester,
+  ) async {
+    final daemon = _Daemon()
+      ..children = ((_) async => _counted(2))
+      ..keep = ((_) async => {
+        'notKept': [
+          {'machineId': 'm3', 'name': 'Linux box'},
+        ],
+      });
+    final app = _app({'m': daemon});
+    const titled = Agent(
+      id: 'h3',
+      name: 'harness-3',
+      title: 'Fix login',
+      engine: 'claude',
+      status: 'active',
+    );
+
+    final result = await _warn(tester, app, [('m', titled)]);
+    expect(find.text('Close Fix login?'), findsOneWidget);
+    await tester.tap(_button('Only Fix login'));
+    await tester.pumpAndSettle();
+    expect(result()!.notKept, [
+      'Linux box did not keep them: they close with Fix login.',
+    ]);
+  });
+
   testWidgets('each choice is logged once by kind, with no name', (
     tester,
   ) async {
