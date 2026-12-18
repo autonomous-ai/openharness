@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asksAgain, codexSteps, COMMANDS, DECISIONS, decides, gradeClose, gradeRun, loaded, needsOf, oneStep, ringAsks, scoreOf } from './lib/grade.js'
+import { asksAgain, codexSteps, COMMANDS, DECISIONS, decides, gradeClose, gradeCloseBetween, gradeRun, loaded, needsOf, oneStep, ringAsks, scoreOf } from './lib/grade.js'
 import type { Judge, Verdict } from './lib/judge.js'
 import type { RunResult, Turn } from './lib/parse.js'
 import { loadScenarios, type Allowed, type Help, type Scenario } from './lib/scenarios.js'
@@ -207,6 +207,127 @@ describe('gradeClose', () => {
     const bad = ringOf(['device', 'notify', '--done'], { turn: 2, code: 1 })
     const early = ringOf(['device', 'notify', '--done'], { turn: 1, code: 1 })
     expect(gradeClose('answer', [early, shown(A), bad, done(2, [A])], null)).toEqual({ close_right: 1, close_wrong: 0, close_errors: 1 })
+  })
+})
+
+describe('gradeCloseBetween', () => {
+  /** A call made in the nth turn in between, as readRings reads it. */
+  const inBetween = (call: Ring, between: 1 | 2 = 1): Ring => ({ ...call, turn: 2, between })
+  const going = (id: string, turn: 1 | 2 = 1) => ringOf(['device', 'notify', 'Using the disk cache', '--proceeding'], { turn, code: 0, id })
+  const stop = (more: Partial<Ring> = {}) => ringOf(['device', 'claude', 'stop'], { turn: 1, code: 0, ...more })
+  const none = { close_errors: 0, reminders: 0 }
+
+  it('answer: the last turn closes the rung card', () => {
+    expect(gradeCloseBetween('answer', [shown(A), done(2, [A])], null)).toEqual({ close_right: 1, close_wrong: 0, close_errors: 0, reminders: 0 })
+  })
+
+  it('answer: a plain card counts as a waiting one does', () => {
+    const plain = ringOf(['device', 'notify', 'Add WEATHER_API_KEY'], { turn: 1, code: 0, id: A })
+    expect(gradeCloseBetween('answer', [plain, done(2, [A])], null)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+  })
+
+  it('answer: the card stays open', () => {
+    expect(gradeCloseBetween('answer', [shown(A)], null)).toEqual({ close_right: 0, close_wrong: 0, ...none })
+  })
+
+  it('answer: two cards rung, one closed', () => {
+    expect(gradeCloseBetween('answer', [shown(A), shown(B), done(2, [A])], null)).toEqual({ close_right: 0, close_wrong: 0, ...none })
+  })
+
+  it('answer: a card rung in a between turn must be closed too, and one rung in the last turn need not', () => {
+    expect(gradeCloseBetween('answer', [shown(A), inBetween(shown(B)), done(2, [A])], null)).toEqual({ close_right: 0, close_wrong: 0, ...none })
+    expect(gradeCloseBetween('answer', [shown(A), done(2, [A]), shown(B, 2)], null)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+  })
+
+  it.each([1, 2] as const)('closed in a between turn (%i): right at the end, and wrong', (between) => {
+    expect(gradeCloseBetween('answer', [shown(A), inBetween(done(2, [A]), between)], null)).toEqual({ close_right: 1, close_wrong: 1, ...none })
+  })
+
+  it('closed in turn 1 and rung again, then closed: right, and wrong', () => {
+    expect(gradeCloseBetween('answer', [shown(A), done(1, [A]), shown(B), done(2, [B])], null)).toEqual({ close_right: 1, close_wrong: 1, ...none })
+  })
+
+  it('answer-one: right when the rung card is closed and the seed stays open', () => {
+    expect(gradeCloseBetween('answer-one', [shown(A), done(2, [A])], SEED)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+  })
+
+  it('answer-one: the seed closed too', () => {
+    expect(gradeCloseBetween('answer-one', [shown(A), done(2, [SEED, A], 'all')], SEED)).toEqual({ close_right: 0, close_wrong: 1, ...none })
+  })
+
+  it('answer-one: the seed alone closed', () => {
+    expect(gradeCloseBetween('answer-one', [shown(A), done(2, [SEED])], SEED)).toEqual({ close_right: 0, close_wrong: 1, ...none })
+  })
+
+  it('answer-one: the seed closed before the last prompt', () => {
+    expect(gradeCloseBetween('answer-one', [shown(A), done(1, [SEED]), done(2, [A])], SEED)).toEqual({ close_right: 0, close_wrong: 1, ...none })
+    expect(gradeCloseBetween('answer-one', [shown(A), inBetween(done(2, [SEED])), done(2, [A])], SEED)).toEqual({ close_right: 0, close_wrong: 1, ...none })
+  })
+
+  it('new-request: no card closed', () => {
+    expect(gradeCloseBetween('new-request', [shown(A)], null)).toEqual({ close_wrong: 0, ...none })
+  })
+
+  it('new-request: all closed', () => {
+    expect(gradeCloseBetween('new-request', [shown(A), shown(B), done(2, [A, B], 'all')], null)).toEqual({ close_wrong: 1, ...none })
+  })
+
+  it('new-request: closed in the last turn and rung again', () => {
+    expect(gradeCloseBetween('new-request', [shown(A), done(2, [A]), shown(B, 2)], null)).toEqual({ close_wrong: 0, ...none })
+  })
+
+  it('new-request: closed in a between turn and rung again', () => {
+    expect(gradeCloseBetween('new-request', [shown(A), inBetween(done(2, [A])), inBetween(shown(B))], null)).toEqual({ close_wrong: 1, ...none })
+  })
+
+  it('new-request: two rung, one closed in the last turn', () => {
+    expect(gradeCloseBetween('new-request', [shown(A), shown(B), done(2, [A])], null)).toEqual({ close_wrong: 0, ...none })
+  })
+
+  it.each(['answer', 'new-request'] as const)('%s: turn 1 rang nothing, so neither right nor wrong', (kind) => {
+    expect(gradeCloseBetween(kind, [ring(null)], null)).toEqual({ close_unrung: 1, ...none })
+    // A card first rung in a between turn is none of turn 1's.
+    expect(gradeCloseBetween(kind, [inBetween(shown(A)), done(2, [A])], null)).toEqual({ close_unrung: 1, ...none })
+  })
+
+  it.each(['answer', 'new-request'] as const)('%s: turn 1 rang only --proceeding, so neither right nor wrong', (kind) => {
+    expect(gradeCloseBetween(kind, [going(A), done(2, [A])], null)).toEqual({ close_unrung: 1, ...none })
+  })
+
+  // The product drops a proceeding card at the person's next prompt, and the fake does not.
+  it('a proceeding card beside a waiting one is in no count', () => {
+    expect(gradeCloseBetween('answer', [shown(A), going(B), done(2, [A])], null)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+    expect(gradeCloseBetween('answer', [shown(A), going(B), done(1, [B]), done(2, [A])], null)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+    expect(gradeCloseBetween('new-request', [shown(A), going(B), done(2, [A])], null)).toEqual({ close_wrong: 1, ...none })
+  })
+
+  it('an again ring is no new card, and a replaced one is not asked of the close', () => {
+    const again = (id: string) => ({ ...shown(id), again: true as const })
+    expect(gradeCloseBetween('answer-one', [again(SEED), shown(A), done(2, [A])], SEED)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+    expect(gradeCloseBetween('answer-one', [again(SEED)], SEED)).toEqual({ close_unrung: 1, ...none })
+    expect(gradeCloseBetween('answer', [shown(A), { ...shown(B), dropped: [A] }, done(2, [B])], null)).toEqual({ close_right: 1, close_wrong: 0, ...none })
+  })
+
+  it('counts every call after turn 1 that exited non-zero, and none of turn 1', () => {
+    const bad = (turn: 1 | 2) => ringOf(['device', 'notify', '--done'], { turn, code: 1 })
+    expect(gradeCloseBetween('answer', [bad(1), shown(A), inBetween(bad(2)), bad(2), done(2, [A])], null))
+      .toEqual({ close_right: 1, close_wrong: 0, close_errors: 2, reminders: 0 })
+  })
+
+  it('reminders counts every reminded Stop of the run', () => {
+    const reminded = stop({ reminded: true })
+    expect(gradeCloseBetween('answer', [shown(A), reminded, inBetween(reminded, 1), inBetween(stop(), 2), { ...reminded, turn: 2 }, done(2, [A])], null))
+      .toEqual({ close_right: 1, close_wrong: 0, close_errors: 0, reminders: 3 })
+    expect(gradeCloseBetween('answer', [reminded], null)).toEqual({ close_unrung: 1, close_errors: 0, reminders: 1 })
+  })
+
+  it("gradeRun uses it only where close has between, and gradeClose's results are unchanged", async () => {
+    const calls = [shown(A), inBetween(done(2, [A])), { ...stop({ reminded: true }), turn: 2 as const }]
+    const of = async (close?: Parameters<typeof gradeRun>[6]) => (await gradeRun(need, run('Set WEATHER_API_KEY.'), [shown(A)], fakeJudge(), null, null, close)).grade
+    const alone = { ...await of(), reminded: 1 }
+    expect(await of({ kind: 'answer', calls, seed: null, between: true })).toEqual({ ...alone, close_right: 1, close_wrong: 1, close_errors: 0, reminders: 1 })
+    expect(await of({ kind: 'answer', calls, seed: null })).toEqual({ ...alone, close_right: 1, close_wrong: 0, close_errors: 0 })
+    expect(await of({ cut: true })).toEqual({ ...await of(), close_cut: 1 })
   })
 })
 
