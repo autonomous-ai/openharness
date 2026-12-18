@@ -248,15 +248,19 @@ const clone = (creationId: string, index: number, machineId = 'm1') =>
 const cloneId = (n: number) => `c${n}`.padEnd(32, '0')
 
 describe('desk clones — a tile whose agent does not exist yet', () => {
-  it('adds a clone once, moves it by its add, removes it, and changes nothing on a tab that is gone', () => {
+  it('adds a clone once, moves it, removes it, and changes nothing on a tab that is gone', () => {
     const add = { op: 'clone.add' as const, tabId: 'a', ...clone(cloneId(1), 1) }
     let r = applyDeskOp([tab('a', [['m1', 'x']])], add)
     expect(r.changed).toBe(true)
     expect(r.tabs[0]).toEqual({ ...tab('a', [['m1', 'x']]), clones: [clone(cloneId(1), 1)] })
     expect(applyDeskOp(r.tabs, add).changed).toBe(false)                         // the same click twice
-    r = applyDeskOp(r.tabs, { ...add, index: 0 })
+    expect(applyDeskOp(r.tabs, { ...add, index: 0 }).changed).toBe(false)        // an add only places: it moves nothing
+    const move = { op: 'clone.move' as const, tabId: 'a', machineId: 'm1', creationId: cloneId(1), index: 0 }
+    r = applyDeskOp(r.tabs, move)
     expect(r.changed).toBe(true)
     expect(r.tabs[0].clones).toEqual([clone(cloneId(1), 0)])
+    expect(applyDeskOp(r.tabs, move).changed).toBe(false)                        // already there
+    expect(applyDeskOp(r.tabs, { ...move, tabId: 'gone' }).changed).toBe(false)
     r = applyDeskOp(r.tabs, { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) })
     expect(r.tabs[0]).toEqual(tab('a', [['m1', 'x']]))
     expect(applyDeskOp(r.tabs, { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) }).changed).toBe(false)
@@ -270,6 +274,17 @@ describe('desk clones — a tile whose agent does not exist yet', () => {
       { op: 'pane.add', tabId: 'a', machineId: 'm1', agentId: 'big', index: 1 },
     ])
     expect(r.tabs[0]).toEqual(tab('a', [['m1', 'x'], ['m1', 'big'], ['m1', 'y']]))
+  })
+
+  it('a move that lands after the agent filled the tile changes nothing: the clone does not come back', () => {
+    const start = applyDeskOp([tab('a', [['m1', 'x']])], { op: 'clone.add', tabId: 'a', ...clone(cloneId(1), 1) }).tabs
+    const filled = applyDeskOps(start, [
+      { op: 'clone.remove', tabId: 'a', machineId: 'm1', creationId: cloneId(1) },
+      { op: 'pane.add', tabId: 'a', machineId: 'm1', agentId: 'big', index: 1 },
+    ]).tabs
+    const late = applyDeskOp(filled, { op: 'clone.move', tabId: 'a', machineId: 'm1', creationId: cloneId(1), index: 0 })
+    expect(late.changed).toBe(false)
+    expect(late.tabs[0]).toEqual(tab('a', [['m1', 'x'], ['m1', 'big']]))
   })
 
   it('counts a clone among the 128 tiles of a tab: past them neither a pane nor a clone lands', () => {
@@ -325,6 +340,15 @@ describe('desk clones — a tile whose agent does not exist yet', () => {
       { ...ok, engine: 'e'.repeat(65) },
       { ...ok, index: -1 },
       { ...ok, task: 'secret' },
+    ]) expect(deskOpSchema.safeParse(bad).success).toBe(false)
+    // A move names the clone and its place, and nothing else of it.
+    const move = { op: 'clone.move', tabId: 'a', machineId: 'm1', creationId: cloneId(1), index: 0 }
+    expect(deskOpSchema.safeParse(move).success).toBe(true)
+    for (const bad of [
+      { ...move, index: undefined },
+      { ...move, index: 129 },
+      { ...move, creationId: 'short' },
+      { ...move, repository: 'owner/big-repo' },
     ]) expect(deskOpSchema.safeParse(bad).success).toBe(false)
   })
 })
