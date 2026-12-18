@@ -48,6 +48,7 @@ typedef struct {
     pod_view_t talk_prev;  // AGENT or RECAP: the screen TALK was opened from (talk_over goes back to it)
     bool sending;          // TALK after the stop tap: the voice screen shows SEND until the agent's real turn begins (or POD_SENT_WAIT_MS)
     bool sent_seen;        // the model has marked sent_agent's optimistic Working (pod_model_sent) since the stop tap
+    bool asked;            // that SEND is the pet's ask (pod_nav_ask_sent), not a voice's stop tap: a voice's result never ends it
     char seen_agent[ID_MAX];   // the open agent as pod_nav_flip_recaps last saw it (empty: none), and whether it was
     bool seen_active;          // WORKING or ASKING then: the Recap -> Agent flip fires on that edge, not on the level
     bool home_tabs;            // Home's level 2, Harness's tabs (false, the zeroed nav, is level 1: pod_home_apps). Set by the Harness

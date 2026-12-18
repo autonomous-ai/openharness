@@ -612,10 +612,11 @@ static const char *const ASK_WIRE[2] = {"status", "needs"};   // the `ask` frame
 // The agent whose pet's hold opens the asks on this screen: the agent of its room (resting or working) or of its Recap,
 // while the welcome takes `ask`, the link is up and nothing else holds the glass (the update, the rest screen, a card,
 // Talk). Not one that asks (its question waits on the person) nor one whose machine is offline (nothing would reach it).
+// One ask at a time: none while the last waits for its answer, so an answer is never another ask's.
 static const pod_agent_t *ask_target(const pod_ui_t *u)
 {
     const pod_frame_t *f = top(u);
-    if (!u->asks_on || !u->model.linked || u->ota || u->rest || u->nav.card.up || !f ||
+    if (!u->asks_on || !u->model.linked || u->ota || u->rest || u->nav.card.up || u->ask_out[0] || !f ||
         (f->view != POD_V_AGENT && f->view != POD_V_RECAP) || !f->agent[0]) return NULL;
     const pod_agent_t *a = pod_model_find(&u->model, f->agent);
     const pod_state_t st = a ? pod_model_eff(&u->model, a) : POD_OFFLINE;
@@ -1573,6 +1574,8 @@ bool pod_ui_asks_close(pod_ui_t *u)
     return true;
 }
 
+bool pod_ui_ask_sending(const pod_ui_t *u) { return pod_ui_talking(u) && u->nav.sending && u->nav.asked; }
+
 pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool ok, uint32_t now_ms)
 {
     pod_out_t none;
@@ -1580,8 +1583,10 @@ pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool 
     if (!agent || !ask || !u->ask_out[0] || strcmp(agent, u->ask_out) || strcmp(ask, ASK_WIRE[u->ask_out_kind])) return none;
     u->ask_out[0] = 0;
     if (ok) return pod_ui_sent(u, agent, now_ms);   // as a voice the daemon took: Working until its turn speaks
-    // As a voice that never went: "Not sent", and its sending screen, while it is up, back to the screen it came from.
-    if (pod_ui_talking(u) && u->nav.sending && !strcmp(u->nav.sent_agent, agent)) pod_ui_unsend(u, now_ms);
-    else pod_ui_notice(u, "Not sent", now_ms);
+    // As a voice that never went: "Not sent", and its own sending screen, while it is up, back to the screen it came
+    // from. Over a voice's screen (Talk or a card's Reply, recording or sending) nothing shows: it would read as that
+    // voice's.
+    if (pod_ui_ask_sending(u) && !strcmp(u->nav.sent_agent, agent)) pod_ui_unsend(u, now_ms);
+    else if (!pod_ui_talking(u) && !u->nav.card.replying) pod_ui_notice(u, "Not sent", now_ms);
     return none;
 }

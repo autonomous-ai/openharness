@@ -317,9 +317,12 @@ void pod_ui_asks_on(pod_ui_t *, bool on);
 bool pod_ui_asks_close(pod_ui_t *);
 // The answer to the ask that went out (`ask.done`; its send that did not go, or no answer within POD_ASK_ANSWER_MS:
 // ok false). Another agent's or another ask's, or one after the first, is not this one's and does nothing. ok: the
-// agent shows Working until its turn speaks (pod_ui_sent), as a voice the daemon took. Not ok: "Not sent", and the
-// sending screen, while it is up for that agent, goes back to the screen it came from (pod_ui_unsend).
+// agent shows Working until its turn speaks (pod_ui_sent), as a voice the daemon took. Not ok: the ask's own sending
+// screen, while it is up, goes back to the screen it came from and says "Not sent" (pod_ui_unsend); with none, "Not
+// sent" shows, unless a voice's screen is up (Talk, a card's Reply), which it would read as.
 pod_out_t pod_ui_ask_done(pod_ui_t *, const char *agent, const char *ask, bool ok, uint32_t now_ms);
+// Talk's sending screen is up for an ask, not a voice: a voice's result leaves it alone (pro_app_voice_result).
+bool pod_ui_ask_sending(const pod_ui_t *);
 
 // ---- voice and clock ---------------------------------------------------------------------------------------
 bool pod_ui_talking(const pod_ui_t *);

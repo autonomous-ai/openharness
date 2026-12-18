@@ -316,6 +316,7 @@ static pod_out_t nav_act(pod_nav_t *n, pod_model_t *m, pod_action_t a, int arg, 
             if (n->sending) break;   // already sent: no second recording
             n->sending = true;       // stay on the voice screen; pod_nav_flip_recaps releases it
             n->sent_seen = false;
+            n->asked = false;
             n->send_started_ms = now_ms;
             set_id(n->sent_agent, f->agent);
             return out_fx(POD_FX_VOICE_END, f->agent);
@@ -421,7 +422,7 @@ void pod_nav_ask_sent(pod_nav_t *n, uint32_t now_ms) {
     if (f->view != POD_V_AGENT && f->view != POD_V_RECAP) return;
     n->talk_prev = f->view;
     f->view = POD_V_TALK;
-    n->sending = true;
+    n->sending = n->asked = true;
     n->sent_seen = false;
     n->talk_started_ms = n->send_started_ms = now_ms;
     set_id(n->sent_agent, f->agent);
