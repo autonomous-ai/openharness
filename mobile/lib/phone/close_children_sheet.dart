@@ -66,27 +66,32 @@ Future<CloseChildrenResult> warnChildren(
       }),
     );
   }
-  final chosen = await Navigator.of(context, rootNavigator: true).push(
-    phoneSheetRoute<CloseChildrenResult>(
-      context,
-      builder: (_) => SafeArea(
-        child: ValueListenableBuilder(
-          valueListenable: answer,
-          builder: (_, now, _) => _Warning(
-            notifier: notifier,
-            machineId: machineId,
-            agentId: agentId,
-            name: name,
-            lines: [
-              childrenLine(now, parents: parents),
-              for (final computer in now.notAsked)
-                notAnsweredLine(computer.name),
-            ].where((line) => line.isNotEmpty).toList(),
-          ),
+  final sheet = phoneSheetRoute<CloseChildrenResult>(
+    context,
+    builder: (_) => SafeArea(
+      child: ValueListenableBuilder(
+        valueListenable: answer,
+        builder: (_, now, _) => _Warning(
+          notifier: notifier,
+          machineId: machineId,
+          agentId: agentId,
+          name: name,
+          lines: [
+            childrenLine(now, parents: parents),
+            for (final computer in now.notAsked) notAnsweredLine(computer.name),
+          ].where((line) => line.isNotEmpty).toList(),
         ),
       ),
     ),
   );
+  // Held, and taken away when the page that opened it goes: a choice there would close a harness
+  // from a page no longer on screen. Taken away, the answer is Cancel.
+  unawaited(
+    ModalRoute.of(context)?.popped.then((_) {
+      if (sheet.isActive) sheet.navigator?.removeRoute(sheet);
+    }),
+  );
+  final chosen = await Navigator.of(context, rootNavigator: true).push(sheet);
   open = false;
   final result = chosen ?? const CloseChildrenResult(CloseChildren.cancel);
   appLog.info('close', 'children: ${result.choice.name}');
