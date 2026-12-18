@@ -34,10 +34,9 @@ import 'agent_index.dart';
     if (question != null) {
       needs.add('$key#${question.requestId}');
       waitingAgents.add(key);
-      waiting.add((
-        who: e.agent.displayName,
-        q: question.prompt.trim().isEmpty ? null : question.prompt.trim(),
-      ));
+      // A question's words, or a dialog's line (#5694).
+      final q = question.line.trim();
+      waiting.add((who: e.agent.displayName, q: q.isEmpty ? null : q));
     }
     if (e.isWorking) {
       working.add(key);

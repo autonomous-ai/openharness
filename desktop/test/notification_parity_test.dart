@@ -14,6 +14,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/cli_dialog_lines.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// Records the frames this window puts on a machine's socket.
@@ -376,14 +377,27 @@ void main() {
       return items.single as Map<String, dynamic>;
     }
 
-    test('carries the dialog\'s line, never a blank', () async {
+    test('carries the line its daemon sent, for every kind (#5694)', () async {
+      for (final MapEntry(key: kind, value: line) in cliDialogLines().entries) {
+        final mark = await told({
+          'requestId': 'd_$kind',
+          'questions': <dynamic>[],
+          'dialog': kind,
+          'line': line,
+        });
+        expect(mark['question'], isTrue, reason: kind);
+        expect(mark['text'], line, reason: kind);
+      }
+    });
+
+    test('a daemon that sends no line: Needs you, never a blank', () async {
       final mark = await told({
         'requestId': 'd_1',
         'questions': <dynamic>[],
         'dialog': 'account',
       });
       expect(mark['question'], isTrue);
-      expect(mark['text'], 'Choose a Claude account');
+      expect(mark['text'], 'Needs you');
     });
 
     test('a question\'s mark still carries its own words', () async {

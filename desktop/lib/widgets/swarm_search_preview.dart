@@ -745,10 +745,9 @@ class _AgentPreview extends StatelessWidget {
         : 'Recent request';
     final activity = working ? record?.liveText : null;
     final response = record?.response ?? (!working ? record?.liveText : null);
-    // A dialog's wait has no words (#5479): its excerpt is the turn's text.
-    final asked = waiting?.prompt.isEmpty == true ? null : waiting?.prompt;
+    // A dialog's wait reads its line, never its empty prompt (#5694).
     final excerpt =
-        asked ??
+        waiting?.line ??
         (working
             ? request ?? activity ?? response
             : record?.contextResponse ?? response ?? request);
@@ -779,11 +778,8 @@ class _AgentPreview extends StatelessWidget {
                           color: color,
                         ),
                 ),
-                // A dialog's wait has no words (#5479): no empty body.
-                if (waiting.prompt.isNotEmpty) ...[
-                  if (!terminal) const SizedBox(height: 8),
-                  Text(_displayText(waiting.prompt), style: body),
-                ],
+                if (!terminal) const SizedBox(height: 8),
+                Text(_displayText(waiting.line), style: body),
                 if (waiting.options.isNotEmpty) ...[
                   SizedBox(height: terminal ? cell.height : 12),
                   Text(waiting.options.take(6).join('  ·  '), style: muted),

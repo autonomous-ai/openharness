@@ -1,7 +1,8 @@
 import { parseEngineQuestionPane } from '../engines/screens.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { questionRequestId, type QuestionView } from '../lib/questionController.js'
-import type { PaneAsk } from '../engines/facets/screen.js'
+import type { PaneAsk, PersonDialog } from '../engines/facets/screen.js'
+import { DIALOG_LINES } from '../lib/dialogLines.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { createQuestionResponse, createQuestions, type QuestionDeps } from './questions.js'
 
@@ -231,7 +232,7 @@ describe('questions', () => {
     asking.hearQuestions(heard)
     given(asking.questionWatcher).onDialog('s1', 'd_1', 'account')
     const asked = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1',
-      payload: { requestId: 'd_1', questions: [], dialog: 'account', notification: { id: 'd_1', kind: 'needsYou' } } }
+      payload: { requestId: 'd_1', questions: [], dialog: 'account', line: 'Choose a Claude account', notification: { id: 'd_1', kind: 'needsYou' } } }
     for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) {
       expect(vi.mocked(send).mock.calls).toEqual([[asked]])
     }
@@ -246,6 +247,26 @@ describe('questions', () => {
     expect(deps.deviceInput.setUserAction).toHaveBeenCalledWith('a1', true)
     expect(log.mock.calls.at(-1)?.[0]).toMatch(/\[question\] .* asking the user · dialog account · req=d_1$/)
     // An app that connects later is told it, as a question.
+    vi.mocked(deps.clients.sendRemote).mockClear()
+    asking.reannounceRemote('joined')
+    expect(vi.mocked(deps.clients.sendRemote).mock.calls[0]).toEqual([asked, 'joined'])
+  })
+
+  // Each dialog goes with Harness's own fixed line for its kind, so an app shows a kind it has never heard of with no
+  // release of its own (#5694). The log still names the kind alone.
+  it.each(Object.entries(DIALOG_LINES) as [PersonDialog, string][])('says each dialog with its line, and again to an app that joins: %s (#5694)', (kind, line) => {
+    const { deps, asking } = setup()
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    given(asking.questionWatcher).onDialog('s1', 'd_1', kind)
+    const asked = { type: 'commander_question', agentId: 'a1', dbSessionId: 's1',
+      payload: { requestId: 'd_1', questions: [], dialog: kind, line, notification: { id: 'd_1', kind: 'needsYou' } } }
+    for (const send of [deps.clients.sendCommander, deps.clients.sendLocal, deps.clients.sendRemote]) {
+      expect(vi.mocked(send).mock.calls).toEqual([[asked]])
+    }
+    expect(asking.openQuestionFrames()).toEqual([asked])
+    const logged = String(log.mock.calls.at(-1)?.[0])
+    expect(logged).toMatch(new RegExp(`· dialog ${kind} · req=d_1$`))
+    expect(logged).not.toContain(line)
     vi.mocked(deps.clients.sendRemote).mockClear()
     asking.reannounceRemote('joined')
     expect(vi.mocked(deps.clients.sendRemote).mock.calls[0]).toEqual([asked, 'joined'])

@@ -4905,7 +4905,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     // A shell result is only the stats' input: the dial is told the sums when the turn ends.
-    const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string } }
+    const ran = frame as { type?: string; agentId?: string; payload?: { kind?: string; id?: string; command?: string; isError?: boolean; outputTail?: string; unstreamed?: boolean } }
     if (ran.payload?.kind === 'reply_text' && ran.agentId) {
       const update = (ran.payload as { update?: unknown }).update
       if (typeof update === 'string' && update) { latestUpdate.set(ran.agentId, update); replyText(ran.agentId, update) }
@@ -4913,15 +4913,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     if (ran.payload?.kind === 'turn_started' && ran.agentId) {
       const agentId = ran.agentId
-      turnEngine(agentId)
+      // A start no device streams (lib/commander.ts emit) reads no engine and no tokens, as before it was told (#5681).
+      if (!ran.payload.unstreamed) turnEngine(agentId)
       const over = behindEnd(agentId, 'start')
       // Its other card goes, as before 2026-11-27; its waiting cards stay until it closes them. Only the core knows who
       // started the turn, so the other card may go at another session's message (rule 5).
       part.call('notices', () => notices.prompted({ agentId, keys: [] }, 'turn'))
-      count((usage) => usage.turnStarted(agentId))
+      if (!ran.payload.unstreamed) count((usage) => usage.turnStarted(agentId))
       // Not the start of the turn that failed, told after its failure (Review Focus 4). Whose start it is only the core
       // knows: the person's when its tile is on the window in front (decided question 1).
-      if (!over) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
+      if (!over && !ran.payload.unstreamed) rung((rings) => rings.turnStarted(agentId, alreadyOnScreen(agentId)))
       // A question its last turn left open is stale: it must not hold a notice of this turn back, and a card it held back
       // is sent now, as at its close. Not a queued one said again for this start (#5520): Codex sends its answer back at
       // once, between tool calls, which ends the turn and starts the next in one batch while it still holds the call's
@@ -4943,7 +4944,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!over) quotaGone(agentId, 'turn')
       endReplies(ran.agentId, false)
       stats.take(ran.agentId)
-      if (cable.wantsStats()) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
+      if (cable.wantsStats() && !ran.payload.unstreamed) starts.set(ran.agentId, settle(readUsage(ran.agentId)))
       return
     }
     if (isLocalOnly(frame) && ran.agentId && ran.payload?.id) {

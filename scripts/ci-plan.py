@@ -452,11 +452,12 @@ DEPENDS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # desk.ts: the CLI's panes a tab must equal the backend's (deskTab.spec.ts, #5656).
     # devices/harness-pro/firmware/: the dial app eval's tier A builds the Pro sim in cli-tests, and proSim.ts hands the
     # whole folder to pro_sim.sh (docs/plans/2026-12-07-pro-app-eval-design.md).
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/terminalRelay.ts", "desktop/",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts", "desktop/",
             "cli/e2e/harness/", "devices/harness-device/firmware/main/ui/habitat/focus_faces.c",
             "devices/harness-device/firmware/test/vectors/", "devices/harness-device/firmware/version.txt",
             "devices/harness-pro/firmware/", "docs/contracts/", "mobile/", "pty/", "store/", "tui/"),
@@ -548,6 +549,7 @@ PR_READS = {
                 "cli/src/lib/dialUsageContract.ts", "daemons/frames.json",
                 "desktop/lib/measurement/", "mobile/lib/measurement/",
                 "provider/reference-provider/", "tests/fixtures/"),
+    # desk.ts: deskTab.spec.ts holds the CLI's panes a tab to the backend's (#5656).
     # engine_identity.dart: engineLabs.spec.ts holds the CLI's engine labels and labs to the Desktop's (#5214).
     # cli/scripts/connector-assets.mjs, which a spec imports, names the connector icons' desktop and phone copies it writes.
     # store/: the dsh specs read its agents, viewers and starter (the scan skips them: paths outside every component).
@@ -558,7 +560,7 @@ PR_READS = {
     # scripts/ci-plan.py: cli/src/testing/windowsRunnerSpecs.ts reads its WINDOWS_SPECS, which CLI specs check.
     # terminalRelay.ts: remoteWindows.spec.ts holds its window bound to the backend relay's real buckets.
     "cli": ("backend/src/lib/deviceAck.vectors.json", "backend/src/lib/deviceAckCore.ts",
-            "backend/src/lib/terminalRelay.ts",
+            "backend/src/lib/desk.ts", "backend/src/lib/terminalRelay.ts",
             "cli/e2e/harness/", "desktop/assets/connector-icons/",
             "desktop/lib/connectors/connector_icons.dart", "desktop/lib/measurement/product_health_contract.dart",
             "desktop/lib/widgets/engine_identity.dart",
@@ -679,9 +681,9 @@ PR_READS = {
     "desktop": ("backend/src/lib/communityContract.ts", "backend/src/lib/hubMetricsContract.ts", "cli/src/engines/",
                 # The agent browser's fix commands, shared with the CLI (#5080).
                 "cli/src/agentClient/__fixtures__/browser-fix-vectors.json",
-                # pending_question_test.dart holds the Desktop's account-dialog lines to the devices' (#5479).
-                "cli/src/cable/dialogLines.ts",
-                "cli/src/lib/__fixtures__/github-repository-vectors.json", "cli/src/lib/e2ee/applicationFrames.ts",
+                "cli/src/lib/__fixtures__/github-repository-vectors.json",
+                # The Desktop's dialog tests read the kinds and lines the daemon sends (#5479, #5694).
+                "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
                 # The Windows pipe's shared proof vectors.
@@ -712,6 +714,8 @@ PR_READS = {
     # desk_write_bound_test.dart reads the desk write route's bounds and Desktop's copy of them.
     "mobile": ("backend/src/lib/desk.ts", "backend/src/routes/desk.ts", "backend/src/types/productHealthContract.ts",
                "backend/src/types/productUsage.ts", "cli/src/core/api.ts", "cli/src/engines/",
+               # The phone's dialog tests read the lines the daemon sends (#5694).
+               "cli/src/lib/dialogLines.ts",
                "cli/src/lib/e2ee/applicationFrames.ts", "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineLaunch.ts",
                "cli/src/lib/productUsageSignals.ts", "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts",
                "cli/src/lib/viewerFrames.ts", "cli/src/messages/wire.ts", "cli/src/sharing/protocol.ts",

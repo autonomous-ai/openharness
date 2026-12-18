@@ -25,7 +25,7 @@ typedef enum { MAX_TALK_IDLE, MAX_TALK_STARTING, MAX_TALK_LISTENING, MAX_TALK_SE
 // What max_app.c does next, with no lock held.
 typedef enum {
     MAX_TALK_DO_NOTHING,
-    MAX_TALK_DO_BEGIN,    // pro_voice_begin(t->agent, t->reply[0] ? t->reply : NULL), then max_feed_talk_begun
+    MAX_TALK_DO_BEGIN,    // pro_voice_begin(t->agent, t->reply[0] ? t->reply : NULL, NULL), then max_feed_talk_begun
     MAX_TALK_DO_SEND,     // pro_voice_end(true)
     MAX_TALK_DO_CANCEL,   // pro_voice_end(false)
 } max_talk_do_t;

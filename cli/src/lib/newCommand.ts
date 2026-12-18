@@ -6,6 +6,7 @@ import { readdir, readFile, realpath } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path'
 import { addressOf, atMachineRefusal, EXIT, machineOption, refusalNext, REFUSED_CODES, step, VIA_MCP_ENV } from '../agentClient/commands.js'
 import { AgentClientError } from '../agentClient/daemon.js'
+import { pickTab, place, placedLine, tabWord, type DeskDoor, type Refused } from '../agentClient/deskTab.js'
 import { ProgramRecords, readProgramToken } from '../agentClient/program.js'
 import { formatNext, type NextStep } from '../agentClient/next.js'
 import { folderTrust } from '../engines/launchPrep.js'
@@ -54,6 +55,8 @@ export interface NewArgs {
   acuLimit: number | null
   /** The model to launch with, as the engine names it (`haiku`, `gpt-5.4-mini`); the machine checks it (lib/launchModel.ts). */
   model: string | null
+  /** The desk tab to open it in, by its name or the start of its id (agentClient/deskTab.ts); null when none was named. */
+  tab: string | null
   /** OpenClaw's `--local` state folder, absolute: its runtime and tools run in the pane's process, on that folder. */
   local: string | null
   /** A program's token file (`--program-token-file`, agentClient/program.ts): the harness is that program's own. */
@@ -85,6 +88,7 @@ export const NEW_USAGE = [
   '                   harness new codex -- fix the flaky login test',
   '  --name <n>     the harness\'s name until the agent titles its session',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
+  '  --tab <name>   open it in that tab of yours, by its name or the start of its id',
   '  --local <dir>  OpenClaw only: run it and its tools in this process, on the state folder <dir> (you make it)',
   '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
   '                 (Cursor Cloud needs one; Devin Cloud works without)',
@@ -120,6 +124,7 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   let repo: string | null = null
   let acuLimit: number | null = null
   let model: string | null = null
+  let tab: string | null = null
   let local: string | null = null
   let programTokenFile: string | null = null
   let json = false
@@ -147,6 +152,11 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
     else if (word === '--model') {
       model = value(word, i).trim()
       if (!model) throw new NewUsageError('--model needs a value.')
+      i++
+    }
+    else if (word === '--tab') {
+      tab = value(word, i).trim()
+      if (!tab) throw new NewUsageError('--tab needs a value.')
       i++
     }
     else if (word === '--local') { local = value(word, i); i++ }
@@ -245,7 +255,7 @@ export function parseNewArgs(argv: string[], env: { cwd: string; home: string; p
   if (programTokenFile !== null) programTokenFile = path.resolve(env.cwd, programTokenFile)
   refuse(refusedFlag('--program-token-file', programTokenFile, platform))
   if (machine === null) refuse(refusedFolder(cwd, platform))
-  return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, local, programTokenFile, json }
+  return { agent: words[0] ?? 'claude', machine, cwd, projectName, mode, prompt, name, repo, acuLimit, model, tab, local, programTokenFile, json }
 }
 
 /** The `agent_create` payload for [args]: the same fields the app's box sends. [baseEngine] is the
@@ -378,6 +388,8 @@ export interface NewCommandDeps {
   timeoutMs?: number
   /** Who is starting it, when an agent runs this from its pane (agentClient/commands.ts `agentOrigin`). */
   origin?: () => Promise<NewOrigin | null>
+  /** The account's desk, opened only for a tab asked for or a caller with a pane here (#5656). */
+  desk: () => DeskDoor
   sleep?: (ms: number) => Promise<void>
   now?: () => number
   /** The caller's environment: whether `harness mcp` runs this, and where its engines keep their folder trust.
@@ -402,9 +414,9 @@ export interface NewOrigin {
   /** The caller's harness by [name] for the same agent on the same machine, already running or still on its way, said
    *  instead of starting a second; else null. */
   existing?(name: string | null, asking: { machineId: string; engine: string }): Promise<ExistingHarness | null>
-  /** Records a harness asked for that has not started yet, so the caller follows it by name once this has answered; a
-   *  warning to print when the record could not be kept. */
-  pending?(machineId: string, creation: { creationId: string; name: string; engine: string }): string | null
+  /** Records a harness asked for that has not started yet, so the caller follows it by name once this has answered, and
+   *  its next command puts it in the tab [creation.tabId]; a warning to print when the record could not be kept. */
+  pending?(machineId: string, creation: { creationId: string; name: string; engine: string; tabId?: string }): string | null
   /** What the start changed, and what to run next: wait for it, then read it. */
   answer(agent: Record<string, unknown>, at: { local: boolean; machine: string | null }): { effect: string; next: NextStep[] }
   /** The caller's own harness, by agent id, when it is one on this computer: a harness started here records it, and the
@@ -567,6 +579,17 @@ export function daemonSession(deps: Pick<NewCommandDeps, 'port' | 'connect' | 't
   })
 }
 
+/** A start refused for its tab, as the error whose exit status tells the caller what to do about it. */
+function tabRefusal({ word, message }: Refused): Error {
+  switch (word) {
+    case 'TAB_FULL': return new AgentClientError('SPAWN_LIMIT', message, word)
+    case 'TAB_SHARED': return new AgentClientError(word, message, word)
+    case 'TAB_UNKNOWN':
+    case 'TAB_DOUBLED': return new NewUsageError(message)
+    case 'TABS_UNREADABLE': return new Error(message)
+  }
+}
+
 export async function newCommand(deps: NewCommandDeps): Promise<number> {
   let args: NewArgs
   try { args = parseNewArgs(deps.argv, { cwd: deps.cwd, home: deps.home }) }
@@ -592,9 +615,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     // An agent never starts a program's harness, even holding its token: the token is the program's.
     if (program && origin) throw new AgentClientError('NOT_YOURS', 'A program-owned harness is its program\'s alone: an agent may not start one, even with its token.')
     // A terminal is the person's: `ps`, `show`, `wait` and `close` never list one (agentClient/model.ts `isAgent`). An
-    // agent that started one was told "Read it: harness show vt1", then "No harness named vt1", could not close it, and
-    // had it count toward its eight for as long as it stayed open; its task would be typed into a shell, header and all
-    // (the released CLI 0.3.76 on a Mac, 2026-10-12).
+    // agent that started one was told "Read it: harness show vt1", then "No harness named vt1", and could not close it;
+    // its task would be typed into a shell, header and all (the released CLI 0.3.76 on a Mac, 2026-10-12).
     if (origin && args.agent === 'terminal') {
       throw new Error('An agent cannot start a terminal: it could not read it, wait for it or close it afterwards. '
         + 'Run the command in your own shell, or start an agent for the work (harness new codex <project> -- <task>). Nothing was started.')
@@ -633,6 +655,15 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       return 0
     }
     await origin?.check()
+    // A tab's panes are the one count on the harnesses an agent starts (#5656): refused here, before the machine is
+    // asked for one. An agent outside Harness is in no tab.
+    const caller = origin?.parentAgentId && deps.localMachineId ? { machineId: deps.localMachineId, agentId: origin.parentAgentId } : null
+    const desk = args.tab !== null || caller ? deps.desk() : null
+    const picked = desk ? await pickTab(desk, { asked: args.tab, caller, local }) : { tab: null }
+    if ('word' in picked) {
+      await desk?.log(picked.word)
+      throw tabRefusal(picked)
+    }
     const session = await daemonSession(deps, machineId)
     try {
       // An older daemon drops the folder it does not know and runs OpenClaw on the shared Gateway, tools and all.
@@ -683,18 +714,21 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
       }
       const asked = origin && args.prompt ? { ...args, prompt: origin.prompt(args.prompt, machineId) } : args
       // Started by an agent: the machine records it, and the pull requests it opens say so (lib/agentAttribution.ts).
-      // Started by a harness on this computer: which one, so the windows open it beside that harness.
-      const parent = origin && local ? origin.parentAgentId ?? null : null
+      // Started by a harness on this computer: which one, so the windows open it beside that harness. Not with a tab
+      // named: it goes in that one, and a window would open it beside its starter as well.
+      const parent = origin && local && args.tab === null ? origin.parentAgentId ?? null : null
       const payload: Record<string, unknown> = {
         ...newAgentPayload(asked, cwd, baseEngine), ...(origin ? { startedBy: 'agent' } : {}),
         ...(parent ? { parentAgentId: parent } : {}),
       }
       let result = await session.request('agent_create', payload)
       const creationId = String(payload.creationId)
+      let unrecorded: string | null = null
       // Recorded before any waiting: an agent's call that is cut off (a tool's timeout) leaves a harness that may still
       // start, and it is then the agent's, by name, for `ps`, `wait` and the check above.
       if (origin && (result.state === 'pending' || result.state === 'unconfirmed')) {
-        const unrecorded = origin.pending?.(machineId, { creationId, name: args.name ?? '', engine: String(payload.engine) })
+        unrecorded = origin.pending?.(machineId, { creationId, name: args.name ?? '', engine: String(payload.engine),
+          ...(picked.tab ? { tabId: picked.tab.id } : {}) }) ?? null
         if (unrecorded) deps.error(unrecorded)
       }
       // A launch the daemon holds (a native launch waiting its turn) is still on its way: asked after until it is not,
@@ -733,6 +767,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const at = local || args.machine === null || env[VIA_MCP_ENV] === '1' ? word : `${machineOption(args.machine)} ${word}`
         const next: NextStep[] = name ? [{ run: step(env, 'wait', at), when: 'until it has started and answered' }] : [{ run: step(env, 'ps'), when: 'to follow it' }]
         const note = `${name || 'The harness'} on ${machineLabel}: installing ${engineName(String(payload.engine))}. It starts by itself once installed; do not start it again.`
+          // Not recorded, no later command knows its tab.
+          + (picked.tab && !unrecorded ? ` Your next harness command then puts it in ${tabWord(picked.tab)}.` : '')
         deps.output(args.json ? JSON.stringify({ ok: true, pending: true, machineId, creationId, name, note, next }) : `${note}\n${formatNext(next)}`)
         return 0
       }
@@ -781,17 +817,27 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           }
         }
       }
+      // Recorded before its pane is added: cut off between the two, it is still its starter's and may start none itself.
       const warning = await origin?.created(machineId, agent, creationId)
       if (warning) deps.error(warning)
+      let seen: string | null = null
+      if (desk && picked.tab) {
+        const id = typeof agent.id === 'string' ? agent.id : ''
+        const [added] = id ? await place(desk, [{ tabId: picked.tab.id, pane: { machineId, agentId: id }, caller }]) : [null]
+        // No id to add it by: it runs, in no tab.
+        if (!added) await desk.log('PANE_NOT_ADDED')
+        seen = placedLine(added ?? { state: 'failed', tab: null }, String(agent.name ?? agent.id ?? 'The harness'), tabWord(picked.tab))
+      }
       // An agent is told it is starting (never that its task is done), what changed, and what to run next.
       const told = origin?.answer(agent, { local, machine: args.machine })
-      if (args.json) deps.output(JSON.stringify({ ok: true, machineId, agent, ...(trustNote ? { note: trustNote } : {}), ...(told ? { effect: told.effect, next: told.next } : {}) }))
+      const effect = seen ?? told?.effect
+      if (args.json) deps.output(JSON.stringify({ ok: true, machineId, agent, ...(trustNote ? { note: trustNote } : {}), ...(effect !== undefined ? { effect } : {}), ...(told ? { next: told.next } : {}) }))
       else if (origin && told) {
         const project = (agent.project ?? {}) as Record<string, unknown>
         const folder = typeof project.cwd === 'string' ? project.cwd : cwd
         const name = String(agent.name ?? agent.id ?? 'The harness')
         deps.output(`${name} on ${machineLabel}: starting. ${engineName(String(agent.engine ?? payload.engine ?? ''))}${folder ? `, in ${folder}` : ''}.`)
-        if (told.effect) deps.output(told.effect)
+        if (effect) deps.output(effect)
         if (trustNote) deps.output(trustNote)
         const next = formatNext(told.next)
         if (next) deps.output(next)
@@ -801,7 +847,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
         const name = String(agent.name ?? agent.id ?? 'a harness')
         deps.output(`Created ${name} on ${machineLabel}${where}.`)
         if (trustNote) deps.output(trustNote)
-        deps.output('Open it in Harness with ⌘O.')
+        deps.output(effect ?? 'Open it in Harness with ⌘O.')
         // Started on another machine by a person or a program, it is read and waited for through that machine, named as
         // it was here. The lamp (lamp-4ace, 2026-10-14 21:36), a program outside Harness, started `lamp-first-task` on
         // office this way and was told only ⌘O, which it has not got.
@@ -819,7 +865,11 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     if (args.json) {
       deps.output(JSON.stringify({ ok: false, error: message,
         ...(refused ? { code: refused.code, ...(refused.reason ? { reason: refused.reason } : {}), next: refusalNext(env, refused) } : {}) }))
-    } else deps.error(message)
+    } else {
+      deps.error(message)
+      const next = refused && formatNext(refusalNext(env, refused))
+      if (next) deps.error(next)
+    }
     return refused ? EXIT.refused : error instanceof NewUsageError ? 2 : 1
   }
 }

@@ -35,9 +35,12 @@
 #include "sys/config_store.h"
 #include "sys/fw_update.h"
 
-// run.sh builds this test twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_BOARD "max").
+// run.sh builds this test twice: as the Pro builds pro_cable.c, and as the Max does (CABLE_BOARD "max", no voice stream).
 #ifndef CABLE_BOARD
 #define CABLE_BOARD "pro"
+#endif
+#ifndef CABLE_HELLO_VOICE_STREAM
+#define CABLE_HELLO_VOICE_STREAM 1
 #endif
 
 static int checks;
@@ -46,7 +49,7 @@ static int checks;
 // ---- the recorder --------------------------------------------------------------------------------------
 enum { EV_STATS, EV_LINK, EV_AGENTS, EV_SWARMS, EV_LIBRARY, EV_CONTEXT, EV_TURN, EV_SUMMARY, EV_QUESTION, EV_QCLOSE, EV_FOCUS,
        EV_VOICE, EV_MACHINES, EV_NREPLACE, EV_NSEEN, EV_APPS, EV_NEEDS, EV_NTEXT, EV_CLARIFY, EV_RELINK, EV_WALL, EV_TOAST, EV_WAKE, EV_SLEEP,
-       EV_ASK };
+       EV_ASK, EV_WORDS };
 typedef struct { int kind; char id[64]; char a[2400], b[2400], c[2400], d[128]; long n1, n2, n3, n4, n5; } ev_t;
 #define EV_MAX 64
 static ev_t evs[EV_MAX];
@@ -131,7 +134,14 @@ void pro_app_question(const char *id, const char *request, const char *text, boo
 }
 void pro_app_question_close(const char *id, const char *request) { ev_t *e = add(EV_QCLOSE, id); put(e->a, request); }
 void pro_app_focus(const char *id) { add(EV_FOCUS, id); }
-void pro_app_voice_result(int kind, const char *text) { ev_t *e = add(EV_VOICE, NULL); e->n1 = kind; put(e->a, text); }
+void pro_app_voice_result(int kind, const char *text, const char *upload_id)
+{
+    ev_t *e = add(EV_VOICE, upload_id); e->n1 = kind; put(e->a, text);
+}
+void pro_app_voice_words(const char *upload_id, uint32_t n, const char *text, int stable, int state)
+{
+    ev_t *e = add(EV_WORDS, upload_id); e->n1 = n; put(e->a, text); e->n2 = stable; e->n3 = state;
+}
 void pro_app_toast(const char *text) { ev_t *e = add(EV_TOAST, NULL); put(e->a, text); }
 void pro_app_machines(const cable_machine_t *rows, int count, const char *selected)
 {
@@ -2788,6 +2798,126 @@ static void sleep_in(void)
 }
 
 // Both boards build this file (#5320): the hello names the board it was built for and offers the update path.
+// The voice stream (#5666): the Pro's hello offers it, the Max's build (CABLE_HELLO_VOICE_STREAM 0) never does.
+static void hello_offers_the_voice_stream(void)
+{
+    cJSON *hello = a_hello();
+    const cJSON *stream = cJSON_GetObjectItemCaseSensitive(hello, "voiceStream");
+    if (CABLE_HELLO_VOICE_STREAM) CHECK(cJSON_IsString(stream) && !strcmp(stream->valuestring, "v1"));
+    else CHECK(stream == NULL && !strstr(sent[0], "voiceStream"));
+    cJSON_Delete(hello);
+    end_session();
+}
+
+// One voice.partial for upload up1, and what pro_app got: the event count after it (0 or 1).
+static int partial(const char *fields)
+{
+    reset();
+    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",%s}", fields);
+    CHECK(nev <= 1 && (nev == 0 || evs[0].kind == EV_WORDS));
+    return nev;
+}
+// voice.partial (#5666): the words of the open turn while it is spoken, checked before pro_app sees them.
+static void voice_partial_in(void)
+{
+    welcome();
+    reset();
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up1", NULL));
+    uint32_t bad0, unknown0, bad1, unknown1;
+    pro_cable_counters(&bad0, &unknown0);
+    // the open turn's words, as sent
+    CHECK(partial("\"n\":1,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"live\"") == 1);
+    CHECK(evs[0].n1 == 1 && !strcmp(evs[0].a, "Open a new pull") && evs[0].n2 == 4 && evs[0].n3 == PRO_WORDS_LIVE);
+    CHECK(!strcmp(evs[0].id, "up1"));   // pro_app matches it on the upload its Talk opened
+    CHECK(partial("\"n\":2,\"text\":\"Open a new pull\",\"stable\":4,\"cut\":false,\"state\":\"batch\"") == 1 && evs[0].n3 == PRO_WORDS_BATCH);
+    // another upload's, or none named: dropped, and not counted as bad (an old turn's partial may cross the new begin)
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up0\",\"n\":3,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    feed("{\"t\":\"voice.partial\",\"n\":3,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    CHECK(nev == 0);
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(bad1 == bad0 && unknown1 == unknown0);
+    // a field missing or of the wrong shape: dropped and counted
+    CHECK(partial("\"n\":0,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+    CHECK(partial("\"n\":1.5,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+    CHECK(partial("\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+    CHECK(partial("\"n\":4,\"text\":7,\"stable\":0,\"state\":\"live\"") == 0);
+    CHECK(partial("\"n\":4,\"text\":\"x\",\"stable\":-1,\"state\":\"live\"") == 0);
+    CHECK(partial("\"n\":4,\"text\":\"x\",\"stable\":0,\"state\":\"done\"") == 0);
+    CHECK(partial("\"n\":4,\"text\":\"x\",\"stable\":0") == 0);
+    pro_cable_counters(&bad1, &unknown1);
+    CHECK(bad1 == bad0 + 7);
+    // stable past the end: the whole text; inside a letter: back to its start
+    CHECK(partial("\"n\":5,\"text\":\"Open\",\"stable\":99,\"state\":\"live\"") == 1 && evs[0].n2 == 4);
+    CHECK(partial("\"n\":6,\"text\":\"M\\u1edf ra\",\"stable\":2,\"state\":\"live\"") == 1 && evs[0].n2 == 1);
+    // bad UTF-8: cut at the last whole character before it
+    CHECK(partial("\"n\":7,\"text\":\"Open \xC3\",\"stable\":9,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "Open ") && evs[0].n2 == 5);
+    CHECK(partial("\"n\":8,\"text\":\"ab\xFF" "cd\",\"stable\":1,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab") && evs[0].n2 == 1);
+    CHECK(partial("\"n\":9,\"text\":\"ab\xE1\xBB" "cd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab"));
+    CHECK(partial("\"n\":10,\"text\":\"ab\xC0\xAF" "cd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab"));   // overlong
+    CHECK(partial("\"n\":11,\"text\":\"ab\xED\xA0\x80" "cd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "ab"));   // a surrogate
+    // a newline, return or tab (any control byte) reads as a space: one row of words
+    CHECK(partial("\"n\":12,\"text\":\"a\\nb\\tc\\rd\",\"stable\":0,\"state\":\"live\"") == 1 && !strcmp(evs[0].a, "a b c d"));
+    // over the buffer: the newest PRO_WORDS_MAX - 1 bytes, from a word start, stable moved with the cut
+    char *words = repeat("word\\u1edf ", 60);   // 60 x 8 B once parsed
+    char *more = repeat("abcdefg ", 20);        // 160 B, then "end": 643 B in all
+    reset();
+    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":13,\"text\":\"%s%send\",\"stable\":600,\"state\":\"live\"}", words, more);
+    CHECK(nev == 1 && evs[0].kind == EV_WORDS);
+    const size_t len = strlen(evs[0].a);
+    CHECK(len <= PRO_WORDS_MAX - 1 && len > PRO_WORDS_MAX - 1 - 9 && utf8_ok(evs[0].a));
+    CHECK(!strcmp(evs[0].a + len - 11, "abcdefg end") && !strncmp(evs[0].a, "word\xe1\xbb\x9f ", 8));   // a word's start
+    CHECK(evs[0].n2 == (long)(600 - (643 - len)));   // the confirmed bytes the cut kept
+    free(words); free(more);
+    // a newline right before the cut is a word's start as a space is: nothing more is dropped
+    char *xs = repeat("x", 99), *ys = repeat("y", 200), *zs = repeat("z", 310);   // 99 + 1 + 200 + 1 + 310 = 611 B
+    reset();
+    feedf("{\"t\":\"voice.partial\",\"uploadId\":\"up1\",\"n\":14,\"text\":\"%s\\n%s %s\",\"stable\":0,\"state\":\"live\"}", xs, ys, zs);
+    CHECK(nev == 1 && strlen(evs[0].a) == 511 && evs[0].a[0] == 'y');
+    free(xs); free(ys); free(zs);
+    // voice.transcript's words, before its result; none when it has no text, nothing for another upload
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"Open a new pull request.\"}");
+    CHECK(nev == 2 && evs[0].kind == EV_WORDS && evs[0].n3 == PRO_WORDS_FINAL && evs[0].n1 == 0);
+    CHECK(!strcmp(evs[0].a, "Open a new pull request.") && evs[0].n2 == 24 && evs[1].kind == EV_VOICE && evs[1].n1 == PRO_VOICE_OK);
+    CHECK(!strcmp(evs[0].id, "up1") && !strcmp(evs[1].id, "up1"));   // pro_app matches the result on its Talk's upload too
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\"}");
+    CHECK(nev == 1 && evs[0].kind == EV_VOICE);
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up0\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 0);
+    // a long transcript: its newest words
+    char *story = repeat("lorem ipsum ", 250);   // 3000 B
+    reset();
+    feedf("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"%sthe end.\"}", story);
+    CHECK(nev == 2 && evs[0].kind == EV_WORDS && strlen(evs[0].a) <= PRO_WORDS_MAX - 1 && evs[0].n2 == (long)strlen(evs[0].a));
+    CHECK(!strcmp(evs[0].a + strlen(evs[0].a) - 8, "the end.") && (!strncmp(evs[0].a, "lorem ", 6) || !strncmp(evs[0].a, "ipsum ", 6)));
+    free(story);
+    // a discarded upload is no longer the open one: its late words and replies are dropped (#5666)
+    CHECK(pro_cable_voice_cancel("up1"));
+    CHECK(partial("\"n\":30,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+    reset();
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up1\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 0);
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up1\",\"message\":\"Didn't catch that\"}");
+    CHECK(nev == 0);
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up2", NULL) && pro_cable_voice_abort("up2", "discarded"));
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up2\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    feed("{\"t\":\"voice.error\",\"uploadId\":\"up2\",\"message\":\"Didn't catch that\"}");
+    feed("{\"t\":\"voice.transcript\",\"uploadId\":\"up2\",\"agentId\":\"a\",\"text\":\"x\"}");
+    CHECK(nev == 0);
+    // a cancel of an older upload leaves the open one
+    CHECK(pro_cable_voice_begin("a", "en", 16000, "up3", NULL) && pro_cable_voice_cancel("up2"));
+    reset();
+    feed("{\"t\":\"voice.partial\",\"uploadId\":\"up3\",\"n\":1,\"text\":\"x\",\"stable\":0,\"state\":\"live\"}");
+    CHECK(nev == 1);
+    // outside a session: nothing
+    end_session();
+    CHECK(partial("\"n\":20,\"text\":\"x\",\"stable\":0,\"state\":\"live\"") == 0);
+}
+
 static void hello_names_its_board(void)
 {
     cJSON *hello = a_hello();
@@ -3212,6 +3342,8 @@ int main(void)
     clock_frame_reaches_the_model();
     clock_drop_names_the_field();
     hello_names_its_board();
+    hello_offers_the_voice_stream();
+    voice_partial_in();
     hello_says_wake();
     wake_in();
     hello_says_glass();

@@ -631,6 +631,24 @@ describe('a harness and the harnesses it started', () => {
     expect((await t.ask({ action: 'send', pane: '%1', to: 'abcde', text: 'x' })).error).toBe('UNKNOWN_RECIPIENT')
   })
 
+  it('logs how a start went by its word, and nothing else (#5656)', async () => {
+    const logged: string[] = []
+    const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+    onTestFinished(() => log.mockRestore())
+    const t = setup()
+    expect(await t.ask({ action: 'start_outcome', word: 'TAB_FULL' })).toEqual({ ok: true })
+    expect(logged).toContain('[agent-start] TAB_FULL')
+    expect(await t.ask({ action: 'start_outcome', word: 'openharness-01' })).toMatchObject({ error: 'UNKNOWN_ACTION' })
+    expect(await t.ask({ action: 'start_outcome' })).toMatchObject({ error: 'UNKNOWN_ACTION' })
+    expect(await t.ask({ action: 'start_outcome', word: 'TAB_FULL' }, OWNER_REMOTE)).toMatchObject({ error: 'LOCAL_ONLY' })
+    expect(logged.filter((line) => line.startsWith('[agent-start]'))).toEqual(['[agent-start] TAB_FULL'])
+    expect(logged.join('\n')).not.toContain('openharness-01')
+    // A start needs no Agent Messages: off, its word is logged all the same.
+    setAgentSettingsForTest(root, { agentMessages: false })
+    expect(await setup().ask({ action: 'start_outcome', word: 'PANE_ADDED' })).toEqual({ ok: true })
+    expect(logged.at(-1)).toBe('[agent-start] PANE_ADDED')
+  })
+
   it('keep the record of a harness another machine started here, from that machine only', async () => {
     const t = setup()
     const row = { at: 5, depth: 2, by: { machineId: 'm2', agentId: 'phone', name: 'phone', engine: 'claude' }, child: { machineId: 'm1', agentId: 'web', name: 'web' } }
