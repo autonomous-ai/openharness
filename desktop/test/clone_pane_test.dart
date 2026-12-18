@@ -478,37 +478,38 @@ void main() {
 
     // #5664 review M6: an agent this app could not read left the tile saying
     // Cloning, with no follow, and Retry did nothing.
-    testWidgets('an agent made but unreadable shows its line, and Retry works', (
-      tester,
-    ) async {
-      machine = _SlowCloneMachine();
-      app = createApp(connectionForTest: (_) => machine);
-      app.adoptSessionForTest(terminal('a0', []));
-      await mount(tester, app);
-      addTearDown(() async {
-        machine.endClones();
-        await tester.pumpWidget(const SizedBox());
-        app.dispose();
-      });
-      await _startFromRepository(tester);
-      final tile = app.panes.singleWhere((pane) => pane.clone != null);
-      final (payload, clone) = machine.clones.single;
-      clone.complete({
-        'creationId': payload['creationId'],
-        'state': 'created',
-        'agent': 'unreadable',
-      });
-      await tester.pump();
-      await tester.pump();
-      expect(
-        find.text('This harness started but is no longer available.'),
-        findsOneWidget,
-      );
-      expect(tile.clone, isNotNull);
-      await tester.tap(find.byKey(const Key('clone-pane-retry')));
-      await tester.pump();
-      expect(machine.clones, hasLength(2));
-    });
+    testWidgets(
+      'an agent made but unreadable shows its line, and Retry works',
+      (tester) async {
+        machine = _SlowCloneMachine();
+        app = createApp(connectionForTest: (_) => machine);
+        app.adoptSessionForTest(terminal('a0', []));
+        await mount(tester, app);
+        addTearDown(() async {
+          machine.endClones();
+          await tester.pumpWidget(const SizedBox());
+          app.dispose();
+        });
+        await _startFromRepository(tester);
+        final tile = app.panes.singleWhere((pane) => pane.clone != null);
+        final (payload, clone) = machine.clones.single;
+        clone.complete({
+          'creationId': payload['creationId'],
+          'state': 'created',
+          'agent': 'unreadable',
+        });
+        await tester.pump();
+        await tester.pump();
+        expect(
+          find.text('This harness started but is no longer available.'),
+          findsOneWidget,
+        );
+        expect(tile.clone, isNotNull);
+        await tester.tap(find.byKey(const Key('clone-pane-retry')));
+        await tester.pump();
+        expect(machine.clones, hasLength(2));
+      },
+    );
 
     testWidgets('Choose folder opens New Harness on the folder choice', (
       tester,

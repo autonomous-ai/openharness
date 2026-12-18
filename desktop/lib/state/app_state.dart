@@ -16279,18 +16279,26 @@ class AppNotifier extends ChangeNotifier {
     TerminalPane pane,
     Map<String, dynamic> answer,
   ) async {
-    _cloneFollows.remove(pane.id)?.dispose();
     final clone = pane.clone;
-    final machine = clone == null ? null : machineStates[clone.machineId];
-    final raw = answer['agent'];
-    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
-    if (_disposed || clone == null || machine == null || raw is! Map) return;
-    final Agent agent;
-    try {
-      agent = Agent.fromJson(Map<String, dynamic>.from(raw));
-    } catch (_) {
+    if (_disposed || clone == null) {
+      _cloneFollows.remove(pane.id)?.dispose();
       return;
     }
+    final machine = machineStates[clone.machineId];
+    final raw = answer['agent'];
+    final tab = swarms.where((tab) => tab.panes.contains(pane)).firstOrNull;
+    Agent? read;
+    try {
+      if (raw is Map) read = Agent.fromJson(Map<String, dynamic>.from(raw));
+    } catch (_) {}
+    final agent = read;
+    // The follow stays until the agent is placed: with none to place, the
+    // tile shows why, with Retry (#5664 review M6).
+    if (machine == null || agent == null) {
+      _cloneFollows[pane.id]?.unusable();
+      return;
+    }
+    _cloneFollows.remove(pane.id)?.dispose();
     if (clone.choices['prompt'] case final String prompt
         when prompt.trim().isNotEmpty) {
       _firstMessages[(clone.machineId, agent.id)] = prompt;

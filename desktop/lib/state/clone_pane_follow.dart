@@ -94,6 +94,7 @@ class ClonePaneFollow extends ChangeNotifier {
     progress = null;
     supportsCancel = true;
     _revision = null;
+    _settled = false;
     _cloneOver = false;
     _statusAsked = 0;
     _cancelling = false;
@@ -207,10 +208,7 @@ class ClonePaneFollow extends ChangeNotifier {
       case 'missing':
         _fail('missing', null);
       case 'unavailable':
-        _fail(
-          'unavailable',
-          'This harness started but is no longer available.',
-        );
+        _fail('unavailable', _unavailable);
       default:
         // `pending`, `unconfirmed`: still going.
         _follow(epoch);
@@ -323,6 +321,14 @@ class ClonePaneFollow extends ChangeNotifier {
       if (_current(epoch)) unawaited(ask(epoch));
     });
   }
+
+  /// The machine says the agent was made, but its answer holds none this app
+  /// can place (or the machine has left): read as `unavailable`, with its
+  /// line and Retry, never a tile left saying Cloning (#5664 review M6).
+  void unusable() => _fail('unavailable', _unavailable);
+
+  static const _unavailable =
+      'This harness started but is no longer available.';
 
   void _fail(String code, String? detail, {bool accessDenied = false}) {
     _end();
