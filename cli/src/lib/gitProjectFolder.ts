@@ -141,16 +141,18 @@ export interface Cloned { cwd: string; url: string; via: GitHubRepository['trans
  * repository, and the clone refused PROJECT_EXISTS when it holds anything else.
  *
  * `stop()` is Cancel's: git is killed with everything it started (its group; its tree on Windows), its close waited for
- * at most [CANCEL_CLOSE_MS], and its staging removed. A stop that comes once the move has begun lets it finish: the folder
- * is then in place and the run ends as done, never half moved.
+ * at most [CANCEL_CLOSE_MS], and its staging removed. A stop that comes once git has ended kills nothing: its pid may
+ * already be another process's (Windows reuses them quickly). A stop that comes once the move has begun removes nothing
+ * and lets it finish: the folder is then in place and the run ends as done, never half moved (#5664 review I1).
  */
 export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) => void, options: {
   git?: string; env?: NodeJS.ProcessEnv; probe?: (url: string) => Promise<void>
   clone?: (url: string, destination: string) => Promise<void>; resolveHost?: HostResolver; githubAliases?: () => Promise<string[]>
+  rename?: (from: string, to: string) => Promise<void>
 } = {}): CloneRun & { done: Promise<Cloned> } {
   // Beside its destination: the move into place is then one rename on one volume, and startup cleanup finds it there.
   const root = dirname(job.destination)
-  let staging: string | undefined, git: RunningGit | undefined, stopped = false
+  let staging: string | undefined, git: RunningGit | undefined, stopped = false, gitClosed = false, moving = false
   const cancelled = () => new ProjectFolderError('CLONE_CANCELLED', 'The clone was cancelled.')
   const done = (async (): Promise<Cloned> => {
     const repository = parseGitHubRepository(job.url)
@@ -167,6 +169,7 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
       onProgress: report => progress(report.phase === 'checking_out' ? { phase: 'checking_out', bytes: report.bytes } : { phase: report.phase, numbers: report }),
       onSpawn: running => {
         git = running
+        void running.closed.then(() => { gitClosed = true })
         // A Cancel that came while git was being found stops it as it starts.
         if (stopped) void stopTree(running.pid)
         else if (running.pid !== undefined) marked = writeCloneMarker(staging!, running.pid).catch(() => {})
@@ -174,6 +177,8 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
     })))(used, checkout)
     await marked
     if (stopped) throw cancelled()
+    // From here the checkout goes into place: a stop no longer removes it (in the same turn as the check above).
+    moving = true
     const answered = parseGitHubRepository(used)!
     const cloned = { cwd: job.destination, url: used, via: answered.transport, ...(answered.alias ? { alias: answered.alias } : {}) }
     if (await exists(job.destination)) {
@@ -181,20 +186,22 @@ export function cloneRun(job: CloneJob, progress: (update: CloneProgressUpdate) 
       if (await holdsRepository(job.destination, job.url, options.resolveHost ?? resolveHost)) return cloned
       throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” was created while cloning. Select that folder from your projects.`)
     }
-    await moveIntoPlace(checkout, job.destination)
+    await moveIntoPlace(checkout, job.destination, options.rename ? { rename: options.rename } : {})
     return cloned
   })().finally(async () => { if (staging) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {}) })
   return {
     done,
     stop: async () => {
       stopped = true
-      if (!git) return
-      const problem = await stopTree(git.pid)
-      if (problem) console.error(`[project] could not stop a clone: ${problem}`)
+      if (!git || moving) return
+      if (!gitClosed) {
+        const problem = await stopTree(git.pid)
+        if (problem) console.error(`[project] could not stop a clone: ${problem}`)
+      }
       let late: ReturnType<typeof setTimeout> | undefined
       await Promise.race([git.closed, new Promise<void>(next => { late = setTimeout(next, CANCEL_CLOSE_MS) })])
       clearTimeout(late)
-      if (staging) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
+      if (staging && !moving) await rm(staging, { force: true, recursive: true, maxRetries: 5, retryDelay: 200 }).catch(() => {})
     },
   }
 }
