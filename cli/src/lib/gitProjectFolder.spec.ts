@@ -228,13 +228,13 @@ describe('a clone GitHub refuses', () => {
     }
 
     it('still tries the aliases, one of which may reach it', async () => {
-      const { clone, tried } = gitWithoutKnownHost('git@gh-a:owner/repo.git')
+      const { probe, clone, tried } = gitWithoutKnownHost('git@gh-a:owner/repo.git')
       await prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: async () => ['gh-a'] })
       expect(tried).toStrictEqual(['https://github.com/owner/repo.git', 'git@github.com:owner/repo.git', 'git@gh-a:owner/repo.git'])
     })
 
     it('says so when nothing got in, rather than calling it no access', async () => {
-      const { clone, tried } = gitWithoutKnownHost(null)
+      const { probe, clone, tried } = gitWithoutKnownHost(null)
       await expect(prepareGitFolder(remote('owner/repo'), { root, probe, clone, cloneFallback: true, githubAliases: async () => [] }))
         .rejects.toBeInstanceOf(RepositoryHostKeyError)
       expect(tried).toHaveLength(2)

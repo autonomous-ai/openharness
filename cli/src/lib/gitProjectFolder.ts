@@ -9,7 +9,7 @@ import { lstat, mkdir, mkdtemp, readdir, rename, rm, stat } from 'node:fs/promis
 import { dirname, join } from 'node:path'
 import type { PreparedFolder } from '../core/api.js'
 import { GitProjectError, prepareGitProject, stopTree } from './gitProject.js'
-import { cloneAttempts, isGitHubHost, parseGitHubRepository, resolvedRepositoryIdentity } from './githubRepository.js'
+import { cloneAttempts, isGitHubHost, parseGitHubRepository, resolvedRepositoryIdentity, type GitHubRepository } from './githubRepository.js'
 import { ProjectFolderError, projectsRoot, type GitProjectFolder } from './projectFolder.js'
 import { githubAliases, resolveHost } from './sshHosts.js'
 import { ownProcessGroup } from './windows/noWindow.js'
@@ -64,6 +64,8 @@ export async function prepareGitFolder(
     cloneFallback?: boolean
     /** Told which address a clone used, when it cloned; `alias` when that was an SSH alias. */
     onCloned?: (clone: { url: string; alias?: string }) => void
+    /** Asks GitHub whether a way in answers ([probeWayIn]); swapped in tests. */
+    probe?: (url: string) => Promise<void>
     resolveHost?: HostResolver
     githubAliases?: () => Promise<string[]>
   } = {},
@@ -113,31 +115,9 @@ export async function prepareGitFolder(
       if (await holdsRepository(destination, project.repositoryUrl, resolve)) return destination
       throw new ProjectFolderError('PROJECT_EXISTS', `“${repository.name}” already exists. Select that folder from your projects.`)
     }
-    // The aliases are read only once GitHub has refused: a computer that clones at once never runs ssh for them.
-    // cloneAttempts with them keeps the order it had without them, so the attempts so far stay a prefix.
-    let attempts = options.cloneFallback ? cloneAttempts(repository, []) : [repository.url]
-    let aliasesRead = !options.cloneFallback
-    let used = repository.url
-    let hostKeyFailure: RepositoryHostKeyError | undefined
-    for (let index = 0; ; index++) {
-      used = attempts[index]!
-      if (staging) await rm(staging, { force: true, recursive: true }).catch(() => {})
-      staging = await mkdtemp(join(root, '.harness-clone-'))
-      try {
-        await (options.clone ?? cloneRepository)(used, join(staging, 'checkout'))
-        if (index > 0) logAttempt(used, 'cloned')
-        break
-      } catch (error) {
-        logAttempt(used, error instanceof ProjectFolderError ? error instanceof RepositoryAccessError ? 'refused' : error.code : 'failed')
-        // Only a refusal or an untrusted host key is worth another way in: a network failure or a timeout would fail every
-        // one of them. An alias may carry its own HostKeyAlias, and https never looks at ssh's keys.
-        if (error instanceof RepositoryHostKeyError) hostKeyFailure ??= error
-        else if (!(error instanceof RepositoryAccessError)) throw error
-        if (!aliasesRead) { aliasesRead = true; attempts = cloneAttempts(repository, await (options.githubAliases ?? githubAliases)()) }
-        // What the person can act on: a machine that may have access once it trusts the key has not been refused.
-        if (index === attempts.length - 1) throw hostKeyFailure ?? error
-      }
-    }
+    const used = await wayIn(repository, options)
+    staging = await mkdtemp(join(root, '.harness-clone-'))
+    await (options.clone ?? cloneRepository)(used, join(staging, 'checkout'))
     const checkout = join(staging, 'checkout')
     if (await exists(destination)) {
       // Another start cloned the same repository meanwhile: that one is kept and this staging goes (below).
@@ -155,6 +135,81 @@ export async function prepareGitFolder(
   } finally {
     if (staging) await rm(staging, { force: true, recursive: true }).catch(() => {})
   }
+}
+
+/**
+ * The first way into [repository] GitHub answers, asked once each with `git ls-remote` ([probeWayIn]), in
+ * `cloneAttempts` order: what was pasted, the other transport, then this computer's SSH aliases for github.com
+ * (`cloneFallback` only). Only then is the repository cloned, once: each refused way was a whole clone before, minutes of
+ * a large repository's pack each (#5664).
+ */
+async function wayIn(repository: GitHubRepository, options: { cloneFallback?: boolean; probe?: (url: string) => Promise<void>;
+  githubAliases?: () => Promise<string[]> }): Promise<string> {
+  // The aliases are read only once GitHub has refused: a computer that answers at once never runs ssh for them.
+  // cloneAttempts with them keeps the order it had without them, so the ways so far stay a prefix.
+  let attempts = options.cloneFallback ? cloneAttempts(repository, []) : [repository.url]
+  let aliasesRead = !options.cloneFallback
+  let hostKeyFailure: RepositoryHostKeyError | undefined
+  for (let index = 0; ; index++) {
+    const url = attempts[index]!
+    try {
+      await (options.probe ?? probeWayIn)(url)
+      if (index > 0) logAttempt(url, 'answered')
+      return url
+    } catch (error) {
+      logAttempt(url, error instanceof ProjectFolderError ? error instanceof RepositoryAccessError ? 'refused' : error.code : 'failed')
+      // Only a refusal or an untrusted host key is worth another way in: a network failure or a timeout would fail every
+      // one of them. An alias may carry its own HostKeyAlias, and https never looks at ssh's keys.
+      if (error instanceof RepositoryHostKeyError) hostKeyFailure ??= error
+      else if (!(error instanceof RepositoryAccessError)) throw error
+      if (!aliasesRead) { aliasesRead = true; attempts = cloneAttempts(repository, await (options.githubAliases ?? githubAliases)()) }
+      // What the person can act on: a machine that may have access once it trusts the key has not been refused.
+      if (index === attempts.length - 1) throw hostKeyFailure ?? error
+    }
+  }
+}
+
+/** How long one way in may take to answer. GitHub answers a refusal in about a second; past this, the network is the
+ *  trouble, and every other way would wait the same. */
+export const PROBE_MS = 15_000
+
+/** The environment git runs a clone or a probe in: it never prompts, and ssh gives up rather than asking. */
+function cloneEnvironment(base: NodeJS.ProcessEnv, connectTimeout: number): NodeJS.ProcessEnv {
+  return { ...base, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never',
+    GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? `ssh -oBatchMode=yes -oConnectTimeout=${connectTimeout}` }
+}
+
+function unreachable(): ProjectFolderError {
+  return new ProjectFolderError('CLONE_UNREACHABLE', 'Could not reach GitHub. Check the connection, then retry.')
+}
+
+/**
+ * Whether GitHub lets this computer into [url]: `git ls-remote --heads -- <url> HEAD`, which asks for one ref and fetches
+ * nothing. Resolves when it answers; throws the clone's own refusal (no access, an untrusted host key), CLONE_UNREACHABLE
+ * when it fails any other way or does not answer by the deadline (it is then stopped, with what it started), and
+ * GIT_UNAVAILABLE when git cannot start. What it prints is discarded: only its stderr's last 8 KB are read, for the kind.
+ */
+export async function probeWayIn(url: string, options: { git?: string; env?: NodeJS.ProcessEnv; deadlineMs?: number } = {}): Promise<void> {
+  const git = options.git ?? await gitPath().catch(() => { throw gitUnavailable() })
+  return new Promise((resolve, reject) => {
+    const child = spawn(git, ['ls-remote', '--heads', '--', url, 'HEAD'], {
+      stdio: ['ignore', 'ignore', 'pipe'], env: cloneEnvironment(options.env ?? process.env, 10), ...ownProcessGroup(),
+    })
+    let diagnostic = '', late = false
+    const deadline = setTimeout(() => {
+      late = true
+      void stopTree(child.pid).then(problem => { if (problem) console.error(`[project] could not stop a probe: ${problem}`) })
+    }, options.deadlineMs ?? PROBE_MS)
+    child.stderr?.on('data', (chunk: Buffer) => { diagnostic = (diagnostic + chunk.toString()).slice(-8192) })
+    child.on('error', () => { clearTimeout(deadline); reject(gitUnavailable()) })
+    child.on('close', (code) => {
+      clearTimeout(deadline)
+      if (late) return reject(unreachable())
+      if (code === 0) return resolve()
+      const failure = cloneFailure(diagnostic)
+      reject(failure instanceof RepositoryAccessError || failure instanceof RepositoryHostKeyError ? failure : unreachable())
+    })
+  })
 }
 
 /** [prepareGitFolder] as the workspaces service answers the core (core/api.ts `WorkspacesPort.prepareFolder`): the folder,
@@ -231,9 +286,7 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
   options: { git?: string; stallMs?: number; lookMs?: number } = {}): Promise<void> {
   const git = options.git ?? await gitPath().catch(() => { throw gitUnavailable() })
   return new Promise((resolve, reject) => {
-    const base = gitEnv ?? process.env
-    const env = { ...base, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never',
-      GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? 'ssh -oBatchMode=yes -oConnectTimeout=20' }
+    const env = cloneEnvironment(gitEnv ?? process.env, 20)
     // Its own process group, so a stalled clone's remote helper and index-pack stop with it.
     const child = spawn(git, ['clone', '--progress', '--filter=blob:none', '--single-branch', '--', url, destination], {
       stdio: ['ignore', 'ignore', 'pipe'], env, ...ownProcessGroup(),
