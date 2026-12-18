@@ -241,6 +241,9 @@ void main() {
       }).line;
       expect(lineOf('  Sign in  '), 'Sign in');
       expect(lineOf('x' * 80), 'x' * 80);
+      // Counted by code point, as on the phone: 80 emoji are 160 UTF-16 units
+      // and still fit.
+      expect(lineOf('😀' * 80), '😀' * 80);
       for (final line in <Object?>[
         '',
         '   ',
