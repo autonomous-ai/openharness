@@ -22,7 +22,7 @@
  *   another session could page from before the mark. Any other gets an empty page, and the core is never asked.
  */
 import { CHAT_PAGE_MAX_BYTES, NO_CURSOR, chatPage, turnBefore, type ChatEvent, type ChatPage, type Turn } from './chat.js'
-import { ChatUnavailable, type ChatLinks, type ChatRequests } from './chatLinks.js'
+import { ChatUnavailable, type ChatLinks, type ChatRequests, type Posted } from './chatLinks.js'
 import type { ChatMark } from './grants.js'
 
 type Payload = Record<string, unknown>
@@ -162,9 +162,10 @@ export class ShareChat {
     this.ask(agentId, agent)
   }
 
-  /** A control guest's message, as the owner's apps send one: true once it is on a line to the daemon. */
-  send(agentId: string, content: string): Promise<boolean> {
-    return this.deps.links.post('message', { agentId, content })
+  /** A control guest's message, as the owner's apps send one, once a line to the daemon is open and only if [still]
+   *  says the guest may still send then: what became of it. */
+  send(agentId: string, content: string, still?: () => boolean): Promise<Posted> {
+    return this.deps.links.post('message', { agentId, content }, still)
   }
 
   /** The guest on [connId] closed: with an agent's last guest go its watch, its timer and where it stood. */

@@ -30,6 +30,9 @@ export type ChatMeasure = ShareMeasure | `chat_watch_refused ${string}`
 /** The daemon cannot be asked now: the guest is told its Chat is unavailable. Its words never name the data folder. */
 export class ChatUnavailable extends Error {}
 
+/** What became of a post: on a line; held back, its sender no longer allowed by the time the line opened; or no line. */
+export type Posted = 'sent' | 'withdrawn' | 'unavailable'
+
 export interface ChatRequests {
   /** [within]: the most the caller waits for the answer, in ms (a page's deadline); else CHAT_REQUEST_TIMEOUT_MS. */
   request(type: string, payload: Payload, within?: number): Promise<Payload>
@@ -82,17 +85,18 @@ export class ChatLinks implements ChatRequests {
     return this.ask(this.anyLink(), type, payload, within)
   }
 
-  /** A frame the daemon gives no answer to (`message`): true once it is on a line. */
-  async post(type: string, payload: Payload): Promise<boolean> {
-    if (this.stopped) return false
+  /** A frame the daemon gives no answer to (`message`), sent once a line is open only if [still] says its sender may
+   *  still send then: a revoke can land while the line opens. */
+  async post(type: string, payload: Payload, still: () => boolean = () => true): Promise<Posted> {
+    if (this.stopped) return 'unavailable'
     const link = this.anyLink()
     const id = this.nextId()
     link.waiting.add(id)
     await link.opened
     link.waiting.delete(id)
-    const sent = !!link.conn && link.conn.send(type, payload)
+    const posted = !link.conn ? 'unavailable' : !still() ? 'withdrawn' : link.conn.send(type, payload) ? 'sent' : 'unavailable'
     this.idle(link)
-    return sent
+    return posted
   }
 
   /** True once the daemon took a watch naming [agentId]. */
