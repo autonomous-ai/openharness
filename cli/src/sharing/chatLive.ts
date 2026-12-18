@@ -6,6 +6,11 @@
  *   states only, never what the agent wrote (core/toolWatches.ts); an experiment never makes the core tell it more. So
  *   Chat moves when the agent starts working, asks or closes a question and ends its turn, each a read of the newest
  *   turns, at most one a second for each agent: never at each tool step, nor word by word.
+ * - **A change is read again while its turn may be missing.** A turn's end, or its start, is told before the
+ *   transcript holds the turn (Claude Code's transcript may lag its Stop; a 73 ms turn after a `/clear` was read
+ *   without its words and the guest waited for the next turn, #5676). So after a turn's end, or a change whose read
+ *   found nothing new, the history is read again about 1 s and 3 s later (`CHAT_FOLLOW_UP_MS`): no more, none once a
+ *   newer change is heard (its own read decides), and none once the agent's last guest has gone.
  * - **Each guest gets only its own.** A push carries what came after the agent's last push, and for each guest only
  *   what came after where its last read left it (its join) and after its grant's mark. A session the agent moved to
  *   after the mark's is live-only (A4): none of what it held is read or pushed, only what comes after. A read and a
@@ -36,6 +41,10 @@ type Payload = Record<string, unknown>
 
 /** At most one history read a second for each agent: the guest's window budget is sized for a push a second. */
 export const CHAT_READ_EVERY_MS = 1000
+/** When a change's read may have come before the history held its turn, it is read again about this long after that
+ *  read ended (see the top), each from the end of the read before it: at least a second apart, so the pacing above
+ *  holds. */
+export const CHAT_FOLLOW_UP_MS: readonly number[] = [1000, 3000]
 /** A push walks back at most this many turns: what a lost line missed comes, up to these. */
 export const CHAT_PUSH_TURNS = 4
 /** The cursors kept for each guest to page back from. */
@@ -86,6 +95,11 @@ interface Followed {
   started: boolean
   ended: boolean
   restarted: boolean
+  /** A change was heard since the last push read began: the next read decides whether it is read again. */
+  changed: boolean
+  /** The next of `CHAT_FOLLOW_UP_MS` due for the last change (its length: none), and its timer. */
+  followUps: number
+  followUp: ReturnType<typeof setTimeout> | undefined
   timer: ReturnType<typeof setTimeout> | undefined
   /** When the last push read began. */
   lastRead: number
@@ -170,6 +184,10 @@ export class ShareChat {
       agent.restarted = false
     }
     // Anything else is a question opened or closed: chatLinks.ts passes nothing more.
+    // A newer change cancels the last one's reads again: its own read decides whether it has any.
+    clearTimeout(agent.followUp)
+    agent.followUp = undefined
+    agent.changed = true
     this.ask(agentId, agent)
   }
 
@@ -199,6 +217,7 @@ export class ShareChat {
     agent.observers.delete(connId)
     if (agent.observers.size) return
     clearTimeout(agent.timer)
+    clearTimeout(agent.followUp)
     this.agents.delete(observer.agentId)
     this.deps.links.unwatch(observer.agentId)
   }
@@ -206,7 +225,7 @@ export class ShareChat {
   stop(): void {
     this.stopped = true
     // A read under way finds no guest left to push to, and asks for no other.
-    for (const agent of this.agents.values()) { clearTimeout(agent.timer); agent.observers.clear() }
+    for (const agent of this.agents.values()) { clearTimeout(agent.timer); clearTimeout(agent.followUp); agent.observers.clear() }
     this.agents.clear()
     this.observers.clear()
     this.deps.links.stop()
@@ -256,8 +275,9 @@ export class ShareChat {
   private follow(agentId: string): Followed {
     let agent = this.agents.get(agentId)
     if (!agent) {
-      agent = { observers: new Set(), at: null, started: false, ended: false, restarted: false, timer: undefined,
-        lastRead: -Infinity, reading: false, again: false, lined: 0, queue: Promise.resolve() }
+      agent = { observers: new Set(), at: null, started: false, ended: false, restarted: false, changed: false,
+        followUps: CHAT_FOLLOW_UP_MS.length, followUp: undefined, timer: undefined, lastRead: -Infinity, reading: false,
+        again: false, lined: 0, queue: Promise.resolve() }
       this.agents.set(agentId, agent)
       // A watch the daemon refuses is tried again by the links while the agent stays watched (chatLinks.ts `refused`).
       void this.deps.links.watch(agentId)
@@ -279,23 +299,41 @@ export class ShareChat {
     agent.reading = true
     agent.lastRead = this.now()
     try {
-      await this.inTurn(agent, () => this.push(agentId, agent))
+      await this.inTurn(agent, async () => {
+        const { changed, ended } = agent
+        const found = await this.push(agentId, agent)
+        // A turn's end, or a change this read found nothing new of, may have come before the history held its turn:
+        // it is read again (see the top). A newer change heard meanwhile is read next, and that read decides again.
+        if (changed) agent.followUps = ended || !found ? 0 : CHAT_FOLLOW_UP_MS.length
+      })
     } finally {
       agent.reading = false
       // An agent whose last guest went meanwhile is read no more.
       if (agent.again && agent.observers.size) { agent.again = false; this.ask(agentId, agent) }
     }
+    this.followUp(agentId, agent)
   }
 
-  private async push(agentId: string, agent: Followed): Promise<void> {
+  /** The last change's next read again (`CHAT_FOLLOW_UP_MS`), if one is due: none while a newer change is read or waits
+   *  its second, nor for an agent whose last guest went. */
+  private followUp(agentId: string, agent: Followed): void {
+    const step = agent.followUps
+    if (step >= CHAT_FOLLOW_UP_MS.length || agent.reading || agent.timer || !agent.observers.size) return
+    agent.followUps++
+    agent.followUp = setTimeout(() => { agent.followUp = undefined; this.ask(agentId, agent) },
+      CHAT_FOLLOW_UP_MS[step] - (step ? CHAT_FOLLOW_UP_MS[step - 1] : 0))
+  }
+
+  /** What is new to each guest, pushed: whether the read found anything after the agent's last push. */
+  private async push(agentId: string, agent: Followed): Promise<boolean> {
     const { started, ended, restarted } = agent
-    agent.started = agent.ended = agent.restarted = false
+    agent.started = agent.ended = agent.restarted = agent.changed = false
     const sessionId = this.deps.sessionOf(agentId)
     let walk: Walk | null = null
     if (sessionId !== null) {
       try {
         const found = await this.walk(agent, sessionId)
-        if (found === NO_CURSOR) return
+        if (found === NO_CURSOR) return false
         walk = found
       } catch {
         // A read that fails pushes the markers alone. The agent stays where it was, so the next read pushes what this
@@ -315,13 +353,14 @@ export class ShareChat {
       const sent = [...(started ? [STARTED] : []), ...events, ...(ended ? [ENDED] : []), ...(restarted ? [STARTED] : [])]
       if (sent.length) this.deps.push(connId, agentId, sent)
     }
-    if (!walk) return
+    if (!walk) return false
     const newest = walk.turns[0]
     agent.at = { sessionId: walk.sessionId, cursor: newest?.cursor ?? null, index: newest?.events.length ?? 0 }
     for (const connId of agent.observers) {
       const observer = this.observers.get(connId)!
       if (observer.join !== JOINING) observer.join = FOLLOWING
     }
+    return base < walk.events.length
   }
 
   /** Where [observer]'s events in [walk] begin: after where it joined, and after its grant's mark. */

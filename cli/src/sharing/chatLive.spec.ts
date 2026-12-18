@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CHAT_PAGE_MAX_BYTES, type ChatEvent, type ChatPage } from './chat.js'
-import { CHAT_HANDED_MAX, CHAT_PUSH_TURNS, CHAT_READS_AT_ONCE, CHAT_READ_EVERY_MS, ShareChat, type ShareChatDeps } from './chatLive.js'
+import {
+  CHAT_FOLLOW_UP_MS, CHAT_HANDED_MAX, CHAT_PUSH_TURNS, CHAT_READS_AT_ONCE, CHAT_READ_EVERY_MS, ShareChat, type ShareChatDeps,
+} from './chatLive.js'
 import { ChatUnavailable, type Posted } from './chatLinks.js'
 import type { ChatMark } from './grants.js'
 
@@ -103,6 +105,8 @@ function setup(sessions: Record<string, FakeTurn[]>, current: Record<string, str
 const settle = () => vi.advanceTimersByTimeAsync(0)
 /** A second on, so the next push read is not held back by pacing. */
 const nextSecond = () => vi.advanceTimersByTimeAsync(CHAT_READ_EVERY_MS)
+/** The last change's reads again are done (`CHAT_FOLLOW_UP_MS`), and a second on from the last of them. */
+const quiet = () => vi.advanceTimersByTimeAsync(CHAT_FOLLOW_UP_MS.at(-1)! + CHAT_READ_EVERY_MS)
 
 beforeEach(() => { vi.useFakeTimers({ now: 0 }) })
 afterEach(() => { vi.useRealTimers() })
@@ -294,6 +298,32 @@ describe('following a shared agent live', () => {
     await vi.advanceTimersByTimeAsync(10 * CHAT_READ_EVERY_MS)
     expect(readsAt()).toEqual([0, 1000, 2000])
     expect(vi.getTimerCount()).toBe(0)
+
+    // A newer change before the first read again: its read found the answer, so none follows, at 1 s or at 3 s.
+    t.clear()
+    t.chat.heard('a1', 'commander_question_close', { agentId: 'a1', requestId: 'q1' })
+    await vi.advanceTimersByTimeAsync(500)
+    say(s1[2], 'this one')
+    t.chat.heard('a1', 'commander_question', { agentId: 'a1', requestId: 'q2' })
+    await vi.advanceTimersByTimeAsync(10 * CHAT_READ_EVERY_MS)
+    expect(readsAt()).toEqual([12_000, 13_000])
+    expect(t.pushes('g1')).toEqual([['this one']])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("reads a turn's end again though its read found the turn: the answer may come after the end", async () => {
+    const s1 = turns('c', 2)
+    const t = setup({ s1 })
+    await t.chat.read('g1', 'a1', mark('s1', 'c1'))
+    t.clear()
+
+    s1.push(turn('c3'))
+    t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
+    await settle()
+    await vi.advanceTimersByTimeAsync(2000)
+    say(s1[2], 'answer c3')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.pushes('g1')).toEqual([['ask c3', 'turn_ended'], ['answer c3']])
   })
 
   it('reads a turn again for the windows still open, and for none once the last has closed', async () => {
@@ -354,8 +384,8 @@ describe('following a shared agent live', () => {
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
     // Once the mark's turn is behind the walk, all of it is after the mark.
+    await quiet()
     s1.push(turn('c8', 'answer c8'))
-    await nextSecond()
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c7'), 'turn_ended'], [...of('c8'), 'turn_ended']])
@@ -372,8 +402,8 @@ describe('following a shared agent live', () => {
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started']])
 
+    await quiet()
     s1.push(turn('c7', 'answer c7'))
-    await nextSecond()
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c7'), 'turn_ended']])
@@ -391,9 +421,9 @@ describe('following a shared agent live', () => {
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started']])
 
+    await quiet()
     s1[6].cursor = 'c6-last'
     s1.push(turn('c7', 'answer c7'))
-    await nextSecond()
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
     expect(t.pushes('g1')).toEqual([['turn_started'], [...of('c7'), 'turn_ended']])
@@ -416,9 +446,9 @@ describe('following a shared agent live', () => {
     await settle()
     expect(t.pushes('g1')).toHaveLength(1)
 
+    await quiet()
     t.clear()
     s1.push(...turns('c', 11).slice(5))
-    await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     expect(CHAT_PUSH_TURNS).toBe(4)
@@ -456,10 +486,10 @@ describe('following a shared agent live', () => {
     expect(t.pushes('g3')).toEqual([[...of('d4'), 'turn_ended']])
 
     // Back to the mark's session, resumed: what it holds is not pushed again, what comes after is.
+    await quiet()
     t.clear()
     s1.push(turn('c5', 'answer c5'))
     t.state.current.a1 = 's1'
-    await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     s1.push(turn('c6', 'answer c6'))
@@ -492,8 +522,8 @@ describe('following a shared agent live', () => {
     expect(t.pushed).toEqual([])
 
     // A turn with no cursor ends a walk as it ends a page; what a read could not place is not pushed.
+    await quiet()
     s1.push(turn('c2', 'answer c2'))
-    await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     s1.push(turn('c3', 'answer c3'))
@@ -613,11 +643,11 @@ describe('following a shared agent live', () => {
 
     // Codex binds its first thread once its first turn has started, and writes it after.
     t.state.current.a1 = 's1'
-    await nextSecond()
+    await quiet()
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
     await settle()
+    await quiet()
     s1.push(turn('c1', 'reply to a prompt from before the grant'))
-    await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     s1.push(turn('c2', 'answer c2'))
@@ -674,9 +704,11 @@ describe('following a shared agent live', () => {
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     s1.push(turn('c3', 'answer c3'), turn('c4', 'answer c4'))
+    // A read that failed is read again at 1 s and 3 s, which fail too.
+    await quiet()
+    expect([...new Set(t.links.times)]).toEqual([0, 1000, 3000])
 
     t.links.failing = false
-    await nextSecond()
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     await nextSecond()
@@ -853,12 +885,16 @@ describe('following a shared agent live', () => {
   })
 
   it('stops every timer and line, and reads nothing after', async () => {
-    const t = setup({ s1: turns('c', 2) })
+    const t = setup({ s1: turns('c', 2) }, { a1: 's1', a2: 's1' })
     await t.chat.read('g1', 'a1', mark('s1', null))
     t.chat.heard('a1', 'agent_activity', working)
     await settle()
     t.chat.heard('a1', 'turn_ended', { agentId: 'a1', state: 'idle' })
-    expect(vi.getTimerCount()).toBe(1)
+    // Another agent's change, read again at 1 s.
+    await t.chat.read('g2', 'a2', mark('s1', null))
+    t.chat.heard('a2', 'turn_ended', { agentId: 'a2', state: 'idle' })
+    await settle()
+    expect(vi.getTimerCount()).toBe(2)
     t.chat.stop()
     expect(vi.getTimerCount()).toBe(0)
     expect(t.links.stopped).toBe(true)
