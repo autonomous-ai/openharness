@@ -943,6 +943,8 @@ describe('whether starters on this computer still run (#5693)', () => {
   })
   const live = (agentIds: unknown) => ({ action: 'starters_live', agentIds })
   const listing = (rows: Array<{ id: string; status: string }> | null) => vi.fn(async () => rows)
+  /** The core's live agents here: none a starter that stopped, whose row it no longer holds. */
+  const running = [session('api', '%2')]
 
   it('refuses it from a pane here, and over a link that names no computer', async () => {
     start(['m1', 'lead'], ['m2', 'kid'])
@@ -960,7 +962,7 @@ describe('whether starters on this computer still run (#5693)', () => {
     start(['m1', 'other'], ['m3', 'kid2'])
     start(['m2', 'x'], ['m1', 'y'])
     const ownAgents = listing([{ id: 'lead', status: 'stopped' }, { id: 'other', status: 'stopped' }])
-    const t = setup({ ownAgents })
+    const t = setup({ agents: running, ownAgents })
     expect(await t.ask(live(['lead', 'other', 'x', 'nobody']), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
     // Asked of none of its own starters there, it does not list its agents.
     expect(await t.ask(live(['other', 'x', 'nobody']), OWNER_LAPTOP)).toEqual({ stopped: [] })
@@ -969,7 +971,7 @@ describe('whether starters on this computer still run (#5693)', () => {
 
   it('says nothing of a starter that runs, one it keeps no row of, or when it cannot list its agents', async () => {
     start(['m1', 'lead'], ['m2', 'kid'])
-    const ask = (ownAgents: NonNullable<Setup['ownAgents']>) => setup({ ownAgents }).ask(live(['lead']), OWNER_LAPTOP)
+    const ask = (ownAgents: NonNullable<Setup['ownAgents']>) => setup({ agents: running, ownAgents }).ask(live(['lead']), OWNER_LAPTOP)
     expect(await ask(listing([{ id: 'lead', status: 'active' }]))).toEqual({ stopped: [] })
     // A row in another state beside a stopped one: not known to have stopped.
     expect(await ask(listing([{ id: 'lead', status: 'stopped' }, { id: 'lead', status: 'idle' }]))).toEqual({ stopped: [] })
@@ -997,7 +999,7 @@ describe('whether starters on this computer still run (#5693)', () => {
   it('reads 64 ids at most', async () => {
     start(['m1', 'lead'], ['m2', 'kid'])
     start(['m1', 'last'], ['m2', 'kid2'])
-    const t = setup({ ownAgents: listing([{ id: 'lead', status: 'stopped' }, { id: 'last', status: 'stopped' }]) })
+    const t = setup({ agents: running, ownAgents: listing([{ id: 'lead', status: 'stopped' }, { id: 'last', status: 'stopped' }]) })
     const ids = ['lead', ...Array.from({ length: 63 }, (_, i) => `filler-${i}`), 'last']
     expect(await t.ask(live(ids), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
   })
@@ -1005,7 +1007,7 @@ describe('whether starters on this computer still run (#5693)', () => {
   it('answers with Agent Messages off', async () => {
     setAgentSettingsForTest(root, { agentMessages: false })
     start(['m1', 'lead'], ['m2', 'kid'])
-    const t = setup({ ownAgents: listing([{ id: 'lead', status: 'stopped' }]) })
+    const t = setup({ agents: running, ownAgents: listing([{ id: 'lead', status: 'stopped' }]) })
     expect(await t.ask(live(['lead']), OWNER_LAPTOP)).toEqual({ stopped: [{ agentId: 'lead', at: NOW }] })
   })
 })

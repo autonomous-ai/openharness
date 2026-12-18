@@ -1161,8 +1161,8 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   /**
    * Which of the asked agents here that this machine's record says started harnesses on the asking machine have stopped
    * (#5693): that machine was off as they stopped, and asks once as its cleanup starts. Only those agents, so it learns
-   * nothing of the rest. Stopped means the core keeps the agent's row and does not run it: one it does not know, or a
-   * list that cannot be had, says nothing, as an unknown is never closed.
+   * nothing of the rest. Stopped means the core keeps the agent's stopped row and holds no live one: one it does not
+   * know, or a list that cannot be had, says nothing, as an unknown is never closed.
    */
   async function startersLive(payload: Record<string, unknown>, asker: Asker): Promise<Record<string, unknown>> {
     const machineId = asker.machine?.machineId
@@ -1174,8 +1174,10 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       .map((line) => line.by.agentId))
     if (starters.size === 0) return { stopped: [] }
     const rows = await within(ownAgents(), OWN_AGENTS_MS) ?? []
-    // A row in any other state runs, or is being restored: only an agent whose every row is stopped has stopped.
-    const runs = new Set(rows.filter((row) => row.status !== 'stopped').map((row) => row.id))
+    // A row in any other state runs, or is being restored: only an agent whose every row is stopped has stopped. Every
+    // agent also keeps the record it resumes from among the stopped ones, and the list shows only that one until its
+    // terminal is back: as the core starts, an agent it is restoring. The core's own rows (`live`) hold it from the start.
+    const runs = new Set([...core.agents.live().map((s) => s.agentId), ...rows.filter((row) => row.status !== 'stopped').map((row) => row.id)])
     const kept = new Set(rows.filter((row) => row.status === 'stopped').map((row) => row.id))
     const stoppedAt = now()
     return { stopped: [...starters].filter((id) => kept.has(id) && !runs.has(id)).map((agentId) => ({ agentId, at: stoppedAt })) }

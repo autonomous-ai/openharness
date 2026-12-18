@@ -364,7 +364,8 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     says which harnesses live (`onCoreReady`, at the next connection when it could not): each computer a live harness
     here was started from, 16 at most, is asked which of those starters, 64 at most, stopped (`starters_live`). That
     computer answers only for agents its own ledger says started harnesses on the asker, and only those whose every row
-    is stopped; what it says stopped closes as a told stop does.
+    is stopped and whose live row its core does not hold (one it is restoring as it starts is held); what it says
+    stopped closes as a told stop does.
   - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 refused UNKNOWN_ACTION` for a stop,
     `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the start's ask, and each close
     as any other, `the harness that started it on another computer was closed`.
