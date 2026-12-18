@@ -83,7 +83,7 @@ has no red test.
 - [ ] 1. Write the test named under **Red**, with its assertions.
 - [ ] 2. Run it alone with the command above. It fails for the reason given, not on an import it should have.
 - [ ] 3. Commit the test. Write the **Code** with the signatures under **Produces**.
-- [ ] 4. Run the test, then `npx tsc --noEmit` (or `flutter analyze`). Both pass.
+- [ ] 4. Run the test, then `npm run typecheck` (or `flutter analyze`). Both pass.
 - [ ] 5. Commit the code. Every commit carries the brief's `Harness-Agent` trailer.
 
 **A proof task** (2.19, 2.20, 2.21, 2.28, 3.6, 4.12, 5.6) adds no behavior, so its test can't be red on the finished

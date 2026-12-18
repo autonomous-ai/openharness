@@ -184,7 +184,7 @@ own or one they are given.
 - [ ] 1. Write the test named under **Red**, with its assertions.
 - [ ] 2. Run it alone. It fails for the reason given, not on an import it should have.
 - [ ] 3. Commit the test. Write the **Code** with the signatures under **Produces**.
-- [ ] 4. Run the test, then `npx tsc --noEmit`. Both pass.
+- [ ] 4. Run the test, then `npm run typecheck`. Both pass.
 - [ ] 5. Commit the code. Every commit carries the brief's `Harness-Agent` trailer.
 
 Tasks 18 and 19 prove what others built: one commit each. Every test is first seen failing with what it proves turned
