@@ -32,8 +32,9 @@ function github(d: IsolatedDaemon, names: string[]): void {
 }
 
 /** The `git` the daemon runs. A clone of slow-repo says `Receiving objects` from 0 to 100 % over about 6 s, then clones
- *  for real; one of stalled-repo says one line and waits. Each starts a child first, and writes its own pid and the
- *  child's to `<root>/<repo>.pids`. Anything else is the real git. A clone ignores a broken pipe, as a git in a quiet
+ *  for real, its own progress unsaid: on a loaded machine the real clone said `Receiving objects: 33% (1/3)` after the
+ *  scripted 100 %, and a watch read it (2 of 3 runs beside test:core). One of stalled-repo says one line and waits.
+ *  Each starts a child first, and writes its own pid and the child's to `<root>/<repo>.pids`. Anything else is the real git. A clone ignores a broken pipe, as a git in a quiet
  *  phase never meets one: the edge host's death alone must not end it, so the next start's cleanup is what does. */
 function shim(d: IsolatedDaemon): void {
   const real = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
@@ -49,7 +50,7 @@ if [ "$1" = clone ] && [ -n "$repo" ]; then
   i=0
   while [ $i -le 100 ]; do printf 'Receiving objects: %3d%% (%d/100), %d KiB | 100.00 KiB/s\\r' $i $i $((i * 10)) >&2; i=$((i + 5)); sleep 0.3; done
   printf 'Resolving deltas: 100%% (1/1), done.\\n' >&2
-  '${real}' "$@"
+  '${real}' "$@" 2>/dev/null
   code=$?
   kill $child 2>/dev/null
   exit $code
