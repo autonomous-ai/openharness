@@ -201,6 +201,33 @@ it("a read share: the phone's keystroke and take reach no owner; it is told VIEW
   await socket.stop()
 })
 
+it("the phone's sealed Chat read and send reach its window's owner; a connection with no window reaches no one with them", async () => {
+  const { socket, core, told, phone, owner } = await windowOpen({ input: true, chat: true })
+  const read = { requestId: 'c', agentId: 'x' }, send = { requestId: 's', agentId: 'x', content: 'hi' }
+  await dispatchDown(socket, phone.seal('observer_chat_read', read), PHONE)
+  await dispatchDown(socket, phone.seal('observer_chat_send', send), PHONE)
+  // In the clear, from the phone that holds the window: the relay is not trusted, so it is not even read.
+  await dispatchDown(socket, { type: 'observer_chat_send', payload: { ...send, requestId: 'plain' } }, PHONE)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(owner.heard()).toEqual([['observer_frame', 'observer_chat_read'], ['observer_input', 'observer_chat_send']])
+  const reached = owner.ws.send.mock.calls.length
+  // The owner's answers come back to the phone alone, sealed for it.
+  owner.says({ type: 'observer_chat_send_result', payload: { requestId: 's', ok: true } })
+  expect(told(phone, PHONE).at(-1)).toEqual({ type: 'observer_chat_send_result', payload: { requestId: 's', ok: true } })
+  // An app that asked for no window: its Chat frames, sealed or not, reach neither an owner nor the core, and are not
+  // answered.
+  const other = await pairedClient(socket, OTHER)
+  await dispatchDown(socket, other.seal('observer_chat_read', read), OTHER)
+  await dispatchDown(socket, other.seal('observer_chat_send', send), OTHER)
+  await dispatchDown(socket, { type: 'observer_chat_read', payload: read }, OTHER)
+  await vi.advanceTimersByTimeAsync(100)
+  expect(owner.ws.send).toHaveBeenCalledTimes(reached)
+  expect(told(other, OTHER)).toEqual([])
+  expect(queued(socket, OTHER).filter((frame) => String(frame.type).startsWith('observer_'))).toEqual([])
+  expect(core.frame).not.toHaveBeenCalled()
+  await socket.stop()
+})
+
 it("a guest of this machine, a device and a shared machine's app are refused NOT_ALLOWED; nothing is dialled", async () => {
   const { socket, into, core, told, logged } = daemon()
   const askers: Array<[string, Phone]> = [
