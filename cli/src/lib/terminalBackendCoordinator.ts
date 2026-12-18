@@ -74,6 +74,9 @@ export const UNKNOWN_RETRY_MS: readonly number[] = [250, 500, 1_000, 2_000, 4_00
 export interface TerminalBackendCoordinatorOptions {
   unknownRetryMs?: readonly number[]
   sleep?: (ms: number) => Promise<void>
+  /** Told just before a write (text, a key) goes to a backend: what Harness types can start or stop an engine, in a
+   *  pane nobody views too, so discovery looks within 5 s (#5674). Never for a read. Must not throw. */
+  onWrite?: () => void
 }
 
 const defaultSleep = (ms: number): Promise<void> => new Promise((resolve) => {
@@ -89,6 +92,7 @@ export class TerminalBackendCoordinator {
   private readonly added = new Set<TerminalBackend>()
   private readonly unknownRetryMs: readonly number[]
   private readonly sleep: (ms: number) => Promise<void>
+  private readonly onWrite: () => void
   private changing: (agentId: string) => boolean = () => false
 
   constructor(
@@ -98,6 +102,7 @@ export class TerminalBackendCoordinator {
   ) {
     this.unknownRetryMs = options.unknownRetryMs ?? UNKNOWN_RETRY_MS
     this.sleep = options.sleep ?? defaultSleep
+    this.onWrite = options.onWrite ?? (() => {})
     this.replaceBackends(backends)
   }
 
@@ -298,16 +303,16 @@ export class TerminalBackendCoordinator {
 
   typeLiteralLease(lease: TerminalControlLease, text: string, allowed?: () => boolean): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
-    return backend
-      ? backend.typeLiteral(lease.runtime, text, allowed)
-      : Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    if (!backend) return Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    this.onWrite()
+    return backend.typeLiteral(lease.runtime, text, allowed)
   }
 
   submitTextLease(lease: TerminalControlLease, text: string, options?: SubmitOptions): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
-    return backend
-      ? backend.submitText(lease.runtime, text, options)
-      : Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    if (!backend) return Promise.resolve(terminalActionNotStarted('leased terminal backend is disabled'))
+    this.onWrite()
+    return backend.submitText(lease.runtime, text, options)
   }
 
   /** Single-operation lease dispatch with exact-once-safe fallback to another validated locator. */
@@ -336,6 +341,7 @@ export class TerminalBackendCoordinator {
       // answers `alive` for THAT engine, whose screen the input path never read. Nothing is written yet either.
       if (!this.leaseIsCurrent(lease, session)) return terminalActionNotStarted(TERMINAL_LEASE_REFUSED)
       if (options?.allowed && !options.allowed()) return terminalActionNotStarted('terminal control revoked')
+      this.onWrite()
       const result = await backend.submitText(runtime, text, options)
       if (result.state === 'succeeded') {
         lease.runtime = runtime
@@ -352,11 +358,13 @@ export class TerminalBackendCoordinator {
   sendLegacyKeyLease(lease: TerminalControlLease, key: string, allowed?: () => boolean): Promise<TerminalActionResult> {
     const backend = this.backendFor(lease.runtime)
     const logical = terminalLogicalKey(key)
-    return backend && logical
-      ? backend.sendKey(lease.runtime, logical, allowed)
-      : Promise.resolve(terminalActionNotStarted(backend
+    if (!backend || !logical) {
+      return Promise.resolve(terminalActionNotStarted(backend
         ? 'unsupported logical terminal key'
         : 'leased terminal backend is disabled'))
+    }
+    this.onWrite()
+    return backend.sendKey(lease.runtime, logical, allowed)
   }
 
   private async sideEffect(
@@ -379,15 +387,24 @@ export class TerminalBackendCoordinator {
   }
 
   submitText(session: RegisteredSession, text: string, options?: SubmitOptions): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.submitText(runtime, text, options))
+    return this.sideEffect(session, (backend, runtime) => {
+      this.onWrite()
+      return backend.submitText(runtime, text, options)
+    })
   }
 
   typeLiteral(session: RegisteredSession, text: string): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.typeLiteral(runtime, text))
+    return this.sideEffect(session, (backend, runtime) => {
+      this.onWrite()
+      return backend.typeLiteral(runtime, text)
+    })
   }
 
   sendKey(session: RegisteredSession, key: TerminalLogicalKey, allowed?: () => boolean): Promise<TerminalActionResult> {
-    return this.sideEffect(session, (backend, runtime) => backend.sendKey(runtime, key, allowed))
+    return this.sideEffect(session, (backend, runtime) => {
+      this.onWrite()
+      return backend.sendKey(runtime, key, allowed)
+    })
   }
 
   sendLegacyKey(session: RegisteredSession, key: string, allowed?: () => boolean): Promise<TerminalActionResult> {

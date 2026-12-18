@@ -194,6 +194,9 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
 
   /** Called when a reconnect reached another host than before: every pane of the old one is gone. */
   onHostReplaced?: () => void
+  /** Called for each `exit` and `title` notice. The host sends them for every pane, viewed or not: on Windows they
+   *  stand in for the output a client would have seen, and discovery looks within 5 s (#5674). */
+  onPaneEvent?: () => void
 
   constructor(options: PtyHostBackendOptions) {
     this.home = options.home
@@ -562,6 +565,7 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
   }
 
   private onEvent(event: PtyEvent): void {
+    this.onPaneEvent?.()
     if (event.event !== 'exit') return
     const record = this.panes.get(event.pane)
     if (!record) return

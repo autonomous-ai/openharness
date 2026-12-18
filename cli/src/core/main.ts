@@ -679,9 +679,13 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // (core/engines/hooks.ts). Restart, retarget, restore and adoption reach each pane's own backend
   // through the coordinator, gated on what it can do (`canRestart`, `isHeld`, `killHeld`).
   let tmuxBackend = createBackend instanceof TmuxBackend ? createBackend : null
+  // What can start or stop an engine in a pane (typing, its output, Harness's own writes, a pty host notice) asks
+  // discovery for a pass within 5 s (#5674). Bound to the reconciler once it exists, below: until then none runs.
+  let discoveryActivity = (): void => {}
   const terminals = new TerminalBackendCoordinator(
     terminalBackends,
     terminalConfig.backends,
+    { onWrite: () => discoveryActivity() },
   )
   const recoverBackend = createTerminalBackendRecovery({
     backend: configuredTmux,
@@ -1275,6 +1279,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     // a sleeping grid starts that grid while the person types. Here, in the daemon's own input path, so
     // an older desktop and typing from a phone get it too; an agent on its own login has no `grid`.
     onInput: (agentId, typed, from) => {
+      discoveryActivity()
       // What the person typed restarts the agent's quiet period: one in use is not moved to another host.
       if (typed) hostQuiet.noteInput(agentId)
       if (typed) browser.typed(agentId, from)
@@ -1283,6 +1288,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
       // The person typing into a harness another agent started makes it theirs (services/agentCleanup.ts).
       if (typed) ports.agentCleanup?.typed(agentId)
     },
+    onOutput: () => discoveryActivity(),
     moveGate,
   })
   backend.setTerminalStreamManager(terminalStreams)
@@ -2184,7 +2190,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // A drain host that exited took its panes too.
   for (const backend of ptyHosts ? [ptyHosts.create, ...ptyHosts.drain] : []) {
     backend.onHostReplaced = () => agentReconciler.nudge()
+    backend.onPaneEvent = () => agentReconciler.activity()
   }
+  discoveryActivity = () => agentReconciler.activity()
 
   // Account HTTP and the persistent machine cache belong to the gateway. The core routes the request
   // and keeps only state reported by that service, so a backend outage cannot stall an agent's loop.
