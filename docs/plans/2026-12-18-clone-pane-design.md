@@ -143,7 +143,8 @@ Start, result and retry are the requests that exist: `agent_create` (`projectSou
    - Worst case: one 15 s timeout, plus about 1 s for each of at most 4 refusals.
 3. **One clone** by that way: the `cloneRepository` of today, partial and single-branch, into a fresh staging
    `<root>/.harness-clone-<random>/checkout`. Before git starts, the staging gets a marker `owner.json`:
-   `{pid, startedAt}` of git's group, no URL. On Windows, `-c core.longpaths=true` is added.
+   `{pid, startedAt}` of git's group, no URL. On Windows, `-c core.longpaths=true` is added, for the command and kept in
+   the project's own config: the agent's git must read the same long paths.
 4. **Progress.** Git's stderr is split on `\r` and `\n`:
    - `Receiving objects: 48% (…), 1.30 GiB | 5.00 MiB/s` gives `percent`, `bytes` and the rate.
    - `Resolving deltas: 92%` gives `resolving`.

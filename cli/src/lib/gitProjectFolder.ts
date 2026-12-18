@@ -405,10 +405,11 @@ export async function cloneRepository(url: string, destination: string, gitEnv?:
   return new Promise((resolve, reject) => {
     const env = cloneEnvironment(gitEnv ?? process.env, 20)
     // A large repository's paths pass Windows' 260 characters inside the projects folder: git then fails the checkout
-    // ("Filename too long") unless it is told it may use the long form.
+    // ("Filename too long") unless it is told it may use the long form. Said twice: to this command, over the person's
+    // own setting, and to `clone`, which keeps it in the project's config for every git that runs there later.
     const longPaths = platform === 'win32' ? ['-c', 'core.longpaths=true'] : []
     // Its own process group, so a stalled clone's remote helper and index-pack stop with it.
-    const child = spawn(git, [...longPaths, 'clone', '--progress', '--filter=blob:none', '--single-branch', '--', url, destination], {
+    const child = spawn(git, [...longPaths, 'clone', ...longPaths, '--progress', '--filter=blob:none', '--single-branch', '--', url, destination], {
       stdio: ['ignore', 'ignore', 'pipe'], env, ...ownProcessGroup(platform),
     })
     options.onSpawn?.({ pid: child.pid, closed: new Promise(ended => { child.once('close', () => ended()); child.once('error', () => ended()) }) })

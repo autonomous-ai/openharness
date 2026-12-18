@@ -652,7 +652,7 @@ describe('the project clone of a large repository', () => {
     const git = join(root, 'argv-git')
     writeExecutable(git, `#!/bin/sh\n[ -f '${argv}' ] || echo "$@" > '${argv}'\nexit 0\n`)
     await cloneRepository('https://github.com/owner/repo', join(root, 'a'), process.env, { git, platform: 'win32' })
-    expect(await readFile(argv, 'utf8')).toMatch(/^-c core\.longpaths=true clone /)
+    expect(await readFile(argv, 'utf8')).toMatch(/^-c core\.longpaths=true clone -c core\.longpaths=true --progress /)
     await rm(argv)
     await cloneRepository('https://github.com/owner/repo', join(root, 'b'), process.env, { git, platform: 'darwin' })
     expect(await readFile(argv, 'utf8')).toMatch(/^clone --progress /)
