@@ -119,9 +119,9 @@ fresh conversation.
 | After it, before the stop | The old engine | Restore records its process; its first hook names the old home, and the pending home goes |
 | After the stop | A pane with no engine | Restore ends the row as stopped, never fresh; resumed, it opens in the old home |
 | After the respawn, held by the guard | The guard's shell | Restore starts it again, in the row's home: the old one |
-| The new engine up, not published | One engine | Found by its pane; its first hook names the new home: home, path and conversation's home change together |
+| The new engine up, not published | One engine | Found by its pane; its first hook names the new home: home and path change together |
 | Published, no hook yet | The row is right | Nothing |
-| After the second record | A plain start in the old home | Today's restore |
+| After the second record | The old home named as the pending one, with no process on the row, so a late hook of the first try matches none | As after the first record, in the old home |
 | None came back | A stopped harness | Resumed as any other |
 | A hook while the daemon is down | The offline hook | Same rule, `hook/notify.mjs` (tmux only; elsewhere the next hook) |
 | The computer restarted first | No pane | Stopped, opens in the old home: a turn in the new one would have sent a hook |
