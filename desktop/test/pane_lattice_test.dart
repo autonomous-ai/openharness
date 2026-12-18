@@ -52,9 +52,8 @@ bool hasScrollableContent(WidgetTester tester) => tester
     .any((state) => state.position.maxScrollExtent > 0);
 
 void main() {
-  test('machine starters can contain more agents than the desk holds', () {
-    expect(deskMaxPanes, 20);
-    expect(AppNotifier.maxPanes, greaterThan(deskMaxPanes));
+  test('a tab holds 128 panes, one cap signed in or out (#5612)', () {
+    expect(deskMaxPanes, 128);
   });
 
   for (final n in [5, 6, 7, 8, 9]) {
@@ -81,22 +80,24 @@ void main() {
     },
   );
 
-  for (final preset in [
-    PanePreset.auto,
-    PanePreset.mainAndGrid,
-    PanePreset.mainOverGrid,
+  for (final (count, presets) in [
+    (
+      deskMaxArrangedTiles,
+      [PanePreset.auto, PanePreset.mainAndGrid, PanePreset.mainOverGrid],
+    ),
+    // Past [deskMaxArrangedTiles] a tab is Main left or List.
+    (deskMaxPanes, [PanePreset.mainAndGrid, PanePreset.list]),
   ]) {
-    for (final size in [const Size(880, 600), const Size(1750, 900)]) {
-      testWidgets(
-        '$deskMaxPanes tiles lay out without overflowing · ${preset.id} · '
-        '${size.width.toInt()}x${size.height.toInt()}',
-        (tester) async {
-          // A full desk tab: the canvas grows past the window and scrolls
-          // rather than squeezing a tile under the terminal's 40x12 floor.
-          await _pump(tester, deskMaxPanes, size, preset: preset);
+    for (final preset in presets) {
+      for (final size in [const Size(880, 600), const Size(1750, 900)]) {
+        testWidgets('$count tiles lay out without overflowing · ${preset.id} · '
+            '${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+          // The canvas grows past the window and scrolls rather than
+          // squeezing a tile under the terminal's 40x12 floor.
+          await _pump(tester, count, size, preset: preset);
           expect(tester.takeException(), isNull);
-        },
-      );
+        });
+      }
     }
   }
 

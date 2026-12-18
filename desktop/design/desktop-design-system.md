@@ -646,10 +646,13 @@ drawn alike, in thickness, radius and color: the vertical one at the area's
 right edge, the horizontal one at its bottom, each shown only while the area
 overflows that way and held at the viewport's edge whatever the other axis'
 offset. A pane taller than the area is drawn as tall as the area and stays in
-place while the rest scrolls. When the area opens or the window changes size,
-the focused pane is scrolled into view, so its bottom stays above the footer; a
-tab does so when it is first shown, and when it is shown again at another window
-size.
+place while the rest scrolls. A tile scrolled out of view is not drawn; its
+terminal stays connected, at its size. When the area opens or the window
+changes size, the focused pane is scrolled into view, so its bottom stays above
+the footer; a tab does so when it is first shown, and when it is shown again at
+another window size. Past 20 panes, Main left draws the first pane in the left
+half, as tall as the area and still, and the rest in two columns of
+floor-height tiles that scroll beside it, with no dividers.
 
 **Layout palette** (`showLayoutPalette`, `LayoutChoiceCard`; gallery
 `pane-list`) — ⇧⌘L (Alt+Shift+L on Linux and Windows) opens it on a tab of 2
@@ -659,6 +662,7 @@ current one in the accent wash with a check, the arrow keys' cursor a 2-point
 accent ring. At most seven cards: the
 count's grid shapes (`PanePreset.paletteFor`), then List, always last, its
 diagram up to five short rows in a column 30% wide beside one full-height tile.
+Past 20 panes there are two cards, Main left then List.
 Seven cards sit four over three; at large text a card narrows, never below 108
 points, so the lines stay. Click, Enter or a card's digit (1–7) applies; the
 arrows and hjkl move the cursor and wrap; the same key again steps it.
@@ -716,7 +720,8 @@ own pane frame: `AppPalette.windowBg`, the pane radius and rim.
   reader's increase and decrease step it 2%. The width is kept
   per agent on this computer, never synced.
 - List shows from 2 rows: a one-row tab draws its pane full, as a grid does,
-  and List comes back with a second pane. Zoom wins: the zoomed pane fills the
+  and List comes back with a second pane. The column scrolls through every row,
+  up to `deskMaxPanes`. Zoom wins: the zoomed pane fills the
   area and the column hides. Split and the resize command are off in List, as
   while zoomed; the one divider is the one between the pane and its viewers.
 - A hidden pane stays mounted, its session attached and its output read, laid

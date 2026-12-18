@@ -722,7 +722,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    * Every harness's one name, `Name-xxxx` (accountNames.ts `nameAll`), by `${machineId}/${agentId}`. Made over the whole
    * directory as it is now, so that a harness reads the same in every command, list and error whoever asks, and over
    * `extra`, harnesses read for this request that the directory may have dropped since. Made once a request and once a
-   * note pass, never once a teammate: the directory holds up to 24 tabs of 64 panes.
+   * note pass, never once a teammate: the directory holds up to 24 tabs of 128 panes.
    */
   function namesOf(extra: readonly Member[]): Map<string, string> {
     const here = new Map(live().map((s) => [s.agentId, s]))
@@ -1319,7 +1319,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   /** The spec's line for a name no harness has (section 10). Not every name it could have meant: the account may hold
-   *  1,536 harnesses, and `harness send` alone lists them. */
+   *  3,072 harnesses, and `harness send` alone lists them. */
   const unknownRecipient = (name: string): MessageError => new MessageError('unknown_recipient', { name: shownPart(name) })
 
   /** The pane's harness and every harness it reaches, once Agent Messages are on and the tabs read. */

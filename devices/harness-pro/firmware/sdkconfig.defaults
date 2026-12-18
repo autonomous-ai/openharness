@@ -32,6 +32,9 @@ CONFIG_APP_REPRODUCIBLE_BUILD=y
 
 # --- FreeRTOS ---
 CONFIG_FREERTOS_HZ=1000
+# Each task's run time, so the minute's `load` line can tell a lit Pro from a dark one by its own counters (#5473).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y
+CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # --- CPU ---
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_400=y

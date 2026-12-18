@@ -150,7 +150,8 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         const char *who, *engine;
         pod_model_need_who(m, row, &who, &engine);   // as Notices and Home name it
         // k/N, when several wait, on the name's row beside Dismiss (#5498): the letter grows into the room it had
-        // below. The logo and name centre in what is left of the row, a long name cut to it.
+        // below. The logo sits at the card's left margin, the letter's edge, and the name after it, cut to what is left
+        // of the row: centred, the row read as shifted left (Diego, 12-18, #5603 option B).
         int right = DISMISS_X - KN_GAP;
         if (n->total >= 2) {
             char kn[16];
@@ -161,9 +162,9 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
         }
         const int room = right - NAME_X;
         ph_fit(name, sizeof name, who, &ph_sb_32, room - LOGO - LOGO_GAP);
-        const int nw = ht_pro_width(&ph_sb_32, name), x = NAME_X + (room - (LOGO + LOGO_GAP + nw)) / 2;
-        ph_engine_logo(s, x, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
-        ph_text(s, x + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
+        const int nw = ht_pro_width(&ph_sb_32, name);
+        ph_engine_logo(s, NAME_X, NAME_Y + (NAME_H - LOGO) / 2, LOGO, engine, PH_AGENT_BG);
+        ph_text(s, NAME_X + LOGO + LOGO_GAP, NAME_Y + NAME_H / 2, nw + 2, &ph_sb_32, PH_ROOM_INK, name);
         pod_hit_add_id(f, NAME_X, NAME_Y, NAME_W, NAME_H, POD_A_NEED_OPEN, n->index, row->id);
     }
     ph_need_body(f, m);

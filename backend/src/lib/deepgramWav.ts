@@ -18,6 +18,13 @@ import { logger } from '../utils/logger.js'
  */
 export const VOICE_WAV_LANGS = new Set(['en', 'vi', 'es', 'fr', 'ja', 'it', 'de'])
 
+/** The language a voice client stated. Unknown values fall back rather than failing: a transcript in the wrong
+ *  language is recoverable by the person; a 400 in the middle of a spoken turn is not. */
+export function pickVoiceLang(value: unknown): string {
+  const v = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  return VOICE_WAV_LANGS.has(v) ? v : 'en'
+}
+
 /**
  * Deepgram, called directly rather than through lib/deepgram.ts, because that module's `transcribe()`
  * declares `encoding=linear16&sample_rate=…&channels=1` — a headerless PCM stream, which is exactly what
