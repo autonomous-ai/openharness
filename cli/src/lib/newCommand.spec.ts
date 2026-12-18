@@ -1094,12 +1094,12 @@ describe('harness new: the tab it opens in (#5656)', () => {
       next: [{ run: 'harness wait gpu', when: 'until it has answered' }] })
   })
 
-  it('adds the pane before it records the start', async () => {
-    // A call cut off between the two leaves the start on the pending line, and the caller's next command finishes it.
+  it('records the start before it adds the pane', async () => {
+    // A call cut off between the two leaves a harness that is its starter's, and may start none itself; it is in ⌘O.
     const steps: string[] = []
     const desk = door([SOLO], { steps })
     expect(await newCommand(deps(['codex', '--tab', 'Solo'], makes(), { origin: async () => inPane(steps), desk: () => desk }))).toBe(0)
-    expect(steps).toEqual(['add', 'created'])
+    expect(steps).toEqual(['created', 'add'])
   })
 
   it('says when the tab filled meanwhile, and when the machine gave it no id to add', async () => {
