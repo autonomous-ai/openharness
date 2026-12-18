@@ -485,7 +485,7 @@ Logs:
 - **End to end** (`cli/e2e/`, real daemon, a fake `git` on `PATH` that clones slowly): `agent_create` from a repository,
   `project_clone_watch` moves, `project_clone_cancel` kills the group, and the edge host killed mid-clone fails the
   create and leaves no staging after restart.
-- **The desk** (backend `routes/desk.test.ts`; Desktop and phone `desk_sync_test.dart`): `clone.add` and
+- **The desk** (backend `routes/desk.test.ts`; Desktop and phone `desk_clones_test.dart`): `clone.add` and
   `clone.remove`, idempotent; the 128-tile cap counts clones; an older app's tab parse keeps the tab and ignores
   `clones`; a stored tab with `clones` read whole; a seed with them.
 - **Two Desktops on one desk** (`desktop/test/clone_pane_desk_test.dart`, a fake machine and the test desk): A starts;
