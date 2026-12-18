@@ -375,6 +375,25 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     next looks as any close is. That computer answers only for agents its own ledger says started harnesses on the
     asker, and only those whose every row is stopped and whose live row its core does not hold (one it is restoring as
     it starts is held); what it says stopped closes as a told stop does.
+  - **The person's close warns first** (#5704). Before the Desktop, the phone or `harness close` stops an agent of the
+    person's, it asks the agent's computer how many live harnesses the agent started, here and on each other computer
+    (`agent_messages` `children`), never counting one the person typed into or started. With any, the person picks
+    Close all, Only <name> or Cancel; `harness close` asks on a terminal, and with none needs `--with-children` or
+    `--only` or is refused (`CHILDREN_LIVE`, exit 5). An agent's own `harness close` asks nothing: what it closes
+    started none. The close itself is unchanged.
+    - **Only** keeps them as the person's: the messages service writes the agent to `<data>/agent-cleanup-kept.json`
+      (`lib/keptStarters.ts`: 128 at most, each 24 hours by that computer's clock, ids and times only) on its own
+      computer and, with `keep_children { from }`, on each other computer with its harnesses. Each computer's cleanup
+      reads the file before every cascade, not a watch that could come late: what the cascade would close becomes the
+      person's, as a harness they typed into does, and the entry is forgotten once used. An entry past 24 hours keeps
+      nothing, so a close that never stopped its agent keeps nothing from a stop days later. A computer that did not
+      take the keep closes them as before, and the person is told after the close (`Mac Studio did not keep them: they
+      close with Builder08.`). A keep that fails on the agent's own computer closes nothing, and says so.
+    - **Close all** first drops any keep an earlier Only left (`keep_children` with `keep: false`), here and on each
+      computer told; a drop that fails only keeps harnesses, so the close goes on.
+    - **An ask that fails** (the messages service down, no answer in 15 seconds, any error) still warns, with no count:
+      `Could not check what it started.` and the same three choices; `harness close` with no terminal is refused
+      (`CHILDREN_UNCHECKED`). Only an agent's computer too old for the ask (`UNKNOWN_ACTION`) closes as before.
   - **Log lines:** `[agent-cleanup] told 1 other computer; 1 out of reach; 1 dropped from a full queue; 1 refused
     UNKNOWN_ACTION` for a stop, `[agent-cleanup] asked 2 other computers which starters stopped: 1 stopped` for the
     start's ask, `[agent-cleanup] asked 1 other computer again which starters stopped: 0 stopped; 1 out of reach` for
@@ -382,6 +401,13 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
     it on another computer was closed); the core did not say which harnesses live` for a stop or an answer it never
     could close by, `[agent-cleanup] told 0 other computers; the core did not say which harnesses live` for a stop it
     could not tell, and each close as any other, `the harness that started it on another computer was closed`.
+    For the person's close, by kind and count only, no names and no ids:
+    `[messages] children: 3 here, 1 away, 0 not asked` once a warning, `[messages] keep_children: only, 2 here, 1 not
+    kept` (or `all`) once a choice, `[agent-cleanup] kept 3 as the person's` for a cascade that kept some, and
+    `[agent-cleanup] could not read which harnesses the person kept; closed none` for one that could not read the kept
+    file and tries again; the apps log `children: all`, `only` or `cancel` once a warning, and `children ask: <kind>`
+    (`old`, `unavailable`, `timeout`, `error`) for an ask that failed. `harness close` keeps no log: the person sees its
+    outcome.
   - **What still differs.** A computer whose relay reconnects without a restart misses a stop sent meanwhile: its
     Claude Code and Codex harnesses close by the idle rule below, the others stay until the person closes them, as no
     component outside the core hears its relay come back. A stop dropped because 128 already waited for its computer
