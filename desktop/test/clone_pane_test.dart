@@ -7,6 +7,8 @@ import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -209,6 +211,43 @@ void main() {
     expect(filled.clone, isNull);
     expect(find.textContaining('Cloning owner/big-repo'), findsNothing);
     expect(app.stateOf('m')!.agents.any((agent) => agent.id == 'big'), isTrue);
+  });
+
+  testWidgets('a clone tile is never taken for its machine', (tester) async {
+    final machine = _SlowCloneMachine();
+    final app = createApp(connectionForTest: (_) => machine);
+    const other = Machine(
+      machineId: 'm2',
+      authMode: MachineAuthMode.remote,
+      name: 'Other host',
+    );
+    app.machines = [...app.machines, other];
+    app.machineStates['m2'] = MachineState(other);
+    await mount(tester, app);
+    addTearDown(() async {
+      machine.endClones();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    await _startFromRepository(tester);
+    final tile = app.panes.singleWhere((pane) => pane.clone != null);
+    expect(app.focusedPane, same(tile));
+
+    // Showing another machine opens its own tile, beside the clone's.
+    app.showMachinePane('m2');
+    expect(tile.machineId, 'm');
+    expect(tile.clone, isNotNull);
+    expect(
+      app.panes.where((pane) => pane.machineId == 'm2' && pane.clone == null),
+      hasLength(1),
+    );
+    // Showing the clone's own machine is not the clone either.
+    app.showMachinePane('m');
+    expect(
+      app.panes.where((pane) => pane.machineId == 'm' && pane.clone == null),
+      hasLength(1),
+    );
   });
 }
 
