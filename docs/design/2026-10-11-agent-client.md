@@ -380,8 +380,9 @@ it: harness close <name>)`; the MCP tools name `harness_close` instead (2026-10-
 its answer still is: `kid: stopped · it was stopped; its answer is kept: harness show kid`.
 
 Not covered: harnesses an agent started on another machine when its starter closes (each machine's cleanup sees only
-its own); a cascade cut short by a restart (it is kept in memory; the idle close catches what then goes quiet); a
-harness the person drives from a tmux of their own, which no window carries; and a harness the person typed into
+its own); a cascade cut short by a restart (it is kept in memory; the idle close catches what then goes quiet); one
+asked for with `--tab` that started by itself after an install, when its starter closes before any agent's command here
+has recorded it (the idle close catches it); a harness the person drives from a tmux of their own, which no window carries; and a harness the person typed into
 before this version, which nothing recorded (closable, conversation kept, once idle half an hour after the upgrade).
 
 ## How it works
