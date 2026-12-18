@@ -44,8 +44,10 @@ export function linkedIn(peers: Pick<MachinePeerStore, 'get'>): (machineId: stri
 /** Why a machine of the account holds no pin here. Every computer puts its key in the account's device log at sign-in,
  *  and each pins the others from it with no step by the person (e2ee/deviceLogSyncer.ts): `not_yet`, its key is not in
  *  the log this computer verified, or is and was not adopted yet; `frozen`, the log froze here as the server served one
- *  that does not match; `suspended`, a fork suspended its key; `removed`, its key was blocked or taken out here. */
-export type NotLinkedReason = 'not_yet' | 'frozen' | 'suspended' | 'removed'
+ *  that does not match; `suspended`, a fork suspended its key; `removed`, its key was taken out of the trust group, which
+ *  its next sign-in undoes, being newer (e2ee/trustGroup.ts `remove`); `unpaired`, `harness unpair` blocked it here, which
+ *  only linking it again lifts (e2ee/groupSyncer.ts `linked`). */
+export type NotLinkedReason = 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired'
 
 /** What the device log and the trust group say, as `notLinkedReason` reads them. */
 export interface TrustRead {
@@ -65,7 +67,8 @@ export function notLinkedReason(machineId: string, read: TrustRead | null): NotL
   const pub = read.members.find((m) => m.machineId === machineId)?.pub
   if (pub === undefined) return 'not_yet'
   if (read.suspended.includes(pub)) return 'suspended'
-  if (read.blocked.includes(pub) || read.removed.includes(pub)) return 'removed'
+  if (read.blocked.includes(pub)) return 'unpaired'
+  if (read.removed.includes(pub)) return 'removed'
   return 'not_yet'
 }
 
@@ -137,6 +140,11 @@ export function notLinkedLine(dials: AccountDials): string | null {
   const removed = of(['removed'])
   if (removed.length === 1) lines.push(`no dial: ${removed[0]} was removed from your devices; sign in on ${removed[0]} again to add it back`)
   else if (removed.length > 1) lines.push(`no dial: ${removed.join(', ')} were removed from your devices; sign in on each again to add them back`)
+  const unpaired = of(['unpaired'])
+  if (unpaired.length > 0) {
+    const one = unpaired.length === 1
+    lines.push(`no dial: ${unpaired.join(', ')} ${one ? 'was' : 'were'} unpaired here; link ${one ? 'it' : 'them'} again with harness link connect`)
+  }
   return lines.join('\n')
 }
 
