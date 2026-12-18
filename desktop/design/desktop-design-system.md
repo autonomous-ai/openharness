@@ -566,7 +566,7 @@ Deliberate differences from Desktop, and only these:
 
 **Close warning** (#5704): the phone's closes that stop an agent that started
 harnesses (Stop, Stop after task, Delete, Change agent, the restart under
-another permission mode) open a sheet (`showPhoneSheet`) with the Desktop
+another permission mode) open a sheet (`phoneSheetRoute`) with the Desktop
 dialog's lines, each computer named by its name (the phone is none of them),
 and the same three actions: Close all (danger), Only <name>, Cancel.
 
