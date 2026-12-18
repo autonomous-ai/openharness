@@ -124,7 +124,9 @@ describe('recipient relay', () => {
   it('rejects input, resizing, generic RPCs and grant-management commands on the recipient side', async () => {
     const { session, ws } = await ready()
     const count = ws.send.mock.calls.length
-    for (const type of ['terminal_input', 'terminal_resize', 'terminal_paste', 'agent_delete', ...SHARE_REQUEST_TYPES]) {
+    // A shared agent's Chat is the window's own pair of requests to the owner (#5676), tested on its own below.
+    const managing = [...SHARE_REQUEST_TYPES].filter(type => !type.startsWith('observer_chat_'))
+    for (const type of ['terminal_input', 'terminal_resize', 'terminal_paste', 'agent_delete', ...managing]) {
       await session.send({ type, payload: { requestId: type } })
       expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: `${type}_result`, payload: { requestId: type, error: 'VIEW_ONLY' } })
     }
@@ -732,6 +734,159 @@ describe('recipient relay', () => {
       ws.readyState = 2
       await vi.advanceTimersByTimeAsync(1000)
       expect(ws.send).toHaveBeenCalledTimes(count)
+    })
+  })
+
+  // #5676: a shared agent's Chat, read and sent through the same window. Its send is input, sealed in observer_input,
+  // and the relay answers locally whatever the owner would never see.
+  describe('a shared agent\'s Chat', () => {
+    /** An owner's welcome that serves Chat (owner.ts adds `chat: true` beside `input: true`). */
+    const CHAT = { input: true, chat: true }
+    const AGENT = '33333333-3333-4333-8333-333333333333', REQUEST = '44444444-4444-4444-8444-444444444444'
+    const chatSend = (requestId: string, content: unknown = 'hello') =>
+      ({ type: 'observer_chat_send', payload: { requestId, agentId: AGENT, content } })
+    /** Every Chat send result the window was told, in order. */
+    const chatResults = () => sink.sendFrame.mock.calls.map(([told]) => told)
+      .filter((told: any) => told.type === 'observer_chat_send_result')
+
+    it('passes a read share\'s Chat read sealed in observer_frame, and answers its send View only without sending it', async () => {
+      const { session, ws, sent } = await ready(CHAT)
+      const read = { type: 'observer_chat_read', payload: { requestId: 'read', agentId: AGENT, before: 'cursor-1' } }
+      await session.send(read)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([{ outer: 'observer_frame', frame: read }])
+      const count = ws.send.mock.calls.length
+      await session.send(chatSend('send'))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'send', error: 'VIEW_ONLY' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+    })
+
+    // A message whose JSON is 32 KiB, the bound both ends check, still fits the server's 64 KiB a message once sealed
+    // and in base64: the backend closes the whole window past it.
+    it('seals a write share\'s Chat send in observer_input, under the server\'s 64 KiB at its bound', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      // Its JSON, quotes included, is exactly 32,768 bytes.
+      const send = chatSend(REQUEST, 'x'.repeat(32 * 1024 - 2))
+      await session.send(send)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(sent()).toEqual([{ outer: 'observer_input', frame: send }])
+      expect(Buffer.byteLength(ws.send.mock.calls.at(-1)[0], 'utf8')).toBeLessThan(65_536)
+      expect(chatResults()).toEqual([])
+    })
+
+    // An owner from before #5676 would close the whole window at a Chat send inside observer_input: without its
+    // welcome's word, neither request leaves, on either kind of share.
+    it('answers both Chat requests Unsupported, and sends nothing, when the owner\'s welcome does not say chat', async () => {
+      for (const permission of ['read', 'write']) {
+        discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, permission }] }])
+        relay.invalidate()
+        const { session, ws } = await ready({ input: true, chat: 'yes' })
+        const count = ws.send.mock.calls.length
+        await session.send({ type: 'observer_chat_read', payload: { requestId: 'read', agentId: AGENT } })
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_read_result', payload: { requestId: 'read', error: 'UNSUPPORTED' } })
+        await session.send(chatSend('send'))
+        expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'send', error: 'UNSUPPORTED' } })
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(ws.send, permission).toHaveBeenCalledTimes(count)
+        session.detach()
+      }
+    })
+
+    // Review Focus 5: a 100 KB paste in the guest's composer is refused here, and the window stays open.
+    it('answers a Chat send past 32 KiB Too large, never sends it, and keeps the window open', async () => {
+      invitedToWrite()
+      const { session, ws } = await ready(CHAT)
+      const count = ws.send.mock.calls.length
+      await session.send(chatSend('over', 'x'.repeat(32 * 1024 - 1)))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'over', error: 'TOO_LARGE' } })
+      await session.send(chatSend('paste', 'x'.repeat(100_000)))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'paste', error: 'TOO_LARGE' } })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(ws.send).toHaveBeenCalledTimes(count)
+      expect(closed).not.toHaveBeenCalled()
+      expect(ws.terminate).not.toHaveBeenCalled()
+    })
+
+    // The server drops input once the share no longer lets the guest type, and tells it once (backend observerWs.ts):
+    // the owner never sees a send in it, so nothing else would answer it.
+    it('answers each Chat send out or queued View only, once, when the server refuses its input', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready(CHAT)
+      await session.send(chatSend('answered'))
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'observer_chat_send_result', payload: { requestId: 'answered', ok: true } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      // One leaves; a keystroke and another send wait behind it.
+      await session.send(chatSend('out'))
+      await session.sendBinary(key(0))
+      await session.send(chatSend('queued'))
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame.mock.calls).toEqual([
+        [{ type: 'observer_chat_send_result', payload: { requestId: 'out', error: 'VIEW_ONLY' } }],
+        [{ type: 'observer_chat_send_result', payload: { requestId: 'queued', error: 'VIEW_ONLY' } }],
+      ])
+      await vi.advanceTimersByTimeAsync(1000)
+      // Told again, or dropping what waited, it has nothing more to answer.
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).toHaveBeenCalledTimes(2)
+      expect(sent().map(({ frame }) => [frame.type, frame.payload.requestId])).toEqual([
+        ['observer_chat_send', 'answered'], ['observer_chat_send', 'out']])
+    })
+
+    it('answers a Chat send still waiting to leave View only when the owner removes write, and never sends it', async () => {
+      invitedToWrite()
+      const { session, ws, owner, sent } = await ready(CHAT)
+      await session.sendBinary(key(0))
+      await session.send(chatSend('queued'))
+      // Taken: it waits behind the keystroke, unanswered.
+      expect(chatResults()).toEqual([])
+      frame(ws, 'observer_frame', owner.cipher.seal({ type: 'terminal_closed', payload: { streamId: STREAM, code: 'WRITE_REMOVED' } }))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(chatResults()).toEqual([{ type: 'observer_chat_send_result', payload: { requestId: 'queued', error: 'VIEW_ONLY' } }])
+      expect(sent().map(({ frame }) => frame.type)).toEqual(['binary'])
+    })
+
+    it('answers a Chat send Busy past 256 queued, keeps refusing terminal input as before, and keeps no Busy send', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      // One leaves at once; 256 wait.
+      for (let seq = 0; seq <= 256; seq++) void session.sendBinary(key(seq))
+      await session.send(chatSend('busy'))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'observer_chat_send_result', payload: { requestId: 'busy', error: 'BUSY' } })
+      await session.sendBinary(key(257))
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { streamId: STREAM, code: 'TERMINAL_INPUT_FAILED' } })
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(sent().filter(({ frame }) => frame.type === 'observer_chat_send')).toEqual([])
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('forgets the Chat sends of a window it let go', async () => {
+      invitedToWrite()
+      const { session, ws, sent } = await ready(CHAT)
+      await session.send(chatSend('out'))
+      expect(sent().map(({ outer }) => outer)).toEqual(['observer_input'])
+      session.detach()
+      sink.sendFrame.mockClear()
+      frame(ws, 'observer_input_refused')
+      expect(sink.sendFrame).not.toHaveBeenCalled()
+    })
+
+    it('passes the owner\'s Chat pages, pushes and send results to the window as they are', async () => {
+      const { ws, owner } = await ready(CHAT)
+      sink.sendFrame.mockClear()
+      const down = [
+        { type: 'observer_chat_page', payload: { requestId: 'read', events: [{ type: 'user_message', content: 'hi' }], before: 'cursor-1', more: true } },
+        { type: 'observer_chat_page', payload: { requestId: 'other', error: 'NOT_ALLOWED' } },
+        { type: 'observer_chat_events', payload: { agentId: AGENT, events: [{ type: 'turn_started' }] } },
+        { type: 'observer_chat_send_result', payload: { requestId: 'send', ok: true } },
+        { type: 'observer_chat_send_result', payload: { requestId: 'refused', error: 'NOT_HELD' } },
+      ]
+      for (const clear of down) frame(ws, 'observer_frame', owner.cipher.seal(clear))
+      expect(sink.sendFrame.mock.calls).toEqual(down.map(clear => [clear]))
     })
   })
 
