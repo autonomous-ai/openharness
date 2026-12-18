@@ -344,6 +344,9 @@ read and written through each daemon's `/api/desk` proxy; no core change). A tab
   list, not in a tile.
 - **A restart** restores the tile from the desk: the join applies the desk's document, and the tile asks
   `agent_create_status` and goes on as in How the agent starts. `clone_panes_v1` and its code are gone.
+  A restart before the `clone.add` is written loses the tile (normally under a second after Start; longer while the
+  machine has not answered that it holds the start): the clone goes on, its agent shows in its machine's list, and a start
+  in a new tab leaves that tab empty.
 - **Bound per screen:** a screen follows at most **19** clone tiles at once (3 running and 16 waiting is the most one
   machine takes). A tile past it shows `Cloning owner/name` with no numbers, and its Cancel still works; it is followed
   as soon as another tile ends.
