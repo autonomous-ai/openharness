@@ -51,9 +51,10 @@ agent.
   - The dial's pick, then Send, counts as one tap.
 - **Leader, from Ken's screen notes:** what the Accounts screen holds ([below](#the-accounts-screen)). No usage-polling
   toggle and no restart-mode choice: an idle agent moves at once, a busy one when it goes idle.
-- **Ken's call, 2026-12-18, for a smooth switch:** Harness sets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, **only for
-  agents it switched**. This is an exception to the rule that agents run with their default settings, scoped to switched
-  sessions ([below](#claude-codes-account-screen)).
+- **Ken's decision, 2026-12-18 (issuecomment-7832662302):** every Claude Code agent Harness starts, new or restarted,
+  from any surface, runs with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`. It is his exception to the rule that agents run
+  with their default settings, and replaces his earlier call for switched agents only. What he accepts with it: no
+  warning when one organization's session goes on under another account ([below](#claude-codes-account-screen)).
 - **Leader, on the spec, 2026-12-18:** go, with the calls at the end. The core part is reviewed by Builder07 as a design
   before any core code, and lands first, in its own pull request. What the row keeps about a moved conversation must not
   be a record for this feature.
@@ -282,20 +283,11 @@ of accounts, limits or switching. With it, the restart does this, and a restart 
 8. **The folder's trust** is recorded in the new home only if the old one had it. It is a new write into that account's
    `.claude.json`, with a test of its own.
 
-**One row field, and what it is for.** `claudeConversationHome`: the home a Claude Code conversation belongs to, when
-that is not the one it runs in. It is the mark that the conversation moved, and it serves Ken's exception for switched
-sessions. Claude Code's launch entry holds one rule (`engines/claude/launch.ts`): a conversation resumed in a home other
-than its own gets `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`. It is applied once, in `inspectNativeLaunch` beside the line
-that sets the home, which every launch passes through: restart, resume, restore after a reboot, a change of model, fork,
-and the host move's old pane. Going back to its own home drops the field. A fork carries the field: a fork made in a
-terminal from a moved conversation still names the first account as its owner, and so does a fork of that fork (seen
-with 2.1.351).
+**No field for where a conversation began.** Every Claude Code launch carries the variable, and the saved data's keys no
+longer hold the home, so nothing has to remember it.
 
 **Two ways back.** The core's own covers an engine that does not start. The service's covers one that starts and cannot
 go on: another conversation, the account screen, or the server's refusal. Only the service can see those.
-
-The rule holds for any client's restart with a home. It matches "only agents Harness switched" while the accounts
-service is the one that sends a home, and the pull request says so.
 
 **Saved data keyed by home.** The session checkpoint's key drops `codexHome`, as it has the agent's id.
 `conversationKey` keeps it: the old copy stays on disk as a conversation of its own. Git history and token usage, kept
@@ -306,8 +298,8 @@ what changes (building a launch, admitting a hook, discovery filling the home, t
 Discovery by session id can find the old copy and would bind the row back to the old home: it has a test.
 
 **Compatibility.** A client sends `home` only to a core that names the feature when it connects: an older core ignores
-the field, and would restart the agent on the old account and report success. An older release drops the row field at
-its next save, so after a downgrade Claude Code's account screen shows again.
+the field, and would restart the agent on the old account and report success. After a downgrade Claude Code's account
+screen shows again, as it does today.
 
 **A known limit:** keys typed into a pane from outside Harness (`tmux attach`) are not held, as in a host move.
 
@@ -330,10 +322,13 @@ conversation to the new account. The person would have to answer it twice, at th
 session id. People meet this screen today, on macOS and Windows, when a session is resumed under another account. It
 stops a smooth switch, so:
 
-- Harness starts an agent it switched with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, Claude Code's own setting for this.
-  The person's tap, or the automatic setting, is the answer to that question. The session id stays.
-- The session's owner stays the first account, so the agent's row keeps this for its later restarts and resumes.
-- It is set for no other agent. A session the person resumes themselves under another account still asks.
+- Harness starts every Claude Code agent with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1`, Claude Code's own setting for
+  this: a new pane, a restarted one, a fork, a restore, on every machine (Ken's decision). The session id stays.
+- It is set in one place, Claude Code's launch entry (`engines/claude/launch.ts`), for the engine's own process in a
+  Harness pane. The shell after the engine doesn't have it. On Windows that shell gets the person's own value or an
+  empty one, which Claude Code reads as off. The person's settings files are never written.
+- The session's owner stays the first account, in the transcript.
+- A Claude Code the person starts themselves, in any shell, still asks.
 - The variable may not cover an organization with limited data retention, whose refusal has its own words. Should the
   screen or a refusal still show, at the launch or at the first message, the switch has failed: it goes back to the old
   account and says why, and the message is not sent a second time.
@@ -500,7 +495,7 @@ Each is a test that fails first, in the part that owns it.
 | A forked Codex thread | Its parents are carried |
 | Codex refuses the owner at the launch | Back on the old account, named on the row |
 | The server refuses Codex's history at the first turn | Named on the row, with `Go back to <A>`; no fresh chat, no second try |
-| Claude Code's account screen, with a lab that asks | Not shown for a switched agent, nor at its next restart; shown still for a session the person resumes |
+| Claude Code's account screen, with a lab that asks | Shown in no pane Harness starts: new, restarted, forked, restored. Still shown for a Claude Code the person starts in a shell |
 | A custom agent, skill and MCP server in System default | There after a switch into a folder Harness made |
 | The daemon restarts at each step | No second message, no lost agent |
 | One conversation open in two panes | Not switched; the row says so |
@@ -549,9 +544,9 @@ target under 2 s for 100 MB.
 
 **6. Migration and rollback.** Backend first (the setting's column and the counter names), then the CLI, then the apps.
 `claude-profiles.json` and its Codex twin stay as they are; order and names go in a new file, so a rolled back release
-lists the same folders unordered. An agent already switched keeps its new home in fields the old release reads, but not
-where the conversation began: a rolled back release shows Claude Code's account screen at its next restart. The backend
-change is one nullable boolean, read as off when missing.
+lists the same folders unordered. An agent already switched keeps its new home in fields the old release reads. A rolled
+back release shows Claude Code's account screen again. The backend change is one nullable boolean, read as off when
+missing.
 
 **7. Audience.** Accounts, names, emails and organizations go only to the owner's own clients and dials, sealed on the
 relay. A guest and a shared tab never get them: `accounts_*` is owner only. An agent could: any process of the person on

@@ -40,8 +40,7 @@ account screen", "The switch" step 5 and the cases the core owns; and Builder07'
 
 What the spec does not name and is most likely to bite a person. Each is a test in the task named.
 
-1. **`/clear` on the new account, then back to the first one.** The new conversation belongs to the second account, so
-   the old mark must not stay, or Claude Code's screen shows on the way back (3).
+1. **A `/clear` on the new account, then back to the first one:** Claude Code's screen shows neither way (18, 22).
 2. **An agent the guard holds,** asked for a home: refused, never started in its old home as if that were the answer
    (12).
 3. **The engine starts but the registry cannot be written:** the engine keeps running, held input reaches it, and its
@@ -524,16 +523,9 @@ export function createHomeRestart(deps: HomeRestartDeps): {
   row first read after its move: the counts come from the copied file, with no error.
 - **Depends on:** none. **Effort:** high (data).
 
-### Task 15: A fork of a moved conversation
+### Task 15: Dropped
 
-- **Files:** `src/core/agents/fork.ts`, `src/lib/createAgentPane.ts`, `src/lib/registry.ts` (`openPendingAgent`);
-  `fork.spec.ts`, `createAgentPane.spec.ts`, `retarget.spec.ts`, `restoreLaunch.spec.ts`, `hostMove.spec.ts`,
-  `resumeAgentService.spec.ts`, `stoppedAgents.spec.ts`.
-- **Code:** the mark travels beside `claudeHome`, from source to fork.
-- **Red:** a fork, and a fork of that fork, have the source's mark and the variable in their argv · one case each, no
-  code expected: a restart, a change of model, a restore after a reboot, a host move and its old pane, and a resume from
-  the archive of a marked row launch with the variable · an unmarked row: none of them does.
-- **Depends on:** 1, 5. **Effort:** high.
+A fork carried the mark. With the variable in every launch (22) there is none to carry.
 
 ### Task 16: Looking a session up by id finds the copy that runs
 
@@ -589,6 +581,29 @@ export function createHomeRestart(deps: HomeRestartDeps): {
   is closed as today.
 - **Depends on:** 6. **Effort:** high.
 
+### Task 22: Claude Code's account screen never shows in an agent Harness starts
+
+Ken's decision of 2026-12-18 (issuecomment-7832662302). It replaces the condition of Task 5 and all of Task 15. Where an
+earlier task speaks of a row's mark, 23 takes it out.
+
+- **Files:** `src/engines/claude/launch.ts` (the one place), `src/lib/engineLaunch.ts`,
+  `src/lib/windows/engineStart.ts`, `src/engines/nativeLaunch.ts`, their specs and goldens; new
+  `e2e/accountScreen.e2e.ts`.
+- **Code:** a constant of Claude Code's launch contract, applied where every launch script and every Windows pane's
+  environment is made. Nothing is passed along for it.
+- **Red:** a new pane and a restarted one each resume a session of another account, and no account screen shows · every
+  way Harness starts a Claude Code agent has the variable, the shell after it does not · other engines' scripts are the
+  same bytes.
+- **Depends on:** 5, 17. **Effort:** high.
+
+### Task 23: The mark goes
+
+- **Files:** `src/lib/registry.ts`, `hook/notify.mjs`, `src/core/agents/restartHome.ts` and their specs.
+- **Code:** `claudeConversationHome` and `HomeFacts.conversationHome` go, with every rule that set, kept or dropped
+  them. No release has written one, so nothing reads an old one.
+- **Red:** none: the tests of those rules go with them, and the rest pass unchanged. One commit.
+- **Depends on:** 3, 11, 22. **Effort:** medium.
+
 ### Task 20: Docs
 
 - **Files:** `docs/cli.md`, "Automation": `agent_restart`'s four fields, its ends, and `restart-home`. One commit.
@@ -621,13 +636,13 @@ in this order.
 
 ## Compatibility, said in the pull request
 
-- The rule matches "only agents Harness switched" while the accounts service is the one that sends a home. Ken approved
-  the exception for switched sessions; the field `claudeConversationHome` is what keeps it to them, as Builder07
-  reviewed.
+- Every Claude Code agent Harness starts runs with `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` (Ken's decision, 2026-12-18):
+  one constant in Claude Code's launch entry. There is no longer a warning when one organization's session goes on under
+  another account.
 - The list is tidiness, not a security boundary.
 - A client sends `home` only to a core whose features name `restart-home`. An older core would ignore it.
-- An older release drops the mark at its next save: Claude Code's account screen shows again. A pending home it meets is
-  dropped too, and the row stays on the old home; its conversation is whole there.
+- After a downgrade Claude Code's account screen shows again. A pending home an older release meets is dropped, and the
+  row stays on the old home; its conversation is whole there.
 - Not held: keys typed with `tmux attach`.
 - Why each of the two new core files is there (Global Constraints).
 
@@ -644,7 +659,7 @@ in this order.
 | Spec 6 | The record before the stop; home and path together; settled by the first hook; no process environment | 2, 3, 4, 19 |
 | Spec 7 | Never fresh; the old home; `RESTART_FAILED` with which; none: refused, unconfirmed | 11, 12, 18 |
 | Spec 8 | Trust only if the old home had it | 10, 18 |
-| Spec | The mark, one rule, every launch path, dropped on the way back, carried by a fork of a fork | 1, 3, 5, 15, 18 |
+| Spec | The account screen's variable, in every launch path, from one place | 22, 18 |
 | Spec | Checkpoint, git history, usage | 13, 14 |
 | Spec | Readers split; discovery by id | above, 16, 18 |
 | Spec | The feature at connect; downgrade; `tmux attach` | 12; stated |
@@ -663,7 +678,7 @@ in this order.
 | Case | Discovery finds the old copy by id | 16, 18 |
 | Case | An unlisted folder at create or restart | 8, 12, 18 |
 | Case | A home sent to an older core | 12 (the name; the client's half is the other plan's 2.12) |
-| Case | The account screen: not for a moved agent nor its next restart; still for one resumed by hand | 5, 15, 18 |
+| Case | The account screen: in no pane Harness starts; still for a Claude Code started by hand | 22, 18 |
 
 ## Verification
 

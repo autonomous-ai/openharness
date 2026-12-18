@@ -819,7 +819,7 @@ export function createChoices(deps: ChoiceDeps): {
   transcript · the limit menu open · unsent text · background commands · a message queued before the tap, and one sent
   during the restart · a turn begun between copy and stop, and a `/resume` of another conversation there · a resume that
   fails, and one that comes back as another conversation · another copy in B · A to B to A · a forked Codex thread ·
-  Claude's account screen not drawn on B, nor at its next restart, and drawn for a session the person resumes · an
+  Claude's account screen not drawn on B, nor at its next restart · an
   organization's refusal · an `apiKeyHelper` in A's `settings.json`: no choice; in B's: B is skipped, also when it is
   added between the choice and the tap · B at its limit by a reading newer than the choice: no file of the conversation
   in B, the agent still on A · Codex's refusal at launch and at the first turn, then `back` · a skill, an agent and an
