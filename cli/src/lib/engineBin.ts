@@ -421,7 +421,7 @@ function boundedCandidateNames(directory: string, wanted: Set<string>, wantedKey
 }
 
 let pathLine = '[engine] PATH: every folder read'
-/** Kinds only (a folder's name is personal), and only when the line changes: a pass runs every 5 s. */
+/** Kinds only (a folder's name is personal), and only when the line changes: every discovery pass calls it. */
 function reportPathFolders(unlisted: string[], skipped: string[]): void {
   const part = (kinds: string[], state: string, then = '') => kinds.length
     ? [`${kinds.length} ${kinds.length > 1 ? 'folders' : 'folder'} ${state} (${[...new Set(kinds)].sort().join(', ')})${then}`] : []
