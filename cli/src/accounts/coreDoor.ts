@@ -11,6 +11,8 @@ export interface CoreDoor {
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
   usage(engine: AccountEngine, id: string): Promise<{ key: string; windows: UsageWindow[] } | null>
+  /** Ends every sign-in into an added account's folder, whoever began it. Once it resolves their processes are gone. */
+  endSignIn(id: string): Promise<void>
 }
 
 export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(whereFor(undefined))): CoreDoor {
@@ -30,6 +32,10 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
       const { providers } = await ask('usage_read', { profile: { engine, id } })
       const [read] = (providers ?? []) as Array<{ account: string | null; windows?: UsageWindow[] }>
       return read?.account && read.windows ? { key: read.account, windows: read.windows } : null
+    },
+    async endSignIn(id) {
+      const { error, state } = await ask('engine_sign_in', { account: id, cancel: true })
+      if (state !== 'cancelled') throw new AgentClientError(typeof error === 'string' ? error : 'INVALID_REPLY', 'Harness did not end the sign-in.')
     },
   }
 }
