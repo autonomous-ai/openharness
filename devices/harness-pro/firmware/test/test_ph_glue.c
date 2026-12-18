@@ -4760,6 +4760,52 @@ static void asks_answer(void) {
     CHECK(top()->view == POD_V_AGENT && !pod_ui_talking(&U));
 }
 
+// An ask's failure is its own sending screen's alone: a voice sent after it, to that agent or another, keeps its sending
+// screen when the ask's answer time runs out, and no "Not sent" comes over it, nor over a card's Reply. One ask at a time:
+// the pet's hold is not offered while one waits for its answer.
+static void asks_failure_spares_a_voice(void) {
+    for (int other = 0; other < 2; other++) {
+        const uint32_t t = asks_opened(1);   // a2
+        const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+        CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);
+        const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
+        act(POD_A_TABS, 0);   // Home, then a2's room again, or a1's
+        to_agent(0, other ? 0 : 1);
+        render(t + 600);
+        CHECK(tap_(MID_X, MID_Y, t + 700).fx == POD_FX_VOICE_BEGIN);
+        render(t + 800);
+        CHECK(tap_(MID_X, MID_Y, t + 900).fx == POD_FX_VOICE_END && U.nav.sending);
+        pod_ui_clock_tick(&U, due);
+        CHECK(top()->view == POD_V_TALK && U.nav.sending && !strcmp(U.nav.sent_agent, other ? "a1" : "a2"));
+        CHECK(!U.notice_on && !U.ask_out[0]);
+    }
+    // A card's Reply records over Home when the ask's time runs out.
+    uint32_t t = asks_opened(1);
+    const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);
+    const uint32_t due = U.ask_out_ms + POD_ASK_ANSWER_MS;
+    act(POD_A_TABS, 0);
+    pod_ui_needs_on(&U, true, true, false, t + 500);
+    ht_need_t card = need_("c1", "a2", HT_NEED_CARD, HT_NEED_VOICE | HT_NEED_CLARIFY, true);
+    pod_ui_needs(&U, &card, 1, 1, t + 500);
+    CHECK(pod_ui_needs_take(&U, t + 2600) && pod_ui_card_up(&U));   // 2 s after the last touch
+    render(t + 3700);
+    CHECK(tap_(REPLY_TAP, t + 3700).fx == POD_FX_VOICE_BEGIN && pod_ui_replying(&U));
+    pod_ui_clock_tick(&U, due);
+    CHECK(pod_ui_replying(&U) && !U.notice_on && !U.ask_out[0]);
+    // While the ask waits, back in its room: no hold on the pet; it is offered again once the answer came.
+    t = asks_opened(1);
+    st = find_arg(POD_A_ASK, 0);
+    CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK);
+    act(POD_A_TABS, 0);
+    to_agent(0, 1);
+    render(t + 600);
+    CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_PET));
+    pod_ui_ask_done(&U, "a2", "status", true, t + 700);
+    render(t + 800);
+    CHECK(U.frame.asks == POD_ASKS_ON && find(POD_A_PET));
+}
+
 int main(void) {
     rest_begins_and_ends();
     rest_shows_the_waiting_card();
@@ -4951,6 +4997,7 @@ int main(void) {
     asks_swipe_from_the_pet();
     asks_guards();
     asks_answer();
+    asks_failure_spares_a_voice();
     printf("test_ph_glue: %d checks ok\n", checks);
     return 0;
 }
