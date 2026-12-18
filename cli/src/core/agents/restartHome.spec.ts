@@ -310,6 +310,12 @@ describe.each(['claude', 'codex'] as const)('a %s restart into another home', (e
       await refused(session, ask(b), 'AGENT_CHANGED')
     })
 
+    it.each(['the one it leaves', 'the one it was going to', 'another'])('one on its way to a home already, whichever it is asked into: %s', async (to) => {
+      const a = home(engine, 'a'), b = home(engine, 'b'), asked = { 'the one it leaves': a, 'the one it was going to': b }[to] ?? home(engine, 'c')
+      const pending = { home: b, transcriptPath: join(b, PLACE[engine]) }
+      for (const state of ['ready', 'starting'] as const) await refused(row(engine, a, { launch: { state, home: pending } }), ask(asked), 'AGENT_CHANGED')
+    })
+
     it.each([0, 1])('an engine whose inspection %i is held', async (at) => {
       const a = home(engine, 'a'), b = home(engine, 'b'), deps = world(), held = { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: 'Waiting.' } as const
       const inspect = vi.mocked(deps.native).getMockImplementation()!
