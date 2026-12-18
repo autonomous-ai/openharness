@@ -411,7 +411,7 @@ void main() {
   );
 
   test('a carrying computer that does not say it passes chat is not asked: '
-      'unavailable at once, until one that does carries it', () {
+      'unavailable at once, nothing sent, until one that does carries it', () {
     fakeAsync((async) {
       final rig = phone(async, grants: [grant('x')]);
       final pane = openShared(rig, async, chat: false);
@@ -420,6 +420,13 @@ void main() {
       async.flushMicrotasks();
       expect(chat.load, ChatLoad.unavailable);
       expect(asked(window, 'observer_chat_read'), isEmpty);
+      String? sent = 'unanswered';
+      unawaited(
+        rig.app.sendSharedChat(pane, 'ship it').then((words) => sent = words),
+      );
+      async.flushMicrotasks();
+      expect(sent, '✗ not sent');
+      expect(asked(window, 'observer_chat_send'), isEmpty);
 
       // Updated, it carries the window again.
       window.lose();

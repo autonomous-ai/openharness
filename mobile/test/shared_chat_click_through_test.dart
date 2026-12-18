@@ -231,25 +231,33 @@ void main() {
     await phone.shutDown(tester);
   });
 
-  testWidgets('an owner on an older Harness: the chat says to update it, and '
-      'the terminal is still offered', (tester) async {
-    await phone.launch(tester);
-    await phone.openShared(tester, 'Fix login');
-    await phone.ownerAnswers(tester);
+  testWidgets(
+    'an owner on an older Harness: the chat says to update it, offers '
+    'nothing to type, and the terminal is still offered',
+    (tester) async {
+      await phone.launch(tester);
+      await phone.openShared(tester, 'Fix login');
+      await phone.ownerAnswers(tester);
 
-    final read = await tapShowChat(tester);
-    read.answer.completeError(
-      WsRequestFailure(
-        responseType: 'observer_chat_read_result',
-        code: 'UNSUPPORTED',
-      ),
-    );
-    await tester.pump();
-    expect(find.text("Update Harness on the owner's computer"), findsOneWidget);
-    expect(find.text('Retry'), findsNothing);
+      final read = await tapShowChat(tester);
+      read.answer.completeError(
+        WsRequestFailure(
+          responseType: 'observer_chat_read_result',
+          code: 'UNSUPPORTED',
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.text("Update Harness on the owner's computer"),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsNothing);
+      // Can control, yet a message could not go either: no composer under the notice.
+      expect(find.byType(ChatComposer), findsNothing);
 
-    await openSheet(tester);
-    expect(find.text('Show terminal'), findsOneWidget);
-    await phone.shutDown(tester);
-  });
+      await openSheet(tester);
+      expect(find.text('Show terminal'), findsOneWidget);
+      await phone.shutDown(tester);
+    },
+  );
 }
