@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/state/desk_sync.dart' show deskMaxPanes;
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/fork_connection.dart';
@@ -145,7 +146,7 @@ void main() {
       }
       if (change == 'focus') app.adoptSessionForTest(terminal('a1', []));
       if (change == 'full') {
-        for (var i = 1; i < AppNotifier.maxPanes; i++) {
+        for (var i = 1; i < deskMaxPanes; i++) {
           app.adoptSessionForTest(terminal('a$i', []));
         }
       }

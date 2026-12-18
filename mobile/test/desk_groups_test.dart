@@ -106,8 +106,8 @@ void main() {
   });
 
   test('a tab of more harnesses than the desk holds keeps every one', () async {
-    // Another surface (the TUI, a later backend) may hold more than the
-    // desk's 20; the phone shows them all rather than drop any.
+    // Another surface may hold more than the desk's [deskMaxPanes]; the
+    // phone shows them all rather than drop any.
     final ids = [for (var i = 0; i < deskMaxPanes + 1; i++) 'agent-$i'];
     final built = pagerApp(conn);
     addTearDown(built.dispose);

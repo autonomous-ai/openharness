@@ -15,9 +15,10 @@ import 'support/desk_api.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
 
-/// What a tab in List holds in `presets`: `list` for every count the desk keeps.
+/// What a tab in List holds in `presets`: `list` for every count 2 to 20, as
+/// every Desktop writes it; it is List at every count.
 final _listPresets = {
-  for (var n = 2; n <= deskMaxPanes; n++) n: PanePreset.list,
+  for (var n = 2; n <= deskMaxArrangedTiles; n++) n: PanePreset.list,
 };
 
 /// [count] harnesses `a0`… in the active tab, each with a session.
@@ -31,7 +32,7 @@ Future<(AppNotifier, DeskApi, List<TerminalPane>)> _onDesk(
   MemoryStore? store,
 }) async {
   final api = DeskApi();
-  final app = createApp(store: store)..api = api;
+  final app = createApp(store: store, agents: deskMaxPanes)..api = api;
   addTearDown(app.dispose);
   final panes = _harnesses(app, count);
   await app.deskStartForTest();
@@ -411,7 +412,7 @@ void main() {
 
     final layout = api.tab(tab.id)!.layout!;
     expect(layout.presets, {
-      for (var n = 2; n <= deskMaxPanes; n++) '$n': 'list',
+      for (var n = 2; n <= deskMaxArrangedTiles; n++) '$n': 'list',
     });
     expect(
       layout.sizes['4:manual'],
@@ -419,10 +420,12 @@ void main() {
     );
   });
 
-  test('twenty harnesses and a viewer stay List here, and the desk gets 19 entries', () async {
-    final (app, api, _) = await _onDesk(deskMaxPanes);
+  test('past the counts it stores, a List tab stays List here, and the desk keeps its entries', () async {
+    // 127 harnesses and a viewer fill the tab; another window's 128th
+    // harness reaches it through the desk (#5612).
+    final (app, api, _) = await _onDesk(deskMaxPanes - 1);
     final tab = app.activeSwarm;
-    app.setPreset(deskMaxPanes, PanePreset.list);
+    app.setPreset(deskMaxPanes - 1, PanePreset.list);
     await _settle(app);
     api.batches.clear();
 
@@ -433,14 +436,34 @@ void main() {
       },
     });
     await _settle(app);
+    expect(app.panes, hasLength(deskMaxPanes));
+    api.doc = DeskDoc(
+      revision: api.doc.revision + 1,
+      tabs: applyBackendDeskOps(api.doc.tabs, [
+        {
+          'op': 'pane.add',
+          'tabId': tab.id,
+          'machineId': 'm',
+          'agentId': 'a${deskMaxPanes - 1}',
+        },
+      ]),
+    );
+    await app.deskFetchForTest();
+    await _settle(app);
 
     expect(app.panes, hasLength(deskMaxPanes + 1));
     expect(app.presetFor(deskMaxPanes + 1), PanePreset.list);
     expect(paneListRows(app.panes), hasLength(deskMaxPanes));
     expect(tab.presets, _listPresets);
-    expect(api.tab(tab.id)!.layout!.presets, hasLength(deskMaxPanes - 1));
+    expect(
+      api.tab(tab.id)!.layout!.presets,
+      hasLength(deskMaxArrangedTiles - 1),
+    );
     for (final op in _ops(api).where((op) => op['op'] == 'tab.layout')) {
-      expect((op['layout'] as Map)['presets'], hasLength(deskMaxPanes - 1));
+      expect(
+        (op['layout'] as Map)['presets'],
+        hasLength(deskMaxArrangedTiles - 1),
+      );
     }
   });
 
