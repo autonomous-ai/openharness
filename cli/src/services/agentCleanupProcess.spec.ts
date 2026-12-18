@@ -23,7 +23,7 @@ describe('the agent cleanup in its own process', () => {
     const port = { typed: vi.fn(), forgetTold: vi.fn(async () => true), stop: vi.fn() }
     /** The stops the cleanup heard, as it follows agents (services/followLink.ts). */
     const stops: string[] = []
-    let refresh: (() => Promise<void>) | undefined
+    let refresh: (() => Promise<boolean>) | undefined
     const stop = vi.fn()
     const service = runAgentCleanupService({
       dataDir: dir, socketPath: '/data/daemon-1.sock', machineId: 'm', token: 't',
@@ -85,6 +85,19 @@ describe('the agent cleanup in its own process', () => {
     options.onDisconnected!()
     await refresh()
     expect(api.agents.live()).toEqual([])
+  })
+
+  // A stop is told to the starter's other computers only once the core has said it is not live again (#5693).
+  it('says whether the core answered which agents live', async () => {
+    const { options, refresh } = setup()
+    expect(await refresh()).toBe(false)
+    const query = vi.fn(async (_query: string, _payload?: Record<string, unknown>): Promise<Record<string, unknown>> => ({ agents: [] }))
+    options.onConnected!({ query })
+    expect(await refresh()).toBe(true)
+    query.mockRejectedValueOnce(new Error('the core went away'))
+    expect(await refresh()).toBe(false)
+    query.mockResolvedValueOnce({ error: 'UNKNOWN_QUERY' })
+    expect(await refresh()).toBe(false)
   })
 
   it('asks the core when a harness last moved and to close it, and takes no answer as none and not closed', async () => {
