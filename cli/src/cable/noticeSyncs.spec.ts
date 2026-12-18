@@ -126,7 +126,7 @@ describe('NoticeSyncs', () => {
     expect(h.log).not.toHaveBeenCalled()
   })
 
-  it('ignores an answer it cannot read, and an older CLI\'s, logging the kind once', async () => {
+  it('ignores an answer it cannot read, and an older CLI\'s, logging each by its kind', async () => {
     const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
     const h = host(names.map((n) => machine(`machine-${n}`)))
     h.syncs.attached()
@@ -142,11 +142,9 @@ describe('NoticeSyncs', () => {
     k.fail('UNSUPPORTED') // not an Error: no code to trust
     await settled()
     expect(h.apply).not.toHaveBeenCalled()
-    expect(h.log.mock.calls).toEqual([
-      ['[device] notice · sync · unreadable'],
-      ['[device] notice · sync · unsupported'],
-      ['[device] notice · sync · not_allowed'],
-      ['[device] notice · sync · error'],
+    // One line a sync, at most one a minute for each of 16 machines: the second of a kind is the one a replug's was.
+    expect(h.log.mock.calls.map(([line]) => line.slice('[device] notice · sync · '.length))).toEqual([
+      'unreadable', 'unreadable', 'unsupported', 'unsupported', 'not_allowed', 'error', 'error', 'unreadable', 'error',
     ])
     // Nothing is tried again.
     expect(h.asks).toHaveLength(9)
@@ -181,7 +179,7 @@ describe('NoticeSyncs', () => {
     h.syncs.alive(B)
     expect(h.to()).toEqual([B, C, B])
     // A machine whose sync went through, or failed for a reason a session does not change, is not asked again.
-    h.asks[1].answer({ kind: 'sync', cards: [], gone: [] })
+    h.asks[1].answer({ post: { kind: 'post', machineId: C, restored: true, cards: [] }, gone: [] })
     await settled()
     h.syncs.alive(C)
     const refused = host([machine(B)])
@@ -198,6 +196,23 @@ describe('NoticeSyncs', () => {
     unplugged.plug(false)
     unplugged.syncs.alive(B)
     expect(unplugged.to()).toEqual([B])
+  })
+
+  it('logs every sync\'s outcome, by its kind alone: a replug\'s failure was hidden behind the first one\'s line (#5597)', async () => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.asks[0].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.at(60_000)
+    h.syncs.attached()
+    h.asks[1].fail(new Error('E2EE_SESSION_GONE'))
+    await settled()
+    h.syncs.alive(B)
+    h.asks[2].answer({ post: { kind: 'post', machineId: B, restored: true, cards: [] }, gone: [] })
+    await settled()
+    expect(h.log.mock.calls.map(([line]) => line)).toEqual([
+      '[device] notice · sync · error', '[device] notice · sync · error', '[device] notice · sync · ok',
+    ])
   })
 
   it('keeps no timer', async () => {
