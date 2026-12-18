@@ -107,6 +107,8 @@ const idOf = (name: string, machineId = ''): string => name.endsWith(' default')
 const claude = (list: Json): Json => list.engines[0]
 const list = async (service: Service, payload: Json = {}): Promise<Json> => claude(await service.ask('accounts_list', payload))
 const rows = (engine: Json, ...fields: string[]) => engine.accounts.map((row: Json) => fields.map((field) => row[field]))
+/** Once it has started: a change waits for the look it starts with, and takes longer than what follows that. */
+const isUp = (service: Service) => service.ask('accounts_update', { engine: 'claude', action: 'dismiss' })
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 describe('the list', () => {
@@ -258,7 +260,7 @@ describe('what the other computers hold', () => {
   it('is asked for by a list that is over a minute old alone, also where no account is added', async () => {
     other.answer = holds([])
     const service = started()
-    await settled()
+    await isUp(service)
     expect(other.sent).toEqual([])
     await list(service)
     now += MINUTE - 1
@@ -273,6 +275,16 @@ describe('what the other computers hold', () => {
     link('work')
     other.answer = holds([], record(X, 'Work'))
     started()
+    await vi.waitFor(() => expect(other.sent).toEqual([{}]))
+  })
+
+  it('is asked for at the start no sooner than the core takes requests', async () => {
+    link('work')
+    other.answer = holds([])
+    let connect = (): void => {}
+    await isUp(started({ connected: new Promise((resolve) => { connect = resolve }) }))
+    expect(other.sent).toEqual([])
+    connect()
     await vi.waitFor(() => expect(other.sent).toEqual([{}]))
   })
 
