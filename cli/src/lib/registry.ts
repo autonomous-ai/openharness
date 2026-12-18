@@ -1270,6 +1270,16 @@ function homeProven(row: RegisteredSession, pending: HomeFacts, transcriptPath: 
   return homeHolding(row.engine, transcriptPath, [pending.home, row[homeField(row.engine)] ?? null])
 }
 
+/** [row] with the transcript it knows in whichever of its two homes holds [path], while one is pending: none when neither
+ *  does. [path] itself need not be there. */
+export function rowInHomeOf(row: RegisteredSession | undefined, path: string | undefined): RegisteredSession | undefined {
+  const pending = pendingHome(row)
+  if (!row || !pending || !path) return row
+  const home = homeProven(row, pending, path, undefined)
+  if (home === undefined) return undefined
+  return home === pending.home ? { ...row, transcriptPath: pending.transcriptPath } : row
+}
+
 function checkTranscriptPath(engine: AgentEngine, filePath: string, codexHome: string | undefined, allowMissing: boolean, strict: boolean, snapshot?: EngineHomeSnapshot): boolean {
   const rootFor = TRANSCRIPT_ROOT[engine]
   if (!rootFor) return false

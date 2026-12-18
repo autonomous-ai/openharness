@@ -1993,10 +1993,11 @@ function holdsPath(root, path) {
  * Which home [row]'s conversation is in, the [pending] one or the row's own, by the transcript its engine announced:
  * `registry.register()`'s rule (src/lib/engineHomes.ts homeHolding), in the hook's words. A path is first taken as it is
  * written, a named home before the machine's default, then through links, as Codex names a rollout by its home's real path
- * while a row keeps the home as it was spelled. `undefined`: neither holds it, or this Codex runs in another home than
- * its transcript's.
+ * while a row keeps the home as it was spelled. With it, the transcript there: the one announced, or the one the row knows
+ * in that home when Claude Code announced a path it never writes (src/engines/kit/hookRules.ts knownTranscript).
+ * `undefined`: neither holds it, or this Codex runs in another home than its transcript's.
  */
-function homeAnnounced(engine, row, pending, transcriptPath, p) {
+function homeAnnounced(engine, row, pending, sessionId, transcriptPath, p) {
   const codex = engine === 'codex'
   const sessionsIn = (home) => join(home, codex ? 'sessions' : 'projects')
   const reported = codex ? ownCodexHome() : undefined
@@ -2022,7 +2023,10 @@ function homeAnnounced(engine, row, pending, transcriptPath, p) {
   if (home === undefined) return undefined
   // Claude Code's homes may share one project, whose files are then in either; a Codex home's are its own.
   const roots = !codex ? [...named.map(sessionsIn), ...defaults] : home === null ? defaults : [sessionsIn(home)]
-  return roots.some((root) => validTranscriptPath(engine, transcriptPath, p, root)) ? home : undefined
+  const known = (home === pending.home ? pending.transcriptPath : row.transcriptPath) || ''
+  const unwritten = !codex && !existsSync(transcriptPath) && row.sessionId === sessionId && basename(known) === `${sessionId}.jsonl`
+  const file = unwritten ? known : transcriptPath
+  return roots.some((root) => validTranscriptPath(engine, file, p, root)) ? { home, transcriptPath: file } : undefined
 }
 
 function isCodexSubagent(input, p) {
@@ -2704,8 +2708,9 @@ async function fallbackRegister(input, engine, tmuxPane) {
     if (existingIndex < 0) existingIndex = sessions.findIndex((s) => s?.engine === 'terminal' && onRoute(s))
     const existing = existingIndex >= 0 ? sessions[existingIndex] : null
     const pending = ['claude', 'codex'].includes(existing?.engine) ? pendingHome(existing) : null
-    const home = pending ? homeAnnounced(engine, existing, pending, transcriptPath, p) : undefined
-    if (pending ? home === undefined : !announced) return
+    const settled = pending ? homeAnnounced(engine, existing, pending, sessionId, transcriptPath, p) : undefined
+    if (pending ? !settled : !announced) return
+    const transcript = settled?.transcriptPath ?? transcriptPath
     // A resumed session moves to this process agent; the previous process remains visible but unbound.
     sessions = sessions.map((s) => s && s.sessionId === sessionId && !sameRuntime(s)
       ? { ...s, sessionId: '', boundAt: null, transcriptPath: null, source: null, updatedAt: now }
@@ -2754,11 +2759,11 @@ async function fallbackRegister(input, engine, tmuxPane) {
       sessionId,
       engine,
       boundAt: Date.now(),
-      transcriptPath: transcriptPath || existing?.transcriptPath || null,
+      transcriptPath: transcript || existing?.transcriptPath || null,
       projectDir: engine === 'grok'
         ? basename(typeof input.cwd === 'string' ? input.cwd : '') || sessionId
-        : transcriptPath
-        ? basename(dirname(transcriptPath))
+        : transcript
+        ? basename(dirname(transcript))
         : basename(typeof input.cwd === 'string' ? input.cwd : '') || sessionId,
       // The row's folder outranks the hook's for the session the row already holds: Claude reports
       // its tracked shell directory, which follows every Bash `cd`, and a resume or restore `cd`s
@@ -2785,7 +2790,7 @@ async function fallbackRegister(input, engine, tmuxPane) {
       lastTranscriptAt: typeof existing?.lastTranscriptAt === 'number' ? existing.lastTranscriptAt : now,
     }
     if (!tmuxProjection) delete entry.tmuxPane
-    if (pending) entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = home
+    if (settled) entry[engine === 'codex' ? 'codexHome' : 'claudeHome'] = settled.home
     if (existingIndex >= 0) sessions[existingIndex] = entry
     else sessions.push(entry)
     if (!process.current()) return
