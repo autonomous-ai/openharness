@@ -237,6 +237,16 @@ Ken chose his own logins on 2026-12-07 ("ok dùng login tao"), and removed the d
 Codex (the Codex cap counts the judge alone). The proposer's cost counts in the round's cap and in the ledger.
 Each pass of a round gets what is left of the round's cap. A pass about to pass it stops and is reported to the PM.
 
+### 5.6 Other computers
+
+The climb shows a person nothing; what it ships is an engine's dial text in `cli/src/devices/dialSkill.ts`, which
+Harness writes into that engine's homes on every computer of the account (macOS, Linux, Windows) once a dial is
+plugged in on any of them, and the `harness device notify` it teaches rings every dial of the account, here and on
+linked computers, so the person gets the same rings whichever computer the agent runs on. What differs: the climb
+measures on one computer per engine (Codex: the MacbookPro, macOS, under one login), because each run spends that
+login's quota and nothing else may run the engine beside it; the texts name no system, path or app, so nothing in
+them differs by computer, but how often an agent rings on Linux or Windows is not measured.
+
 ## 6. Order and timing
 
 1. The PM approves this design.
