@@ -14,7 +14,7 @@ const OUTSIDE_2: NoticePostCard['agent'] = { id: '1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a
 const ids = (n: number, from = 0): string[] => Array.from({ length: n }, (_, k) => (from + k).toString(16).padStart(8, '0'))
 const card = (id: string, over: Partial<NoticePostCard> = {}): NoticePostCard =>
   ({ id, kind: 'waiting', line: 'Waiting · Merge it?', sound: true, agent: PANE, ...over })
-const post = (machineId: string, cards: NoticePostCard[], restored = false): NoticePost => ({ kind: 'post', machineId, restored, cards })
+const post = (machineId: string, cards: NoticePostCard[], restored = false): NoticePost => ({ kind: 'post', machineId, restored, cards, rows: [] })
 const shown = (over: Partial<RemoteCard>) => expect.objectContaining(over) as RemoteCard
 
 /** `a0000000`, `a0000001`, … */

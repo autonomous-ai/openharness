@@ -120,7 +120,7 @@ describe('NoticeSyncs', () => {
     h.asks[0].answer({ requestId: 'r1', post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] })
     await settled()
     expect(h.apply.mock.calls).toEqual([
-      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: ['0000000a'] }],
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: ['0000000a'], goneRows: [] }],
     ])
     expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok']])
   })

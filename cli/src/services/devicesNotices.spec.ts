@@ -29,7 +29,7 @@ function setup(over: Partial<DeviceNoticesDeps> = {}) {
     listed: (machineId) => [B, C, SELF].includes(machineId),
     linked: (machineId) => machineId === B,
     posted: vi.fn(() => ({ taken: [ID], limited: [], dial: true })),
-    synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [] }, gone: [ID] })),
+    synced: vi.fn(() => ({ post: { kind: 'post' as const, machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })),
     closed: vi.fn(() => 1),
     answered: vi.fn(async () => ({ outcome: 'sent' as const })),
     viewed: vi.fn(async () => {}),
@@ -65,15 +65,15 @@ describe('deviceNoticeRequests', () => {
   it('takes a post from a linked machine of the account', async () => {
     const { deps, requests, logs } = setup()
     expect(await requests.notice_post({ ...post(), requestId: 'r1' }, own, never)).toEqual({ taken: [ID], limited: [], dial: true })
-    expect(deps.posted).toHaveBeenCalledWith(B, { kind: 'post', machineId: B, restored: false, cards: [card()] })
+    expect(deps.posted).toHaveBeenCalledWith(B, { kind: 'post', machineId: B, restored: false, cards: [card()], rows: [] })
     expect(logs).toEqual([])
   })
 
   it('answers a sync from a linked machine of the account', async () => {
     const { deps, requests } = setup()
     expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [ID] }, own, never))
-      .toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [] }, gone: [ID] })
-    expect(deps.synced).toHaveBeenCalledWith(B, { kind: 'sync', machineId: B, held: [ID] })
+      .toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })
+    expect(deps.synced).toHaveBeenCalledWith(B, { kind: 'sync', machineId: B, held: [ID], heldRows: [] })
     expect(deps.posted).not.toHaveBeenCalled()
   })
 
@@ -83,12 +83,12 @@ describe('deviceNoticeRequests', () => {
     let self = ''
     let land!: () => void
     const viewed = vi.fn(() => new Promise<void>((resolve) => { land = () => { self = SELF; resolve() } }))
-    const synced = vi.fn(() => ({ post: { kind: 'post' as const, machineId: self, restored: true, cards: [] }, gone: [] }))
+    const synced = vi.fn(() => ({ post: { kind: 'post' as const, machineId: self, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }))
     const { requests } = setup({ self: () => self, viewed, synced })
     const answered = requests.notice_post({ kind: 'sync', machineId: B, held: [] }, own, never)
     expect(synced).not.toHaveBeenCalled()
     land()
-    expect(await answered).toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [] }, gone: [] })
+    expect(await answered).toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] })
     expect(viewed).toHaveBeenCalledTimes(1)
     // Known, nothing is waited for or read again.
     expect(await requests.notice_close({ machineId: B, ids: [ID] }, own, never)).toEqual({ closed: 1 })
@@ -227,6 +227,15 @@ describe('answerNotice', () => {
     const { notices, replies, answer } = desk(undefined, undefined, [])
     expect(await answer({ id: ID, reply: 'Yes' })).toEqual({ outcome: 'closed' })
     expect(await answer({ id: ID, close: true })).toEqual({ outcome: 'closed' })
+    expect(notices.ignored).not.toHaveBeenCalled()
+    expect(replies.voice).not.toHaveBeenCalled()
+  })
+
+  // A pick is on a linked computer's menu row (#5683), never on a card: under a card's id it still pins and sends nothing.
+  it('answers closed to a pick, sending nothing', async () => {
+    const { notices, replies, answer } = desk()
+    expect(await answer({ id: ID, pick: 'wait' })).toEqual({ outcome: 'closed' })
+    expect(notices.pin).not.toHaveBeenCalled()
     expect(notices.ignored).not.toHaveBeenCalled()
     expect(replies.voice).not.toHaveBeenCalled()
   })

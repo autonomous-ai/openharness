@@ -172,22 +172,23 @@ describe('NoticePosts', () => {
   it('answers a sync with the open cards the host lacks and the ids it holds that are gone', () => {
     const open = [card('00000001'), card('00000002'), card('00000003')]
     const t = setup([A], open)
-    expect(t.posts.synced({ kind: 'sync', machineId: A.machineId, held: ['00000002', 'ffffffff'] })).toEqual({
-      post: { kind: 'post', machineId: SELF, restored: true, cards: [card('00000001'), card('00000003')] },
+    expect(t.posts.synced({ kind: 'sync', machineId: A.machineId, held: ['00000002', 'ffffffff'], heldRows: [] })).toEqual({
+      post: { kind: 'post', machineId: SELF, restored: true, cards: [card('00000001'), card('00000003')], rows: [] },
       gone: ['ffffffff'],
+      goneRows: [],
     })
     expect(t.asks).toEqual([])
 
     const many = Array.from({ length: 41 }, (_, k) => card(k.toString(16).padStart(8, '0')))
     const full = setup([A], many)
     // A host refuses a sync's answer of more than forty cards whole.
-    expect(full.posts.synced({ kind: 'sync', machineId: A.machineId, held: [] }).post.cards).toEqual(many.slice(0, 40))
+    expect(full.posts.synced({ kind: 'sync', machineId: A.machineId, held: [], heldRows: [] }).post.cards).toEqual(many.slice(0, 40))
   })
 
   it('closes a card a sync brought at the host that synced, whatever its row says since', () => {
     const t = setup([], [card('00000001'), card('00000002'), card('00000003')])
     // A already held 00000002 and gets 00000001 and 00000003 now: it holds all three.
-    t.posts.synced({ kind: 'sync', machineId: A.machineId, held: ['00000002'] })
+    t.posts.synced({ kind: 'sync', machineId: A.machineId, held: ['00000002'], heldRows: [] })
     t.posts.closed('00000001')
     t.posts.closed('00000002')
     expect(t.closes()).toEqual([[A.machineId, closeOf('00000001')], [A.machineId, closeOf('00000002')]])

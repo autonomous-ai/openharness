@@ -32410,7 +32410,7 @@ describe('the cards between computers of one account', () => {
     await seen.fleet!.deps.machines.refresh()
     refresh.mockClear()
     expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [] }, from(B), never))
-      .toEqual({ ok: true, post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [] }, gone: [] })
+      .toEqual({ ok: true, post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [], rows: [] }, gone: [], goneRows: [] })
     expect(refresh).toHaveBeenCalledTimes(1)
     await port.stop()
     id = ''
@@ -32433,8 +32433,9 @@ describe('the cards between computers of one account', () => {
       ok: true,
       post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [
         { id, kind: 'waiting', line: 'Waiting · Merge it?', sound: false, agent: { id: 'h1', name: expect.any(String), engine: 'claude', pane: true } },
-      ] },
+      ], rows: [] },
       gone: ['0000000a'],
+      goneRows: [],
     })
     const card = { id: ID, kind: 'waiting', line: 'Waiting · Deploy?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: false } }
     expect(await requests.notice_post({ kind: 'post', machineId: B, restored: false, cards: [card] }, from(B), never))
@@ -33080,8 +33081,9 @@ describe('the cards between computers of one account', () => {
     seen.fleet!.calls.length = 0
     expect(await requests.notice_post({ kind: 'sync', machineId: B, held: ['0000000a'] }, from(B), never)).toEqual({
       ok: true,
-      post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [expect.objectContaining({ id, sound: false })] },
+      post: { kind: 'post', machineId: 'machine-1', restored: true, cards: [expect.objectContaining({ id, sound: false })], rows: [] },
       gone: ['0000000a'],
+      goneRows: [],
     })
     await landed()
     expect([...calls('question'), ...calls('hold')]).toEqual([])
