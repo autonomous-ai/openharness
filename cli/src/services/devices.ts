@@ -2585,12 +2585,14 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  after one goes at the next start. A turn that does not fail gives the devices no such sign, so its late start
    *  still drops the row: that is left to the core's own read of its open question (#5687). */
   const askedStopped = new Map<string, boolean>()
-  /** A question or dialog of that agent's is announced: read before its card is noted. One asked after another, with no
-   *  start between, is of the same stretch as that one. */
+  /** A question or dialog of that agent's is announced. One asked again, or after another, with no start between, is of
+   *  the same stretch as that one, so the mark a failure set stays. Read from the turn the devices know runs (`began`,
+   *  its first working card to its end), not the dial's state: a question's close draws an idle agent working there,
+   *  which hid a retry's nudge read after Codex's closed one, and a failure leaves `error`, which cleared the mark as
+   *  the core said the same dialog again before the late start. */
   const noteAsked = (agentId: string): void => {
-    const state = cableHost.harness.stateOf(agentId)
-    if (state === 'working') askedStopped.delete(agentId)
-    else if (state !== 'needs-you') askedStopped.set(agentId, false)
+    if (began.has(agentId)) askedStopped.delete(agentId)
+    else if (!askedStopped.has(agentId)) askedStopped.set(agentId, false)
   }
   const ask = (agentId: string, question: ShownWait): void => {
     shown.set(agentId, question)
