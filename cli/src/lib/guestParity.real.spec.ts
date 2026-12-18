@@ -25,7 +25,7 @@ import { AgentRestartCoordinator } from './restartAgent.js'
 import { createStopAgentService } from './stopAgentService.js'
 import { TmuxBackend } from './tmuxBackend.js'
 import { cleanPaneTitle } from './tmux.js'
-import { PANE_FORMAT, parsePanes } from './tmuxAgentDiscovery.js'
+import { paneFormat, parsePanes } from './tmuxAgentDiscovery.js'
 
 const NODE = '/usr/local/lib/harness/node/bin/node'
 const QUERY = 'Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA'
@@ -132,7 +132,7 @@ real('a guest\'s harness against an owner\'s', () => {
     await vi.waitFor(async () => expect(await raw(panes.guest.pane)).toBe(QUERY), { timeout: 10_000, interval: 200 })
     expect(await raw(panes.owner.pane)).not.toBe(QUERY)
     // As discovery's listing reads each pane's title (tmuxBackend.ts `inventory`).
-    const titles = new Map(parsePanes(await server.run('list-panes', '-a', '-F', PANE_FORMAT))
+    const titles = new Map(parsePanes(await server.run('list-panes', '-a', '-F', paneFormat(true)))
       .map((pane) => [pane.tmuxPane, cleanPaneTitle(pane.title ?? '')]))
     expect(titles.get(panes.guest.pane), 'the query names nothing').toBeNull()
     expect([...titles.values()]).not.toContain(QUERY)

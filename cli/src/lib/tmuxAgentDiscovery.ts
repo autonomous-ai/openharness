@@ -80,9 +80,6 @@ export function paneFormat(paneOptions: boolean): string {
   return `#{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|#{pane_id}|${paneTitleFormat(paneOptions)}|${paneOwnerFormat(paneOptions)}`
 }
 
-/** The listing on a tmux with pane options. */
-export const PANE_FORMAT = paneFormat(true)
-
 export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
   const panes: TmuxPaneSnapshot[] = []
   for (const line of stdout.split('\n')) {
