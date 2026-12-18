@@ -129,12 +129,14 @@ When the person closes a harness that started harnesses, it says how many and wh
 keep them as the person's, or cancel. With no terminal to ask on, --with-children closes them too and --only keeps them;
 without either it exits 5 and closes nothing.
 ${ON_MACHINE}`
-export const DELETE_USAGE = `Usage: harness delete <name> [--json]
+export const DELETE_USAGE = `Usage: harness delete <name> [--with-children | --only] [--json]
 
 Stops the harness and erases its conversation and everything Harness keeps of it: its saved screen, recaps, search
 rows and task records. Its folder is kept. A conversation Harness cannot prove safe to erase is kept, and the output
 says what and where. A closed harness can be deleted too, however long ago it closed; a Terminal, by its id.
 An agent may delete only harnesses it started: deleting another's exits 5.
+When the person deletes a running harness that started harnesses, it asks first as harness close does, and takes
+--with-children and --only as close does.
 This computer only.`
 export const WHOAMI_USAGE = `Usage: harness whoami [--json]
 
@@ -2169,7 +2171,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
         if (screen && screen !== 'idle') throw busy(screen === 'needs-input')
       }
       // The person's close only: an agent's target started none (the depth rule), so it asks nothing.
-      const notKept = o.caller ? [] : await childrenChoice(s, o, t, name, flags)
+      const notKept = o.caller ? [] : await childrenChoice(s, o, t, name, flags, 'closed')
       if (!notKept) { s.out('Nothing was closed.'); return EXIT.ok }
       const reply = await t.daemon.request('agent_close', {
         agentId: t.frame.id, sessionId: t.frame.sessionId ?? '', createdAt: t.frame.createdAt ?? '', mode: flags.has('--now') ? 'now' : 'idle',
@@ -2219,8 +2221,10 @@ function within<T>(asked: Promise<T>, ms: number): Promise<T> {
  * asked of the computer it runs on. Children never close without a warning: an ask that fails still asks, with no count;
  * only a computer too old for the ask (`UNKNOWN_ACTION`), which has no keep either, closes as before. Close all drops any
  * keep first, Only keeps them first. Answers the computers that did not keep them, or null when nothing is to close.
+ * [done]: what the person's command does, `harness close`'s or `harness delete`'s, as a failed keep says it did not.
  */
-async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flags: ReadonlyMap<string, string | true>): Promise<Computer[] | null> {
+async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flags: ReadonlyMap<string, string | true>,
+  done: 'closed' | 'deleted'): Promise<Computer[] | null> {
   const at = { port: o.where.port, dataDir: o.where.dataDir, machineId: t.machineId, own: t.machineId === o.where.machineId }
   const asked = (payload: Record<string, unknown>) => within(s.record(at, { ...payload, agentIds: [t.frame.id] }, CHILDREN_WAIT_MS), CHILDREN_WAIT_MS)
   let first: ChildrenAnswer | null = null
@@ -2254,7 +2258,7 @@ async function childrenChoice(s: Setup, o: Opened, t: Target, name: string, flag
   if (choice !== 'o') return null
   let kept: KeepAnswer | null = null
   try { kept = keepAnswerOf(await asked({ action: 'keep_children' })) } catch { /* not kept, below */ }
-  if (!kept) throw new AgentClientError('NOT_KEPT', 'Could not keep its harnesses. Nothing was closed.')
+  if (!kept) throw new AgentClientError('NOT_KEPT', `Could not keep its harnesses. Nothing was ${done}.`)
   return kept.notKept
 }
 
@@ -2278,8 +2282,9 @@ type Kept = { what: string; reason: string }
  *  purge answers its owner alone. */
 export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(DELETE_USAGE, deps, wantsJson, argv, async (s) => {
-    const { names, flags, machine } = words(argv, { '--json': 'flag' })
+    const { names, flags, machine } = words(argv, { '--json': 'flag', '--with-children': 'flag', '--only': 'flag' })
     if (names.length !== 1) throw new UsageError(names.length ? 'Delete one harness at a time.' : 'Name the harness to delete.')
+    if (flags.has('--with-children') && flags.has('--only')) throw new UsageError('Give --with-children or --only, not both.')
     if (machine !== null) throw new UsageError('harness delete works on this computer only.')
     // Stopped ones too: a closed harness's conversation is still there to delete.
     const o = await opened(s, true)
@@ -2302,6 +2307,10 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
         throw new AgentClientError('NOT_YOURS', 'That is your own harness. The person deletes it.')
       }
       if (o.caller && !t.yours) throw new AgentClientError('NOT_YOURS', `You did not start ${name}, so you may not delete it. Only the person can.`)
+      // A running harness's purge stops it, and what it started closes with it as with a close: the person is asked
+      // first, as `harness close` asks. A closed one has closed its harnesses already; an agent's target started none.
+      const notKept = o.caller || t.frame.status === 'stopped' ? [] : await childrenChoice(s, o, t, name, flags, 'deleted')
+      if (!notKept) { s.out('Nothing was deleted.'); return EXIT.ok }
       // A harness with no conversation yet lists '' and purge reads it as none (null): '' was "changed" for good.
       const which = { agentId: t.frame.id, sessionId: t.frame.sessionId || null, createdAt: Date.parse(t.frame.createdAt ?? '') }
       const failed = (reply: Record<string, unknown>) => {
@@ -2320,6 +2329,7 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
           : `${name} on ${t.machine}: deleted. Its conversation and everything Harness kept of it are erased.`)
         for (const k of kept) s.out(k.reason)
       }
+      for (const computer of notKept) s.err(`${computer.name} did not keep them: they close with ${name}.`)
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
