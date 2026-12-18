@@ -11,6 +11,7 @@
  * invisible to `http.Server#close`, which is why the old shutdown just let `process.exit` cut them.
  */
 import { WebSocketServer } from 'ws'
+import type { IncomingMessage } from 'http'
 import type { Socket } from 'net'
 
 // A raw upgrade socket carries its pre-auth-slot release fn under this symbol (set in server.ts). createWss
@@ -34,6 +35,8 @@ export const WS_LIMITS = {
   adapter: 16 * 1024 * 1024,
   /** Sealed shared-tab frames between daemons are capped at 128 KiB by the relay; leave room for the envelope. */
   agentMessages: 256 * 1024,
+  /** The streaming voice socket's PCM chunks: one cable frame each, 1 KB today and at most 8 KB. */
+  voiceStream: 16 * 1024,
 } as const
 
 const servers = new Set<WebSocketServer>()
@@ -97,4 +100,12 @@ const UPGRADE_STATUS_TEXT: Record<number, string> = {
 /** Reason phrase for a refused upgrade. Clients key off the number; this is for whoever reads a capture. */
 export function upgradeStatusText(status: number): string {
   return UPGRADE_STATUS_TEXT[status] ?? 'Service Unavailable'
+}
+
+/** A socket signed in with the person's SSO access token alone (the device and voice-stream sockets): precisely the
+ *  first WS subprotocol, never x-api-key. */
+export function accessTokenFromProtocol(req: IncomingMessage): string | undefined {
+  const raw = req.headers['sec-websocket-protocol']
+  const first = (Array.isArray(raw) ? raw[0] : raw)?.split(',')[0]?.trim()
+  return first || undefined
 }

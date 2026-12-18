@@ -63,3 +63,12 @@ export function createRateLimiter(name: string, windowMs: number, max: number): 
     reset: () => local.reset(),
   }
 }
+
+/**
+ * Voice transcriptions an account starts, per minute: /api/voice/stt's clips and the streaming voice socket's streams
+ * (lib/voiceStreamWs.ts) count together, under one name. Dictation is a clip every few seconds at most; a client in a
+ * loop does not get far. Each caller makes its own, so without Redis each counts from zero in its process.
+ */
+export function voiceRateLimiter(): RateLimiter {
+  return createRateLimiter('voice-stt', 60_000, 10)
+}
