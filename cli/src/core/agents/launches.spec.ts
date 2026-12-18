@@ -1293,6 +1293,191 @@ describe('agent_resume and agent_restart', () => {
   })
 })
 
+describe('agent_restart with a home', () => {
+  const SIZE = 4_096
+  const into = (over: Record<string, unknown> = {}) => ({ agentId: 'a1', home: '/homes/b', sessionId: 'a1-session', transcriptBytes: SIZE, ...over })
+  const ask = { home: '/homes/b', sessionId: 'a1-session', transcriptBytes: SIZE }
+  const TOOL = { ownerApp: false }, OWN_APP = { ownerApp: true }
+  type Ends = Awaited<ReturnType<RestartAgent>>
+  /** An agent of [engine], every home listed unless [over] says otherwise, and a restart that ends as [ends]. */
+  const asked = (engine: 'claude' | 'codex' | 'pi' = 'claude', ends: Ends = { ok: true, session: session('a1', { engine }), resumed: true }, over: Partial<LaunchRequestDeps> = {}) => {
+    const restart = vi.fn<RestartAgent>(async () => ends)
+    const directory = join(dir, `receipts-home-${++stores}`)
+    const run = setup({ byAgent: (id) => id === 'a1' ? session('a1', { engine }) : undefined, receipts: new AgentCreationReceipts(directory),
+      claudeHomeListed: vi.fn(() => true), codexHomeListed: vi.fn(() => true), ...over }, { restart })
+    /** What `agent_create_status` answers in a core started since. */
+    const afterARestart = () => setup({ ...run.deps, receipts: new AgentCreationReceipts(directory) }).status({ creationId: CREATION })
+    /** The same ask named with a creation id, answered. */
+    const named = async (payload = into(), asker = OWN_APP) => {
+      const before = run.replies.length
+      await run.relaunch('agent_restart', { ...payload, creationId: CREATION }, asker)
+      await vi.waitFor(() => expect(run.replies.length).toBeGreaterThan(before))
+      return run.replies.at(-1)
+    }
+    return { ...run, restart, named, afterARestart }
+  }
+
+  it('hands the home and the conversation that was copied to the restart, and answers with the frame it runs under', async () => {
+    const run = asked()
+    expect(await run.relaunch('agent_restart', into())).toStrictEqual({ agent: { id: 'a1' }, resumed: true })
+    await run.relaunch('agent_restart', into({ home: null, transcriptBytes: 0, endBackground: true }))
+    expect(run.restart.mock.calls).toStrictEqual([['a1', undefined, ask], ['a1', undefined, { home: null, sessionId: 'a1-session', transcriptBytes: 0, endBackground: true }]])
+  })
+
+  it.each<[string, string, Record<string, unknown>]>([
+    ['one that is no absolute path', 'agent_restart', { home: 'homes/b' }], ['one that is no text', 'agent_restart', { home: 7 }],
+    ['one with no conversation', 'agent_restart', { sessionId: undefined }], ['one with no size', 'agent_restart', { transcriptBytes: undefined }],
+    ['a word for yes', 'agent_restart', { endBackground: 'yes' }], ['one beside launch flags', 'agent_restart', { launchArgs: '--chrome' }],
+    ['one on a resume', 'agent_resume', {}], ['the default on a resume', 'agent_resume', { home: null }],
+  ])('refuses %s with INVALID_HOME, restarting nothing', async (_what, type, over) => {
+    const run = asked()
+    for (const creationId of [undefined, CREATION]) {
+      for (const asker of [OWN_APP, TOOL]) {
+        expect(await run.relaunch(type, into({ ...over, ...(creationId ? { creationId } : {}) }), asker)).toStrictEqual({ error: 'INVALID_HOME', detail: expect.any(String) })
+      }
+    }
+    expect(run.restart).not.toHaveBeenCalled()
+    expect(run.resume).not.toHaveBeenCalled()
+    // The id stays free for the ask sent again as it should be.
+    expect(await run.status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, state: 'missing' })
+  })
+
+  describe('that this machine does not list', () => {
+    const refused = { error: 'INVALID_HOME', detail: 'home is not a profile of this machine' }
+    const unlisted = { claudeHomeListed: () => false, codexHomeListed: () => false }
+
+    it.each([['claude', TOOL], ['codex', TOOL], ['claude', OWN_APP]] as const)('refuses it for %s from %o, and nothing is closed', async (engine, asker) => {
+      const run = asked(engine, undefined, unlisted)
+      expect(await run.relaunch('agent_restart', into(), asker)).toStrictEqual(refused)
+      expect(await run.relaunch('agent_restart', into({ creationId: CREATION }), asker)).toStrictEqual(refused)
+      expect(run.restart).not.toHaveBeenCalled()
+      expect(await run.status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, state: 'missing' })
+    })
+
+    it('lists no Codex home for a tool where there is no list', async () => {
+      expect(await asked('codex', undefined, { codexHomeListed: undefined }).relaunch('agent_restart', into(), TOOL)).toStrictEqual(refused)
+    })
+
+    it('takes any absolute folder for Codex from the owner\'s app, as a create does', async () => {
+      const run = asked('codex', undefined, unlisted)
+      expect(await run.relaunch('agent_restart', into(), OWN_APP)).toMatchObject({ resumed: true })
+    })
+
+    it.each(['claude', 'codex'] as const)('takes the machine\'s default for %s from anyone, which needs no list', async (engine) => {
+      const run = asked(engine, undefined, unlisted)
+      expect(await run.relaunch('agent_restart', into({ home: null }), TOOL)).toMatchObject({ resumed: true })
+      expect(folderNotAnswering).not.toHaveBeenCalled()
+    })
+
+    it('leaves an engine with no list to the restart, which takes none but Claude Code and Codex', async () => {
+      const run = asked('pi', { ok: false, error: 'HOME_UNSUPPORTED' }, unlisted)
+      expect(await run.relaunch('agent_restart', into(), TOOL)).toStrictEqual({ error: 'HOME_UNSUPPORTED' })
+    })
+  })
+
+  it.each(['claude', 'codex'] as const)('asks the list of %s alone, for a tool', async (engine) => {
+    const run = asked(engine)
+    expect(await run.relaunch('agent_restart', into(), TOOL)).toMatchObject({ resumed: true })
+    const [own, other] = engine === 'claude' ? [run.deps.claudeHomeListed, run.deps.codexHomeListed] : [run.deps.codexHomeListed, run.deps.claudeHomeListed]
+    expect(own).toHaveBeenCalledExactlyOnceWith('/homes/b')
+    expect(other).not.toHaveBeenCalled()
+  })
+
+  // The look at a list is synchronous: on a drive whose computer does not answer it held the core for 43 s on Windows.
+  it.each([['claude', TOOL], ['codex', TOOL], ['claude', OWN_APP]] as const)('refuses one on a computer that does not answer before the list of %s is asked', async (engine, asker) => {
+    const run = asked(engine)
+    vi.mocked(folderNotAnswering).mockResolvedValueOnce({ ok: false, error: 'CWD_NOT_FOUND', detail: 'not answering' })
+    expect(await run.relaunch('agent_restart', into(), asker)).toStrictEqual({ error: 'CWD_NOT_FOUND', detail: 'The computer this home is on does not answer. Nothing was stopped.' })
+    expect(folderNotAnswering).toHaveBeenCalledExactlyOnceWith('/homes/b')
+    expect(run.deps.claudeHomeListed).not.toHaveBeenCalled()
+    expect(run.deps.codexHomeListed).not.toHaveBeenCalled()
+    expect(run.restart).not.toHaveBeenCalled()
+  })
+
+  it('refuses an agent it does not know', async () => {
+    const run = asked()
+    expect(await run.relaunch('agent_restart', into({ agentId: 'gone' }))).toStrictEqual({ error: 'AGENT_NOT_FOUND' })
+    expect(run.restart).not.toHaveBeenCalled()
+  })
+
+  // Nothing is closed by any of these.
+  it.each<[string, string?]>([
+    ['INVALID_HOME'], ['HOME_UNSUPPORTED'], ['CONVERSATION_NOT_COPIED'], ['AGENT_CHANGED'], ['AGENT_BUSY'], ['NATIVE_LAUNCH_HELD'], ['GUEST_NOT_ALLOWED'],
+    ...['working', 'needs_input', 'draft', 'unknown', 'background', 'used'].map((reason): [string, string] => ['SESSION_NOT_IDLE', reason]),
+  ])('passes the refusal %s on, with its reason %s, directly and through a receipt', async (error, reason) => {
+    const because = reason ? { reason } : {}, run = asked('claude', { ok: false, error, detail: 'Nothing was stopped.', ...because })
+    expect(await run.relaunch('agent_restart', into())).toStrictEqual({ error, ...because, detail: 'Nothing was stopped.' })
+    const kept = { creationId: CREATION, state: 'failed', failure: { code: error, ...because, detail: 'Nothing was stopped.' } }
+    expect(await run.named()).toStrictEqual(kept)
+    expect(await run.status({ creationId: CREATION })).toStrictEqual(kept)
+  })
+
+  it.each<[string, Ends, Record<string, unknown>, Record<string, unknown>]>([
+    ['the new home runs', { ok: true, session: session('a1'), resumed: true }, { agent: { id: 'a1' }, resumed: true }, { state: 'created', agent: { id: 'a1' }, resumed: true }],
+    ['the old home runs', { ok: false, error: 'RESTART_FAILED', reason: 'old_home' }, { error: 'RESTART_FAILED', reason: 'old_home' },
+      { state: 'failed', failure: { code: 'RESTART_FAILED', reason: 'old_home' } }],
+    ['none runs', { ok: false, error: 'RESTART_FAILED', reason: 'none' }, { error: 'RESTART_FAILED', reason: 'none' }, { state: 'unconfirmed', reason: 'none' }],
+    ['it is not known', { ok: false, error: 'RESTART_FAILED' }, { error: 'RESTART_FAILED' }, { state: 'unconfirmed' }],
+  ])('says which home runs after the stop: %s', async (_what, ends, direct, kept) => {
+    const run = asked('claude', ends)
+    expect(await run.relaunch('agent_restart', into())).toStrictEqual(direct)
+    expect(await run.named()).toStrictEqual({ creationId: CREATION, ...kept })
+    expect(await run.status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, ...kept })
+    expect(await run.afterARestart()).toStrictEqual({ creationId: CREATION, ...kept })
+  })
+
+  it('is one restart and one end for one creation id, however often it is sent, and refuses the id for any other ask', async () => {
+    let finish!: () => void
+    const run = asked()
+    run.restart.mockImplementation(() => new Promise((done) => { finish = () => done({ ok: true, session: session('a1'), resumed: true }) }))
+    const sent = [run.relaunch('agent_restart', into({ creationId: CREATION })), run.relaunch('agent_restart', into({ creationId: CREATION }))]
+    await vi.waitFor(() => expect(run.restart).toHaveBeenCalledOnce())
+    expect(await run.status({ creationId: CREATION })).toStrictEqual({ creationId: CREATION, state: 'pending' })
+    // The core that stops here leaves the receipt so: the agent's own row then says its home.
+    expect(await run.afterARestart()).toStrictEqual({ creationId: CREATION, state: 'unconfirmed' })
+    finish()
+    await Promise.all(sent)
+    await vi.waitFor(() => expect(run.replies).toHaveLength(3))
+    const created = { creationId: CREATION, state: 'created', agent: { id: 'a1' }, resumed: true }
+    expect(run.replies.slice(1)).toStrictEqual([created, created])
+    expect(await run.named()).toStrictEqual(created)
+    for (const over of [{ home: '/homes/c' }, { home: null }, { sessionId: 'another' }, { transcriptBytes: SIZE + 1 }, { endBackground: true }, { home: undefined }]) {
+      expect(await run.named(into(over)), JSON.stringify(over)).toStrictEqual({ error: 'CREATION_CONFLICT' })
+    }
+    expect(run.restart).toHaveBeenCalledOnce()
+  })
+
+  it('still answers the same id once neither home brought the agent back and it is among the stopped', async () => {
+    const rows = { live: session('a1') as RegisteredSession | undefined }
+    const run = asked('claude', undefined, { byAgent: () => rows.live, stoppedAgent: () => rows.live ? undefined : session('a1') })
+    run.restart.mockImplementation(async () => { rows.live = undefined; return { ok: false, error: 'RESTART_FAILED', reason: 'none' } })
+    const none = { creationId: CREATION, state: 'unconfirmed', reason: 'none' }
+    expect([await run.named(), await run.named()]).toStrictEqual([none, none])
+    expect(run.restart).toHaveBeenCalledOnce()
+  })
+})
+
+// Recorded before a restart could name a home. A receipt a person's daemon holds is found by this hash alone.
+describe('a relaunch that names no home', () => {
+  it.each<[string, Record<string, unknown>, unknown[], string]>([
+    ['agent_restart', {}, ['a1'], '43db1077197d0874f9410f7ccab42284f34fca350e1a3e1962ef35831c2e175d'],
+    ['agent_restart', { launchArgs: '--chrome' }, ['a1', ['--chrome']], '96f33bc0634f0cc43050ef1f311a85930fc38f7d6df0edf0a521bc1409a98115'],
+    ['agent_resume', {}, ['a1'], '795e545b46c23fd8e3e0b98a85fb1f77cef6ad460b140992f3c4325ffc968d05'],
+    ['agent_resume', { launchArgs: '--chrome', permissionMode: 'plan' }, ['a1', 'plan', ['--chrome']], '44b9c37402a26c2784fad818f08f299320af91caf18fb80e3114e62754c5ebde'],
+  ])('is asked and fingerprinted as it was: %s %j', async (type, over, called, fingerprint) => {
+    // The other fields mean nothing without a home.
+    for (const extra of [{}, { sessionId: 'a1-session', transcriptBytes: 7, endBackground: true }]) {
+      const run = setup({ claudeHomeListed: vi.fn(() => false) }), kept = vi.spyOn(run.deps.receipts, 'run')
+      await run.relaunch(type, { agentId: 'a1', creationId: CREATION, ...over, ...extra })
+      await vi.waitFor(() => expect(run.replies).toHaveLength(1))
+      expect(kept.mock.calls.map(([id, hash]) => [id, hash])).toStrictEqual([[CREATION, fingerprint]])
+      expect(vi.mocked((type === 'agent_resume' ? run.resume : run.restart)!).mock.calls).toStrictEqual([called])
+      expect(run.deps.claudeHomeListed).not.toHaveBeenCalled()
+      expect(folderNotAnswering).not.toHaveBeenCalled()
+    }
+  })
+})
+
 describe('agent_restart with launchArgs', () => {
   /** A record the launch itself writes, as a real restart does once the engine is back: the daemon saves on success. */
   const records = (flags?: string[]) => {
