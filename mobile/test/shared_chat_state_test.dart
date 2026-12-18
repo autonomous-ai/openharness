@@ -493,17 +493,101 @@ void main() {
       expect(asked(window, 'observer_chat_read'), hasLength(2));
       answerRead(async, window, page);
       expect(rows(chat), ['fix the build', 'Done.']);
+      rig.app.dispose();
+    });
+  });
 
-      // Loaded: a later drop and return reads nothing.
+  // Each open of the window is a new observer on the owner's machine: it follows the chat only from
+  // a read of its own, and knows only the cursors it handed out itself.
+  group('the window open again: the newest page read again', () {
+    /// [window] dropped and carried again.
+    void reopen(FakeAsync async, shared.ScriptedConn window) {
       window.lose();
       async.flushMicrotasks();
       window.up();
       async.flushMicrotasks();
       window.answer(readOnly: false);
       async.flushMicrotasks();
-      expect(asked(window, 'observer_chat_read'), hasLength(2));
-      expect(rows(chat), ['fix the build', 'Done.']);
-      rig.app.dispose();
+    }
+
+    test('a loaded chat: asked with no cursor, its rows kept until the page '
+        'lands, and the top asked with the new open\'s cursor', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x')]);
+        final pane = openShared(rig, async);
+        final window = windows.single;
+        final chat = rig.app.sharedChat(pane)!;
+        async.flushMicrotasks();
+        answerRead(async, window, page, more: true, before: 'c1');
+
+        reopen(async, window);
+        expect(asked(window, 'observer_chat_read'), hasLength(2));
+        expect(asked(window, 'observer_chat_read').last.payload, {
+          'agentId': 'x',
+        });
+        expect(chat.load, ChatLoad.loaded);
+        expect(rows(chat), ['fix the build', 'Done.']);
+
+        answerRead(
+          async,
+          window,
+          [
+            ...page,
+            event('text_delta', {'content': 'Shipped.'}),
+          ],
+          more: true,
+          before: 'c2',
+        );
+        expect(rows(chat), ['fix the build', 'Done.', 'Shipped.']);
+
+        unawaited(chat.loadOlder());
+        async.flushMicrotasks();
+        expect(asked(window, 'observer_chat_read').last.payload, {
+          'agentId': 'x',
+          'before': 'c2',
+        });
+        rig.app.dispose();
+      });
+    });
+
+    test('an unavailable chat: asked again, its owner may have updated', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x')]);
+        final pane = openShared(rig, async);
+        final window = windows.single;
+        final chat = rig.app.sharedChat(pane)!;
+        async.flushMicrotasks();
+        refuse(async, window, 'observer_chat_read', 'UNSUPPORTED');
+        expect(chat.load, ChatLoad.unavailable);
+
+        reopen(async, window);
+        expect(asked(window, 'observer_chat_read'), hasLength(2));
+        expect(asked(window, 'observer_chat_read').last.payload, {
+          'agentId': 'x',
+        });
+        answerRead(async, window, page);
+        expect(chat.load, ChatLoad.loaded);
+        expect(rows(chat), ['fix the build', 'Done.']);
+        rig.app.dispose();
+      });
+    });
+
+    test('write taken back is no new open: nothing read again', () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x')]);
+        final pane = openShared(rig, async);
+        final window = windows.single;
+        final chat = rig.app.sharedChat(pane)!;
+        async.flushMicrotasks();
+        answerRead(async, window, page);
+
+        unawaited(window.event('terminal_closed', {'code': 'WRITE_REMOVED'}));
+        async.flushMicrotasks();
+        expect(rig.app.sharedPaneReadOnly(pane), isTrue);
+        expect(asked(window, 'observer_chat_read'), hasLength(1));
+        expect(rows(chat), ['fix the build', 'Done.']);
+        rig.app.dispose();
+      });
     });
   });
 }
