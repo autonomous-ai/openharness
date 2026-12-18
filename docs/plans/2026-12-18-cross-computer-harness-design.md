@@ -147,7 +147,9 @@ above and listed under Found.
   (out of reach, or no answer within the 10 s) is asked the same ids again at each of the cleanup's next 5 minute looks
   until it answers, then no more; one that refused is not asked again. One whose answer B's core could not then say
   which harnesses live to close by is asked again the same way, and said in a line by kind. No new timer: the minute
-  look carries it, with one log line for each look that asked anyone, by kind.
+  look carries it, with one log line for each look that asked anyone, by kind. A close by a stop or an answer whose
+  retry the core could not say at is tried at the next minute look, within its `CASCADE_TRIES`, as a local starter's
+  is; those still open once they are spent so are counted in one line.
 
 ### Data (feature design rules)
 

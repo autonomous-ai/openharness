@@ -348,7 +348,10 @@ line for each (`[agent-cleanup] closed 3f2a9c1e: …`).
   (`agent_close`), Stop Harness (`agent_delete`), `harness close` and a purge, so the apps, the CLI and an agent closing
   its own are all covered. The core tells the cleanup once the stop is done (`AgentCleanupPort.closed`). Not once the
   starter is live again (resumed while the notice was held for a process that was down), and once for two notices of
-  one stop. A close that fails is tried twice more, five seconds apart.
+  one stop. A close that fails is tried twice more, five seconds apart, those it left open alone. A retry at which the
+  core could not say which harnesses live leaves them to the next minute look, within the same three tries and with no
+  timer of its own; still open once they are spent so, they are counted in one line (`[agent-cleanup] could not close
+  1 harness (the harness that started it was closed); the core did not say which harnesses live`), no names, no ids.
   - **Here**, by the core's row (`parentAgentId`), or by the ledger's latest line for one opened in another tab with
     `--tab`.
   - **On another computer** (#5693), by each child's latest line in the ledger: that computer is told the stop once,
