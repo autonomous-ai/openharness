@@ -2314,8 +2314,11 @@ describe('hook notify, a row with a home pending', () => {
     const OTHER = '019f8dae-e5f4-7c11-90d1-600854063b2e'
     type World = ReturnType<typeof world>
     /** The row's own home, the one pending, the one the engine runs in (null: the default, which Codex does not name),
-     *  the conversation and the path its hook says; and where that leaves the row, `'pending'` when nothing changes. */
-    interface Facts { own: string | null; to: string | null; from: string | null; id?: string; path: string; leaves: string | null }
+     *  the conversation and the path its hook says; and where that leaves the row, `'pending'` when nothing changes, with
+     *  the file it knows there when the path said is none. */
+    interface Facts { own: string | null; to: string | null; from: string | null; id?: string; path: string; leaves: string | null; known?: string }
+    /** [path] under a project, or a year, where nothing is. */
+    const elsewhere = (path: string) => path.replace(/\/(demo|2026)\//, '/elsewhere/')
     const engines = ['claude', 'codex'] as const
     const both = (what: string, facts: (w: World) => Facts) => engines.map((engine) => [what, engine, facts] as const)
 
@@ -2382,15 +2385,29 @@ describe('hook notify, a row with a home pending', () => {
         w.share(w.home('b'), w.home('a'), '2026')
         return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: 'pending' }
       }],
-      // Claude Code resumed from another folder says a path it never writes, under the project it stands in.
-      ...both('from the new home, with a transcript that is not there', (w) => {
-        const path = w.transcript(w.home('b')).replace(/\/(demo|2026)\//, '/elsewhere/')
-        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path, leaves: 'pending' }
-      }),
-      ...both('from the home it had, with a transcript that is not there', (w) => {
-        const path = w.transcript(w.home('a')).replace(/\/(demo|2026)\//, '/elsewhere/')
-        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path, leaves: 'pending' }
-      }),
+      // Claude Code resumed from another folder says a path it never writes, under the project it stands in: it goes on in
+      // the file its row knows in that home.
+      ['from the new home, with a transcript that is not there', 'claude', (w) => {
+        const known = w.transcript(w.home('b'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: elsewhere(known), leaves: w.home('b'), known }
+      }],
+      ['from the home it had, with a transcript that is not there', 'claude', (w) => {
+        const known = w.transcript(w.home('a'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: elsewhere(known), leaves: w.home('a'), known }
+      }],
+      ['from the default it had, with a transcript that is not there', 'claude', (w) => {
+        const known = w.transcript(w.home('default'))
+        return { own: null, to: w.home('b'), from: null, path: elsewhere(known), leaves: null, known }
+      }],
+      ['another conversation, with a transcript that is not there', 'claude', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('b'), id: OTHER, path: elsewhere(w.transcript(w.home('b'), OTHER)), leaves: 'pending' })],
+      ['from a home that is neither, with a transcript that is not there', 'claude', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('c'), path: elsewhere(w.transcript(w.home('c'))), leaves: 'pending' })],
+      // A Codex names the file it writes, so one that is not there yet is waited for.
+      ['from the new home, with a transcript that is not there', 'codex', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: elsewhere(w.transcript(w.home('b'))), leaves: 'pending' })],
+      ['from the home it had, with a transcript that is not there', 'codex', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: elsewhere(w.transcript(w.home('a'))), leaves: 'pending' })],
       // The daemon's own CODEX_HOME, moved by its environment alone: Codex names it as it does any home.
       ['from the default it had, which it names', 'codex', (w) => (
         { own: null, to: w.home('b'), from: w.home('default'), path: w.transcript(w.home('default')), leaves: null })],
@@ -2417,7 +2434,7 @@ describe('hook notify, a row with a home pending', () => {
       expect(await up(w, engine, { own, to, ...said })).toEqual(down)
       expect(down).toEqual([said.leaves === 'pending'
         ? { agentId: 'agent-moved', sessionId: ID, home: own, transcriptPath: was, pending: pending.home }
-        : { agentId: 'agent-moved', sessionId: id, home: said.leaves, transcriptPath: said.path, pending: null }])
+        : { agentId: 'agent-moved', sessionId: id, home: said.leaves, transcriptPath: said.known ?? said.path, pending: null }])
     }, hookCase(2))
   })
 
