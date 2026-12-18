@@ -62,7 +62,7 @@ const config: MergedFile = {
     }
     return { keys, withKey }
   },
-  open: (text) => openConfig(withoutBom(text ?? '')),
+  open: (text) => openConfig(text ?? ''),
 }
 
 export const codexSetup: EngineSetup = { copied: COPIED, stays: (path) => STAYS.test(path), merged: [config] }
@@ -247,9 +247,8 @@ function fieldsEnd(text: string, shape: string, start: number, next: number): nu
   return start
 }
 
-const withoutBom = (text: string): string => text.replace(/^\uFEFF/, '')
 /** Its tables have no prototype, so a name in them is the file's own, whatever it is. */
-const parse = (text: string): Table => parseToml(withoutBom(text), { integersAsBigInt: true, maxDepth: 64 })
+const parse = (text: string): Table => parseToml(text, { integersAsBigInt: true, maxDepth: 64 })
 const toml = (table: Table): string => stringify(table, { numbersAsFloat: true })
 const header = (name: string): string => toml({ [name]: {} })
 const isHeader = (text: string): boolean => text.startsWith('[')

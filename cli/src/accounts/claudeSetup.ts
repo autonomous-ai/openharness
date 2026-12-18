@@ -72,7 +72,7 @@ function jsonFile(name: string, wanted: (root: Json, folders: SetupFolders) => I
     theirs(text, folders) {
       const keys = new Map<string, string>()
       let withKey = 0
-      for (const [path, value] of wanted(parse(text), folders)) {
+      for (const [path, value] of wanted(jsonObject(text), folders)) {
         const [key, name] = [JSON.stringify(path), path.at(-1)]
         if (Array.isArray(value)) {
           // Of a list, only the hook or the rule that holds one stays behind.
@@ -85,7 +85,7 @@ function jsonFile(name: string, wanted: (root: Json, folders: SetupFolders) => I
       return { keys, withKey }
     },
     open(text) {
-      let root = text === null ? {} : parse(text)
+      let root = text === null ? {} : jsonObject(text)
       return {
         at(key) {
           const path = JSON.parse(key) as Path
@@ -198,6 +198,5 @@ function isKey(name: string, value: string): boolean {
 /** Whether [name] is a key's. `MAX_THINKING_TOKENS=31999` is a count. */
 const namesKey = (name: string, value: string): boolean => KEY_NAME.test(name) && !(/tokens$/i.test(name) && /^\d+$/.test(value))
 
-const parse = (text: string): Json => jsonObject(text.replace(/^\uFEFF/, ''))
 const own = (object: Json, key: string): unknown => Object.hasOwn(object, key) ? object[key] : undefined
 const isRecord = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)

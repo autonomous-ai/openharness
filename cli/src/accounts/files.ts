@@ -10,6 +10,7 @@ import { open, rename, stat, unlink, type FileHandle } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { RENAME_TRIES, RENAME_WAIT_MS } from '../lib/secureState.js'
+import { settingsText } from '../lib/settingsText.js'
 
 const PIECE = Buffer.allocUnsafe(1024 * 1024)
 export const COPIES_AT_ONCE = 4
@@ -127,14 +128,14 @@ export function removePart(to: string): Promise<void> {
   return inTurn(true, () => drop(partOf(to), process.platform))
 }
 
-/** A JSON or TOML file, the only kind read whole. Rejects with `FILE_TOO_LARGE` past 8 MB, and with the open's own code
- *  (`ENOENT`). */
+/** A JSON or TOML file, the only kind read whole, as its text (lib/settingsText.ts). Rejects with `FILE_TOO_LARGE` past
+ *  8 MB, for bytes that are not UTF-8, and with the open's own code (`ENOENT`). */
 export function readSettings(path: string): Promise<string> {
   return inTurn(true, async () => {
     const file = await openTranscript(path)
     try {
       if ((await file.stat()).size > SETTINGS_BYTES) throw failure('FILE_TOO_LARGE')
-      return await file.readFile('utf8')
+      return settingsText(await file.readFile())
     } finally { await file.close() }
   })
 }
