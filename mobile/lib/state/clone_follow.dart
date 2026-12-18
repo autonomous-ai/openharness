@@ -268,6 +268,8 @@ class PhoneCloneFollow extends ChangeNotifier {
         onCancelled();
       case 'missing':
         _fail('missing', null);
+      case 'unavailable':
+        _fail('unavailable', _unavailable);
       default:
         _follow(epoch);
     }
@@ -361,6 +363,9 @@ class PhoneCloneFollow extends ChangeNotifier {
       if (_current(epoch)) unawaited(ask(epoch));
     });
   }
+
+  static const _unavailable =
+      'This harness started but is no longer available.';
 
   void _fail(String code, String? detail, {bool accessDenied = false}) {
     _end();
