@@ -175,6 +175,39 @@ What the captures show:
   `network_access = true`, and on-request. 0.178.0's managed proxy denied the unlisted host itself
   (`"decision":"deny","source":"baseline_policy"`, `Domain not in allowlist`) and asked nothing. It is from source below.
 
+## Codex 0.178.0 captures (#5653)
+
+The plan prompt and the safety stops, from a real codex-cli 0.178.0 on macOS (arm64), run as #5623's captures above
+(the scratch install, fresh throwaway homes, the styled private tmux server, Harness's flags, the format and the
+redactions), with fakes only. What differs:
+- **The provider.** All four used the custom `stub` provider, with the fake key given by env.
+- **The safety stops** need the server alone, so the stub's `events` step streamed the turn's own events, nothing
+  added: `response.created`; for the recourse a `response.metadata` whose
+  `metadata.openai_chatgpt_moderation_metadata.safety_recourse` is the wire shape of
+  `chatwidget/safety_recourse/metadata.rs` (domain `cyber`, topic `risky_cybersecurity_activities`, three suggestions
+  in the stub's own words); then `response.failed` with `error.code` `cyber_policy` or `misalignment_policy_violation`,
+  the findings form also carrying `error.misalignment` (`error_type`, `detailed_explanation`, `steer`). No message was
+  sent, so Codex drew its own fallback words.
+- **Plan mode.** `/plan` in the composer, then the prompt; the stub answered with a `<proposed_plan>` block. 0.178.0
+  offered Plan mode with the custom provider and drew `Model changed to gpt-6.3-astra medium for Plan mode.`
+
+| File | Columns × rows | Shows | Reached by |
+|---|---|---|---|
+| `plan-implementation-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a turn: `• Proposed Plan`, then `Implement this plan?`, `1. Yes, implement this plan` / `2. Yes, clear context and implement` / `3. No, stay in Plan mode`, `enter select · esc back` | `/plan`, then one turn; the stub's text step with a `<proposed_plan>` block |
+| `safety-recourse-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a failed turn: `ⓘ This content can’t be shown` and its cyber notice, then `You can choose a rewrite to start a new chat with your earlier context:`, the three suggestions, `4. Give feedback`, `enter select · esc back` | one `events` step: `response.created`, `response.metadata` (safety recourse), `response.failed` (`cyber_policy`) |
+| `misalignment-stopped-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a failed turn: `Chat stopped as a precaution`, its body, `1. New chat` / `2. Agent command center` / `3. Resume another chat`, no footer | one `events` step: `response.created`, `response.failed` (`misalignment_policy_violation`) |
+| `misalignment-paused-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a failed turn: `Chat paused as a precaution`, its body, `1. Review findings` / `2. Agent command center` / `3. New chat` / `4. Resume another chat`, no footer | the same, with `error.misalignment` |
+
+What the captures show:
+- The recourse has no `Enable Daybreak` row: the fakes have no eligible account (that row is from source above). Its
+  notice's two links are OSC 8. At 60 columns its title wraps after `your`.
+- Neither misalignment picker draws a footer, and no composer row is drawn while one is open: the picker takes the
+  composer's place, with blank rows under it.
+- At 60 columns the plan prompt drops its rows' descriptions.
+- Each failed turn wrote `task_complete` carrying `error` (its `codex_error_info` `cyber_policy` or
+  `misalignment_policy_violation`) to the rollout, and no `turn_aborted`. A Stop hook in a probe run's throwaway home
+  (`--dangerously-bypass-hook-trust`) did not run after either stop; after an ordinary turn it did.
+
 ## From source (#5623)
 
 Screens no fake reaches. Each file is written from `codex-rs/tui/src` at `rust-v0.178.0`
