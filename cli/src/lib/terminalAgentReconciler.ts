@@ -75,6 +75,8 @@ export interface TerminalAgentReconcilerDeps {
   onReconciled?: (agents: readonly DiscoveredTerminalAgent[]) => void
   onProbeStatus?: (status: { ready: true; error: string | null }) => void
   transaction?: <T>(apply: () => T | Promise<T>) => Promise<T>
+  /** Asked once a pass, inside the transaction that applies it: saves with it what a write that failed left unsaved. */
+  saveUnsaved?: () => void
   probe?: (hints: ReadonlyMap<string, AgentEngine>) => Promise<TerminalAgentProbe>
   daemonPid?: number
   /** Hooks may arrive while reboot restoration is still allocating panes. Keep their hints,
@@ -419,7 +421,7 @@ export class TerminalAgentReconciler {
    * A pass that rejected was an HTTP 500 for the hook that asked for it, before its admission could show its
    * hold, and an unhandled rejection every 5 s from the timer for as long as the outage lasted
    * (e2e/hookclient.e2e.ts, e2e/diskfull.e2e.ts, 2026-11-17). What the pass applied stays in the registry's rows
-   * and is saved by a later pass; a callback whose own write was refused ends the batch there, and the next pass
+   * and is saved by a later pass (`saveUnsaved`); a callback whose own write was refused ends the batch there, and the next pass
    * observes the rest again. No "saved again" line: a batch that resolves may have written nothing.
    * Any other failure, an owner that changed among them, still fails the pass.
    */
@@ -550,6 +552,8 @@ export class TerminalAgentReconciler {
     this.applied = new Map()
     const seen = new Map<string, { key: string; runtimes: readonly TerminalRuntimeRef[] }>()
     const apply = async (): Promise<void> => {
+      // One attempt a pass: storage that refused this pass's first batch is asked again by the next.
+      if (!this.refused) this.deps.saveUnsaved?.()
       const before = this.deps.current()
       const observedByProcess = new Map(probe.agents.map((agent) => [
         processIdentityKey(agent.engine, agent.processIdentity),

@@ -37,7 +37,7 @@ export interface DiscoveryDeps {
   registry: Pick<typeof registry,
     'byRuntimeEngine' | 'openProcessAgent' | 'adoptEngine' | 'reinstateArchived' | 'updateRuntimes' | 'updateProcessIdentity' | 'setBypassPermission'
     | 'setPermissionMode' | 'setCodexHome' | 'setHermesHome' | 'byAgent' | 'setLaunch' | 'setActive'
-    | 'terminalAvailable' | 'setTerminalAvailable' | 'byRuntimeTerminal' | 'confirmLaunch'>
+    | 'terminalAvailable' | 'setTerminalAvailable' | 'byRuntimeTerminal' | 'confirmLaunch' | 'saveUnsaved'>
   /** A look at a running agent, for services following the generic lifecycle. */
   attach: (session: RegisteredSession) => void
   /** The new committed agent took the previous agent's pane. */
@@ -489,5 +489,6 @@ export function createDiscoveryHandlers({
     if (revive) registry.setActive(agent.agentId, true)
     if (available && (changed || revive)) announceSession(agent)
   }
-  return { onDiscovered, onObserved, onUnchanged, onDormant, onRemoved, onTerminalAvailability }
+  const saveUnsaved = (): void => registry.saveUnsaved()
+  return { onDiscovered, onObserved, onUnchanged, onDormant, onRemoved, onTerminalAvailability, saveUnsaved }
 }

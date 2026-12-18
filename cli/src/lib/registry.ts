@@ -1279,6 +1279,9 @@ class Registry {
   private transactionCompletion: Promise<void> = Promise.resolve()
   private transactionDepth = 0
   private savePending = false
+  /** Saves asked for, and how many of them the last write that landed holds. While fewer, one waits its turn or failed. */
+  private savesAsked = 0
+  private savesLanded = 0
   private readonly afterTransactionCallbacks: Array<{ run: () => void; reject: (error: unknown) => void }> = []
   /** Root corruption/unknown schemas are read-only until the operator restores valid bytes. */
   private writeBlocked = false
@@ -3358,7 +3361,17 @@ class Registry {
     return row && receipt !== undefined && ownershipIdentity(row) === receipt ? row : null
   }
 
+  /**
+   * Saves again what a write that failed left unsaved: rows, names, or a binding left unconfirmed, which the file holds
+   * though its caller was told it had failed. Each discovery pass asks, as one over agents that did not change saves
+   * nothing of its own (#5674). With nothing unsaved it does nothing, and a registry that may not be written is left alone.
+   */
+  saveUnsaved(): void {
+    if (!this.writeBlocked && (this.savesLanded < this.savesAsked || this.namesUnsaved || this.unconfirmedBinding)) void this.save()
+  }
+
   private save(): Promise<void> {
+    this.savesAsked++
     if (this.transactionDepth > 0) { this.savePending = true; return Promise.resolve() }
     if (this.pendingObservation) return this.pendingObservation
     let started = false
@@ -3462,6 +3475,7 @@ class Registry {
     let committedOwner: string | undefined
     try {
       deadline.check()
+      const asked = this.savesAsked
       const currentRows = new Map(this.list().map((entry) => {
         const row = structuredClone(persistedRow(entry)) as unknown as Record<string, unknown>
         return [entry.agentId, row] as const
@@ -3509,10 +3523,10 @@ class Registry {
       if (this.namesUnsaved) await this.persistNames(deadline)
       await privateRegistryDirectory(env.ADAPTER_DATA_DIR)
       deadline.check()
-      // Discovery still calls save on an unchanged observation so a daemon-down hook's commit is
+      // A save of rows that did not change still reads the file, so another process's commit is
       // noticed. If neither side changed, avoid the lock's process probe and all three fsyncs.
       // Read through the normal ownership/mode/no-symlink checks; timestamps cannot prove equality.
-      // A concurrent commit after this read is picked up on the next pass, as after a locked save.
+      // A concurrent commit after this read is picked up by the next save, as after a locked one.
       // Close intents always take the durable path, even when an identical request is retried.
       if (strict !== true && this.persistedContents !== null
         && currentRows.size === this.persistedBaseline.size
@@ -3520,7 +3534,10 @@ class Registry {
         && await readPrivateRegistryFile(FILE).catch(error => {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
           throw error
-        }) === this.persistedContents) return
+        }) === this.persistedContents) {
+        this.savesLanded = asked
+        return
+      }
       await registryFileLock(env.ADAPTER_DATA_DIR, deadline, async checkOwner => {
         const latestValues: unknown[] = await (async () => {
           const contents = await readPrivateRegistryFile(FILE).catch(error => {
@@ -3735,6 +3752,7 @@ class Registry {
           throw error
         }
         this.unconfirmedBinding = null
+        this.savesLanded = asked
         this.persistedContents = contents
         for (const [id, intent] of capturedIntents) if (this.intended.get(id) === intent) this.intended.delete(id)
 
@@ -3783,8 +3801,9 @@ class Registry {
   }
 
   /**
-   * A names write that failed, tried again on every save until it lands. The rows heal on their own,
-   * because the next save sees them differ from what is on disk; names are written only on a rename,
+   * A names write that failed, tried again on every save until it lands, the next pass's included
+   * ([saveUnsaved]). The rows heal on their own, because the next save sees them differ from what is
+   * on disk; names are written only on a rename,
    * so a rename the daemon answered while the disk was full was lost to a restart that came before the
    * next rename (found end to end, e2e/diskfull.e2e.ts).
    */
