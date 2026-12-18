@@ -1564,6 +1564,106 @@ describe("a sign-in into an account's folder", () => {
     })
   })
 
+  // For an account being removed: whoever began a sign-in there, with an id only its own screen knows, it would sign the
+  // folder in again.
+  describe('every one ended, asked by the account alone', () => {
+    const CHECKING = { ok: true, state: 'checking' }
+    const endsAll = (account: { engine: SignInEngine; home: string }) => signIns.read({ account: 'a1', cancel: true }, account)
+    /** A sign-in whose process is there, at its page. */
+    const open = async (begin: () => Promise<unknown>) => {
+      await begin()
+      const login = Object.assign(logins.at(-1)!, { exits: () => { login.child.signalCode = 'SIGKILL'; login.child.emit('exit', null, 'SIGKILL') } })
+      Object.assign(login.child, { pid: 4_000 + logins.length })
+      await prints()
+      return login
+    }
+    /** Whether [asked] is answered by now. */
+    const answered = async (asked: Promise<unknown>): Promise<boolean> => Promise.race([asked.then(() => true), tick().then(() => false)])
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['that may be renewing', async () => asks(WORK)],
+      ['that is being taken', async () => expect(await asks(WORK, CODE)).toEqual(CHECKING)],
+      ['cancelled, and left to its 60 s', async () => expect(await asks(WORK, { cancel: true })).toEqual(CANCELLED)],
+    ])('a Claude Code %s: at once, and answered only once its process is gone', async (_, until) => {
+      const login = await open(() => starts(WORK))
+      await asks(WORK)
+      await until()
+      expect(login.end).not.toHaveBeenCalled()
+      const asked = endsAll(WORK)
+      expect(login.end).toHaveBeenCalledTimes(1)
+      expect(await answered(asked)).toBe(false)
+      login.exits()
+      expect(await asked).toEqual(CANCELLED)
+      expect(await asks(WORK)).toEqual(CANCELLED)
+      for (const sent of [{ callback: redirectOf(0) }, CODE]) expect(await asks(WORK, sent)).toEqual(CANCELLED)
+      expect(replay).not.toHaveBeenCalled()
+    })
+
+    it('one beside another, each under its own id: both', async () => {
+      const logins = [await open(() => starts(WORK)), await open(() => starts(WORK, { operationId: 'op2' }))]
+      const asked = endsAll(WORK)
+      for (const { end } of logins) expect(end).toHaveBeenCalledTimes(1)
+      logins[1]!.exits()
+      expect(await answered(asked)).toBe(false)
+      logins[0]!.exits()
+      expect(await asked).toEqual(CANCELLED)
+    })
+
+    it('one ended a moment ago, its process still there: it is waited for, and ended once', async () => {
+      const login = await open(() => starts(TEAM))
+      expect(await asks(TEAM, { cancel: true })).toEqual(CANCELLED)
+      const asked = endsAll(TEAM)
+      expect(await answered(asked)).toBe(false)
+      login.exits()
+      expect(await asked).toEqual(CANCELLED)
+      expect(login.end).toHaveBeenCalledTimes(1)
+    })
+
+    it('one another replaced a moment ago, its process still there: it is waited for, and the other goes on', async () => {
+      const login = await open(() => starts(TEAM)), other = await open(() => starts(WORK))
+      const asked = endsAll(TEAM)
+      expect(await answered(asked)).toBe(false)
+      login.exits()
+      expect(await asked).toEqual(CANCELLED)
+      expect(login.end).toHaveBeenCalledTimes(1)
+      expect(other.end).not.toHaveBeenCalled()
+      expect(await asks(WORK)).toMatchObject({ state: 'page' })
+    })
+
+    it.each<[string, () => Promise<unknown>]>([
+      ['another account', () => starts({ ...WORK, home: '/accounts/other' })],
+      ['one whose folder ends as this one does', () => starts({ ...WORK, home: `/x claude ${WORK.home}` })],
+      ["the other engine's account in the same folder", () => starts({ ...TEAM, home: WORK.home })],
+      ['System default, from the phone', () => phone()],
+    ])('never one of %s', async (_, begin) => {
+      const login = await open(begin)
+      expect(await endsAll(WORK)).toEqual(CANCELLED)
+      expect(login.end).not.toHaveBeenCalled()
+      expect(start).toHaveBeenCalledTimes(1)
+    })
+
+    it('none there, one that has ended, and one that could not start: nothing is waited for, and each still says how it ended', async () => {
+      expect(await endsAll(WORK)).toEqual(CANCELLED)
+      expect(start).not.toHaveBeenCalled()
+      const done = await open(() => starts(WORK))
+      done.close(0)
+      expect(await endsAll(WORK)).toEqual(CANCELLED)
+      expect(await asks(WORK)).toEqual({ ok: true, state: 'done' })
+      await starts(TEAM)
+      logins.at(-1)!.child.emit('error', new Error('ENOENT'))
+      expect(await endsAll(TEAM)).toEqual(CANCELLED)
+      expect(await asks(TEAM)).toMatchObject({ error: 'ENGINE_UNAVAILABLE' })
+    })
+
+    it.each<[string, Record<string, unknown>]>([['a look', {}], ['a start', { start: true }], ['a code', CODE], ['a cancel', { cancel: true, operationId: 'no id' }]])(
+      '%s with no id of its own is refused, as is a cancel of System default', async (_, sent) => {
+        const login = await open(() => phone())
+        expect(await signIns.read({ account: 'a1', ...sent }, WORK)).toEqual({ error: 'INVALID_REQUEST' })
+        expect(await signIns.read({ engine: 'claude', cancel: true })).toEqual({ error: 'INVALID_REQUEST' })
+        expect(login.end).not.toHaveBeenCalled()
+      })
+  })
+
   it('says that its login opened the page itself, and never to the phone', async () => {
     await starts(TEAM)
     await prints()
