@@ -44,7 +44,7 @@ and writes the one log line. The core changes two numbers in `core/toolWatches.t
 1. **A tab the person never named has no name on the desk.** The spec finds a tab by its name "as the person reads it in the
    app". For such a tab each window makes the name up (`desktop/lib/state/workspace_status.dart` `workspaceTabNames`), and the
    desk keeps an old default with no `nameIsCustom`. Planned: `--tab` finds a **named** tab by its name, and **any** tab by the
-   start of its id. Refusals list an unnamed tab as `1a2b3c4d (no name)`. Open question 1.
+   start of its id. Refusals list an unnamed tab as `1a2b3c4d (no name)`.
 2. **`shares` misses some shared tabs.** A tab this account shares from another of its computers, whose roster is not held
    here, is in no field: `untrustedOf` (`messages/sharedTabs.ts`) skips the owner's. Task 2 adds `deskTabs`, from the same
    backend read.
@@ -499,9 +499,9 @@ added on another computer.
 call as `harness settings`). `scripts/ci-plan.py` changes, so two security reviews and a merge by hand. Builder07 reviews the core
 change. Draft until #5642 merges, then rebased on main.
 
-## Open questions
+## Decided by Leader01 (2026-12-18)
 
-1. **A tab the person never named** (above). Pick: found only by the start of its id, which a refusal lists. Matching the desk's old
+1. **A tab the person never named** (above): found only by the start of its id, which a refusal lists. Matching the desk's old
    default could open a harness in the wrong tab, since the person reads another name there.
-2. **`--tab` into a shared tab, run by a person or a program at a terminal.** No caller is in any tab then. Pick: refused, as the
+2. **`--tab` into a shared tab, run by a person or a program at a terminal.** No caller is in any tab then: refused, as the
    rule is written. The CLI cannot tell a person from a program there, and the app does it in one step.
