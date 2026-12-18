@@ -142,9 +142,10 @@ class ClonePaneFollow extends ChangeNotifier {
   bool _settled = false;
 
   /// Stops the clone on its machine. The tile goes once the start ends
-  /// cancelled ([onCancelled]); a second press sends nothing more.
-  Future<void> cancel() async {
-    if (_cancelling || _disposed) return;
+  /// cancelled ([onCancelled]); a second press sends nothing more. False when
+  /// the machine never answered: the tile can only be closed.
+  Future<bool> cancel() async {
+    if (_cancelling || _disposed) return true;
     _cancelling = true;
     notifyListeners();
     final epoch = _epoch;
@@ -155,15 +156,14 @@ class ClonePaneFollow extends ChangeNotifier {
       answer = await request('project_clone_cancel', {
         'repositoryUrl': clone.repositoryUrl,
       }, const Duration(seconds: 30));
-    } catch (_) {
-      // Not sent, or not known to be: Cancel can be pressed again.
-      if (_current(epoch)) {
-        _cancelling = false;
-        notifyListeners();
-      }
-      return;
+    } catch (error) {
+      if (!_current(epoch)) return true;
+      // Refused, not sent, or not known to be: Cancel can be pressed again.
+      _cancelling = false;
+      notifyListeners();
+      return error is WsRequestFailure;
     }
-    if (!_current(epoch)) return;
+    if (!_current(epoch)) return true;
     // Nothing was cloning there: the create may still be held before its
     // clone is admitted (startup cleanup, workspaces starting), or it ended.
     // Cancel and × work again rather than stay dead while the clone then
@@ -175,6 +175,7 @@ class ClonePaneFollow extends ChangeNotifier {
     // The create waiting on the clone ends now: asked at once, not at the
     // watch's next answer.
     unawaited(_status(epoch));
+    return true;
   }
 
   Future<void> _create(int epoch) async {

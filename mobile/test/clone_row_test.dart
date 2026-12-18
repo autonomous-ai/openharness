@@ -424,6 +424,27 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('a status its machine never answers changes nothing, and an '
+      'entry that left the desk is never put back', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    conn.statuses.single.$2.completeError(TimeoutException('status'));
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsOneWidget);
+    expect(find.text('Cancel'), findsOneWidget);
+    expect(deskApiOf(app).written, isEmpty);
+    // Closed on a Desktop.
+    deskApiOf(app)
+      ..tabs = [_work(const [])]
+      ..revision += 1;
+    await tester.runAsync(() => syncDesk(app));
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    await tester.runAsync(() => syncDesk(app));
+    expect(deskApiOf(app).written, isEmpty);
+    expect(app.deskTabs.single.clones, isEmpty);
+    await _close(tester);
+  });
+
   testWidgets('a Cancel its machine never answers becomes Close', (
     tester,
   ) async {

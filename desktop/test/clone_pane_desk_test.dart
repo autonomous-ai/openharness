@@ -202,7 +202,9 @@ void main() {
     expect(machineB.statuses.single.$1, {'creationId': entry.creationId});
     expect(machineB.clones, isEmpty, reason: 'B starts nothing');
 
-    // The person, at B, opens that tab and presses Cancel.
+    // The person, at B, opens that tab and presses Cancel; the machine, which
+    // the fixture has as offline, is there.
+    b.machineStates['m']!.nodeOnline = null;
     await mount(tester, b);
     b.selectSwarm(tabId);
     await tester.pump();
@@ -589,6 +591,7 @@ void main() {
 
         // The person moves it, then presses its ×: the clone stops and the
         // tile goes, with nothing of it on the desk.
+        app.machineStates['m']!.nodeOnline = null;
         final writes = desk.batches.length;
         app.focusPane(tile!.id);
         app.movePaneBy(-1);
@@ -884,7 +887,7 @@ void main() {
     ) async {
       final desk = _BoundedDesk();
       final (:a, :b, ma: _, :mb, :tabId) = await _cloningOnTwo(tester, desk);
-      if (offline) b.machineStates['m']!.nodeOnline = false;
+      b.machineStates['m']!.nodeOnline = offline ? false : null;
       mb.cancelFails = error;
       await mount(tester, b);
       final tile = _cloneTile(b, tabId)!;

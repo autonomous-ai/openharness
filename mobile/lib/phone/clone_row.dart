@@ -21,7 +21,8 @@ import 'tty_controls.dart';
 ///
 /// Line 1 is the tile's line, line 2 its numbers (or why it failed), and a
 /// thin bar under them while it receives. Cancel at the end of line 1 while it
-/// clones; once failed, Close, which takes the tile off the desk. No Retry and
+/// clones; once failed, or while its machine cannot be reached to stop it,
+/// Close, which takes the tile off the desk. No Retry and
 /// no Choose folder: a start on the phone is its New page (the spec says why).
 /// It follows the start only while it is drawn ([AppNotifier.holdClone]).
 class CloneRow extends StatefulWidget {
@@ -80,21 +81,25 @@ class _CloneRowState extends State<CloneRow> {
     final failure = follow?.failure;
     final progress = follow?.progress;
     final numbers = follow != null && follow.supportsCancel;
+    final machine = widget.notifier.stateOf(clone.machineId);
+    final unreachable =
+        follow == null ||
+        follow.silent ||
+        machine == null ||
+        machine.nodeOnline == false;
     final String? detail;
     if (failure != null) {
       detail = cloneFailureLine(
         code: failure.code,
         detail: failure.detail,
         accessDenied: failure.accessDenied,
-        machine:
-            widget.notifier.stateOf(clone.machineId)?.machine.displayName ??
-            clone.machineId,
+        machine: machine?.machine.displayName ?? clone.machineId,
         repository: clone.repository,
       );
     } else {
       detail = numbers && progress != null ? cloneDetail(progress) : null;
     }
-    final Widget? action = failure != null
+    final Widget? action = failure != null || unreachable
         ? TtyTextButton(
             key: const Key('clone-row-close'),
             label: 'Close',

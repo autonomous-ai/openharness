@@ -200,6 +200,11 @@ class PhoneCloneFollow extends ChangeNotifier {
   bool get cancelling => _cancelling;
   bool _cancelling = false;
 
+  /// The machine never answered the last Cancel, nor anything since: the row
+  /// offers Close instead.
+  bool get silent => _silent;
+  bool _silent = false;
+
   int? _revision;
   bool _cloneOver = false;
 
@@ -247,9 +252,10 @@ class PhoneCloneFollow extends ChangeNotifier {
       answer = await request('project_clone_cancel', {
         'repositoryUrl': clone.repository,
       }, const Duration(seconds: 30));
-    } catch (_) {
+    } catch (error) {
       if (_current(epoch)) {
         _cancelling = false;
+        _silent = error is! WsRequestFailure;
         notifyListeners();
       }
       return;
@@ -346,6 +352,7 @@ class PhoneCloneFollow extends ChangeNotifier {
       return;
     }
     if (!_current(epoch)) return;
+    _heard();
     final revision = answer['revision'];
     if (revision is! int || revision < 0) {
       _follow(epoch, later: true);
@@ -384,7 +391,14 @@ class PhoneCloneFollow extends ChangeNotifier {
       return;
     }
     if (!_current(epoch)) return;
+    _heard();
     _settle(epoch, answer);
+  }
+
+  void _heard() {
+    if (!_silent) return;
+    _silent = false;
+    notifyListeners();
   }
 
   void _later(

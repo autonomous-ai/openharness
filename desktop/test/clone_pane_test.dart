@@ -189,7 +189,9 @@ void main() {
 
     Future<TerminalPane> started(WidgetTester tester) async {
       machine = SlowCloneMachine();
-      app = createApp(connectionForTest: (_) => machine);
+      // The fixture's machine is offline; a Cancel needs one that is there.
+      app = createApp(connectionForTest: (_) => machine)
+        ..machineStates['m']!.nodeOnline = null;
       other = app.adoptSessionForTest(terminal('a0', []));
       await mount(tester, app);
       addTearDown(() async {
@@ -630,7 +632,9 @@ Future<void> _clickThrough(
     prepareFolder: (request) =>
         fail('the app prepared ${request.payload} itself'),
   );
-  app.machineStates['m']!.localOnly = thisComputer;
+  app.machineStates['m']!
+    ..localOnly = thisComputer
+    ..nodeOnline = null;
   // Tab 1 holds the work; the clone starts in tab 2.
   final typed = <TerminalBinaryFrame>[];
   final other = app.adoptSessionForTest(terminal('a0', typed));
@@ -809,4 +813,5 @@ Future<void> _clickThrough(
   expect(app.panes.singleWhere((pane) => pane.id == again.id), same(again));
   expect(again.agentId, 'big');
   expect(again.clone, isNull);
+  await _settleResizes(tester);
 }
