@@ -1,0 +1,84 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { harnessRoot } from '../config/harnessHome.js'
+import { LINKED_FILE as CLAUDE_LINKED, listClaudeProfiles } from '../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
+import { offeredFolders } from './offered.js'
+import type { Account, AccountEngine } from './types.js'
+
+let root = '', home = ''
+let environment: Record<string, string> = {}
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-offered-')))
+  home = join(root, 'home')
+  mkdirSync(home)
+  environment = { PATH: join(root, 'bin') }
+})
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true })
+  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+})
+
+/** A folder of the person's, in which an engine ran when it holds [file]. */
+function folder(path: string, file?: string): string {
+  const at = join(home, path)
+  mkdirSync(at, { recursive: true })
+  if (file) writeFileSync(join(at, file), '{}')
+  return at
+}
+const added = (path: string): Account =>
+  ({ id: path, engine: 'claude', home: path, name: null, made: false, key: null, number: 1 })
+const offered = (engine: AccountEngine, ...accounts: Account[]) => offeredFolders(engine, accounts, { home, environment })
+const shown = (list: readonly { path: string; label: string }[]) => list.map(({ path, label }) => ({ path, label }))
+
+it("offers Claude Code's folders that today's list finds, and the linked ones that are no account any more", async () => {
+  folder('.claude', 'settings.json')
+  folder('.claude-work', '.claude.json')
+  folder('.claude-empty')
+  const made = join(harnessRoot('data', home), 'claude-profiles', '1')
+  mkdirSync(made, { recursive: true })
+  writeFileSync(join(made, '.claude.json'), '{}')
+  linkClaudeProfile(folder('removed'), 'machine-1')
+  const list = await offered('claude')
+  expect(list).toEqual(shown(listClaudeProfiles([], { home, environment, machineId: 'machine-1' }).filter((each) => !each.default)))
+  expect(list.map((each) => each.label)).toEqual(['.claude-work', 'Claude 1', 'removed'])
+})
+
+it("offers Codex's folders that today's list finds, but System default's", async () => {
+  folder('.codex', 'config.toml')
+  const work = folder('.codex-work', 'config.toml')
+  writeFileSync(join(home, '.zshrc'), `alias work='CODEX_HOME=${work} codex'\n`)
+  linkCodexProfile(folder('removed'))
+  const all = await listCodexProfiles([], { home, environment })
+  expect(await offered('codex')).toEqual(shown(all.profiles.filter((each) => each.label !== '.codex')))
+  expect((await offered('codex')).map((each) => each.label)).toEqual(['.codex-work', 'removed'])
+})
+
+it('offers none that is an account, by whatever path, nor the folder that is System default', async () => {
+  folder('.claude-default', 'settings.json')
+  folder('.claude-added', 'settings.json')
+  symlinkSync(join(home, '.claude-added'), join(home, '.claude-link'), 'junction')
+  environment.CLAUDE_CONFIG_DIR = join(home, '.claude-default')
+  expect(await offered('claude', added(join(home, '.claude-added')))).toEqual([])
+})
+
+it('offers one folder found by two paths once', async () => {
+  folder('.claude-a', 'settings.json')
+  symlinkSync(join(home, '.claude-a'), join(home, '.claude-b'), 'junction')
+  expect((await offered('claude')).map((each) => each.label)).toEqual(['.claude-a'])
+})
+
+it('offers 32 at most', async () => {
+  for (let i = 10; i < 50; i++) folder(`.claude-${i}`, 'settings.json')
+  const list = await offered('claude')
+  expect([list.length, list[0].label, list.at(-1)!.label]).toEqual([32, '.claude-10', '.claude-41'])
+})
+
+it('offers none in a home that is not there', async () => {
+  rmSync(home, { recursive: true })
+  for (const engine of ['claude', 'codex'] as const) expect(await offered(engine)).toEqual([])
+})
