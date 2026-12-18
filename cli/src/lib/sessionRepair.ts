@@ -631,6 +631,9 @@ async function agySession(pid: number): Promise<RepairedSession | null> {
   return { sessionId: conversationId, transcriptPath: transcriptPath ?? undefined }
 }
 
+/** What a row says of where its conversation's file is (`findResumedTranscript`). */
+export interface TranscriptHome { codexHome?: string; claudeHome?: string | null; transcriptPath?: string | null }
+
 /**
  * The transcript behind a session id a process names on its own command line (`claude --resume <id>`,
  * `codex resume <id>`) — the file `registry.register` insists on for the engines with a declared store, which
@@ -646,7 +649,7 @@ async function agySession(pid: number): Promise<RepairedSession | null> {
 export async function findResumedTranscript(
   engine: AgentEngine,
   sessionId: string,
-  opts?: { codexHome?: string; cwd?: string; claudeHome?: string | null; transcriptPath?: string | null },
+  opts?: TranscriptHome & { cwd?: string },
 ): Promise<string | null> {
   if (engine === 'pi') {
     // Pi allocates an ID before its first reply creates the file. Look up that

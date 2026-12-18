@@ -1644,16 +1644,15 @@ describe('prepareAgentHandoff: inheritance edge cases (unit verifier)', () => {
     await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
   })
 
-  it('looks a codex parent\'s session up in that parent\'s codex home, and vouches for paths with it', async () => {
-    const seen: Array<[string, string, string | null]> = []
+  it('looks a session a codex parent has left up in the fork\'s codex home, then the parent\'s, and vouches for paths with each', async () => {
+    const seen: Array<[string, string, string | null]> = [], transcriptPath = join(root, 'p-sess-gone.jsonl')
     const parent = parentOf(join(root, 'gone.jsonl'), { engine: 'codex', sessionId: 'p-new', codexHome: '/h/codex' })
-    const d = forkDeps([parent, forkOf({}, { sessionId: 'p-sess', transcriptPath: join(root, 'p-sess-gone.jsonl') })], {
+    const d = forkDeps([parent, forkOf({ engine: 'codex', codexHome: '/h/left' }, { sessionId: 'p-sess', transcriptPath })], {
       transcriptOk: (engine, path, home) => { seen.push([engine, path, home]); return false },
     })
     await expect(prepareAgentHandoff(d, request(C, 'fork-1'))).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
-    expect(d.findTranscript).toHaveBeenCalledWith('codex', 'p-sess', { codexHome: '/h/codex' })
-    expect(seen.length).toBeGreaterThan(0)
-    for (const [engine, , home] of seen) { expect(engine).toBe('codex'); expect(home).toBe('/h/codex') }
+    expect(d.findTranscript.mock.calls).toEqual(['/h/left', '/h/codex'].map(codexHome => ['codex', 'p-sess', { codexHome, transcriptPath }]))
+    expect(seen).toEqual(['/h/left', '/h/codex'].map(home => ['codex', transcriptPath, home]))
   })
 
   it('nothing for a fork whose own fork time is unknown', async () => {

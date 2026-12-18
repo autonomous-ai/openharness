@@ -29,7 +29,8 @@
  *    request authority between durable publication steps and retains interrupted work for retry.
  */
 
-import { HANDOFF_DEADLINE_MS, HandoffError, handoffBaseName, handoffExcludeText, handoffSessionFact, type HandoffPermit, type PreparedHandoff, type NativeHandoffRead } from './handoffAuthority.js'
+import type { TranscriptHome } from './sessionRepair.js'
+import { HANDOFF_DEADLINE_MS, HandoffError, forkHolders, handoffBaseName, handoffExcludeText, handoffSessionFact, type HandoffPermit, type PreparedHandoff, type NativeHandoffRead } from './handoffAuthority.js'
 import { readNativeHandoff, type SummaryRead } from './nativeHandoffRead.js'
 import { NativeFiles } from '../engines/kit/nativeFiles.js'
 import { REPLACED_PROGRAM } from '../engines/kit/identityScan.js'
@@ -577,7 +578,7 @@ export interface HandoffDeps {
   /** Budget for `discoverSession`: 1.5 s by default, and never past the deadline. */
   discoverMs?: number
   /** A transcript by session id (claude and codex only). Absent: none is found. */
-  findTranscript?(engine: AgentEngine, sessionId: string, opts: { codexHome?: string }): Promise<string | null>
+  findTranscript?(engine: AgentEngine, sessionId: string, opts: TranscriptHome): Promise<string | null>
   /** May this path be read as `engine`'s transcript? Default: an absolute path to a plain file. */
   transcriptOk?(engine: AgentEngine, path: string, codexHome: string | null): Read<boolean>
   /** The git binary. Default: gitPath()'s. */
@@ -915,27 +916,35 @@ async function inheritHistory(
     if (!parent || !await sameFolder(parent.cwd, cwd)) throw new HandoffError('IDENTITY_UNAVAILABLE')
     if (!link.sessionId && !parent.sessionId) { node = parent; continue }
     if (DATABASE_ENGINES.has(parent.engine)) throw new HandoffError('IDENTITY_UNAVAILABLE')
-    const home = parent.codexHome ?? null
     let sessionId: string
-    let path: string | null = null
+    let held: { path: string; codexHome: string | null } | null = null
+    /** [path], with the home of the first of [rows] it is vouched for in. */
+    const vouched = async (path: string | null | undefined, rows: RegisteredSession[]): Promise<typeof held> => {
+      for (const { codexHome = null } of path ? rows : []) if (await gate(deps, parent.engine, path!, codexHome)) return { path: path!, codexHome }
+      return null
+    }
     if (link.sessionId) {
       sessionId = link.sessionId
-      for (const candidate of [link.transcriptPath?.includes(sessionId) ? link.transcriptPath : null, parent.sessionId === sessionId ? parent.transcriptPath : null]) {
-        if (candidate && await gate(deps, parent.engine, candidate, home)) { path = candidate; break }
-      }
-      if (!path && deps.findTranscript) {
-        let found: string | null = null
-        try { found = await deps.findTranscript(parent.engine, sessionId, { codexHome: home ?? undefined }) } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
+      const rows = forkHolders(sessionId, parent, node), still = parent.sessionId === sessionId
+      held = await vouched(link.transcriptPath?.includes(sessionId) ? link.transcriptPath : null, rows)
+        ?? await vouched(still ? parent.transcriptPath : null, rows)
+      for (const row of held ? [] : rows) {
+        let found: string | null | undefined
+        try {
+          found = await deps.findTranscript?.(parent.engine, sessionId, { codexHome: row.codexHome ?? undefined, claudeHome: row.claudeHome,
+            transcriptPath: still ? parent.transcriptPath : link.transcriptPath })
+        } catch { throw new HandoffError('IDENTITY_UNAVAILABLE') }
         tick()
-        if (found && await gate(deps, parent.engine, found, home)) path = found
+        held = await vouched(found, [row])
+        if (held) break
       }
     } else {
       sessionId = parent.sessionId
       const boundAt = parent.boundAt
-      if (typeof boundAt === 'number' && Number.isFinite(boundAt) && boundAt <= cut && parent.transcriptPath && await gate(deps, parent.engine, parent.transcriptPath, home)) path = parent.transcriptPath
+      if (typeof boundAt === 'number' && Number.isFinite(boundAt) && boundAt <= cut) held = await vouched(parent.transcriptPath, [parent])
     }
-    if (!path) throw new HandoffError('IDENTITY_UNAVAILABLE')
-    const all = await read({ engine: parent.engine, sessionId, transcriptPath: path }, parent)
+    if (!held) throw new HandoffError('IDENTITY_UNAVAILABLE')
+    const all = await read({ engine: parent.engine, sessionId, transcriptPath: held.path }, { ...parent, codexHome: held.codexHome })
     const turns = all && cutTurnsAt(all, cut)
     if (!turns) throw new HandoffError('IDENTITY_UNAVAILABLE')
     if (!hasContent(turns)) return null
