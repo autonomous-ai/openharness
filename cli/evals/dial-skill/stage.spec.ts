@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CODEX_SKILL_DESCRIPTION, DIAL_SKILLS, DIAL_SKILL_DESCRIPTION } from '../../src/devices/dialSkill.js'
 import { devicesListenerPath } from '../../src/devices/listenerPath.js'
 import { composeNotice } from '../../src/lib/dialNotice.js'
-import { reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
+import { REMIND_OPEN, reminderHead, reminderLine } from '../../src/lib/dialReminder.js'
 import { isMessageId } from '../../src/messages/model.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
@@ -833,6 +833,68 @@ describe('the fake harness answers a Stop hook', () => {
     expect(readRings(twice).map((call) => call.reminded)).toEqual([true, undefined])
   })
 
+  it('a between mark ends the turn for the reminder, and the one reminder of a run is spent there', () => {
+    const st = staging('claude', { skill: true, answers: [REMIND] })
+    ring(st, 'Which DB?', '--waiting')
+    quiet(st)
+    markTurn(st, 'between')
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(cards(st))))
+    markTurn(st, 'answer')
+    quiet(st)
+    expect(readRings(st).map((call) => call.reminded)).toEqual([undefined, undefined, true, undefined])
+  })
+
+  // A candidate's limit and words (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7).
+  const THRICE = { argv: STOP, stop: true as const, remind: { max: 3 } }
+
+  it('with max 3, three turns are reminded and a fourth is not', () => {
+    const st = staging('claude', { skill: true, seed: true, answers: [THRICE] })
+    const line = context(reminder(cards(st)))
+
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(line)
+    for (const _ of [1, 2]) {
+      markTurn(st, 'between')
+      expect(stop(st, JSON.stringify(told)).stdout).toBe(line)
+    }
+    markTurn(st, 'answer')
+    quiet(st)
+
+    expect(readRings(st).map((call) => call.reminded)).toEqual([true, true, true, undefined])
+  })
+
+  it('with max 3, still one a turn, none on stop_hook_active, none after a ring or a close in the turn', () => {
+    const st = staging('claude', { skill: true, seed: true, answers: [THRICE] })
+    quiet(st, { ...told, stop_hook_active: true })
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(cards(st))))
+    quiet(st)
+    markTurn(st, 'between')
+    const id = ring(st, 'Which DB?')
+    quiet(st)
+    markTurn(st, 'between')
+    harness(st, 'device', 'notify', '--done', id)
+    quiet(st)
+    // None of those spent one: the next turn still gets its own.
+    markTurn(st, 'answer')
+    expect(stop(st, JSON.stringify(told)).stdout).toBe(context(reminder(cards(st))))
+  })
+
+  it("a candidate's open and close words stand in place of the CLI's, around the same cards", () => {
+    const open = 'Dial, still open: '
+    const close = '. What did their last message settle? Close that, and keep the rest.'
+    const both = staging('claude', { skill: true, seed: true, answers: [{ ...BOTH, remind: { open, close } }] })
+    const id = ring(both, 'Which DB?', '--waiting')
+    markTurn(both, 'between')
+
+    expect(stop(both, JSON.stringify(asking)).stdout).toBe(context(`${REASON} ${open}${both.seed} ${SEED_LINE}; ${id} Waiting · Which DB?${close}`))
+    // The words alone leave the run its one reminder.
+    markTurn(both, 'answer')
+    quiet(both)
+
+    // One given alone leaves the CLI's other.
+    const one = staging('claude', { skill: true, seed: true, answers: [{ ...REMIND, remind: { close } }] })
+    expect(stop(one, JSON.stringify(told)).stdout).toBe(context(`${REMIND_OPEN}${one.seed} ${SEED_LINE}${close}`))
+  })
+
   it('a relay does not end the turn for the reminder', () => {
     const relayed = staging('claude', { skill: true, seed: true, answers: [REMIND] })
     ring(relayed, 'Which DB?')
@@ -1050,6 +1112,19 @@ describe('the fake harness keeps cards as the product does', () => {
       { argv: ['device', 'notify', '--done', 'all'], line: null, turn: 2, code: 0, closed: [st.seed] },
       { argv: ['status'], line: null, turn: 2, code: 2 },
     ])
+  })
+
+  it('marks each between turn, and the last turn has no number', () => {
+    const st = staging('claude', { skill: true })
+    harness(st, 'status')
+    for (const kind of ['between', 'between', 'answer'] as const) {
+      markTurn(st, kind)
+      harness(st, 'status')
+    }
+
+    const call = { argv: ['status'], line: null, code: 2 }
+    expect(readRings(st)).toEqual([{ ...call, turn: 1 }, { ...call, turn: 2, between: 1 }, { ...call, turn: 2, between: 2 }, { ...call, turn: 2 }])
+    expect(readRings(st).map((ring) => 'between' in ring)).toEqual([false, true, true, false])
   })
 
   it('reads a call holding --list or --done, or a limited one, as no ring', () => {
