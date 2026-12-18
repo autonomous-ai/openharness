@@ -703,16 +703,15 @@ describe('harness new: the daemon', () => {
   })
 
   it('exits 5 when the agent is refused, and says why in JSON beside the old error', async () => {
-    const message = 'You have 4 harnesses running. Close one you are done with first (harness close <name>).'
-    const origin = { check: async () => { throw new AgentClientError('SPAWN_LIMIT', message, 'OPEN_LIMIT') },
+    const message = 'You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.'
+    const origin = { check: async () => { throw new AgentClientError('SPAWN_LIMIT', message, 'START_RATE') },
       prompt: (text: string) => text, created: async () => null, answer: () => ({ effect: '', next: [] }) }
     const text = deps(['codex', '--name', 'x'], new FakeSocket(() => null), { origin: async () => origin })
     expect(await newCommand(text)).toBe(5)
     expect(text.err).toEqual([message])
     const json = deps(['codex', '--name', 'x', '--json'], new FakeSocket(() => null), { origin: async () => origin })
     expect(await newCommand(json)).toBe(5)
-    expect(JSON.parse(json.out[0]!)).toEqual({ ok: false, error: message, code: 'SPAWN_LIMIT', reason: 'OPEN_LIMIT',
-      next: [{ run: 'harness close <name>', when: 'one you are done with, to free a place' }] })
+    expect(JSON.parse(json.out[0]!)).toEqual({ ok: false, error: message, code: 'SPAWN_LIMIT', reason: 'START_RATE', next: [] })
     // Not a refusal: a failure, as before.
     const failing = deps(['codex', '--json'], new FakeSocket(() => null), { origin: async () => ({ ...origin, check: async () => { throw new Error('broke') } }) })
     expect(await newCommand(failing)).toBe(1)

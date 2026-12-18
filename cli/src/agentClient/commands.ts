@@ -138,9 +138,16 @@ export const EXIT = { ok: 0, failed: 1, usage: 2, needsInput: 3, stopped: 4, ref
 export const REFUSED_CODES: ReadonlySet<string> = new Set(['SPAWN_LIMIT', 'TURNED_OFF', 'NOT_YOURS', 'TELL_OFF', 'NOT_RUNNING', 'REPLY_OFF',
   'BAD_TOKEN_FILE', 'NAME_TAKEN', 'ENGINE_NOT_READY'])
 
-/** What a refused caller may do instead: close one of its own when it is at its limit; otherwise the message says. */
+/** How this caller starts a harness in a tab it names: a command, or an MCP tool call. */
+export const tabStep = (env: NodeJS.ProcessEnv): string =>
+  env[VIA_MCP_ENV] === '1' ? 'harness_start (tab: "<name>")' : 'harness new … --tab "<name>"'
+
+/** What a refused caller may do instead: make room in a full tab, or name another (#5656); otherwise the message says. */
 export function refusalNext(env: NodeJS.ProcessEnv, error: AgentClientError): NextStep[] {
-  return error.reason === 'OPEN_LIMIT' ? [{ run: step(env, 'close', '<name>'), when: 'one you are done with, to free a place' }] : []
+  return error.reason === 'TAB_FULL' ? [
+    { run: step(env, 'close', '<name>'), when: 'one in it you are done with' },
+    { run: tabStep(env), when: 'to start it in another tab' },
+  ] : []
 }
 
 /** A state as an agent reads it: one that waits on a question or a permission says who answers it. JSON keeps the word. */
@@ -999,7 +1006,7 @@ function machinesForContext(where: Where): NewMachine[] {
 }
 
 /** Where the caller is and what it may do (context.ts), from what `opened` read: this machine's live harnesses only,
- *  so it costs no other machine a question; `new` still counts the other machines' exactly. */
+ *  so it costs no other machine a question. No limit counts them (#5656). */
 function contextFor(s: Setup, o: Opened): Context {
   const live = new Set(o.frames.filter((f) => f.status === 'active').map((f) => memberKey(o.where.machineId, f.id)))
   const waiting = o.asked.filter((a) => a.state !== 'failed').map((a) => a.row)
@@ -1007,9 +1014,9 @@ function contextFor(s: Setup, o: Opened): Context {
   return buildContext({
     caller, orphan: o.orphan, machine: o.machine,
     signedIn: !!readAuthSession(), switchOn: startsOn(o.where.dataDir),
-    check: caller ? spawnCheck(caller, live, o.ledger, o.where.machineId, s.now(), waiting) : null,
+    check: caller ? spawnCheck(caller, o.ledger, s.now(), waiting) : null,
     count: caller ? spawnCount(caller, live, o.ledger, s.now(), waiting) : null,
-    limits: SPAWN_LIMITS, machines: machinesForContext(o.where), closeStep: step(s.env, 'close', '<name>'),
+    limits: SPAWN_LIMITS, machines: machinesForContext(o.where),
   })
 }
 
@@ -2114,7 +2121,7 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
       const open = o.caller ? contextFor(s, o).quota?.open ?? null : null
       s.out(flags.has('--json')
         ? JSON.stringify({ name, id: t.frame.id, closed: true, ...(kept ? {} : { conversationKept: false }), effect, next: [], ...(open === null ? {} : { open }) })
-        : [`${name} on ${t.machine}: closed. ${effect}`, open === null ? null : `Next: nothing; you have ${open} open of ${SPAWN_LIMITS.livePerHarness}.`].filter(Boolean).join('\n'))
+        : [`${name} on ${t.machine}: closed. ${effect}`, open === null ? null : `Next: nothing; you have ${open} open.`].filter(Boolean).join('\n'))
       return EXIT.ok
     } finally { if (t?.remote) t.daemon.close(); o.daemon.close() }
   })
@@ -2182,12 +2189,11 @@ export function deleteCommand(argv: readonly string[], deps: ClientDeps = {}): P
 /**
  * Limits on starting harnesses (the design's "Limits"): runaway spawning is the risk, and every harness started is
  * the person's tokens. One level down (owner, October 12: "be very careful about when to start a new agent so we don't
- * waste user token"): a harness another agent started does its work itself. That, the forty a computer and the starts
- * in ten minutes are what stop a runaway. Eight at once for one agent (owner, November 11, of the four set a month
- * before: "that was too long. let's update it"): with four, one agent could not hand a night's packages to a builder
- * each. It was four from October 12, and eight before.
+ * waste user token"): a harness another agent started does its work itself. That and the starts in ten minutes are
+ * what stop a runaway. How many run is not counted, per agent or per computer (Ken, 2026-12-18, #5656): an agent was
+ * refused at eight, long before its tab was full.
  */
-export const SPAWN_LIMITS = { livePerHarness: 8, livePerMachine: 40, depth: 1, perWindow: 20, windowMs: 10 * 60_000 } as const
+export const SPAWN_LIMITS = { depth: 1, perWindow: 20, windowMs: 10 * 60_000 } as const
 
 /** Said to a harness another agent started when it runs `harness new`. */
 export const DEPTH_REFUSAL = 'A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what else is needed.'
@@ -2195,12 +2201,12 @@ export const DEPTH_REFUSAL = 'A harness another agent started may not start harn
 /** How long a harness the caller started by a name stops it starting another by that name: a retry, not new work. */
 export const DUPLICATE_WITHIN_MS = 10 * 60_000
 
-/** A harness by machine and id, as the limits count the live ones. */
+/** A harness by machine and id. */
 const memberKey = (machineId: string, agentId: string): string => `${machineId}/${agentId}`
 
 /**
- * What the limits count for [caller]: its live harnesses, and those asked for and not started yet ([waiting]), its
- * starts in the window, and its depth.
+ * What `whoami` counts for [caller]: its harnesses in [live] and those asked for and not started yet ([waiting]), its
+ * starts in the window, and its depth. The limits read the last two.
  */
 export function spawnCount(caller: Caller, live: ReadonlySet<string>, ledger: Ledger, now: number, waiting: readonly Pending[] = []): SpawnCount {
   const mine = ledger.childrenOf(caller)
@@ -2214,22 +2220,12 @@ export function spawnCount(caller: Caller, live: ReadonlySet<string>, ledger: Le
   }
 }
 
-/**
- * Which limit refuses [caller] another harness now, and what it is told, or null. [live] holds the live harnesses the
- * limits count: this machine's, and the caller's on the other machines it reached.
- */
-export function spawnCheck(caller: Caller, live: ReadonlySet<string>, ledger: Ledger, localMachineId: string, now: number, waiting: readonly Pending[] = []): { reason: SpawnReason; message: string } | null {
-  const count = spawnCount(caller, live, ledger, now, waiting)
+/** Which limit refuses [caller] another harness now, and what it is told, or null. */
+export function spawnCheck(caller: Caller, ledger: Ledger, now: number, waiting: readonly Pending[] = []): { reason: SpawnReason; message: string } | null {
+  // Harnesses asked for and not started yet ([waiting]) count as started: each starts by itself once its engine is
+  // installed, and an agent asking for more meanwhile would otherwise pass the rate until they all started at once.
+  const count = spawnCount(caller, new Set(), ledger, now, waiting)
   if (count.depth >= SPAWN_LIMITS.depth) return { reason: 'DEPTH', message: DEPTH_REFUSAL }
-  // Harnesses asked for and not started yet ([waiting]) count as running: each starts by itself once its engine is
-  // installed, and an agent asking for more meanwhile would otherwise pass every limit until they all started at once.
-  if (count.open >= SPAWN_LIMITS.livePerHarness) {
-    return { reason: 'OPEN_LIMIT', message: `You have ${count.open} harnesses running${waiting.length ? ' or starting' : ''}. Close one you are done with first (harness close <name>).` }
-  }
-  const machineWide = new Set(ledger.all().filter((row) => row.child.machineId === localMachineId && live.has(memberKey(localMachineId, row.child.agentId))).map((row) => row.child.agentId))
-  if (machineWide.size + waiting.filter((row) => row.creation.machineId === localMachineId).length >= SPAWN_LIMITS.livePerMachine) {
-    return { reason: 'MACHINE_LIMIT', message: `Agents have ${machineWide.size} harnesses running on this machine, the most allowed. Close some first.` }
-  }
   if (count.starts >= SPAWN_LIMITS.perWindow) {
     return { reason: 'START_RATE', message: `You started ${SPAWN_LIMITS.perWindow} harnesses in 10 minutes. Wait, or work with the ones you have.` }
   }
@@ -2237,18 +2233,17 @@ export function spawnCheck(caller: Caller, live: ReadonlySet<string>, ledger: Le
 }
 
 /** Why [caller] may not start another harness now, or null: `spawnCheck`'s message. */
-export function spawnRefusal(caller: Caller, live: ReadonlySet<string>, ledger: Ledger, localMachineId: string, now: number, waiting: readonly Pending[] = []): string | null {
-  return spawnCheck(caller, live, ledger, localMachineId, now, waiting)?.message ?? null
+export function spawnRefusal(caller: Caller, ledger: Ledger, now: number, waiting: readonly Pending[] = []): string | null {
+  return spawnCheck(caller, ledger, now, waiting)?.message ?? null
 }
 
-/** How long a harness started on another machine counts toward the limits when that machine cannot be asked. */
+/** How long a harness started on another machine is taken as running when that machine cannot be asked. */
 const UNREACHABLE_LIVE_MS = 24 * 60 * 60_000
 
 /**
- * The live harnesses the limits count: this machine's, and those the caller started on other machines, asked of
- * each (a harness closed there frees its place: counted for a day whatever became of it, eight of them on another
- * machine refused every start for that day, and `close` did not help; the review of #1180). A machine that cannot be
- * asked has its last day's starts counted.
+ * The harnesses that run now, for `existing` to tell a retry from new work: this machine's, and those the caller started
+ * on other machines, asked of each. A machine that cannot be asked has its last day's starts taken as running: a retry
+ * is then told so, not given a second harness for the same work.
  */
 async function liveFor(s: Setup, o: Opened, caller: Caller): Promise<Set<string>> {
   const live = new Set(o.frames.filter((f) => f.status === 'active').map((f) => memberKey(o.where.machineId, f.id)))
@@ -2318,8 +2313,7 @@ export async function agentOrigin(deps: ClientDeps = {}, record: Rpc = messagesR
     // A harness in a pane here: the new one is opened beside it in the windows. An agent outside Harness has no pane.
     ...(caller.outside ? {} : { parentAgentId: caller.agentId }),
     check: async () => {
-      const refusal = spawnCheck(caller, await liveFor(s, o, caller), o.ledger, o.where.machineId, s.now(),
-        o.asked.filter((a) => a.state !== 'failed').map((a) => a.row))
+      const refusal = spawnCheck(caller, o.ledger, s.now(), o.asked.filter((a) => a.state !== 'failed').map((a) => a.row))
       if (refusal) throw new AgentClientError('SPAWN_LIMIT', refusal.message, refusal.reason)
     },
     existing: async (name, asking) => {

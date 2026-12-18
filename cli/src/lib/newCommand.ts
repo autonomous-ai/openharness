@@ -592,9 +592,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     // An agent never starts a program's harness, even holding its token: the token is the program's.
     if (program && origin) throw new AgentClientError('NOT_YOURS', 'A program-owned harness is its program\'s alone: an agent may not start one, even with its token.')
     // A terminal is the person's: `ps`, `show`, `wait` and `close` never list one (agentClient/model.ts `isAgent`). An
-    // agent that started one was told "Read it: harness show vt1", then "No harness named vt1", could not close it, and
-    // had it count toward its eight for as long as it stayed open; its task would be typed into a shell, header and all
-    // (the released CLI 0.3.76 on a Mac, 2026-10-12).
+    // agent that started one was told "Read it: harness show vt1", then "No harness named vt1", and could not close it;
+    // its task would be typed into a shell, header and all (the released CLI 0.3.76 on a Mac, 2026-10-12).
     if (origin && args.agent === 'terminal') {
       throw new Error('An agent cannot start a terminal: it could not read it, wait for it or close it afterwards. '
         + 'Run the command in your own shell, or start an agent for the work (harness new codex <project> -- <task>). Nothing was started.')

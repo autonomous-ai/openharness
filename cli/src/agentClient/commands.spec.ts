@@ -122,7 +122,7 @@ describe('harness ps', () => {
     started(h.ledger, 'lead', 'kid')
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
     const text = h.out.join('\n')
-    expect(text).toMatch(/^You: Claude Code "lead" \(lead\), inside Harness, on studio\.\nCan start harnesses: yes\.\nYours: 1 open of 8 · 1 of 20 starts in the last 10 minutes\nNAME +AGENT +STATE +STARTED BY +ACTIVE +FOLDER/)
+    expect(text).toMatch(/^You: Claude Code "lead" \(lead\), inside Harness, on studio\.\nCan start harnesses: yes\.\nYours: 1 open · 1 of 20 starts in the last 10 minutes\nNAME +AGENT +STATE +STARTED BY +ACTIVE +FOLDER/)
     expect(text).toMatch(/kid +Codex +working +you +1m +\/work\/kid \(main\)\n  kid recap/)
     expect(text).toMatch(/lead +Claude Code +idle +person \(you\)/)
     expect(text).not.toContain('sh ')
@@ -1090,16 +1090,9 @@ describe('refusals and the person', () => {
     expect(refusalNext({ HARNESS_VIA_MCP: '1' }, full)[1]).toEqual({ run: 'harness_start (tab: "<name>")', when: 'to start it in another tab' })
   })
 
-  it('refuses a start over the open limit with its reason, the switch off and an orphan with theirs', async () => {
+  it('refuses a start with the switch off, and an orphan\'s, each with its reason', async () => {
     const d = new FakeDaemon()
-    const kids = Array.from({ length: SPAWN_LIMITS.livePerHarness }, (_, i) => `k${i}`)
-    d.frames = [frame('lead', { engine: 'claude' }), ...kids.map((id) => frame(id))]
-    const h = harness(d)
-    for (const kid of kids) started(h.ledger, 'lead', kid)
-    const full = await (await agentOrigin(h.deps))!.check().catch((e) => e)
-    expect(full).toBeInstanceOf(AgentClientError)
-    expect([full.code, full.reason]).toEqual(['SPAWN_LIMIT', 'OPEN_LIMIT'])
-    expect(refusalNext({}, full)).toEqual([{ run: 'harness close <name>', when: 'one you are done with, to free a place' }])
+    d.frames = [frame('lead', { engine: 'claude' })]
     setAgentSettingsForTest(dir, { agentsStartAgents: false })
     const off = await (await agentOrigin(harness(d).deps))!.check().catch((e) => e)
     expect([off.code, off.reason]).toEqual(['TURNED_OFF', 'SWITCH_OFF'])
@@ -1334,7 +1327,7 @@ describe('harness close', () => {
     const h = harness(d)
     started(h.ledger, 'lead', 'kid')
     expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
-    expect(h.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open of 8.'])
+    expect(h.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open.'])
     expect(d.requests.at(-1)).toMatchObject({ type: 'agent_close', payload: { agentId: 'kid', sessionId: 's-kid', mode: 'idle' } })
     const now = harness(d)
     expect(await closeCommand(['kid', '--now', '--json'], now.deps)).toBe(EXIT.ok)
@@ -1349,7 +1342,7 @@ describe('harness close', () => {
     started(h.ledger, 'lead', 'kid')
     started(h.ledger, 'lead', 'other')
     expect(await closeCommand(['kid'], h.deps)).toBe(EXIT.ok)
-    expect(h.out.join('\n')).toBe('kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open of 8.')
+    expect(h.out.join('\n')).toBe('kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 1 open.')
     const json = harness(d)
     expect(await closeCommand(['other', '--json'], json.deps)).toBe(EXIT.ok)
     expect(JSON.parse(json.out[0])).toEqual({ name: 'other', id: 'other', closed: true, effect: 'Its conversation is kept; the person can resume it.', next: [], open: 1 })
@@ -1434,7 +1427,7 @@ describe('harness close', () => {
     const h = harness(d)
     started(h.ledger, 'lead', 'kid')
     expect(await closeCommand(['kid', '--now'], h.deps)).toBe(EXIT.ok)
-    expect(h.out).toEqual(['kid on studio: closed. It had not started a conversation, so none was kept.\nNext: nothing; you have 0 open of 8.'])
+    expect(h.out).toEqual(['kid on studio: closed. It had not started a conversation, so none was kept.\nNext: nothing; you have 0 open.'])
     expect(await closeCommand(['kid', '--now', '--json'], h.deps)).toBe(EXIT.ok)
     expect(JSON.parse(h.out[1])).toEqual({ name: 'kid', id: 'kid', closed: true, conversationKept: false, effect: 'It had not started a conversation, so none was kept.', next: [], open: 0 })
     expect(await closeCommand(['kid', '--now'], h.deps)).toBe(EXIT.failed)
@@ -1455,7 +1448,7 @@ describe('harness close', () => {
     expect(readFileSync(ledgerPath(dir), 'utf8').trim().split('\n')).toHaveLength(2)
     const unwritable = harness(d, { ledger: (data) => Object.assign(new Ledger(ledgerPath(data)), { append: () => { throw new Error('read-only') } }) })
     expect(await closeCommand(['kid'], unwritable.deps)).toBe(EXIT.ok)
-    expect(unwritable.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open of 8.'])
+    expect(unwritable.out).toEqual(['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open.'])
   })
 
   it('refuses one that still runs background commands, and sends no close', async () => {
@@ -1493,7 +1486,7 @@ describe('harness close', () => {
     }
     for (const count of [0, undefined]) {
       counting(d, [count])
-      expect(await closes()).toEqual({ code: EXIT.ok, out: ['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open of 8.'], err: [] })
+      expect(await closes()).toEqual({ code: EXIT.ok, out: ['kid on studio: closed. Its conversation is kept; the person can resume it.\nNext: nothing; you have 0 open.'], err: [] })
       expect(modes()).toEqual(['inspect', 'idle'])
     }
     d.extra.agent_close = (p) => (p.mode === 'inspect' ? { activity: 'working' } : { error: 'SESSION_NOT_IDLE', activity: 'working' })
@@ -1832,48 +1825,31 @@ describe('harness new, run by an agent', () => {
     expect(h.ledger.childrenOf({ machineId: 'm', agentId: 'lead' }).map((r) => r.child.agentId)).toEqual(['far', 'far2'])
   })
 
-  it('refuses past the limits: depth, live harnesses per harness and per machine, and starts in ten minutes', () => {
+  it('refuses past the limits: depth, and starts in ten minutes', () => {
     const l = new Ledger(ledgerPath(dir))
     const lead = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
-    const live = new Set(['m/lead'])
-    expect(spawnRefusal(lead, live, l, 'm', NOW)).toBeNull()
+    expect(spawnRefusal(lead, l, NOW)).toBeNull()
     l.append({ at: NOW, depth: SPAWN_LIMITS.depth, by: { ...lead, agentId: 'up' }, child: { machineId: 'm', agentId: 'deep', name: 'deep' } })
-    expect(spawnRefusal({ ...lead, agentId: 'deep' }, live, l, 'm', NOW)).toBe(DEPTH_REFUSAL)
-    for (let i = 0; i < SPAWN_LIMITS.livePerHarness - 1; i++) {
-      started(l, 'lead', `k${i}`, 'm', NOW - 3_600_000)
-      live.add(`m/k${i}`)
-    }
-    started(l, 'lead', 'far', 'mini', NOW - 3_600_000)
-    expect(spawnRefusal(lead, live, l, 'm', NOW)).toBeNull()
-    live.add('mini/far')
-    expect(spawnRefusal(lead, live, l, 'm', NOW)).toBe('You have 8 harnesses running. Close one you are done with first (harness close <name>).')
-    const crowd = new Ledger(ledgerPath(mkdtempSync(join(dir, 'crowd-'))))
-    const busy = new Set<string>()
-    for (let i = 0; i < SPAWN_LIMITS.livePerMachine; i++) {
-      crowd.append({ at: 0, depth: 1, by: { ...lead, agentId: `p${i}` }, child: { machineId: 'm', agentId: `c${i}`, name: `c${i}` } })
-      busy.add(`m/c${i}`)
-    }
-    expect(spawnRefusal(lead, busy, crowd, 'm', NOW)).toMatch(/^Agents have 40 harnesses running on this machine/)
-    const quick = new Ledger(ledgerPath(mkdtempSync(join(dir, 'quick-'))))
-    for (let i = 0; i < SPAWN_LIMITS.perWindow; i++) started(quick, 'lead', `q${i}`, 'm', NOW - 60_000)
-    expect(spawnRefusal(lead, new Set(), quick, 'm', NOW)).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
+    expect(spawnRefusal({ ...lead, agentId: 'deep' }, l, NOW)).toBe(DEPTH_REFUSAL)
+    for (let i = 0; i < SPAWN_LIMITS.perWindow - 1; i++) started(l, 'lead', `q${i}`, 'm', NOW - 60_000)
+    expect(spawnRefusal(lead, l, NOW)).toBeNull()
+    started(l, 'lead', 'last', 'm', NOW - 60_000)
+    expect(spawnRefusal(lead, l, NOW)).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
   })
 
-  it('keeps a harness another agent started from starting more: eight of its own at most, one level down', () => {
+  it('keeps a harness another agent started from starting more: one level down', () => {
     // Owner, October 12: "be very careful about when to start a new agent so we don't waste user token". Two levels went
-    // then: a harness an agent started could start more, and each of those spent the person's tokens. Eight at once came
-    // back on November 11 (four in between): one level down and forty a computer are what stop a runaway.
-    expect(SPAWN_LIMITS).toMatchObject({ livePerHarness: 8, depth: 1, livePerMachine: 40, perWindow: 20 })
+    // then: a harness an agent started could start more, and each of those spent the person's tokens.
     const l = new Ledger(ledgerPath(dir))
     const kid = { machineId: 'm', agentId: 'kid', name: 'kid', engine: 'codex' }
     // The person's harness: no line, no parent.
-    expect(spawnRefusal(kid, new Set(), l, 'm', NOW)).toBeNull()
+    expect(spawnRefusal(kid, l, NOW)).toBeNull()
     // Its record says another agent started it.
     started(l, 'lead', 'kid')
-    expect(spawnRefusal(kid, new Set(), l, 'm', NOW)).toBe('A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what else is needed.')
+    expect(spawnRefusal(kid, l, NOW)).toBe('A harness another agent started may not start harnesses itself. Do the work yourself, or say in your answer what else is needed.')
     // The record lost its line, but the core's row names its starter.
     const lost = new Ledger(ledgerPath(mkdtempSync(join(dir, 'lost-'))))
-    expect(spawnRefusal({ ...kid, startedByAgent: true }, new Set(), lost, 'm', NOW)).toBe(DEPTH_REFUSAL)
+    expect(spawnRefusal({ ...kid, startedByAgent: true }, lost, NOW)).toBe(DEPTH_REFUSAL)
   })
 
   it('refuses a harness another agent started, from its pane, before anything is asked', async () => {
@@ -1890,50 +1866,38 @@ describe('harness new, run by an agent', () => {
     await expect((await agentOrigin(harness(d, { pane: '%far' }).deps))!.check()).rejects.toThrow(DEPTH_REFUSAL)
   })
 
-  it('counts harnesses asked for and still installing as running, toward every limit', () => {
+  it('counts harnesses asked for and still installing as started, toward the rate', () => {
     // Each starts by itself once its engine is installed: asked for meanwhile, they passed every limit and started at once.
     const lead = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
-    const waiting = (n: number, machineId = 'm', at = NOW) => Array.from({ length: n }, (_, i) => ({ at, depth: 1, by: lead,
-      creation: { machineId, creationId: `w${i}`, name: `w${i}`, engine: 'codex' } }))
-    const empty = new Ledger(ledgerPath(mkdtempSync(join(dir, 'waiting-'))))
-    expect(spawnRefusal(lead, new Set(), empty, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness - 1))).toBeNull()
-    expect(spawnRefusal(lead, new Set(), empty, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness)))
-      .toBe('You have 8 harnesses running or starting. Close one you are done with first (harness close <name>).')
-    const crowd = new Ledger(ledgerPath(mkdtempSync(join(dir, 'crowd-waiting-'))))
-    const busy = new Set<string>()
-    for (let i = 0; i < SPAWN_LIMITS.livePerMachine - 1; i++) {
-      crowd.append({ at: 0, depth: 1, by: { ...lead, agentId: `p${i}` }, child: { machineId: 'm', agentId: `c${i}`, name: `c${i}` } })
-      busy.add(`m/c${i}`)
-    }
-    expect(spawnRefusal(lead, busy, crowd, 'm', NOW, waiting(1, 'mini'))).toBeNull()
-    expect(spawnRefusal(lead, busy, crowd, 'm', NOW, waiting(1))).toMatch(/^Agents have 39 harnesses running on this machine/)
+    const waiting = (at = NOW) => Array.from({ length: 7 }, (_, i) => ({ at, depth: 1, by: lead,
+      creation: { machineId: 'm', creationId: `w${i}`, name: `w${i}`, engine: 'codex' } }))
     const quick = new Ledger(ledgerPath(mkdtempSync(join(dir, 'quick-waiting-'))))
-    for (let i = 0; i < SPAWN_LIMITS.perWindow - SPAWN_LIMITS.livePerHarness + 1; i++) started(quick, 'lead', `q${i}`, 'm', NOW - 60_000)
-    expect(spawnRefusal(lead, new Set(), quick, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness - 1))).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
-    expect(spawnRefusal(lead, new Set(), quick, 'm', NOW, waiting(SPAWN_LIMITS.livePerHarness - 1, 'm', NOW - 11 * 60_000))).toBeNull()
+    for (let i = 0; i < SPAWN_LIMITS.perWindow - 7; i++) started(quick, 'lead', `q${i}`, 'm', NOW - 60_000)
+    expect(spawnRefusal(lead, quick, NOW)).toBeNull()
+    expect(spawnRefusal(lead, quick, NOW, waiting())).toBe('You started 20 harnesses in 10 minutes. Wait, or work with the ones you have.')
+    expect(spawnRefusal(lead, quick, NOW, waiting(NOW - 11 * 60_000))).toBeNull()
   })
 
-  it('counts what it started on other machines as those machines say, and a day of them when one cannot be asked', async () => {
+  it('takes one it started on another machine as that machine says, and as running when it cannot be asked', async () => {
     const d = new FakeDaemon()
     d.frames = [frame('lead')]
     const mini = new FakeDaemon('mini')
-    // Seven closed on mini: they free their places.
-    mini.frames = [frame('alive'), ...Array.from({ length: 7 }, (_, i) => frame(`gone${i}`, { status: 'stopped' }))]
+    mini.frames = [frame('alive'), frame('gone', { status: 'stopped' })]
     const h = harness(d, { others: { mini } })
     started(h.ledger, 'lead', 'alive', 'mini')
-    for (let i = 0; i < 7; i++) started(h.ledger, 'lead', `gone${i}`, 'mini')
-    await expect((await agentOrigin(h.deps))!.check()).resolves.toBeUndefined()
+    started(h.ledger, 'lead', 'gone', 'mini')
+    started(h.ledger, 'lead', 'far', 'offline')
+    const origin = (await agentOrigin(h.deps))!
+    expect(await origin.existing!('alive', { machineId: 'mini', engine: 'codex' })).toMatchObject({ machineId: 'mini', agentId: 'alive', state: 'running' })
     expect(mini.closed).toBe(true)
-    // An old one is not asked about.
-    started(h.ledger, 'lead', 'ancient', 'away', NOW - 8 * 24 * 3_600_000)
-    // A machine that cannot be asked: its last day's starts count.
-    for (let i = 0; i < 8; i++) started(h.ledger, 'lead', `x${i}`, 'offline', NOW - 3_600_000)
-    await expect((await agentOrigin(h.deps))!.check()).rejects.toThrow(/You have 9 harnesses running/)
-    const later = harness(d, { others: { mini }, now: () => NOW + 2 * 86_400_000 })
-    await expect((await agentOrigin(later.deps))!.check()).resolves.toBeUndefined()
+    expect(await origin.existing!('gone', { machineId: 'mini', engine: 'codex' })).toBeNull()
+    // Asked again for one on a machine that cannot be asked: a second one would do the same work twice.
+    expect(await origin.existing!('far', { machineId: 'offline', engine: 'codex' })).toMatchObject({ machineId: 'offline', agentId: 'far', state: 'running' })
+    // An answer that is no list names nothing running, and does not fail the start.
     const odd = new FakeDaemon('mini')
     odd.extra.agents_list = () => ({ agents: 'nope' })
-    await expect((await agentOrigin(harness(d, { others: { mini: odd } }).deps))!.check()).rejects.toThrow(/You have 8 harnesses running/)
+    const unread = (await agentOrigin(harness(d, { others: { mini: odd } }).deps))!
+    expect(await unread.existing!('alive', { machineId: 'mini', engine: 'codex' })).toBeNull()
   })
 })
 
@@ -2376,21 +2340,20 @@ describe('a harness on another machine, named with --machine', () => {
 describe('spawnCheck and spawnCount', () => {
   const lead = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
 
-  it('counts what the limits count, and names the limit that refuses', () => {
+  it('counts what it has open, which refuses nothing, and names the depth that does', () => {
     const ledger = new Ledger(ledgerPath(dir))
-    const kids = Array.from({ length: SPAWN_LIMITS.livePerHarness }, (_, i) => `k${i}`)
+    const kids = Array.from({ length: 8 }, (_, i) => `k${i}`)
     for (const kid of kids) started(ledger, 'lead', kid)
     const live = new Set(kids.map(kid => `m/${kid}`))
     expect(spawnCount(lead, live, ledger, NOW)).toEqual({ open: 8, starts: 8, depth: 0, oldestStartAt: NOW })
-    expect(spawnCheck(lead, live, ledger, 'm', NOW)).toEqual({ reason: 'OPEN_LIMIT', message: spawnRefusal(lead, live, ledger, 'm', NOW) })
-    expect(spawnCheck(lead, new Set(['m/k0']), ledger, 'm', NOW)).toBeNull()
-    expect(spawnCheck({ ...lead, startedByAgent: true }, new Set(), ledger, 'm', NOW)).toEqual({ reason: 'DEPTH', message: DEPTH_REFUSAL })
+    expect(spawnCheck(lead, ledger, NOW)).toBeNull()
+    expect(spawnCheck({ ...lead, startedByAgent: true }, ledger, NOW)).toEqual({ reason: 'DEPTH', message: DEPTH_REFUSAL })
   })
 
   it('names the start rate, and the oldest start in the window', () => {
     const ledger = new Ledger(ledgerPath(dir))
     for (let i = 0; i < SPAWN_LIMITS.perWindow; i++) started(ledger, 'lead', `k${i}`, 'm', NOW - 60_000 + i)
-    expect(spawnCheck(lead, new Set(), ledger, 'm', NOW)?.reason).toBe('START_RATE')
+    expect(spawnCheck(lead, ledger, NOW)?.reason).toBe('START_RATE')
     expect(spawnCount(lead, new Set(), ledger, NOW)).toMatchObject({ open: 0, starts: SPAWN_LIMITS.perWindow, oldestStartAt: NOW - 60_000 })
   })
 })
@@ -2419,7 +2382,7 @@ describe('harness whoami', () => {
     expect(h.out.join('\n')).toBe([
       'You: Claude Code "lead" (lead), inside Harness, on studio.',
       'Can start harnesses: yes.',
-      'Yours: 1 open of 8 · 1 of 20 starts in the last 10 minutes · other machines: office (running), box (offline)',
+      'Yours: 1 open · 1 of 20 starts in the last 10 minutes · other machines: office (running), box (offline)',
     ].join('\n'))
     expect(d.closed).toBe(true)
     // The list the daemon keeps, never the backend: a request left open held the process for 10 to 35 s (review).

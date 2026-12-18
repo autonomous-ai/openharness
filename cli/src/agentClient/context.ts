@@ -8,9 +8,9 @@ import { engineName } from '../messages/model.js'
 import type { Caller } from './model.js'
 
 /** Which limit refuses a start (commands.ts `spawnCheck`). */
-export type SpawnReason = 'DEPTH' | 'OPEN_LIMIT' | 'MACHINE_LIMIT' | 'START_RATE'
+export type SpawnReason = 'DEPTH' | 'START_RATE'
 
-/** What the limits count for one caller: its open harnesses, its starts in the window, its depth. */
+/** One caller's counts: its open harnesses, its starts in the window, its depth. */
 export interface SpawnCount { open: number; starts: number; depth: number; oldestStartAt: number | null }
 
 export type CanStartReason = 'SIGNED_OUT' | 'SWITCH_OFF' | 'ORPHAN' | SpawnReason
@@ -26,18 +26,16 @@ export interface ContextInput {
   switchOn: boolean
   check: { reason: SpawnReason; message: string } | null
   count: SpawnCount | null
-  limits: { livePerHarness: number; perWindow: number; windowMs: number; depth: number }
+  limits: { perWindow: number; windowMs: number; depth: number }
   /** The account's machines, this one included (marked `current`); empty when they could not be read. */
   machines: readonly NewMachine[]
-  /** How this caller closes one of its harnesses: a command, or an MCP tool call. */
-  closeStep: string
 }
 
 export interface Context {
   caller: { kind: 'agent' | 'person'; agent: string | null; name: string | null; id: string | null; inside: boolean; machine: string }
   /** Null for the person: they are never refused. */
   canStart: { ok: boolean; reason: CanStartReason | null; message: string; fix: string | null; fixBy: 'person' | 'you' | null } | null
-  quota: { open: number; maxOpen: number; starts: number; maxStarts: number; windowMinutes: number; depth: number; maxDepth: number; nextStartAt: string | null } | null
+  quota: { open: number; starts: number; maxStarts: number; windowMinutes: number; depth: number; maxDepth: number; nextStartAt: string | null } | null
   machines: Array<{ name: string; state: string }>
 }
 
@@ -65,7 +63,7 @@ export function buildContext(i: ContextInput): Context {
   if (!agent) return { caller, canStart: null, quota: null, machines }
   const minutes = Math.round(i.limits.windowMs / 60_000)
   const quota = i.caller && i.count ? {
-    open: i.count.open, maxOpen: i.limits.livePerHarness, starts: i.count.starts, maxStarts: i.limits.perWindow,
+    open: i.count.open, starts: i.count.starts, maxStarts: i.limits.perWindow,
     windowMinutes: minutes, depth: i.count.depth, maxDepth: i.limits.depth,
     nextStartAt: i.count.starts >= i.limits.perWindow && i.count.oldestStartAt !== null ? new Date(i.count.oldestStartAt + i.limits.windowMs).toISOString() : null,
   } : null
@@ -77,8 +75,6 @@ export function buildContext(i: ContextInput): Context {
     : !i.signedIn ? no('SIGNED_OUT', 'This computer is signed out of Harness, and starting is the account\'s choice.', `harness login, then ${TURN_ON}`, 'person')
     : !i.switchOn ? no('SWITCH_OFF', 'The person has not turned on "Agents can start other agents".', TURN_ON_ONCE_ASKED, 'person')
     : i.check?.reason === 'DEPTH' ? no('DEPTH', 'An agent started you, and only one level is allowed. Do the work yourself, or say in your answer what else is needed.')
-    : i.check?.reason === 'OPEN_LIMIT' ? no('OPEN_LIMIT', `You have ${quota?.open ?? i.limits.livePerHarness} open, the most.`, i.closeStep, 'you')
-    : i.check?.reason === 'MACHINE_LIMIT' ? no('MACHINE_LIMIT', i.check.message)
     : i.check?.reason === 'START_RATE' ? no('START_RATE', `${i.limits.perWindow} starts in ${minutes} minutes.`, null, 'you')
     : { ok: true, reason: null, message: '', fix: null, fixBy: null }
   return { caller, canStart, quota, machines }
@@ -96,8 +92,7 @@ export function formatContext(c: Context): string {
   const s = c.canStart
   // The switch is the person's yes: the agent asks them with its own tool for it, and runs the command only after it
   // (settings.ts). Signing in is theirs alone: a code on their phone.
-  const asking = s.fixBy === 'you' ? 'To free a place'
-    : s.reason === 'SWITCH_OFF' ? 'Ask them, with your tool for asking them (Claude Code: AskUserQuestion; Codex: request_user_input) or in your reply; only after their yes, run'
+  const asking = s.reason === 'SWITCH_OFF' ? 'Ask them, with your tool for asking them (Claude Code: AskUserQuestion; Codex: request_user_input) or in your reply; only after their yes, run'
     : 'Ask the person to run, in their own terminal'
   const can = s.ok ? 'Can start harnesses: yes.'
     : s.reason === 'START_RATE' && c.quota?.nextStartAt ? `Can start harnesses: not until ${hhmm(c.quota.nextStartAt)} (${s.message.replace(/\.$/, '')}).`
@@ -106,5 +101,5 @@ export function formatContext(c: Context): string {
   const shown = c.machines.slice(0, MACHINES_SHOWN).map((m) => `${oneLine(m.name, 24)} (${m.state})`)
   const more = c.machines.length > MACHINES_SHOWN ? [`+${c.machines.length - MACHINES_SHOWN} more`] : []
   const others = shown.length ? ` · other machines: ${[...shown, ...more].join(', ')}` : ''
-  return [who, can, `Yours: ${c.quota.open} open of ${c.quota.maxOpen} · ${c.quota.starts} of ${c.quota.maxStarts} starts in the last ${c.quota.windowMinutes} minutes${others}`].join('\n')
+  return [who, can, `Yours: ${c.quota.open} open · ${c.quota.starts} of ${c.quota.maxStarts} starts in the last ${c.quota.windowMinutes} minutes${others}`].join('\n')
 }
