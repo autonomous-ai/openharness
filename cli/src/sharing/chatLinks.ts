@@ -24,9 +24,6 @@ const retryIn = (tries: number) => Math.min(1000 * 2 ** tries, 30_000)
 /** The daemon's code for a refusal is a fixed word; anything else is UNKNOWN, so none of its words reach the log. */
 const codeOf = (error: unknown) => typeof error === 'string' && /^[A-Z_]{1,32}$/.test(error) ? error : 'UNKNOWN'
 
-/** Share's measures, and Chat's own: a watch refused, by its code alone. */
-export type ChatMeasure = ShareMeasure | `chat_watch_refused ${string}`
-
 /** The daemon cannot be asked now: the guest is told its Chat is unavailable. Its words never name the data folder. */
 export class ChatUnavailable extends Error {}
 
@@ -41,7 +38,7 @@ export interface ChatRequests {
 export interface ChatLinksDeps {
   connect(handlers: ToolLinkHandlers): Promise<Conn>
   heard(agentId: string, type: string, payload: Payload): void
-  measure(name: ChatMeasure): void
+  measure(name: ShareMeasure): void
 }
 
 /** What a watch is told that moves a Chat (core/toolWatches.ts): names and states only, never what the agent wrote. A

@@ -26,8 +26,8 @@ export type ShareMeasure = 'write_stream_opened' | 'guest_takeover' | 'input_ref
   | 'input_refused_frame' | 'revoke_closed_control'
   | 'write_granted_told' | `tool_link_failed ${string}` | 'tool_link_lost'
   // A page of a shared agent's Chat served, a guest's message in it sent, or a Chat request refused (owner.ts `chatRead`,
-  // `chatSend`).
-  | 'share_chat_read' | 'share_chat_send' | 'share_chat_refused'
+  // `chatSend`); a chat line's watch the daemon refused, by its code alone (chatLinks.ts `refused`).
+  | 'share_chat_read' | 'share_chat_send' | 'share_chat_refused' | `chat_watch_refused ${string}`
 export type GuestControl = { connId: string; held: true } | { connId: string; held: false; end: ControlEnd; by?: string }
 export interface GuestStreamsDeps {
   connect(handlers: ToolLinkHandlers): Promise<Link>
