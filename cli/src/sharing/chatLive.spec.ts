@@ -17,6 +17,8 @@ class FakeLinks {
   asked: Payload[] = []
   /** When each request came, in the fake clock. */
   times: number[] = []
+  /** The time each request was given to answer in. */
+  within: Array<number | undefined> = []
   watched: string[] = []
   unwatched: string[] = []
   posted: Array<[string, Payload]> = []
@@ -28,9 +30,10 @@ class FakeLinks {
   private held: Array<() => void> | null = null
   constructor(readonly sessions: Record<string, FakeTurn[]>) {}
 
-  async request(type: string, payload: Payload): Promise<Payload> {
+  async request(type: string, payload: Payload, within?: number): Promise<Payload> {
     this.asked.push({ type, ...payload })
     this.times.push(Date.now())
+    this.within.push(within)
     this.outstanding++
     this.most = Math.max(this.most, this.outstanding)
     if (this.held) await new Promise<void>((resolve) => this.held!.push(resolve))
@@ -595,6 +598,38 @@ describe('following a shared agent live', () => {
     t.links.release()
     expect((await Promise.all(pages)).map(contents)).toEqual([1, 2, 3, 4, 5, 6].map((n) => of(`c${n}-1`)))
     expect(t.links.most).toBe(4)
+  })
+
+  it("counts a page's wait for a read slot in its deadline", async () => {
+    const sessions = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`s${n}`, turns(`c${n}-`, 1)]))
+    const t = setup(sessions, Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`a${n}`, `s${n}`])))
+    t.links.hold()
+    const pages = [1, 2, 3, 4].map((n) => t.chat.read(`g${n}`, `a${n}`, mark(`s${n}`, null)))
+    await settle()
+    const late = t.chat.read('g5', 'a5', mark('s5', null))
+    await vi.advanceTimersByTimeAsync(4_000)
+    t.links.release()
+    await Promise.all(pages)
+    expect(contents(await late)).toEqual(of('c5-1'))
+    expect(t.links.within).toEqual([10_000, 10_000, 10_000, 10_000, 6_000])
+  })
+
+  it('fails a page whose wait for a read slot outlasts its deadline, asking the daemon nothing', async () => {
+    const sessions = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`s${n}`, turns(`c${n}-`, 1)]))
+    const t = setup(sessions, Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`a${n}`, `s${n}`])))
+    t.links.hold()
+    const pages = [1, 2, 3, 4].map((n) => t.chat.read(`g${n}`, `a${n}`, mark(`s${n}`, null)))
+    await settle()
+    let failed: unknown
+    const late = t.chat.read('g5', 'a5', mark('s5', null)).catch((error: unknown) => { failed = error })
+    await vi.advanceTimersByTimeAsync(9_999)
+    expect(failed).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(failed).toBeInstanceOf(ChatUnavailable)
+    t.links.release()
+    await Promise.all([...pages, late])
+    expect(t.links.asked).toHaveLength(4)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('sends a message to the agent and says whether it went', async () => {

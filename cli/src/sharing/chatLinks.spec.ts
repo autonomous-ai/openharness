@@ -116,6 +116,21 @@ describe("Share's chat links", () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
+    it('gives up on a request after the time its caller has left, and its line closes', async () => {
+      vi.useFakeTimers()
+      const t = setup()
+      const page = t.chat.request('session_get', {}, 3_000)
+      const state = watching(page)
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(state.done).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(state.done).toBe(true)
+      await expect(page).rejects.toBeInstanceOf(ChatUnavailable)
+      expect(t.links[0].closed).toBe(1)
+      expect(vi.getTimerCount()).toBe(0)
+    })
+
     it('fails what waits on a line the daemon ended', async () => {
       const t = setup()
       const page = t.chat.request('session_get', {})

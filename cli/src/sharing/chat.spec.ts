@@ -16,11 +16,17 @@ interface FakeTurn { cursor: string | null; events: Raw[] }
  */
 class FakeDaemon implements ChatRequests {
   asked: Payload[] = []
+  /** The time each request was given to answer in. */
+  within: Array<number | undefined> = []
   clock = 0
+  /** The request, counted from 1, from which each fails as a lost line or a timeout does. */
+  failFrom = Infinity
   constructor(readonly sessions: Record<string, FakeTurn[]>, private readonly step = 0) {}
-  async request(type: string, payload: Payload): Promise<Payload> {
+  async request(type: string, payload: Payload, within?: number): Promise<Payload> {
     this.asked.push({ type, ...payload })
+    this.within.push(within)
     this.clock += this.step
+    if (this.asked.length >= this.failFrom) throw new ChatUnavailable('Harness did not answer in time.')
     const turns = this.sessions[payload.sessionId as string]
     if (!turns) return { error: 'NOT_FOUND' }
     const before = payload.before as string | undefined
@@ -145,6 +151,26 @@ describe('a shared agent\'s chat page', () => {
     const page = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', null), laterShown: false }, () => daemon.clock)
     expect(contents(page)).toEqual(of('c4', 'c5'))
     expect(page).toMatchObject({ before: 'c4', more: true })
+  })
+
+  it('gives each read only what is left of its deadline', async () => {
+    const daemon = new FakeDaemon({ s1: turns('c', 5) }, 3_000)
+    const page = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', null), laterShown: false }, () => daemon.clock)
+    expect(daemon.within).toEqual([10_000, 7_000, 4_000, 1_000])
+    expect(contents(page)).toEqual(of('c2', 'c3', 'c4', 'c5'))
+    expect(page).toMatchObject({ before: 'c2', more: true })
+  })
+
+  it('keeps the turns it has when a later read fails or runs out of time, and fails with none', async () => {
+    const daemon = new FakeDaemon({ s1: turns('c', 5) })
+    daemon.failFrom = 3
+    const page = await chatPage(daemon, { sessionId: 's1', mark: mark('s1', null), laterShown: false })
+    expect(contents(page)).toEqual(of('c4', 'c5'))
+    expect(page).toMatchObject({ before: 'c4', more: true })
+
+    daemon.asked = []
+    daemon.failFrom = 1
+    await expect(chatPage(daemon, { sessionId: 's1', mark: mark('s1', null), laterShown: false })).rejects.toBeInstanceOf(ChatUnavailable)
   })
 
   it('pages nothing from a cursor the transcript no longer holds, and fails when the history cannot be read', async () => {
