@@ -2586,10 +2586,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  still drops the row: that is left to the core's own read of its open question (#5687). */
   const askedStopped = new Map<string, boolean>()
   /** The agents whose turn runs as the core's cards come (toCable): from a working card not behind a failure told
-   *  ahead to that turn's done or failure, at most RANG_MAX, the oldest out first. Not `began`, set as the card's turn
-   *  in the agent's queue comes: behind the last turn's done, which waits on its token read (TOKENS_WAIT_MS) while a
-   *  dial wants stats, a dialog asked in a turn told started read as asked stopped, and its failure kept the row
-   *  through the next start (#5682). */
+   *  ahead to that turn's done or failure, or the agent's delete (a resumed one keeps its id), at most RANG_MAX, the
+   *  oldest out first. Not `began`, set as the card's turn in the agent's queue comes: behind the last turn's done,
+   *  which waits on its token read (TOKENS_WAIT_MS) while a dial wants stats, a dialog asked in a turn told started
+   *  read as asked stopped, and its failure kept the row through the next start (#5682). */
   const turnsRunning = new Set<string>()
   /** A question or dialog of that agent's is announced. One asked again, or after another, with no start between, is of
    *  the same stretch as that one, so the mark a failure set stays. Read from the turn the devices know runs
@@ -4983,7 +4983,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A tool card is a step for a `steps-v1` device and nothing for any other: the session drops it. A deleted agent's
     // failure leaves the round dial's drawer as an opened one does: kept, it came back at every attach until a tap on it.
     const gone = (frame as { type?: string; payload?: { agentId?: unknown; stoppedIn?: unknown } })
-    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); queuedOpen.delete(gone.payload.agentId); askedStopped.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
+    if (gone.type === 'agent_deleted' && typeof gone.payload?.agentId === 'string') { const deleted = gone.payload.agentId; rung((rings) => rings.left(deleted)); paneStopped(gone.payload.agentId, gone.payload.stoppedIn); turnEngines.delete(gone.payload.agentId); failureOpened(gone.payload.agentId); stoppedGone(gone.payload.agentId, 'place'); latestUpdate.delete(gone.payload.agentId); began.delete(gone.payload.agentId); clearRang(gone.payload.agentId); clearCard(gone.payload.agentId); clearNudged(gone.payload.agentId); ended.delete(gone.payload.agentId); endReplies(gone.payload.agentId, false); endNotice(gone.payload.agentId); questionsEnded(gone.payload.agentId, 'gone'); questionsOpen.delete(gone.payload.agentId); queuedOpen.delete(gone.payload.agentId); askedStopped.delete(gone.payload.agentId); startsBehind.delete(gone.payload.agentId); turnsRunning.delete(gone.payload.agentId); needs.paneClosed(gone.payload.agentId); quotaGone(gone.payload.agentId, 'deleted'); needsChanged() }
     const step = cableStepFor(frame as Parameters<typeof cableStepFor>[0])
     if (step) { inOrder(step.agentId, () => { void cable.turnStep(step.agentId, step.step) }); return }
     const event = cableEventFor(frame as Parameters<typeof cableEventFor>[0])
@@ -5010,8 +5010,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // A working card of a turn whose end was told is of a turn that is over: on the dials it would start it again.
       else if (behindEnd(event.agentId, 'working')) return
       if (event.kind === 'processing') markNewest(turnsRunning, event.agentId)
-      else if (event.kind !== 'summary') turnsRunning.delete(event.agentId)
     }
+    // Flagged `subagent` too: an agent's own turn ends so once its wait for sub-agents times out (lib/commander.ts).
+    if (event.kind === 'done' || event.kind === 'error') turnsRunning.delete(event.agentId)
     // A silent one (a sub-agent's, a restored recap) is not news of the agent itself.
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     // A turn that failed on its account's quota is its agent's Needs you row, in place of the failed-turn card on the dials
