@@ -639,9 +639,13 @@ describe('closing what a starter on another computer started (#5693)', () => {
     never.tick()!()
     await settle()
     expect(never.closeStarted).not.toHaveBeenCalled()
-    expect(lines(never.log)).toEqual(Array(2).fill(
-      '[agent-cleanup] could not close what 1 stopped starter started (the harness that started it on another computer was closed); the core did not say which harnesses live',
-    ))
+    expect(lines(never.log)).toEqual([
+      ...Array(2).fill(
+        '[agent-cleanup] could not close what 1 stopped starter started (the harness that started it on another computer was closed); the core did not say which harnesses live',
+      ),
+      // The first look the core can say at passes for the start's ask, as no connection did (#5711).
+      '[agent-cleanup] asked 1 other computer which starters stopped: 0 stopped',
+    ])
   })
 
   it('tries a close three times, then says it once', async () => {
