@@ -578,8 +578,16 @@ took control of this terminal`, or `Nobody controls this terminal` once the
 holder let go) and `Typing is paused. Tap here to take control.`, which a key
 typed or pressed on the key bar turns to `Keys are ignored — tap here to take
 control.` until the holder changes. A tap or ⏎ takes, and the line reads
-`Taking control…` until it has; arriving and a scroll never do. Neither grant has
-the mic, Chat UI, answer bands or any row that acts on the owner's harness.
+`Taking control…` until it has; arriving and a scroll never do. Both grants
+have Chat UI (`Show chat` / `Show terminal`), in the phone's own Chat style and
+rows, holding the turns since the grant began; it moves at a turn's start, at
+a question and at a turn's end. A write grant's composer shows
+while it may type, with no Stop, model chip, `+`, mic or `/` commands; a send
+takes control first, and a refusal flashes `✗ View only` or
+`✗ Typing is paused`. A question shows read-only, with `Answer in terminal`.
+An older owner's computer reads `Update Harness on the owner's computer`; an
+ended share's Chat reads `Access removed` or `Sharing ended`. Neither grant has
+the mic, answer bands or any row that acts on the owner's harness.
 The owner out of reach reads `Waiting for the owner to reconnect.`; none of
 the account's computers on reads `One of your computers must be on` over the
 terminal, on the offline state's cover.
