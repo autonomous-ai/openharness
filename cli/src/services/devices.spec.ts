@@ -1058,6 +1058,62 @@ const dialsOn = async (
   return dials
 }
 
+// What the dialog look reads of a person's own terminals (#5624): processes, terminals and panes of the spec's own.
+/** The makers of the terminals, each on none: tmux's server, kitty and WezTerm. */
+const MAKERS: Record<DialogHostId, RunningProcess> = {
+  tmux: { pid: 10, ppid: 1, executable: 'tmux', args: 'tmux', generation: 'g10' },
+  kitty: { pid: 20, ppid: 1, executable: 'kitty', args: 'kitty', generation: 'g20' },
+  wezterm: { pid: 30, ppid: 1, executable: 'wezterm-gui', args: 'wezterm-gui', generation: 'g30' },
+}
+/** [engine]'s process [pid] right under [host]'s maker, on a terminal of its own. */
+const engineIn = (pid: number, host: DialogHostId, engine: 'claude' | 'codex'): RunningProcess =>
+  ({ pid, ppid: MAKERS[host].pid, executable: engine, args: engine, generation: `g${pid}` })
+/** The agent the look makes of Claude Code [pid]: its engine, pid and start. */
+const outsideId = (pid: number) => observedAgentId('claude', `process:${pid}:g${pid}`)
+/**
+ * The look's reads as a spec gives them (DevicesDeps.dialogs): the processes the open scan listed, Claude Code [pids]
+ * in tmux among them, each process's terminal `pts/<pid>`, and the pane on each terminal, `%<pid>`, at the trust
+ * dialog. Every call is counted: each look's list, each terminal read and host listing by pid, each screen read and
+ * focus by pane. `add` puts one more Claude Code in, or a Codex.
+ */
+const fakeReads = (...pids: number[]) => {
+  const table: RunningProcess[] = [...Object.values(MAKERS)]
+  const screens = new Map<string, string | null>()
+  const asked = { processes: 0, tty: [] as number[], panes: [] as number[], reads: [] as string[], focus: [] as string[] }
+  const add = (pid: number, host: DialogHostId = 'tmux', engine: 'claude' | 'codex' = 'claude'): void => {
+    table.push(engineIn(pid, host, engine))
+    screens.set(`%${pid}`, CLAUDE_TRUST_PROMPT)
+  }
+  for (const pid of pids) add(pid)
+  const host = (id: DialogHostId): DialogHost => ({
+    panes: async (found) => {
+      asked.panes.push(...found.map(({ pid }) => pid))
+      return new Map(found.map(({ pid }) => [pid, { adapter: id, id: `%${pid}` }]))
+    },
+    read: async ({ id }) => {
+      asked.reads.push(id)
+      return screens.get(id) ?? null
+    },
+    focus: async ({ id }) => {
+      asked.focus.push(id)
+      return true
+    },
+  })
+  const makers = new Set(Object.values(MAKERS).map(({ pid }) => pid))
+  const reads = {
+    processes: () => {
+      asked.processes++
+      return Promise.resolve(table)
+    },
+    tty: async (pid: number) => {
+      asked.tty.push(pid)
+      return makers.has(pid) ? undefined : `pts/${pid}`
+    },
+    hosts: { tmux: host('tmux'), wezterm: host('wezterm'), kitty: host('kitty') },
+  } satisfies DevicesDeps['dialogs']
+  return { add, asked, reads, table }
+}
+
 /** What a press on that card answers, as its recording begins. */
 const pinned = (id: string, agentId: string): ReplyPin => {
   const answer = (seen.dial as unknown as DaemonCableHost).replyPin(id, agentId)
@@ -17720,67 +17776,12 @@ describe('an agent\'s notice (docs/plans/2026-11-16-dial-agent-notify-design.md)
       /** Words of the trust dialog's screen that its row's line does not have. */
       const SCREEN_WORDS = 'Quick safety check'
       const OPEN_SCAN_MS = 60_000
-      /** The makers of the terminals, each on none: tmux's server, kitty and WezTerm. */
-      const MAKERS: Record<DialogHostId, RunningProcess> = {
-        tmux: { pid: 10, ppid: 1, executable: 'tmux', args: 'tmux', generation: 'g10' },
-        kitty: { pid: 20, ppid: 1, executable: 'kitty', args: 'kitty', generation: 'g20' },
-        wezterm: { pid: 30, ppid: 1, executable: 'wezterm-gui', args: 'wezterm-gui', generation: 'g30' },
-      }
-      /** [engine]'s process [pid] right under [host]'s maker, on a terminal of its own. */
-      const engineIn = (pid: number, host: DialogHostId, engine: 'claude' | 'codex'): RunningProcess =>
-        ({ pid, ppid: MAKERS[host].pid, executable: engine, args: engine, generation: `g${pid}` })
-      /** The agent the look makes of Claude Code [pid]: its engine, pid and start. */
-      const outsideId = (pid: number) => observedAgentId('claude', `process:${pid}:g${pid}`)
       /** The dialog counts alone. */
       const dialogCounts = (counts: Record<string, number>) =>
         Object.fromEntries(Object.entries(counts).filter(([name]) => name.startsWith('dial_needs_dialog_')))
       /** The look's log lines, its rings' among them. */
       const looked = () => logs.filter((line) => line.startsWith('[dialogs]'))
       const LOOK = (found: number, read: number) => expect.stringMatching(new RegExp(`^\\[dialogs\\] look · ${found} found · ${read} read · \\d+ ms$`))
-
-      /**
-       * The look's reads as a spec gives them (DevicesDeps.dialogs): the processes the open scan listed, Claude Code [pids]
-       * in tmux among them, each process's terminal `pts/<pid>`, and the pane on each terminal, `%<pid>`, at the trust
-       * dialog. Every call is counted: each look's list, each terminal read and host listing by pid, each screen read and
-       * focus by pane. `add` puts one more Claude Code in, or a Codex.
-       */
-      const fakeReads = (...pids: number[]) => {
-        const table: RunningProcess[] = [...Object.values(MAKERS)]
-        const screens = new Map<string, string | null>()
-        const asked = { processes: 0, tty: [] as number[], panes: [] as number[], reads: [] as string[], focus: [] as string[] }
-        const add = (pid: number, host: DialogHostId = 'tmux', engine: 'claude' | 'codex' = 'claude'): void => {
-          table.push(engineIn(pid, host, engine))
-          screens.set(`%${pid}`, CLAUDE_TRUST_PROMPT)
-        }
-        for (const pid of pids) add(pid)
-        const host = (id: DialogHostId): DialogHost => ({
-          panes: async (found) => {
-            asked.panes.push(...found.map(({ pid }) => pid))
-            return new Map(found.map(({ pid }) => [pid, { adapter: id, id: `%${pid}` }]))
-          },
-          read: async ({ id }) => {
-            asked.reads.push(id)
-            return screens.get(id) ?? null
-          },
-          focus: async ({ id }) => {
-            asked.focus.push(id)
-            return true
-          },
-        })
-        const makers = new Set(Object.values(MAKERS).map(({ pid }) => pid))
-        const reads = {
-          processes: () => {
-            asked.processes++
-            return Promise.resolve(table)
-          },
-          tty: async (pid: number) => {
-            asked.tty.push(pid)
-            return makers.has(pid) ? undefined : `pts/${pid}`
-          },
-          hosts: { tmux: host('tmux'), wezterm: host('wezterm'), kitty: host('kitty') },
-        } satisfies DevicesDeps['dialogs']
-        return { add, asked, reads, table }
-      }
 
       // An agent a hook or the scan lists costs no read, at work or idle. The fourth process,
       // which no list holds, shows the look ran.
