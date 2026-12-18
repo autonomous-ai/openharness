@@ -139,6 +139,49 @@ describe('what the person has in System default', () => {
   })
 })
 
+describe('their rules, output styles and key bindings', () => {
+  const all = ['rules/style.md', 'rules/team/tests.md', 'output-styles/short.md', 'keybindings.json']
+
+  it('arrive, and again when they change, as the skills do', async () => {
+    for (const path of all) put(path, 'First.')
+    expect(await prepare()).toEqual({ changed: 4, left: 0 })
+    expect(all.map(there)).toEqual(all.map(() => 'First.'))
+    for (const path of all) put(path, 'Second, longer.')
+    put('rules/new.md', 'New.')
+    expect(await prepare()).toEqual({ changed: 5, left: 0 })
+    expect([...all, 'rules/new.md'].map(there)).toEqual([...all.map(() => 'Second, longer.'), 'New.'])
+  })
+
+  it('are left where the account changed, deleted or had one', async () => {
+    put('keybindings.json', '{"the account\'s":1}', home)
+    for (const path of all) put(path, 'First.')
+    expect(await prepare()).toEqual({ changed: 3, left: 0 })
+    put('rules/style.md', 'The account\'s.', home)
+    rmSync(join(home, 'output-styles/short.md'))
+    rmSync(join(home, 'rules/team'), { recursive: true })
+    for (const path of [...all, 'rules/team/more.md']) put(path, 'Second, longer.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    expect([...all, 'rules/team/more.md'].map(there)).toEqual(['The account\'s.', null, null, '{"the account\'s":1}', null])
+  })
+
+  it('count in what a setup may hold', async () => {
+    for (const path of all) put(path, 'First.')
+    expect(await prepare({ most: { files: 3, bytes: 1000 } })).toEqual({ changed: 3, left: 1 })
+    expect(await prepare({ most: { files: 100, bytes: 20 } }, account({ id: 'fedcba9876543210', home: mkdtempSync(join(root, 'second-')) }))).toEqual({ changed: 3, left: 1 })
+  })
+
+  it.skipIf(!posix)('come from a linked folder as files, and from one that leads to the login not at all', async () => {
+    put('.credentials.json', 'made-up')
+    put('style.md', 'A rule.', join(person, 'dotfiles'))
+    symlinkSync(join(person, 'dotfiles'), join(source, 'rules'))
+    symlinkSync(source, join(source, 'output-styles'))
+    symlinkSync(join(source, '.credentials.json'), join(source, 'keybindings.json'))
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+    expect(readdirSync(home)).toEqual(['rules'])
+    expect(there('rules/style.md')).toBe('A rule.')
+  })
+})
+
 describe('a setup of many files', () => {
   it('is copied four at once, small ones, into folders that are there by then', async () => {
     for (let i = 0; i < 12; i++) put(`skills/review/deep/er/f${i}.md`, `File ${i}.`)
