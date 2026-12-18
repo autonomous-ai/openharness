@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { dialText } from './dialText.js'
 import {
-  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow, type RemoteNeed,
+  cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow, type PaneMenu,
+  type RemoteNeed, type RemoteRowNeed,
 } from './needs.js'
+import type { RowKind } from './noticeFrames.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
-import type { RemoteCard } from './remoteNotices.js'
+import type { RemoteCard, RemoteRow } from './remoteNotices.js'
 
 const CLOCK = 1_700_000_000_000
 const card = (over: Partial<NeedCard> = {}): NeedCard => ({
@@ -22,7 +24,8 @@ const LOUD: ReadonlySet<string> = new Set()
 /** What each agent's hook says it waits on, each its first prompt. */
 const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
-function desk(cards: NeedCard[] = [], rules = OFF) {
+/** [remoteRows]: the devices tell the account's other computers' own rows (#5683); until they draw them they tell none. */
+function desk(cards: NeedCard[] = [], rules = OFF, remoteRows = true) {
   const state = {
     now: 1_000, clock: CLOCK, uuids: 0, cards, voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
@@ -33,10 +36,13 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
     claimed: new Set<string>(),
     /** The account's other computers' cards shown here (#5597). */
     remote: [] as RemoteNeed[],
+    /** Their own Needs you rows shown here (#5683). */
+    remoteRows: [] as RemoteRowNeed[],
   }
   const needs = new Needs({
     cards: () => state.cards,
     remote: () => state.remote,
+    ...(remoteRows && { remoteRows: () => state.remoteRows }),
     listed: (card) => !state.unlisted.has(card.agentId),
     voice: (agentId) => {
       state.asked.push(agentId)
@@ -1266,6 +1272,156 @@ describe("a stopped turn's row (#5545)", () => {
     expect(marks(needs.rows())).toEqual([`${id} r t`])
     expect(frame(needs.rows(), 61_000)).toBeUndefined()
     expect((frame(needs.rows(), 62_000, true)?.items as Item[]).map(({ id, ring }) => [id, ring])).toEqual([[id, undefined]])
+  })
+})
+
+// #5683: another computer's own Needs you rows shown here (cable/remoteNotices.ts): each the row it is there, its twin,
+// but for its ids and where it is, which names that computer.
+describe("another computer's own row (#5683)", () => {
+  const UUID = '3f2a9c1e-7b4d-4e8a-9c2b-1d5e6f7a8b9c'
+  const LINE = 'Usage limit reached · Resets Thu 15:50'
+  const MENU: PaneMenu = {
+    question: { key: 'What do you want to do?', q: 'What do you want to do?', multi: false, options: ['Stop', 'Wait', 'Upgrade'] },
+    opts: [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue' }, { key: 'upgrade', label: 'Upgrade' }],
+    labels: { stop: 'Stop', wait: 'Wait', upgrade: 'Upgrade' },
+  }
+  const STOP = { line: LINE, host: 'harness', rings: () => true }
+  /** B's row [local] as this host holds it under [row]: what B's post carries of it (noticePosts.ts), and B's newAt as
+   *  it rang here. */
+  const remoteOf = (local: NeedRow, kind: RowKind, row: string, over: Partial<RemoteRow> = {}, machine = 'Studio'): RemoteRowNeed => ({
+    row: {
+      row, machineId: 'machine-b', id: local.id, kind, line: local.text, where: local.where, act: local.act as RemoteRow['act'],
+      ...(local.opts && { opts: [...local.opts] }), ...(local.pick !== undefined && { pick: local.pick }),
+      agentId: 'n00000001', agent: { id: UUID, name: 'api', engine: local.engine as 'claude' | 'codex', pane: true }, sound: true,
+      at: local.at, ...over,
+    },
+    machine, ...(local.newAt !== undefined && { newAt: local.newAt }),
+  })
+  /** The wire kind of B's [row], by its id and act. */
+  const kindOf = ({ id, act }: NeedRow): RowKind =>
+    ({ w: 'wait', q: act === 'm' ? 'menu' : 'question', d: 'dialog', u: 'quota', s: 'stopped' } as const)[id[0] as 'w']
+  /** B: a desk whose first dial came long ago, and A, which draws B's rows. */
+  const pair = () => {
+    const b = desk()
+    b.state.now = -60_000
+    b.needs.attached(true)
+    b.state.now = 1_000
+    return { b, a: desk() }
+  }
+  /** B's quota row of a1 and its usage-limit menu, held on A as r00000001 and r00000002 with [newAt]s of A's own. */
+  const menuOnA = (quotaNewAt?: number, menuNewAt?: number) => {
+    const { a, b } = pair()
+    b.needs.quota('a1', STOP)
+    b.needs.pane('a1', 'r1', LINE, 'question', { menu: MENU })
+    const local = b.needs.rows()
+    const quota = local.find(({ act }) => act === '')!
+    const menu = local.find(({ act }) => act === 'm')!
+    const quotaOnA = { ...remoteOf(quota, 'quota', 'r00000001'), newAt: quotaNewAt }
+    const menuOnA = { ...remoteOf(menu, 'menu', 'r00000002', { replaces: 'r00000001' }), newAt: menuNewAt }
+    a.state.remoteRows = [quotaOnA, menuOnA]
+    return { a, quotaOnA, menuOnA, of: (act: NeedRow['act']) => a.needs.rows().find((row) => row.act === act) }
+  }
+
+  it('is each kind as its twin on its own computer, but for its ids and where it is', () => {
+    const { a, b } = pair()
+    b.state.voice.add('a5')
+    b.needs.waits(asks(['a1', 'Run it?']), true, false, LOUD)
+    b.needs.pane('a2', 'req-1', 'Which scope?')
+    b.needs.pane('a4', 'd_1', 'Choose a Claude account', 'dialog')
+    b.needs.quota('a3', STOP)
+    b.needs.pane('a3', 'r1', LINE, 'question', { menu: MENU })
+    b.needs.quota('a5', { ...STOP, session: 'claude:S5' })
+    b.needs.stopped('sh1', { engine: 'codex', where: 'Harness', rings: () => true, dropped: () => {}, agent: 'h1' })
+    const local = b.needs.rows()
+    // Every kind B has, with each button: Reply on a quota row whose words reach its agent, the menu's pick.
+    expect(local.map((row) => [kindOf(row), row.act, row.pick])).toEqual([
+      ['wait', '', undefined], ['question', '', undefined], ['dialog', '', undefined], ['menu', 'm', true],
+      ['quota', '', false], ['quota', 'v', undefined], ['stopped', '', undefined],
+    ])
+    const ids = new Map(local.map(({ id }, n) => [id, `r${String(n + 1).padStart(8, '0')}`]))
+    a.state.remoteRows = local.map((row) =>
+      remoteOf(row, kindOf(row), ids.get(row.id)!, row.replaces === undefined ? {} : { replaces: ids.get(row.replaces) }))
+    expect(a.needs.rows()).toEqual(local.map((row) => ({
+      ...row, id: ids.get(row.id), agentId: 'n00000001', where: `${row.where} · Studio`,
+      ...(row.replaces !== undefined && { replaces: ids.get(row.replaces) }),
+    })))
+    // Its line is drawn as B holds it, and no route here is asked: its words go to its own computer.
+    expect(a.state.asked).toEqual([])
+  })
+
+  it('where it is names its place on that computer and that computer, that computer alone with no place, cut at 23 bytes', () => {
+    const { a } = pair()
+    const stopped: NeedRow = {
+      id: 's00000001', agentId: 'sh1', engine: 'codex', text: STOPPED_LINE, at: CLOCK, kind: 'pane', act: '', where: 'Harness',
+      takes: true,
+    }
+    a.state.remoteRows = [
+      remoteOf(stopped, 'stopped', 'r00000001'),
+      remoteOf({ ...stopped, where: '' }, 'stopped', 'r00000002'),
+      remoteOf(stopped, 'stopped', 'r00000003', {}, 'A machine named at length'),
+    ]
+    expect(a.needs.rows().map(({ where }) => where)).toEqual([
+      'Harness · Studio', 'Studio', dialText('Harness · A machine named at length', 23),
+    ])
+  })
+
+  it('a menu row that took the place of a quota row held here is new when that row was, rung or not, and names it', () => {
+    expect(menuOnA(5_000, 9_000).of('m')).toMatchObject({ newAt: 5_000, replaces: 'r00000001', pick: true })
+    expect(menuOnA(undefined, 9_000).of('m')!.newAt).toBeUndefined()
+    // The quota row is as it was, for a dial that does not pick.
+    expect(menuOnA(5_000, 9_000).of('')).toMatchObject({ id: 'r00000001', newAt: 5_000, pick: false })
+  })
+
+  it('with that quota row not held here, it is new when it rang here', () => {
+    const { a, menuOnA: menu, of } = menuOnA(5_000, 9_000)
+    a.state.remoteRows = [menu]
+    expect(of('m')).toMatchObject({ newAt: 9_000, replaces: 'r00000001' })
+  })
+
+  // As a menu on its own computer keeps its quota row's newAt after that row goes (Needs.pane): a dial that rang the quota
+  // row rings the menu no more for it, as the quota row's ✕ on a dial that does not pick leaves the menu open.
+  it('keeps the newAt it took once that quota row goes, and forgets it once it went itself', () => {
+    const { a, menuOnA: menu, of } = menuOnA(5_000, 9_000)
+    expect(of('m')!.newAt).toBe(5_000)
+    a.state.remoteRows = [menu]
+    expect(of('m')!.newAt).toBe(5_000)
+    a.state.remoteRows = []
+    expect(a.needs.rows()).toEqual([])
+    // The same row here again, with no quota row held: its own.
+    a.state.remoteRows = [menu]
+    expect(of('m')!.newAt).toBe(9_000)
+  })
+
+  it('goes to a dial that picks as the menu, and to one that does not as the quota row; one that rang the quota row rings no menu', () => {
+    const { a, quotaOnA, menuOnA: menu } = menuOnA(5_000, 9_000)
+    // Before the menu came, B's quota row was every dial's.
+    const { pick: _pick, ...alone } = quotaOnA.row
+    const quotaOnly = () => {
+      a.state.remoteRows = [{ ...quotaOnA, row: alone }]
+      return a.needs.rows()
+    }
+    const both = () => {
+      a.state.remoteRows = [quotaOnA, menu]
+      return a.needs.rows()
+    }
+    const picks = dial(0, true)
+    expect(picks.marks(quotaOnly(), 6_000)).toEqual(['r00000001 r t'])
+    // The menu in its place, the one need: no ring, and no ring after its quota row goes.
+    expect(picks.marks(both(), 10_000)).toEqual(['r00000002 t'])
+    a.state.remoteRows = [menu]
+    expect(picks.marks(a.needs.rows(), 11_000)).toBeUndefined()
+    // A dial that does not pick has the quota row alone; one that picks and never rang it rings the menu, once.
+    expect(dial().marks(both(), 10_000)).toEqual(['r00000001 r t'])
+    const other = dial(0, true)
+    expect(other.marks(both(), 10_000)).toEqual(['r00000002 r t'])
+    expect(other.marks(both(), 11_000)).toBeUndefined()
+  })
+
+  it('none while the devices tell no such rows', () => {
+    const { needs, state } = desk([], OFF, false)
+    state.remoteRows = [remoteOf({ id: 's00000001', agentId: 'sh1', engine: 'codex', text: STOPPED_LINE, at: CLOCK, kind: 'pane',
+      act: '', where: 'Harness', takes: true }, 'stopped', 'r00000001')]
+    expect(needs.rows()).toEqual([])
   })
 })
 
