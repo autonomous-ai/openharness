@@ -60,6 +60,9 @@ class ClonePaneFollow extends ChangeNotifier {
   /// (#5664 review I2). The status is asked again instead, after each of
   /// [_statusGaps], then every [retryAfter].
   bool _cloneOver = false;
+
+  /// The machine answered `unconfirmed`: it cannot say how the start went.
+  bool _lost = false;
   int _statusAsked = 0;
   static const _statusGaps = [
     Duration(milliseconds: 500),
@@ -110,6 +113,7 @@ class ClonePaneFollow extends ChangeNotifier {
     _revision = null;
     _settled = false;
     _cloneOver = false;
+    _lost = false;
     _statusAsked = 0;
     _cancelling = false;
     notifyListeners();
@@ -223,8 +227,23 @@ class ClonePaneFollow extends ChangeNotifier {
         _fail('missing', null);
       case 'unavailable':
         _fail('unavailable', _unavailable);
+      case 'unconfirmed':
+        // The machine's Harness restarted during the start, and never learns
+        // how it went (cli agentCreationReceipt.ts: for good). Its clone may
+        // run on, and is shown until it is over; a cancelled one started
+        // nothing.
+        _lost = true;
+        if (_cloneOver && progress?.phase == ClonePhase.cancelled) {
+          _end();
+          _settled = true;
+          onCancelled();
+        } else if (_cloneOver || !supportsCancel) {
+          _fail('unconfirmed', null);
+        } else {
+          _follow(epoch);
+        }
       default:
-        // `pending`, `unconfirmed`: still going.
+        // `pending`: still going.
         _follow(epoch);
     }
   }
@@ -282,8 +301,9 @@ class ClonePaneFollow extends ChangeNotifier {
     _revision = revision;
     if (answer['clone'] == null) {
       // Gone after it was seen: it ended over a minute ago. Never seen: it
-      // may not have been admitted yet, and the next watch shows it.
-      if (seen) _cloneOver = true;
+      // may not have been admitted yet, and the next watch shows it, unless
+      // the machine lost the start.
+      if (seen || _lost) _cloneOver = true;
       _status(epoch);
       return;
     }

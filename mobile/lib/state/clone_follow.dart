@@ -152,6 +152,8 @@ String cloneFailureLine({
     'CLONE_BUSY' => '$machine is cloning 19 repositories. Retry when one ends.',
     'SERVICE_UNAVAILABLE' => 'Harness restarted while cloning. Retry.',
     'missing' => 'This start is no longer on $machine.',
+    'unconfirmed' =>
+      'Lost track of this start on $machine. It may be running there.',
     _ =>
       detail != null && detail.trim().isNotEmpty
           ? detail
@@ -200,6 +202,9 @@ class PhoneCloneFollow extends ChangeNotifier {
 
   int? _revision;
   bool _cloneOver = false;
+
+  /// The machine answered `unconfirmed`: it cannot say how the start went.
+  bool _lost = false;
   int _statusAsked = 0;
   static const _statusGaps = [
     Duration(milliseconds: 500),
@@ -285,7 +290,22 @@ class PhoneCloneFollow extends ChangeNotifier {
         _fail('missing', null);
       case 'unavailable':
         _fail('unavailable', _unavailable);
+      case 'unconfirmed':
+        // The machine's Harness restarted during the start, and never learns
+        // how it went (cli agentCreationReceipt.ts: for good). Its clone may
+        // run on, and is shown until it is over; a cancelled one started
+        // nothing.
+        _lost = true;
+        if (_cloneOver && progress?.phase == ClonePhase.cancelled) {
+          _end();
+          onCancelled();
+        } else if (_cloneOver || !supportsCancel) {
+          _fail('unconfirmed', null);
+        } else {
+          _follow(epoch);
+        }
       default:
+        // `pending`: still going.
         _follow(epoch);
     }
   }
@@ -336,7 +356,7 @@ class PhoneCloneFollow extends ChangeNotifier {
     _revision = revision;
     final read = CloneProgress.fromClone(answer['clone']);
     if (read == null) {
-      if (seen) _cloneOver = true;
+      if (seen || _lost) _cloneOver = true;
       unawaited(_status(epoch));
       return;
     }

@@ -159,7 +159,8 @@ String _timeLeft(int seconds) {
 }
 
 /// What a failed clone's tile says, by the create's code. [code] `missing` is
-/// a start the machine has no record of (after a restart).
+/// a start the machine has no record of, `unconfirmed` one it cannot say the
+/// outcome of (its Harness restarted meanwhile).
 String cloneFailureLine({
   required String code,
   String? detail,
@@ -191,6 +192,8 @@ String cloneFailureLine({
     'CLONE_BUSY' => '$machine is cloning 19 repositories. Retry when one ends.',
     'SERVICE_UNAVAILABLE' => 'Harness restarted while cloning. Retry.',
     'missing' => 'This start is no longer on $machine.',
+    'unconfirmed' =>
+      'Lost track of this start on $machine. It may be running there.',
     _ =>
       detail != null && detail.trim().isNotEmpty
           ? detail
