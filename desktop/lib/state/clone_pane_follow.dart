@@ -112,8 +112,9 @@ class ClonePaneFollow extends ChangeNotifier {
     _cancelling = true;
     notifyListeners();
     final epoch = _epoch;
+    final Map<String, dynamic> answer;
     try {
-      await request('project_clone_cancel', {
+      answer = await request('project_clone_cancel', {
         'repositoryUrl': clone.repositoryUrl,
       }, const Duration(seconds: 10));
     } catch (_) {
@@ -124,9 +125,18 @@ class ClonePaneFollow extends ChangeNotifier {
       }
       return;
     }
+    if (!_current(epoch)) return;
+    // Nothing was cloning there: the create may still be held before its
+    // clone is admitted (startup cleanup, workspaces starting), or it ended.
+    // Cancel and × work again rather than stay dead while the clone then
+    // runs (#5664 review I4).
+    if (answer['cancelled'] != true) {
+      _cancelling = false;
+      notifyListeners();
+    }
     // The create waiting on the clone ends now: asked at once, not at the
     // watch's next answer.
-    if (_current(epoch)) unawaited(_status(epoch));
+    unawaited(_status(epoch));
   }
 
   Future<void> _create(int epoch) async {

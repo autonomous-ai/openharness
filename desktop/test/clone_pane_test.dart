@@ -73,6 +73,8 @@ class _SlowCloneMachine extends WsConn {
       'engines_probe' => Future.value({'engines': []}),
       'dsh_list' => Future.value({'dsh': []}),
       'codex_profiles_list' => Future.value({'profiles': []}),
+      // A clone runs for every start here, so a Cancel finds it.
+      'project_clone_cancel' => Future.value({'cancelled': true}),
       _ => Future.value(const {}),
     };
   }
