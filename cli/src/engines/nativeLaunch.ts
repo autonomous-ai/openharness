@@ -45,7 +45,8 @@ export interface NativeLaunch {
   readonly environment: Readonly<Record<string, string>>
   readonly clearEnvironment?: readonly string[]
   /** The engine's variables for a conversation moved to another home (facets/launch.ts). Not in `environment`, which
-   *  holds absolute paths only and stays with the pane after the launch. Absent for every other launch. */
+   *  holds absolute paths only and stays with the pane: these are the engine's process's alone, not the shell's after
+   *  it. Absent for every other launch. */
   readonly movedConversation?: Readonly<Record<string, string>>
   readonly proofs: readonly HookPreparationProof[]
   /**

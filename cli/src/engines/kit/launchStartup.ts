@@ -63,10 +63,14 @@ export function startupFunctions(engine: string, launch: Launch, tmuxBinary: str
  *
  * `... || harness_status=$?` rather than `...; harness_status=$?`: a rc file that turned on `set -e` would
  * end the script on the engine's non-zero exit before the fallback ran.
+ *
+ * `variables` are assigned on the engine's own run, never exported: the shell the pane becomes has the person's own
+ * values of them, or none.
  */
-export function startupRuns(engine: string, launch: Launch, tmuxBinary: string | null): string {
+export function startupRuns(engine: string, launch: Launch, tmuxBinary: string | null, variables: Readonly<Record<string, string>> = {}): string {
   const flag = probedFlag(launch)
-  const run = `"$harness_engine_bin"${flag ? ` \${${flagVariable(engine, flag)}:+${flag}}` : ''} "$@"`
+  const assigned = Object.entries(variables).map(([name, value]) => `${name}=${shellSingleQuote(value)} `).join('')
+  const run = `${assigned}"$harness_engine_bin"${flag ? ` \${${flagVariable(engine, flag)}:+${flag}}` : ''} "$@"`
   const retry = startupRetries(launch, tmuxBinary)
   if (!retry) {
     return [

@@ -686,7 +686,7 @@ export function buildEngineLaunchArgv(
   // of this launch is that the agent's environment is the one the user asked for.
   // Then the grid's PATH entry at the FRONT (its dir holds only `grid`), and — for a DSH agent — Harness's
   // Node at the END, only when the shell found none. The two never meet: one prepends, one appends.
-  const nativeEnv = Object.entries({ ...opts.native?.environment, ...opts.native?.movedConversation }).map(([key, value]) => `export ${key}=${shellSingleQuote(value)}\n`).join('')
+  const nativeEnv = Object.entries(opts.native?.environment ?? {}).map(([key, value]) => `export ${key}=${shellSingleQuote(value)}\n`).join('')
   // The screen's variables come after the rc files and the native ones, so neither a profile nor an adopted
   // environment chooses the other screen (facets/launch.ts `ScreenContract`). The shell the pane falls back to keeps
   // them, so an engine typed there afterwards runs on the same screen.
@@ -712,7 +712,7 @@ export function buildEngineLaunchArgv(
   // same server-side predicate as every other held launch. No engine has run.
   const waiting = nativePaneHold(opts.native?.token ?? '', tmuxBinary, heldCommand, runtimeNode, harnessPaneOwner(env.ADAPTER_DATA_DIR))
   const guard = opts.native ? nativeLaunchGuard(opts.native, runtimeNode, waiting) : ''
-  const body = `${JOB_CONTROL}${SIGNAL_GUARD}${engineFound}shift\n${guard}${engineRunScript(engine, tmuxBinary)}`
+  const body = `${JOB_CONTROL}${SIGNAL_GUARD}${engineFound}shift\n${guard}${engineRunScript(engine, tmuxBinary, opts.native?.movedConversation)}`
   // The open-files raise goes ahead of everything, the installer included: a pane inherits the tmux
   // SERVER's soft limit, which is launchd's 256 whenever the desktop app started the daemon that
   // started the server, and an engine (Claude Code refuses outright) or an npm install under 256 is
@@ -961,8 +961,8 @@ const STOP_PROOF_FUNCTIONS = [
  * An engine's declared startup decides how it is run: Codex's with its probed flag, and once more after a
  * startup that never opened its conversation (engines/kit/launchStartup.ts).
  */
-function engineRunScript(engine: AgentEngine, tmuxBinary: string | null): string {
-  return startupRuns(engine, launchContract(engine), tmuxBinary)
+function engineRunScript(engine: AgentEngine, tmuxBinary: string | null, variables?: Readonly<Record<string, string>>): string {
+  return startupRuns(engine, launchContract(engine), tmuxBinary, variables)
 }
 
 /**

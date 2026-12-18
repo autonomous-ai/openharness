@@ -103,12 +103,14 @@ export const ENGINE_EXIT_NOTICE_PS = "Write-Host ''; Write-Host ('harness: ' + $
 /** What cmd.exe, the shell where there is no PowerShell, runs first: both variables taken out again, fixed text. */
 export const ENGINE_EXIT_CLEAR_CMD = 'set HARNESS_ENGINE_COMMAND=& set HARNESS_ENGINE_EXIT='
 
-/** The shell a Windows engine's pane becomes when the engine exits (`afterExit`), named by [command] in its notice. */
-export function windowsAfterExit(command: string, shell: string[] = defaultWindowsShell()): TerminalAfterExit {
+/** The shell a Windows engine's pane becomes when the engine exits (`afterExit`), named by [command] in its notice.
+ *  [own]: variables it starts with over the pane's. */
+export function windowsAfterExit(command: string, shell: string[] = defaultWindowsShell(),
+  own: Readonly<Record<string, string>> = {}): TerminalAfterExit {
   const powershell = /^(?:pwsh|powershell)(?:\.exe)?$/i.test(shell[0]!.split(/[\\/]/).pop()!)
   return {
     command: powershell ? [...shell, '-NoExit', '-Command', ENGINE_EXIT_NOTICE_PS] : [...shell, '/k', ENGINE_EXIT_CLEAR_CMD],
-    env: { HARNESS_ENGINE_COMMAND: command },
+    env: { HARNESS_ENGINE_COMMAND: command, ...own },
   }
 }
 
@@ -136,7 +138,7 @@ export interface WindowsPaneLaunch {
 export interface WindowsPaneLaunchOptions {
   cwd?: string | null
   clearEnv?: readonly string[]
-  native?: Pick<NativeLaunch, 'clearEnvironment'>
+  native?: Pick<NativeLaunch, 'clearEnvironment' | 'movedConversation'>
   /** The argv is a held pane's (`isWindowsHeldPane`), which hands off to nothing. */
   held?: boolean
   /** The environment the pane's PATH is built from. `process.env` unless a test hands in one. */
@@ -157,11 +159,15 @@ export function windowsPaneLaunch(engine: AgentEngine, launch: WindowsPaneLaunch
   if (platform !== 'win32') return {}
   const clearInherited = [...new Set([...(launch.clearEnv ?? []), ...(launch.native?.clearEnvironment ?? [])])]
   const enginePane = !isTerminalEngine(engine) && !launch.held
+  // The shell starts from the pane's environment, which has a moved conversation's variables (`engineLaunchEnv`): given
+  // the person's own values instead. The host can set a name there and not remove one, so with none it is empty.
+  const own = Object.fromEntries(Object.keys(launch.native?.movedConversation ?? {})
+    .map((name) => [name, (launch.environment ?? process.env)[name] ?? '']))
   return {
     ...(launch.cwd ? { cwd: launch.cwd } : {}),
     ...(clearInherited.length ? { clearInherited } : {}),
     ...(enginePane ? { env: windowsPaneEnv(launch) } : {}),
-    ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine) } : {}),
+    ...(enginePane ? { afterExit: windowsAfterExit(engineBin(engine, platform).split(/[\\/]/).pop() || engine, undefined, own) } : {}),
   }
 }
 
