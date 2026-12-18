@@ -651,5 +651,6 @@
   ],
   "climb": {
     "hooks": "evals/dial-skill/flow-close/hooks"
-  }
+  },
+  "harness_sha": "95791bbe3ba4c638f61fca6b5adbdf2669abff20942f123c258726889d829202"
 }
