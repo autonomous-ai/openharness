@@ -13,9 +13,12 @@ import { policy } from './submissionPolicy.js'
 // gains its place from the `Question 1/2` line Codex paints over it (lib/paneQuestionMask.ts).
 // The view a queued question opens (#5520) ends in the same `enter submit` footer, but it waits on no one: the turn goes
 // on under it, and it is read as the queued question it is.
+// Codex's usage upsell ends in a footer the kit reads as a question's, but its rows buy credits or upgrade, never a
+// dial's to pick: it is no question, and a message is still held under it (#5653).
 export function questionPane(capture: string): PaneView {
   const found = locateQuestionPane(capture)
   if (!found || isQueuedView(capture) || composerState(capture.split('\n').slice(found.at + 1).join('\n')) !== 'absent') return null
+  if (isUpsell(paneLines(capture))) return null
   const view = withCodexLabels(found.view)
   return maskPaneView(view, capture, questionCounter(capture, view))
 }
@@ -29,7 +32,8 @@ export const screen: EngineScreen = {
     // A screen that waits on the person is never a question to offer a dial, a window or the phone: the nudge's
     // `Switch to …` / `Keep current model` and the daemon mismatch's `Run without daemon` … `Cancel` are the person's
     // rows, which a Reply or an Allow would pick, and user verification's `Verify and approve` starts a Touch ID check
-    // only the computer can give (#5623).
+    // only the computer can give (#5623). The safety recourse's rows are the server's own words, a `Yes, …` among
+    // them, each forking the chat (#5653).
     return {
       ...assembleScreen('codex', capture, pane, personDialogOf(modal) ? null : questionPane(capture), modal,
         composerState(capture), activity(capture), stoppedGoal(capture, pane), policy.typesWhileBusy),
@@ -39,7 +43,7 @@ export const screen: EngineScreen = {
 }
 
 function takeover(capture: string, currentUi: string): PaneTakeover | null {
-  const lines = stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+  const lines = paneLines(capture)
   const bottom = lines.filter(line => line.trim()).slice(-3)
   if (CODEX_TRANSCRIPT_BROWSING.test(currentUi)) return 'rewind'
   if (CODEX_PAGER_HEADER.test(lines.find((line) => line.trim()) ?? '')) return 'transcript'
@@ -48,26 +52,54 @@ function takeover(capture: string, currentUi: string): PaneTakeover | null {
   // waiting screen's lines read as that screen, its rows dropped (#5623). Of the screens below only user verification
   // draws that footer, and it is read by its rows.
   const asked = bottom.some((line) => CODEX_ASKED_FOOTER.test(line))
-  // Below the last composer row: Codex draws each of these in its composer's place, or under the composer it draws
-  // while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's words above it are the
-  // conversation's.
-  const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
-  // Its blank rows dropped once: a pane under a short screen is mostly blank rows, each tried against every line
-  // of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of the update prompt 256 → 110 µs).
-  const kind = waitingScreen(lines.slice(composer + 1).filter(line => line.trim()), asked)
+  const kind = waitingScreen(belowComposer(lines), asked)
   // A live composer under them is a draft quoting them, its further rows two columns in under its `›`.
   return kind && composerState(capture) === 'absent' ? kind : null
 }
 
+/** A capture's lines, plain. */
+const paneLines = (capture: string) => stripAnsi(capture).replace(/\u00a0/g, ' ').split('\n')
+/** The lines below the last composer row, none blank: Codex draws each screen that waits in its composer's place, or
+ *  under the composer it draws while it starts (0.178.0's update prompt, sign-in and daemon mismatch), so a screen's
+ *  words above it are the conversation's. Its blank rows dropped once: a pane under a short screen is mostly blank
+ *  rows, each tried against every line of every screen otherwise (screen.inspect of a 100x30 draft 61 → 38 µs, of
+ *  the update prompt 256 → 110 µs). */
+function belowComposer(lines: string[]): string[] {
+  const composer = lines.findLastIndex(line => /^\s*›/.test(line) && !/^\s*›\s*\d+\.\s/.test(line))
+  return lines.slice(composer + 1).filter(line => line.trim())
+}
+/** Whether these lines hold any two of a screen's own lines. */
+const holdsTwo = (lines: string[], own: RegExp[]) => own.filter(line => lines.some(text => line.test(text))).length >= 2
+/** Whether these lines (none blank) hold any two of a screen's own lines, one of them among the last four. */
+const hasTwo = (below: string[], own: RegExp[]) => holdsTwo(below, own)
+  && own.some(line => below.slice(-4).some(text => line.test(text)))
+
+/** Whether the view at the bottom is the usage upsell, by two of its lines in its own three blocks between blank rows
+ *  (its title and description, its rows, its footer): a narrow pane wraps them and the server may send more rows, so
+ *  its own lines need not be among the last four, while a plan or reply quoting it is above them. An approval's or a
+ *  question's footer is never the upsell's, whatever its question quotes. Each footer is read whole, its last block
+ *  joined: a pane under 53 columns wraps the upsell's after `to` or `continue`, and one under 43 an approval's after
+ *  `esc to`, the start of the two alike, so a command quoting one line of the upsell hid an approval (#5653). */
+function isUpsell(lines: string[]): boolean {
+  // Counted from the bottom, each block by its last line: the fourth's is the line over the view.
+  let blocks = 0
+  const top = lines.findLastIndex((line, at) => line.trim() !== '' && !lines[at + 1]?.trim() && ++blocks > 3)
+  const view = lines.slice(top + 1).filter(line => line.trim())
+  const end = lines.findLastIndex(line => line.trim())
+  const footer = lines.slice(lines.findLastIndex((line, at) => at < end && !line.trim()) + 1, end + 1)
+    .map(line => line.trim()).join(' ')
+  return !CODEX_ASKED_FOOTER.test(footer) && holdsTwo([...view, footer], UPSELL_LINES)
+}
+
 /** Which screen that waits on the person these lines (none blank) are, each by any two of its own lines: a pane under
  *  70 columns wraps a title, a short one cuts it off, and one line alone may be a line of the conversation (#5623).
+ *  The safety recourse's title counts only whole, so one cut off in a pane under 37 columns and 9 rows is no line of
+ *  its own (#5653).
  *  One of them is among the last four lines, its rows or footer: with no live composer the last `›` row is the
  *  person's message in the history, so the agent's reply under it, quoting a screen, comes before the view Codex
  *  draws at the bottom. */
 function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
-  const last = below.slice(-4)
-  const anyTwo = (own: RegExp[]) => own.filter(line => below.some(text => line.test(text))).length >= 2
-    && own.some(line => last.some(text => line.test(text)))
+  const anyTwo = (own: RegExp[]) => hasTwo(below, own)
   // Two rows that two other views share one each (an MCP approval's `Cancel this request`, the usage-reset popup's
   // `Try again`), or that a message or reply over a view may hold loose, name a screen only as its own list: the
   // first directly over the second, and under them no more than the footer, which wraps at 40 columns.
@@ -82,7 +114,32 @@ function waitingScreen(below: string[], asked: boolean): PaneTakeover | null {
   if (anyTwo(SIGN_IN_LINES)) return 'sign_in'
   if (anyTwo(DAEMON_LINES) || rows(RECONNECT_ROWS)) return 'daemon'
   if (anyTwo(SANDBOX_LINES) || anyTwo(SANDBOX_FALLBACK_LINES)) return 'sandbox'
+  const recourse = below.some((_, at) => recourseTitleEnd(below, at) > 0)
+    ? [SAFETY_RECOURSE_START, ...SAFETY_RECOURSE_ROWS] : SAFETY_RECOURSE_ROWS
+  if (anyTwo(recourse) || recourseShape(below)) return 'safety'
+  if (anyTwo(MISALIGNMENT_STOPPED_LINES) || anyTwo(MISALIGNMENT_PAUSED_LINES)) return 'safety'
+  if (rows(MISALIGNMENT_ROWS)) return 'safety'
   return null
+}
+/** Where the recourse's title ends when it starts at this line: this line and the lines under it, joined, are the
+ *  whole title, as a sentence starting so may wrap after any word of it (#5653); -1 when they are not. */
+function recourseTitleEnd(below: string[], at: number): number {
+  if (!SAFETY_RECOURSE_START.test(below[at] ?? '')) return -1
+  let joined = ''
+  for (let end = at; end < below.length && joined.length < SAFETY_RECOURSE_TITLE.length; end++) {
+    joined = joined ? `${joined} ${below[end].trim()}` : below[end].trim()
+    if (joined === SAFETY_RECOURSE_TITLE) return end + 1
+  }
+  return -1
+}
+/** The safety recourse by its shape, as feedback off leaves it with only its title of its own: the title whole, then
+ *  only numbered rows and their wraps, then its footer, the last line. A reply quoting the title over another picker
+ *  has that picker's header between. */
+function recourseShape(below: string[]): boolean {
+  if (!PICKER_FOOTER.test(below.at(-1) ?? '')) return false
+  const first = recourseTitleEnd(below, below.findLastIndex(line => SAFETY_RECOURSE_START.test(line)))
+  return first > 0 && NUMBERED_ROW.test(below[first] ?? '')
+    && below.slice(first, -1).every(line => NUMBERED_ROW.test(line) || ROW_WRAP.test(line))
 }
 /** The header of Codex's pager over the whole pane, its top row: its transcript (ctrl+t) when it is not
  *  on the composer's screen (pager_overlay/transcript.rs). Closed with q or ctrl+t; Esc browses prompts. */
@@ -150,6 +207,17 @@ const RATE_LIMIT_NUDGE_LINES = [
   rowStart('Keep current model \\(never show again\\)'),
   /\bHide future rate limit reminders\b/,
 ]
+/** Codex's usage upsell (chatwidget/backend_banners.rs, drawn as a picker by bottom_pane/actionable_banner.rs, its
+ *  footer's words from bottom_pane/popup_consts.rs, rust-v0.178.0): its Luna Reserve form's last row and its footer,
+ *  read whole as a pane under 53 columns wraps it (isUpsell), and its usage-limit form's title and the start
+ *  of its description; the server writes its other rows. They buy credits, upgrade or reset usage, a purchase no dial
+ *  makes for a computer no one watches, and the usage-limit stop the upsell comes with rings as a quota stop. */
+const UPSELL_LINES = [
+  row('Continue with Luna Reserve'),
+  /^\s*Press \S+ to confirm or \S+ to continue working\s*$/,
+  /^\s*Usage limit reached\s*$/,
+  /^\s*Your included usage is exhausted\./,
+]
 /** Sign-in (onboarding/auth.rs, rust-v0.178.0): its heading, `Choose how you want to use Codex.` while the Bedrock,
  *  Google Cloud and gateway wizards are on (0.178.0's default), else the paid-plan one; its rows and their
  *  descriptions. */
@@ -206,6 +274,45 @@ const SANDBOX_FALLBACK_LINES = [
   row('Try setting up admin sandbox again'),
   row('Use Codex with non-admin sandbox'),
 ]
+/** A picker's footer (bottom_pane/popup_consts.rs, rust-v0.178.0), its keys as the keymap names them. */
+const PICKER_FOOTER = /^\s*\S+ select · \S+ back\s*$/
+/** A numbered row of a picker, and the line a long label wraps onto: five columns in, under the label
+ *  (bottom_pane/list_selection_view.rs, rust-v0.178.0). */
+const NUMBERED_ROW = /^\s*(?:›\s*)?\d+\.\s/
+const ROW_WRAP = /^ {5}\S/
+
+/** Codex's safety stops, after a turn the server failed on a safety policy (#5653, rust-v0.178.0):
+ *  chatwidget/safety_recourse.rs and chatwidget/misalignment_policy.rs draw them in the composer's place, with no
+ *  composer row; app/safety_recourse.rs draws nothing, and app/misalignment_policy.rs opens only what the person opens
+ *  from the stop, its confirmation and the `What we detected` pager, no wait. They are answered on the computer: no
+ *  row is a one-session allow or a decline, as a rewrite forks the chat into one Harness does not follow, Daybreak is
+ *  a lasting setting, and the findings' override acknowledges a safety finding.
+ *  The recourse: its title, which wraps under 76 columns, its first line from the start a 30-column pane fits to the
+ *  whole title, each word only after the one before it (under 37 columns `start` wraps), and it counts only whole, its
+ *  first line and the lines under it, as any other sentence starting so is a reply's or a question's; and its two rows
+ *  of its own; the server writes its other rows, any words at all. */
+const SAFETY_RECOURSE_TITLE = 'You can choose a rewrite to start a new chat with your earlier context:'
+const SAFETY_RECOURSE_START = new RegExp('^\\s*You can choose a rewrite'
+  + '(?: to(?: start(?: a(?: new(?: chat(?: with(?: your(?: earlier(?: context:)?)?)?)?)?)?)?)?)?\\s*$')
+const SAFETY_RECOURSE_ROWS = [row('Enable Daybreak'), row('Give feedback')]
+/** The misalignment stop, which draws no footer: its title, its body's start (an apostrophe as drawn), and its rows.
+ *  Its form with findings is a list of its own, so the titles of the two are no screen. */
+const MISALIGNMENT_BODY = /^\s*We couldn(?:’|')t confirm the agent was\b/
+const MISALIGNMENT_STOPPED_LINES = [
+  /^\s*Chat stopped as a precaution\s*$/,
+  MISALIGNMENT_BODY,
+  row('Agent command center'),
+  row('Resume another chat'),
+]
+const MISALIGNMENT_PAUSED_LINES = [
+  /^\s*Chat paused as a precaution\s*$/,
+  MISALIGNMENT_BODY,
+  row('Review findings'),
+  row('Agent command center'),
+  row('Resume another chat'),
+]
+/** `New chat` is any reply's words, so it counts only directly over `Agent command center`, as the stop draws them. */
+const MISALIGNMENT_ROWS = [row('New chat'), row('Agent command center')]
 
 const CODEX_TRANSCRIPT_BROWSING = /^\s*Browsing(?: transcript)?(?:\s+·|\s*$)/m
 

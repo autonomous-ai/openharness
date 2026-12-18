@@ -1,6 +1,6 @@
 # Codex fixtures
 
-## Screens that wait (#5623)
+## Screens that wait (#5623, #5653)
 
 The Codex screens Harness reads, this item's and those it read before; not every Codex source (the gate's
 `screen-sources-<version>.json` lists those). The reader is `../screen.ts` with the kit's parsers, and the specs are
@@ -28,7 +28,10 @@ a cut title still reads.
 | Model migration (`model_migration.rs`) | `model` | `Switch model?` | `model-migration-0.178.0-*` | launch (gap) |
 | Model migration, required (same) | `model` | `Switch model?` | `model-migration-required-*` | launch (gap) |
 | Rate-limit nudge (`chatwidget/rate_limits.rs`) | `model` | `Switch model?` | `rate-limit-nudge-*` | after a turn |
-| Workspace-owner nudge (same) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
+| Workspace-owner nudge (same, drawn by `bottom_pane/actionable_banner.rs`) | permission | its rows | `workspace-owner-nudge-*` | after a turn |
+| Plan prompt (`chatwidget/plan_implementation.rs`) | permission | its rows, all three | `plan-implementation-*` | after a turn |
+| Safety recourse (`chatwidget/safety_recourse.rs`) | `safety` | `Review the safety stop?` | `safety-recourse-*` | after a failed turn |
+| Misalignment stop, and its findings form (`chatwidget/misalignment_policy.rs`) | `safety` | `Review the safety stop?` | `misalignment-*` | after a failed turn |
 | Daemon mismatch (`daemon_recovery.rs`) | `daemon` | `Fix Codex's server?` | `daemon-mismatch-*` | launch (gap) |
 | Failed reconnect (`chatwidget/reconnect.rs`) | `daemon` | `Fix Codex's server?` | `reconnect-*` | mid-session |
 | User verification (`bottom_pane/user_verification.rs`) | `verify` | `Verify it's you?` | `user-verification-*` | mid-turn |
@@ -44,6 +47,20 @@ a cut title still reads.
 - Harness launches with `--no-daemon`, so it never draws the daemon mismatch or the failed reconnect; a person's own
   `codex` in a pane can. The failed reconnect is from source: reaching it needs a background server that stops
   mid-session.
+- The plan prompt's row 2, `Yes, clear context and implement`, starts a fresh thread, which Harness follows through
+  `SessionStart` `clear`, as Claude Code's plan approval.
+- The safety stops are answered on the computer: no row is a one-session allow or a decline. A rewrite forks the chat
+  into one Harness does not follow, Daybreak is a lasting setting, and the findings' override acknowledges a safety
+  finding. `app/safety_recourse.rs` draws nothing. `app/misalignment_policy.rs` opens only what the person opens from
+  the stop (`open_misalignment_review`: its confirmation and the `What we detected` pager), so it is no wait.
+- The recourse reads by two of its own lines (its title, `Enable Daybreak`, `Give feedback`) or by its shape: the title,
+  then only numbered rows, then `enter select · esc back` last. The server writes its other rows, so a recourse cut to
+  one line of its own reads nothing.
+- The misalignment stop reads by two of its own lines; its two forms are two lists. `New chat` counts only directly over
+  `Agent command center`.
+- `Review findings` opens a confirmation (`Acknowledge findings and continue` / `Back`). The person opened it, so it is
+  not read.
+- A stop leaves Codex's composer disabled, its `›` dim. A message is held (`prompt_hidden`), never typed into it.
 
 **Not a wait.**
 
@@ -62,6 +79,14 @@ a cut title still reads.
 | `chatwidget/model_popup_state.rs` | `/persistent`'s or a bare `/goal`'s model picker: person-started |
 | `chatwidget/rate_limits.rs`, `You’re no longer close to your usage limit.` | replaces the nudge in place and dismisses itself; the ring closes |
 | `dot/reactions.rs` | the Dot reaction picker: person-started |
+| `chatwidget/luna_reserve_model.rs` | `/model`'s picker while on Luna Reserve: person-started |
+| `chatwidget/permission_discovery.rs` | `/permissions`' menu on a remote workspace: person-started; `permission_discovery.rs` draws nothing |
+| `bottom_pane/actionable_banner.rs`, inline | a banner over a live composer; nothing is read over a live composer |
+| Usage upsell (`chatwidget/backend_banners.rs`), Luna Reserve and usage limit | its rows buy credits or upgrade, so none is offered; the usage-limit stop rings as a quota stop; a message is held (`menu_open`) |
+| `onboarding/welcome.rs` | the header over sign-in, which reads as `sign_in`; it never waits on its own |
+| `onboarding/gateway.rs` | sign-in's sub-steps, opened from its `Sign in another way` |
+| `startup_draft.rs` | the composer Codex draws while it starts |
+| `app/backend_selection.rs` | a new chat on another backend: person-started; Harness runs one local backend (`--no-daemon`) |
 
 **The launch gap (#5479 Q2).** A screen drawn before the conversation binds is not watched: `harness show` and `ps` say
 `needs you · <line>`, the dial does not ring. Trust and hooks review are a gap on a fresh launch only: Harness
@@ -175,6 +200,39 @@ What the captures show:
   `network_access = true`, and on-request. 0.178.0's managed proxy denied the unlisted host itself
   (`"decision":"deny","source":"baseline_policy"`, `Domain not in allowlist`) and asked nothing. It is from source below.
 
+## Codex 0.178.0 captures (#5653)
+
+The plan prompt and the safety stops, from a real codex-cli 0.178.0 on macOS (arm64), run as #5623's captures above
+(the scratch install, fresh throwaway homes, the styled private tmux server, Harness's flags, the format and the
+redactions), with fakes only. What differs:
+- **The provider.** All four used the custom `stub` provider, with the fake key given by env.
+- **The safety stops** need the server alone, so the stub's `events` step streamed the turn's own events, nothing
+  added: `response.created`; for the recourse a `response.metadata` whose
+  `metadata.openai_chatgpt_moderation_metadata.safety_recourse` is the wire shape of
+  `chatwidget/safety_recourse/metadata.rs` (domain `cyber`, topic `risky_cybersecurity_activities`, three suggestions
+  in the stub's own words); then `response.failed` with `error.code` `cyber_policy` or `misalignment_policy_violation`,
+  the findings form also carrying `error.misalignment` (`error_type`, `detailed_explanation`, `steer`). No message was
+  sent, so Codex drew its own fallback words.
+- **Plan mode.** `/plan` in the composer, then the prompt; the stub answered with a `<proposed_plan>` block. 0.178.0
+  offered Plan mode with the custom provider and drew `Model changed to gpt-6.3-astra medium for Plan mode.`
+
+| File | Columns × rows | Shows | Reached by |
+|---|---|---|---|
+| `plan-implementation-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a turn: `• Proposed Plan`, then `Implement this plan?`, `1. Yes, implement this plan` / `2. Yes, clear context and implement` / `3. No, stay in Plan mode`, `enter select · esc back` | `/plan`, then one turn; the stub's text step with a `<proposed_plan>` block |
+| `safety-recourse-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a failed turn: `ⓘ This content can’t be shown` and its cyber notice, then `You can choose a rewrite to start a new chat with your earlier context:`, the three suggestions, `4. Give feedback`, `enter select · esc back` | one `events` step: `response.created`, `response.metadata` (safety recourse), `response.failed` (`cyber_policy`) |
+| `misalignment-stopped-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a failed turn: `Chat stopped as a precaution`, its body, `1. New chat` / `2. Agent command center` / `3. Resume another chat`, no footer | one `events` step: `response.created`, `response.failed` (`misalignment_policy_violation`) |
+| `misalignment-paused-0.178.0-<size>.txt` | 100×30, 80×24, 60×20 | after a failed turn: `Chat paused as a precaution`, its body, `1. Review findings` / `2. Agent command center` / `3. New chat` / `4. Resume another chat`, no footer | the same, with `error.misalignment` |
+
+What the captures show:
+- The recourse has no `Enable Daybreak` row: the fakes have no eligible account (that row is from source above). Its
+  notice's two links are OSC 8. At 60 columns its title wraps after `your`.
+- Neither misalignment picker draws a footer, and no composer row is drawn while one is open: the picker takes the
+  composer's place, with blank rows under it.
+- At 60 columns the plan prompt drops its rows' descriptions.
+- Each failed turn wrote `task_complete` carrying `error` (its `codex_error_info` `cyber_policy` or
+  `misalignment_policy_violation`) to the rollout, and no `turn_aborted`. A Stop hook in a probe run's throwaway home
+  (`--dangerously-bypass-hook-trust`) did not run after either stop; after an ordinary turn it did.
+
 ## From source (#5623)
 
 Screens no fake reaches. Each file is written from `codex-rs/tui/src` at `rust-v0.178.0`
@@ -193,3 +251,14 @@ is assumed, not seen.**
 
 The policy-required variants of the two Windows screens are in their snapshots: their first lines are `Your
 organization requires …`, and one of rows 1 and 2 is dropped.
+
+## From source (#5653)
+
+Two more screens no fake reaches, written as #5623's above: from `codex-rs/tui/src` at `rust-v0.178.0`, quoting the
+vendor's own insta snapshot, laid out on the frame of a capture, plain text with no escapes. **The layout is assumed,
+not seen.**
+
+| File | Source | Strings from | Frame |
+|---|---|---|---|
+| `luna-reserve-upsell-0.178.0-from-source.txt` | `chatwidget/backend_banners.rs` (the Luna Reserve form of the usage upsell), drawn as a picker by `bottom_pane/actionable_banner.rs` | snapshot `chatwidget__tests__luna_reserve_usage_tests__luna_reserve_selector_second_choice` (90 columns), the test's own server copy | `rate-limit-nudge-0.178.0-100x30.txt`, after a turn, the nudge left out. Reaching it needs an account's rate-limit read that carries a `luna_reserve` upsell |
+| `safety-recourse-daybreak-0.178.0-from-source.txt` | `chatwidget/safety_recourse.rs` (the recourse picker, cyber, Daybreak offered) and `app/safety_recourse.rs` | the cyber notice of snapshot `app__tests__safety_buffering__safety_recourse`, less its status line drawn while the turn runs; then snapshot `chatwidget__tests__daybreak_recourse_picker` (80 columns), the test's own suggestions | `rate-limit-nudge-0.178.0-100x30.txt` down to the prompt: the failed turn draws the notice, not a reply. The `Enable Daybreak` row needs an eligible account |

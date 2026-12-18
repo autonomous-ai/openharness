@@ -18,11 +18,15 @@ const HOLDS = ['permission_open', 'question_open', 'menu_open', 'rewind_picker_o
   'prompt_hidden', 'screen_unreadable', 'account_open', 'bypass_open', 'api_key_open', 'org_settings_open',
   'held_message_open', 'mcp_input_open', 'resume_open', 'credits_open', 'auto_mode_open', 'renderer_open',
   // Codex's own screens that wait on the person (#5623).
-  'daemon_open', 'sandbox_open', 'verify_open']
+  'daemon_open', 'sandbox_open', 'verify_open',
+  // Codex's safety stops (#5653).
+  'safety_open']
 const DIALOGS = ['account', 'trust', 'sign_in', 'update', 'model', 'bypass', 'api_key', 'org_settings', 'held_message',
   'mcp_input', 'resume', 'credits', 'auto_mode', 'renderer',
   // Codex's own screens that wait on the person (#5623).
-  'daemon', 'sandbox', 'verify']
+  'daemon', 'sandbox', 'verify',
+  // Codex's safety stops (#5653).
+  'safety']
 const TEAM_HOLDS = ['team_waiting_unavailable', 'team_waiting_user', 'team_waiting_draft', 'team_waiting_idle']
 const fields = (value: Record<string, unknown>, names: string[]) => Object.keys(value).every(key => names.includes(key))
 const text = (value: unknown, max = SCREEN_CAPTURE_BYTES): value is string => typeof value === 'string' && value.length <= max

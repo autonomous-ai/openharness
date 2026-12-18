@@ -120,6 +120,21 @@ describe('the stub answers as the Responses API', () => {
     expect(await item(ask(stub))).toMatchObject({ content: [{ text: 'after' }] })
   })
 
+  it('streams the raw events it is told, in order and nothing else, then takes the next step (#5653)', async () => {
+    const block = { safety_block: { schema_version: 1, domain: 'cyber', status: 'loading' } }
+    const given = [
+      { type: 'response.created', response: { id: 'r1' } },
+      { type: 'response.metadata', metadata: { openai_chatgpt_moderation_metadata: block } },
+      { type: 'response.failed', response: { id: 'r1', error: { code: 'cyber_policy', message: 'flagged' } } },
+    ]
+    const stub = await stubOf({ headers: { 'x-codex-primary-used-percent': '5' }, script: [{ events: given }] })
+    const answer = await ask(stub)
+    expect(answer.headers.get('content-type')).toBe('text/event-stream')
+    expect(answer.headers.get('x-codex-primary-used-percent')).toBe('5')
+    expect(await events(answer)).toEqual(given)
+    expect(await item(ask(stub))).toMatchObject({ role: 'assistant', content: [{ text: 'done.' }] })
+  })
+
   it('holds its answer until released, then gives the next step', async () => {
     const stub = await stubOf({ script: [{ hold: true }, { text: 'let go' }] })
     let answered = false

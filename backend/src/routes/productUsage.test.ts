@@ -500,6 +500,12 @@ it('takes Codex\'s new dialog rings\' names (#5623)', async () => {
   expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
   expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
 })
+// docs/plans/2026-12-18-codex-more-waits-design.md: written out from it, not from the contract's lists.
+it('takes Codex\'s safety stop ring\'s name (#5653)', async () => {
+  const counters = { dial_needs_dialog_safety: 1 }
+  expect((await submit({ ...good, context: cli, counters })).statusCode).toBe(200)
+  expect(methods.ingestProductUsage).toHaveBeenCalledExactlyOnceWith('account', { ...good, context: cli, counters })
+})
 // docs/plans/2026-12-16-codex-queued-question-design.md, "The measure": written out from it, not from the contract's lists.
 it('takes the queued question ring\'s name (#5520)', async () => {
   const counters = { dial_needs_question_queued: 1 }

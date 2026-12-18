@@ -1,0 +1,46 @@
+ 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                                    
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                                          
+                                                                                                    
+[39m[49m  [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+[39m 
+  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+[0m 
+[38;2;245;245;245m[48;2;51;51;51m                                                                                                    
+[1m›[0m[38;2;245;245;245m[48;2;51;51;51m [2mAsk Codex to do anything[0m[38;2;245;245;245m[48;2;51;51;51m                                                                          
+                                                                                                    
+[39m[49m  [38;2;246;226;183mGPT-6.3-Astra default[38;2;156;156;156m · [38;2;171;223;167m<tmp>/work
+[39m  [1m[38;2;245;245;245m←[0m[38;2;156;156;156m for agents · [1m[38;2;245;245;245m?[0m[38;2;156;156;156m for shortcuts
+
+
+[39m  [38;2;99;168;248m>_ [1m[39mOpenAI Codex[0;2m (v0.178.0)
+[0m     [2m<tmp>/work
+
+[0m  [1m[38;2;243;139;168mTip:[0m Maximize usage with GPT-6.1 Sol. Try it on complex work for near-Astra performance at a lower
+  cost.
+
+
+[1;2m[38;2;245;245;245m[48;2;60;60;60m› [0m[38;2;245;245;245m[48;2;60;60;60mCheck the server logs.
+
+
+[38;2;99;168;248m[49mⓘ [1m[39mThis content can’t be shown
+[0m  [2mWe take extra caution with requests that could enable cyber activities that pose security or
+[0m  [2msafety risks. You can ask Codex for an overview of cybersecurity fundamentals and defensive best
+[0m  [2mpractices. If you’re doing authorized security work, apply for Daybreak to get broader access.
+  Learn more: [0;4m[38;2;99;168;248m]8;;https://help.openai.com/en/articles/20001326\https://help.openai.com/en/articles/20001326]8;;\
+[0;2m  Apply for Daybreak: [0;4m[38;2;99;168;248m]8;;https://chatgpt.com/admin/status-and-access\https://chatgpt.com/admin/status-and-access]8;;\
+[0m 
+[48;2;51;51;51m                                                                                                    
+  [1mYou can choose a rewrite to start a new chat with your earlier context:[0m[48;2;51;51;51m                           
+                                                                                                    
+                                                                                                    
+[1m[38;2;0;0;46m[48;2;99;168;248m› 1. Explain the concept                                                                            
+[0m[48;2;51;51;51m  2. Review my own setup                                                                            
+  3. List defensive steps                                                                           
+  4. Give feedback                                                                                  
+                                                                                                    
+[49m  [1m[38;2;245;245;245menter[0;2m select · [0;1m[38;2;245;245;245mesc[0;2m back                                                                           

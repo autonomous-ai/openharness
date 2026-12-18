@@ -4,7 +4,7 @@ import { DIAL_NEEDS_DIALOG_KINDS } from './dialUsageContract.js'
 import { DIALOG_LINES } from './dialogLines.js'
 
 describe('the dialog lines (#5479)', () => {
-  it('has one fixed line for each dialog that waits on the person (#5479, #5622, #5623)', () => {
+  it('has one fixed line for each dialog that waits on the person (#5479, #5622, #5623, #5653)', () => {
     expect(DIALOG_LINES).toEqual({
       account: 'Choose a Claude account',
       trust: 'Trust this folder?',
@@ -23,6 +23,7 @@ describe('the dialog lines (#5479)', () => {
       daemon: "Fix Codex's server?",
       sandbox: 'Set up the sandbox?',
       verify: "Verify it's you?",
+      safety: 'Review the safety stop?',
     })
   })
 

@@ -80,12 +80,16 @@ export type PaneTakeover = 'rewind' | 'transcript' | 'search' | 'trust' | 'updat
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
+  // Codex's safety stops (#5653).
+  | 'safety'
 /** A dialog the engine waits on the person to answer in its terminal (#5479, Claude Code's own screens #5622): a code,
  *  never its words. */
 export type PersonDialog = 'account' | 'trust' | 'sign_in' | 'update' | 'model'
   | 'bypass' | 'api_key' | 'org_settings' | 'held_message' | 'mcp_input' | 'resume' | 'credits' | 'auto_mode' | 'renderer'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon' | 'sandbox' | 'verify'
+  // Codex's safety stops (#5653).
+  | 'safety'
 export type PaneModal = PaneTakeover | 'permission' | 'menu' | null
 export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'rewind_picker_open' | 'transcript_open'
   | 'search_open' | 'trust_open' | 'update_prompt_open' | 'model_prompt_open' | 'sign_in_open' | 'popup_open'
@@ -94,6 +98,8 @@ export type MessageHold = 'permission_open' | 'question_open' | 'menu_open' | 'r
   | 'auto_mode_open' | 'renderer_open'
   // Codex's own screens that wait on the person (#5623).
   | 'daemon_open' | 'sandbox_open' | 'verify_open'
+  // Codex's safety stops (#5653).
+  | 'safety_open'
 /** A question queued under the working line while the turn goes on (#5520), as an engine's reader sees the pane. */
 export interface QueuedReading {
   /** `? N question(s)` with its own `<key> to answer` hint; key null when Harness cannot name it. */
