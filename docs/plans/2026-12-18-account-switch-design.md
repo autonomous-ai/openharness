@@ -136,7 +136,8 @@ message after it. It needs no entry in the core's list of turn deliverers.
     email and the stored login's organization, made as `accountKey` makes Codex's. When the two organizations it prints
     differ, the identity is unknown.
   - Codex: the account its app-server already names.
-- The key is the same on every machine. The name shown is the person's own (Rename), else what the CLI says.
+- The key is the same on every machine. The name shown is the person's own (Rename), else what the CLI says. A name and
+  a place in the order belong to the account, so they go to the person's other linked machines, as a cooldown does.
 - Two folders with one key are one account: one quota, never a move from one to the other. When System default is also
   an added account, the screen says so once, and the person can dismiss it.
 - An API key, a token in the environment, an unknown identity or a signed-out folder is never a destination. An agent on
@@ -517,6 +518,27 @@ made-up accounts: a caught redirect and a pasted code for Claude Code, a caught 
 which runs the same login server) and the device code for Codex. **Not checked:** a real sign-in, and any of it on
 Windows or Linux.
 
+### On the person's other computers
+
+From any of their computers the person sees, sets and does the same with any agent and any account (AGENTS.md 14):
+
+| What | How |
+|---|---|
+| Switching an agent | From any computer's pane, the phone, a dial or an agent's command. The switch runs on the computer the agent lives on, to an account signed in there. The pane's line shows wherever that pane is open |
+| The limit and the choice | With the agent, on every computer, phone and dial of the person |
+| Adding, signing in, removing, the account for new agents | For any computer, from any computer |
+| An account's name and place in the order | One for the account, on every linked computer; the last change wins |
+| A limit | Known on every linked computer. One that was off asks when it is back |
+| The automatic setting | One for all computers |
+
+**What can't be the same, and why:**
+
+- **A sign-in stays on its computer.** No login crosses, so an account is signed in once on each, and an agent can't go
+  to an account its computer has no sign-in for. The list says so, with `Sign in`.
+- **The account for new agents is picked for each computer,** as each has its own sign-ins.
+- **A computer that is off or doesn't answer** shows as such, and nothing can be changed there until it is back.
+- **A computer that isn't linked** hears of no limit, name or order: they travel sealed between linked computers only.
+
 ### Measures
 
 By kind only, with no account and no id: switches by engine and by tap, agent or automatic, by outcome (`done`,
@@ -713,8 +735,8 @@ here.
     files already there stay.
 14. Codex's server refused the conversation when the first turn after a switch ends in an error that is neither a limit
     nor an overload.
-15. A dial shows no choice for agents on other computers, and no `Use Codex`. The phone's Accounts page has usage,
-    order, name and account in use.
+15. A dial shows the choice for agents on any of the person's computers, as it rings for their questions (#5597), but no
+    `Use Codex`. The phone's Accounts page has usage, order, name and account in use.
 16. `harness new` uses the account in use, from an agent's shell too.
 17. On older Pro firmware and on round dials, the dial shows the limit and the choice is made on the phone or computer.
 18. ⌘K ▸ Models says percent left, as Ken's decision has it. The status bar, its menu and the Accounts screen say
@@ -727,3 +749,5 @@ here.
     does today, though another agent may move it.
 24. `harness switch` to the account an agent is on already is a success, so a workflow can run it twice.
 25. `harness new` takes `--account`: an agent just started can't be moved, as it is at work.
+26. An account's name and order are the same on every linked computer. The account for new agents is each computer's
+    own.
