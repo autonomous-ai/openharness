@@ -16649,7 +16649,7 @@ describe('the clock frame', () => {
 })
 
 // A held pet's two buttons on a Harness Pro (#5643): Status and Needs me, each a fixed prompt typed to that agent as the
-// person's own words go to it. The frames are devices/harness-pro/docs/cable.md's.
+// person's own words go to it. The firmware's pull request documents the frames in devices/harness-pro/docs/cable.md.
 describe("a Pro's ask", () => {
   const STATUS = "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble."
   const NEEDS = 'What needs me right now? List only what waits on me (a decision, an answer, a review, a sign-in, a step on a device), most urgent first, a line each with the one thing you need from me. If nothing does, say so in one line.'
@@ -16728,6 +16728,19 @@ describe("a Pro's ask", () => {
     await settle()
     expect(host.sendTurn).not.toHaveBeenCalled()
     expect(answers(port)).toEqual([])
+  })
+
+  it('for an agent its list held and a later push dropped is answered not done, and types nothing', async () => {
+    let agents = [...AGENTS, AGENT]
+    const { host, port, session, counted } = await pro({ listAgents: async () => agents, agentTotal: () => agents.length })
+    agents = [...AGENTS]
+    port.sent.length = 0
+    await session.syncAgents(true)
+    expect(port.sent.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['a1', 'a2'])
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: false }]))
+    expect(host.sendTurn).not.toHaveBeenCalled()
+    expect(counted).toEqual([['status', 'refused']])
   })
 
   it('for an agent its list does not hold is answered not done, and types nothing', async () => {
@@ -16824,7 +16837,7 @@ describe("a Pro's ask", () => {
     expect(sendTurn).toHaveBeenCalledTimes(typed ? 2 : 1)
   })
 
-  // A pane is waited for up to 65 s: a tap in that time would type the prompt twice.
+  // A pane can hold the words well past 5 s: a tap in that time would type the prompt twice.
   it('a second while the first is on its way past 5 s types nothing', async () => {
     let deliver!: () => void
     const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { deliver = () => resolve({ ok: true }) }))

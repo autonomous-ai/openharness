@@ -516,12 +516,13 @@ describe("a Pro's ask (#5643)", () => {
       const answers = () => pro.sent.filter(m => m.t === 'ask.done')
       pro.say({ t: 'ask', agentId: 'agent-7f3c', ask: 'status' })
       await vi.waitFor(() => expect(answers()).toHaveLength(1))
-      pro.say({ t: 'ask', agentId: 'agent-7f3c', ask: 'needs' })
+      // Refused for an agent the Pro was not sent: no clock to beat, as a repeat within 5 s would be.
+      pro.say({ t: 'ask', agentId: 'gone-1', ask: 'needs' })
       await vi.waitFor(() => expect(answers()).toHaveLength(2))
       expect(vi.mocked(f.host.sendTurn).mock.calls.map(([agent, text]) => [agent, text.split(':')[0]])).toEqual([['agent-7f3c', 'Status update']])
       const lines = vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line)
       expect(lines.filter(line => line.startsWith('cable: ask'))).toEqual(['cable: ask status · sent', 'cable: ask needs · refused'])
-      for (const line of lines) expect(line).not.toMatch(/agent-7f3c|Payroll/)
+      for (const line of lines) expect(line).not.toMatch(/agent-7f3c|gone-1|Payroll/)
     } finally { await f.fleet.stop() }
   })
 

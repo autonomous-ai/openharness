@@ -511,12 +511,12 @@ export function glassLine(state: 'wake' | 'sleep', tail: string): string {
 
 /** What a Pro's held pet asks its agent (#5643), each typed to it as the person's own words go: Status and Needs me. Kept
  *  here, not on the Pro, so the words change without an OTA. */
-export const ASK_PROMPTS = {
+const ASK_PROMPTS = {
   status: "Status update: list this tab's open tasks, each with who has it, where it stands (done, in review, in progress, blocked) and what is next. A line each, no preamble.",
   needs: 'What needs me right now? List only what waits on me (a decision, an answer, a review, a sign-in, a step on a device), most urgent first, a line each with the one thing you need from me. If nothing does, say so in one line.',
 } as const
 export type AskKind = keyof typeof ASK_PROMPTS
-/** An agent is asked at most once in this long, so a double tap types its prompt once. */
+/** An agent is asked by this dial at most once in this long, so a double tap types its prompt once. */
 const ASK_REPEAT_MS = 5_000
 /** An ask's agentId, in bytes, as a request's id: a longer one is malformed, not an agent, and is answered nothing. */
 const ASK_AGENT_ID_MAX = 64
@@ -1931,12 +1931,10 @@ export class CableSession {
             'voice.draft',
             'agents.refresh',
             ...(this.playerCapable && this.host.playerLibrary ? ['player.library'] : []),
-            // Only a P4 board numbers its frames and asks for `resync`; a round dial's feature list stays as it was.
-            ...(this.seqOn ? ['resync'] : []),
-            // A Pro offers its held pet's Status and Needs me only when told, so one on an older daemon never sends an ask
-            // nobody reads (#5643). A P4 board's alone, as resync: a round dial's list stays as it was, and the Max reads
-            // it as nothing.
-            ...(this.seqOn ? ['ask'] : []),
+            // Only a P4 board numbers its frames and asks for `resync`, and only a Pro offers its held pet's Status and
+            // Needs me when told `ask`, so one on an older daemon never sends an ask nobody reads (#5643). A round dial's
+            // list stays as it was, and the Max reads `ask` as nothing.
+            ...(this.seqOn ? ['resync', 'ask'] : []),
             ...(this.host.form ? ['form'] : []),
             ...(this.host.selectPassage ? ['selection'] : []),
             ...(this.host.visit ? ['visit'] : []),
@@ -3184,7 +3182,7 @@ export class CableSession {
   /** Status or Needs me on a Pro's held pet (#5643): its fixed prompt typed to that agent as the Pro's own words go, by
    *  sendTurn, and answered `ask.done`. Taken only as `{t, agentId, ask}`, after a welcome that named `ask`, for an agent of
    *  the list this dial was sent, and once an agent in ASK_REPEAT_MS, from the ask taken, held as long as its words are on
-   *  their way (a pane is waited for up to 65 s): a double tap types it once. Words refused reached no one, so a tap again
+   *  their way (a pane can hold them well past it): a double tap types it once. Words refused reached no one, so a tap again
    *  is taken; words thrown may have, so it is not. Refused past ASKS_PER_SECOND, before that welcome, from a dial not
    *  told, of another shape, or with an agentId past ASK_AGENT_ID_MAX, it is answered nothing, as the dial asked nothing
    *  this session reads. A port closed while it is on its way is answered nothing either, as form and Clarify are: a dial
