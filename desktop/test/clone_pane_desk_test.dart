@@ -45,6 +45,61 @@ TerminalPane? _cloneTile(AppNotifier app, String tabId) => app.swarms
     .where((pane) => pane.clone != null)
     .firstOrNull;
 
+/// The tab's tiles as [app] shows them, in order: an agent by its id, a clone
+/// tile as `clone`.
+List<String> _order(AppNotifier app, String tabId) => [
+  for (final pane in app.swarms.firstWhere((tab) => tab.id == tabId).panes)
+    pane.clone != null ? 'clone' : '${pane.agentId}',
+];
+
+/// Desktops A and B on one desk, both with the tab where A holds [agents] and
+/// then started a clone, shown in front on each.
+Future<
+  ({
+    AppNotifier a,
+    AppNotifier b,
+    SlowCloneMachine ma,
+    SlowCloneMachine mb,
+    String tabId,
+  })
+>
+_cloningOnTwo(
+  WidgetTester tester,
+  DeskApi desk, {
+  List<String> agents = const ['a0'],
+}) async {
+  final (a, ma) = await _desktop(tester, desk, agent: agents.first);
+  for (final agent in agents.skip(1)) {
+    a.adoptSessionForTest(terminal(agent, []));
+  }
+  final (b, mb) = await _desktop(tester, desk, agent: 'b0');
+  addTearDown(() async {
+    ma.endClones();
+    mb.endClones();
+    await tester.pumpWidget(const SizedBox());
+    a.dispose();
+    b.dispose();
+  });
+  a.persistLayoutForTest();
+  await _sync(tester, a);
+  final tabId = a.activeSwarmId;
+  await mount(tester, a);
+  await startFromRepository(tester);
+  await tester.pumpWidget(const SizedBox());
+  await _sync(tester, a);
+  await _sync(tester, b);
+  b.selectSwarm(tabId);
+  await tester.pump();
+  expect(_order(b, tabId), [...agents, 'clone']);
+  return (a: a, b: b, ma: ma, mb: mb, tabId: tabId);
+}
+
+/// Presses Move on [app]'s tile that [_order] calls [tile], [by] places.
+void _move(AppNotifier app, String tile, int by) {
+  app.focusPane(app.panes[_order(app, app.activeSwarmId).indexOf(tile)].id);
+  app.movePaneBy(by);
+}
+
 String _creationId(int n) =>
     'c${n.toString().padLeft(4, '0')}'.padRight(32, 'x');
 
@@ -277,4 +332,56 @@ void main() {
     expect(tab.panes.where((p) => p.clone != null), hasLength(19));
     expect(machine.statuses.last.$1, {'creationId': _creationId(19)});
   });
+
+  for (final moved in ['clone', 'a0']) {
+    testWidgets('B moves ${moved == 'clone' ? 'the clone tile' : 'the agent '
+                  'beside it'}: A shows the same order, and nothing is written '
+        'after that', (tester) async {
+      final desk = DeskApi();
+      final (:a, :b, ma: _, mb: _, :tabId) = await _cloningOnTwo(tester, desk);
+      final tile = _cloneTile(a, tabId);
+      final before = desk.batches.length;
+      _move(b, moved, moved == 'clone' ? -1 : 1);
+      for (var round = 0; round < 4; round++) {
+        await _sync(tester, b);
+        await _sync(tester, a);
+      }
+      expect(_order(b, tabId), ['clone', 'a0']);
+      expect(_order(a, tabId), ['clone', 'a0']);
+      expect(_cloneTile(a, tabId), same(tile), reason: 'moved, not made again');
+      expect(desk.batches.length - before, 1, reason: "B's move, once");
+    });
+  }
+
+  for (final (aTile, aBy, bTile, bBy) in [
+    ('clone', -1, 'clone', -2),
+    ('clone', -2, 'a0', 1),
+    ('a0', 2, 'a1', 1),
+  ]) {
+    testWidgets('A moves $aTile by $aBy as B moves $bTile by $bBy: both '
+        'settle on one order, in a bounded number of writes', (tester) async {
+      final desk = DeskApi();
+      final (:a, :b, ma: _, mb: _, :tabId) = await _cloningOnTwo(
+        tester,
+        desk,
+        agents: ['a0', 'a1'],
+      );
+      final before = desk.batches.length;
+      _move(a, aTile, aBy);
+      _move(b, bTile, bBy);
+      for (var round = 0; round < 3; round++) {
+        await _sync(tester, a);
+        await _sync(tester, b);
+      }
+      expect(_order(a, tabId), _order(b, tabId));
+      expect(_order(a, tabId), unorderedEquals(['a0', 'a1', 'clone']));
+      final settled = desk.batches.length;
+      expect(settled - before, lessThanOrEqualTo(3));
+      for (var round = 0; round < 3; round++) {
+        await _sync(tester, a);
+        await _sync(tester, b);
+      }
+      expect(desk.batches, hasLength(settled), reason: 'settled for good');
+    });
+  }
 }
