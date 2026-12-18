@@ -8,6 +8,7 @@
  * each engine's sign-in (lib/engineProbe.ts). The core's process started those shells itself, from the socket's
  * request switch, until the audit of 2026-11-12. Nothing here needs the core: the answer is this machine's own.
  */
+import { readAccountFolder } from '../accounts/store.js'
 import { ENGINE_PROBE_REQUESTS, type CoreApi, type ServiceRequests } from '../core/api.js'
 import { ENGINES, type AgentEngine } from '../engines/types.js'
 import { engineInstallLine, engineInstallRecipe } from '../lib/engineInstall.js'
@@ -30,9 +31,11 @@ const installRecipeLine = (engine: AgentEngine): string | undefined => {
   return recipe && engineInstallLine(recipe)
 }
 
-export function startEngineProbe(_core: CoreApi, deps: EngineProbeDeps = {}): ServiceRequests {
+export function startEngineProbe(core: CoreApi, deps: EngineProbeDeps = {}): ServiceRequests {
   const probe = deps.probe ?? probeEngines
   const signIns = deps.signIns ?? new EngineSignIns()
+  /** The last look for an account's folder. */
+  let looked: Promise<unknown> = Promise.resolve()
   return {
     engines_probe: async (payload, asker) => {
       // `engines` narrows the probe to what the caller is showing; an absent or malformed list means "all of them",
@@ -72,7 +75,14 @@ export function startEngineProbe(_core: CoreApi, deps: EngineProbeDeps = {}): Se
     // computer's owner's account. Only the owner: a guest's harness runs on the guest's own sign-in.
     engine_sign_in: async (payload, asker) => {
       if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-      return signIns.read(payload)
+      const { account: id } = payload
+      if (id === undefined) return signIns.read(payload)
+      // An added account, whose folder is asked for at each request: one removed meanwhile is signed in no further. One
+      // look at a time, so that a cancel never passes its start, which would then start a login that nobody is at.
+      const look = looked.then(() => typeof id === 'string' ? readAccountFolder(core.dataDir, id) : null)
+      looked = look.catch(() => {})
+      const account = await look
+      return account ? signIns.read(payload, account) : { error: 'ACCOUNT_NOT_FOUND' }
     },
   }
 }
