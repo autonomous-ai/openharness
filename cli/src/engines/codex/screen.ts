@@ -77,13 +77,18 @@ const hasTwo = (below: string[], own: RegExp[]) => holdsTwo(below, own)
 /** Whether the view at the bottom is the usage upsell, by two of its lines in its own three blocks between blank rows
  *  (its title and description, its rows, its footer): a narrow pane wraps them and the server may send more rows, so
  *  its own lines need not be among the last four, while a plan or reply quoting it is above them. An approval's or a
- *  question's footer is never the upsell's, whatever its question quotes. */
+ *  question's footer is never the upsell's, whatever its question quotes. Each footer is read whole, its last block
+ *  joined: a pane under 53 columns wraps the upsell's after `to` or `continue`, and one under 42 an approval's after
+ *  `esc to`, the start of the two alike, so a command quoting one line of the upsell hid an approval (#5653). */
 function isUpsell(lines: string[]): boolean {
   // Counted from the bottom, each block by its last line: the fourth's is the line over the view.
   let blocks = 0
   const top = lines.findLastIndex((line, at) => line.trim() !== '' && !lines[at + 1]?.trim() && ++blocks > 3)
   const view = lines.slice(top + 1).filter(line => line.trim())
-  return !view.slice(-3).some(line => CODEX_ASKED_FOOTER.test(line)) && holdsTwo(view, UPSELL_LINES)
+  const end = lines.findLastIndex(line => line.trim())
+  const footer = lines.slice(lines.findLastIndex((line, at) => at < end && !line.trim()) + 1, end + 1)
+    .map(line => line.trim()).join(' ')
+  return !CODEX_ASKED_FOOTER.test(footer) && holdsTwo([...view, footer], UPSELL_LINES)
 }
 
 /** Which screen that waits on the person these lines (none blank) are, each by any two of its own lines: a pane under
@@ -189,13 +194,13 @@ const RATE_LIMIT_NUDGE_LINES = [
   /\bHide future rate limit reminders\b/,
 ]
 /** Codex's usage upsell (chatwidget/backend_banners.rs, drawn as a picker by bottom_pane/actionable_banner.rs, its
- *  footer's words from bottom_pane/popup_consts.rs, rust-v0.178.0): its Luna Reserve form's last row and its footer's
- *  start, which a pane under 53 columns wraps after `to` or `continue`, and its usage-limit form's title and the start
+ *  footer's words from bottom_pane/popup_consts.rs, rust-v0.178.0): its Luna Reserve form's last row and its footer,
+ *  read whole as a pane under 53 columns wraps it (isUpsell), and its usage-limit form's title and the start
  *  of its description; the server writes its other rows. They buy credits, upgrade or reset usage, a purchase no dial
  *  makes for a computer no one watches, and the usage-limit stop the upsell comes with rings as a quota stop. */
 const UPSELL_LINES = [
   row('Continue with Luna Reserve'),
-  /^\s*Press \S+ to confirm or \S+ to(?: continue(?: working)?)?\s*$/,
+  /^\s*Press \S+ to confirm or \S+ to continue working\s*$/,
   /^\s*Usage limit reached\s*$/,
   /^\s*Your included usage is exhausted\./,
 ]
