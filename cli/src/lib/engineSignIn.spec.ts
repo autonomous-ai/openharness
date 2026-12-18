@@ -1569,10 +1569,14 @@ describe("a sign-in into an account's folder", () => {
   describe('every one ended, asked by the account alone', () => {
     const CHECKING = { ok: true, state: 'checking' }
     const endsAll = (account: { engine: SignInEngine; home: string }) => signIns.read({ account: 'a1', cancel: true }, account)
-    /** A sign-in whose process is there, at its page. */
+    /** A sign-in whose process is there, at its page. It [exits], and what it started can still hold its output: only once
+     *  that [closes] is it all gone. */
     const open = async (begin: () => Promise<unknown>) => {
       await begin()
-      const login = Object.assign(logins.at(-1)!, { exits: () => { login.child.signalCode = 'SIGKILL'; login.child.emit('exit', null, 'SIGKILL') } })
+      const login = Object.assign(logins.at(-1)!, { exits: () => { login.child.signalCode = 'SIGKILL'; login.child.emit('exit', null, 'SIGKILL') }, closes: () => {
+        login.child.signalCode = 'SIGKILL'
+        login.child.emit('close', null, 'SIGKILL')
+      } })
       Object.assign(login.child, { pid: 4_000 + logins.length })
       await prints()
       return login
@@ -1592,7 +1596,7 @@ describe("a sign-in into an account's folder", () => {
       const asked = endsAll(WORK)
       expect(login.end).toHaveBeenCalledTimes(1)
       expect(await answered(asked)).toBe(false)
-      login.exits()
+      login.closes()
       expect(await asked).toEqual(CANCELLED)
       expect(await asks(WORK)).toEqual(CANCELLED)
       for (const sent of [{ callback: redirectOf(0) }, CODE]) expect(await asks(WORK, sent)).toEqual(CANCELLED)
@@ -1603,9 +1607,9 @@ describe("a sign-in into an account's folder", () => {
       const logins = [await open(() => starts(WORK)), await open(() => starts(WORK, { operationId: 'op2' }))]
       const asked = endsAll(WORK)
       for (const { end } of logins) expect(end).toHaveBeenCalledTimes(1)
-      logins[1]!.exits()
+      logins[1]!.closes()
       expect(await answered(asked)).toBe(false)
-      logins[0]!.exits()
+      logins[0]!.closes()
       expect(await asked).toEqual(CANCELLED)
     })
 
@@ -1614,16 +1618,27 @@ describe("a sign-in into an account's folder", () => {
       expect(await asks(TEAM, { cancel: true })).toEqual(CANCELLED)
       const asked = endsAll(TEAM)
       expect(await answered(asked)).toBe(false)
-      login.exits()
+      login.closes()
       expect(await asked).toEqual(CANCELLED)
       expect(login.end).toHaveBeenCalledTimes(1)
+    })
+
+    // Codex from npm is a wrapper: it can be gone with the login it started still at work, its port held.
+    it.each([['once it was asked', true], ['already', false]])('one whose wrapper is gone %s, and not what it started: it is waited for', async (_, later) => {
+      const login = await open(() => starts(TEAM))
+      if (!later) login.exits()
+      const asked = endsAll(TEAM)
+      if (later) login.exits()
+      expect(await answered(asked)).toBe(false)
+      login.closes()
+      expect(await asked).toEqual(CANCELLED)
     })
 
     it('one another replaced a moment ago, its process still there: it is waited for, and the other goes on', async () => {
       const login = await open(() => starts(TEAM)), other = await open(() => starts(WORK))
       const asked = endsAll(TEAM)
       expect(await answered(asked)).toBe(false)
-      login.exits()
+      login.closes()
       expect(await asked).toEqual(CANCELLED)
       expect(login.end).toHaveBeenCalledTimes(1)
       expect(other.end).not.toHaveBeenCalled()
