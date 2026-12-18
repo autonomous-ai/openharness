@@ -21062,16 +21062,20 @@ class AppNotifier extends ChangeNotifier {
     bool joining = false,
     List<Map<String, dynamic>> answered = const [],
   }) {
-    // Read off a document too old to apply too: the desk has held these.
+    // Read off a document too old to apply too: the desk has held these. One
+    // a read said it did not take (the tab was full then) is held once its add
+    // landed after all; off an old document it may have left again since.
+    final old = doc.revision < _desk.revision;
     final held = _cloneKeysOf(doc.tabs);
     for (final pane in allPanes) {
       if (pane.clone case final clone?
-          when clone.onDesk == CloneOnDesk.ready &&
-              held.contains(_deskKeyOf(pane))) {
+          when (clone.onDesk == CloneOnDesk.ready ||
+                  clone.onDesk == CloneOnDesk.refused && !old) &&
+              held.contains(deskCloneKey(clone.machineId, clone.creationId))) {
         clone.onDesk = CloneOnDesk.held;
       }
     }
-    if (doc.revision < _desk.revision) return;
+    if (old) return;
     _desk.revision = doc.revision;
     final target = applyDeskOps(doc.tabs, _desk.pending);
     // Added by this window, and still not there: the tab is full (another
