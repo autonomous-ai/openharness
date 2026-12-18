@@ -361,7 +361,8 @@ createAgentClosing(…): { closeAgentService; cleanupPreview; idle: IdleCheck }
   `launches.spec.ts`, `launchRequests.golden.spec.ts` (cases added), `stateWrites.guard.spec.ts`,
   `architecture.coreFiles.txt`, `architecture.coreSpecs.txt`.
 - **Produces:** `listedCodexHome(home: string): string | null`, the folder to launch; `LaunchRequestDeps.listedCodexHome`.
-  Moved as they are: the linked list's readers and `resolveCodexProfilePath`.
+  Moved here: what the core reads of the list, `readLinkedCodexHomes`, and the folder check, `resolveCodexHome`. The
+  linker's own readers of the list and a profile's name stay in `codexProfiles.ts`.
 - **Code:** for anyone but the owner's app, what the check resolved is what is launched and saved: a link can be
   pointed elsewhere later. Listed is linked (`codex-profiles.json`) or the default. The list stores real paths, so only
   the home asked about is resolved, and no linked home on a dead volume is touched. A network or device home is not

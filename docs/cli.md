@@ -203,9 +203,11 @@ never starts a new conversation. Refused, with nothing closed:
 
 When the new home doesn't start, Harness starts the old one. `RESTART_FAILED` then says in `reason` what came of it:
 `old_home`, it runs where it ran, which is also the answer when it was never stopped, or `none`, neither started.
-Without a `reason` the outcome isn't known, because what runs could not be saved or the old one was told to stop and was
+After `none`, an old launch that Harness had to hold back starts again by itself once it may. Without a `reason` the outcome isn't known, because what runs could not be saved or the old one was told to stop and was
 not seen to: read the agent's home in `agents_list`. With a `creationId`, `agent_create_status` answers `created`, `failed` with `old_home`, or
 `unconfirmed`, with `reason: 'none'` when neither started, and never starts anything again.
+An agent whose daemon stopped in the middle of this restart only ever resumes its conversation from then on: a later plain
+restart that can't resume it fails, and never starts a new one.
 
 `agent_instructions_read` (`{ agentId, name }`) and `agent_instructions_write` (`{ agentId, name, text, version }`)
 read and save an agent's instructions file, `agents/<name>.md` in the folder the agent works in, on the computer it runs
