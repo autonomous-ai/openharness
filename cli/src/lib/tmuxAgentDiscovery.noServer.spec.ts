@@ -18,7 +18,7 @@ vi.mock('./tmuxVersion.js', async (importOriginal) => ({
 }))
 
 const { listTmuxPanes } = await import('./tmuxAgentDiscovery.js')
-const { forgetTmuxServer, listPaneTitles, NO_SERVER_RECHECK_MS } = await import('./tmux.js')
+const { forgetTmuxServer, NO_SERVER_RECHECK_MS } = await import('./tmux.js')
 
 let dir: string
 let socket: string
@@ -35,7 +35,7 @@ beforeEach(() => {
     if (server === null) {
       const stderr = `error connecting to ${socket} (No such file or directory)\n`
       done(Object.assign(new Error(`Command failed: tmux ${args.join(' ')}\n${stderr}`), { code: 1 }), '', stderr)
-    } else done(null, args[0] === 'list-panes' ? (args.at(-1)!.includes('pane_title') ? '%1|claude\n' : server) : '', '')
+    } else done(null, args[0] === 'list-panes' ? server : '', '')
     return { killed: false }
   })
 })
@@ -63,18 +63,6 @@ describe('the tmux panes with no tmux server', () => {
     expect(listings()).toBe(1)
     vi.setSystemTime(Date.now() + 1)
     await listTmuxPanes('owner')
-    expect(listings()).toBe(2)
-  })
-
-  it('holds off the pane titles the same way', async () => {
-    expect(await listPaneTitles()).toEqual(new Map())
-    expect(await listTmuxPanes('owner')).toEqual({ ok: true, panes: [], noServer: true })
-    expect(await listPaneTitles()).toEqual(new Map())
-    expect(listings()).toBe(1)
-
-    server = '%1|42|harness-claude-1|/work|owner\n'
-    writeFileSync(socket, '')
-    expect(await listPaneTitles()).toEqual(new Map([['%1', 'claude']]))
     expect(listings()).toBe(2)
   })
 })

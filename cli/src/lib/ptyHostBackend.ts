@@ -40,7 +40,8 @@ import { PtyHostStream } from './ptyHost/stream.js'
 import { submitContent, submitSettleMs } from './submitTiming.js'
 import type { TerminalBackend, TerminalBackendPrepared } from './terminalBackend.js'
 import { TMUX_KEYS } from './terminalKeys.js'
-import { processAmong, processIdentityOf, sameProcessIdentity, terminalRouteKey } from './terminalRuntime.js'
+import { processAmong, processIdentityOf, sameProcessIdentity } from './terminalRuntime.js'
+import { cleanPaneTitle } from './tmux.js'
 import { windowsBlockedReason } from './windows/launch.js'
 import { windowsProcessRows } from './windows/processTable.js'
 import { defaultWindowsShell } from './windows/shell.js'
@@ -660,27 +661,19 @@ export class PtyHostBackend implements TerminalBackend<PtyRuntimeRef> {
       // This daemon's panes alone, as tmux's listing (`ownedHere`). A held pane whose process ended is
       // listed with its last pid, as tmux lists a dead pane's: a placement missing from inventory is
       // evicted after a few passes (terminalAgentReconciler.ts), and a failed create or restart must
-      // keep its tile and its error on screen.
+      // keep its tile and its error on screen. Each with its title, cleaned as tmux's are (#5674).
       roots: result.value.panes
         .filter((pane) => pane.owner === owner && pane.rootPid !== null)
-        .map((pane) => ({
-          runtime: { backend: 'ptyhost' as const, instance, paneId: pane.pane },
-          rootPid: pane.rootPid!,
-          cwd: pane.cwd,
-          ...(pane.label ? { label: pane.label } : {}),
-        })),
-    }
-  }
-
-  async titles(): Promise<TerminalReadResult<Map<string, string>>> {
-    if (this.gone) return { state: 'succeeded', value: new Map() }
-    if (!this.client) return { state: 'failed', reason: UNAVAILABLE }
-    const instance = this.client.instance
-    const result = await this.client.call({ op: 'titles' })
-    if (result.state !== 'ok') return { state: 'failed', reason: result.reason }
-    return {
-      state: 'succeeded',
-      value: new Map(Object.entries(result.value.titles).map(([paneId, title]) => [terminalRouteKey({ backend: 'ptyhost', instance, paneId }), title])),
+        .map((pane) => {
+          const title = cleanPaneTitle(pane.title)
+          return {
+            runtime: { backend: 'ptyhost' as const, instance, paneId: pane.pane },
+            rootPid: pane.rootPid!,
+            cwd: pane.cwd,
+            ...(pane.label ? { label: pane.label } : {}),
+            ...(title ? { title } : {}),
+          }
+        }),
     }
   }
 

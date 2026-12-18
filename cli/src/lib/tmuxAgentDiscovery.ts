@@ -19,6 +19,8 @@ export interface TmuxPaneSnapshot {
   rootPid: number
   tmuxSessionName: string
   cwd: string
+  /** The pane's title as tmux keeps it (`#{pane_title}`), which its engine sets; absent from a listing that has none. */
+  title?: string
   /** The daemon that created the pane (`HARNESS_OWNER_OPTION`); empty when no daemon tagged it. */
   owner?: string
   /** The tmux server the pane is on; absent when the listing did not say. */
@@ -48,9 +50,14 @@ function execText(
 /** What every pane listing asks tmux for. The owner tag goes last: a folder's path can hold `|`, the tag
  *  never does, so the last `|` is always the one before it. How the tag is read depends on the tmux
  *  (`paneOwnerFormat`): before 3.0 it is not a pane option. The server's pid rides with the root pid, read in
- *  the same call: a server replaced between two listings is one the panes before ended with (#5407). */
+ *  the same call: a server replaced between two listings is one the panes before ended with (#5407).
+ *
+ *  The title rides in the same call, which a second `list-panes` every 5 s read before (#5674). Its engine sets it, so
+ *  anything can be in it but a control character (tmux keeps none in a title: measured on 3.7c, an OSC title's newline
+ *  and tab are dropped and `select-pane -T` refuses one), so it never starts a line of its own. The pane's id goes
+ *  again before it: the cwd ends at the first `|<pane id>|`, and the title runs from there to the tag. */
 export function paneFormat(paneOptions: boolean): string {
-  return `#{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|${paneOwnerFormat(paneOptions)}`
+  return `#{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|#{pane_id}|#{pane_title}|${paneOwnerFormat(paneOptions)}`
 }
 
 /** The listing on a tmux with pane options. */
@@ -72,12 +79,18 @@ export function parsePanes(stdout: string): TmuxPaneSnapshot[] {
     // A listing without the owner field (an older format) is a pane nobody tagged.
     const rest = line.slice(third + 1)
     const tag = rest.lastIndexOf('|')
+    // The title between the pane's id and the tag: what an engine puts in it moves neither the cwd before nor the tag
+    // after. A listing without it (an older format) has none.
+    const marker = `|${tmuxPane}|`
+    const titleAt = rest.indexOf(marker)
+    const titled = titleAt >= 0 && titleAt + marker.length <= tag
     panes.push({
       tmuxPane,
       rootPid,
       ...(serverText && Number.isSafeInteger(serverPid) && serverPid > 0 ? { serverPid } : {}),
       tmuxSessionName: line.slice(second + 1, third),
-      cwd: tag < 0 ? rest : rest.slice(0, tag),
+      cwd: titled ? rest.slice(0, titleAt) : tag < 0 ? rest : rest.slice(0, tag),
+      ...(titled ? { title: rest.slice(titleAt + marker.length, tag) } : {}),
       owner: tag < 0 ? '' : paneOwnerOf(rest.slice(tag + 1)),
     })
   }

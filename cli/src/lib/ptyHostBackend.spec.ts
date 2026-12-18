@@ -340,7 +340,7 @@ describe('PtyHostBackend kill', () => {
   })
 })
 
-describe('PtyHostBackend inventory and titles', () => {
+describe('PtyHostBackend inventory', () => {
   it('inventory unavailable when the host call fails', async () => {
     const { backend } = backendWith({ inventory: { state: 'unknown', dispatch: 'possibly_executed', reason: 'timeout' } })
     await backend.prepare({ ownedPanes: new Map() })
@@ -392,17 +392,6 @@ describe('PtyHostBackend inventory and titles', () => {
       ],
     })
     expect(calls).toEqual([{ op: 'inventory' }])
-  })
-
-  it('keys titles by route', async () => {
-    const { backend } = await ready({ titles: { state: 'ok', value: { titles: { '%1': 'one' } } } })
-    const titles = await backend.titles()
-    expect(titles).toEqual({ state: 'succeeded', value: new Map([['ptyhost\u0000p1\u0000%1', 'one']]) })
-  })
-
-  it('titles fail when the host does not answer', async () => {
-    const { backend } = await ready({ titles: { state: 'failed', dispatch: 'not_started', code: 'not_connected', reason: 'closed' } })
-    expect(await backend.titles()).toEqual({ state: 'failed', reason: 'closed' })
   })
 })
 

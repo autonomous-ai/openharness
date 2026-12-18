@@ -11,7 +11,7 @@ import {
 } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { mergeTerminalRuntimes, processAmong, processIdentityKey, sameProcessIdentity, terminalInstanceId, terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
-import type { TerminalRuntimeRef } from './terminalTypes.js'
+import type { TerminalRootObservation, TerminalRuntimeRef } from './terminalTypes.js'
 import { errorKind } from './log.js'
 
 const MISS_LIMIT = 2
@@ -85,6 +85,12 @@ export interface TerminalAgentReconcilerDeps {
   /** True while something steps once a pass (a pty host drain): the next pass then comes within
    *  [RECONCILE_ACTIVITY_MS], not at the backstop. */
   busy?: () => boolean
+  /**
+   * Told once a pass that looked, after it applied: each listed pane's title by route ([titles], none for a pane without
+   * one), and [changed], the listed panes whose title, or whose row (its agent or its session), is not what the last
+   * telling said. A title is worth working out again only there. One that throws is told the same panes changed again.
+   */
+  onTitles?: (titles: ReadonlyMap<string, string>, changed: ReadonlySet<string>) => void | Promise<void>
 }
 
 /**
@@ -222,6 +228,12 @@ export class TerminalAgentReconciler {
    * writes alone at 128 idle harnesses (#5674).
    */
   private applied = new Map<string, string>()
+  /**
+   * What the last telling of the titles (`onTitles`) said of each listed pane, by route: its title and its row. Only the
+   * panes the last pass listed: one gone and back is told again. Read every 5 s and worked out for every agent, the
+   * titles cost the core 64 ms a minute at 128 idle harnesses (#5674).
+   */
+  private toldTitles = new Map<string, string>()
 
   constructor(private readonly deps: TerminalAgentReconcilerDeps) {
     this.waitingForStart = deps.deferUntilStart === true
@@ -417,6 +429,32 @@ export class TerminalAgentReconciler {
     }
   }
 
+  /** Tells `onTitles` the titles of the panes this pass listed ([roots]), and which changed since the last telling
+   *  (`toldTitles`). */
+  private async tellTitles(roots: readonly TerminalRootObservation[]): Promise<void> {
+    if (!this.deps.onTitles) return
+    const owners = new Map<string, RegisteredSession>()
+    for (const row of this.deps.current()) for (const runtime of row.runtimes) owners.set(terminalRouteKey(runtime), row)
+    const titles = new Map<string, string>()
+    const told = new Map<string, string>()
+    const changed = new Set<string>()
+    for (const root of roots) {
+      const route = terminalRouteKey(root.runtime)
+      const owner = owners.get(route)
+      const said = JSON.stringify([root.title ?? '', owner?.agentId ?? '', owner?.sessionId ?? ''])
+      if (root.title) titles.set(route, root.title)
+      told.set(route, said)
+      if (this.toldTitles.get(route) !== said) changed.add(route)
+    }
+    try {
+      await this.deps.onTitles(titles, changed)
+      this.toldTitles = told
+    } catch (error) {
+      // By its kind: its words may quote a path or a title.
+      console.error(`[terminal-title] sync failed · ${errorKind(error)}`)
+    }
+  }
+
   /** One pass. True when the next should come soon: it counted a miss short of [MISS_LIMIT], which the next confirms,
    *  or an agent's callback answered `soon`. */
   private async reconcileOnce(): Promise<boolean> {
@@ -451,10 +489,8 @@ export class TerminalAgentReconciler {
       return false
     }
     const availableTargets = probe.targets.filter((target) => target.result.state === 'available')
-    const livePlacements = new Set(availableTargets.flatMap((target) =>
-      target.result.state === 'available'
-        ? target.result.roots.map((root) => terminalPlacementKey(root.runtime))
-        : []))
+    const liveRoots = availableTargets.flatMap((target) => target.result.state === 'available' ? target.result.roots : [])
+    const livePlacements = new Set(liveRoots.map((root) => terminalPlacementKey(root.runtime)))
     // Why the probe confirmed nothing, in kinds only (`ownershipFailure` is an `errorKind`): it reaches the log.
     const probeReason = probe.ownershipFailure
       ? `engine executables could not be resolved (${probe.ownershipFailure})`
@@ -683,6 +719,8 @@ export class TerminalAgentReconciler {
     if (!this.refused) {
       for (const [agentId, { key, runtimes }] of seen) if (!this.routeHeld(runtimes, probeSeq)) this.applied.set(agentId, key)
     }
+    // After the apply, so an agent this pass found or bound is the owner its pane is told with.
+    await this.tellTitles(liveRoots)
     // Readiness is published last: clients must never observe ready=true between the inventory read and
     // the authoritative availability/registry update.
     this.deps.onProbeStatus?.({ ready: true, error: probeReason })

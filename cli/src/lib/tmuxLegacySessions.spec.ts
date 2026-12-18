@@ -75,7 +75,7 @@ describe('adoptLegacyHarnessSessions', () => {
       { from: 'codex-1787549944131', to: expect.stringMatching(/^harness-codex-1800000000001-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/), paneId: '%1' },
     ])
     expect(readFileSync(calls, 'utf8').trim().split('\n')).toEqual([
-      'list-panes -a -F #{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|#{@harness_daemon}',
+      'list-panes -a -F #{pane_id}|#{pane_pid}:#{pid}|#{session_name}|#{pane_current_path}|#{pane_id}|#{pane_title}|#{@harness_daemon}',
       `rename-session -t =claude-1787912296587 ${adopted[0]!.to}`,
       `rename-session -t =codex-1787549944131 ${adopted[1]!.to}`,
     ])

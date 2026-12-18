@@ -32,9 +32,9 @@ import { inTmuxRoom } from './tmuxControlGate.js'
 import { TmuxControlStream } from './tmuxStream.js'
 import {
   captureTmuxPane,
+  cleanPaneTitle,
   clearPaneRemainOnExit,
   ENGINE_EXIT_PANE_OPTION,
-  listPaneTitles,
   sendKeyToTmux,
   sendLiteralToTmux,
   paneOptionScope,
@@ -67,7 +67,7 @@ import { serviceProcessesEnv } from '../harnessd/services.js'
 import { DEFAULT_HOST_THEME, windowStyleOf, type HostTheme } from './hostTheme.js'
 import { machineNames } from './machineNames.js'
 import { adoptLegacyHarnessSessions, isNoTmuxServerError, listTmuxPanes } from './tmuxAgentDiscovery.js'
-import { processAmong, sameProcessIdentity, terminalRouteKey } from './terminalRuntime.js'
+import { processAmong, sameProcessIdentity } from './terminalRuntime.js'
 import { TMUX_KEYS } from './terminalKeys.js'
 
 // Every tmux call here: a held event loop must not turn a timeout into a failure, or into an empty
@@ -534,14 +534,6 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     return legacyActionResult(ok, 'tmux remain-on-exit re-arm')
   }
 
-  async titles(): Promise<TerminalReadResult<Map<string, string>>> {
-    const titles = await listPaneTitles()
-    return {
-      state: 'succeeded',
-      value: new Map([...titles].map(([paneId, title]) => [terminalRouteKey({ backend: 'tmux', paneId }), title])),
-    }
-  }
-
   /**
    * Remove [names] from the tmux server's global environment, and say how many tmux took: an unset of a name it
    * lacks is one it takes.
@@ -572,11 +564,15 @@ export class TmuxBackend implements TerminalBackend<TmuxRuntimeRef> {
     this.restyle(result.panes.map((pane) => pane.tmuxPane))
     return {
       state: 'available',
-      roots: result.panes.map((pane) => ({
-        runtime: { backend: 'tmux' as const, paneId: pane.tmuxPane },
-        rootPid: pane.rootPid,
-        cwd: pane.cwd,
-      })),
+      roots: result.panes.map((pane) => {
+        const title = pane.title === undefined ? null : cleanPaneTitle(pane.title)
+        return {
+          runtime: { backend: 'tmux' as const, paneId: pane.tmuxPane },
+          rootPid: pane.rootPid,
+          cwd: pane.cwd,
+          ...(title ? { title } : {}),
+        }
+      }),
       ...(result.noServer ? { serverGone: true as const } : {}),
       ...(result.server !== undefined ? { server: String(result.server) } : {}),
     }

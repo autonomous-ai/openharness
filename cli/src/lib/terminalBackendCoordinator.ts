@@ -167,17 +167,8 @@ export class TerminalBackendCoordinator {
     return [...this.byInstance.values()]
   }
 
-  async titles(): Promise<Map<string, string>> {
-    const snapshots = await Promise.all(this.instances().map((backend) =>
-      backend.titles().catch(() => ({ state: 'failed' as const, reason: 'terminal title snapshot failed' }))))
-    const titles = new Map<string, string>()
-    for (const snapshot of snapshots) {
-      if (snapshot.state !== 'succeeded') continue
-      for (const [route, title] of snapshot.value) titles.set(route, title)
-    }
-    return titles
-  }
-
+  /** The title [session]'s panes show, its primary pane's first, among [titles] by route: what a discovery pass read
+   *  (terminalAgentReconciler.ts `onTitles`). */
   titleFor(session: RegisteredSession, titles: ReadonlyMap<string, string>): string | undefined {
     for (const runtime of this.orderedRuntimes(session)) {
       const title = titles.get(terminalRouteKey(runtime))

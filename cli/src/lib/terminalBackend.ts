@@ -40,8 +40,6 @@ export interface TerminalBackend<Ref extends TerminalRuntimeRef = TerminalRuntim
   /** Recheck the original Stop permission after backend waits, at command dispatch. */
   kill(runtime: Ref, current?: () => boolean): Promise<TerminalActionResult>
   inventory(): Promise<TerminalInventoryResult>
-  /** Current user-visible titles keyed by backend-scoped terminal route key. */
-  titles(): Promise<TerminalReadResult<Map<string, string>>>
   validate(runtime: Ref, expected: TerminalProcessExpectation): Promise<RuntimeValidation>
   capture(runtime: Ref, options?: TerminalCaptureOptions): Promise<TerminalReadResult<string>>
   typeLiteral(runtime: Ref, text: string, allowed?: () => boolean): Promise<TerminalActionResult>

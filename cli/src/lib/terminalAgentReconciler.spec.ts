@@ -1575,6 +1575,26 @@ describe('the titles a pass tells', () => {
     } finally { error.mockRestore() }
   })
 
+  // A pane no agent has yet (a terminal opened a moment ago) is told too, as no one's; a backend that did not answer lists
+  // nothing to tell.
+  it('tells a pane no agent has, and nothing of a backend that did not answer', async () => {
+    const run = titled()
+    const other: TerminalRuntimeRef = { backend: 'ptyhost', instance: 'p1', paneId: '%1' }
+    let answered = true
+    run.scan.mockImplementation(async () => probe([
+      { instanceId: 'tmux:default', result: { state: 'available', roots: [{ runtime: pane(5), rootPid: 5, cwd: '/work', title: 'Shell' }] } },
+      { instanceId: 'ptyhost:p1', result: answered
+        ? { state: 'available', roots: [{ runtime: other, rootPid: 6, cwd: '/work', title: 'Elsewhere' }] }
+        : { state: 'unavailable', reason: 'closed' } },
+    ]))
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(5)]: 'Shell', [terminalRouteKey(other)]: 'Elsewhere' },
+      changed: [route(5), terminalRouteKey(other)].sort() })
+    answered = false
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(5)]: 'Shell' }, changed: [] })
+  })
+
   // What a pass tells is kept only for the panes it listed: a pane gone and back (its server restarted, its id reused)
   // is told as changed.
   it('forgets a pane gone from the listing: back, it is told as changed', async () => {

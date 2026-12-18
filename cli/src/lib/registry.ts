@@ -3192,7 +3192,8 @@ class Registry {
     const next = titleDisplayName(title)
     const current = titleDisplayName(session.title)
     if (next === current) return session
-    // Only a title that changed pays for this: the sync reads every agent's title every 5 s, and most are as they were.
+    // Only a title that changed pays for this: each discovery pass works out every Codex and omp agent's title, and most are
+    // as they were.
     const naming = namingTitle(next, session)
     if (naming && (quiet || naming === session.quietTitle)) {
       if (naming === session.quietTitle) return session

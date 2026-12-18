@@ -23,7 +23,6 @@ function backend(instanceId: string, submit: TerminalBackend['submitText']): Ter
   return {
     name: 'tmux', instanceId, prepare: vi.fn(), capabilities: vi.fn(),
     create: vi.fn(), kill: vi.fn(), inventory: vi.fn(),
-    titles: vi.fn(async () => ({ state: 'succeeded' as const, value: new Map() })),
     validate: vi.fn(async () => ({ state: 'alive' as const })), capture: vi.fn(), typeLiteral: vi.fn(), submitText: submit,
     sendKey: vi.fn(), setTitle: vi.fn(), notify: vi.fn(),
     releaseHold: vi.fn(), paneState: vi.fn(), paneInfo: vi.fn(), rootProcess: vi.fn(),
@@ -139,18 +138,14 @@ describe('TerminalBackendCoordinator', () => {
     )).resolves.toEqual({ state: 'failed', reason: 'tmux pane is unavailable' })
   })
 
-  it('merges title snapshots and prefers the primary runtime title', async () => {
-    const tmuxBackend = backend('tmux:default', vi.fn())
-    tmuxBackend.titles = vi.fn(async () => ({ state: 'succeeded' as const, value: new Map([
-      [terminalRouteKey(tmux), 'first title'],
-      [terminalRouteKey(second), 'second title'],
-    ]) }))
-    const coordinator = new TerminalBackendCoordinator([tmuxBackend], ['tmux'])
+  it('prefers the primary runtime\'s title among those a pass read', async () => {
+    const coordinator = new TerminalBackendCoordinator([backend('tmux:default', vi.fn())], ['tmux'])
     const current = session()
     current.primaryRuntimeKey = terminalRouteKey(second)
-    const titles = await coordinator.titles()
-    expect(titles.size).toBe(2)
+    const titles = new Map([[terminalRouteKey(tmux), 'first title'], [terminalRouteKey(second), 'second title']])
     expect(coordinator.titleFor(current, titles)).toBe('second title')
+    expect(coordinator.titleFor(current, new Map([[terminalRouteKey(tmux), 'first title']]))).toBe('first title')
+    expect(coordinator.titleFor(current, new Map())).toBeUndefined()
   })
 
   it('fails over only when dispatch is proven not to have started', async () => {
