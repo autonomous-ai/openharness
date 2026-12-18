@@ -12,7 +12,9 @@
  *   session), or the transcript is no longer the one the mark was read in. Share hands a guest only cursors it gave
  *   (chatLive.ts), so a forged one never reaches the core.
  * - **No cursor, no Chat.** Share tells a turn after the mark from one before it by the cursor alone, so a session whose
- *   engine gives none shows nothing, and a turn with none ends a page (A6). Claude Code and Codex give cursors.
+ *   engine gives none shows nothing, and a turn with none ends a page (A6). Claude Code and Codex give cursors. A
+ *   session with no turn yet needs none: it is its start, whatever its page names (a session just after `/clear`
+ *   names none, #5676).
  * - **A cut ends a walk.** The core cuts a turn too long for one page inside it and says so (`clipped`): the cut page's
  *   cursor names no turn's start, so the mark's own turn grown past a page, or a mark taken at a cut no page names once
  *   its turn grew, would never be met, and the walk would read on into the turns before the grant. A walk ends at a
@@ -41,6 +43,9 @@ export interface Turn { cursor: string; events: ChatEvent[]; hasMore: boolean; c
 export interface ChatPage { events: ChatEvent[]; before?: string; more: boolean }
 
 export const NO_CURSOR = 'no_cursor'
+/** What a history page holds outside any turn (engines/kit/events.ts): the replay's closing `done`, which the core
+ *  leaves on the newest page alone, and a compaction's notice. */
+const OUTSIDE_TURNS = new Set<unknown>(['done', 'context_compact'])
 
 /**
  * What a guest gets of a history event: the fields the phone's Chat draws, and nothing else. Thinking, images, tool
@@ -84,9 +89,10 @@ export function toolSummary(input: unknown): string {
 }
 
 /**
- * The turn before [before] (else the newest), as a guest gets it. Null where nothing lies before: a stale cursor, or
- * an empty page with no more behind it. A page with no events but turns behind it is a turn all the same: taken for the
- * session's start, it would make a mark from which the guest reads every turn before the grant.
+ * The turn before [before] (else the newest), as a guest gets it. Null where nothing lies before: a stale cursor, or a
+ * page with no turn in it and none behind it, whatever cursor it names: an empty session's newest page holds the
+ * replay's `done` alone. A page with anything of a turn, a guest's or not, or with turns behind it, is a turn all the
+ * same: taken for the session's start, it would make a mark from which the guest reads every turn before the grant.
  */
 export async function turnBefore(requests: ChatRequests, sessionId: string, before?: string,
   within?: number): Promise<Turn | null | typeof NO_CURSOR> {
@@ -95,7 +101,8 @@ export async function turnBefore(requests: ChatRequests, sessionId: string, befo
   if (reply.error) throw new ChatUnavailable('Harness could not read the history.')
   const events: unknown[] = Array.isArray(reply.events) ? reply.events : []
   const hasMore = reply.hasMore === true
-  if (reply.staleCursor === true || (!events.length && !hasMore)) return null
+  const turnless = events.every((event) => OUTSIDE_TURNS.has((event as { type?: unknown } | null)?.type))
+  if (reply.staleCursor === true || (turnless && !hasMore)) return null
   const cursor = reply.oldestCursor
   if (typeof cursor !== 'string' || !cursor.length || cursor.length > CURSOR_MAX) return NO_CURSOR
   if (reply.clipped === true) return { cursor, events: [], hasMore, cut: true }
