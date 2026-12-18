@@ -1595,6 +1595,48 @@ describe('the titles a pass tells', () => {
     expect(told(run.onTitles)).toEqual({ titles: { [route(5)]: 'Shell' }, changed: [] })
   })
 
+  // A Windows guest's own host (lib/windows/guestHostBackend.ts) is routed by the coordinator but never discovered: its
+  // panes' titles were read only by the 5 s title timer, which the pass replaced. Each pass reads them as its own are,
+  // and a guest pane is never an agent the pass finds.
+  it('reads a guest host\'s titles each pass, and finds no agent on it', async () => {
+    const guestPane: TerminalRuntimeRef = { backend: 'ptyhost', instance: 'guest-1', paneId: '%7' }
+    const guestRoute = terminalRouteKey(guestPane)
+    let guestTitle: string | undefined = 'Plan the release'
+    let guestAnswer: 'available' | 'unavailable' | 'throws' = 'available'
+    const inventory = vi.fn(async () => {
+      if (guestAnswer === 'throws') throw new Error('pipe closed')
+      return guestAnswer === 'available'
+        ? { state: 'available' as const, roots: [{ runtime: guestPane, rootPid: 77, cwd: 'C:\\work', ...(guestTitle ? { title: guestTitle } : {}) }] }
+        : { state: 'unavailable' as const, reason: 'closed' }
+    })
+    const guestHost = { name: 'ptyhost', instanceId: 'ptyhost:guest-1', inventory } as unknown as TerminalBackend
+    const onDiscovered = vi.fn()
+    // The guest's agent is a row, as guestCreate registers it; the probe lists only the two agents in the daemon's panes.
+    const guestRow: RegisteredSession = { ...session([guestPane]), agentId: 'agent-guest', sessionId: 'session-guest' }
+    const run = titled({ titleHosts: () => [guestHost], onDiscovered, current: () => [...run.rows, guestRow] })
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).titles[guestRoute]).toBe('Plan the release')
+    expect(told(run.onTitles).changed).toContain(guestRoute)
+    guestTitle = 'Ship the release'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({
+      titles: { [route(0)]: 'Fix the login test', [route(1)]: 'Write the docs', [guestRoute]: 'Ship the release' },
+      changed: [guestRoute],
+    })
+    // Read as a title alone: the pass's probe never lists the guest's host, nor finds an agent on its pane.
+    expect(onDiscovered).not.toHaveBeenCalled()
+    // A guest host that cannot answer, or throws, tells nothing of its panes and fails no pass.
+    guestAnswer = 'unavailable'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).titles[guestRoute]).toBeUndefined()
+    guestAnswer = 'throws'
+    expect(await run.reconciler.trigger()).toBe(true)
+    expect(told(run.onTitles).titles[guestRoute]).toBeUndefined()
+    guestAnswer = 'available'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([guestRoute])
+  })
+
   // What a pass tells is kept only for the panes it listed: a pane gone and back (its server restarted, its id reused)
   // is told as changed.
   it('forgets a pane gone from the listing: back, it is told as changed', async () => {
