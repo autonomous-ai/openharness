@@ -63,6 +63,29 @@ describe('questions', () => {
     expect(asking.pendingQuestion('s1')).toBeNull()
   })
 
+  it('says which question an agent has open by its id alone, and none once it closed (#5687)', () => {
+    const { asking } = setup()
+    const watcher = given(asking.questionWatcher)
+    expect(asking.openRequestId('a1')).toBeNull()
+    watcher.onQuestion('s1', 'r1', [{ q: 'Ship it?', options: [] }])
+    expect(asking.openRequestId('a1')).toBe('r1')
+    watcher.onDialog('s1', 'd_1', 'account')
+    expect(asking.openRequestId('a1')).toBe('d_1')
+    watcher.onQuestionGone('s1', 'd_1')
+    expect(asking.openRequestId('a1')).toBeNull()
+  })
+
+  it('says it for an agent not bound yet, and after its conversation bound (#5687)', () => {
+    let session = { agentId: 'a7', engine: 'claude' } as RegisteredSession
+    const { asking } = setup({ resolve: (id) => id === 'a7' || id === 's7' ? session : undefined })
+    const watcher = given(asking.questionWatcher)
+    watcher.onQuestion('a7', 'r7', [{ q: 'Ship it?', options: [] }])
+    expect(asking.openRequestId('a7')).toBe('r7')
+    session = { ...session, sessionId: 's7' } as RegisteredSession
+    watcher.onRekey('a7', 's7')
+    expect(asking.openRequestId('a7')).toBe('r7')
+  })
+
   it('drives the pane through the terminal it was given, holding it for the whole answer', () => {
     const { deps, asking } = setup()
     const controller = given(asking.questions)
