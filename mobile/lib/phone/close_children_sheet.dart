@@ -93,6 +93,9 @@ Future<CloseChildrenResult> warnChildren(
   );
   final chosen = await Navigator.of(context, rootNavigator: true).push(sheet);
   open = false;
+  // The sheet's closing slide may still listen: a disposed notifier lets it go, and `open` keeps
+  // the late count from setting it.
+  answer.dispose();
   final result = chosen ?? const CloseChildrenResult(CloseChildren.cancel);
   appLog.info('close', 'children: ${result.choice.name}');
   return result;
