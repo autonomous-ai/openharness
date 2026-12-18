@@ -1,3 +1,7 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { emptyPorts, type AgentLife, type AgentView } from '../core/api.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -268,5 +272,69 @@ describe('workspaces frame facts', () => {
     service.ports.workspaces!.nameBranches()
     await vi.waitFor(() => expect(reads.rename).toHaveBeenCalledOnce())
     expect(reads.project).toHaveBeenCalledOnce()
+  })
+})
+
+/**
+ * The same refresh over the real reader (lib/agentProject.ts) and real git, on a clock the test moves: the reader keeps
+ * an answer for 15 s from the end of its read, so a clock of 15 s from the start of one read every second time from
+ * memory, and a checkout showed after 28 s (#5674).
+ */
+describe('workspaces frame facts over the real Git reader', () => {
+  const READ_MS = 200
+  const roots: string[] = []
+  afterEach(() => { vi.unstubAllEnvs(); for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+
+  async function followed() {
+    const real = await vi.importActual<typeof import('../lib/agentProject.js')>('../lib/agentProject.js')
+    reads.project.mockImplementation(real.agentProject)
+    const root = mkdtempSync(join(tmpdir(), 'harness-workspace-frames-')); roots.push(root)
+    const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args], { stdio: 'pipe', env: { ...process.env, GIT_TRACE2_EVENT: '' } })
+    git('init', '-q', '-b', 'main')
+    git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'initial')
+    reads.describe.mockImplementation(async (cwd: string) => ({ kind: 'git', ...await real.agentProject(cwd) }))
+    const trace = join(root, '.git', 'trace.jsonl')
+    vi.stubEnv('GIT_TRACE2_EVENT', trace)
+    // The clock alone is the test's: git runs as it does, and takes READ_MS of it.
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const service = setup()
+    /** A read that has begun ends READ_MS from now: nothing of it ran yet, as no turn of the event loop has passed. */
+    const read = async () => {
+      vi.advanceTimersByTime(READ_MS)
+      while (service.publish.mock.calls.length < service.usage.mock.calls.length) await new Promise(done => setImmediate(done))
+    }
+    service.hear({ kind: 'running', session: row({ cwd: root }) })
+    await read()
+    return {
+      git,
+      branch: () => service.publish.mock.lastCall![1].project.branch as string,
+      /** Git processes the reader has run. */
+      processes: () => existsSync(trace) ? readFileSync(trace, 'utf8').split('\n').filter(line => line.includes('"event":"start"')).length : 0,
+      /** [ms] pass, in steps short enough to end each read before the next could begin. */
+      pass: async (ms: number) => { for (let at = 0; at < ms; at += 2 * READ_MS) { vi.advanceTimersByTime(READ_MS); await read() } },
+    }
+  }
+
+  it('shows a checkout within 20 s, whenever it was made', async () => {
+    const agent = await followed()
+    const shown: number[] = []
+    for (const [i, after] of [1_600, 8_000, 14_000, 19_200].entries()) {
+      await agent.pass(after)
+      agent.git('checkout', '-q', '-b', `feature-${i}`)
+      let waited = 0
+      while (agent.branch() !== `feature-${i}`) { await agent.pass(2 * READ_MS); waited += 2 * READ_MS }
+      shown.push(waited)
+    }
+    expect(Math.max(...shown), `shown after ${shown.join(', ')} ms`).toBeLessThanOrEqual(20_000 + 2 * READ_MS)
+  })
+
+  it('runs Git for a repository nothing moved in no more often than each look of the core\'s 5 s scan did', async () => {
+    const agent = await followed()
+    await agent.pass(60_000)
+    const before = agent.processes()
+    expect(before).toBeGreaterThan(0)
+    await agent.pass(240_000)
+    // Two processes an inspection, one every 80 s: three in four minutes.
+    expect(agent.processes() - before).toBeLessThanOrEqual(6)
   })
 })
