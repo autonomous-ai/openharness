@@ -2885,12 +2885,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
   }
 
   /// Before a close stops [targets], the harnesses they started are closed
-  /// or kept as the person picks (#5704). False when the person cancelled, or
-  /// when the warning could not open: children never close without it.
-  Future<bool> _warnChildren(List<(String, Agent)> targets) async {
+  /// or kept as the person picks (#5704). The lines for the computers that
+  /// did not keep them, said once the close goes on; null when the person
+  /// cancelled, or when the warning could not open: children never close
+  /// without it.
+  Future<List<String>?> _warnChildren(List<(String, Agent)> targets) async {
     final warning = await askChildrenWarning(app, targets);
-    if (warning == null) return true;
-    if (!mounted) return false;
+    if (warning == null) return const [];
+    if (!mounted) return null;
     var chosen = const CloseChildrenResult(CloseChildren.cancel);
     await _promptHold(() async {
       chosen = await showChildrenWarning(
@@ -2900,19 +2902,32 @@ class _SwarmScreenState extends State<SwarmScreen> {
         keymap: _keymap,
       );
     }, restoreEntry: false);
-    if (chosen.choice == CloseChildren.cancel) return false;
-    if (chosen.notKept.isNotEmpty) {
-      _showPaneActionHint(chosen.notKept.join(' '));
-    }
-    return true;
+    return chosen.choice == CloseChildren.cancel ? null : chosen.notKept;
   }
 
+  /// The warning first (#5704), then the sessions' own review. A computer
+  /// that did not keep their harnesses is said only once the close goes on.
   Future<bool> _reviewSessionClose(
     List<(String, Agent)> targets, {
     String? tabName,
     bool Function(String machineId, String agentId)? canStop,
   }) async {
-    if (!await _warnChildren(targets) || !mounted) return false;
+    final notKept = await _warnChildren(targets);
+    if (notKept == null || !mounted) return false;
+    final closing = await _reviewSessionStop(
+      targets,
+      tabName: tabName,
+      canStop: canStop,
+    );
+    if (closing && notKept.isNotEmpty) _showPaneActionHint(notKept.join(' '));
+    return closing;
+  }
+
+  Future<bool> _reviewSessionStop(
+    List<(String, Agent)> targets, {
+    String? tabName,
+    bool Function(String machineId, String agentId)? canStop,
+  }) async {
     final requests = [
       for (final (machine, agent) in targets)
         app.prepareSessionClose(machine, agent),
@@ -6617,6 +6632,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       _closeSearch(restoreFocus: true);
       // A switch that goes on stops the old run, and with it what that run
       // started; one that does nothing or is refused stops nothing.
+      var notKept = const <String>[];
       if (!choice.destination.addsClaudeAccount &&
           app.changeAgentStops(
             machineId,
@@ -6629,8 +6645,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
             ?.agents
             .where((agent) => agent.id == agentId)
             .firstOrNull;
-        if (agent != null && !await _warnChildren([(machineId, agent)])) {
-          return;
+        if (agent != null) {
+          final kept = await _warnChildren([(machineId, agent)]);
+          if (kept == null) return;
+          notKept = kept;
         }
         if (!mounted) return;
       }
@@ -6642,7 +6660,10 @@ class _SwarmScreenState extends State<SwarmScreen> {
               engine,
               profile: choice.destination.agentProfile,
             );
-      if (mounted && error != null) _showPaneActionHint(error);
+      // The computers that did not keep its harnesses are said once it
+      // switched, where a refusal is said.
+      final said = error ?? (notKept.isEmpty ? null : notKept.join(' '));
+      if (mounted && said != null) _showPaneActionHint(said);
       return;
     }
     if (choice.destination.storeId case final storeId?) {
