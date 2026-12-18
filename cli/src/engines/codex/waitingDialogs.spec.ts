@@ -38,7 +38,7 @@ const SCREENS: Row[] = [
   ['windows-sandbox-fallback-0.178.0-from-source.txt', 'sandbox', 'sandbox_open',
     /^\s*Couldn't set up your sandbox with Administrator permissions/],
   // After a turn that failed on a safety policy (#5653). The recourse's title wraps under 76 columns, so it is matched
-  // by the start a 40-column pane fits; its Daybreak row needs an eligible account, so that form is from source.
+  // by the start a 30-column pane fits; its Daybreak row needs an eligible account, so that form is from source.
   ...sizes('safety-recourse', 'safety', 'safety_open', /^\s*You can choose a rewrite to start\b/),
   ['safety-recourse-daybreak-0.178.0-from-source.txt', 'safety', 'safety_open',
     /^\s*You can choose a rewrite to start\b/],

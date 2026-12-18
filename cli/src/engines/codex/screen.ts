@@ -267,11 +267,11 @@ const ROW_WRAP = /^ {5}\S/
  *  composer row; app/safety_recourse.rs and app/misalignment_policy.rs draw nothing. They are answered on the
  *  computer: no row is a one-session allow or a decline, as a rewrite forks the chat into one Harness does not
  *  follow, Daybreak is a lasting setting, and the findings' override acknowledges a safety finding.
- *  The recourse: its title, which wraps under 76 columns and is matched by the start a 40-column pane fits, and its
- *  two rows of its own; the server writes its other rows, any words at all. */
+ *  The recourse: its title, which wraps under 76 columns and is matched by the start a 30-column pane fits (under 37
+ *  columns `start` wraps), and its two rows of its own; the server writes its other rows, any words at all. */
 const SAFETY_RECOURSE_TITLE = 'You can choose a rewrite to start a new chat with your earlier context:'
 const SAFETY_RECOURSE_LINES = [
-  /^\s*You can choose a rewrite to start\b/,
+  /^\s*You can choose a rewrite\b/,
   row('Enable Daybreak'),
   row('Give feedback'),
 ]
