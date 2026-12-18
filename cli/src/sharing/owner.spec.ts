@@ -13,7 +13,7 @@ import { ControlHistoryStore, type ControlEnd } from './controlHistory.js'
 import { GuestStreams } from './guestStreams.js'
 import { INPUT_PIECE_BYTES } from './input.js'
 import { HarnessShareOwner, type ShareOwnerDeps } from './owner.js'
-import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ } from './protocol.js'
+import { CHAT_EVENTS, CHAT_PAGE, CHAT_READ, CHAT_SEND, CHAT_SEND_RESULT } from './protocol.js'
 import { recipientHandshake, type ObserverCipher } from './crypto.js'
 import type { ToolLinkHandlers } from './toolLink.js'
 import type { Roster } from '../messages/roster.js'
@@ -403,7 +403,8 @@ describe('owner authority and read-only observation', () => {
     /** A tool connection Share opened, as the daemon's side has it. A chat line (chatLinks.ts) is answered here, and
      *  what it carries is kept apart from the write guests' frames. */
     type FakeLink = { daemon: ToolLinkHandlers; send: Mock; sendBinary: Mock; close: Mock; chat: boolean; watching: string[] }
-    const CHAT_LINE = new Set(['session_get', 'agents_watch'])
+    /** What a chat line carries: a read, a watch, and a guest's message, which the daemon answers nothing. */
+    const CHAT_LINE = new Set(['session_get', 'agents_watch', 'message'])
     /** Every tool connection Share opened; `link` is the write guests' own, the last to carry a terminal frame. */
     let links: FakeLink[], link: FakeLink
     /** The daemon's transcript of each session, oldest turn first; the `session_get`s asked of it; and those held
@@ -424,6 +425,7 @@ describe('owner authority and read-only observation', () => {
     }
     function answerChat(conn: FakeLink, type: string, { requestId, ...payload }: Record<string, unknown>) {
       const answer = (result: Record<string, unknown>) => conn.daemon.frame(`${type}_result`, { ...result, requestId })
+      if (type === 'message') return
       if (type === 'agents_watch') {
         conn.watching = payload.agentIds as string[]
         queueMicrotask(() => answer({ ok: true }))
@@ -1302,6 +1304,113 @@ describe('owner authority and read-only observation', () => {
         await vi.advanceTimersByTimeAsync(0)
         expect(frames.findLast(f => f.id === diego.id)?.type).toBe('observer_closed')
         expect(openLines()).toEqual([])
+      })
+
+      describe('a guest\'s message', () => {
+        const SAID = 'run the tests'
+        /** A Chat message sealed in `observer_input`, as the guest's relay seals it, and every frame the guest got once
+         *  Share answered it. */
+        async function chatSend(client: Client, payload: Record<string, unknown> = {}) {
+          await input(client, CHAT_SEND, { requestId: 'send', agentId: 'agent', content: SAID, ...payload })
+          await vi.advanceTimersByTimeAsync(0)
+          return read(client)
+        }
+        const answered = (outcome: Record<string, unknown>, requestId = 'send') =>
+          ({ type: CHAT_SEND_RESULT, payload: { requestId, ...outcome } })
+        /** Every message Share sent the daemon, on any tool connection. */
+        const messages = () => links.flatMap(l => l.send.mock.calls.filter(([type]) => type === 'message').map(([, payload]) => payload))
+        const chatMeasures = () => measure.mock.calls.filter(([name]) => name.startsWith('share_chat'))
+
+        // A forged or late relay passes a view-only guest's message: the owner's daemon refuses it itself.
+        it('refuses a view-only guest\'s message on the owner\'s daemon, in fixed words', async () => {
+          const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+          try {
+            await invite()
+            const ken = await connect()
+            expect(await chatSend(ken)).toEqual([answered({ error: 'VIEW_ONLY' })])
+            expect(messages()).toEqual([])
+            const lines = log.mock.calls.map(call => call.join(' '))
+            expect(lines.filter(line => line === '[share] chat VIEW_ONLY')).toHaveLength(1)
+            for (const line of lines) expect(line).not.toContain(SAID)
+            expect(chatMeasures()).toEqual([['share_chat_refused']])
+          } finally { log.mockRestore() }
+        })
+
+        it('refuses a link\'s viewer\'s message', async () => {
+          const { link: shared } = await owner.manage('harness_share_link', { agentId: 'agent', visibility: 'public' }) as { link: { id: string } }
+          const viewer = await handshake('observer:link', shared.id, { linkId: shared.id, email: '' })
+          expect(await chatSend(viewer)).toEqual([answered({ error: 'NOT_ALLOWED' })])
+          expect(messages()).toEqual([])
+        })
+
+        it('sends a write guest\'s message to the agent only while it holds control', async () => {
+          await write()
+          const ken = await connect()
+          expect(await chatSend(ken)).toEqual([answered({ error: 'NOT_HELD' })])
+          await take(ken)
+          read(ken)
+          expect(await chatSend(ken)).toEqual([answered({ ok: true })])
+          expect(messages()).toEqual([{ agentId: 'agent', content: SAID }])
+          // On a chat line, never on the write guests' own.
+          expect(link.send.mock.calls.map(([type]) => type)).not.toContain('message')
+          // The owner takes control back.
+          link.daemon.frame('terminal_closed', { streamId: S1, code: 'TERMINAL_TAKEN_OVER', takenBy: { kind: 'desktop', name: 'MacBook Pro' } })
+          read(ken)
+          expect(await chatSend(ken, { requestId: 'again' })).toEqual([answered({ error: 'NOT_HELD' }, 'again')])
+          expect(messages()).toHaveLength(1)
+          expect(chatMeasures()).toEqual([['share_chat_refused'], ['share_chat_send'], ['share_chat_refused']])
+        })
+
+        it('answers a message Share could not hand the daemon as unavailable', async () => {
+          await write()
+          const ken = await connect()
+          await take(ken)
+          read(ken)
+          // The chat line the message would open is refused.
+          toolLink.mockRejectedValueOnce(new Error('Harness is not running.'))
+          expect(await chatSend(ken)).toEqual([answered({ error: 'UNAVAILABLE' })])
+          expect(messages()).toEqual([])
+          expect(chatMeasures()).toEqual([['share_chat_refused']])
+        })
+
+        // A revoke applies at once, though its turn waits on an earlier change's publish (#5035).
+        it('refuses a message once its invitation is being removed, while an earlier change still publishes', async () => {
+          const { dana, release } = await danaBehindAPublish()
+          const removing = owner.manage('harness_share_remove', { agentId: 'agent', id: dana.grant.id })
+          read(dana)
+          expect(await chatSend(dana)).toEqual([answered({ error: 'VIEW_ONLY' })])
+          expect(messages()).toEqual([])
+          await release()
+          await removing
+        })
+
+        it('closes a window whose message comes outside observer_input', async () => {
+          await write()
+          const ken = await connect()
+          await take(ken)
+          await request(ken, CHAT_SEND, { requestId: 'send', agentId: 'agent', content: SAID })
+          expect(frames.at(-1)).toEqual({ id: ken.id, type: 'observer_closed', payload: { reason: 'Invalid observer message', retry: false } })
+          expect(measure).toHaveBeenCalledWith('input_refused_outer')
+          expect(messages()).toEqual([])
+        })
+
+        it('refuses a message that is blank, no words, too large or for another agent', async () => {
+          await write()
+          const ken = await connect()
+          await take(ken)
+          read(ken)
+          const refused: Array<[Record<string, unknown>, string]> = [
+            [{ content: '' }, 'INVALID'], [{ content: '   ' }, 'INVALID'], [{ content: 5 }, 'INVALID'],
+            // Its JSON is 32 KiB and one byte, sealed past the guest's relay, which refuses it first (A2).
+            [{ content: 'x'.repeat(32 * 1024 - 1) }, 'TOO_LARGE'],
+            [{ agentId: 'other' }, 'NOT_ALLOWED'],
+          ]
+          for (const [payload, error] of refused) expect(await chatSend(ken, payload)).toEqual([answered({ error })])
+          expect(messages()).toEqual([])
+          // The longest that fits goes.
+          expect(await chatSend(ken, { content: 'x'.repeat(32 * 1024 - 2) })).toEqual([answered({ ok: true })])
+          expect(messages()).toHaveLength(1)
+        })
       })
     })
   })
