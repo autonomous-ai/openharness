@@ -89,18 +89,20 @@ void main() {
     return rig;
   }
 
-  /// A person opens [agentId]: its window's computer comes up and opens the share.
+  /// A person opens [agentId]: its window's computer comes up and opens the share, [chat] whether
+  /// it passes the agent's chat.
   TerminalPane openShared(
     ViewerRig rig,
     FakeAsync async, {
     String agentId = 'x',
     bool readOnly = false,
+    bool chat = true,
   }) {
     unawaited(rig.app.selectAgent('om', agentId));
     async.flushMicrotasks();
     windows.last.up();
     async.flushMicrotasks();
-    windows.last.answer(readOnly: readOnly);
+    windows.last.answer(readOnly: readOnly, chat: chat);
     async.flushMicrotasks();
     return rig.app.paneOfAgent('om', agentId)!;
   }
@@ -382,20 +384,55 @@ void main() {
     });
   });
 
-  test('a read refused UNSUPPORTED or VIEW_ONLY is unavailable; any other refusal failed', () {
+  // UNSUPPORTED: the carrying computer's word for an owner's computer from before shared chat.
+  test(
+    'a read refused UNSUPPORTED is unavailable; any other refusal failed',
+    () {
+      fakeAsync((async) {
+        final rig = phone(async, grants: [grant('x'), grant('y'), grant('z')]);
+        final codes = {
+          'x': 'UNSUPPORTED',
+          'y': 'VIEW_ONLY',
+          'z': 'NOT_ALLOWED',
+        };
+        final chats = <String, ChatConversation>{};
+        for (final MapEntry(key: agentId, value: code) in codes.entries) {
+          final pane = openShared(rig, async, agentId: agentId);
+          chats[agentId] = rig.app.sharedChat(pane)!;
+          async.flushMicrotasks();
+          refuse(async, windows.last, 'observer_chat_read', code);
+        }
+        expect(chats['x']!.load, ChatLoad.unavailable);
+        expect(chats['y']!.load, ChatLoad.failed);
+        expect(chats['z']!.load, ChatLoad.failed);
+        rig.app.dispose();
+      });
+    },
+  );
+
+  test('a carrying computer that does not say it passes chat is not asked: '
+      'unavailable at once, until one that does carries it', () {
     fakeAsync((async) {
-      final rig = phone(async, grants: [grant('x'), grant('y'), grant('z')]);
-      final codes = {'x': 'UNSUPPORTED', 'y': 'VIEW_ONLY', 'z': 'NOT_ALLOWED'};
-      final chats = <String, ChatConversation>{};
-      for (final MapEntry(key: agentId, value: code) in codes.entries) {
-        final pane = openShared(rig, async, agentId: agentId);
-        chats[agentId] = rig.app.sharedChat(pane)!;
-        async.flushMicrotasks();
-        refuse(async, windows.last, 'observer_chat_read', code);
-      }
-      expect(chats['x']!.load, ChatLoad.unavailable);
-      expect(chats['y']!.load, ChatLoad.unavailable);
-      expect(chats['z']!.load, ChatLoad.failed);
+      final rig = phone(async, grants: [grant('x')]);
+      final pane = openShared(rig, async, chat: false);
+      final window = windows.single;
+      final chat = rig.app.sharedChat(pane)!;
+      async.flushMicrotasks();
+      expect(chat.load, ChatLoad.unavailable);
+      expect(asked(window, 'observer_chat_read'), isEmpty);
+
+      // Updated, it carries the window again.
+      window.lose();
+      async.flushMicrotasks();
+      window.up();
+      async.flushMicrotasks();
+      window.answer(readOnly: false);
+      async.flushMicrotasks();
+      expect(asked(window, 'observer_chat_read').single.payload, {
+        'agentId': 'x',
+      });
+      answerRead(async, window, page);
+      expect(rows(chat), ['fix the build', 'Done.']);
       rig.app.dispose();
     });
   });
