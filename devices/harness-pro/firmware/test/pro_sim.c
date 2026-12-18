@@ -33,6 +33,7 @@
 #include "sys/fw_update.h"
 #include "sys/last_words.h"
 #include "sys/ram_telemetry.h"
+#include "sys/cpu_load.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -345,6 +346,7 @@ const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_
 const board_t *board(void) { static const board_t b = {.name = "harness-pro", .touch = TOUCH_GT911}; return &b; }
 bool device_mac_str(char *out, size_t cap) { snprintf(out, cap, "02:00:00:00:00:01"); return true; }
 void ram_telemetry_periodic(const char *tag, const field_measures_t *m) { (void)tag; (void)m; }
+void cpu_load_sample(cpu_snapshot_t *out) { memset(out, 0, sizeof *out); }
 size_t heap_caps_get_free_size(unsigned caps) { (void)caps; return 0; }
 size_t heap_caps_get_largest_free_block(unsigned caps) { (void)caps; return 0; }
 void pro_frame_init(void) {}

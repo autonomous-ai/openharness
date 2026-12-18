@@ -10,18 +10,24 @@ import { routeVoiceTask, type RouteDecision, type RouterAgent } from '../lib/voi
 import { fakeCore } from '../testing/fakeCore.js'
 import { FAIL, ServiceUnavailableError, type BackendNotice, type CoreApi } from '../core/api.js'
 import { createPartGuard } from './devicesGuard.js'
-import { FLEET_FALLBACKS, startFleet, type Fleet, type FleetDeps } from './fleet.js'
+import { FLEET_FALLBACKS, FLEET_UNAVAILABLE, startFleet, type Fleet, type FleetDeps } from './fleet.js'
 
 // The lane is a cloud socket and the pinned keys a file under the data folder: neither in a test.
 const lane = vi.hoisted(() => ({
   opts: null as DeviceLinkOpts | null,
   frames: null as ((frame: Record<string, unknown>) => void) | null,
   stop: vi.fn(),
-  rpc: vi.fn(async (_type: string): Promise<Record<string, unknown>> => ({})),
+  rpc: vi.fn(async (_type: string, ..._rest: unknown[]): Promise<Record<string, unknown>> => ({})),
   sendSealed: vi.fn(async () => {}),
   online: vi.fn(async () => {}),
   attach: vi.fn(async (_machineId: string) => {}),
   release: vi.fn(),
+  holdForSend: vi.fn(async (_hold: boolean) => {}),
+  establish: vi.fn(async (_machineId: string) => {}),
+  dialsChanged: vi.fn(),
+  gone: new Set<(machineId: string) => void>(),
+  alive: new Set<(machineId: string) => void>(),
+  opened: new Set<() => void>(),
   peers: new Map<string, { pub: string }>(),
 }))
 vi.mock('../device/deviceLink.js', () => ({
@@ -31,10 +37,14 @@ vi.mock('../device/deviceLink.js', () => ({
     constructor(opts: DeviceLinkOpts) { lane.opts = opts }
     onFrame(cb: (frame: Record<string, unknown>) => void) { lane.frames = cb; return () => {} }
     onUndelivered() { return () => {} }
-    onAlive() { return () => {} }
-    onGone() { return () => {} }
+    onAlive(cb: (machineId: string) => void) { lane.alive.add(cb); return () => { lane.alive.delete(cb) } }
+    onGone(cb: (machineId: string) => void) { lane.gone.add(cb); return () => { lane.gone.delete(cb) } }
+    onOpen(cb: () => void) { lane.opened.add(cb); return () => { lane.opened.delete(cb) } }
     stop() { lane.stop() }
-    rpc(type: string) { return lane.rpc(type) }
+    rpc(...args: [string, ...unknown[]]) { return lane.rpc(...args) }
+    holdForSend(hold: boolean) { return lane.holdForSend(hold) }
+    establish(machineId: string) { return lane.establish(machineId) }
+    dialsChanged() { lane.dialsChanged() }
     sendSealed(...args: unknown[]) { return lane.sendSealed(...(args as [])) }
     online() { return lane.online() }
     attach(machineId: string) { return lane.attach(machineId) }
@@ -82,6 +92,7 @@ function setup(over: Partial<FleetDeps> & { machineId?: () => string } = {}, bas
   const deps: FleetDeps = {
     machines: machines as unknown as MachineListCache,
     desk: () => [],
+    dials: () => 0,
     ...rest,
   }
   const { fleet, router } = startFleet(core, deps)
@@ -94,6 +105,8 @@ const decision = (over: Partial<RouteDecision> = {}): RouteDecision =>
 let log: ReturnType<typeof vi.spyOn>
 beforeEach(() => {
   lane.peers = new Map([['other', { pub: 'pinned' }]])
+  lane.gone.clear()
+  lane.alive.clear()
   log = vi.spyOn(console, 'log').mockImplementation(() => {})
 })
 afterEach(() => {
@@ -103,6 +116,9 @@ afterEach(() => {
   lane.stop.mockReset()
   lane.rpc.mockReset().mockResolvedValue({})
   lane.sendSealed.mockReset()
+  lane.holdForSend.mockReset().mockResolvedValue(undefined)
+  lane.establish.mockReset().mockResolvedValue(undefined)
+  lane.dialsChanged.mockReset()
 })
 
 describe('the machine list', () => {
@@ -113,7 +129,7 @@ describe('the machine list', () => {
     let told: ((notice: BackendNotice) => void) | undefined
     const unsubscribe = vi.fn()
     vi.mocked(base.account.onNotice).mockImplementation((listener) => { told = listener; return unsubscribe })
-    const { fleet, machines } = setup({}, base)
+    const { fleet, machines } = setup({ dials: () => 1 }, base)
     expect(machines.refresh.mock.calls).toEqual([[{ maxAgeMs: 45_000 }]])
     vi.advanceTimersByTime(299_999)
     expect(machines.refresh).toHaveBeenCalledTimes(1)
@@ -129,6 +145,134 @@ describe('the machine list', () => {
     expect(unsubscribe).toHaveBeenCalledOnce()
     vi.advanceTimersByTime(600_000)
     expect(machines.refresh).toHaveBeenCalledTimes(3)
+  })
+
+  // #5597 (Q6): a devices process woken with no dial here reads machines.json at its start, then the list comes live on
+  // its lane. Read from the backend only while a dial is greeted here, or once when the list is shown stale.
+  it('reads the list at its start and every 5 minutes only with a dial here', () => {
+    vi.useFakeTimers()
+    const none = setup()
+    vi.advanceTimersByTime(600_000)
+    expect(none.machines.refresh).not.toHaveBeenCalled()
+    none.fleet.stop()
+    const one = setup({ dials: () => 1 })
+    expect(one.machines.refresh.mock.calls).toEqual([[{ maxAgeMs: 45_000 }]])
+    vi.advanceTimersByTime(300_000)
+    expect(one.machines.refresh.mock.calls).toEqual([[{ maxAgeMs: 45_000 }], [{ maxAgeMs: 45_000 }]])
+    one.fleet.stop()
+  })
+
+  it('reads the list once when a first dial is greeted', () => {
+    vi.useFakeTimers()
+    let dials = 0
+    const { fleet, machines } = setup({ dials: () => dials })
+    // Still none: the hello is told, and nothing is read.
+    fleet.dialsChanged()
+    expect(lane.dialsChanged).toHaveBeenCalledOnce()
+    expect(machines.refresh).not.toHaveBeenCalled()
+    dials = 1
+    fleet.dialsChanged()
+    expect(machines.refresh.mock.calls).toEqual([[{ maxAgeMs: 45_000 }]])
+    // A second dial is no first one.
+    dials = 2
+    fleet.dialsChanged()
+    expect(machines.refresh).toHaveBeenCalledOnce()
+    vi.advanceTimersByTime(300_000)
+    expect(machines.refresh).toHaveBeenCalledTimes(2)
+    // The last dial goes: the timer reads nothing more.
+    dials = 0
+    fleet.dialsChanged()
+    vi.advanceTimersByTime(600_000)
+    expect(machines.refresh).toHaveBeenCalledTimes(2)
+    expect(lane.dialsChanged).toHaveBeenCalledTimes(4)
+    // A list shown stale (a sync or a host's answer that contradicts it) is read once, within 45 s.
+    fleet.readList()
+    expect(machines.refresh.mock.calls[2]).toEqual([{ maxAgeMs: 45_000 }])
+    fleet.stop()
+  })
+})
+
+describe('the notice lane (#5597)', () => {
+  it('passes the greeted dials to the hello', () => {
+    let dials = 0
+    setup({ dials: () => dials })
+    expect(lane.opts!.dials!()).toBe(0)
+    dials = 2
+    expect(lane.opts!.dials!()).toBe(2)
+  })
+
+  it('holds the lane for sending and asks sealed only', async () => {
+    const { fleet } = setup()
+    fleet.laneForSend(true)
+    fleet.laneForSend(false)
+    expect(lane.holdForSend.mock.calls).toEqual([[true], [false]])
+    fleet.laneEstablish('other')
+    expect(lane.establish).toHaveBeenCalledWith('other')
+    // A failure is logged by its kind, never its words or the machine, and goes no further.
+    lane.holdForSend.mockRejectedValueOnce(new Error('Unexpected server response: 429'))
+    lane.establish.mockRejectedValueOnce(Object.assign(new Error('the machine did not answer the E2EE hello'), { code: 'HELLO_TIMEOUT' }))
+    fleet.laneForSend(true)
+    fleet.laneEstablish('other')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(log).toHaveBeenCalledWith('[device] lane · hold · Error')
+    expect(log).toHaveBeenCalledWith('[device] lane · establish · HELLO_TIMEOUT')
+    lane.rpc.mockResolvedValueOnce({ requestId: 'r1', taken: ['c1'] })
+    expect(await fleet.laneAsk('other', 'notice_post', { kind: 'post' }, 15_000)).toEqual({ ok: true, answer: { requestId: 'r1', taken: ['c1'] } })
+    expect(lane.rpc).toHaveBeenLastCalledWith('notice_post', { kind: 'post' }, 'other', { sealedOnly: true, timeoutMs: 15_000 })
+    // The machine's refusal, an older CLI's or a timeout is an answer, asked once.
+    lane.rpc.mockRejectedValueOnce(new Error('UNSUPPORTED'))
+    expect(await fleet.laneAsk('other', 'notice_close', { ids: ['c1'] }, 15_000)).toEqual({ ok: false, error: 'UNSUPPORTED' })
+    expect(lane.rpc).toHaveBeenCalledTimes(2)
+  })
+
+  // The backend holds at most 16 machines on a lane and lets the one used longest ago go: the far machine then knows no
+  // session for what comes next, and says so. The request is asked once more under a new session, within its own time.
+  it('asks once more when its machine no longer knows the session, and fails by name the second time', async () => {
+    vi.useFakeTimers()
+    const { fleet } = setup()
+    lane.rpc.mockRejectedValueOnce(new Error('E2EE_SESSION_GONE')).mockResolvedValueOnce({ taken: [] })
+    expect(await fleet.laneAsk('other', 'notice_post', { kind: 'post' }, 25_000)).toEqual({ ok: true, answer: { taken: [] } })
+    expect(lane.rpc).toHaveBeenCalledTimes(2)
+    lane.rpc.mockReset()
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('E2EE_SESSION_GONE')), 10_000) }))
+      .mockRejectedValueOnce(new Error('E2EE_SESSION_GONE'))
+    const asked = fleet.laneAsk('other', 'notice_answer', { id: 'c1' }, 25_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await asked).toEqual({ ok: false, error: 'E2EE_SESSION_GONE' })
+    expect(lane.rpc.mock.calls.map((call) => call[3])).toEqual([{ sealedOnly: true, timeoutMs: 25_000 }, { sealedOnly: true, timeoutMs: 15_000 }])
+    // Refused when its time is up: not asked again.
+    lane.rpc.mockReset()
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { setTimeout(() => reject(new Error('E2EE_SESSION_GONE')), 25_000) }))
+    const late = fleet.laneAsk('other', 'notice_post', { kind: 'sync' }, 25_000)
+    await vi.advanceTimersByTimeAsync(25_000)
+    expect(await late).toEqual({ ok: false, error: 'E2EE_SESSION_GONE' })
+    expect(lane.rpc).toHaveBeenCalledOnce()
+  })
+
+  it('tells a gone and an alive machine, and the lane\'s socket opened', () => {
+    const { fleet } = setup()
+    const heard: unknown[] = []
+    const stop = fleet.onLane((event) => heard.push(event))
+    for (const cb of [...lane.gone]) cb('other')
+    for (const cb of [...lane.alive]) cb('other')
+    for (const cb of [...lane.opened]) cb()
+    stop()
+    for (const cb of [...lane.gone]) cb('other')
+    for (const cb of [...lane.alive]) cb('other')
+    for (const cb of [...lane.opened]) cb()
+    expect(heard).toEqual([{ kind: 'gone', machineId: 'other' }, { kind: 'alive', machineId: 'other' }, { kind: 'open' }])
+  })
+
+  // Through the devices' guard a rejection is a failure of the fleet, and five in a minute switch it off: sixteen hosts on
+  // an older CLI, or offline, would take ⌘K and the dial's routing with them.
+  it('counts no refusal on the lane as a failure of the fleet', async () => {
+    const guard = createPartGuard({ log: vi.fn() })
+    const guarded = guard.start('fleet', () => setup().fleet, FLEET_FALLBACKS)!
+    lane.rpc.mockRejectedValue(new Error('notice_post timed out'))
+    for (let i = 0; i < 6; i++) {
+      expect(await guarded.laneAsk('other', 'notice_post', { kind: 'post' }, 15_000)).toEqual({ ok: false, error: 'notice_post timed out' })
+    }
+    expect(guard.isOff('fleet')).toBe(false)
   })
 })
 
@@ -368,5 +512,17 @@ describe('the fleet failing', () => {
     expect(await guarded.routeSend('r1', 'hi')).toEqual(FLEET_FALLBACKS.routeSend)
     expect(log.mock.calls.map(([line]) => line)).toEqual(['sendTurn', 'stopTurn', 'answer', 'routeSend']
       .map((member) => `[devices] fleet.${member} failed · Error`))
+  })
+
+  it('lets the notice lane go quiet: nothing held, nothing heard, and an ask refused as unavailable', async () => {
+    const down = (): never => { throw new Error('the fleet is down') }
+    const fleet = { laneForSend: down, laneEstablish: down, dialsChanged: down, readList: down, onLane: down, laneAsk: down } as unknown as Fleet
+    const guarded = createPartGuard({ log: vi.fn() }).start('fleet', () => fleet, FLEET_FALLBACKS)!
+    expect(guarded.laneForSend(true)).toBeUndefined()
+    expect(guarded.laneEstablish('other')).toBeUndefined()
+    expect(guarded.dialsChanged()).toBeUndefined()
+    expect(guarded.readList()).toBeUndefined()
+    expect(guarded.onLane(() => {})()).toBeUndefined()
+    await expect(guarded.laneAsk('other', 'notice_post', {}, 15_000)).rejects.toThrow(FLEET_UNAVAILABLE)
   })
 })

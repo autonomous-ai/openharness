@@ -43,6 +43,7 @@ import { CLOCK_EVERY_MS, clockFrame } from './dialClock.js'
 import type { ReplyPin } from './notices.js'
 import { QuestionInbox, SHOWN_ONLY_PREFIX, type ReviewedAnswer, type AnswerReceipt, type QuestionSpeech } from './questionInbox.js'
 import { NOTICE_CARD_ID } from '../lib/dialNotice.js'
+import { REMOTE_ROW_ID } from './remoteNotices.js'
 import { notificationReadToken, type UnreadNotification } from '../lib/notificationRead.js'
 import { semverGt } from '../lib/selfUpdate.js'
 import { maskSecrets } from '../lib/secretMask.js'
@@ -2500,8 +2501,9 @@ export class CableSession {
         if ('replyId' in msg) {
           const id = str('replyId'), to = str('agentId')
           const alone = !formVoice && !searchVoice && !draftVoice && !questionVoice && !carryVoice && !('cmd' in msg) && !('selectionId' in msg)
-          // A card's id, or a quota stop's row's (#5343), whose words go as they are.
-          const pinned = id && (NOTICE_CARD_ID.test(id) || QUOTA_ROW_ID.test(id)) && to && alone ? this.host.replyPin?.(id, to) : undefined
+          // A card's id, a quota stop's row's (#5343), whose words go as they are, or another computer's card's row (#5597).
+          const pinned = id && (NOTICE_CARD_ID.test(id) || QUOTA_ROW_ID.test(id) || REMOTE_ROW_ID.test(id)) && to && alone
+            ? this.host.replyPin?.(id, to) : undefined
           if (!pinned?.ok) {
             this.voice = null
             this.voiceRefusal = { generation: this.voiceGeneration, agentId: to, code: 'unlisted', message: pinned?.message ?? NOT_SENT,

@@ -85,6 +85,12 @@ const QUIET_MS = 30_000
 const PING_EVERY_MS = 15_000
 const BASE_DELAY_MS = 1_000
 const MAX_DELAY_MS = 30_000
+/**
+ * How long a socket stays up before its backoff starts again. One closed sooner (a refusal right after open, a subscribe
+ * that failed) is no working lane: reset on open, its backoff stayed at a second and it dialled once a second for as
+ * long as the backend kept closing it (#5597).
+ */
+const STEADY_MS = 10_000
 
 /**
  * A machine's session is thrown away on the far side's word ("session unknown", a new epoch) at most this
@@ -118,6 +124,10 @@ const SENT_RECENT_MS = 60_000
 const DELIVERABLE = new Set(['message', 'cancel', 'question_response'])
 /** The error a request gets when its machine's session goes before the answer came: never asked again. */
 export const SESSION_GONE = 'E2EE_SESSION_GONE'
+/** What a sealed-only request to a machine with no pinned key fails with, before anything is sent (see `rpc`). */
+export const NOT_LINKED = 'NOT_LINKED'
+/** What a request fails with when the lane's socket is not open, nor opened within its time. */
+export const NOT_CONNECTED = 'NOT_CONNECTED'
 
 /** A turn, stop or answer that did not reach its machine, for the dial to say so (deviceFleet.ts). */
 export interface Undelivered { machineId: string; type: string; agentId?: string; requestId?: string }
@@ -154,6 +164,11 @@ export interface DeviceLinkOpts {
   handshakeTimeoutMs?: number
   /** The per-machine limit on renewals and drops on another's word. Tests only; 30 s otherwise. */
   renewEveryMs?: number
+  /**
+   * How many dials are greeted on this computer, said in the hello so the account's other computers see a dial here
+   * (#5597). None when absent.
+   */
+  dials?: () => number
 }
 
 /** The lane's side of a machine's E2EE session: whether it is up. Its keys are the gateway's. */
@@ -167,6 +182,8 @@ export class DeviceLink {
   private attached = ''
   private wanted = ''
   private attempts = 0
+  /** When the lane's socket opened (`now`), or null with none open: whether it stayed up STEADY_MS. */
+  private openedAt: number | null = null
   private reconnectTimer: NodeJS.Timeout | null = null
   /**
    * The dial in progress, from its token read to its socket opening. A caller meanwhile joins it: two dials at once
@@ -177,12 +194,19 @@ export class DeviceLink {
   private state: DeviceLinkStatus = 'idle'
   /** The dial is plugged in, so this socket should exist even with no machine selected. */
   private heldOpen = false
+  /** The account has a dial on another computer and this one posts its notices to it, so a socket should exist. */
+  private sendHeld = false
+  /** Whether the socket was opened send-only (`lane=send`): see `sendOnlyWanted`. */
+  private sendOnly = false
   /** Each request in flight, with the machine it asked: a session that goes fails only that machine's. */
-  private readonly pending = new Map<string, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; machineId: string }>()
+  private readonly pending = new Map<string, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void; timer: NodeJS.Timeout; machineId: string; sealedOnly?: true }>()
   private readonly listeners = new Set<(frame: DeviceFrame) => void>()
   private readonly undeliveredListeners = new Set<(what: Undelivered) => void>()
   private readonly aliveListeners = new Set<(machineId: string) => void>()
   private readonly goneListeners = new Set<(machineId: string) => void>()
+  private readonly openListeners = new Set<() => void>()
+  /** Each request and session waiting for the lane's socket to open (`opened`): settled at once with an error by `stop`. */
+  private readonly openWaits = new Set<(err?: Error) => void>()
   /**
    * The select in flight, for the machine it asked: settled when `machine_selected` or `machine_select_error` for that
    * machine lands, so callers can await the attach rather than poll for it. One at a time, because the backend answers
@@ -278,6 +302,13 @@ export class DeviceLink {
     return () => this.goneListeners.delete(cb)
   }
 
+  /** Hear each time the lane's socket opens, a reconnect's too: the machines its last socket's close said gone may be up
+   *  (devices.ts). Returns how to stop hearing. */
+  onOpen(cb: () => void): () => void {
+    this.openListeners.add(cb)
+    return () => this.openListeners.delete(cb)
+  }
+
   /** Hear each turn, stop or answer that did not reach its machine. Returns how to stop hearing. */
   onUndelivered(cb: (what: Undelivered) => void): () => void {
     this.undeliveredListeners.add(cb)
@@ -298,6 +329,28 @@ export class DeviceLink {
     this.heldOpen = true
     await this.connect()
     this.send({ type: 'machines_watch' })
+  }
+
+  /**
+   * Hold a socket to post this computer's notices to the account's dials elsewhere, with no dial here (#5597).
+   *
+   * Send-only (`lane=send`): the backend makes it no device and no commander a node counts, so it costs no binding, no
+   * presence and no recap stream from every machine, and its hello says no dial. A dial held here makes the lane full
+   * (`online`), which carries the sends too; let go, the lane is send-only again while this hold remains (`release`).
+   * It sends no `machines_watch`, so holding it again costs no frame: the backend sends a `multi_machine` socket its
+   * machine list at its hello. Let go with no dial here, the socket goes.
+   */
+  async holdForSend(hold: boolean): Promise<void> {
+    const was = this.sendHeld
+    this.sendHeld = hold
+    if (this.heldOpen || this.wanted) return
+    if (hold) return this.connect()
+    if (was) this.teardown('no longer held for sending')
+  }
+
+  /** The dials greeted here changed: a full socket says so in a fresh hello. A send-only one says none whatever. */
+  dialsChanged(): void {
+    if (this.ws?.readyState === WebSocket.OPEN && !this.sendOnly) this.deviceHello(false)
   }
 
   /** Dial if needed, then select `machineId`. Rejects with a plain Error the caller maps to a code. */
@@ -338,6 +391,12 @@ export class DeviceLink {
     if (inflight) return inflight
     const peer = this.opts.peer(machineId)
     if (!peer) return   // a cloud machine, or one whose RPCs the backend answers itself
+    // A hello sent before the socket is open is lost, and the handshake waits out its time for nothing: asked as the lane
+    // opens, it goes once it is, within the hello's own time, and every check is made again then.
+    if (this.ws?.readyState !== WebSocket.OPEN) {
+      await this.opened(this.opts.handshakeTimeoutMs ?? RPC_TIMEOUT_MS)
+      return this.establish(machineId)
+    }
     const session: LaneSession = { ready: false }
     this.sessions.set(machineId, session)
     const handshake = new Promise<void>((resolve, reject) => {
@@ -414,6 +473,11 @@ export class DeviceLink {
       this.heardAt.delete(machineId)
       this.opts.seal.drop(machineId)
     }
+    this.failWaiting(machineId)
+  }
+
+  /** Fail at once every request still waiting on [machineId], and only that machine's, as its session is gone. */
+  private failWaiting(machineId: string): void {
     for (const [requestId, waiter] of [...this.pending]) {
       if (waiter.machineId !== machineId) continue
       this.pending.delete(requestId)
@@ -478,12 +542,17 @@ export class DeviceLink {
       this.send({ type: 'machine_deselect' })
     }
     this.teardown('released')
+    // The account's dial elsewhere still gets this computer's notices: the lane comes back send-only, saying no dial.
+    if (this.sendHeld) this.reconnect()
   }
 
   stop(): void {
     this.wanted = ''
     this.heldOpen = false
+    this.sendHeld = false
     this.teardown('daemon stopping')
+    // No socket opens after this: what waits for one fails now, not at the end of its time.
+    for (const settle of [...this.openWaits]) settle(new Error(NOT_CONNECTED))
   }
 
   /** Fire-and-forget. Dropped with a line rather than thrown: a turn is not worth an unhandled rejection. */
@@ -597,23 +666,36 @@ export class DeviceLink {
   }
 
   /**
-   * One request/response, correlated by `requestId`. Rejects on timeout or an `error` in the reply.
+   * One request/response, correlated by `requestId`. Rejects on timeout or an `error` in the reply. Asked before the
+   * lane's socket is open, it waits for it within its own time (`opened`).
    *
    * `machineId` names the machine to ask; omitted means the attached one. Passing it is what makes an RPC
    * to a machine the dial is not currently rendering possible at all — the backend routes a device frame
    * by its outer tag and answers from that machine's node.
+   *
+   * `sealedOnly`, for what another computer of the account must be able to trust (a notice and its take, #5597): sent
+   * to a linked machine or to nobody, as a machine with no pinned key would get it in the clear (`send`), and answered
+   * only by a reply that machine sealed for this daemon alone. The relay can write a reply in the clear, and every
+   * commander of the machine can seal one under its group key: either would say a dial took a card it never saw.
+   * `timeoutMs` replaces the 15 s wait.
    */
-  async rpc(type: string, payload: Record<string, unknown> = {}, machineId = ''): Promise<Record<string, unknown>> {
-    if (this.ws?.readyState !== WebSocket.OPEN) throw new Error('not connected')
+  async rpc(type: string, payload: Record<string, unknown> = {}, machineId = '', options: { sealedOnly?: true; timeoutMs?: number } = {}): Promise<Record<string, unknown>> {
+    if (options.sealedOnly && !this.opts.peer(machineId)) throw new Error(NOT_LINKED)
+    const timeoutMs = options.timeoutMs ?? (type === 'agents_list' ? LIST_TIMEOUT_MS : RPC_TIMEOUT_MS)
+    const opening = this.now()
+    await this.opened(timeoutMs)
+    // What the socket's opening took is the request's own time too; the handshake below has a time of its own.
+    const waitMs = timeoutMs - (this.now() - opening)
+    if (waitMs <= 0) throw new Error(NOT_CONNECTED)
     if (machineId) await this.establish(machineId)
     // Never in the clear to a linked machine: `send()` seals only for a session that is up, and one can go
     // between the handshake and here (a refusal, an offline notice, a pin made meanwhile). Decided in the
-    // same step as the send below, so nothing can change in between.
-    if (machineId && this.opts.peer(machineId) && !this.sessions.get(machineId)?.ready) throw new Error(SESSION_GONE)
+    // same step as the send below, so nothing can change in between. A sealed-only request needs the session
+    // whatever the pin says now: one unpaired during the handshake would otherwise go in the clear.
+    if (machineId && (options.sealedOnly || this.opts.peer(machineId)) && !this.sessions.get(machineId)?.ready) throw new Error(SESSION_GONE)
     const requestId = randomUUID()
 
     const target = machineId || this.attached
-    const waitMs = type === 'agents_list' ? LIST_TIMEOUT_MS : RPC_TIMEOUT_MS
     // A list to a machine already quiet fails as soon as it has been quiet QUIET_MS; one heard from meanwhile waits on.
     const heard = this.heardAt.get(target)
     const quietMs = type === 'agents_list' && this.sessions.get(target)?.ready ? Math.ceil(Math.max(RPC_TIMEOUT_MS, (heard ?? -Infinity) + QUIET_MS - this.now())) : waitMs
@@ -630,7 +712,7 @@ export class DeviceLink {
         if (waiter) waiter.timer = setTimeout(() => timedOut(waitMs), waitMs - quietMs)
       }
       const timer = quietMs < waitMs ? setTimeout(quiet, quietMs) : setTimeout(() => timedOut(waitMs), waitMs)
-      this.pending.set(requestId, { resolve, reject, timer, machineId: target })
+      this.pending.set(requestId, { resolve, reject, timer, machineId: target, ...(options.sealedOnly ? { sealedOnly: true as const } : {}) })
       this.send(machineId ? { type, machineId, payload: { ...payload, requestId } } : { type, payload: { ...payload, requestId } })
 
     })
@@ -638,14 +720,53 @@ export class DeviceLink {
 
   // ── connection ──────────────────────────────────────────────────────────────────────────────────
 
+  /**
+   * The lane's socket open: at once when it is, else at its next opening, waited [ms] at most: heard, never polled. A
+   * dial's attach syncs the account's other computers just before the cable host asks for the lane, and a send-only lane
+   * is held as its sessions are started: failed then, a sync waited a minute for its next try. NOT_CONNECTED with no
+   * socket open in time.
+   */
+  private opened(ms: number): Promise<void> {
+    if (this.ws?.readyState === WebSocket.OPEN) return Promise.resolve()
+    return new Promise<void>((resolve, reject) => {
+      const settle = (err?: Error): void => {
+        clearTimeout(timer)
+        unheard()
+        this.openWaits.delete(settle)
+        if (err) reject(err); else resolve()
+      }
+      const timer = setTimeout(() => settle(new Error(NOT_CONNECTED)), ms)
+      const unheard = this.onOpen(() => settle())
+      this.openWaits.add(settle)
+    })
+  }
+
+  /**
+   * A socket of the kind the lane is held for now. A dial under way is joined first: it opens the kind asked for when
+   * its token came back (`open`), and a hold may have changed since. One of the other kind is replaced: a send-only
+   * socket cannot carry a dial (no node counts it, its hello says none), and a full one left with only the send hold
+   * would keep its dial's place and every machine's recap stream.
+   */
   private async connect(): Promise<void> {
-    if (this.ws?.readyState === WebSocket.OPEN) return
-    if (this.ws?.readyState === WebSocket.CONNECTING) return this.waitOpen()
-    if (!this.dialing) {
-      const dialing: Promise<void> = this.dial().finally(() => { if (this.dialing === dialing) this.dialing = null })
-      this.dialing = dialing
+    while (this.dialing) await this.dialing
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      if (this.sendOnly === this.sendOnlyWanted()) return
+      this.opts.log(this.sendOnly ? 'device: the lane is wanted full — dialling again' : 'device: the lane is wanted for sending only — dialling again')
+      this.teardown('the lane changed kind')
     }
-    return this.dialing
+    const dialing: Promise<void> = this.dial().finally(() => { if (this.dialing === dialing) this.dialing = null })
+    this.dialing = dialing
+    return dialing
+  }
+
+  /** Whether anything holds the lane: a machine selected, a dial plugged in, or this computer's notices to send. */
+  private wantsLane(): boolean {
+    return !!this.wanted || this.heldOpen || this.sendHeld
+  }
+
+  /** Send-only while the send hold is all that holds the lane: a dial plugged in or a machine selected needs it full. */
+  private sendOnlyWanted(): boolean {
+    return this.sendHeld && !this.heldOpen && !this.wanted
   }
 
   private async dial(): Promise<void> {
@@ -700,7 +821,7 @@ export class DeviceLink {
       // socket that failed scheduled it (onClose), and a second loop would dial twice per backoff.
       throw Object.assign(new Error(message), this.reconnectTimer ? {} : { code: LANE_TOKEN_UNAVAILABLE })
     }
-    if (!this.wanted && !this.heldOpen) {
+    if (!this.wantsLane()) {
       this.noSocket()
       throw new Error(LET_GO)
     }
@@ -714,12 +835,14 @@ export class DeviceLink {
 
   private open(url: string, token: string): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      const ws = new WebSocket(url, [token])
+      const sendOnly = this.sendOnlyWanted()
+      const ws = new WebSocket(sendOnly ? `${url}&lane=send` : url, [token])
       this.ws = ws
+      this.sendOnly = sendOnly
       const onError = (err: Error): void => { cleanup(); reject(err) }
       const onOpen = (): void => {
         cleanup()
-        this.attempts = 0
+        this.openedAt = this.now()
         this.state = 'ready'
         // `e2ee_data` says this side can decrypt an encrypted `*_result` — which it can, through the
         // gateway's session (gateway/lane.ts). Advertising it before that was true would turn a clean
@@ -734,14 +857,9 @@ export class DeviceLink {
         // back before. Two guards make that harmless: the local machine's own cards are dropped on
         // arrival (see onMessage), and nothing local is ever ASKED for over this lane — cableHost reads
         // this computer's agents in-process, exactly as it did.
-        // The CLI's version is not firmware; the backend stores it as `cliVersion`
-        // (docs/plans/2026-11-27-cli-version-field-design.md).
-        this.send({
-          type: 'device_hello',
-          payload: { chip: 'harness-cli', cliVersion: VERSION, caps: ['e2ee_data', 'multi_machine'] },
-        })
-
+        this.deviceHello(sendOnly)
         this.armPing()
+        for (const cb of this.openListeners) cb()
         resolve()
       }
       const cleanup = (): void => {
@@ -764,12 +882,15 @@ export class DeviceLink {
     })
   }
 
-  private waitOpen(): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const ws = this.ws
-      if (!ws) return reject(new Error('no socket'))
-      ws.once('open', () => resolve())
-      ws.once('error', (err) => reject(err))
+  /**
+   * The CLI's version is not firmware; the backend stores it as `cliVersion`
+   * (docs/plans/2026-11-27-cli-version-field-design.md). `dials` is how many dials are greeted here; a send-only socket
+   * says none, as it holds no dial's place.
+   */
+  private deviceHello(sendOnly: boolean): void {
+    this.send({
+      type: 'device_hello',
+      payload: { chip: 'harness-cli', cliVersion: VERSION, caps: ['e2ee_data', 'multi_machine'], dials: sendOnly ? 0 : this.opts.dials?.() ?? 0 },
     })
   }
 
@@ -947,6 +1068,7 @@ export class DeviceLink {
 
     const ws = this.ws
     this.ws = null
+    this.openedAt = null
     this.attached = ''
     this.state = 'idle'
     try { ws?.close() } catch { /* already gone */ }
@@ -956,10 +1078,9 @@ export class DeviceLink {
 
   private onClose(code: number): void {
     this.opts.log(`device: closed (${code})`)
-    const wanted = this.wanted
-    const heldOpen = this.heldOpen
+    if (this.openedAt !== null && this.now() - this.openedAt >= STEADY_MS) this.attempts = 0
     this.teardown(`socket closed (${code})`)
-    if (!wanted && !heldOpen) return
+    if (!this.wantsLane()) return
     // 401/403 after the one refresh above is a decision, not a hiccup: stop, and let the cabled machine
     // carry on. Clearing the session here is NOT this class's call — see rule 2 in the header.
     if (code === 4401 || code === 4403) {
@@ -974,24 +1095,31 @@ export class DeviceLink {
     const delay = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** Math.min(this.attempts++, 5))
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null
-      // Re-select only if a machine is wanted NOW: one chosen during the wait wins over the one before the drop (a
-      // select of the old one would end the backend there while the dial shows the new one). A socket held open purely
-      // for presence comes back the same way it went up — connected and attached to nothing.
-      const wanted = this.wanted
-      if (!wanted && !this.heldOpen) return
-      const retry = wanted ? this.attach(wanted) : this.online()
-      void retry.catch((err) => {
-        // Replaced by a newer select meanwhile is not a failed reconnect: the newer one carries on.
-        if ((err as Error).message === SELECT_SUPERSEDED) return
-        this.opts.log(`device: reconnect failed (${errorKind(err)})`)
-        // No socket came of this try (its token read threw), so no close will schedule the next one: it is scheduled
-        // here, with the backoff, while the lane is still wanted. A socket that failed already scheduled its own
-        // (onClose), another dial may be under way, and a lane the backend refused (4401/4403) stays refused.
-        if (!this.wanted && !this.heldOpen) return
-        if (this.ws || this.reconnectTimer || this.dialing || this.state === 'error') return
-        this.reconnectLater()
-      })
+      this.reconnect()
     }, delay)
+  }
+
+  /**
+   * Dial again as the lane is held now. Re-select only if a machine is wanted NOW: one chosen during the wait wins over
+   * the one before the drop (a select of the old one would end the backend there while the dial shows the new one). A
+   * socket held open purely for presence comes back the same way it went up — connected and attached to nothing — and
+   * one held only for sending comes back send-only.
+   */
+  private reconnect(): void {
+    const wanted = this.wanted
+    if (!this.wantsLane()) return
+    const retry = wanted ? this.attach(wanted) : this.heldOpen ? this.online() : this.connect()
+    void retry.catch((err) => {
+      // Replaced by a newer select meanwhile is not a failed reconnect: the newer one carries on.
+      if ((err as Error).message === SELECT_SUPERSEDED) return
+      this.opts.log(`device: reconnect failed (${errorKind(err)})`)
+      // No socket came of this try (its token read threw), so no close will schedule the next one: it is scheduled
+      // here, with the backoff, while the lane is still wanted. A socket that failed already scheduled its own
+      // (onClose), another dial may be under way, and a lane the backend refused (4401/4403) stays refused.
+      if (!this.wantsLane()) return
+      if (this.ws || this.reconnectTimer || this.dialing || this.state === 'error') return
+      this.reconnectLater()
+    })
   }
 
   private async onMessage(raw: WebSocket.RawData): Promise<void> {
@@ -1093,9 +1221,12 @@ export class DeviceLink {
       this.refused(from, this.sentBefore.get(from), n)
       return
     }
-    // What it names is reported whatever the limit says: the limit gates only the drop (review 2 on #2356).
+    // What it names is reported whatever the limit says: the limit gates only the drop (review 2 on #2356). A request
+    // waiting on it is never answered either, so it fails now rather than at its timeout (#5597): the drop did that
+    // already when the limit allowed it.
     this.refused(from, this.sent.get(from), n)
     this.renew(from, session, 'it no longer knows this session')
+    this.failWaiting(from)
   }
 
   /**
@@ -1185,9 +1316,9 @@ export class DeviceLink {
       this.opts.log('device: revoked — this dial was removed from the account')
       this.wanted = ''
       this.teardown('revoked')
-      // As before: a lane held open for a plugged-in dial comes back. This used to happen only through the revoked
-      // socket's own close, which now no longer reaches the lane (see open()).
-      if (this.heldOpen) this.reconnectLater()
+      // As before: a lane held open for a plugged-in dial, or for sending, comes back. This used to happen only through
+      // the revoked socket's own close, which now no longer reaches the lane (see open()).
+      if (this.wantsLane()) this.reconnectLater()
       return
     }
     // A machine the backend says went offline took its session with it: its daemon is gone or going, and the
@@ -1215,6 +1346,10 @@ export class DeviceLink {
         // Not noise worth suppressing: a reply nobody is waiting for is either a timeout that already
         // fired or a frame the hub filtered and re-sent, and both are worth seeing while this is young.
         this.opts.log(`device: unmatched ${type}`)
+        return
+      }
+      if (waiter.sealedOnly && answered !== waiter.machineId) {
+        this.opts.log(`device: ignored a ${type} not sealed by the machine asked`)
         return
       }
       this.pending.delete(requestId)

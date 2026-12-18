@@ -410,3 +410,94 @@ describe('MachineListCache file that cannot be read', () => {
     expect(readFileSync(path, 'utf8')).toBe(before)
   })
 })
+
+/** Which of the owner's machines has a dial now (#5597): the rows that say so, from a read and from the live list. */
+describe('MachineListCache dial', () => {
+  const dials = (cache: MachineListCache): string[] => cache.list().machines.filter((m) => m.dial).map((m) => m.machineId)
+
+  it('keeps dial from the owner\'s rows and writes it to machines.json', () => {
+    const dir = DIR()
+    const cache = new MachineListCache(ok([]), () => 'zzzz', () => {}, dir, () => OWNER)
+    cache.adopt({ data: {
+      machines: [row({ machineId: 'a', dial: true }), row({ machineId: 'b', dial: false }), row({ machineId: 'c', dial: 'yes' })],
+      sharedMachines: [row({ machineId: 's', dial: true })],
+    } })
+
+    expect(dials(cache)).toEqual(['a'])
+    expect(cache.find('b')).not.toHaveProperty('dial')
+    expect(cache.find('s')).toBeUndefined()
+    const saved = JSON.parse(readFileSync(join(dir, 'machines.json'), 'utf8')) as { machines: Array<{ machineId: string; dial?: true }> }
+    expect(saved.machines.filter((m) => m.dial).map((m) => m.machineId)).toEqual(['a'])
+    expect(dials(new MachineListCache(ok([]), () => 'zzzz', () => {}, dir, () => OWNER, false))).toEqual(['a'])
+  })
+
+  it('takes dial from a full live list and leaves it on a row that says nothing of it', () => {
+    const cache = new MachineListCache(ok([]), () => 'zzzz', () => {}, DIR())
+    cache.adopt({ machines: [row({ machineId: 'a', dial: true }), row({ machineId: 'b' })] })
+
+    cache.applyLive([{ machineId: 'a', online: true, dial: false }, { machineId: 'b', online: true, dial: true }])
+    expect(dials(cache)).toEqual(['b'])
+    // A single `node_status` row carries no dial: it says only whether the machine is up.
+    cache.applyLive([{ machineId: 'b', online: false }])
+    expect(dials(cache)).toEqual(['b'])
+    expect(cache.find('a')).not.toHaveProperty('dial')
+  })
+
+  it('tells a change of the dial set once', () => {
+    const cache = new MachineListCache(ok([]), () => 'zzzz', () => {}, DIR())
+    let told = 0
+    const stop = cache.onDial(() => { told++ })
+
+    cache.adopt({ machines: [row({ machineId: 'a', dial: true }), row({ machineId: 'b' })] })
+    expect(told).toBe(1)
+    const live = [{ machineId: 'a', online: true, dial: true }, { machineId: 'b', online: true, dial: false }]
+    cache.applyLive(live)
+    cache.applyLive(live)
+    cache.adopt({ machines: [row({ machineId: 'a', dial: true }), row({ machineId: 'b' })] })
+    expect(told).toBe(1)
+    cache.applyLive([{ machineId: 'a', online: true, dial: false }])
+    expect(told).toBe(2)
+
+    stop()
+    cache.applyLive([{ machineId: 'a', online: true, dial: true }])
+    expect(told).toBe(2)
+  })
+
+  it('tells a machine that comes online on the live list, once', async () => {
+    let status = 'stopped'
+    const cache = new MachineListCache(async () => ({ status: 200, body: { machines: [row({ machineId: 'a', status }), row({ machineId: 'b' })] } }),
+      () => 'zzzz', () => {}, DIR())
+    await cache.refresh()
+    const online: string[] = []
+    const stop = cache.onOnline((id) => online.push(id))
+
+    cache.applyLive([{ machineId: 'a', online: true }, { machineId: 'b', online: true }])
+    cache.applyLive([{ machineId: 'a', online: true }])
+    expect(online).toEqual(['a'])
+
+    // A read that finds it up is no live edge.
+    cache.applyLive([{ machineId: 'a', online: false }])
+    status = 'running'
+    await cache.refresh()
+    expect(cache.find('a')?.state).toBe('ready')
+    expect(online).toEqual(['a'])
+
+    stop()
+    cache.applyLive([{ machineId: 'a', online: false }])
+    cache.applyLive([{ machineId: 'a', online: true }])
+    expect(online).toEqual(['a'])
+  })
+
+  it('reads rows with no dial, from an old backend, as no dial', () => {
+    const cache = new MachineListCache(ok([]), () => 'zzzz', () => {}, DIR())
+    let told = 0
+    cache.onDial(() => { told++ })
+
+    cache.adopt({ machines: [row({ machineId: 'a' }), row({ machineId: 'b' })] })
+    cache.applyLive([{ machineId: 'a', online: true }, { machineId: 'b', online: false }])
+
+    expect(dials(cache)).toEqual([])
+    expect(cache.find('a')).not.toHaveProperty('dial')
+    expect(told).toBe(0)
+  })
+})

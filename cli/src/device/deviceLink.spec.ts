@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import type { LaneOpened, LaneSeal, LaneSealed } from '../core/api.js'
 import { FAKE_COMPUTER_NAME } from '../__fixtures__/computerNameFake.js'
-import { DeviceLink, type DeviceFrame } from './deviceLink.js'
+import { DeviceLink, NOT_CONNECTED, type DeviceFrame } from './deviceLink.js'
 import { VERSION } from '../version.js'
 
 // A computer's name that is not its hostname, so the device-ws label shows which one it sends.
@@ -32,7 +32,7 @@ const OUTSIDE = 'PROVIDER-WORDS-5352 <img src=x onerror=alert(1)> "q"\n    at ha
 type Frame = Record<string, unknown>
 
 /** The fake backend's device socket: what the lane sent, and a way to send it frames. */
-async function fakeDeviceWs(opts: { refuseToken?: string; late?: (frame: Frame, nth: number) => number } = {}) {
+async function fakeDeviceWs(opts: { refuseToken?: string; late?: (frame: Frame, nth: number) => number; refuse?: (nth: number) => number | null } = {}) {
   const received: Frame[] = []
   const tokens: string[] = []
   const urls: string[] = []
@@ -44,6 +44,9 @@ async function fakeDeviceWs(opts: { refuseToken?: string; late?: (frame: Frame, 
       const token = String(info.req.headers['sec-websocket-protocol'] ?? '')
       tokens.push(token)
       urls.push(info.req.url ?? '')
+      // The backend refusing the nth upgrade with a status of its own (a 429 at its lane cap).
+      const status = opts.refuse?.(urls.length)
+      if (status) { done(false, status); return }
       done(token !== opts.refuseToken, 401)
     },
   })
@@ -113,8 +116,8 @@ afterEach(async () => {
   for (const server of servers.splice(0)) await server.close()
 })
 
-async function lane(over: { refuseToken?: string; late?: (frame: Frame, nth: number) => number; auth?: { accessToken(options?: { force?: boolean; failedToken?: string }): Promise<string> }; welcome?: boolean; now?: () => number; linked?: Set<string>; handshakeMs?: number; renewEveryMs?: number } = {}) {
-  const server = await fakeDeviceWs({ refuseToken: over.refuseToken, late: over.late })
+async function lane(over: { refuseToken?: string; refuse?: (nth: number) => number | null; late?: (frame: Frame, nth: number) => number; auth?: { accessToken(options?: { force?: boolean; failedToken?: string }): Promise<string> }; welcome?: boolean; now?: () => number; linked?: Set<string>; handshakeMs?: number; renewEveryMs?: number; dials?: () => number } = {}) {
+  const server = await fakeDeviceWs({ refuseToken: over.refuseToken, late: over.late, refuse: over.refuse })
   servers.push(server)
   const seal = fakeSeal()
   const lines: string[] = []
@@ -131,6 +134,7 @@ async function lane(over: { refuseToken?: string; late?: (frame: Frame, nth: num
     ...(over.now ? { now: over.now } : {}),
     ...(over.handshakeMs ? { handshakeTimeoutMs: over.handshakeMs } : {}),
     ...(over.renewEveryMs ? { renewEveryMs: over.renewEveryMs } : {}),
+    ...(over.dials ? { dials: over.dials } : {}),
   })
   links.push(link)
   // The far machine answers every hello with a welcome, as a linked daemon does.
@@ -156,7 +160,7 @@ describe('the fleet\'s lane, sealed by the gateway', () => {
   const CLI_HELLO = JSON.parse(readFileSync(new URL('../../../tests/fixtures/cli-device-hello.json', import.meta.url), 'utf8')) as Frame
 
   it('says hello with its version as cliVersion, never as firmware', async () => {
-    const { server, link } = await lane()
+    const { server, link } = await lane({ dials: () => 1 })
     await link.online()
     await until('the hello', () => server.received.some((frame) => frame.type === 'device_hello'))
     const hello = server.received.find((frame) => frame.type === 'device_hello')!
@@ -355,6 +359,367 @@ describe('the fleet\'s lane, sealed by the gateway', () => {
   })
 })
 
+/** What each hello the lane said carried, in order. */
+const hellos = (server: { received: Frame[] }) => server.received.filter((frame) => frame.type === 'device_hello').map((frame) => frame.payload as Frame)
+/** The lane an upgrade asked for: `send`, or null for the full one. */
+const laneOf = (url: string) => new URL(url, 'ws://backend').searchParams.get('lane')
+/** Wait for what the sockets do without moving the faked timers (`until` waits on one). */
+const settles = async (what: string, check: () => boolean): Promise<void> => {
+  const deadline = Date.now() + 4_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
+// #5597: the hello says how many dials are greeted on this computer, so the account's other computers know it has one.
+// A computer with none holds a send-only socket (`lane=send`) to post its notices to the dials elsewhere, sealed only.
+describe('the lane for the account\'s dials', () => {
+  it('says hello again when its dials change, on a full socket only', async () => {
+    let dials = 0
+    const full = await lane({ dials: () => dials })
+    // No socket: nothing, not even a frame dropped.
+    full.link.dialsChanged()
+    await full.link.online()
+    dials = 1
+    full.link.dialsChanged()
+    await until('the second hello', () => hellos(full.server).length === 2)
+    expect(hellos(full.server).map((hello) => hello.dials)).toEqual([0, 1])
+    // A send-only socket says no dial whatever is greeted here, so it has nothing new to say.
+    const sendOnly = await lane({ dials: () => dials })
+    await sendOnly.link.holdForSend(true)
+    sendOnly.link.dialsChanged()
+    sendOnly.link.send({ type: 'ping' })
+    await until('the ping sent after it', () => sendOnly.server.received.some((frame) => frame.type === 'ping'))
+    expect(hellos(sendOnly.server).map((hello) => hello.dials)).toEqual([0])
+    expect([...full.lines, ...sendOnly.lines].filter((line) => line.includes('dropped device_hello'))).toEqual([])
+  })
+
+  // A dial host's lost machines are back once its own socket is (devices.ts): told at each open, a reconnect's too.
+  it('says each time its socket opens, after a drop too', async () => {
+    const { server, link } = await lane()
+    let opened = 0
+    link.onOpen(() => { opened += 1 })
+    await link.online()
+    expect(opened).toBe(1)
+    server.closeCurrent(1012)
+    await until('the reconnect', () => opened === 2, 4_000)
+    expect(server.sockets).toHaveLength(2)
+  })
+
+  it('holds a send-only socket that says so, and says no dial', async () => {
+    const { server, link } = await lane({ dials: () => 1 })
+    await link.holdForSend(true)
+    await until('its hello', () => hellos(server).length === 1)
+    expect(laneOf(server.urls[0]!)).toBe('send')
+    expect(hellos(server)[0]!.dials).toBe(0)
+    // Dropped, it comes back as the lane does: send-only again.
+    server.closeCurrent(1012)
+    await until('the reconnect', () => hellos(server).length === 2, 4_000)
+    expect(server.urls.map((url) => laneOf(url))).toEqual(['send', 'send'])
+    expect(hellos(server).map((hello) => hello.dials)).toEqual([0, 0])
+  })
+
+  it('makes a send-only socket full for a dial, and send-only again when it goes', async () => {
+    let dials = 0
+    const { server, link } = await lane({ dials: () => dials })
+    await link.holdForSend(true)
+    // A dial is plugged in here: a full socket, which says its dial, replaces the send-only one.
+    dials = 1
+    await link.online()
+    await until('the full socket\'s hello', () => hellos(server).length === 2)
+    await until('the send-only socket to close', () => server.sockets[0]!.readyState === 3)
+    // Held for sending as well, the full socket carries it: nothing new is dialled.
+    await link.holdForSend(true)
+    // The dial goes while the send hold remains: send-only again.
+    dials = 0
+    link.release()
+    await until('the send-only socket again', () => hellos(server).length === 3)
+    await until('the full socket to close', () => server.sockets[1]!.readyState === 3)
+    expect(server.urls.map((url) => laneOf(url))).toEqual(['send', null, 'send'])
+    expect(hellos(server).map((hello) => hello.dials)).toEqual([0, 1, 0])
+  })
+
+  it('lets go of a send-only socket no longer held', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      const { server, link } = await lane()
+      await link.holdForSend(true)
+      // Dropped: the lane's reconnect waits out its backoff.
+      server.closeCurrent(1012)
+      await settles('the drop', () => link.status() === 'idle' && server.sockets[0]!.readyState === 3)
+      await link.holdForSend(false)
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(server.sockets).toHaveLength(1)
+      // Held again and let go while its socket is up: no socket remains, and no timer.
+      await link.holdForSend(true)
+      expect(server.sockets).toHaveLength(2)
+      await link.holdForSend(false)
+      await settles('the socket and its timers to go', () => server.sockets[1]!.readyState === 3 && vi.getTimerCount() === 0)
+      expect(link.status()).toBe('idle')
+    } finally { vi.useRealTimers() }
+  })
+
+  // The backend sends every socket its owner's machine list as it opens (backend deviceWs.ts watchMachines), a send-only
+  // one too, which may not ask for it: it refuses a lane's `machines_watch` (SEND_ONLY_LANE).
+  it('hears the machine list on a send-only socket without asking for it', async () => {
+    const { server, link, heard } = await lane()
+    await link.holdForSend(true)
+    server.send({ type: 'machines_status', payload: { full: true, statuses: [{ machineId: LINKED, online: true, dial: true }] } })
+    await until('the list', () => heard.some((frame) => frame.type === 'machines_status'))
+    expect(heard.find((frame) => frame.type === 'machines_status')!.payload).toEqual({ full: true, statuses: [{ machineId: LINKED, online: true, dial: true }] })
+    expect(server.received.map((frame) => frame.type)).toEqual(['device_hello'])
+  })
+
+  // The backend's cap on a user's live lanes answers the upgrade 429: busy, not signed out. Waited out on the lane's own
+  // backoff, never with a token refresh, and never given up.
+  it('waits and dials again on its backoff when the backend has too many lanes, never as signed out', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      const { server, link, auth } = await lane({ refuse: (nth) => (nth <= 3 ? 429 : null) })
+      await expect(link.holdForSend(true)).rejects.toThrow('429')
+      for (const [nth, wait] of [[1, 1_000], [2, 2_000], [3, 4_000]] as const) {
+        await settles(`refusal ${nth} to set the next try`, () => link.status() === 'idle' && vi.getTimerCount() === 1)
+        // Its next try dials at once when its timer fires (status 'connecting'): not a moment before the backoff.
+        await vi.advanceTimersByTimeAsync(wait - 1)
+        expect(link.status()).toBe('idle')
+        await vi.advanceTimersByTimeAsync(1)
+        expect(link.status()).toBe('connecting')
+        await settles(`try ${nth + 1}`, () => server.urls.length === nth + 1)
+      }
+      await settles('the lane', () => hellos(server).length === 1)
+      expect(link.status()).toBe('ready')
+      expect(server.urls.map((url) => laneOf(url))).toEqual(['send', 'send', 'send', 'send'])
+      expect(auth.accessToken).toHaveBeenCalledTimes(4)
+      expect(auth.accessToken).not.toHaveBeenCalledWith(expect.objectContaining({ force: true }))
+    } finally { vi.useRealTimers() }
+  })
+
+  // A lane closed as soon as it opened (a refusal right after open, a subscribe that failed) is no working lane: its
+  // backoff goes on. One that stayed up starts it again.
+  it('backs off a socket that closes as it opens, and starts again after one that stayed up', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      let now = 1_000_000
+      const { server, link } = await lane({ now: () => now })
+      await link.holdForSend(true)
+      const dropped = async (what: string): Promise<void> => {
+        server.closeCurrent(1012)
+        await settles(what, () => link.status() === 'idle' && vi.getTimerCount() === 1)
+      }
+      await dropped('the first drop')
+      await vi.advanceTimersByTimeAsync(1_000)
+      await settles('the second socket', () => hellos(server).length === 2)
+      await dropped('the second socket closing as it opened')
+      // Its next try dials at once when its timer fires (status 'connecting'): not a moment before the backoff.
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(link.status()).toBe('idle')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(link.status()).toBe('connecting')
+      await settles('the third socket', () => hellos(server).length === 3)
+      now += 10_000
+      await dropped('the third socket after ten seconds up')
+      await vi.advanceTimersByTimeAsync(999)
+      expect(link.status()).toBe('idle')
+      await vi.advanceTimersByTimeAsync(1)
+      expect(link.status()).toBe('connecting')
+      await settles('the fourth socket', () => hellos(server).length === 4)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('takes no answer in the clear as a sealed-only request\'s', async () => {
+    const { server, seal, link, lines } = await lane()
+    await link.online()
+    await link.establish(LINKED_2)
+    let outcome = ''
+    const asked = link.rpc('notice_post', { kind: 'card' }, LINKED, { sealedOnly: true })
+    void asked.then(() => { outcome = 'answered' }, (error: Error) => { outcome = error.message })
+    await until('the request', () => seal.seal.mock.calls.some(([, frame]) => frame.type === 'notice_post'))
+    const requestId = askedId(seal, LINKED, 'notice_post')
+    // In the clear, as the relay can write it: a take, and a refusal as the hub words one.
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { requestId, taken: ['0123abcd'] } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { requestId, error: 'E2EE_REQUIRED' } })
+    // Under the machine's group key, which every commander of it holds.
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED, payload: { requestId, taken: ['0123abcd'] } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { __e2e: { k: 'g', n: 1, epoch: 'e' } } })
+    // Sealed by another machine of the account, under its own session with this daemon.
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED_2, payload: { requestId, taken: ['0123abcd'] } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED_2, payload: { __e2e: { n: 1 } } })
+    // A reply nobody waits for, read after all of them: once it is, each of them was.
+    server.send({ type: 'after_result', payload: { requestId: 'nobody' } })
+    await until('every answer read', () => lines.includes('device: unmatched after_result'))
+    expect(outcome).toBe('')
+    expect(lines.filter((line) => line === 'device: ignored a notice_post_result not sealed by the machine asked')).toHaveLength(4)
+    // Its machine's own answer, under the session it shares with this daemon alone.
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED, payload: { requestId, taken: ['0123abcd'] } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { __e2e: { n: 2 } } })
+    expect(await asked).toEqual({ requestId, taken: ['0123abcd'] })
+  })
+
+  it('sends a sealed-only request to no unpinned machine', async () => {
+    const { server, seal, link } = await lane()
+    await link.online()
+    const asked = [CLOUD, ''].map((machineId) => link.rpc('notice_post', { kind: 'card' }, machineId, { sealedOnly: true }).catch((error: Error) => error))
+    // Sent after them: once it is there, whatever they sent would be too.
+    link.send({ type: 'ping' })
+    await until('the ping sent after them', () => server.received.some((frame) => frame.type === 'ping'))
+    expect(server.forMachines()).toEqual([])
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(await Promise.all(asked)).toEqual([new Error('NOT_LINKED'), new Error('NOT_LINKED')])
+    // Unpaired in another process between the request's check and its handshake: still nothing in the clear.
+    const unpaired = await lane({ linked: new (class extends Set<string> {
+      override has(machineId: string): boolean { const had = super.has(machineId); this.delete(machineId); return had }
+    })([LINKED]) })
+    await unpaired.link.online()
+    const late = unpaired.link.rpc('notice_post', { kind: 'card' }, LINKED, { sealedOnly: true }).catch((error: Error) => error)
+    unpaired.link.send({ type: 'ping' })
+    await until('the ping sent after it', () => unpaired.server.received.some((frame) => frame.type === 'ping'))
+    expect(unpaired.server.forMachines()).toEqual([])
+    expect(await late).toEqual(new Error('E2EE_SESSION_GONE'))
+  })
+
+  it('waits a sealed-only request\'s own time', async () => {
+    const { link, lines } = await lane()
+    await link.online()
+    await link.establish(LINKED)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 25_000 }).catch((error: Error) => error)
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
+      await vi.advanceTimersByTimeAsync(9_999)
+      expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await asked).toEqual(new Error('notice_post timed out'))
+      expect(lines).toContain('device: notice_post timed out after 25000 ms')
+    } finally { vi.useRealTimers() }
+  })
+
+  // A dial's attach syncs the other computers as its lane opens (cable/noticeSyncs.ts): failed at once, the sync waited a
+  // minute for its next try.
+  it('a request asked while the lane opens waits for it, and is answered', async () => {
+    const { server, seal, link } = await lane()
+    const opening = link.online()
+    const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true })
+    let failed: Error | undefined
+    asked.catch((error: Error) => { failed = error })
+    await opening
+    await until('the request or its failure', () => failed !== undefined || seal.seal.mock.calls.some(([, frame]) => frame.type === 'notice_post'))
+    expect(failed).toBeUndefined()
+    const requestId = askedId(seal, LINKED, 'notice_post')
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED, payload: { requestId, ok: true } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { __e2e: { n: 1 } } })
+    expect(await asked).toEqual({ requestId, ok: true })
+    expect(hellos(server)).toHaveLength(1)
+  })
+
+  it('a request whose lane does not open within its own time fails by name, having sent nothing', async () => {
+    // The token never comes, so the lane's dial never ends.
+    const { server, link, seal } = await lane({ auth: { accessToken: () => new Promise<string>(() => {}) } })
+    void link.online()
+    const started = Date.now()
+    const asked = await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 200 }).catch((error: Error) => error)
+    expect(asked).toEqual(new Error(NOT_CONNECTED))
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(server.received).toEqual([])
+  })
+
+  // A send-only lane is held and its sessions started at once, as the account's dial hosts are read (services/devices.ts
+  // followHosts): the hello went before the socket was open, and was lost.
+  it('a session started while the lane opens says its hello once the socket is, and comes up', async () => {
+    const { server, link } = await lane({ handshakeMs: 1_000 })
+    const opening = link.holdForSend(true)
+    const established = link.establish(LINKED).then(() => 'up', (error: Error) => error.message)
+    await opening
+    expect(await established).toBe('up')
+    expect(server.received.map((frame) => frame.type)).toEqual(['device_hello', 'e2e_hello'])
+  })
+
+  it('a session whose lane does not open within the hello\'s time fails by name, having said nothing', async () => {
+    const { link, seal } = await lane({ handshakeMs: 200, auth: { accessToken: () => new Promise<string>(() => {}) } })
+    void link.holdForSend(true)
+    expect(await link.establish(LINKED).catch((error: Error) => error)).toEqual(new Error(NOT_CONNECTED))
+    expect(seal.hello).not.toHaveBeenCalled()
+  })
+
+  // A dial's attach syncs the account's other computers before the cable host asks for the lane (cableHost.ts
+  // onDialAttached: `watching`, then openLane): no dial is under way yet as the sync is asked.
+  it('a request asked just before the lane is opened waits for it too, and is answered', async () => {
+    const { server, seal, link } = await lane()
+    const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true })
+    let failed: Error | undefined
+    asked.catch((error: Error) => { failed = error })
+    await link.online()
+    await until('the request or its failure', () => failed !== undefined || seal.seal.mock.calls.some(([, frame]) => frame.type === 'notice_post'))
+    expect(failed).toBeUndefined()
+    const requestId = askedId(seal, LINKED, 'notice_post')
+    seal.open.mockResolvedValueOnce({ frame: { type: 'notice_post_result', machineId: LINKED, payload: { requestId, ok: true } } })
+    server.send({ type: 'notice_post_result', machineId: LINKED, payload: { __e2e: { n: 1 } } })
+    expect(await asked).toEqual({ requestId, ok: true })
+  })
+
+  it('a request with no lane opened within its own time fails by name, having sent nothing', async () => {
+    const { server, link, seal } = await lane()
+    const started = Date.now()
+    expect(await link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 200 }).catch((error: Error) => error))
+      .toEqual(new Error(NOT_CONNECTED))
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(server.sockets).toEqual([])
+  })
+
+  // A request's own time counts the wait for its socket, never its E2EE handshake, which has a time of its own.
+  it('leaves a request its whole time after a slow handshake', async () => {
+    let now = 0
+    const { server, link, lines } = await lane({ welcome: false, now: () => now })
+    await link.online()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 25_000 }).catch((error: Error) => error)
+      await settles('the hello', () => server.received.some((frame) => frame.type === 'e2e_hello'))
+      now += 10_000
+      await vi.advanceTimersByTimeAsync(10_000)
+      server.send({ type: 'e2e_welcome', machineId: LINKED, payload: { ephPub: 'E' } })
+      await settles('the request', () => server.received.some((frame) => frame.type === 'notice_post'))
+      await vi.advanceTimersByTimeAsync(24_999)
+      expect(lines.some((line) => line.includes('notice_post timed out'))).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await asked).toEqual(new Error('notice_post timed out'))
+      expect(lines).toContain('device: notice_post timed out after 25000 ms')
+    } finally { vi.useRealTimers() }
+  })
+
+  it('fails a request by name, having sent nothing, when the wait for its socket took its whole time', async () => {
+    let now = 0
+    const { server, seal, link } = await lane({ now: () => now })
+    const asked = link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true, timeoutMs: 5_000 }).catch((error: Error) => error)
+    now += 5_000
+    await link.online()
+    expect(await asked).toEqual(new Error(NOT_CONNECTED))
+    expect(seal.hello).not.toHaveBeenCalled()
+    expect(server.forMachines()).toEqual([])
+  })
+
+  // The daemon stopping ends the lane for good: nothing waiting for it to open waits out its time.
+  it('fails a request and a session waiting for the lane at once when it stops, and leaves no timer', async () => {
+    const { link, seal } = await lane()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    try {
+      const outcomes: unknown[] = []
+      void link.rpc('notice_post', { kind: 'sync' }, LINKED, { sealedOnly: true }).catch((error: Error) => { outcomes.push(error) })
+      void link.establish(LINKED).catch((error: Error) => { outcomes.push(error) })
+      expect(vi.getTimerCount()).toBe(2)
+      link.stop()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(outcomes).toEqual([new Error(NOT_CONNECTED), new Error(NOT_CONNECTED)])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(seal.hello).not.toHaveBeenCalled()
+    } finally { vi.useRealTimers() }
+  })
+})
+
 /** The request id the gateway was handed to seal for a machine's `type`, the nth such. */
 function askedId(seal: ReturnType<typeof fakeSeal>, machineId: string, type: string, nth = 0): string {
   const asked = seal.seal.mock.calls.filter(([m, frame]) => m === machineId && frame.type === type)[nth]![1] as { payload: { requestId: string } }
@@ -440,6 +805,24 @@ describe('a linked machine\'s daemon restarts', () => {
     server.send({ type: 'e2e_session_unknown', machineId: LINKED, payload: { refused: { type: 'message' } } })
     await until('the second drop', () => seal.drop.mock.calls.length === 2)
     expect(undelivered).toHaveLength(4)
+  })
+
+  // The backend lets a lane's machine go past its sixteen (#5597), and the far machine then knows no session for what
+  // comes next. A request it refused is never answered: it fails at once by name, the limit holding back only the drop.
+  it('a request it refused within the renewal limit fails at once by name, not at its timeout', async () => {
+    const now = 1_000_000
+    const { server, seal, link } = await lane({ now: () => now })
+    await link.online()
+    await link.establish(LINKED)
+    server.send({ type: 'e2e_session_unknown', machineId: LINKED, payload: { refused: { type: 'notice_post' } } })
+    await until('the first drop', () => seal.drop.mock.calls.length === 1)
+    let outcome = ''
+    void link.rpc('notice_post', { kind: 'post' }, LINKED, { sealedOnly: true }).then(() => { outcome = 'answered' }, (error: Error) => { outcome = error.message })
+    await until('the request', () => server.forMachines().some((frame) => frame.type === 'notice_post'))
+    server.send({ type: 'e2e_session_unknown', machineId: LINKED, payload: { refused: { type: 'notice_post', n: await sealedCounter(seal, LINKED, 'notice_post') } } })
+    await until('the refusal', () => outcome !== '', 2_000)
+    expect(outcome).toBe('E2EE_SESSION_GONE')
+    expect(seal.drop).toHaveBeenCalledOnce()
   })
 
   it('a turn that could not be sealed at all is reported not delivered too', async () => {

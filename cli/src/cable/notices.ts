@@ -55,9 +55,13 @@ export interface NoticesDeps {
   /** Each card that went, once, with why, one the file kept too long among them: its wait on the person ends by it
    *  (services/devices.ts). */
   closed(agentId: string, card: GoneCard, end: NoticeEnd): void
-  /** A card found under that agent's id, restored or of an agent that left: its wait on the person is that agent's from
-   *  now (services/devices.ts). */
+  /** A card found again under that agent's id, its own or a new one, restored or of an agent that left: its wait on the
+   *  person is that agent's from now, and dials elsewhere are posted it again (services/devices.ts). */
   moved(agentId: string, card: { id: string; kind: NoticeKind }): void
+  /** Told once as an agent leaves (ended), with the ids of its cards that leave the dial to wait for it: dials elsewhere
+   *  let them go, as this one does (docs/plans/2026-12-17-notify-across-machines-design.md, Q8). One found again is told
+   *  by moved. */
+  away(ids: readonly string[]): void
 }
 
 /** The cards pending at once, every agent's. One more takes the place of the oldest card that waits for its agent, on no
@@ -122,6 +126,16 @@ export type NoticeEnd = 'done' | 'prompted' | 'said' | 'turned' | 'replied' | 'c
  *  same line and whole text, and is the card answered, with nothing new shown, rung or counted
  *  (docs/plans/2026-12-08-dial-needs-list-design.md). */
 export interface NoticeOutcome { result: NoticeResult; card?: { id: string; kind: NoticeKind; quiet?: true }; same?: true }
+
+/** A notice offered to the account's dials on other computers: [outcome] as notify would answer it. A new card is
+ *  [pending] until one of them took it (`take`, counted then) or none did (`withdraw`, the card as if never made). Any
+ *  other outcome is final as it comes, and take and withdraw only answer it again; so does a second take or withdraw. */
+export interface NoticeOffer {
+  outcome: NoticeOutcome
+  pending: boolean
+  take(): NoticeOutcome
+  withdraw(result: 'no dial' | 'limited'): NoticeOutcome
+}
 
 /** Every close keeps its reason (Diego, 2026-11-30): what is logged and counted of it, in fixed words, never a line, an
  *  id or a session. */
@@ -211,6 +225,9 @@ export interface ReplyPin {
 /** `gone`: no card to answer. `sending`: an answer to it is on its way. */
 export type PinAnswer = { ok: true; pin: ReplyPin } | { ok: false; why: 'gone' | 'sending' }
 
+/** The new card place made, and the sound it took, as the limits counted it. */
+interface Made { card: Pending; sounded?: { agent: string; text: string } }
+
 /** What an agent shows on the dial: its newest card, and how many cards it holds. */
 interface Face { card: Pending; m: number }
 
@@ -273,13 +290,53 @@ export class Notices {
   }
 
   notify(ask: NoticeAsk): NoticeOutcome {
-    // Counted by the engine, the outcome and the line's kind only: the text, session and folder are the person's own.
-    const answer = (result: NoticeResult, card?: NoticeOutcome['card']): NoticeOutcome => {
-      this.deps.count(ask.engine ?? 'agent', result, noticeKind(ask.text))
-      return card ? { result, card } : { result }
-    }
     // With no dial a notice is nobody's: it must not use up the agent's minute for when one attaches.
-    if (!this.deps.connected()) return answer('no dial')
+    if (!this.deps.connected()) return this.counted(ask, { result: 'no dial' })
+    return this.counted(ask, this.place(ask).outcome)
+  }
+
+  /** notify for a computer with no dial while the account has dials on others, which its caller checked: the card is made
+   *  as notify makes it, and counted once one of them took it. One none took goes as if never made: no close is told or
+   *  counted, nothing is stored, and its sound is untaken, so the agent's next notice may ring. */
+  offer(ask: NoticeAsk): NoticeOffer {
+    const { outcome, made } = this.place(ask)
+    if (!made) {
+      this.counted(ask, outcome)
+      return { outcome, pending: false, take: () => outcome, withdraw: () => outcome }
+    }
+    let settled: NoticeOutcome | undefined
+    return {
+      outcome,
+      pending: true,
+      take: () => settled ??= this.counted(ask, outcome),
+      withdraw: (result) => settled ??= this.counted(ask, this.unmake(made, result)),
+    }
+  }
+
+  /** Counted by the engine, the outcome and the line's kind only: the text, session and folder are the person's own. The
+   *  same need rung again (`same`) is no new notice, and is not counted. */
+  private counted(ask: NoticeAsk, outcome: NoticeOutcome): NoticeOutcome {
+    if (!outcome.same) this.deps.count(ask.engine ?? 'agent', outcome.result, noticeKind(ask.text))
+    return outcome
+  }
+
+  /** A card offered that no dial took goes as if never made (offer), and [result] is its answer. Nothing more for one
+   *  gone meanwhile: its close was told then. */
+  private unmake({ card, sounded }: Made, result: NoticeResult): NoticeOutcome {
+    if (this.cards.get(cardId(card.id)) === card) {
+      this.change(() => {
+        this.cards.delete(cardId(card.id))
+        this.deps.changed()
+        this.deps.close(card.agentId, card.id)
+      })
+    }
+    if (sounded) this.limits.untake(sounded.agent, sounded.text)
+    return { result }
+  }
+
+  /** notify's work, its count and its dial check aside: the outcome, and the card when a new one was made. */
+  private place(ask: NoticeAsk): { outcome: NoticeOutcome; made?: Made } {
+    const answer = (result: NoticeResult): { outcome: NoticeOutcome } => ({ outcome: { result } })
     this.expire()
     const caller = this.deps.resolve(ask)
     // Before anything is read or taken, so that what comes after that turn rings (Diego, 2026-12-01).
@@ -302,7 +359,7 @@ export class Notices {
           this.fit(caller.agentId, same)
         })
       }
-      return { result: 'shown', card: { id: cardId(same.id), kind: same.kind }, same: true }
+      return { outcome: { result: 'shown', card: { id: cardId(same.id), kind: same.kind }, same: true } }
     }
     // Refused at its agent's ten, with nothing dropped: an open need dropped with no word is the design's anti-goal, and
     // `limited` tells the agent to close one first.
@@ -312,7 +369,8 @@ export class Notices {
     if (!crowded) return answer('limited')
     // The limits gate the sound alone: a card past them is shown quiet, so a burst of cards sounds once and no need is
     // lost to it. By the whole text: two long notices whose lines are the same 120 letters are two notices.
-    const sounds = this.limits.take(caller.agentId, ask.full ?? ask.text)
+    const text = ask.full ?? ask.text
+    const sounds = this.limits.take(caller.agentId, text)
     // Drawn again while its first characters name a pending card: its agent closes it by them.
     let uuid = this.deps.uuid()
     while (this.cards.has(uuid.slice(0, CARD_ID_CHARS))) uuid = this.deps.uuid()
@@ -333,7 +391,10 @@ export class Notices {
       this.deps.changed()
       this.fit(caller.agentId)
     })
-    return answer('shown', { id: cardId(card.id), kind: card.kind, ...(card.quiet && { quiet: true as const }) })
+    return {
+      outcome: { result: 'shown', card: { id: cardId(card.id), kind: card.kind, ...(card.quiet && { quiet: true as const }) } },
+      made: { card, ...(sounds && { sounded: { agent: caller.agentId, text } }) },
+    }
   }
 
   /** The agent closed that card of its own, by its id, or every one by `all`: how many went. Another agent's id, or one
@@ -437,12 +498,15 @@ export class Notices {
   ended(agentId: string): void {
     const mine = this.of(agentId)
     if (mine.length === 0) return
+    // One kept since it left before is off the dial already.
+    const away = mine.filter((card) => card.kind !== 'proceeding' && !card.unfound)
     this.change(() => {
       for (const card of mine) {
         if (card.kind === 'proceeding') this.remove(card, 'gone')
         else card.unfound = true
       }
     })
+    if (away.length > 0) this.deps.away(away.map(({ id }) => cardId(id)))
   }
 
   /** That caller's conversation is over in its process, which runs on: Claude Code's `/clear` or `/resume`, no exit
@@ -492,8 +556,7 @@ export class Notices {
         const agent = agents.find((other) => other.agentId === card.agentId)
           ?? agents.find(({ session, panes }) => session ? card.keys.includes(session) : panes.some((pane) => card.keys.includes(pane)))
         if (!agent) continue
-        delete card.unfound
-        if (agent.agentId !== card.agentId) this.move(card, agent.agentId)
+        this.refound(card, agent.agentId)
         this.fit(agent.agentId)
       }
     })
@@ -515,6 +578,12 @@ export class Notices {
    *  of it. */
   needCards(): NeedCard[] {
     return [...this.cards.values()].filter((card) => !card.unfound && !this.deps.held(card.agentId)).map(needCard)
+  }
+
+  /** Every card on the dials, oldest first, those behind another question of their agent too: none that waits for its
+   *  agent. What dials elsewhere hold of this computer's (offer). */
+  open(): NeedCard[] {
+    return [...this.cards.values()].filter((card) => !card.unfound).map(needCard)
   }
 
   /** The card of that id, a row or not, while it is on the dials. */
@@ -559,18 +628,19 @@ export class Notices {
     return card?.unfound ? undefined : card
   }
 
-  /** A caller's cards, as mine() found them, are on its dial from now, under its id. */
+  /** A caller's cards, as mine() found them, are on its dial from now, under its id: those waiting for it are found. */
   private adopt(mine: readonly Pending[], agentId: string): void {
-    for (const found of mine) {
-      delete found.unfound
-      if (found.agentId !== agentId) this.move(found, agentId)
-    }
+    for (const card of mine) if (card.unfound) this.refound(card, agentId)
   }
 
-  /** That card, found under that agent's id, is that agent's from now, in its file and in its wait on the person. */
-  private move(card: Pending, agentId: string): void {
-    card.agentId = agentId
-    this.deps.changed()
+  /** That card, waiting for its agent, is found under that agent's id, its own or a new one: on the dial again, that
+   *  agent's from now in its file and in its wait on the person, and told found (moved). */
+  private refound(card: Pending, agentId: string): void {
+    delete card.unfound
+    if (card.agentId !== agentId) {
+      card.agentId = agentId
+      this.deps.changed()
+    }
     this.deps.moved(agentId, { id: cardId(card.id), kind: card.kind })
   }
 

@@ -497,15 +497,15 @@ async function turnOffShared(deps: DeviceDeps): Promise<boolean> {
 
 /**
  * Whether Harness keeps [engine]'s skill on this computer: not removed, for Claude Code its plugin not turned off by the
- * person, and set up, by a dial attached here once or an enable that wrote a folder. Claude Code's plugin need not be
- * on: a Harness Claude agent brings the skill without it, which this command cannot see
- * (docs/plans/2026-11-22-needs-you-notify-design.md). A copy found in a home sets nothing up: it may be one the old menu
- * left.
+ * person, and set up, by a dial attached here once, the account's dial on another computer (`accountDial`, #5597) or an
+ * enable that wrote a folder. Claude Code's plugin need not be on: a Harness Claude agent brings the skill without it,
+ * which this command cannot see (docs/plans/2026-11-22-needs-you-notify-design.md). A copy found in a home sets nothing
+ * up: it may be one the old menu left.
  */
 function setUp(engine: DialEngine, dataDir: string): boolean {
-  return readRemoved(dataDir)[engine] !== true
-    && (engine === 'codex' || !claudePluginTurnedOff(claudeSettingsPath()))
-    && (readSetup(dataDir).dial || readWritten(dataDir)[engine].length > 0)
+  if (readRemoved(dataDir)[engine] === true || (engine === 'claude' && claudePluginTurnedOff(claudeSettingsPath()))) return false
+  const { dial, accountDial } = readSetup(dataDir)
+  return dial || accountDial === true || readWritten(dataDir)[engine].length > 0
 }
 
 /**

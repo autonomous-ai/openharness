@@ -14,7 +14,16 @@
  * - `/api/device-ws`: a daemon's lane to its owner's other machines, as a device holding a commander
  *   on every machine of the account (`multi_machine`). A frame tagged with a machine id goes down to
  *   that machine's node, an untagged one to the machine selected; a reply to that commander comes back
- *   up tagged with the machine it is from, which is how the device knows which session opens it.
+ *   up tagged with the machine it is from, which is how the device knows which session opens it. It is
+ *   sent the account's machines as it opens, as the real one's connect-time list.
+ * - The account's dials (#5597, backend lib/deviceWs.ts): a CLI hello's `dials` (0 to 16, anything else 1) is that
+ *   computer's while its socket is open, and an owner row of `GET /api/machines` and every row of a `machines_status`
+ *   list say `dial` while one of its sockets says more than 0. `lane=send` is the send-only lane: it says no dial, is
+ *   no commander a node counts and hears only what is addressed to it. `oldBackend` is a backend from before them:
+ *   no `dial`, `dials` and `lane` ignored.
+ * - Who read what: each computer's `GET /api/machines`, the `machines_status` lists its sockets were sent and the
+ *   send-only lanes it asked for (`machineReads`, `listsSent`, `sendLaneAsks`), and a computer cut off (`cutOff`) as one
+ *   that went away.
  *
  * - `/api/web-ws`: a phone's (or a browser's) socket, as the real hub's web clients: it starts with
  *   `connected {userId}`, `machine_select` binds it to one machine (`connected {machineId}`, then that
@@ -102,7 +111,22 @@ interface Device {
   ws: WebSocket
   selected: string
   conns: Map<string, string>
+  /** The computer whose daemon opened it. */
+  by: FakeMachine
+  /** `lane=send`: no commander, no dial, and nothing but what is addressed to it. */
+  sendOnly: boolean
+  /** What its last CLI hello said of its dials; null before one. */
+  dials: number | null
 }
+
+export interface FakeBackendOptions {
+  /** A backend from before #5597: rows carry no `dial`, and a hello's `dials` and `lane=send` are ignored. */
+  oldBackend?: boolean
+}
+
+/** The dials a CLI's hello says, as the real backend reads them (deviceWs.ts helloDials): 0 to 16, else 1, as an older
+ *  CLI's open socket is a dial. */
+const helloDials = (dials: unknown): number => typeof dials === 'number' && Number.isInteger(dials) && dials >= 0 && dials <= 16 ? dials : 1
 
 const json = (value: unknown): string => JSON.stringify(value)
 const bytes = (raw: RawData): Uint8Array => new Uint8Array(Array.isArray(raw) ? Buffer.concat(raw) : raw instanceof ArrayBuffer ? raw : Buffer.from(raw))
@@ -164,15 +188,25 @@ export class FakeBackend {
   /** Machines shared across accounts, by machine id, and who added one shared with their domain. */
   readonly shares = new Map<string, FakeShare>()
   readonly shareAdds = new Set<string>()
+  /** Each computer's `GET /api/machines`, by machine id. */
+  readonly machineReads = new Map<string, number>()
+  /** The `machines_status` lists each computer's device sockets were sent, by machine id. */
+  readonly listsSent = new Map<string, number>()
+  /** Each computer's sockets that asked to be send-only (`lane=send`), whether this backend reads it or not. */
+  readonly sendLaneAsks = new Map<string, number>()
+  /** Computers cut off: their sockets refused until `letBack`. */
+  private readonly cut = new Set<string>()
+  /** Computers let back, online again as their node connects. */
+  private readonly returning = new Set<string>()
 
-  private constructor(private readonly server: Server, readonly port: number) {}
+  private constructor(private readonly server: Server, readonly port: number, readonly old: boolean) {}
 
-  static async start(): Promise<FakeBackend> {
+  static async start(options: FakeBackendOptions = {}): Promise<FakeBackend> {
     const server = createServer()
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('the fake backend has no port')
-    const backend = new FakeBackend(server, address.port)
+    const backend = new FakeBackend(server, address.port, options.oldBackend === true)
     server.on('request', (req, res) => {
       backend.seen.push(`${req.method} ${req.url}`)
       // A renewal carries its refresh token in its body, not a token to sign in with.
@@ -244,6 +278,7 @@ export class FakeBackend {
         return
       }
       if (req.method === 'GET' && req.url?.split('?')[0] === '/api/machines') {
+        backend.machineReads.set(machine.machineId, (backend.machineReads.get(machine.machineId) ?? 0) + 1)
         res.end(json({ success: true, data: { machines: backend.rows(accountOf(machine)), sharedMachines: backend.sharedRows(machine) } }))
         return
       }
@@ -321,7 +356,7 @@ export class FakeBackend {
    *  which lags the machine itself: a node that just went away is still `running` here until this says. */
   setOnline(machineId: string, online: boolean): void {
     this.online.set(machineId, online)
-    for (const device of this.devices) this.sendDevice(device, { type: 'machines_status', payload: { statuses: this.statuses() } })
+    for (const device of this.devices) this.sendStatuses(device)
   }
 
   /** Whether this machine's daemon is connected as its node right now. */
@@ -332,6 +367,34 @@ export class FakeBackend {
   /** How many device sockets are open: a daemon's lane to the other machines. */
   devicesOpen(): number {
     return [...this.devices].filter((device) => device.ws.readyState === WebSocket.OPEN).length
+  }
+
+  /** The device sockets a computer holds open, send-only or full. */
+  lanes(machineId: string): Array<{ sendOnly: boolean }> {
+    return [...this.devices].filter((device) => device.by.machineId === machineId && device.ws.readyState === WebSocket.OPEN)
+      .map(({ sendOnly }) => ({ sendOnly }))
+  }
+
+  /** Whether a computer has a dial now, as the real backend reads it: one of its open full sockets says more than 0. */
+  dial(machineId: string): boolean {
+    return !this.old && [...this.devices].some((device) => device.by.machineId === machineId && !device.sendOnly
+      && device.ws.readyState === WebSocket.OPEN && (device.dials ?? 0) > 0)
+  }
+
+  /** A computer gone, as the backend sees it: its sockets dropped and refused, and offline on the lists. */
+  cutOff(machineId: string): void {
+    this.cut.add(machineId)
+    this.returning.delete(machineId)
+    this.nodes.get(machineId)?.terminate()
+    for (const device of this.devices) if (device.by.machineId === machineId) device.ws.terminate()
+    for (const client of this.webClients) if (client.by.machineId === machineId) client.ws.terminate()
+    this.setOnline(machineId, false)
+  }
+
+  /** A computer cut off may connect again: online once its node is back, as its presence says. */
+  letBack(machineId: string): void {
+    this.cut.delete(machineId)
+    this.returning.add(machineId)
   }
 
   /** A phone or a browser of this account: the token it opens the web socket with. */
@@ -487,6 +550,7 @@ export class FakeBackend {
     return [...this.machines.values()].filter((m) => accountOf(m) === account).map((m) => ({
       machineId: m.machineId, computerId: m.computerId, name: m.name, hostname: m.name,
       status: this.online.get(m.machineId) ? 'running' : 'offline', authMode: 'remote',
+      ...(this.old ? {} : { dial: this.dial(m.machineId) }),
     }))
   }
 
@@ -589,8 +653,17 @@ export class FakeBackend {
     return false
   }
 
-  private statuses(): Array<{ machineId: string; online: boolean }> {
-    return [...this.machines.keys()].map((machineId) => ({ machineId, online: this.online.get(machineId) === true }))
+  private statuses(): Array<{ machineId: string; online: boolean; dial?: boolean }> {
+    return [...this.machines.keys()].map((machineId) => ({
+      machineId, online: this.online.get(machineId) === true, ...(this.old ? {} : { dial: this.dial(machineId) }),
+    }))
+  }
+
+  /** The account's machines to one device socket, as a full list, counted for its computer. */
+  private sendStatuses(device: Device): void {
+    if (device.ws.readyState !== WebSocket.OPEN) return
+    this.listsSent.set(device.by.machineId, (this.listsSent.get(device.by.machineId) ?? 0) + 1)
+    this.sendDevice(device, { type: 'machines_status', payload: { full: true, statuses: this.statuses() } })
   }
 
   private byToken(req: IncomingMessage): FakeMachine | undefined {
@@ -613,6 +686,7 @@ export class FakeBackend {
     }
     if (this.down) { refuse(503, 'Service Unavailable'); return }
     if (!machine) { refuse(401, 'Unauthorized'); return }
+    if (this.cut.has(machine.machineId)) { refuse(503, 'Service Unavailable'); return }
     if (url.pathname === '/api/web-ws') {
       this.wss.handleUpgrade(req, socket, head, (ws) => this.attachWeb(ws, machine))
       return
@@ -625,7 +699,11 @@ export class FakeBackend {
       return
     }
     if (url.pathname === '/api/device-ws') {
-      this.wss.handleUpgrade(req, socket, head, (ws) => this.attachDevice(ws))
+      // Only the exact value: anything else is the ordinary socket, as on the real one.
+      const asked = url.searchParams.get('lane') === 'send'
+      if (asked) this.sendLaneAsks.set(machine.machineId, (this.sendLaneAsks.get(machine.machineId) ?? 0) + 1)
+      const sendOnly = !this.old && asked
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.attachDevice(ws, machine, sendOnly))
       return
     }
     refuse(404, 'Not Found')
@@ -636,6 +714,7 @@ export class FakeBackend {
   private attachNode(machine: FakeMachine, ws: WebSocket): void {
     this.nodes.get(machine.machineId)?.terminate()
     this.nodes.set(machine.machineId, ws)
+    if (this.returning.delete(machine.machineId)) this.setOnline(machine.machineId, true)
     // What the real backend says first: the machine's name, and how many commanders are watching it.
     this.sendNode(machine.machineId, '', { type: 'machine_meta', payload: { name: machine.name } })
     this.sendClients(machine.machineId)
@@ -666,7 +745,8 @@ export class FakeBackend {
       if (!owner && !web) this.targeted.set(envelope.targetConnId, [...(this.targeted.get(envelope.targetConnId) ?? []), envelope.frame])
       return
     }
-    if (envelope.commanderEligible) for (const device of this.devices) this.upToDevice(device, machineId, tagged)
+    // A send-only lane hears only what is addressed to it (backend hub.ts).
+    if (envelope.commanderEligible) for (const device of this.devices) if (!device.sendOnly) this.upToDevice(device, machineId, tagged)
     // The real hub: web clients get every broadcast that is not device-only, but a background relay none (lib/hub.ts).
     if (envelope.webEligible !== false) for (const client of this.webClients) if (client.machineId === machineId && !client.isolated) this.toWeb(client, envelope.frame)
   }
@@ -710,7 +790,7 @@ export class FakeBackend {
   }
 
   private sendClients(machineId: string): void {
-    const commanders = [...this.devices].filter((device) => device.ws.readyState === WebSocket.OPEN).length
+    const commanders = [...this.devices].filter((device) => !device.sendOnly && device.ws.readyState === WebSocket.OPEN).length
     this.sendNode(machineId, '', {
       type: '__clients',
       payload: { commander: commanders, commanderActive: commanders, commanderJoinGeneration: this.generation },
@@ -782,8 +862,8 @@ export class FakeBackend {
 
   // ── devices ──────────────────────────────────────────────────────────────────────────────────
 
-  private attachDevice(ws: WebSocket): void {
-    const device: Device = { ws, selected: '', conns: new Map() }
+  private attachDevice(ws: WebSocket, by: FakeMachine, sendOnly: boolean): void {
+    const device: Device = { ws, selected: '', conns: new Map(), by, sendOnly, dials: null }
     for (const machineId of this.machines.keys()) {
       const connId = `device:${randomUUID()}`
       device.conns.set(machineId, connId)
@@ -792,6 +872,8 @@ export class FakeBackend {
     this.devices.add(device)
     this.generation++
     for (const machineId of this.machines.keys()) this.sendClients(machineId)
+    // The real one's connect-time list: a send-only lane asks for none.
+    this.sendStatuses(device)
     ws.on('message', (raw, binary) => { if (!binary) this.fromDevice(device, raw) })
     ws.on('close', () => {
       this.devices.delete(device)
@@ -808,9 +890,14 @@ export class FakeBackend {
     let frame: Frame
     try { frame = JSON.parse(raw.toString()) as Frame } catch { return }
     const type = frame.type ?? ''
-    if (type === 'device_hello' || type === 'ping') return
+    if (type === 'device_hello') {
+      // Only a CLI's full socket says its computer's dials; a send-only lane's hello gives it none.
+      if (!this.old && !device.sendOnly && frame.payload?.chip === 'harness-cli') device.dials = helloDials(frame.payload.dials)
+      return
+    }
+    if (type === 'ping') return
     if (type === 'machines_watch') {
-      this.sendDevice(device, { type: 'machines_status', payload: { statuses: this.statuses() } })
+      this.sendStatuses(device)
       return
     }
     if (type === 'machine_select') {
