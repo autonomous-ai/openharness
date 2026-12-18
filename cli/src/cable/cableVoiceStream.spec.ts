@@ -373,3 +373,46 @@ describe('a Pro that says voiceStream v1', () => {
     expect(port.voice().at(-1)).toEqual({ t: 'voice.error', uploadId: 'u1', message: "Didn't catch that" })
   }, 60_000)
 })
+
+// AGENTS.md 14, one Harness on every computer: a Talk turn to an agent on another computer of the account reaches it
+// as today's does. The session hands the host the same agent and words either way; the host's sendTurn is where the
+// fleet routes them to that computer (cableHost.ts viaFleet).
+describe('a Talk turn to an agent on another computer', () => {
+  const remote: CableAgent = { id: 'r1', name: 'Release notes', engine: 'claude', machineId: 'm-studio', machine: 'Mac Studio' }
+  const said = 'ship the release notes'
+
+  async function deliver(streamed: boolean) {
+    const sendTurn = vi.fn(() => ({ ok: true as const }))
+    const t = await talk({ listAgents: async () => [...agents, remote], agentTotal: () => 3, sendTurn,
+      transcribe: vi.fn(async () => transcription(said)) })
+    await t.greet(streamed ? STREAM_HELLO : PRO_HELLO)
+    t.begin({ agentId: 'r1' })
+    if (streamed) {
+      await vi.waitFor(() => expect(t.backend.peers).toHaveLength(1))
+      t.backend.peers[0]!.say({ type: 'ready', model: 'nova-3' })
+    }
+    t.speak(); t.end()
+    if (streamed) {
+      const peer = t.backend.peers[0]!
+      await vi.waitFor(() => expect(peer.texts).toEqual([{ type: 'finalize' }]))
+      peer.say({ type: 'done', text: said, ms: 120 })
+    }
+    await t.answered()
+    return { sendTurn, t }
+  }
+
+  it('streamed or in segments, the same words go once to the same agent, and the Pro is told the same', async () => {
+    const batch = await deliver(false)
+    const stream = await deliver(true)
+    expect(batch.t.host.transcribe).toHaveBeenCalledTimes(1)
+    expect(stream.t.host.transcribe).not.toHaveBeenCalled()
+    expect(stream.t.voiceStreamDial).toHaveBeenCalledTimes(1)
+    for (const { sendTurn } of [batch, stream]) {
+      expect(sendTurn).toHaveBeenCalledTimes(1)
+      expect(sendTurn).toHaveBeenCalledWith('r1', said, undefined, expect.objectContaining({ device: expect.any(String) }))
+    }
+    const finals = (port: LoopbackPort) => port.voice().filter((m) => m.t !== 'voice.partial')
+    expect(finals(stream.t.port)).toEqual(finals(batch.t.port))
+    expect(finals(stream.t.port)).toEqual([expect.objectContaining({ t: 'voice.transcript', agentId: 'r1', agentName: 'Release notes', text: said })])
+  })
+})
