@@ -624,13 +624,14 @@ export class HarnessShareOwner {
    * the session that another of the guest's windows, or the 30 s pass (`markMissing`), met for a mark that found none
    * (grants.ts `sessionMarked`), which becomes this window's mark too. Only under the expiry it read by: a grant removed
    * and given again has another, and a mark of its own. What the window is pushed still begins where its own Chat did
-   * (chatLive.ts, each window's fence), so it gets nothing from before what it saw.
+   * (chatLive.ts, each window's fence), so it gets nothing from before what it saw. Under the same mark the grant's
+   * expiry is taken as it is now: a renewal keeps the mark and moves the expiry, and the mark's later session must still
+   * be met under it.
    */
   private chatGoesOn(observer: Observer): boolean {
     const grant = this.invitation(observer), under = observer.chatUnder
     if (!grant?.mark || !under) return false
-    if (sameMark(grant.mark, under.mark)) return true
-    if (under.mark.sessionId !== null || grant.expiresAt !== under.expiresAt) return false
+    if (!sameMark(grant.mark, under.mark) && (under.mark.sessionId !== null || grant.expiresAt !== under.expiresAt)) return false
     observer.chatUnder = { mark: grant.mark, expiresAt: grant.expiresAt }
     return true
   }
