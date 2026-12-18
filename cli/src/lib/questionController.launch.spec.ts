@@ -196,7 +196,10 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       expect(vi.getTimerCount()).toBe(0)
     })
 
-    it('a dialog held past its cap is read no more when a device joins or a window comes, and stays told', async () => {
+    // A device that joins through the backend (a Wi-Fi device's hello, core/main.ts onCommanderJoin) is told what is open
+    // only by reset: past the cap, the held dialog is told it again from what is held, with no read. A window that comes
+    // is handed it as it attaches (core/questions.ts openQuestionFrames), so clientCame tells nothing.
+    it('a dialog held past its cap is read no more when a device joins or a window comes, and is told again to the device', async () => {
       const t = launching('claude')
       const t0 = Date.now()
       t.state.screen = CLAUDE_TRUST_PROMPT
@@ -210,7 +213,8 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       await t.advance(60 * MINUTE)
       expect(t.reads).toHaveLength(read)
       expect(afterCap(t.reads, t0)).toEqual([])
-      expect(t.calls).toEqual([['dialog', dialogRequestId('a1', 'trust'), 'a1|trust']])
+      const told = ['dialog', dialogRequestId('a1', 'trust'), 'a1|trust']
+      expect(t.calls).toEqual([told, told, told])
       expect(t.ended()).toEqual([`[question] a1 launch read ended · cap · reads=${read}`])
       expect(vi.getTimerCount()).toBe(0)
     })
@@ -239,7 +243,7 @@ describe('a pane read from its launch until it binds (#5650)', () => {
       t.state.screen = NONE
       await t.advance(POLL_MS * 3)
       const D = dialogRequestId('a1', 'trust')
-      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['dialog', D, 's1|trust'], ['gone', D, 's1']])
+      expect(t.calls).toEqual([['dialog', D, 'a1|trust'], ['dialog', D, 'a1|trust'], ['rekey', 'a1', 's1'], ['gone', D, 's1']])
       t.watcher.stopAll()
     })
   })
