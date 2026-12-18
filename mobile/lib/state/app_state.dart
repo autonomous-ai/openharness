@@ -8619,8 +8619,10 @@ class AppNotifier extends ChangeNotifier {
   /// both name them as `closing` too.
   ///
   /// Null only for a computer whose CLI is too old for the ask (`UNKNOWN_ACTION`): it has no keep
-  /// either, so its close goes as before. Any other failure is [ChildrenAnswer.unchecked]: children
-  /// never close without a warning.
+  /// either, so its close goes as before. Null too for a guest, whose ask the core's guest policy
+  /// refuses with exactly `GUEST_NOT_ALLOWED`: a guest may close only a harness it started, which
+  /// runs as the guest's own user with no Harness token and so starts no harnesses. Any other
+  /// failure is [ChildrenAnswer.unchecked]: children never close without a warning.
   Future<ChildrenAnswer?> childrenOf(
     String machineId,
     List<String> agentIds, {
@@ -8640,7 +8642,7 @@ class AppNotifier extends ChangeNotifier {
       if (ChildrenAnswer.fromJson(reply) case final answer?) return answer;
       _closeChildrenAskFailed(null);
     } catch (error) {
-      if (_closeChildrenAskFailed(error) == 'old') return null;
+      if (_closeChildrenAskFailed(error) case 'old' || 'guest') return null;
     }
     return const ChildrenAnswer.unchecked();
   }
@@ -8691,6 +8693,7 @@ class AppNotifier extends ChangeNotifier {
   String _closeChildrenAskFailed(Object? error) {
     final kind = switch (error) {
       WsRequestFailure(code: 'UNKNOWN_ACTION') => 'old',
+      WsRequestFailure(code: 'GUEST_NOT_ALLOWED') => 'guest',
       WsRequestFailure(code: 'MESSAGES_UNAVAILABLE') => 'unavailable',
       WsRequestTimeout() => 'timeout',
       _ => 'error',
