@@ -139,6 +139,17 @@ void main() {
       isFalse,
     );
     expect(ChildrenAnswer.fromJson({'here': '2'}), isNull);
+    // `more` is absent or a boolean; anything else is no answer.
+    expect(
+      ChildrenAnswer.fromJson({
+        'here': 0,
+        'away': [
+          {...computer('m2', 'Mac Studio', 64), 'more': 'yes'},
+        ],
+        'notAsked': <Object>[],
+      }),
+      isNull,
+    );
   });
 
   test('an older computer (UNKNOWN_ACTION) gives null, logged as children ask: '
@@ -215,6 +226,18 @@ void main() {
     expect(failed.error, 'Could not keep its harnesses. Nothing was closed.');
     expect(failed.notKept, isEmpty);
     expect(log.lines, ['warn close children ask: unavailable']);
+
+    // A computer it names is read as the children answer's are: one with no machineId is no
+    // answer.
+    log.lines.clear();
+    conn.answers['agent_messages'] = (_) => {
+      'notKept': [
+        {'name': 'Mac Studio'},
+      ],
+    };
+    final unread = await app.app.keepChildren('m', ['lead']);
+    expect(unread.error, 'Could not keep its harnesses. Nothing was closed.');
+    expect(log.lines, ['warn close children ask: error']);
   });
 }
 
