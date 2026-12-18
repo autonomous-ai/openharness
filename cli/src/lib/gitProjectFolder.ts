@@ -256,9 +256,11 @@ export const PROBE_MS = 15_000
  *  brings no `close`, and the clone would hold one of its three slots until the core's 4 h backstop (#5664 review M2). */
 export const KILLED_CLOSE_MS = 10_000
 
-/** The environment git runs a clone or a probe in: it never prompts, and ssh gives up rather than asking. */
+/** The environment git runs a clone or a probe in: it never prompts, ssh gives up rather than asking, and git speaks
+ *  English (LC_ALL=C, as the CLI's other git runs: lib/worktreeDeletion.ts): its progress and its refusals are read by
+ *  their English words, and translated they read as no progress and no connection (#5664 review M9). */
 function cloneEnvironment(base: NodeJS.ProcessEnv, connectTimeout: number): NodeJS.ProcessEnv {
-  return { ...base, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never',
+  return { ...base, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never',
     GIT_SSH_COMMAND: base.GIT_SSH_COMMAND ?? `ssh -oBatchMode=yes -oConnectTimeout=${connectTimeout}` }
 }
 
