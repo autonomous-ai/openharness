@@ -38,12 +38,15 @@ export const LOOK_MS = 2_000
 /** For what this computer wrote itself: its clock may have been set back since, and no name goes for that. */
 const ANY_TIME = Number.MAX_SAFE_INTEGER
 
-export interface StoreDeps {
-  machineId: string
-  now(): number
-  /** Where System default's folders are, and what names another. This computer's unless given. */
+/** Where System default's folders are, and what names another. This computer's unless given. */
+export interface DefaultsDeps {
   home?: string
   environment?: NodeJS.ProcessEnv
+}
+
+export interface StoreDeps extends DefaultsDeps {
+  machineId: string
+  now(): number
 }
 
 export interface AccountStore {
@@ -120,7 +123,6 @@ interface State { cooldowns: Cooldown[] }
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
   const accounts = stateFile<Accounts>(join(dataDir, ACCOUNTS_FILE), (value) => accountsFrom(value, deps))
   const state = stateFile<State>(join(dataDir, STATE_FILE), ({ cooldowns }) => ({ cooldowns: cooldownsFrom(cooldowns, deps.now()) }))
-  const see = folderReader()
   let last: Promise<unknown> = Promise.resolve()
 
   /** One change at a time, each made on a copy of what the last one left: [make]'s answer is given once that is saved. */
@@ -145,15 +147,11 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
 
   /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. */
   async function look(draft: Accounts, engine: AccountEngine, adding?: string): Promise<Folder | undefined> {
-    const home = deps.home ?? accountHome(), environment = deps.environment ?? process.env
-    const paths = new Set(engine === 'claude' ? readLinkedPaths() : readLinkedCodexHomes())
+    const paths = linkedFolders(engine)
     if (adding !== undefined) paths.add(adding)
-    // Claude Code's login with no folder named also has a file in the home itself, which no launch takes as a folder.
-    const defaults = engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home]
-      : [defaultCodexHome(home, environment)]
     const [harness, standards, linked] = await Promise.all([
-      see(join(harnessRoot('data', home), `${engine}-profiles`)),
-      Promise.all(defaults.map(see)),
+      see(join(harnessRoot('data', deps.home ?? accountHome()), `${engine}-profiles`)),
+      Promise.all(defaultFolders(engine, deps).map(see)),
       Promise.all([...paths].map(see)),
     ])
     const left = new Set(draft.folders.filter((folder) => folder.engine === engine && folder.home !== null))
@@ -317,6 +315,21 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, { key:
     typeof id === 'string' && isKey(key) ? [[id, { key, ...(isTime(since, ANY_TIME) ? { since } : {}) }]] : []))
 }
 
+/** The added account [id] stands for, for its sign-in: its folder by the very text it was linked by. The file keeps it, and
+ *  its place is looked at afresh: a login saved there signs out whoever was signed in. Null: System default, also when the
+ *  folder has become its own; one removed or linked no more; one whose folder is gone, or is another now; or no such id. */
+export async function readAccountFolder(
+  dataDir: string, id: string, deps: DefaultsDeps = {},
+): Promise<{ engine: AccountEngine; home: string } | null> {
+  const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
+  const kept = read.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
+  const folder = kept.find((each) => each.id === id)
+  if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
+  const { engine, home, real } = folder
+  const [there, ...standards] = await Promise.all([home, ...defaultFolders(engine, deps)].map(see))
+  return there?.real === real && !standards.some((each) => each?.real === real) ? { engine, home } : null
+}
+
 interface StateFile<T> {
   /** What is in it. While it could not be read, as an empty one. */
   kept(): T
@@ -373,6 +386,9 @@ function folderReader(): (home: string) => Promise<Seen | null> {
   }
 }
 
+/** One for all that look here: a folder that did not answer one of them is not asked by the others. */
+const see = folderReader()
+
 const realPathAsGiven = promisify(realpathAsGiven)
 
 async function seenAt(home: string): Promise<Seen | null> {
@@ -387,6 +403,14 @@ async function seenAt(home: string): Promise<Seen | null> {
     return null
   }
 }
+
+const linkedFolders = (engine: AccountEngine): Set<string> =>
+  new Set(engine === 'claude' ? readLinkedPaths() : readLinkedCodexHomes())
+
+/** System default's own, which are no account's. Claude Code's login with no folder named also has a file in the home
+ *  itself, which no launch takes as a folder. */
+const defaultFolders = (engine: AccountEngine, { home = accountHome(), environment = process.env }: DefaultsDeps): string[] =>
+  engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [defaultCodexHome(home, environment)]
 
 function isInside(folder: string, path: string): boolean {
   const rest = relative(folder, path)
