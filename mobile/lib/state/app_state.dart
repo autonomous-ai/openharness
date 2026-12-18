@@ -8663,12 +8663,12 @@ class AppNotifier extends ChangeNotifier {
       );
       final notKept = reply['notKept'];
       if (notKept is List) {
-        final names = [
-          for (final computer in notKept)
-            if (computer case {'name': final String name}) name,
-        ];
-        if (names.length == notKept.length) {
-          return (error: null, notKept: names);
+        final read = notKept.map(ChildrenComputer.fromJson).toList();
+        if (!read.contains(null)) {
+          return (
+            error: null,
+            notKept: [for (final computer in read) computer!.name],
+          );
         }
       }
       _closeChildrenAskFailed(null);

@@ -16,17 +16,20 @@ class ChildrenComputer {
   final int? count;
   final bool more;
 
-  static ChildrenComputer? _fromJson(Object? json) {
+  /// A computer as the wire names it, in a children answer or keep_children's `notKept`; null for
+  /// anything else.
+  static ChildrenComputer? fromJson(Object? json) {
     if (json is! Map) return null;
     final machineId = json['machineId'], name = json['name'];
-    final count = json['count'];
+    final count = json['count'], more = json['more'];
     if (machineId is! String || name is! String) return null;
     if (count != null && (count is! int || count < 0)) return null;
+    if (more != null && more is! bool) return null;
     return ChildrenComputer(
       machineId: machineId,
       name: name,
       count: count as int?,
-      more: json['more'] == true,
+      more: more == true,
     );
   }
 }
@@ -62,8 +65,8 @@ class ChildrenAnswer {
     if (here is! int || here < 0 || away is! List || notAsked is! List) {
       return null;
     }
-    final awayRead = away.map(ChildrenComputer._fromJson).toList();
-    final notAskedRead = notAsked.map(ChildrenComputer._fromJson).toList();
+    final awayRead = away.map(ChildrenComputer.fromJson).toList();
+    final notAskedRead = notAsked.map(ChildrenComputer.fromJson).toList();
     if (awayRead.contains(null) || notAskedRead.contains(null)) return null;
     return ChildrenAnswer(
       here: here,
