@@ -113,7 +113,7 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
 - **Logs** are fixed words only:
   - on B, `[device] row · post · <kind> · <outcome>` (`<kind>` is `all` for an empty `all` post) and
     `[device] row · close · <code>`;
-  - on A, `[device] row · shown · <kind>`;
+  - on A, `[device] notice · take · <kind> · rang|quiet`;
   - never a row's line, name or ids.
 - **Counts** (Task 1):
   - on A, `dial_remote_row_<kind>_shown`, `_rang` and `_closed`;
@@ -549,12 +549,12 @@ export function postAgent(agentId: string, name: string | undefined, engine: str
 **Interfaces:**
 - **Consumes:** everything above.
 - **Produces, in `devices.ts`:**
-  - `laneHeld`: the last `holdLane()` value.
+  - `rowsDial`: a dial is there for B's rows, attached here or held a lane for. `holdLane()` keeps it.
   - `posting`: `!stopped && hosts().length > 0`, kept by `holdLane()`, which calls `rowsOut.begin(monotonic())` and
     `needsChanged()` as it starts, and `rowsOut.end()` as it ends.
-  - `needs.attached(on)`, called only when `dialOn || laneHeld` changes. It replaces the call in `dialAttached`.
+  - `needs.attached(on)`, called when `rowsDial` changes, and by `dialAttached` each time a dial attaches.
   - `rowIgnored(id, kind)`: the `needsIgnore` body for B's own rows, used by a dial's ✕ here and by a host's.
-  - `remoteRowNewAt: Map<string, number>`, `remoteRowsChanged(change)` and `remoteRowIgnored(id)`.
+  - `remoteNewAt: Map<string, number>`, `remoteRowsChanged(change)` and `remoteIgnored(id)`.
 - **Produces, in `devices.spec.ts`:**
   ```ts
   /** A (machine-1: a Pro saying needs and needsPick 'v1', and a round dial saying needs, on real CableSessions) and B
@@ -588,13 +588,13 @@ export function postAgent(agentId: string, name: string | undefined, engine: str
   - `answered` sends a `ROW_CARD_ID` to `answerRow`. `open` is `needRows()` with `rowKindOf`, and `ignore` is
     `rowIgnored`. `pin` and `pick` answer `gone` and `false` until Tasks 10 and 11.
 - **On A:**
-  - `rowsChanged` goes to `remoteRowsChanged`. Each `added` row logs `[device] row · shown · <kind>` and counts
-    `shown`. Each `rang` row sets `remoteRowNewAt`, counts `rang`, and is
+  - `rowsChanged` goes to `remoteRowsChanged`. Each `added` row logs `[device] notice · take · <kind> · rang|quiet` and counts
+    `shown`. Each `rang` row sets `remoteNewAt`, counts `rang`, and is
     `rings.waitRang('remote:<r id>', agentId, 'remote', alreadyOnScreen(agentId))` (answer 1). Each `closed` row
     deletes it, counts `closed`, and is `rings.acted` while its agent is on screen, then `rings.waitClosed`, as
     `remoteChanged` does for a card. Then `needsChanged()`;
-  - `Needs`' `remoteRows` gets `remote.remoteRows()` with `machineName` and `remoteRowNewAt`;
-  - `needsIgnore` sends an `r…` id of kind `pane` or `wait` to `remoteRowIgnored` (`rings.acted(agentId)` as
+  - `Needs`' `remoteRows` gets `remote.remoteRows()` with `machineName` and `remoteNewAt`;
+  - `needsIgnore` sends an `r…` id of kind `pane` or `wait` to `remoteIgnored` (`rings.acted(agentId)` as
     `remoteIgnored` does, `remoteRowDone`, then `notice_answer { id, close: true }`);
   - `elsewhere` and `noticeFrom` find rows' agents too;
   - `syncs` sends `heldRows`, and applies `post` (rows included), `gone` and `goneRows`.
@@ -677,7 +677,7 @@ It has two red-then-green cycles, a kind each.
 
   Run them; they fail. Commit.
 - [ ] **Step 4: Cycle 2, green.** In `devices.ts`, run the open scan, herdr's source and the look while
-  `!stopped && (dialOn || laneHeld)`:
+  `!stopped && rowsDial`:
   - `scanOpen`'s gate, the scan list's callback and the look's gate read that state;
   - herdr's source starts and stops on its edges, behind today's check that herdr is installed;
   - the scan timer is its own;
@@ -875,7 +875,7 @@ only if B needs a Codex pane helper.
 | Pane question | Claude Code `!ask` | one question frame on each of A's dials, and one ring on the row | answered on B |
 
 **Logs:**
-- B logs `[device] row · post · <kind> · taken`, and A logs `[device] row · shown · <kind>`;
+- B logs `[device] row · post · <kind> · taken`, and A logs `[device] notice · take · <kind> · rang|quiet`;
 - neither daemon's log holds a row's line, B's row ids or an agent id.
 
 **Not here:** the menu is not drawn by the fake engine. It is the unit test's and the real check's.
@@ -958,7 +958,7 @@ platforms).
 - on #5597's pair, Ken's Pro on the MacbookPro (A) and the Mac Studio (B), at Ken's "ready";
 - row 9: a Claude Code agent on B at its usage limit, its quota row and its menu on A's Pro;
 - a row per kind the fake engine cannot draw: the menu, a Claude Code quota stop;
-- each proved from both ends' logs (`row · post`, `row · shown`).
+- each proved from both ends' logs (`row · post`, `notice · take`).
 
 ## The leader's answers (2026-12-18)
 

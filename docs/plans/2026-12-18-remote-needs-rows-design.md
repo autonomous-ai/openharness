@@ -167,8 +167,8 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
 
 - **Counts** (fixed names, numbers only), by kind: `dial_remote_row_<kind>_shown`, `_rang` and `_closed` on A; on B,
   `dial_row_post_<kind>` and `dial_row_post_failed`.
-- **Logs:** `[device] row · post · <kind> · <outcome>` on B and `[device] row · shown · <kind>` on A. A row's line,
-  name or ids are never logged.
+- **Logs:** `[device] row · post · <kind> · <outcome>` on B, and `[device] notice · take · <kind> · rang|quiet` on A, for
+  a card and a row alike. A row's line, name or ids are never logged.
 
 ## The parity test
 
