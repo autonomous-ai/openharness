@@ -1047,6 +1047,45 @@ void main() {
     await _quit(tester, [(a, ma)]);
   });
 
+  testWidgets('× while the agent waits for the desk: the tile goes, and the '
+      'agent stays in its machine\'s list alone', (tester) async {
+    final desk = DeskApi();
+    final (:a, :b, :ma, mb: _, :tabId) = await _cloningOnTwo(tester, desk);
+    a.machineStates['m']!.nodeOnline = null;
+    await mount(tester, a);
+    final tile = _cloneTile(a, tabId)!;
+    final reads = desk.readGate = Completer<void>();
+    ma.clones.single.$2.complete(_created(ma.clones.single.$1['creationId']));
+    await tester.pump();
+    expect(_order(a, tabId), ['a0', 'clone'], reason: 'the desk is read first');
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(ValueKey('pane-frame:${tile.id}')),
+        matching: find.byType(PaneCloseButton),
+      ),
+    );
+    await tester.pump();
+    expect(_order(a, tabId), ['a0']);
+    expect(
+      ma.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+      isEmpty,
+      reason: 'its clone is over',
+    );
+    await tester.pump(const Duration(seconds: 6));
+    desk.readGate = null;
+    reads.complete();
+    await tester.pumpWidget(const SizedBox());
+    for (var round = 0; round < 2; round++) {
+      await _sync(tester, a);
+      await _sync(tester, b);
+    }
+    expect(_order(a, tabId), ['a0']);
+    expect(_order(b, tabId), ['a0']);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    expect(desk.addsOf('big'), isEmpty);
+    expect(a.machineStates['m']!.agents.map((x) => x.id), contains('big'));
+  });
+
   for (final held in [false, true]) {
     testWidgets('a tab with a clone tile the desk '
         '${held ? 'holds' : 'never took'}, closed on another Desktop: '

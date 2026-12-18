@@ -272,6 +272,35 @@ void main() {
     await _close(tester);
   });
 
+  testWidgets('Cancel while the agent waits for the desk: the row goes, and '
+      'the agent stays out of the tab', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    final desk = deskApiOf(app);
+    final reads = desk.readGate = Completer<void>();
+    await _answer(tester, conn, {
+      'state': 'created',
+      'agent': {
+        'id': 'big',
+        'name': 'big-repo',
+        'engine': 'claude',
+        'terminal': {'available': true},
+      },
+    });
+    expect(find.text('Cloning owner/big-repo'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(find.text('Cloning owner/big-repo'), findsNothing);
+    expect(conn.asked.where((a) => a.$1 == 'project_clone_cancel'), isEmpty);
+    desk.readGate = null;
+    reads.complete();
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 6));
+    expect(desk.written.map((op) => op['op']), ['clone.remove']);
+    expect(app.deskTabs.single.panes.map((p) => p.agentId), ['a', 'b']);
+    expect(app.stateOf('m')!.agents.map((a) => a.id), contains('big'));
+    await _close(tester);
+  });
+
   testWidgets('a start that failed shows its line; Close takes the tile off '
       'the desk', (tester) async {
     final (app, conn, _) = await _find(tester);
