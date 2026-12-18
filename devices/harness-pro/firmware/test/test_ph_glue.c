@@ -4610,6 +4610,21 @@ static void asks_close_after_five_seconds(void) {
     CHECK(U.frame.asks == POD_ASKS_ON && find(POD_A_PET));
 }
 
+// A tap on one that lands as their 5 s run out, the glass not yet drawn again, finds them closed and does nothing more:
+// the button its last frame drew neither sends nor talks. The same after the clock's tick closed them.
+static void asks_tap_as_they_close(void) {
+    for (int ticked = 0; ticked < 2; ticked++) {
+        const uint32_t t = asks_opened(1);
+        const pod_hit_t *st = find_arg(POD_A_ASK, 0);
+        CHECK(st);
+        const int x = mid_x(st), y = mid_y(st);
+        if (ticked) CHECK(pod_ui_clock_tick(&U, t + POD_ASK_IDLE_MS) && !U.ask_open);
+        CHECK(t_(true, x, y, t + POD_ASK_IDLE_MS + 10 * ticked).fx == POD_FX_NONE && !U.ask_open && U.asks_closed == 1);
+        CHECK(t_(false, x, y, t + POD_ASK_IDLE_MS + 60).fx == POD_FX_NONE);
+        CHECK(top()->view == POD_V_AGENT && !pod_ui_talking(&U) && !U.hands_free && !U.ask_out[0]);
+    }
+}
+
 // Every other press records as today: a 1 s press off the pet talks on its lift, and so does a quick tap on the pet.
 static void asks_other_presses_still_talk(void) {
     asks_screen(1);
@@ -4991,6 +5006,7 @@ int main(void) {
     asks_slide_off_sends_nothing();
     asks_tap_elsewhere_closes();
     asks_close_after_five_seconds();
+    asks_tap_as_they_close();
     asks_other_presses_still_talk();
     asks_off_is_today();
     asks_recap_small_pet();
