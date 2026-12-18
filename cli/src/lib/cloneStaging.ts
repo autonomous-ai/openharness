@@ -57,13 +57,27 @@ async function readMarker(staging: string): Promise<Marker | null> {
   } catch { return null }
 }
 
+/** What a removal is refused with for a moment: on Windows a file of a git just killed, or one a scanner holds. */
+const REFUSED_FOR_NOW = new Set(['EBUSY', 'EPERM', 'ENOTEMPTY', 'EMFILE', 'ENFILE'])
+const REMOVAL_TRIES = 6
+
 /** Removes a clone's staging; false, said in the log by its code alone (the path names the person's folders), when it
- *  could not. Retried: on Windows a file of a git just killed, or one a scanner holds, can refuse a removal for a moment. */
+ *  could not. Tried again for about 3 s, the whole folder each time: rm's own `maxRetries` starts again at every folder
+ *  above a held file, minutes for one at a checkout's root, and the clone's end and the startup cleanup wait for this. */
 export async function removeStaging(staging: string): Promise<boolean> {
-  return rm(staging, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).then(() => true, (error: unknown) => {
-    console.warn(`[project] could not remove a clone's staging · ${(error as NodeJS.ErrnoException).code ?? 'error'}`)
-    return false
-  })
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await rm(staging, { recursive: true, force: true })
+      return true
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? 'error'
+      if (attempt === REMOVAL_TRIES || !REFUSED_FOR_NOW.has(code)) {
+        console.warn(`[project] could not remove a clone's staging · ${code}`)
+        return false
+      }
+      await new Promise(next => setTimeout(next, attempt * 200))
+    }
+  }
 }
 
 /**

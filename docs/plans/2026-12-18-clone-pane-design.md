@@ -156,7 +156,8 @@ Start, result and retry are the requests that exist: `agent_create` (`projectSou
 5. **No fixed kill.** Only the stall watchdog stops a clone: 2 min with no stderr and no pack growth (`CLONE_TIMEOUT`,
    as today). The core's backstop `PREPARE_FOLDER_MS` is Open question 1.
 6. **Into place.** The staging is renamed to `<root>/<name>`. This is one rename on one volume. On Windows, an `EPERM`
-   or `EBUSY` from a scanner holding a file is retried 5 times, 200 ms apart, then fails `CLONE_FAILED`. A destination
+   or `EBUSY` from a scanner holding a file is retried 5 times, 200 ms apart, then fails `CLONE_FAILED`. Its staging is
+   then removed, tried for about 3 s: what a file still held leaves goes at a later start (step 8). A destination
    that appeared meanwhile is kept when it holds the repository, as today.
 7. **Cancel** (`project_clone_cancel`, or the stop of the service): `stopTree(pid)` kills the whole group (SIGKILL to
    `-pid`; `taskkill /T /F` on Windows). The process's `close` is awaited (bounded 10 s), then the staging is removed.
