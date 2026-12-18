@@ -30,7 +30,7 @@
  * close.
  */
 import { mkdirSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname } from 'node:path'
 import { Ledger, ledgerPath, type LedgerMember } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
 import type { AgentCleanupPort, CoreApi, CorePorts } from '../core/api.js'
@@ -38,7 +38,8 @@ import { backgroundSaid } from '../lib/backgroundSaid.js'
 import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
+import { atomicWriteFile } from '../lib/secureState.js'
+import { joinedPath, latestByChild, readJoined, startedByOneOf } from '../lib/startedChildren.js'
 import { ensureStarterStops, readStarterStops, starterStopOf, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 import { messagesRpc, RefusedError } from '../messages/rpc.js'
 import { watchSettingFile } from '../messages/settingWatch.js'
@@ -86,9 +87,6 @@ export const HANDLED_MAX = 1_088
  *  refused, the delete has deleted nothing yet and is asked again. */
 export const FORGET_LOCK_WAIT_MS = 250
 
-/** Where the harnesses the person joined are kept, in the daemon's data folder. */
-export const joinedPath = (dataDir: string): string => join(dataDir, 'agent-cleanup.json')
-
 export interface AgentCleanupDeps {
   now?: () => number
   log?: (line: string) => void
@@ -107,15 +105,6 @@ export interface AgentCleanupDeps {
   forgetLockWaitMs?: number
 }
 
-
-/** Null when the file cannot be read now (EACCES, EMFILE): read as none, the next join would forget the others. */
-function readJoined(file: string): Map<string, number> | null {
-  const read = readState(file, 'cache', jsonObject)
-  if (read.state === 'unreadable') return null
-  if (read.state !== 'ok') return new Map()
-  const saved = (read.value as { joined?: Record<string, unknown> }).joined ?? {}
-  return new Map(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
-}
 
 /** The starters file as one look sees it; null when it is not there or cannot be looked at: a throw in the minute's
  *  timer would end the edge host. */
@@ -255,15 +244,6 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       if (!cascading.size) cascadeLedger = null
     }
   }
-  /** Whether [parentId] started [s]: by the core's row, else by the ledger, where one started in another tab is all the
-   *  same its starter's (`harness new --tab` gives the core no starter, as a window would open it beside that one, #5656).
-   *  By its latest line, as `parentOf` reads it, and only a starter on this machine, as the core's row names no other. */
-  const startedFrom = (ledger: Ledger, parentId: string, s: RegisteredSession): boolean => {
-    if (s.startedBy !== 'agent') return false
-    if (s.parentAgentId) return s.parentAgentId === parentId
-    const line = ledger.all().findLast((row) => row.child.agentId === s.agentId)
-    return !!line && line.by.agentId === parentId && line.by.machineId === line.child.machineId
-  }
   /** Closes now what [starters] stopped starters started, as [pick] gives it at each try from try [first], of it only
    *  what is still left open ([open], null until a try could say) once a try left some: each that would not close is
    *  tried again a moment later, and said once the tries are spent. A try at which the core could not say which
@@ -307,7 +287,9 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     const live = core.agents.live()
     // Its starter is back (resumed while this notice was held, or between tries): its harnesses are its again.
     if (live.some((s) => s.agentId === parentId)) return []
-    return live.filter((s) => !joined.has(s.agentId) && startedFrom(ledger, parentId, s))
+    const parents = new Set([parentId])
+    const latest = latestByChild(ledger)
+    return live.filter((s) => !joined.has(s.agentId) && startedByOneOf(s, parents, latest))
   })
 
   /** Tells each other computer [parentId] started harnesses on that it stopped, by each child's latest line, which names

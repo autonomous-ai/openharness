@@ -11,8 +11,9 @@ import { Ledger, ledgerPath, type Told } from '../agentClient/ledger.js'
 import { env } from '../config/env.js'
 import { MessageError } from '../messages/model.js'
 import { messagesRpc, NotSentError, refusalOf } from '../messages/rpc.js'
-import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, joinedPath, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_AGAIN_LOOKS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, TELL_QUEUE_MAX, type AgentCleanupDeps } from './agentCleanup.js'
+import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE_TRIES, createAgentCleanup, FORGET_LOCK_WAIT_MS, HANDLED_MAX, IDLE_CLOSE_MS, JOINED_MAX, LOOK_EVERY_MS, SKIP_AWAY_MS, START_ASK_AGAIN_LOOKS, START_ASK_COMPUTERS_MAX, START_ASK_IDS_MAX, startAgentCleanup, TELL_CHILDREN_MAX, TELL_COMPUTERS_MAX, TELL_QUEUE_MAX, type AgentCleanupDeps } from './agentCleanup.js'
 import { processLockIdentity } from '../lib/processLiveness.js'
+import { joinedPath } from '../lib/startedChildren.js'
 import { addStarterStop, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 
 // Pass-through, recording each call that opens, writes or renames a file by its name; and, apart, each whole read.
