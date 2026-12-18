@@ -82,7 +82,7 @@ export interface RelaunchCommitDeps {
  */
 export async function commitRelaunchedEngine(
   deps: RelaunchCommitDeps, agentId: string, identity: ProcessIdentity | null, grid: GridAssignment | null | undefined, place: RestartTarget,
-  current: () => boolean, input: Pick<LaunchPublicationInput, 'launchArgs' | 'gridLaunchRecord'> = {},
+  current: () => boolean, input: Pick<LaunchPublicationInput, 'launchArgs' | 'gridLaunchRecord' | 'home'> = {},
   operationCurrent: () => boolean = current,
 ): Promise<RegisteredSession | 'changed' | 'changed after commit' | 'vanished'> {
   if (!current()) return 'changed'

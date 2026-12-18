@@ -6,23 +6,35 @@
 import { realpathSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { homeIsAbsolute } from '../../engines/kit/homeAdoption.js'
+import { IdentityReadUnavailable } from '../../engines/kit/identityScan.js'
 import { nativeHookLocations } from '../../engines/kit/nativeLocations.js'
 import { folderTrust } from '../../engines/launchPrep.js'
 import type { NativeLaunch } from '../../engines/nativeLaunch.js'
 import { isSessionStoreEngine, sessionStoreContracts, type SessionStoreEngine } from '../../engines/sessionStoreContracts.js'
+import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import { transcriptIn } from '../../lib/engineHomes.js'
+import type { MoveGate } from '../../lib/hostMove/gate.js'
+import { bounded } from '../../lib/hostMove/moveAgent.js'
 import type { LaunchOverrides, LaunchOverridesDeps } from '../../lib/launchOverrides.js'
 import { errorKind, sid } from '../../lib/log.js'
-import { homeFacts, type HomeFacts, type RegisteredSession } from '../../lib/registry.js'
-import { bypassPermissionFor, type RestartAgentReply } from '../../lib/restartAgent.js'
+import { lookupPaneEngineProcess } from '../../lib/paneEngineProcess.js'
+import { homeFacts, matchesLaunchReceipt, type HomeFacts, type RegisteredSession, type registry, type RegistryAuthority } from '../../lib/registry.js'
+import { bypassPermissionFor, KILL_CONFIRMED, restartAgent, type RestartAgentReply } from '../../lib/restartAgent.js'
+import { guardHold } from '../../lib/restoreAgents.js'
+import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.js'
+import type { RestartTarget } from '../../lib/terminalBackend.js'
+import { terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { folderNotAnswering } from '../../lib/workspaceCheck.js'
 import type { ConnectorsPort } from '../api.js'
 import { transcriptSize } from '../transcripts/relaunch.js'
+import type { IdleCheck } from './close.js'
 import type { createLaunchHelpers } from './launch.js'
+import { commitRelaunchedEngine, type RelaunchCommitDeps } from './restart.js'
 import type { PaneSwap } from './swap.js'
 
 type LaunchHelpers = ReturnType<typeof createLaunchHelpers>
-type Refusal = Extract<RestartAgentReply, { ok: false }>
+/** [reason]: what keeps the harness from being restarted now, or which home it runs in after a failure. */
+type Refusal = Extract<RestartAgentReply, { ok: false }> & { reason?: string }
 
 /** [home]: a home as its engine's list spells it, `null` the machine's default. The conversation is the one that was
  *  copied: its id, and its transcript's size then. [endBackground]: running background commands may end. */
@@ -69,7 +81,8 @@ export interface HomeLaunch {
 const refuse = (error: string, detail: string): Refusal => ({ ok: false, error, detail })
 const changed = (): Refusal => refuse('AGENT_CHANGED', 'The harness changed or stopped during restart.')
 const unsupported = (detail: string): Refusal => refuse('HOME_UNSUPPORTED', detail)
-const held = (detail: string): Refusal => refuse('NATIVE_LAUNCH_HELD', detail)
+const STALE_EVIDENCE = 'Waiting for fresh executable and hook evidence.'
+const heldLaunch = (detail: string): Refusal => refuse('NATIVE_LAUNCH_HELD', detail)
 
 /** Whether the computer [home] is on answers. Asked before any synchronous call on it: on Windows one on a drive that
  *  does not answer holds the core for 43 s. */
@@ -167,7 +180,7 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   const intoPermission = await deps.downgradedPermission(session, bypass, 'restart', next.launch)
   if (!current()) return changed()
   const hold = backPermission.nativeHold ?? intoPermission.nativeHold
-  if (hold) return held(hold)
+  if (hold) return heldLaunch(hold)
 
   const back = await deps.relaunchOverrides(session, session, current, old.launch)
   if (!current()) return changed()
@@ -196,11 +209,252 @@ Promise<{ ok: true; into: HomeLaunch; back: HomeLaunch } | Refusal> {
   // Codex keeps its connections and its hooks' approval in one file: written again, the hooks are confirmed again.
   const ready = next.launch.current() || await next.launch.prepareHooks(...hooks)
   if (!current()) return changed()
-  if (!ready || !old.launch.current()) return held('Waiting for fresh executable and hook evidence.')
+  if (!ready || !old.launch.current()) return heldLaunch(STALE_EVIDENCE)
 
   return { ok: true,
     into: { row, facts, permission: intoPermission,
       overrides: { ...into.overrides, native: next.launch, clearPaneEnv: paneEnvToClear(engine, into.overrides) } },
     back: { row: session, facts: homeFacts(session, (engine === 'codex' ? session.codexHome : session.claudeHome) ?? null, transcriptPath), permission: backPermission,
       overrides: { ...back.overrides, clearPaneEnv: paneEnvToClear(engine, back.overrides) } } }
+}
+
+/** The longest each step may take while the agent's input is held. One after another, with the second record and the
+ *  second try, they are 85 s, less than a sender waits (`HOLD_WAIT_MS`). `start` is a whole try: prepare, respawn, look, publish. */
+export const HOME_RESTART_MS = { look: 5_000, record: 5_000, stop: 10_000, start: 30_000 } as const
+/** What of a try a long Codex history's repair may take, as a host move bounds it. Its own bound is 65 s: it could take
+ *  both tries whole and leave no engine. Past this the engine starts on the history as it is, with the 24 s its respawn
+ *  and its look may need. */
+const REPAIR_MS = 4_000
+
+export interface HomeRestartDeps extends HomeLaunchDeps, RelaunchCommitDeps {
+  registry: Pick<typeof registry, 'byAgent' | 'confirmLaunch' | 'beginHomeRestart' | 'beginNativeDispatch' | 'setLaunch'>
+  paneSwapDeps: PaneSwap['paneSwapDeps']
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute'>
+  /** The one gate of the agents' input, the host move's too. */
+  gate: Pick<MoveGate, 'hold' | 'touched' | 'release' | 'refuseQueued'>
+  idle: IdleCheck
+  attachSession: (session: RegisteredSession) => Promise<unknown>
+  retainExitedSession: (session: RegisteredSession, paneAlive: boolean, authority: RegistryAuthority) => Promise<unknown>
+  /** The held passes, asked to try that agent again (core/agents/heldLaunches.ts `startAgain`). */
+  startAgain: (agentId: string) => void
+}
+
+const busy = (reason: string): Refusal => ({ ...refuse('SESSION_NOT_IDLE', 'The harness is in use. Nothing was stopped.'), reason })
+const failed = (detail: string, reason?: 'old_home' | 'none'): Refusal => ({ ...refuse('RESTART_FAILED', detail), ...(reason ? { reason } : {}) })
+const inOldHome = (): Refusal => failed('The harness did not start in that home. It runs in the one it was in.', 'old_home')
+const unsaved = (): Refusal => failed('The harness runs, but this could not be saved.')
+
+/**
+ * The restart itself. Its input held, the agent is looked at once more, the new launch is written down, and only then is
+ * the old engine stopped; the new home is tried first, then the old one. Whatever ends it, the hold ends too: what waited
+ * goes to the engine that runs, or back to its sender when none does.
+ */
+export function createHomeRestart(deps: HomeRestartDeps): {
+  run(session: RegisteredSession, place: RestartTarget, ask: HomeAsk, operation: () => boolean): Promise<RestartAgentReply>
+  /** The core hands over: a restart that has not begun to stop its engine leaves it alone; no other begins. */
+  stop(): void
+  /** Once every restart past its stop has ended. */
+  settled(): Promise<void>
+} {
+  const { registry, gate, idle } = deps
+  const held = new Set<Promise<unknown>>()
+  let halted = false
+
+  const whileHeld = async (place: RestartTarget, ask: HomeAsk, operation: () => boolean, into: HomeLaunch, back: HomeLaunch):
+  Promise<Refusal | Extract<RestartAgentReply, { ok: true }>> => {
+    const session = back.row, { agentId, engine } = session
+    const native = into.overrides.native!, backNative = back.overrides.native!
+    const releaseRoute = deps.agentReconciler.holdRoute(terminalRouteKey(place.runtime), null)
+    gate.hold(agentId)
+    /** [recorded]: the row is this restart's record. [stopping]: something of the old engine may have ended.
+     *  [runs]: an engine is in the pane to read what waits. */
+    let recorded = false, stopping = false, runs = true
+
+    const step = async <T>(name: keyof typeof HOME_RESTART_MS, work: (live: () => boolean) => Promise<T>) => {
+      const began = performance.now()
+      let over = false
+      const result = await bounded(() => work(() => !over), HOME_RESTART_MS[name], name)
+      over = true
+      console.log(`[restart] ${sid(agentId)} home · ${name} · ${Math.round(performance.now() - began)} ms${result.done ? '' : ' · not done'}`)
+      return result
+    }
+
+    /** The agent this restart began on: as it was, then as its own records leave it, or settled by the new engine's hook. */
+    const ours = (): boolean => {
+      const row = registry.byAgent(agentId)
+      if (!recorded) return matchesLaunchReceipt(row, session)
+      return !!row && row.registeredAt === session.registeredAt && row.sessionId === session.sessionId && row.primaryRuntimeKey === session.primaryRuntimeKey
+        && (row.launch?.state !== 'starting' || row.launch.nativeToken === native.token || row.launch.nativeToken === backNative.token)
+    }
+    let refusal: Refusal | null = null
+    /** Asked all together, and at once, up to the first thing that ends any part of the old engine. A refusal stays one: a
+     *  turn that began and ended since leaves nothing to see. */
+    const undisturbed = (): boolean => !(refusal ??= halted || !operation() || !ours() ? changed()
+      : gate.touched(agentId) ? busy('used')
+      : !idle.current(registry.byAgent(agentId)!) ? busy('unknown')
+      : transcriptSize(session.transcriptPath!) !== ask.transcriptBytes ? changed()
+      : native.current() && backNative.current() ? null : heldLaunch(STALE_EVIDENCE))
+
+    /** The old engine is on its row again, as before the record. Only the record is asked: a cancelled restart takes its
+     *  own write back too, and the Stop that cancelled it finds the process to end. */
+    const takeBack = async (): Promise<void> => {
+      const there = () => {
+        const row = registry.byAgent(agentId)
+        return row?.launch?.state === 'starting' && row.launch.nativeToken === native.token && row.sessionId === session.sessionId
+      }
+      if (there()) await step('record', (live) => registry.confirmLaunch(agentId, { processIdentity: session.processIdentity!,
+        home: { ...back.facts, resumeOnly: session.resumeOnly === true } }, { current: () => live() && there() }))
+    }
+
+    /** One try: [launch]'s engine in the pane, then on the row. The first stops the old engine before it. */
+    const tryIn = (launch: HomeLaunch) => {
+      /** [cut]: the history's repair has had its time. [proven]: the engine was seen in the pane. */
+      let over = false, cut = false, stopped = false, proven = false
+      let confirmStop!: () => void
+      const stopConfirmed = new Promise<void>((resolve) => { confirmStop = resolve })
+      const mine = () => !over && (stopping ? operation() && ours() : undisturbed())
+      const swap = deps.paneSwapDeps(registry.byAgent(agentId) ?? session, place, launch.overrides, launch.permission.permissionMode ?? null,
+        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false } })
+      const terminate: typeof swap.terminate = stopping ? async () => 'gone' : async (checkAfterMs) => {
+        const outcome = await swap.terminate(checkAfterMs)
+        if (KILL_CONFIRMED.has(outcome)) { stopped = true; confirmStop() }
+        return outcome
+      }
+      const launched = restartAgent({ engine, sessionId: session.sessionId, resumeOnly: true }, launch.permission.bypassPermission === true, {
+        ...swap, isCurrent: mine, terminate,
+        prepareResume: async () => {
+          const timer = setTimeout(() => { cut = true }, REPAIR_MS)
+          try { await swap.prepareResume?.() } finally { clearTimeout(timer); cut = false }
+        },
+      })
+      /** The row names the engine in this launch's home, whoever wrote it: discovery and the engine's hook can come first. */
+      const settled = (): boolean => {
+        const row = registry.byAgent(agentId)
+        return proven && ours() && !!row?.processIdentity && row.launch?.state !== 'starting' && row.transcriptPath === launch.facts.transcriptPath
+      }
+      return {
+        /** Null once the old engine is confirmed stopped, else why this try came to nothing before that. */
+        stop: async (): Promise<{ error?: string; detail: string } | null> => {
+          const ended = await step('stop', () => Promise.race([launched, stopConfirmed]))
+          if (stopped) return null
+          over = true
+          return ended.done && ended.value && !ended.value.ok ? ended.value : { detail: 'The harness could not be stopped.' }
+        },
+        /** 'unsaved': the engine runs, and the row could not learn it. 'held': the native guard holds the launch. */
+        start: async (): Promise<RegisteredSession | 'unsaved' | 'held' | 'none'> => {
+          let guarded = false
+          await step('start', async () => {
+            const outcome = await launched
+            if (!outcome.ok) { guarded = outcome.held === true; return }
+            proven = true
+            try {
+              await commitRelaunchedEngine(deps, agentId, outcome.processIdentity, null, place, mine,
+                { home: { ...launch.facts, resumeOnly: session.resumeOnly === true } }, operation)
+            } catch (error) { console.warn(`[restart] ${sid(agentId)} home · not saved · ${errorKind(error)}`) }
+            if (settled()) return
+            const found = await lookupPaneEngineProcess(place.backend, place.runtime, engine)
+            proven = found.ok || found.unknown
+          })
+          over = true
+          return settled() ? registry.byAgent(agentId)! : proven ? 'unsaved' : guarded ? 'held' : 'none'
+        },
+      }
+    }
+
+    /** The engine runs on the row: its conversation is followed in the file it writes now. */
+    const follow = (row: RegisteredSession): void => {
+      runs = true
+      void deps.attachSession(row).catch((error) => console.error(`[restart] ${sid(agentId)} attach failed · ${errorKind(error)}`))
+    }
+
+    /** No engine runs. A pane that proves it ends the row as a stopped harness; any other leaves the record `starting`, so
+     *  that no second engine is started beside a late one. */
+    const none = async (): Promise<Refusal> => {
+      if (!operation() || !ours()) return changed()
+      // First: the row's end forgets what its agent was sent.
+      await gate.refuseQueued(agentId)
+      const engineGone = async () => {
+        const pane = await place.backend.paneState(place.runtime)
+        return pane !== 'unknown' && (pane === 'gone' || pane.dead || pane.engineExit != null) ? { alive: pane !== 'gone' && !pane.dead } : null
+      }
+      const pane = await step('look', engineGone)
+      if (pane.done && pane.value && operation() && ours()) {
+        await deps.retainExitedSession(registry.byAgent(agentId)!, pane.value.alive, { current: () => operation() && ours(), refresh: async () => {
+          if (!await engineGone()) throw new IdentityReadUnavailable('the engine is not confirmed gone')
+        } })
+      }
+      return failed('The harness did not start again. Resume it.', 'none')
+    }
+
+    try {
+      const looked = await step('look', async () => {
+        const { activity } = await idle.activity(registry.byAgent(agentId)!)
+        if (activity !== 'idle') return busy(activity)
+        if (!undisturbed()) return refusal
+        return !ask.endBackground && (await idle.backgroundCommands(registry.byAgent(agentId)!) ?? 0) > 0 ? busy('background') : null
+      })
+      if (!ours()) return changed()
+      if (!looked.done) return busy('unknown')
+      if (looked.value) return looked.value
+      if (!undisturbed()) return refusal!
+
+      const record = await step('record', (live) => registry.beginHomeRestart(agentId, native.token!, into.facts, { current: () => live() && undisturbed() }))
+      if (!record.done || !record.value) {
+        await takeBack()
+        return refusal ?? failed('The restart could not be saved. Nothing was stopped.')
+      }
+      recorded = true
+
+      const first = tryIn(into), notStopped = await first.stop()
+      if (notStopped && !stopping) {
+        await takeBack()
+        return refusal ?? refuse(notStopped.error ?? 'RESTART_FAILED', notStopped.detail)
+      }
+      if (notStopped) {
+        const old = await step('look', () => checkPidRuntime(session))
+        if (!old.done || old.value.state !== 'alive') return await none()
+        await takeBack()
+        runs = true
+        return inOldHome()
+      }
+      const moved = await first.start()
+      if (typeof moved === 'object') { follow(moved); return { ok: true, session: moved, resumed: true } }
+      if (moved === 'unsaved') { runs = true; return unsaved() }
+
+      // Not written, the old home is tried all the same: its engine running is worth more than its record.
+      await step('record', (live) => registry.beginNativeDispatch(agentId, backNative.token!, { current: () => live() && operation() && ours() }))
+      const returned = await tryIn(back).start()
+      if (typeof returned === 'object') { follow(returned); return inOldHome() }
+      if (returned === 'unsaved') { runs = true; return unsaved() }
+      if (returned === 'held' && operation() && ours()) {
+        // As any launch the guard held (restart.ts): marked, and started again by itself.
+        deps.announceSession(registry.setLaunch(agentId, guardHold(registry.byAgent(agentId)!, backNative.token!))!)
+        deps.startAgain(agentId)
+        return failed('The harness is starting again.', 'none')
+      }
+      return await none()
+    } finally {
+      // A Stop takes the engine too, whichever runs: what was typed goes back.
+      await (runs && operation() ? gate.release(agentId) : gate.refuseQueued(agentId))
+      releaseRoute()
+    }
+  }
+
+  return {
+    async run(session, place, ask, operation) {
+      session = structuredClone(session)
+      const current = () => !halted && operation() && matchesLaunchReceipt(registry.byAgent(session.agentId), session)
+      const prepared = await prepareHomeRestart(deps, session, ask, current)
+      if (!prepared.ok) return prepared
+      if (!current()) return changed()
+      const work = whileHeld(place, ask, operation, prepared.into, prepared.back)
+      held.add(work)
+      try {
+        const reply = await work
+        return operation() ? reply : changed()
+      } finally { held.delete(work) }
+    },
+    stop() { halted = true },
+    async settled() { await Promise.allSettled(held) },
+  }
 }
