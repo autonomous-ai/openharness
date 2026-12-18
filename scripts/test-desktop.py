@@ -258,7 +258,6 @@ def main(argv=None):
     output = root / ".harness" / "validation" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ") + f"-desktop-{os.getpid()}")
     output.mkdir(parents=True)
     started = time.monotonic()
-    deadline = started + args.timeout
     receipt = dict(schema=1, kind="desktop-vm", started_at=validation.utc_now(), source=validation.source_state(root),
                    workers=workers, logical_cpus=os.cpu_count(), timeout_seconds=args.timeout,
                    selected_files=selected, checks=[], status="blocked", platform=sys.platform,
@@ -272,7 +271,9 @@ def main(argv=None):
                                          "toolchain": [[flutter, "--version", "--machine"], [sys.executable, "--version"]]}}]}
 
     def attempt(name, paths, concurrency):
-        remaining = deadline - time.monotonic()
+        # Budget minus time spent, not a deadline minus now: started + timeout can round up, granting a hair over the
+        # budget (#5668). The clock never goes back, so this is at most the budget.
+        remaining = args.timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise ValueError("total test budget exhausted before next attempt")
         check = {"name": name, "cwd": "desktop", "timeout_seconds": remaining,
