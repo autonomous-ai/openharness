@@ -538,7 +538,8 @@ export class HarnessShareOwner {
       if (!mark) continue
       for (const grant of theirs) {
         if (grant.mark === null) this.deps.grants.marked(grant.id, grant.expiresAt, mark)
-        else if (grant.mark.sessionId === null) this.deps.grants.sessionMarked(grant.id, grant.expiresAt, mark)
+        // Every other grant here found no session: sessionMarked checks it again.
+        else this.deps.grants.sessionMarked(grant.id, grant.expiresAt, mark)
       }
     }
   }

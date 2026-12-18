@@ -410,6 +410,8 @@ describe('owner authority and read-only observation', () => {
     /** The daemon's transcript of each session, oldest turn first; the `session_get`s asked of it; and those held
      *  until `release`. */
     let sessions: Record<string, Turn[]>, asked: Array<Record<string, unknown>>, held: Array<() => void> | null
+    /** Whether the daemon answers each read with its error. */
+    let failing: boolean
     let toolLink: Mock<NonNullable<ShareOwnerDeps['toolLink']>>, measure: Mock<NonNullable<ShareOwnerDeps['measure']>>
     let closeGuest: MockInstance<GuestStreams['closeGuest']>
     let history: ControlHistoryStore
@@ -432,7 +434,7 @@ describe('owner authority and read-only observation', () => {
         return
       }
       asked.push(payload)
-      const go = () => answer(pageOf(payload))
+      const go = () => answer(failing ? { error: 'ENGINE_UNAVAILABLE' } : pageOf(payload))
       if (held) held.push(go)
       else queueMicrotask(go)
     }
@@ -441,7 +443,7 @@ describe('owner authority and read-only observation', () => {
     const guestLinks = () => links.filter(l => !l.chat)
     beforeEach(async () => {
       await owner.stop()
-      links = []; sessions = { s: [] }; asked = []; held = null
+      links = []; sessions = { s: [] }; asked = []; held = null; failing = false
       toolLink = vi.fn(async (daemon: ToolLinkHandlers) => {
         const conn: FakeLink = { daemon, close: vi.fn(), chat: false, watching: [],
           send: vi.fn((type: string, payload: Record<string, unknown>) => {
@@ -1032,6 +1034,8 @@ describe('owner authority and read-only observation', () => {
       const words = (events: Event[]) => events.map(event => event.type.startsWith('turn_') ? event.type : event.payload.content)
       const WORKING = { agentId: 'agent', state: 'working' }
       const EMPTY = { type: CHAT_PAGE, payload: { requestId: 'read', events: [], more: false } }
+      const UNAVAILABLE = { type: CHAT_PAGE, payload: { requestId: 'read', error: 'UNAVAILABLE' } }
+      const STARTED = { type: 'turn_started', payload: {} }
       /** A Chat read, sealed as the guest's relay seals it, and every frame the guest got once Share answered it. */
       async function chatRead(client: Client, payload: Record<string, unknown> = {}) {
         await request(client, CHAT_READ, { requestId: 'read', agentId: 'agent', ...payload })
@@ -1304,6 +1308,68 @@ describe('owner authority and read-only observation', () => {
         await vi.advanceTimersByTimeAsync(0)
         expect(frames.findLast(f => f.id === diego.id)?.type).toBe('observer_closed')
         expect(openLines()).toEqual([])
+      })
+
+      it('answers a read unavailable when the mark it takes first cannot be read, and marks nothing', async () => {
+        add('c1')
+        unmarked()
+        const ken = await connect()
+        failing = true
+        expect(await chatRead(ken)).toEqual([UNAVAILABLE])
+        expect(markOf()).toBeNull()
+        failing = false
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        expect(markOf()).toEqual({ sessionId: 's', cursor: 'c1' })
+      })
+
+      it('answers a page the daemon could not read as unavailable: a newest page lets go of the window, a page back keeps its live', async () => {
+        add('c1')
+        await invite()
+        add('c2', 'c3')
+        const ken = await connect()
+        const [page] = await chatRead(ken)
+        expect(page.payload.before).toBe('c2')
+        failing = true
+        expect(await chatRead(ken, { before: 'c2' })).toEqual([UNAVAILABLE])
+        failing = false
+        add('c4')
+        watcher().daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([{ type: CHAT_EVENTS, payload: { agentId: 'agent', events: [STARTED, ...turn('c4').events] } }])
+        failing = true
+        expect(await chatRead(ken)).toEqual([UNAVAILABLE])
+        expect(openLines()).toEqual([])
+      })
+
+      // Whether a later session shows from its start is laterSessions.ts's to say, asked of the agent's own row.
+      it('reads a session the agent moved to after the mark live-only: none of the turns it held as the window opened', async () => {
+        add('c1')
+        await invite()
+        sessions.s2 = [turn('d1'), turn('d2')]
+        Object.assign(agents.get('agent')!, { sessionId: 's2', earlierSessionIds: ['s'] })
+        const ken = await connect()
+        expect(await chatRead(ken)).toEqual([EMPTY])
+        sessions.s2.push(turn('d3'))
+        watcher().daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([{ type: CHAT_EVENTS, payload: { agentId: 'agent', events: [STARTED, ...turn('d3').events] } }])
+      })
+
+      it('pushes nothing when the agent goes while a push reads a session it moved to', async () => {
+        add('c1')
+        await invite()
+        const ken = await connect()
+        await chatRead(ken)
+        sessions.s2 = [turn('d1')]
+        agents.get('agent')!.sessionId = 's2'
+        held = []
+        watcher().daemon.frame('agent_activity', WORKING)
+        await vi.advanceTimersByTimeAsync(0)
+        expect(held).toHaveLength(1)
+        agents.delete('agent')
+        release()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(read(ken)).toEqual([])
       })
 
       describe('a guest\'s message', () => {
