@@ -422,6 +422,29 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets(
+      'another dialog opened meanwhile: the warning cannot open, and says so',
+      (tester) async {
+        holdAsk();
+        final pane = app.adoptSessionForTest(terminal('a0', []));
+        await mount(tester, app);
+        unawaited(app.requestClosePane(pane.id));
+        await tester.pump();
+        await key(tester, LogicalKeyboardKey.slash, cmd: true);
+        await tester.pumpAndSettle();
+        asked.complete(_counted(2));
+        await tester.pumpAndSettle();
+        expect(find.text('Close Work a0?'), findsNothing);
+        expect(
+          find.text('Another dialog is open. Nothing was closed.'),
+          findsOneWidget,
+        );
+        expect(daemon.steps, ['children']);
+        expect(app.panes, [pane]);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+
     testWidgets('Stop Harness', (tester) async {
       holdAsk();
       app.adoptSessionForTest(terminal('a0', []));
