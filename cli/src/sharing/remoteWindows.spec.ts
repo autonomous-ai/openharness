@@ -24,8 +24,8 @@ const STREAM = '00000000-0000-4000-8000-000000000001'
 const owner: RemoteAsker = { accountOwner: true, transport: 'relay' }
 const open = (requestId: unknown, machineId: unknown = 'om', shareId: unknown = 'g1') =>
   ({ type: 'shared_window_open', payload: { requestId, machineId, shareId } })
-/** The relay's own first frame, as relay.ts says a window opened and whether it types. */
-const connected = (readOnly: boolean) => ({ type: 'connected', payload: { machineId: 'om', e2ee: false, readOnly } })
+/** The relay's own first frame, as relay.ts says a window opened, whether it types and whether its owner serves Chat. */
+const connected = (readOnly: boolean, chat = false) => ({ type: 'connected', payload: { machineId: 'om', e2ee: false, readOnly, chat } })
 const spiedSession = () => ({ send: vi.fn(async () => {}), sendBinary: vi.fn(async (_frame: TerminalBinaryClear) => {}), detach: vi.fn() })
 const clear = (kind: TerminalBinaryKind, text: string): TerminalBinaryClear =>
   ({ kind, streamId: STREAM, seq: 1, bytes: Buffer.from(text), compressed: false })
@@ -55,13 +55,13 @@ beforeEach(() => {
   })
 })
 
-/** `connId`'s window, opened on a share the relay says it may type into, or not. */
-async function opened(connId: string, readOnly = false) {
+/** `connId`'s window, opened on a share the relay says it may type into, or not, and whose owner serves Chat, or not. */
+async function opened(connId: string, readOnly = false, chat = false) {
   const session = spiedSession()
   let relay!: Pick<Opening, 'sink' | 'onClosed'>
   acquire.mockImplementationOnce(async (_machineId, _shareId, sink, onClosed) => {
     relay = { sink, onClosed }
-    sink.sendFrame(connected(readOnly))
+    sink.sendFrame(connected(readOnly, chat))
     return session
   })
   await windows.open(connId, open(`r-${connId}`), owner)
@@ -75,8 +75,8 @@ describe("a share window for one of the account's own remote apps", () => {
     await opened('c2', true)
     // The relay's own `connected` is read, never passed on: the app hears the open's answer alone.
     expect(told).toEqual([
-      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }],
-      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: true }],
+      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }],
+      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: true, chat: false }],
     ])
     expect(measured).toEqual(['remote_window_opened', 'remote_window_opened'])
   })
@@ -93,8 +93,30 @@ describe("a share window for one of the account's own remote apps", () => {
     acquire.mockImplementationOnce(async () => spiedSession())
     await windows.open('c2', open('r2'), owner)
     expect(told).toEqual([
-      ['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: true }],
-      ['c2', 'shared_window_open_result', { requestId: 'r2', readOnly: true }],
+      ['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: true, chat: false }],
+      ['c2', 'shared_window_open_result', { requestId: 'r2', readOnly: true, chat: false }],
+    ])
+  })
+
+  // #5676: the phone asks a shared agent's Chat only of a window that says it may. An older computer of the account says
+  // nothing, which the phone reads as no.
+  it("says whether the owner serves Chat, as the relay said it first", async () => {
+    await opened('c1', false, true)
+    await opened('c2', true)
+    const asked = windows.open('c3', open('r3'), owner)
+    openings[0].sink.sendFrame(connected(false))
+    // The owner's frame named as the relay's, handed over with its welcome before the acquire ends, says nothing.
+    openings[0].sink.sendFrame(connected(false, true))
+    openings[0].resolve(spiedSession())
+    await asked
+    // An acquire that never said: no Chat.
+    acquire.mockImplementationOnce(async () => spiedSession())
+    await windows.open('c4', open('r4'), owner)
+    expect(told).toEqual([
+      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: true }],
+      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: true, chat: false }],
+      ['c3', 'shared_window_open_result', { requestId: 'r3', readOnly: false, chat: false }],
+      ['c4', 'shared_window_open_result', { requestId: 'r4', readOnly: true, chat: false }],
     ])
   })
 
@@ -281,7 +303,7 @@ describe("a share window for one of the account's own remote apps", () => {
     await windows.frame('c1', terminalOpen)
     expect(gone.send).not.toHaveBeenCalled()
     await opened('c1')
-    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }])
+    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }])
   })
 
   it('the owner going away closes it with OWNER_OFFLINE, and the connection may open it again', async () => {
@@ -310,8 +332,8 @@ describe("a share window for one of the account's own remote apps", () => {
     fourth.onClosed(4403, 'SHARING_ENDED')
     expect(told).toEqual([
       ['c1', 'shared_window_closed', { code: 'SHARE_UNAVAILABLE' }],
-      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }],
-      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false }],
+      ['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }],
+      ['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false, chat: false }],
       ['c1', 'shared_window_closed', { code: 'ACCESS_REMOVED' }],
       ['c2', 'shared_window_closed', { code: 'SHARING_ENDED' }],
     ])
@@ -339,7 +361,7 @@ describe("a share window for one of the account's own remote apps", () => {
     windows.drop('c3')
     await opened('c16')
     expect(acquire).toHaveBeenCalledTimes(17)
-    expect(told.at(-1)).toEqual(['c16', 'shared_window_open_result', { requestId: 'r-c16', readOnly: false }])
+    expect(told.at(-1)).toEqual(['c16', 'shared_window_open_result', { requestId: 'r-c16', readOnly: false, chat: false }])
   })
 
   it('a window that opens after its connection left is let go at once', async () => {
@@ -376,7 +398,7 @@ describe("a share window for one of the account's own remote apps", () => {
     openings[3].reject(new RelayConnectError('SHARING_ENDED', 4403))
     await refused
 
-    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r3', readOnly: true }]])
+    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r3', readOnly: true, chat: false }]])
     expect(shown).toEqual([])
     expect(measured).toEqual(['remote_window_opened'])
   })
@@ -410,7 +432,7 @@ describe("a share window for one of the account's own remote apps", () => {
 
     // The link back, the account's app opens again.
     await opened('c2')
-    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false }]])
+    expect(told).toEqual([['c2', 'shared_window_open_result', { requestId: 'r-c2', readOnly: false, chat: false }]])
   })
 
   it('the link going takes every window, never its connection: each stays held, and is told once the link is back', async () => {
@@ -457,7 +479,7 @@ describe("a share window for one of the account's own remote apps", () => {
     expect(windows.holds('c1')).toBe(true)
     // And it may open again.
     await opened('c1')
-    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false }])
+    expect(told.at(-1)).toEqual(['c1', 'shared_window_open_result', { requestId: 'r-c1', readOnly: false, chat: false }])
   })
 
   it('measures name no share, machine or connection', async () => {
@@ -868,7 +890,7 @@ describe("a window's chat budget", () => {
     for (let index = 0; index < CHAT_TYPES.length; index++) expect(openings[0].sink.sendFrame(chatFrame(index))).toBe(false)
     openings[0].resolve(spiedSession())
     await asked
-    expect(told).toEqual([['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: false }]])
+    expect(told).toEqual([['c1', 'shared_window_open_result', { requestId: 'r1', readOnly: false, chat: false }]])
   })
 })
 

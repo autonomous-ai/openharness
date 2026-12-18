@@ -84,7 +84,7 @@ describe('recipient relay', () => {
     // It says it is a daemon's relay, and which CLI (WebSocket roadmap Phase 0).
     expect(ws.args).toEqual([`ws://localhost:1234/api/observer-ws?share=share&autonomousEnv=prod&client=relay&v=${encodeURIComponent(VERSION)}`,
       ['signed-in-token'], expect.any(Object)])
-    expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+    expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
     await session.send({ type: 'terminal_open', payload: { agentId: 'agent' } })
     const packet = JSON.parse(ws.send.mock.calls.at(-1)[0])
     expect(packet.type).toBe('observer_frame')
@@ -235,7 +235,7 @@ describe('recipient relay', () => {
     it('tells the window it may type only when the list says write', async () => {
       invitedToWrite()
       await ready()
-      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false, chat: false } })
       discover.mockResolvedValue([{ machineId: 'machine', shares: [{ ...share, id: 'read', permission: 'read' }] }])
       relay.acquire('machine', 'read', sink as never, closed).catch(() => {})
       await vi.advanceTimersByTimeAsync(0)
@@ -243,7 +243,7 @@ describe('recipient relay', () => {
       ws.emit('open'); frame(ws, 'observer_connected')
       frame(ws, 'observer_welcome', { ...ownerHandshake(identity, 'machine', 'read', JSON.parse(ws.send.mock.calls[0][0]).payload.ephemeral).welcome,
         input: true })
-      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
     })
 
     // An owner from before #5035 closes the guest at its first observer_input: input goes only to an owner whose welcome
@@ -251,7 +251,7 @@ describe('recipient relay', () => {
     it('stays read only on a write share whose owner does not say it reads input', async () => {
       invitedToWrite()
       const { session, ws } = await ready({})
-      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true } })
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
       const count = ws.send.mock.calls.length
       await session.send({ type: 'terminal_open', payload: { requestId: 'take', agentId: 'agent', takeover: true } })
       expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'terminal_error', payload: { requestId: 'take', code: 'VIEW_ONLY' } })
@@ -546,7 +546,7 @@ describe('recipient relay', () => {
       sink.sendFrame.mockClear();
       (await ready()).session.detach()
       expect(discover).toHaveBeenCalledTimes(2)
-      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false } })
+      expect(sink.sendFrame).toHaveBeenCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: false, chat: false } })
     })
 
     it('tells the window nothing while the list says read, and reads it once a window', async () => {
@@ -748,6 +748,15 @@ describe('recipient relay', () => {
     /** Every Chat send result the window was told, in order. */
     const chatResults = () => sink.sendFrame.mock.calls.map(([told]) => told)
       .filter((told: any) => told.type === 'observer_chat_send_result')
+
+    // The window's open says whether to ask at all (remoteWindows.ts): an owner from before #5676 says nothing of Chat.
+    it('tells the window whether the owner serves Chat, as its welcome says it', async () => {
+      await ready(CHAT)
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: true } })
+      relay.invalidate()
+      await ready({ input: true, chat: 'yes' })
+      expect(sink.sendFrame).toHaveBeenLastCalledWith({ type: 'connected', payload: { machineId: 'machine', e2ee: false, readOnly: true, chat: false } })
+    })
 
     it('passes a read share\'s Chat read sealed in observer_frame, and answers its send View only without sending it', async () => {
       const { session, ws, sent } = await ready(CHAT)
