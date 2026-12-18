@@ -154,6 +154,13 @@ void main() {
     expect(_closeWarnings(log), ['children ask: old']);
   });
 
+  test('a guest on a shared computer (GUEST_NOT_ALLOWED) gives null, logged as children ask: guest', () async {
+    final log = _captureLog();
+    connection.reply = (_) => _refuse('GUEST_NOT_ALLOWED');
+    expect(await app.childrenOf('m', ['lead'], closing: ['lead']), isNull);
+    expect(_closeWarnings(log), ['children ask: guest']);
+  });
+
   test('MESSAGES_UNAVAILABLE, no answer in 15 s or another error gives an unchecked answer, logged by kind', () async {
     final log = _captureLog();
 

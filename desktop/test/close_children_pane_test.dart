@@ -158,6 +158,49 @@ void main() {
   );
 
   testWidgets(
+    'a guest on a shared computer (GUEST_NOT_ALLOWED): nothing to count, the pane closes as before',
+    (tester) async {
+      daemon.children = (_, _) => Future.error(
+        WsRequestFailure(
+          responseType: 'agent_messages_result',
+          code: 'GUEST_NOT_ALLOWED',
+        ),
+      );
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      unawaited(app.requestClosePane(pane.id));
+      await tester.pumpAndSettle();
+      expect(find.text('Close Work a0?'), findsNothing);
+      expect(daemon.steps, ['children', 'close:inspect', 'close:idle']);
+      expect(app.allPanes, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'any other refusal (OWNER_REQUIRED): the pane still warns, with no count',
+    (tester) async {
+      daemon.children = (_, _) => Future.error(
+        WsRequestFailure(
+          responseType: 'agent_messages_result',
+          code: 'OWNER_REQUIRED',
+        ),
+      );
+      final pane = app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      unawaited(app.requestClosePane(pane.id));
+      await tester.pumpAndSettle();
+      expect(find.text('Close Work a0?'), findsOneWidget);
+      expect(find.text('Could not check what it started.'), findsOneWidget);
+      await tester.tap(_button('Cancel'));
+      await tester.pumpAndSettle();
+      expect(daemon.steps, ['children']);
+      expect(app.panes, [pane]);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
     'the ask fails (no answer in 15 s): the pane still warns, with no count; Cancel keeps it',
     (tester) async {
       Duration? waited;
