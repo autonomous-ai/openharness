@@ -16689,8 +16689,8 @@ describe("a Pro's ask", () => {
     async (ask, prompt) => {
       const { host, port, counted } = await pro()
       expect(port.sent.filter((m) => m.t === 'agent').map((m) => m.id)).toEqual(['a1', 'a2', AGENT.id])
-      port.say({ t: 'ask', agent: AGENT.id, ask })
-      await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask, ok: true }]))
+      port.say({ t: 'ask', agentId: AGENT.id, ask })
+      await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask, ok: true }]))
       expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, prompt, undefined, TELL]])
       expect(counted).toEqual([[ask, 'sent']])
     })
@@ -16701,29 +16701,29 @@ describe("a Pro's ask", () => {
     ['thrown', async () => { throw new Error('gone') }],
   ])('one whose words were %s is answered not done', async (how, sendTurn) => {
     const { port, counted, lines } = await pro({ sendTurn: vi.fn(sendTurn) })
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
-    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: false }]))
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: false }]))
     expect(counted).toEqual([['status', 'refused']])
     expect(lines.filter((line) => line.startsWith('cable: ask'))).toEqual(how === 'thrown' ? ['cable: ask → failed · Error'] : [])
   })
 
   it('before the welcome is refused unanswered and types nothing; after it, the same is typed', async () => {
     const { host, port, counted } = await pro({}, null)
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
     await vi.waitFor(() => expect(counted).toEqual([['status', 'refused']]))
     await settle()
     expect(host.sendTurn).not.toHaveBeenCalled()
     expect(port.sent).toEqual([])
     port.say(HELLO)
     await vi.waitFor(() => expect(port.types()).toContain('agents.end'))
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
-    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: true }]))
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: true }]))
     expect(vi.mocked(host.sendTurn).mock.calls).toEqual([[AGENT.id, STATUS, undefined, TELL]])
   })
 
   it('from a dial whose welcome named no ask is refused unanswered, and types nothing', async () => {
     const { host, port, counted } = await pro({}, ROUND)
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'needs' })
     await vi.waitFor(() => expect(counted).toEqual([['needs', 'refused']]))
     await settle()
     expect(host.sendTurn).not.toHaveBeenCalled()
@@ -16732,19 +16732,19 @@ describe("a Pro's ask", () => {
 
   it('for an agent its list does not hold is answered not done, and types nothing', async () => {
     const { host, port, counted } = await pro()
-    port.say({ t: 'ask', agent: 'gone-1', ask: 'status' })
-    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: 'gone-1', ask: 'status', ok: false }]))
+    port.say({ t: 'ask', agentId: 'gone-1', ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: 'gone-1', ask: 'status', ok: false }]))
     expect(host.sendTurn).not.toHaveBeenCalled()
     expect(counted).toEqual([['status', 'refused']])
   })
 
   it.each<[string, Record<string, unknown>, 'status' | 'needs' | undefined]>([
-    ['an ask other than the two', { agent: AGENT.id, ask: 'later' }, undefined],
-    ['an ask in other letters', { agent: AGENT.id, ask: 'Status' }, undefined],
-    ['an extra field', { agent: AGENT.id, ask: 'status', text: 'rm -rf ~' }, 'status'],
-    ['no ask', { agent: AGENT.id }, undefined],
-    ['no agent', { ask: 'needs' }, 'needs'],
-    ['an agent that is no string', { agent: 7, ask: 'status' }, 'status'],
+    ['an ask other than the two', { agentId: AGENT.id, ask: 'later' }, undefined],
+    ['an ask in other letters', { agentId: AGENT.id, ask: 'Status' }, undefined],
+    ['an extra field', { agentId: AGENT.id, ask: 'status', text: 'rm -rf ~' }, 'status'],
+    ['no ask', { agentId: AGENT.id }, undefined],
+    ['no agentId', { ask: 'needs' }, 'needs'],
+    ['an agentId that is no string', { agentId: 7, ask: 'status' }, 'status'],
   ])('with %s is refused unanswered, and types nothing', async (_, frame, kind) => {
     const { host, port, counted } = await pro()
     port.say({ t: 'ask', ...frame })
@@ -16761,17 +16761,17 @@ describe("a Pro's ask", () => {
       for (let i = 0; i < 50 && answers(port).length < n; i++) await settle()
       expect(answers(port)).toHaveLength(n)
     }
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
     await answered(1)
     vi.advanceTimersByTime(4_999)
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'needs' })
     await answered(2)
-    port.say({ t: 'ask', agent: 'a1', ask: 'needs' })
+    port.say({ t: 'ask', agentId: 'a1', ask: 'needs' })
     await answered(3)
     vi.advanceTimersByTime(1)
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'needs' })
     await answered(4)
-    expect(answers(port).map(({ agent, ask, ok }) => `${agent} ${ask} ${ok}`)).toEqual([
+    expect(answers(port).map(({ agentId, ask, ok }) => `${agentId} ${ask} ${ok}`)).toEqual([
       `${AGENT.id} status true`, `${AGENT.id} needs false`, 'a1 needs true', `${AGENT.id} needs true`])
     expect(vi.mocked(host.sendTurn).mock.calls.map(([agent, text]) => [agent, text]))
       .toEqual([[AGENT.id, STATUS], ['a1', NEEDS], [AGENT.id, NEEDS]])
@@ -16782,26 +16782,26 @@ describe("a Pro's ask", () => {
     let deliver!: () => void
     const sendTurn = vi.fn(() => new Promise<SendOutcome>((resolve) => { deliver = () => resolve({ ok: true }) }))
     const { port } = await pro({ sendTurn })
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
     await vi.waitFor(() => expect(sendTurn).toHaveBeenCalledTimes(1))
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
-    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: false }]))
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
+    await vi.waitFor(() => expect(answers(port)).toEqual([{ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: false }]))
     deliver()
     await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
-    expect(answers(port)[1]).toEqual({ t: 'ask.done', agent: AGENT.id, ask: 'status', ok: true })
+    expect(answers(port)[1]).toEqual({ t: 'ask.done', agentId: AGENT.id, ask: 'status', ok: true })
     expect(sendTurn).toHaveBeenCalledTimes(1)
   })
 
   it('its own log says no agent, name or prompt: an ask is counted by the host, by its kind and outcome alone', async () => {
     const { port, lines, counted } = await pro()
     lines.length = 0
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'status' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'status' })
     await vi.waitFor(() => expect(answers(port)).toHaveLength(1))
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'needs' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'needs' })
     await vi.waitFor(() => expect(answers(port)).toHaveLength(2))
-    port.say({ t: 'ask', agent: 'gone-1', ask: 'needs' })
+    port.say({ t: 'ask', agentId: 'gone-1', ask: 'needs' })
     await vi.waitFor(() => expect(answers(port)).toHaveLength(3))
-    port.say({ t: 'ask', agent: AGENT.id, ask: 'later' })
+    port.say({ t: 'ask', agentId: AGENT.id, ask: 'later' })
     await vi.waitFor(() => expect(counted).toHaveLength(4))
     expect(counted).toEqual([['status', 'sent'], ['needs', 'refused'], ['needs', 'refused'], [undefined, 'refused']])
     for (const line of lines) expect(line).not.toMatch(/agent-7f3c|gone-1|Payroll|Status update|needs me/)

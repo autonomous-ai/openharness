@@ -514,9 +514,9 @@ describe("a Pro's ask (#5643)", () => {
       expect(pro.sent.filter(m => m.t === 'agent').map(m => m.id)).toEqual(['agent-7f3c'])
       const before = vi.mocked(f.host.log).mock.calls.length
       const answers = () => pro.sent.filter(m => m.t === 'ask.done')
-      pro.say({ t: 'ask', agent: 'agent-7f3c', ask: 'status' })
+      pro.say({ t: 'ask', agentId: 'agent-7f3c', ask: 'status' })
       await vi.waitFor(() => expect(answers()).toHaveLength(1))
-      pro.say({ t: 'ask', agent: 'agent-7f3c', ask: 'needs' })
+      pro.say({ t: 'ask', agentId: 'agent-7f3c', ask: 'needs' })
       await vi.waitFor(() => expect(answers()).toHaveLength(2))
       expect(vi.mocked(f.host.sendTurn).mock.calls.map(([agent, text]) => [agent, text.split(':')[0]])).toEqual([['agent-7f3c', 'Status update']])
       const lines = vi.mocked(f.host.log).mock.calls.slice(before).map(([line]) => line)
