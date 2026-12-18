@@ -445,7 +445,7 @@ function remoteRow({ card, machine, newAt }: RemoteNeed): NeedRow {
 const ID_MAX = 15
 const AGENT_MAX = 47
 const ENGINE_MAX = 11
-const WHERE_MAX = 23
+export const WHERE_MAX = 23
 const NEEDS_ROWS = 8
 const TOTAL_MAX = 999
 const DAY_S = 86_400

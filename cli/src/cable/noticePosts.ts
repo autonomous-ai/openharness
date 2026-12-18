@@ -131,8 +131,9 @@ export class NoticePosts {
       this.held(id).takers.add(sync.machineId)
     }
     return {
-      post: { kind: 'post', machineId: this.deps.self(), restored: true, cards },
+      post: { kind: 'post', machineId: this.deps.self(), restored: true, cards, rows: [] },
       gone: sync.held.filter((id) => !openIds.has(id)),
+      goneRows: [],
     }
   }
 

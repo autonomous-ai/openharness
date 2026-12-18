@@ -140,6 +140,8 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
  *  one held that takes no Reply now (still being sent, a proceeding one) is not sent, and stays there. */
 export async function answerNotice(notices: Pick<Notices, 'open' | 'pin' | 'ignored'>, replies: Pick<ReplySends, 'voice'>,
   answer: NoticeAnswer): Promise<NoticeAnswerOutcome> {
+  // A pick is a row's, on a linked computer's menu (#5683): no card takes one, so none is pinned or sent for it.
+  if ('pick' in answer) return { outcome: 'closed' }
   const card = notices.open().find(({ id }) => id === answer.id)
   if (!card) return { outcome: 'closed' }
   if ('close' in answer) {
