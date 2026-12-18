@@ -1211,6 +1211,189 @@ describe('a sign-in replaced by another', () => {
     notEnded(second)
   })
 
+  describe('cancelled', () => {
+    const CANCELLED = { ok: true, state: 'cancelled' }
+    const cancel = (login: Login) => read(login, { cancel: true })
+    const noTimer = (): void => expect(vi.getTimerCount()).toBe(0)
+    beforeEach(() => { logged.length = 0 })
+    afterEach(() => expect(logged).toEqual([]))
+
+    it.each<[string, SignInEngine, number]>([
+      ['Claude Code at 2 minutes', 'claude', 2 * MINUTE],
+      ['Claude Code at its 60 s', 'claude', MINUTE],
+      ['Codex at 1 s', 'codex', SECOND],
+    ])('%s: ended at once', async (_, engine, age) => {
+      const first = await begins('op1', engine)
+      await advance(age)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      ended(first)
+      noTimer()
+      first.child.emit('close', null, 'SIGKILL')
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    it.each([['10 s', 10 * SECOND], ['59.999 s', 59_999]])('Claude Code at %s: no signal, and ended at its 60 s', async (_, age) => {
+      const first = await begins('op1')
+      await advance(age)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      notEnded(first)
+      await advance(MINUTE - age - 1)
+      expect(await read(first)).toEqual(CANCELLED)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      noTimer()
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    // The sleep is over its 15 minutes, which would end it at the wake.
+    it('Claude Code at 4 s, the computer asleep an hour from 5 s: ended once 60 s were awake', async () => {
+      const first = await begins('op1')
+      await advance(4 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      await advance(SECOND)
+      computerSleeps(60 * MINUTE)
+      notEnded(first)
+      // The tick of the sleep counts 1 s: 6 of them are over.
+      await advance(54 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+    })
+
+    it('before its page: the page that comes is not told', async () => {
+      begun = 'op1'
+      await ask('op1')
+      const first = logins[0]!
+      expect(await cancel(first)).toEqual(CANCELLED)
+      first.child.stdout.write(OUTPUT)
+      await tick()
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    describe.each<[string, (login: Login) => Record<string, unknown>]>([
+      ['its redirect', (login) => ({ callback: callbackOf(login) })],
+      ['its code', () => ({ code: 'abc#def' })],
+    ])('%s', (_, sent) => {
+      it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('being taken at %s: left to finish, and says how it goes', async (_at, age) => {
+        const first = await begins('op1')
+        await advance(age)
+        await takenBy(first, sent(first))
+        await takenBy(first, { cancel: true })
+        await advance(MINUTE)
+        await takenBy(first, { cancel: true })
+        notEnded(first)
+        first.close(0)
+        expect(await cancel(first)).toEqual({ ok: true, state: 'done' })
+        expect(firstRuns).toEqual(['claude'])
+      })
+
+      it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('after a cancel at %s: not taken', async (_at, age) => {
+        const first = await begins('op1')
+        await advance(age)
+        expect(await cancel(first)).toEqual(CANCELLED)
+        expect(await read(first, sent(first))).toEqual(CANCELLED)
+        await tick()
+        expect(replay).not.toHaveBeenCalled()
+        expect(first.typed).toEqual([])
+      })
+    })
+
+    it('Codex while its redirect is being replayed: ended at once, and both asks hear so', async () => {
+      const first = await begins('op1', 'codex')
+      let fails!: (error: Error) => void
+      replay.mockImplementationOnce(() => new Promise((_, reject) => { fails = reject }))
+      const taking = read(first, { callback: callbackOf(first) })
+      expect(await cancel(first)).toEqual(CANCELLED)
+      ended(first)
+      fails(new Error('socket hang up'))
+      expect(await taking).toEqual(CANCELLED)
+      first.child.emit('close', null, 'SIGKILL')
+      expect(await read(first)).toEqual(CANCELLED)
+    })
+
+    // The browser on this computer hands its redirect to the login itself.
+    it('young, and its browser finished it all the same: is signed in', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      first.close(0)
+      noTimer()
+      expect(await read(first)).toEqual({ ok: true, state: 'done' })
+      expect(await cancel(first)).toEqual({ ok: true, state: 'done' })
+      expect(firstRuns).toEqual(['claude'])
+      expect(first.end).not.toHaveBeenCalled()
+    })
+
+    it.each<[string, (first: Login) => void]>([
+      ['ended with 1', (first) => first.close(1)],
+      ['was ended by a signal', (first) => { first.child.emit('close', null, 'SIGTERM') }],
+      ['could not be ended', (first) => { first.child.emit('error', new Error('EPERM')) }],
+    ])('young, and %s: stays so', async (_, over) => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      over(first)
+      noTimer()
+      expect(await read(first)).toEqual(CANCELLED)
+      expect(firstRuns).toEqual([])
+    })
+
+    it('young, then a new one: goes beside it, and at its 60 s makes room for a third', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      const second = await begins('op2')
+      expect(await read(first)).toEqual(CANCELLED)
+      expect(await ask('op3')).toMatchObject({ error: 'SIGN_IN_BUSY' })
+      await advance(50 * SECOND - 1)
+      notEnded(first)
+      await advance(1)
+      ended(first)
+      const third = await begins('op3')
+      notEnded(second)
+      notEnded(third)
+    })
+
+    it('one beside: no signal, ended at its 60 s, and the current one goes on', async () => {
+      const first = await begins('op1')
+      await advance(10 * SECOND)
+      const second = await begins('op2')
+      expect(await cancel(first)).toEqual(CANCELLED)
+      expect(await read(first)).toEqual(CANCELLED)
+      notEnded(first)
+      await advance(50 * SECOND)
+      ended(first)
+      notEnded(second)
+      expect(await read(second)).toEqual(second.page)
+    })
+
+    it('one that failed: says how, not cancelled', async () => {
+      const first = await begins('op1')
+      first.child.emit('error', new Error('ENOENT'))
+      expect(await cancel(first)).toEqual({ error: 'ENGINE_UNAVAILABLE', detail: 'Claude Code isn\'t installed on this computer.' })
+    })
+
+    it.each([['10 s', 10 * SECOND], ['2 minutes', 2 * MINUTE]])('twice at %s: the same, and nothing starts', async (_, age) => {
+      const first = await begins('op1')
+      await advance(age)
+      for (let time = 0; time < 2; time++) expect(await cancel(first)).toEqual(CANCELLED)
+      await advance(MINUTE)
+      ended(first)
+      expect(await cancel(first)).toEqual(CANCELLED)
+      expect(start).toHaveBeenCalledTimes(1)
+    })
+
+    it('an id not here: the same, nothing starts, and the current one goes on', async () => {
+      const first = await begins('op1')
+      await advance(2 * MINUTE)
+      expect(await ask('op2', { cancel: true })).toEqual(CANCELLED)
+      expect(start).toHaveBeenCalledTimes(1)
+      notEnded(first)
+      expect(await read(first)).toEqual(first.page)
+    })
+  })
+
   it('its timers: only the 15 minutes keep a process, and none is left once all has ended', async () => {
     const timeouts = vi.spyOn(globalThis, 'setTimeout'), intervals = vi.spyOn(globalThis, 'setInterval')
     const first = await begins('op1')
