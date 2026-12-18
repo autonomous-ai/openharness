@@ -893,6 +893,16 @@ export class SessionInputController {
     return this.states.get(sessionId)?.controlLocked === true
   }
 
+  /**
+   * Whether anything that passed the gate is still on its way into [agentId]'s pane: a message being typed, or typed and not
+   * taken yet, whose Enter is pressed again; a cancel's key, or a message one holds; a caller's control. A hold counts only
+   * what comes after it, so a restart into another home asks this before it stops the engine under any of them.
+   */
+  underWay(agentId: string): boolean {
+    return this.statesOf(agentId).some(([, state]) => state.writes !== undefined || state.held.length > 0
+      || state.cancelling > 0 || state.controlLocked || state.awaitingFingerprint !== null)
+  }
+
   /** Whether a message typed into this pane awaits the turn that confirms it. */
   awaitingConfirmation(id: string): boolean {
     return this.states.get(id)?.awaitingFingerprint != null
@@ -1903,11 +1913,13 @@ export class SessionInputController {
 
   /** A failed move refuses pending messages without deleting an in-flight turn or issuing Ctrl-C. */
   refuse(agentId: string): void {
-    const row = this.controlSession(agentId)
-    for (const key of new Set([agentId, row?.sessionId].filter((id): id is string => !!id))) {
-      const state = this.states.get(key)
-      if (state) this.rejectHeldQueue(key, state)
-    }
+    for (const [key, state] of this.statesOf(agentId)) this.rejectHeldQueue(key, state)
+  }
+
+  /** [agentId]'s states, by what its input was addressed to: its id, its session's, or both. */
+  private statesOf(agentId: string): Array<[string, InputState]> {
+    const sessionId = this.controlSession(agentId)?.sessionId
+    return [...this.states].filter(([id]) => id === agentId || id === sessionId)
   }
 
   private rejectHeldQueue(sessionId: string, state: InputState, why: HoldRefusal = 'held'): void {

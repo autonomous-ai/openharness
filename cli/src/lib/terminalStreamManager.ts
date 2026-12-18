@@ -299,6 +299,8 @@ export class TerminalStreamManager {
   // The agents whose tiles each loopback window shows (`app_focus.visibleAgents`). A window that never
   // sent a list is absent, and counts as looking at everything it streams (older desktops).
   private readonly visibleByConn = new Map<string, ReadonlySet<string>>()
+  /** How many writes from streams are under way into each agent's pane: one outlasts its stream. */
+  private readonly writes = new Map<string, number>()
   private readonly now: () => number
   private readonly expiryTimer: ReturnType<typeof setInterval>
   private lastSweepAt: number
@@ -876,7 +878,7 @@ export class TerminalStreamManager {
     // socket (localWsServer.ts serialises every message behind this call) for one tmux round-trip
     // per keystroke; now the round-trips overlap, which is what ControlCommandQueue pipelines for.
     // The result still matters, only later: a failure is reported when tmux says so.
-    void this.reportInput(state, state.handle.writeRaw(bytes))
+    void this.underWay(state, this.reportInput(state, state.handle.writeRaw(bytes)))
   }
 
   /** A keystroke write's outcome, told to the client when it failed. */
@@ -899,6 +901,21 @@ export class TerminalStreamManager {
       // surface only as a process-level unhandledRejection.
       this.diagnostic(state, 'input_report_failed', { kind: errorKind(error) })
     })
+  }
+
+  /** [write] into [state]'s agent's pane, counted until it ends. */
+  private async underWay(state: ActiveStream, write: Promise<void>): Promise<void> {
+    this.writes.set(state.agentId, (this.writes.get(state.agentId) ?? 0) + 1)
+    try { await write } finally {
+      const left = this.writes.get(state.agentId)! - 1
+      if (left) this.writes.set(state.agentId, left)
+      else this.writes.delete(state.agentId)
+    }
+  }
+
+  /** Whether a write that passed the gate is still on its way into [agentId]'s pane: a hold counts only what comes after it. */
+  writesUnderWay(agentId: string): boolean {
+    return this.writes.has(agentId)
   }
 
   /** The gate, when [state]'s agent is changing host: then every write from the stream waits on it. */
@@ -1003,7 +1020,7 @@ export class TerminalStreamManager {
       gate.enqueue(state.agentId, () => this.deliverPaste(state, text, true), (why) => this.writeRefused(state, 'TERMINAL_PASTE_FAILED', why))
       return
     }
-    await this.deliverPaste(state, text)
+    await this.underWay(state, this.deliverPaste(state, text))
   }
 
   private async deliverPaste(state: ActiveStream, text: string, held = false): Promise<void> {
@@ -1251,7 +1268,7 @@ export class TerminalStreamManager {
     // Held while the agent changes host, in order with its keystrokes (see `input`).
     const gate = this.heldGate(state)
     if (gate) gate.enqueue(state.agentId, () => deliver(true), (why) => this.writeRefused(state, 'TERMINAL_PASTE_FAILED', why))
-    else await deliver(false)
+    else await this.underWay(state, deliver(false))
   }
 
   /** Scroll gestures arrive stream-scoped, same as resize — no ordering/seq guard needed since,
@@ -1281,7 +1298,7 @@ export class TerminalStreamManager {
     // A scroll writes keys into the pane (PageUp/PageDown), so it waits with the agent's other writes.
     const gate = this.heldGate(state)
     if (gate) gate.enqueue(state.agentId, deliver, (why) => this.writeRefused(state, 'TERMINAL_SCROLL_FAILED', why))
-    else await deliver()
+    else await this.underWay(state, deliver())
   }
 
   private async resyncRequested(connId: string, payload: FramePayload): Promise<void> {

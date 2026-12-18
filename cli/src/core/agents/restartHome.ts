@@ -226,6 +226,8 @@ export interface HomeRestartDeps extends HomeLaunchDeps, RelaunchCommitDeps {
   /** The one gate of the agents' input, the host move's too. */
   gate: Pick<MoveGate, 'hold' | 'touched' | 'release' | 'refuseQueued'>
   idle: IdleCheck
+  /** Whether input that passed the gate is still on its way into an agent's pane, or a caller holds that pane. */
+  inputUnderWay: (agentId: string) => boolean
   attachSession: (session: RegisteredSession) => Promise<unknown>
   retainExitedSession: (session: RegisteredSession, paneAlive: boolean, authority: RegistryAuthority) => Promise<unknown>
   /** The held passes, asked to try that agent again (core/agents/heldLaunches.ts `startAgain`). */
@@ -280,11 +282,12 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       return !!row && row.registeredAt === session.registeredAt && row.sessionId === session.sessionId && row.primaryRuntimeKey === session.primaryRuntimeKey
         && (row.launch?.state !== 'starting' || row.launch.nativeToken === native.token || row.launch.nativeToken === backNative.token)
     }
-    let refusal: Refusal | null = null
+    /** What was under way as the hold began can reach the engine after its screen is read, and be over by the next question. */
+    let refusal: Refusal | null = deps.inputUnderWay(agentId) ? busy('used') : null
     /** Asked all together, and at once, up to the first thing that ends any part of the old engine. A refusal stays one: a
      *  turn that began and ended since leaves nothing to see. */
     const undisturbed = (): boolean => !(refusal ??= halted || !operation() || !ours() ? changed()
-      : gate.touched(agentId) ? busy('used')
+      : gate.touched(agentId) || deps.inputUnderWay(agentId) ? busy('used')
       : !idle.current(registry.byAgent(agentId)!) ? busy('unknown')
       : transcriptSize(session.transcriptPath!) !== ask.transcriptBytes ? changed()
       : native.current() && backNative.current() ? null : heldLaunch(STALE_EVIDENCE))

@@ -877,7 +877,7 @@ describe('createInput', () => {
     expect([inputs.underWay('a1'), inputs.underWay('cx')]).toEqual([true, false])
     pressed()
     await keys
-    expect(inputs.underWay('a1')).toBe(false)
+    await vi.waitFor(() => expect(inputs.underWay('a1')).toBe(false))
     inputs.deviceInput.submit('a1', 'from the lamp', 'lamp-1')
     expect(inputs.underWay('a1')).toBe(true)
     inputs.deviceInput.forget('a1')

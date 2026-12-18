@@ -1927,7 +1927,7 @@ describe('TerminalStreamManager', () => {
       expect([manager.writesUnderWay('agent-1'), manager.writesUnderWay('agent-2')]).toEqual([true, false])
       await manager.closeConnection('web-1')
       while (landing.length > 1) landing.shift()!()
-      await new Promise((resolve) => setImmediate(resolve))
+      await vi.advanceTimersByTimeAsync(0)
       expect(manager.writesUnderWay('agent-1')).toBe(true)
       await vi.waitFor(() => { for (const land of landing.splice(0)) land(); expect(manager.writesUnderWay('agent-1')).toBe(false) })
       await written

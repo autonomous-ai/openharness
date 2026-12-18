@@ -3093,6 +3093,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     agentReconciler,
     gate: moveGate,
     idle: closing.idle,
+    inputUnderWay: (agentId) => inputs.underWay(agentId) || terminalStreams.writesUnderWay(agentId),
     attachSession: (session) => attachSession(session),
     retainExitedSession,
     startAgain: (agentId) => heldLaunches.startAgain(agentId),
