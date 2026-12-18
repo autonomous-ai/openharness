@@ -116,10 +116,11 @@ old backend leaves `notify` answering `no dial` at once.
 - **The dial host wakes B** (the leader, Q1 (c)). A's devices send each linked machine of the account a
   `notice_post` of kind `sync` (the first of the PM's three entries; no fourth) when a dial attaches on A, and when a
   linked machine comes online on A's live list (`machines_status`), at most once a minute a machine: one inside the
-  minute goes once it is over. The sync is A's own word that it has a dial, so B takes it with no list read. It names
-  the card ids A holds from that machine (none at a fresh attach). B's core starts B's devices on demand to route it
-  (`core/serviceLinks.ts:119`, up to 20 s), and B's handler answers **ok**: B's open cards that A does not hold, as a
-  `restored` post (no ring), and the ids A holds that B no longer holds, which A closes with no ring. So the wake is a
+  minute goes once it is over. The sync is A's own word that it has a dial, so B takes it with no list read, as it takes
+  A's answer to a post that it has none. The sync names the card ids A holds from that machine (none at a fresh attach).
+  B's core starts B's devices on demand to route it (`core/serviceLinks.ts:119`, up to 20 s), and B's handler answers
+  **ok**: B's open cards that A does not hold, as a `restored` post (no ring), and the ids A holds that B no longer
+  holds, which A closes with no ring. So the wake is a
   request B answers, never a refusal; a dial host restarted by an update, or a dial plugged in later, gets B's open cards
   the same way. A machine offline at the attach is synced when it comes online. A dial-less account sends and reads
   nothing new: no watch, no push, no read at start.

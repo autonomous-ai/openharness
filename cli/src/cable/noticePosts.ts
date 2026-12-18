@@ -19,6 +19,8 @@ export interface NoticePostsDeps {
   hosts(): readonly AccountMachine[]
   /** One request sealed for that machine; it rejects on the machine's error or at [timeoutMs]. */
   ask(machineId: string, type: 'notice_post' | 'notice_close', payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
+  /** [machineId] answered that it has no dial: its own word, whatever its row says. */
+  noDial(machineId: string): void
   /** The cards open here (Notices.open), as a post carries them. */
   open(): NoticePostCard[]
   /** This computer's machine id. */
@@ -36,9 +38,6 @@ export interface PostResult {
   /** The names of the hosts that neither took nor limited it when this was told: no answer, an error, an older CLI, or
    *  no dial attached there. */
   missed: string[]
-  /** A host answered that it has no dial, though its row says it has one: the list is behind, as no change of a dial is
-   *  pushed (Review Focus 4). */
-  stale: boolean
 }
 
 /** One of this computer's cards at the hosts. Every card closes here (Notices: its 24 hours at most), and a gone card's
@@ -73,7 +72,6 @@ export class NoticePosts {
     return new Promise((resolve) => {
       const took = new Set<string>()
       const limited = new Set<string>()
-      let stale = false
       let waiting = hosts.length
       let told = false
       const tell = (): void => {
@@ -84,7 +82,6 @@ export class NoticePosts {
           taken: took.size > 0,
           limited: took.size === 0 && limited.size > 0,
           missed: hosts.filter(({ machineId }) => !took.has(machineId) && !limited.has(machineId)).map(({ name }) => name),
-          stale,
         })
       }
       const timer = hosts.length > 0 ? this.deps.setTimer(NOTICE_TAKE_MS, tell) : undefined
@@ -92,7 +89,6 @@ export class NoticePosts {
         this.send(card, machineId, false, log, (answer) => {
           if (answer?.taken.includes(card.id)) took.add(machineId)
           else if (answer?.limited.includes(card.id)) limited.add(machineId)
-          if (answer?.dial === false) stale = true
           waiting -= 1
           if (took.size > 0 || waiting === 0) tell()
         })
@@ -187,6 +183,7 @@ export class NoticePosts {
           else held.takers.add(machineId)
         }
         this.prune(card.id, held)
+        if (answer?.dial === false) this.deps.noDial(machineId)
         heard?.(answer)
       })
   }

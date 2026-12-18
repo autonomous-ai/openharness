@@ -283,6 +283,22 @@ describe('NoticeSyncs', () => {
     expect(h.to()).toEqual([B, B])
   })
 
+  // B is heard from every 5 s of the dial's ticks (services/fleetRouter.spec.ts), so this is the longest B waits to be told.
+  it.each([[60_000, 60_000], [59_999, 64_999], [1, 64_999]])('a replug %i ms after the last sync is told by %i ms', (replug, told) => {
+    const h = host([machine(B)])
+    h.syncs.attached()
+    h.at(replug)
+    h.syncs.attached()
+    let at = replug
+    for (let heard = 4_999; h.to().length < 2 && heard <= 120_000; heard += 5_000) {
+      if (heard < replug) continue
+      h.at(at = heard)
+      h.syncs.alive(B)
+    }
+    expect(h.to()).toEqual([B, B])
+    expect(at).toBe(told)
+  })
+
   it('owes nothing when nothing was dropped, and sends nothing once the dial is gone again (#5597)', async () => {
     const h = host([machine(B)])
     h.syncs.attached()
