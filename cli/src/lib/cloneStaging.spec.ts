@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cleanCloneStagings, STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
+import { cleanCloneStagings, cloneDaemon, STAGING_PREFIX, writeCloneMarker } from './cloneStaging.js'
 import type { ProcessRow } from './processTable.js'
 
 const row = (pid: number, over: Partial<ProcessRow> = {}): ProcessRow =>
@@ -68,11 +68,14 @@ describe('a clone\'s staging after a crash', () => {
   it('a marker holds no address', async () => {
     const folder = await staging('a', 4242, [row(4242, { args: 'git clone -- https://x-access-token:ghp_abc@github.com/o/n.git /p' })])
     const marker = JSON.parse(await readFile(join(folder, 'owner.json'), 'utf8')) as Record<string, unknown>
-    expect(Object.keys(marker).every(key => ['pid', 'executable', 'startMarker'].includes(key))).toBe(true)
-    expect(marker).toEqual({ pid: 4242, executable: 'git', startMarker: 'Thu Dec 18 10:00:00 2026' })
+    expect(Object.keys(marker).every(key => ['pid', 'executable', 'startMarker', 'daemon'].includes(key))).toBe(true)
+    // The daemon by its data folder's hash, never the folder's path.
+    expect(marker).toEqual({ pid: 4242, executable: 'git', startMarker: 'Thu Dec 18 10:00:00 2026', daemon: cloneDaemon() })
+    expect(cloneDaemon()).toMatch(/^[0-9a-f]{16}$/)
+    expect(cloneDaemon('/a')).not.toBe(cloneDaemon('/b'))
     // A pid the table does not list (it ended at once) is marked by its pid alone, which nothing kills.
     const gone = await staging('b', 4343, [])
-    expect(JSON.parse(await readFile(join(gone, 'owner.json'), 'utf8'))).toEqual({ pid: 4343 })
+    expect(JSON.parse(await readFile(join(gone, 'owner.json'), 'utf8'))).toEqual({ pid: 4343, daemon: cloneDaemon() })
   })
 
   // #5664 review I3: an isolated dev daemon (its own data folder, the same home) shares the projects folder with the
