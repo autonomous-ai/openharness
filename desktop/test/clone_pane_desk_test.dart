@@ -16,7 +16,8 @@ import 'package:harness/state/harness_placement.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/widgets/agent_drag.dart' show PaneCloseButton;
 import 'package:harness/widgets/agent_picker.dart';
-import 'package:harness/ws/ws_conn.dart' show WsRequestFailure;
+import 'package:harness/ws/ws_conn.dart'
+    show WsRequestFailure, WsRequestTimeout;
 
 import 'clone_pane_test.dart' show startFromRepository;
 import 'support/desk_api.dart';
@@ -1382,9 +1383,12 @@ void main() {
     });
   }
 
-  for (final (why, offline, error) in <(String, bool, Object)>[
-    ('is offline', true, TimeoutException('cancel')),
-    ('never answers', false, TimeoutException('cancel')),
+  final dropped = Exception('WS disconnected');
+  for (final (why, closes, error) in <(String, bool, Object?)>[
+    ('is offline', true, null),
+    ('never answers', true, const WsRequestTimeout('project_clone_cancel')),
+    ('goes offline before it answers', true, dropped),
+    ('loses its connection before it answers', false, dropped),
     (
       'answers that it could not',
       false,
@@ -1394,15 +1398,14 @@ void main() {
       ),
     ),
   ]) {
-    final closes = error is TimeoutException;
     testWidgets("× on a clone tile whose computer $why "
         '${closes ? 'takes it off the desk' : 'leaves it, to press again'}', (
       tester,
     ) async {
       final desk = _BoundedDesk();
       final (:a, :b, ma: _, :mb, :tabId) = await _cloningOnTwo(tester, desk);
-      b.machineStates['m']!.nodeOnline = offline ? false : null;
-      mb.cancelFails = error;
+      b.machineStates['m']!.nodeOnline = error == null ? false : null;
+      final answer = mb.cancelAnswer = Completer();
       await mount(tester, b);
       final tile = _cloneTile(b, tabId)!;
       await tester.tap(
@@ -1413,6 +1416,18 @@ void main() {
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        mb.asked.where((asked) => asked.$1 == 'project_clone_cancel'),
+        hasLength(1),
+      );
+      if (error == null) {
+        expect(_order(b, tabId), ['a0'], reason: 'at once');
+      } else {
+        expect(_order(b, tabId), ['a0', 'clone'], reason: 'it may answer yet');
+        if (why.startsWith('goes')) b.machineStates['m']!.nodeOnline = false;
+        answer.completeError(error);
+        await tester.pump();
+      }
       await tester.pumpWidget(const SizedBox());
       await _sync(tester, b);
       await _sync(tester, a);

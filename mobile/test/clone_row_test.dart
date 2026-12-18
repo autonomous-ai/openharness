@@ -12,6 +12,7 @@ import 'package:harness_mobile/phone/phone_search_controller.dart';
 import 'package:harness_mobile/phone/phone_search_results.dart';
 import 'package:harness_mobile/state/app_state.dart';
 import 'package:harness_mobile/state/desk_sync.dart';
+import 'package:harness_mobile/ws/ws_conn.dart' show WsRequestTimeout;
 
 import 'agent_pager_fixture.dart';
 import 'desk_fixture.dart';
@@ -23,8 +24,8 @@ class _CloneConn extends PagerConn {
   final statuses = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
   final watches = <(Map<String, dynamic>, Completer<Map<String, dynamic>>)>[];
 
-  /// The machine never answers a Cancel.
-  bool silent = false;
+  /// How a Cancel ends without its machine's answer, while set.
+  Object? cancelFails;
 
   @override
   Future<Map<String, dynamic>> request(
@@ -41,8 +42,8 @@ class _CloneConn extends PagerConn {
       case 'project_clone_watch':
         watches.add((Map.of(payload), held));
         return held.future;
-      case 'project_clone_cancel' when silent:
-        return Future.error(TimeoutException(type));
+      case 'project_clone_cancel' when cancelFails != null:
+        return Future.error(cancelFails!);
       case 'project_clone_cancel':
         return Future.value({'cancelled': true});
     }
@@ -504,13 +505,32 @@ void main() {
     tester,
   ) async {
     final (app, conn, _) = await _find(tester);
-    conn.silent = true;
+    conn.cancelFails = const WsRequestTimeout('project_clone_cancel');
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     await tester.pump();
     expect(find.text('Cloning owner/big-repo'), findsOneWidget);
     expect(deskApiOf(app).written, isEmpty);
     await _closeRow(tester, app);
+    await _close(tester);
+  });
+
+  testWidgets('a connection that drops during a Cancel leaves the row its '
+      'Cancel, to press again', (tester) async {
+    final (app, conn, _) = await _find(tester);
+    conn.cancelFails = Exception('WS disconnected');
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Close'), findsNothing);
+    conn.cancelFails = null;
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    expect(
+      conn.asked.where((a) => a.$1 == 'project_clone_cancel'),
+      hasLength(2),
+    );
+    expect(deskApiOf(app).written, isEmpty);
     await _close(tester);
   });
 
