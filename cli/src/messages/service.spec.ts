@@ -986,6 +986,14 @@ describe('whether starters on this computer still run (#5693)', () => {
     expect(answer).toEqual({ stopped: [] })
   })
 
+  it('says nothing of a starter its core holds the row of, as for one it restores before its terminal is back', async () => {
+    start(['m1', 'lead'], ['m2', 'kid'])
+    // Each agent keeps the record it resumes from among the stopped ones, and is listed only by that until its terminal
+    // is back: a starter its core is restoring as it starts reads as stopped there.
+    const t = setup({ agents: [session('lead', '%1', 'codex')], ownAgents: listing([{ id: 'lead', status: 'stopped' }]) })
+    expect(await t.ask(live(['lead']), OWNER_LAPTOP)).toEqual({ stopped: [] })
+  })
+
   it('reads 64 ids at most', async () => {
     start(['m1', 'lead'], ['m2', 'kid'])
     start(['m1', 'last'], ['m2', 'kid2'])
