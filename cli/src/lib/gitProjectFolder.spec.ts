@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cloneFailure, cloneRepository, cloneRun, moveIntoPlace, prepareGitFolder, probeWayIn, RepositoryAccessError, RepositoryHostKeyError, type RunningGit } from './gitProjectFolder.js'
@@ -586,6 +586,28 @@ describe('the project clone of a large repository', () => {
     expect(await probe).toMatchObject({ code: 'CLONE_CANCELLED' })
     await vi.waitFor(() => expect(groupRunning(pid)).toBe(false), { timeout: 5000, interval: 50 })
   }, 20_000)
+
+  // #5664 review M8: a staging the end of a run could not remove was dropped in silence, filling the disk unseen.
+  it.skipIf(process.platform === 'win32')('a staging that cannot be removed is said in the log, by its code alone', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let locked = ''
+    const run = cloneRun({ destination: join(root, 'repo'), repository: 'o/repo', url: 'https://github.com/o/repo.git' }, () => {}, {
+      probe: async () => {},
+      clone: async (_url: string, checkout: string) => {
+        locked = join(checkout, 'locked')
+        await mkdir(locked, { recursive: true })
+        await writeFile(join(locked, 'file'), 'x')
+        await chmod(locked, 0o500)
+        throw new ProjectFolderError('CLONE_FAILED', 'failed')
+      } })
+    try {
+      await expect(run.done).rejects.toMatchObject({ code: 'CLONE_FAILED' })
+      expect(warn.mock.calls.map(call => String(call[0]))).toContain('[project] could not remove a clone\'s staging · EACCES')
+    } finally {
+      warn.mockRestore()
+      await chmod(locked, 0o700)
+    }
+  })
 
   it('a scanner holding a file is waited out', async () => {
     const checkout = join(root, 'staging', 'checkout'), destination = join(root, 'repo')
