@@ -9,10 +9,12 @@ import type { SendOutcome } from '../cable/cableSession.js'
 import {
   NOTICE_CARDS_MAX, NOTICE_NAME_MAX, noticeSender, parseNoticeAnswer, parseNoticeClose, parseNoticePost, type NoticeAnswer,
   type NoticeAnswerOutcome, type NoticePost, type NoticePostAnswer, type NoticePostCard, type NoticeRefusal, type NoticeSync,
-  type NoticeSyncAnswer,
+  type NoticeSyncAnswer, type RowKind,
 } from '../cable/noticeFrames.js'
 import { NOTICE_POST_WAIT_MS } from '../cable/noticePosts.js'
-import type { NeedCard, Notices } from '../cable/notices.js'
+import type { NeedCard, Notices, PinAnswer } from '../cable/notices.js'
+import type { MenuKey } from '../cable/limitMenu.js'
+import { HELD_LINES } from '../cable/paneDelivery.js'
 import type { ReplySends } from '../cable/replySends.js'
 import { roundDrawable } from '../cable/roundGlyphs.js'
 import { FLEET_UNAVAILABLE, type Fleet, type LaneAskType } from './fleet.js'
@@ -88,12 +90,12 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
    * waits for one, is answered as the first was, and its words are never sent twice. One not sent is forgotten as it is
    * told, so the person may try again; one that failed as it went is kept, as its words may have gone
    * (cable/replySends.ts). Another host's answer to the card is its own: the card's state answers it. So is a ✕ after a
-   * Reply, or a Reply after a ✕: each kind is kept apart.
+   * Reply, or a Reply after a ✕, and a pick beside either on a row (#5683): each kind is kept apart.
    */
   const answerOnce = (from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome> => {
     const now = deps.now()
     for (const [key, { at }] of answers) if (now - at >= NOTICE_POST_WAIT_MS) answers.delete(key)
-    const key = `${from} ${answer.id} ${'close' in answer ? 'close' : 'reply'}`
+    const key = `${from} ${answer.id} ${'close' in answer ? 'close' : 'pick' in answer ? 'pick' : 'reply'}`
     const kept = answers.get(key)
     if (kept) return kept.outcome
     const outcome = deps.answered(from, answer)
@@ -140,7 +142,8 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
  *  one held that takes no Reply now (still being sent, a proceeding one) is not sent, and stays there. */
 export async function answerNotice(notices: Pick<Notices, 'open' | 'pin' | 'ignored'>, replies: Pick<ReplySends, 'voice'>,
   answer: NoticeAnswer): Promise<NoticeAnswerOutcome> {
-  // A pick is a row's, on a linked computer's menu (#5683): no card takes one, so none is pinned or sent for it.
+  // A pick names a row alone (cable/noticeFrames.ts parseNoticeAnswer), which answerRow answers: no card takes one, so
+  // none is pinned or sent for it.
   if ('pick' in answer) return { outcome: 'closed' }
   const card = notices.open().find(({ id }) => id === answer.id)
   if (!card) return { outcome: 'closed' }
@@ -149,6 +152,45 @@ export async function answerNotice(notices: Pick<Notices, 'open' | 'pin' | 'igno
     return { outcome: 'closed' }
   }
   const pinned = notices.pin(answer.id, card.agentId)
+  if (!pinned.ok) return { outcome: 'not sent', message: pinned.why === 'sending' ? 'Still sending.' : ANSWERED_ELSEWHERE }
+  return outcomeOf(await replies.voice(pinned.pin, answer.reply))
+}
+
+/** This computer's own Needs you rows (cable/needs.ts), as a dial host's press on one reaches them (#5683). */
+export interface RowPresses {
+  /** This computer's open row of that id now: its kind and agent; none when it went. */
+  open(id: string): { kind: RowKind; agentId: string } | undefined
+  /** What a Reply on that quota row answers, fixed as it begins (Needs.quotaPin). */
+  pin(id: string, agentId: string): PinAnswer
+  /** The menu's choice picked as a dial's Send here picks it: whether it was taken. */
+  pick(id: string, key: MenuKey): boolean
+  /** The row cleared as a dial's ✕ here clears it: whether it was cleared now. */
+  ignore(id: string, kind: RowKind): boolean
+}
+
+/** A press a dial elsewhere does not answer (#5640): as a Reply on a pane that asks on the computer (cable/paneDelivery.ts). */
+const HELD: NoticeAnswerOutcome = { outcome: 'not sent', message: HELD_LINES.question }
+
+/** A dial host's press on one of this computer's own Needs you rows, from any computer noticeSender accepts (#5683): it
+ *  does what that press does on a dial here. A dial elsewhere answers only a Reply on a quota row, a pick on the menu and
+ *  a ✕ on any row (#5640); anything else is not sent, and is answered on the computer. A row no longer open here is
+ *  answered closed, so the host drops it. */
+export async function answerRow(rows: RowPresses, replies: Pick<ReplySends, 'voice'>, answer: NoticeAnswer): Promise<NoticeAnswerOutcome> {
+  const row = rows.open(answer.id)
+  if (!row) return { outcome: 'closed' }
+  if ('close' in answer) {
+    // Cleared already or now, it is no longer the person's to answer there.
+    rows.ignore(answer.id, row.kind)
+    return { outcome: 'closed' }
+  }
+  if ('pick' in answer) {
+    if (row.kind !== 'menu') return HELD
+    // Not taken: the row's next post tells what became of it (cable/limitMenu.ts MENU_LINES).
+    return { outcome: rows.pick(answer.id, answer.pick) ? 'sent' : 'not sent' }
+  }
+  if (row.kind !== 'quota') return HELD
+  // A quota row whose stop named no session takes no words: Needs.quotaPin answers it gone, as a dial's Reply here.
+  const pinned = rows.pin(answer.id, row.agentId)
   if (!pinned.ok) return { outcome: 'not sent', message: pinned.why === 'sending' ? 'Still sending.' : ANSWERED_ELSEWHERE }
   return outcomeOf(await replies.voice(pinned.pin, answer.reply))
 }
@@ -171,13 +213,18 @@ export function laneAsks(fleet: Pick<Fleet, 'laneAsk'> | null):
   }
 }
 
-/** A card open here as a post carries it, its agent [name] cut to what a host takes: a longer one refuses the whole post
- *  there (cable/noticeFrames.ts). [sound]: whether it may ring there. */
+/** A card open here as a post carries it. [sound]: whether it may ring there. */
 export function postCard(card: NeedCard, name: string | undefined, sound: boolean): NoticePostCard {
   const { id, kind, line, full, agentId, engine, host } = card
+  return { id, kind, line, ...(full !== undefined && { full }), sound, agent: postAgent(agentId, name, engine, host === 'harness') }
+}
+
+/** A card's or a row's agent as a post carries it: its [name] cleaned and cut to what a host takes, and its [engine]
+ *  only when a host takes it. Anything longer, or another engine, refuses the whole post there (cable/noticeFrames.ts),
+ *  and a row's agent may run any engine (cable/needs.ts NeedRow). */
+export function postAgent(agentId: string, name: string | undefined, engine: string | undefined, pane: boolean): NoticePostCard['agent'] {
   return {
-    id, kind, line, ...(full !== undefined && { full }), sound,
-    agent: { id: agentId, name: [...roundDrawable(name ?? 'An agent')].slice(0, NOTICE_NAME_MAX).join(''), ...(engine && { engine }),
-      pane: host === 'harness' },
+    id: agentId, name: [...roundDrawable(name ?? 'An agent')].slice(0, NOTICE_NAME_MAX).join(''),
+    ...((engine === 'claude' || engine === 'codex') && { engine }), pane,
   }
 }
