@@ -6,7 +6,8 @@
  * - **With its starter.** A harness closed, by the person (a window, the phone, `harness close`) or by the agent that
  *   started it, closes the harnesses it started on this machine at once, working or not (`now`): nobody reads what an
  *   orphan does, and one that keeps working spends tokens for no one. It hears each stop as every service that follows
- *   agents does, once the stop is done (`CoreApi.agents.follow`, `stopped`), held for it while its process is down.
+ *   agents does, once the stop is done (`CoreApi.agents.follow`, `stopped`), held for it while its process is down. Each
+ *   other computer of the person's it started harnesses on is told the stop, and closes them by its own record (#5693).
  * - **When idle.** A harness another agent started that has sat `IDLE_CLOSE_MS` after its last answer is closed, once
  *   its screen says it is idle (`idle`): never one that works, waits for the person or holds a draft. Looked at every
  *   `LOOK_EVERY_MS`, by when its conversation last moved (`CoreApi.agents.lastActivity`), so a look costs no screen
@@ -27,12 +28,14 @@
 import { mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Ledger, ledgerPath } from '../agentClient/ledger.js'
+import { env } from '../config/env.js'
 import type { AgentCleanupPort, CoreApi, CorePorts } from '../core/api.js'
 import { backgroundSaid } from '../lib/backgroundSaid.js'
 import type { AgentCloseResult } from '../lib/closeAgentService.js'
 import { codeOrLength, errorKind } from '../lib/log.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { atomicWriteFile, jsonObject, readState } from '../lib/secureState.js'
+import { messagesRpc, RefusedError } from '../messages/rpc.js'
 import { removeSwarmLeftovers } from './swarmLeftovers.js'
 
 /** How long a harness another agent started may sit idle after its last answer before it is closed. */
@@ -49,6 +52,14 @@ export const CASCADE_TRIES = 3
 export const CASCADE_RETRY_MS = 5_000
 /** The harnesses the person joined that are remembered, the newest. */
 export const JOINED_MAX = 1_000
+/** A stop is told to this many other computers at most, those of the starter's newest children, one at a time, each
+ *  waited for ACROSS_MS and never asked again. */
+export const TELL_COMPUTERS_MAX = 16
+export const TELL_CHILDREN_MAX = 128
+export const ACROSS_MS = 10_000
+/** How long a computer found out of reach is skipped by every stop: its harnesses get the restart check. A tab of 128
+ *  agents closing at once would otherwise wait 10 s a stop on a computer that is off (the leader, 2026-12-18). */
+export const SKIP_AWAY_MS = 60_000
 
 /** How long a delete's erase waits for the ledger's lock: a writer holds it for one appended line. The wait blocks this
  *  process, which the edge host's other services share, so it is a quarter of a second and not the ledger's own two:
@@ -62,8 +73,10 @@ export interface AgentCleanupDeps {
   now?: () => number
   log?: (line: string) => void
   /** Before each look and each close of a starter's harnesses: a cleanup in its own process asks the core for the live
-   *  agents then (services/agentCleanupProcess.ts). */
-  refresh?: () => Promise<void>
+   *  agents then (services/agentCleanupProcess.ts). False: the core could not say which agents live. */
+  refresh?: () => Promise<boolean>
+  /** One request to another computer's messages service, through this computer's daemon. */
+  ask?: (machineId: string, payload: Record<string, unknown>, timeoutMs: number) => Promise<Record<string, unknown>>
   /** Runs [look] every [ms]; returns how to stop. */
   every?: (ms: number, look: () => void) => () => void
   /** Waits [ms] before a starter's harnesses are tried again. */
@@ -82,6 +95,18 @@ function readJoined(file: string): Map<string, number> | null {
   return new Map(Object.entries(saved).filter((entry): entry is [string, number] => typeof entry[1] === 'number'))
 }
 
+/** How a request to another computer went. */
+type Reach = 'answered' | 'unreachable' | { refused: string }
+
+/** What did not go as asked, by kind: `; 1 out of reach; 1 refused UNKNOWN_ACTION` (refusals by code, in code order). */
+function unanswered(reaches: readonly Reach[]): string {
+  const outOfReach = reaches.filter((reach) => reach === 'unreachable').length
+  const refused = new Map<string, number>()
+  for (const reach of reaches) if (typeof reach === 'object') refused.set(reach.refused, (refused.get(reach.refused) ?? 0) + 1)
+  const codes = [...refused.keys()].sort()
+  return `${outOfReach ? `; ${outOfReach} out of reach` : ''}${codes.map((code) => `; ${refused.get(code)} refused ${code}`).join('')}`
+}
+
 /** One run of a harness's process: a resume, a restore or a restart is another. */
 const incarnation = (s: RegisteredSession): string => `${s.agentId}|${s.processIdentity?.pid ?? ''}|${s.processIdentity?.startMarker ?? ''}`
 
@@ -92,7 +117,11 @@ const STARTER_CLOSED = 'the harness that started it was closed'
 export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const now = deps.now ?? Date.now
   const log = deps.log ?? ((line: string) => console.log(line))
-  const refresh = deps.refresh ?? (async () => {})
+  const refresh = deps.refresh ?? (async () => true)
+  // Its daemon as the CLI reaches it, by its port and data folder: in its own process the core's link answers no
+  // `daemon` query, so `core.daemon.port` is not known there.
+  const ask = deps.ask ?? ((machineId: string, payload: Record<string, unknown>, timeoutMs: number) =>
+    messagesRpc({ port: env.PORT, dataDir: core.dataDir, machineId }, payload, timeoutMs))
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((done) => { setTimeout(done, ms).unref() }))
   const file = joinedPath(core.dataDir)
   const saved = readJoined(file)
@@ -110,6 +139,8 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const seen = new Map<string, number>()
   /** The starters whose harnesses are being closed: two stops of one harness tell this twice. */
   const cascading = new Set<string>()
+  /** Until when each computer found out of reach is skipped by every stop (SKIP_AWAY_MS). */
+  const away = new Map<string, number>()
   let looking = false
   let stopped = false
 
@@ -137,12 +168,17 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
   const failed = (s: RegisteredSession, why: string, result: AgentCloseResult): void =>
     log(`[agent-cleanup] could not close ${label(s)} (${why}): ${codeOrLength(result.error)}`)
 
-  /** The harnesses [parentId] started here, closed now: told after it stopped. Tried again a moment later when one
-   *  would not close, and said once the tries are spent. */
+  /** The harnesses [parentId] started, closed now: told after it stopped. Here, tried again a moment later when one
+   *  would not close, and said once the tries are spent; then each other computer it started some on is told. */
   const closeStartedBy = async (parentId: string): Promise<void> => {
     if (cascading.has(parentId)) return
     cascading.add(parentId)
-    try { await closeOrphans(parentId) } finally { cascading.delete(parentId) }
+    try {
+      // One read for both, let go after: the two files are up to 4 MB.
+      const ledger = new Ledger(ledgerPath(core.dataDir))
+      await closeOrphans(parentId, ledger)
+      if (!stopped) await tellOthers(parentId, ledger)
+    } finally { cascading.delete(parentId) }
   }
   /** Whether [parentId] started [s]: by the core's row, else by the ledger, where one started in another tab is all the
    *  same its starter's (`harness new --tab` gives the core no starter, as a window would open it beside that one, #5656).
@@ -153,9 +189,7 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
     const line = ledger.all().findLast((row) => row.child.agentId === s.agentId)
     return !!line && line.by.agentId === parentId && line.by.machineId === line.child.machineId
   }
-  const closeOrphans = async (parentId: string): Promise<void> => {
-    // Read only for a live harness whose row names no starter, and let go after: the two files are up to 4 MB.
-    const ledger = new Ledger(ledgerPath(core.dataDir))
+  const closeOrphans = async (parentId: string, ledger: Ledger): Promise<void> => {
     for (let attempt = 1; ; attempt++) {
       await refresh()
       const live = core.agents.live()
@@ -175,6 +209,37 @@ export function createAgentCleanup(core: CoreApi, deps: AgentCleanupDeps = {}) {
       }
       await wait(CASCADE_RETRY_MS)
     }
+  }
+
+  /** Tells each other computer [parentId] started harnesses on that it stopped, by each child's latest line, which names
+   *  its starter. That computer closes them by its own record, as only it knows which of them the person typed into
+   *  (docs/plans/2026-12-18-cross-computer-harness-design.md, approach 2). One line for the stop, by kind. */
+  const tellOthers = async (parentId: string, ledger: Ledger): Promise<void> => {
+    const lines = ledger.latestLines().filter((line) => line.by.agentId === parentId && line.child.machineId !== line.by.machineId)
+      .slice(-TELL_CHILDREN_MAX)
+    const computers = [...new Set(lines.map((line) => line.child.machineId).reverse())].slice(0, TELL_COMPUTERS_MAX)
+    if (!computers.length) return
+    if (!(await refresh()) || core.agents.live().some((s) => s.agentId === parentId)) return
+    // Dated after that check, as the core's stop carries no time: a starter resumed meanwhile is live and told nothing,
+    // and the other computer closes only what its lines say was started before this.
+    const stop = { action: 'starter_stopped', from: { machineId: lines.at(-1)!.by.machineId, agentId: parentId }, at: now() }
+    for (const [machineId, until] of away) if (until <= now()) away.delete(machineId)
+    const reaches: Reach[] = []
+    for (const machineId of computers) {
+      if ((away.get(machineId) ?? 0) > now()) { reaches.push('unreachable'); continue }
+      try {
+        const answer = await ask(machineId, stop, ACROSS_MS)
+        reaches.push(answer.heard === true ? 'answered' : { refused: 'INVALID_RESPONSE' })
+      } catch (error) {
+        if (error instanceof RefusedError) reaches.push({ refused: codeOrLength(error.code) })
+        else {
+          reaches.push('unreachable')
+          away.set(machineId, now() + SKIP_AWAY_MS)
+        }
+      }
+    }
+    const told = reaches.filter((reach) => reach === 'answered').length
+    log(`[agent-cleanup] told ${told} other computer${told === 1 ? '' : 's'}${unanswered(reaches)}`)
   }
 
   /** One look at the harnesses agents started: each quiet for IDLE_CLOSE_MS is closed if it is idle. */
