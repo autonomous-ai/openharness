@@ -1607,8 +1607,8 @@ pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool 
     if (ok) return pod_ui_sent(u, agent, now_ms);   // as a voice the daemon took: Working until its turn speaks
     if (u->asks_failed < UINT32_MAX) u->asks_failed++;
     // As a voice that never went: "Not sent", and its own sending screen, while it is up, back to the screen it came
-    // from. Over a voice's screen (Talk or a card's Reply, recording or sending) nothing shows: it would read as that
-    // voice's.
+    // from. Over a voice's screen (the person moved on to Talk or a card's Reply, recording or sending) it is left
+    // silent, but for the count and pro_app's log line: a bare "Not sent" there would read as that voice's.
     if (pod_ui_ask_sending(u) && !strcmp(u->nav.sent_agent, agent)) pod_ui_unsend(u, now_ms);
     else if (!pod_ui_talking(u) && !u->nav.card.replying) pod_ui_notice(u, "Not sent", now_ms);
     return none;

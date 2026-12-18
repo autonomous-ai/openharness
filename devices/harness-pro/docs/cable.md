@@ -277,27 +277,31 @@ On the Pro (`app/pod_glue.c`, `pod_ui_asks_on`):
   (`POD_ASK_HOLD_MS`) opens the two: on the agent's room, resting or working, fanned above the pet as its thought; on
   its Recap, beside the small pet in its name's place. That contact records nothing and does nothing more. A quick tap
   on the pet talks, as a tap anywhere in the room; a press anywhere else records as ever; a swipe or a drag that starts
-  on the pet swipes or scrolls as ever. No hold on an agent that asks (its question waits on the person), whose machine
-  is offline or whose app takes no voice (its tap says where to see it), nor while the update, a Needs you card, Talk
-  or the rest screen is up, nor with the link down, nor while the last ask waits for its answer (one at a time).
+  on the pet swipes or scrolls as ever. No hold where a tap would record nothing: on an agent that asks (its question
+  waits on the person), whose machine is offline or whose app takes no voice (its tap says where to see it), nor on one
+  the voice gate refuses (a terminal pane, a computer to link). None while the update, a Needs you card, Talk or the
+  rest screen is up, nor with the link down, nor while the last ask waits for its answer (one at a time), nor while a
+  voice is out, recording or sent and waiting for its result, its screen gone or not.
 - **Open.** They stay open after the lift. A tap on one sends its `ask` for the agent on the glass, the button pressed
   while the finger is on it; a finger that slides off it before the lift sends nothing, and they stay open. A tap
   anywhere else closes them and does nothing more, as does one that lands as they close; so do 5 s with no finger on
-  the glass (`POD_ASK_IDLE_MS`), another screen or agent, that agent coming to ask, its machine going offline or its app
-  taking no voice, a card, the update, the rest screen, the link going down, the glass going dark and a welcome without
-  `ask`.
+  the glass (`POD_ASK_IDLE_MS`), another screen or agent, that agent coming to ask, its machine going offline, its app
+  taking no voice or the voice gate refusing it, a card, the update, the rest screen, the link going down, the glass
+  going dark and a welcome without `ask`.
 - **Sent.** Talk's sending screen shows at once (the pet posting a letter), as a voice's send, until the agent's turn
   begins or 30 s pass. `ok: true`: the agent shows Working until its turn speaks, as a voice the daemon took.
   `ok: false`, no answer within 10 s (`POD_ASK_ANSWER_MS`), or an `ask` the link could not take: the ask's own sending
   screen goes back to the screen it came from, and `Not sent` shows; when the person has moved on to a voice (Talk or
-  a card's Reply, recording or sending), nothing shows over it. A voice's result never ends the ask's sending screen,
-  nor shows its words over it. The link going down forgets the ask: Home, and no `Not sent`. An answer to another
+  a card's Reply, recording or sending), nothing shows over it, only the count and the log say so: a bare `Not sent`
+  would read as the voice's. No voice is out while the ask's sending screen is up, so no voice's result or notice is
+  over it. The link going down forgets the ask: Home, and no `Not sent`, counted as failed. An answer to another
   agent or ask, or a second one, changes nothing; one that is not whole (an `agentId` empty or of 48 B or more, another
   `ask`, an `ok` that is not a bool) is dropped as malformed.
 - **Counted** on the glass line, since boot, with no id: `asks=status:N,needs:N,failed:N,closed:N`, the asks the cable
-  took by kind, those that failed (`ok: false`, a send the link refused, no answer within 10 s) and the times the two
-  closed with none sent. Each failure also logs one warning, with no id: `ask: failed (refused)`, `(not sent)` or
-  `(no answer)`.
+  took by kind, those that failed and the times the two closed with none sent. `failed` counts every ask that did not
+  reach the agent, a send the link refused too, which is in neither `status` nor `needs`: `ok: false`, the link refusing
+  the send, no answer within 10 s, the link going down while it waits. Each failure also logs one warning, with no id:
+  `ask: failed (refused)`, `(not sent)`, `(no answer)` or `(link)`.
 
 The Max takes the feature and sends no `ask`: it draws no pet to hold.
 
