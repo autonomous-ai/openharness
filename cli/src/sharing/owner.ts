@@ -555,8 +555,9 @@ export class HarnessShareOwner {
       }
     }
   }
-  /** The grants still without a mark (saved before Chat, or whose agent Share could not resolve), one pass at a time: as
-   *  Share starts, and every 30 s. */
+  /** The grants still to mark (saved before Chat, whose agent Share could not resolve, or whose mark found no session),
+   *  one pass at a time: as Share starts, and every 30 s. A guest's open windows go on under the session it marks
+   *  (`chatGoesOn`). */
   private markMissing(): void {
     if (this.marking || !this.chatLinks) return
     this.marking = this.takeMarks(this.deps.grants.unmarked(this.deps.machineId())).catch(ignore)
@@ -601,10 +602,10 @@ export class HarnessShareOwner {
   }
   /**
    * Whether a window's Chat goes on under its grant as the store holds it now: under the mark it last read by, or under
-   * the session that another of the guest's windows met for a mark that found none (grants.ts `sessionMarked`), which
-   * becomes this window's mark too. Only under the expiry it read by: a grant removed and given again has another, and a
-   * mark of its own. What the window is pushed still begins where its own Chat did (chatLive.ts, each window's fence), so
-   * it gets nothing from before what it saw.
+   * the session that another of the guest's windows, or the 30 s pass (`markMissing`), met for a mark that found none
+   * (grants.ts `sessionMarked`), which becomes this window's mark too. Only under the expiry it read by: a grant removed
+   * and given again has another, and a mark of its own. What the window is pushed still begins where its own Chat did
+   * (chatLive.ts, each window's fence), so it gets nothing from before what it saw.
    */
   private chatGoesOn(observer: Observer): boolean {
     const grant = this.invitation(observer), under = observer.chatUnder

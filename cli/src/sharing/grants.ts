@@ -117,10 +117,11 @@ export class HarnessGrantStore {
     this.save(this.grants.map(g => g.id === id ? { ...g, mark: parsed.data } : g))
     return true
   }
-  /** This machine's live grants with no mark yet: fresh ones whose agent Share could not resolve, and those saved
-   *  before Chat. */
+  /** This machine's live grants still to mark: those with no mark yet (fresh ones whose agent Share could not resolve,
+   *  and those saved before Chat), and those whose mark found no session (`sessionMarked`). */
   unmarked(machineId: string): HarnessGrant[] {
-    return this.all().filter(g => g.machineId === machineId && !g.revoked && g.mark === null && Date.parse(g.expiresAt) > this.now())
+    return this.all().filter(g => g.machineId === machineId && !g.revoked && (g.mark === null || g.mark.sessionId === null)
+      && Date.parse(g.expiresAt) > this.now())
   }
   synced(id: string): void {
     this.save(this.grants.map(g => g.id === id ? { ...g, pending: false } : g))
