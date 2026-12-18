@@ -1,5 +1,7 @@
 import '../core/harness_resources.dart' show formatHarnessMemory;
+import 'harness_attachments.dart';
 import 'harness_placement.dart';
+import 'new_harness.dart' show NewHarnessDraft;
 import 'pane_arrangement.dart' show PaneSplitRequest;
 
 /// Where a machine's clone of a repository is (#5664), as the workspaces
@@ -39,6 +41,36 @@ enum CloneOnDesk { notYet, ready, held, refused }
 /// the Finder it opens. Returns what went wrong, or null.
 typedef AgentStarted = String? Function(String agentId, String? folder);
 
+/// What a window keeps of the New Harness that made a start, until that start
+/// made its agent or another took its place: the form is gone before the clone
+/// ends. In memory alone, for it holds the person's task and files.
+class NewHarnessStart {
+  NewHarnessStart({
+    required this.draft,
+    this.attachments,
+    required this._onStarted,
+  });
+
+  /// What was chosen and typed, for a New Harness opened on it again.
+  final NewHarnessDraft draft;
+  final HarnessAttachments? attachments;
+
+  AgentStarted? _onStarted;
+
+  /// Whether the task and the files are still to be handed over.
+  bool get pending => _onStarted != null;
+
+  /// Does what follows the start, the first time alone.
+  String? run(String agentId, String? folder) {
+    final started = _onStarted;
+    _onStarted = null;
+    return started?.call(agentId, folder);
+  }
+
+  /// Another start took all of this over.
+  void drop() => _onStarted = null;
+}
+
 /// A tile that stands for a start from a repository before its agent exists:
 /// the tile's own record, so the agent fills the same tile when the clone
 /// ends. [choices] are `createAgent`'s ([startedHere]); [split] and
@@ -55,7 +87,7 @@ class ClonePane {
     this.attempt = 1,
     this.startedHere = false,
     this.onDesk = CloneOnDesk.notYet,
-    this.onStarted,
+    this.form,
   });
 
   /// This window pressed Start: it announces and counts what the start made,
@@ -79,10 +111,13 @@ class ClonePane {
   int attempt;
   CloneOnDesk onDesk;
 
-  /// What follows this window's start, once its agent exists; a Retry keeps
-  /// it. Never on the desk: it holds the person's files and task. Null once
-  /// run, and for a tile from the desk.
-  AgentStarted? onStarted;
+  /// The New Harness this window started the tile from; a Retry keeps it,
+  /// and so does a tile another Desktop retried, to open New Harness on it
+  /// again. It never goes on the desk. Null for a start made elsewhere.
+  final NewHarnessStart? form;
+
+  /// Whether this window's own start is still to run what follows it.
+  bool get awaitsAgent => startedHere && form?.pending == true;
 
   /// The start a Retry replaced, whose entry keeps this tile's place on the
   /// desk until the computer holds the new one: the two change in one write.

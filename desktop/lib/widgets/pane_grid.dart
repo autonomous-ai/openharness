@@ -2443,35 +2443,55 @@ class _PaneContent extends StatelessWidget {
   onOpenModels;
   final void Function(int paneId, PaneResizeAxis axis)? onSplitPane;
 
-  /// Retry on a clone tile this window did not start, or not in this run: it
-  /// has the repository and the agent, never the task or the model (the desk
-  /// does not carry them), so New Harness opens on what it has and the person
-  /// sees what will start. Once that starts this tile goes; closed without a
-  /// start, it stays.
-  Future<void> _retryClone(
+  /// New Harness from a failed clone tile: Choose folder, or Retry on a start
+  /// made elsewhere or before this run. It opens on everything this window
+  /// still holds of the form it started the tile from; for any other, on the
+  /// repository and the agent alone (the desk does not carry the task), so the
+  /// person sees what will start. Once that starts it takes this tile's place;
+  /// closed without a start, the tile stays with all it had.
+  Future<void> _startAgain(
     BuildContext context,
     ClonePane clone,
-    String swarmId,
-  ) async {
+    String swarmId, {
+    bool chooseFolder = false,
+  }) async {
     final failed = clone.creationId;
+    final form = clone.form?.pending == true ? clone.form : null;
     final repository = GitHubRepository.parse(clone.repository);
+    final dsh = clone.choices['dsh'] as String?;
+    final prompt = clone.choices['prompt'];
+    final before = notifier.allPanes.toSet();
     final result = await showNewAgentDialog(
       context,
       notifier,
       clone.machineId,
       source: 'clone_pane',
-      initialEngine: clone.engine,
-      initialProjectFolder: repository == null
+      initialDraft: form?.draft,
+      attachments: form?.attachments,
+      initialEngine: dsh ?? clone.engine,
+      initialPrompt: prompt is String ? prompt : null,
+      initialProjectFolder: chooseFolder || repository == null
           ? null
           : ProjectFolderRequest.remote(repository),
+      chooseFolder: chooseFolder,
       swarmId: swarmId,
+      // A harness's start made its tile a tab of its own: this one stays there.
+      placement: dsh == null ? null : HarnessPlacement.currentTab,
     );
+    if (result != NewAgentDialogResult.created) return;
+    form?.drop();
     // Not a tile that took another computer's Retry meanwhile: that start is
     // running, and closing its tile would stop it.
-    if (result == NewAgentDialogResult.created &&
-        pane.clone?.creationId == failed) {
-      await notifier.closePane(pane.id, swarmId: swarmId);
-    }
+    if (pane.clone?.creationId != failed) return;
+    final tab = notifier.swarms.where((tab) => tab.id == swarmId).firstOrNull;
+    final made = tab?.panes
+        .where((each) => each.id == tab.focusedPaneId)
+        .firstOrNull;
+    await notifier.replaceClonePane(
+      pane.id,
+      before.contains(made) ? null : made,
+      swarmId,
+    );
   }
 
   @override
@@ -2531,40 +2551,10 @@ class _PaneContent extends StatelessWidget {
                   onCancel: follow?.cancelling == true ? null : close,
                   onRetry: clone.startedHere
                       ? () => notifier.retryClonePane(pane.id)
-                      : () => unawaited(_retryClone(context, clone, swarmId)),
-                  // New Harness on the same machine and choices, for a folder
-                  // that is there already; the tile it replaces goes. The
-                  // tile that is its tab's only pane takes its tab with it,
-                  // so that start goes to a new tab in its place (#5664
-                  // review M5).
-                  onChooseFolder: () {
-                    final prompt = clone.choices['prompt'];
-                    final onlyPane =
-                        notifier.swarms
-                            .where((tab) => tab.id == swarmId)
-                            .firstOrNull
-                            ?.panes
-                            .every((each) => each == pane) ??
-                        true;
-                    unawaited(
-                      showNewAgentDialog(
-                        context,
-                        notifier,
-                        clone.machineId,
-                        source: 'clone_pane',
-                        initialEngine:
-                            clone.choices['dsh'] as String? ?? clone.engine,
-                        initialPrompt: prompt is String ? prompt : null,
-                        chooseFolder: true,
-                        swarmId: swarmId,
-                        split: onlyPane ? null : clone.split,
-                        placement: onlyPane
-                            ? HarnessPlacement.newTab
-                            : clone.placement,
-                      ),
-                    );
-                    unawaited(notifier.closePane(pane.id, swarmId: swarmId));
-                  },
+                      : () => unawaited(_startAgain(context, clone, swarmId)),
+                  onChooseFolder: () => unawaited(
+                    _startAgain(context, clone, swarmId, chooseFolder: true),
+                  ),
                   failure: failure == null
                       ? null
                       : cloneFailureLine(

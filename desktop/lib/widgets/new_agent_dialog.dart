@@ -29,6 +29,9 @@ import '../shared/widgets/app_dialog.dart';
 import '../shared/widgets/app_select_field.dart';
 import '../shortcuts/app_keymap.dart';
 import '../state/app_state.dart';
+import '../state/attached_task_delivery.dart';
+import '../state/clone_pane.dart';
+import '../state/harness_attachments.dart';
 import '../state/harness_placement.dart';
 import '../state/new_harness.dart';
 import '../store/store_editorial.dart';
@@ -38,6 +41,7 @@ import 'agent_picker.dart';
 import 'box_chrome.dart';
 import 'remote_folder_picker.dart';
 import 'new_agent_project_picker.dart';
+import 'new_harness_attachments.dart';
 import 'new_harness_help.dart';
 import 'dsh_install_panel.dart';
 
@@ -87,12 +91,18 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
   /// Open on Existing folder with none chosen yet: a clone tile's Choose
   /// folder, for the folder that the clone could not make.
   bool chooseFolder = false,
+
+  /// The files of the start [initialDraft] came from, sent with its task. The
+  /// dialog works on a copy: closed without a start, these are as they were.
+  HarnessAttachments? attachments,
 }) {
   if (initialDraft != null) {
     machineId = initialDraft.machineId;
     initialEngine = initialDraft.engine;
-    initialFolder = initialDraft.project.folder;
-    initialProjectFolder = initialDraft.projectFolderRequest;
+    if (!chooseFolder) {
+      initialFolder = initialDraft.project.folder;
+      initialProjectFolder = initialDraft.projectFolderRequest;
+    }
     initialPermissionMode = initialDraft.permissionMode;
     initialPrompt = initialDraft.task;
   }
@@ -137,6 +147,7 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
         offerFindExisting: offerFindExisting,
         offerBackToSearch: offerBackToSearch,
         chooseFolder: chooseFolder,
+        attachments: attachments,
       );
       final scoped = chrome == null
           ? dialog
@@ -185,10 +196,12 @@ class _NewAgentDialog extends StatefulWidget {
     this.initialEngine,
     this.initialPrompt,
     this.chooseFolder = false,
+    this.attachments,
   });
 
   /// Open on Existing folder with none chosen yet ([showNewAgentDialog]).
   final bool chooseFolder;
+  final HarnessAttachments? attachments;
 
   /// An engine or harness to open on, chosen elsewhere (the store); null lets
   /// the remembered or first installed engine win.
@@ -208,6 +221,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late final _task = TextEditingController(
     text: widget.initialDraft?.task ?? widget.initialPrompt?.trim() ?? '',
   );
+  late final _attachments = widget.attachments?.copy();
+
   String? get _firstPrompt {
     final task = _task.text.trim();
     return task.isEmpty || !_takesTask || _taskTooLong ? null : task;
@@ -305,6 +320,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   @override
   void dispose() {
     _task.dispose();
+    _attachments?.dispose();
     _folderFocus.dispose();
     _agentSearchFocus.dispose();
     _harnessSearchFocus.dispose();
@@ -701,6 +717,17 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     final permissionMode = hasModes ? _permissionModeFor(engine) : null;
     final bypassPermission =
         permissionMode != null && permissionModeApproves(permissionMode);
+    // Files go into the live terminal, and the task after them.
+    final firstPrompt = _firstPrompt;
+    final files = _takesTask
+        ? _attachments?.files ?? const <HarnessAttachment>[]
+        : const <HarnessAttachment>[];
+    if (files.isNotEmpty &&
+        !_confirmationPending &&
+        !canAttachFiles(widget.notifier, _machineId)) {
+      setState(() => _error = cannotAttachFiles(_machineName));
+      return;
+    }
     if (!_confirmationPending) _creation = AgentCreationAttempt();
     setState(() {
       _checkingCreation = _confirmationPending;
@@ -776,7 +803,16 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
         : project?.gitSource != null
         ? project!.createsWorktree
         : null;
+    final report = _attachments?.onDeliveryProblem;
     String? started(String agentId, String? folder) {
+      handOverFiles(
+        notifier,
+        machineId: machineId,
+        agentId: agentId,
+        files: files,
+        task: firstPrompt ?? '',
+        report: report,
+      );
       unawaited(
         notifier.agentPreference.remember(
           choice,
@@ -795,7 +831,12 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
       return null;
     }
 
-    _creation?.onStarted = started;
+    final creation = _creation!;
+    final form = creation.form = NewHarnessStart(
+      draft: _draft.forAnotherStart,
+      attachments: _attachments?.copy(),
+      onStarted: started,
+    );
     final error = await widget.notifier.createAgent(
       _machineId,
       engine: engine,
@@ -813,11 +854,15 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
           : null,
       model: terminal ? null : widget.initialDraft?.model,
       dsh: harness,
-      prompt: _firstPrompt,
-      attempt: _creation,
+      prompt: files.isEmpty ? firstPrompt : null,
+      attempt: creation,
     );
     if (error == null) {
-      if (_creation?.agentId case final agentId?) started(agentId, null);
+      if (creation.agentId case final agentId?) {
+        form.run(agentId, null);
+      } else if (files.isNotEmpty && creation.form != null) {
+        report?.call(kStartedWithoutFiles);
+      }
     }
     if (!mounted) return;
     if (error != null) {
@@ -850,7 +895,9 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
     _FolderSource.newProject =>
       _generatedProject ?? ProjectFolderRequest.newProject(name: _projectName),
     _FolderSource.local =>
-      _sameGitProject ? widget.initialDraft?.projectFolderRequest : null,
+      _folder != null && _sameGitProject
+          ? widget.initialDraft?.projectFolderRequest
+          : null,
     _FolderSource.remote => switch (_repository) {
       final repository? => ProjectFolderRequest.remote(repository),
       null => null,
@@ -1035,6 +1082,13 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
                                 finger: _finger,
                               ),
                             ),
+                            if (_attachments case final attachments?) ...[
+                              const SizedBox(height: 8),
+                              NewHarnessAttachmentChips(
+                                attachments: attachments,
+                                enabled: !_choicesLocked,
+                              ),
+                            ],
                           ],
                         ),
                       ),

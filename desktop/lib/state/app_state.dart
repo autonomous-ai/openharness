@@ -379,10 +379,10 @@ class AgentCreationAttempt {
   String? _agentId;
   String? get agentId => _agentId;
 
-  /// What the form does once the agent exists. A start from a repository
-  /// answers before that: its clone tile takes this along (null here from then
-  /// on) and runs it. For any other start the form runs it itself.
-  AgentStarted? onStarted;
+  /// The form, with what it does once the agent exists. A start from a
+  /// repository answers before that: its clone tile takes this along (null
+  /// here from then on) and runs it. For any other start the form runs it.
+  NewHarnessStart? form;
   String? _outcome;
   String? _preparedFolder;
   ProjectFolderRequest? _projectFolder;
@@ -16197,10 +16197,10 @@ class AppNotifier extends ChangeNotifier {
         split: split,
         placement: placement,
         startedHere: true,
-        onStarted: creation.onStarted,
+        form: creation.form,
       ),
     );
-    creation.onStarted = null;
+    creation.form = null;
     final insertion = split == null
         ? target.panes.length
         : split.paneIds.indexOf(split.paneId) + 1;
@@ -16232,6 +16232,30 @@ class AppNotifier extends ChangeNotifier {
     follow.retry(_newCreationId());
   }
 
+  /// New Harness, opened from [paneId]'s failed clone tile, started [made] in
+  /// the same tab: that takes the tile's place, its viewers with it, and the
+  /// tile goes.
+  Future<void> replaceClonePane(
+    int paneId,
+    TerminalPane? made,
+    String swarmId,
+  ) {
+    final tab = swarms.where((tab) => tab.id == swarmId).firstOrNull;
+    final tile = tab?.panes.where((pane) => pane.id == paneId).firstOrNull;
+    if (tab != null && tile != null && made != null) {
+      final moving = [
+        for (final pane in tab.panes)
+          if (pane == made ||
+              made.agentId != null &&
+                  pane.viewsAgent(made.machineId, made.agentId))
+            pane,
+      ];
+      tab.panes.removeWhere(moving.contains);
+      tab.panes.insertAll(tab.panes.indexOf(tile), moving);
+    }
+    return closePane(paneId, swarmId: swarmId);
+  }
+
   bool _cloneMachineOffline(TerminalPane pane) =>
       machineStates[pane.machineId]?.isOffline ?? false;
 
@@ -16257,16 +16281,16 @@ class AppNotifier extends ChangeNotifier {
   /// This window's starts whose tile went another way before their machine
   /// answered here: the desk filled it (another Desktop or the phone heard
   /// first) or took it away. Each is followed on, with no tile, for what
-  /// follows the start ([ClonePane.onStarted]).
+  /// follows the start ([NewHarnessStart.run]).
   final _startsOffTile = <ClonePaneFollow>{};
 
-  /// [pane]'s tile needs its follow no more. One with [ClonePane.onStarted]
-  /// still to run asks its machine on: the desk does not say which start an
+  /// [pane]'s tile needs its follow no more. One that [ClonePane.awaitsAgent]
+  /// asks its machine on: the desk does not say which start an
   /// agent came from, and another's would be handed the person's files.
   void _leaveCloneFollow(TerminalPane pane) {
     final follow = _cloneFollows.remove(pane.id);
     if (follow == null) return;
-    if (follow.clone.onStarted == null || !follow.following) {
+    if (!follow.clone.awaitsAgent || !follow.following) {
       follow.dispose();
       return;
     }
@@ -16287,9 +16311,8 @@ class AppNotifier extends ChangeNotifier {
 
   /// Does what follows [clone]'s start, once, now [agent] exists.
   void _runStarted(ClonePane clone, Agent agent) {
-    final started = clone.onStarted;
-    clone.onStarted = null;
-    final problem = started?.call(agent.id, agent.project?.cwd);
+    if (!clone.startedHere) return;
+    final problem = clone.form?.run(agent.id, agent.project?.cwd);
     if (problem == null) return;
     _lastError = 'Chat started. $problem';
     _lastErrorRetryable = false;
@@ -21583,15 +21606,18 @@ class AppNotifier extends ChangeNotifier {
     _placeSharedPanesSoon();
   }
 
-  /// A start made elsewhere, as the desk tells it: no task, no model.
-  static ClonePane _cloneFromDesk(DeskCloneRef ref) => ClonePane(
-    machineId: ref.machineId,
-    creationId: ref.creationId,
-    repository: ref.repository,
-    repositoryUrl: ref.repository,
-    choices: {'engine': ref.engine},
-    onDesk: CloneOnDesk.held,
-  );
+  /// A start made elsewhere, as the desk tells it: no task, no model. [form]
+  /// is what this window still holds of the start it retried.
+  static ClonePane _cloneFromDesk(DeskCloneRef ref, {NewHarnessStart? form}) =>
+      ClonePane(
+        machineId: ref.machineId,
+        creationId: ref.creationId,
+        repository: ref.repository,
+        repositoryUrl: ref.repository,
+        choices: {'engine': ref.engine},
+        onDesk: CloneOnDesk.held,
+        form: form,
+      );
 
   /// The clones [tab] holds that [swarm] lacks, each in its place among the
   /// tab's agents and clones, followed as a start made elsewhere. A clone
@@ -21615,7 +21641,7 @@ class AppNotifier extends ChangeNotifier {
           .firstOrNull;
       if (retried != null) {
         leaving.remove(retried);
-        retried.clone = _cloneFromDesk(ref);
+        retried.clone = _cloneFromDesk(ref, form: retried.clone!.form);
         _followClone(retried, resume: true);
         continue;
       }

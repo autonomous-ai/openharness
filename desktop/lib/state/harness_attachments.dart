@@ -80,6 +80,12 @@ class HarnessAttachments extends ChangeNotifier {
   }
 
   List<HarnessAttachment> get files => List.unmodifiable(_files);
+
+  /// The same files for another form, which changes only its own.
+  HarnessAttachments copy() => HarnessAttachments(
+    onDeliveryProblem: onDeliveryProblem,
+    limitBytes: limitBytes,
+  ).._files.addAll(_files);
   bool get isEmpty => _files.isEmpty;
 
   /// Adds the files that fit, replacing one of the same name. Returns what

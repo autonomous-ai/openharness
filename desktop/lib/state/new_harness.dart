@@ -31,6 +31,7 @@ import '../widgets/engine_identity.dart';
 import '../widgets/resting_model_words.dart';
 import 'app_state.dart';
 import 'attached_task_delivery.dart';
+import 'clone_pane.dart' show NewHarnessStart;
 import 'harness_placement.dart';
 import 'harness_attachments.dart';
 import 'pane_arrangement.dart';
@@ -349,6 +350,23 @@ class NewHarnessDraft {
   // unresolved prompt is dismissed and then restored.
   final bool dismissalWarningShown;
   final Map<String, NewHarnessProject> projectsByMachine;
+
+  /// The person's choices and words alone, with no receipt or error, as a
+  /// start from a repository keeps them. The full form that opens on them has
+  /// no Finder: its chat's agent is chosen there.
+  NewHarnessDraft get forAnotherStart => NewHarnessDraft(
+    machineId: machineId,
+    engine: engine,
+    harnessId: isFinderEngine(harnessId) ? null : harnessId,
+    model: model,
+    advancedOpen: advancedOpen,
+    project: project,
+    task: task,
+    permissionMode: permissionMode,
+    profile: profile,
+    profileChosen: profileChosen,
+    projectsByMachine: projectsByMachine,
+  );
 
   ProjectFolderRequest? get projectFolderRequest {
     final folder = project.folder;
@@ -4237,9 +4255,7 @@ class NewHarnessController extends ChangeNotifier {
         ? attachments?.files ?? const <HarnessAttachment>[]
         : const <HarnessAttachment>[];
     if (files.isNotEmpty && !canAttachFiles(app, _machineId)) {
-      return _fail(
-        'Update Harness CLI on $machineLabel to attach files, or remove them.',
-      );
+      return _fail(cannotAttachFiles(machineLabel));
     }
     final launchSetup = LaunchSetup(
       engine: base,
@@ -4256,19 +4272,14 @@ class NewHarnessController extends ChangeNotifier {
     final finder = isFinder;
     final report = attachments?.onDeliveryProblem;
     String? started(String agentId, String? folder) {
-      if (files.isNotEmpty) {
-        unawaited(
-          deliverAttachedTask(
-            app,
-            machineId: machineId,
-            agentId: agentId,
-            files: files,
-            task: firstMessage,
-          ).then((problem) {
-            if (problem != null) report?.call(problem);
-          }),
-        );
-      }
+      handOverFiles(
+        app,
+        machineId: machineId,
+        agentId: agentId,
+        files: files,
+        task: firstMessage,
+        report: report,
+      );
       if (finder) {
         final problem = folder == null
             ? 'The chat has no folder for the Finder to show.'
@@ -4287,7 +4298,11 @@ class NewHarnessController extends ChangeNotifier {
       return null;
     }
 
-    attempt.onStarted = started;
+    final form = attempt.form = NewHarnessStart(
+      draft: draft.forAnotherStart,
+      attachments: attachments?.copy(),
+      onStarted: started,
+    );
     final failure = await app.createAgent(
       _machineId,
       engine: base,
@@ -4330,12 +4345,10 @@ class NewHarnessController extends ChangeNotifier {
       // Handed over: a box still open must not send them again.
       if (files.isNotEmpty && !_disposed) attachments?.clear();
       if (attempt.agentId case final agentId?) {
-        final problem = started(agentId, attempt.preparedFolder ?? folder);
+        final problem = form.run(agentId, attempt.preparedFolder ?? folder);
         if (problem != null) return _fail('Chat started. $problem');
-      } else if (files.isNotEmpty && attempt.onStarted != null) {
-        report?.call(
-          'The harness started without its files. Attach them in its pane.',
-        );
+      } else if (files.isNotEmpty && attempt.form != null) {
+        report?.call(kStartedWithoutFiles);
       }
     }
     if (_disposed) return NewHarnessOutcome.failed;

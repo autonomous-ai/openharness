@@ -219,10 +219,14 @@ dialog.
 - `Retry` sends a new `agent_create` (a new `creationId`) with the same choices, in the same tile, on the Desktop that
   pressed Start. A tile that came from the desk (another Desktop, or after a restart) has the repository and the agent
   alone, never the task or the model: there Retry opens New Harness on those two, so the person sees what will start and
-  can type the task again. Its Start takes the failed tile away; closed without a start, the tile stays.
+  can type the task again. When another Desktop retried this window's own start, this window still holds its form, and
+  Retry opens New Harness on all of it. Its Start puts the new start in the failed tile's place; closed without a
+  start, the tile stays.
   The files and the task of a start are in its window's memory alone: after a Desktop restart mid-clone they are gone.
-- `Choose folder` closes the tile and opens New Harness on the same machine, engine and task, with Local folder chosen,
-  placed where the tile was.
+- `Choose folder` opens New Harness with Existing folder chosen and everything else as the person left it: machine,
+  agent, mode, model, profile, task and attached files. Its Start puts the agent in the tile's place and hands it the
+  files and the task, once; closed without a start, the tile stays with all of it. A Finder start opens on its chat's
+  agent, for that form has no Finder.
 
 Failure lines, by code (two short sentences at most; `Mac Studio` is the machine's name):
 
