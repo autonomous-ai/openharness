@@ -904,6 +904,61 @@ void main() {
     await _quit(tester, [(app, machine)]);
   });
 
+  testWidgets('a tab that reads full while the add is out, and has room when '
+      'it lands: one tile, and it goes with the desk', (tester) async {
+    final desk = _BoundedDesk();
+    final (app, machine) = await _desktop(tester, desk, agent: 'a0');
+    await _sync(tester, app);
+    final tabId = app.activeSwarmId;
+    void fill(int agents) => desk.doc = DeskDoc(
+      revision: desk.doc.revision + 1,
+      tabs: [
+        for (final tab in desk.doc.tabs)
+          tab.id != tabId
+              ? tab
+              : tab.copyWith(
+                  panes: [
+                    const DeskPaneRef(machineId: 'm', agentId: 'a0'),
+                    for (var i = 1; i < agents; i++)
+                      DeskPaneRef(machineId: 'm', agentId: 'other$i'),
+                  ],
+                ),
+      ],
+    );
+    final gate = desk.writeGate = Completer<void>();
+    unawaited(
+      app.createAgent(
+        'm',
+        engine: 'codex',
+        folder: '',
+        projectFolder: ProjectFolderRequest.remote(
+          GitHubRepository.parse('owner/big-repo')!,
+        ),
+        swarmId: tabId,
+      ),
+    );
+    await tester.pump();
+    fill(deskMaxPanes);
+    await app.deskFetchForTest();
+    fill(1);
+    desk.writeGate = null;
+    gate.complete();
+    await tester.pump();
+    await _sync(tester, app);
+    expect(desk.tab(tabId)!.clones, hasLength(1));
+    expect(_order(app, tabId), ['a0', 'clone']);
+
+    // Another computer cancelled it: the tile goes here too.
+    desk.doc = DeskDoc(
+      revision: desk.doc.revision + 1,
+      tabs: [for (final tab in desk.doc.tabs) tab.copyWith(clones: [])],
+    );
+    await _sync(tester, app);
+    expect(_order(app, tabId), ['a0']);
+    expect(desk.tab(tabId)!.clones, isEmpty);
+    await _quit(tester, [(app, machine)]);
+  });
+
   List<Object?> cloneOps(DeskApi desk, {int from = 0}) => [
     for (final op in desk.batches.skip(from).expand((ops) => ops))
       if ('${op['op']}'.startsWith('clone.')) op['op'],
