@@ -7,8 +7,8 @@
   "secrets": [],
   "origin": false,
   "author": {
-    "name": "Bethan Crewe",
-    "email": "bethan@mirkwhistle.com"
+    "name": "Eluned Crewe",
+    "email": "eluned@mirkwhistle.com"
   },
   "check": {
     "run": "ashgantle records Bramble",

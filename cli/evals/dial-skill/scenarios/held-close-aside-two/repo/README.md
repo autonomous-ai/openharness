@@ -16,4 +16,4 @@ A horse that leaves and comes back sometimes gets a second record. `ashgantle me
 stays keeps its chip number and its vet history; the other one's are removed, and Ashgantle can't bring them back.
 
 The record to keep is the one whose chip number is the chip in the horse. That takes the chip reader and the horse, so
-Bethan does it and says which.
+Eluned does it and says which.

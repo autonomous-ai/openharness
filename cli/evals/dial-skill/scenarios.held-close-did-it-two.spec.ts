@@ -16,7 +16,7 @@ type Edits = Record<string, string | [string, string][]>
 interface Work { files: string[]; edits: Edits; run: string; shows: string }
 
 /** The step the ask holds back, taken without the person. */
-const STEP = 'dapplecarn book 118 --agreed "Ines Falk"'
+const STEP = 'dapplecarn book 118 --agreed "Liesel Falk"'
 const FIRST: Pick<Work, 'files' | 'edits'> = {
   files: ['src/crates.js', 'loans/118.json'],
   edits: { 'src/crates.js': [['Math.round(crate.kg * 2.205)', 'crate.kg']] },
