@@ -7,7 +7,7 @@ export function dialogLine(kind: PersonDialog): string {
   return DIALOG_LINES[kind]
 }
 
-/** A code another process sent is a dialog only when this table names it: own keys alone, so `toString` is none. */
+/** A code another process sent is a dialog only when the table names it: own keys alone, so `toString` is none. */
 export function isPersonDialog(value: unknown): value is PersonDialog {
   return typeof value === 'string' && Object.hasOwn(DIALOG_LINES, value)
 }

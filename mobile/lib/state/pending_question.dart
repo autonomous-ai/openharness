@@ -4,7 +4,7 @@ final _dialogCode = RegExp(r'^[a-z_]{1,32}$');
 /// The line a dialog's frame carries, kept only as 1 to 80 characters once
 /// trimmed (counted by code point), else null: the daemon writes it, but the
 /// phone draws it, so a malformed or overlong line never reaches the screen.
-String? _dialogLine(Object? line) {
+String? _sentLine(Object? line) {
   if (line is! String) return null;
   final trimmed = line.trim();
   final length = trimmed.runes.length;
@@ -75,7 +75,7 @@ class PendingQuestion {
   /// a question.
   final String? dialog;
 
-  /// The line the daemon sent with [dialog], kept under [_dialogLine]'s rule;
+  /// The line the daemon sent with [dialog], kept under [_sentLine]'s rule;
   /// null when none was kept, as from a daemon before #5694.
   final String? dialogLine;
 
@@ -116,7 +116,7 @@ class PendingQuestion {
     final questions = payload['questions'];
     if (questions is! List) return null;
     if (questions.isEmpty) {
-      // An engine's own dialog: a code the daemon checked, never its words.
+      // An engine's own dialog: a code the daemon checked, and its line.
       final dialog = payload['dialog'];
       if (dialog is! String || !_dialogCode.hasMatch(dialog)) return null;
       return PendingQuestion(
@@ -129,7 +129,7 @@ class PendingQuestion {
         multi: false,
         since: now,
         dialog: dialog,
-        dialogLine: _dialogLine(payload['line']),
+        dialogLine: _sentLine(payload['line']),
       );
     }
     final first = questions.first;
