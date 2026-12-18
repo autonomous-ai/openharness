@@ -9,7 +9,7 @@ import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.j
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import type { ReviewQuestion } from './questionInbox.js'
-import type { RemoteCard } from './remoteNotices.js'
+import type { RemoteCard, RemoteRow } from './remoteNotices.js'
 import { roundDrawable } from './roundGlyphs.js'
 
 export interface NeedRow {
@@ -47,11 +47,15 @@ export interface NeedRow {
 /** Another computer's card shown here (cable/remoteNotices.ts, #5597): [machine] is that computer's name on this one's
  *  list, never the card's; [newAt] when it rang here. */
 export interface RemoteNeed { card: RemoteCard; machine: string; newAt?: number }
+/** Another computer's own Needs you row shown here (#5683): [machine] and [newAt] as a RemoteNeed's. */
+export interface RemoteRowNeed { row: RemoteRow; machine: string; newAt?: number }
 
 export interface NeedsDeps {
   cards(): NeedCard[]
   /** The account's other computers' cards shown here, none behind its agent's open question. */
   remote(): RemoteNeed[]
+  /** The account's other computers' own rows shown here (#5683). Optional until the devices draw them (#5683 Task 7). */
+  remoteRows?(): RemoteRowNeed[]
   /** Whether that card's agent is on a list now and its session has not ended: a card of a session that is gone has no
    *  row until it is listed again, when it is back as it was (#4829). Asked of cards alone. */
   listed(card: NeedCard): boolean
@@ -162,6 +166,9 @@ export class Needs {
   private readonly clarifies: Routes = new Map()
   /** When the first dial came, of any kind. None: no dial is there. */
   private attachedAt?: number
+  /** By a remote row's id here: the newAt it took from the quota row whose place it took, kept while it is held. A menu
+   *  here keeps its quota row's after that row goes (pane), so a dial that rang that row never rings the menu for it. */
+  private readonly took = new Map<string, number | undefined>()
 
   constructor(private readonly deps: NeedsDeps) {}
 
@@ -364,7 +371,27 @@ export class Needs {
     }
     const cards = deps.cards().filter((card) => deps.listed(card)).map((card) => this.cardRow(card))
     const remote = deps.remote().map((need) => remoteRow(need))
-    return [...cards, ...remote, ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+    return [...cards, ...remote, ...this.remoteRows(), ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+  }
+
+  /** Another computer's own rows (#5683), each the row it is there, with the buttons it has there: only where it is
+   *  names that computer. Its line is drawn as that computer holds it, already as a dial keeps it. */
+  private remoteRows(): NeedRow[] {
+    const needs = this.deps.remoteRows?.() ?? []
+    const held = new Map(needs.map((need) => [need.row.row, need]))
+    for (const id of this.took.keys()) if (!held.has(id)) this.took.delete(id)
+    return needs.map(({ row, machine, newAt }): NeedRow => {
+      // The row it took the place of is named until it goes, and held only until then (remoteNotices.ts).
+      const replaced = row.replaces === undefined ? undefined : held.get(row.replaces)
+      if (replaced) this.took.set(row.row, replaced.newAt)
+      return {
+        id: row.row, agentId: row.agentId, engine: row.agent.engine ?? '', text: row.line, at: row.at,
+        kind: row.kind === 'wait' ? 'wait' : 'pane', act: row.act, ...(row.opts && { opts: row.opts }),
+        ...(row.pick !== undefined && { pick: row.pick }), ...(row.replaces !== undefined && { replaces: row.replaces }),
+        where: dialText(row.where ? `${row.where} · ${machine}` : machine, WHERE_MAX),
+        newAt: this.took.has(row.row) ? this.took.get(row.row) : newAt, takes: true,
+      }
+    })
   }
 
   private cardRow(card: NeedCard): NeedRow {

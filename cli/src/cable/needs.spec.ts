@@ -1358,10 +1358,11 @@ describe("another computer's own row (#5683)", () => {
     a.state.remoteRows = [
       remoteOf(stopped, 'stopped', 'r00000001'),
       remoteOf({ ...stopped, where: '' }, 'stopped', 'r00000002'),
-      remoteOf(stopped, 'stopped', 'r00000003', {}, 'A machine named at length'),
+      remoteOf(stopped, 'stopped', 'r00000003', { agent: { id: UUID, name: 'api', pane: false } }, 'A machine named at length'),
     ]
-    expect(a.needs.rows().map(({ where }) => where)).toEqual([
-      'Harness · Studio', 'Studio', dialText('Harness · A machine named at length', 23),
+    // An agent no engine names has none.
+    expect(a.needs.rows().map(({ where, engine }) => [where, engine])).toEqual([
+      ['Harness · Studio', 'codex'], ['Studio', 'codex'], [dialText('Harness · A machine named at length', 23), ''],
     ])
   })
 
