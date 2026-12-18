@@ -112,6 +112,8 @@ core/agents/paneOperations.spec.ts
 core/agents/pendingLaunches.spec.ts
 core/agents/quietTitles.spec.ts
 core/agents/restart.spec.ts
+core/agents/restartHome.spec.ts
+core/agents/restartHome.trust.spec.ts
 core/agents/restoreLaunch.spec.ts
 core/agents/retarget.spec.ts
 core/agents/swap.spec.ts
@@ -514,8 +516,8 @@ lib/claudeProfiles.test.ts
 lib/cloneStaging.real.spec.ts
 lib/closeAgentService.spec.ts
 lib/cloudAgents.spec.ts
+lib/codexHomes.spec.ts
 lib/codexProfileDiscovery.test.ts
-lib/codexProfiles.test.ts
 lib/codexStartupRetry.real.spec.ts
 lib/codexUpdateRestart.real.spec.ts
 lib/commandFailure.spec.ts
@@ -755,6 +757,7 @@ lib/registry.launchIdentity.spec.ts
 lib/registry.namesCost.spec.ts
 lib/registry.observation.spec.ts
 lib/registry.openclawLocal.spec.ts
+lib/registry.pendingHome.spec.ts
 lib/registry.persistence.spec.ts
 lib/registry.persistenceCost.spec.ts
 lib/registry.quarantine.spec.ts

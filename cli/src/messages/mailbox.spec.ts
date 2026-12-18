@@ -210,6 +210,47 @@ describe('Agent Messages\' mailbox', () => {
     }
   })
 
+  // The gate's own refusals (lib/hostMove/gate.ts `HoldRefusal`), said before a byte is written: the agent was changing
+  // host, or restarting, and takes no input now.
+  it.each(['held', 'stopped'])('waits for the agent when the gate refused its typed attempt (%s), and is delivered once', (reason) => {
+    const t = setup()
+    const delivery = t.accept()
+    const first = delivery.attempt!.id
+    t.event(first, 'rejected', reason)
+    expect(delivery).toMatchObject({ state: 'queued', tries: 1 })
+    expect(t.inbox.waiting('%3', delivery.key)).toBe(true)
+    // While it runs no engine nothing is typed. It comes back in another pane, with the same conversation.
+    t.setAgent({ pane: '%3', session: 's1', available: false })
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    expect(t.delivered).toHaveLength(1)
+    t.setAgent({ pane: '%4', session: 's1', available: true })
+    t.mailbox.pump()
+    expect(t.delivered).toHaveLength(2)
+    const second = delivery.attempt!.id
+    expect(second).not.toBe(first)
+    t.event(second, 'delivered')
+    expect(delivery).toMatchObject({ state: 'delivered', via: 'prompt', reason: undefined })
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    expect(t.delivered).toHaveLength(2)
+    expect(t.inbox.waiting('%4', delivery.key)).toBe(false)
+  })
+
+  it('a message the gate refused once still ends when its next attempt may have been typed', () => {
+    const t = setup()
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'rejected', 'stopped')
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    t.event(delivery.attempt!.id, 'rejected', 'paste_failed')
+    expect(delivery).toMatchObject({ state: 'delivered', reason: deliveryLine('PANE_UNCONFIRMED') })
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    expect(t.delivered).toHaveLength(2)
+    expect(t.inbox.waiting('%3', delivery.key)).toBe(false)
+  })
+
   it('puts each reason\'s code beside its words, which another computer words it by; a core\'s bare token has none (#5463)', () => {
     const t = setup()
     /** The last status it wrote: its state, words and code. */

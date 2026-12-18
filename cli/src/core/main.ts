@@ -59,6 +59,7 @@ import { enableOffThreadSqlite } from '../lib/sqliteThread.js'
 import type { AppSwarms } from '../cable/cableSession.js'
 import type { UnreadNotification } from '../lib/notificationRead.js'
 import { claudeHomeListed } from '../lib/claudeHomes.js'
+import { listedCodexHome } from '../lib/codexHomes.js'
 import { registry, projectDisplayName, validTranscriptPath, type RegisteredSession } from '../lib/registry.js'
 import { engineSessionTitle } from '../lib/sessionTitle.js'
 import { machineNames } from '../lib/machineNames.js'
@@ -193,6 +194,7 @@ import { createAgentForker } from './agents/fork.js'
 import { createPaneSwap } from './agents/swap.js'
 import { createAgentRetargeter } from './agents/retarget.js'
 import { createAgentRestarter } from './agents/restart.js'
+import { createHomeRestart } from './agents/restartHome.js'
 import { createHostMove, moveWaitingArgv } from './agents/hostMove.js'
 import { createAgentLifecycle, createPurgeRequest, createStopRequest } from './agents/lifecycle.js'
 import { createAgentLife } from './agentLife.js'
@@ -543,6 +545,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     console.warn(moveHeldLine(id))
   })
   let hostMover: HostMover | null = null
+  let homeRestart: ReturnType<typeof createHomeRestart> | undefined
   // Every removal of a row goes through here: its clocks go with it.
   const forgetRestartRevision = (agentId: string): void => { restartJobs.forget(agentId); hostQuiet.forget(agentId) }
   const restoreRevision = (agentId: string): number => restartJobs.revision(agentId)
@@ -585,9 +588,9 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     probeMaster: () => probeStagedMaster((done) => execFile(managedNodePath(), [SCRIPT_PATH, PROBE_COMMAND], { encoding: 'utf8', env: harnessdEnv() }, (error, stdout) => done(error, stdout))),
     handOff: () => { startMasterHere(); process.exit(0) },
     log: (line) => console.log(line), error: (line) => console.error(line),
-    // A move to another pty host that holds input: waited for, or its input written out, before the teardown closes the
-    // pty host connection the held keystrokes would be written through (lib/hostMove/mover.ts).
-    beforeTeardown: () => settleMovesForHandOver({ mover: hostMover, gate: moveGate, log: (line) => console.log(line) }),
+    // A move to another pty host, or a restart into another home, that holds input: waited for, or its input written out,
+    // before the teardown closes the pty host connection the held keystrokes would be written through (lib/hostMove/mover.ts).
+    beforeTeardown: () => settleMovesForHandOver({ mover: hostMover, restarts: homeRestart, gate: moveGate, log: (line) => console.log(line) }),
   })
 
   // Another daemon serves this data folder: leave before reading or writing anything of its — its
@@ -2031,6 +2034,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     runtimeProfiles,
     watcher,
     stopHeartbeat,
+    refuseHeld: (agentId) => moveGate.refuseQueued(agentId),
     input,
     deviceInput,
     ended: agentEnded,
@@ -3075,8 +3079,29 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.cleanupPreviewProvider = closeRequests.preview
   backend.closeProvider = closeRequests.close
 
-  // Restarting an agent in its own pane (core/agents/restart.ts).
+  // Restarting an agent in its own pane (core/agents/restart.ts), which hands a restart into another home of its engine
+  // over (core/agents/restartHome.ts).
+  homeRestart = createHomeRestart({
+    native: prepareNativeLaunch,
+    relaunchOverrides,
+    downgradedPermission,
+    liveBypassPermission,
+    syncProfileHome: (engine, folder) => (ports.connectors ?? CONNECTORS_OFF).syncProfileHome(engine, folder),
+    registry,
+    announceSession,
+    refreshGridAssignment: gridAssignments.refresh,
+    paneSwapDeps,
+    agentReconciler,
+    gate: moveGate,
+    idle: closing.idle,
+    inputUnderWay: (agentId) => inputs.underWay(agentId) || terminalStreams.writesUnderWay(agentId),
+    checkpoints: sessionCheckpoints,
+    attachSession: (session) => attachSession(session),
+    retainExitedSession,
+    startAgain: (agentId) => heldLaunches.startAgain(agentId),
+  })
   const restartAgent = createAgentRestarter({
+    homeRestart,
     native: prepareNativeLaunch,
     restartJobs,
     registry,
@@ -3192,7 +3217,8 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   // The requests that start an agent's process, and the receipts of those asked with a creationId
   // (core/agents/launches.ts). The orchestrator and the cable create and fork through the socket's slots.
   const launches = createLaunchRequests({
-    claudeHomeListed: (home) => claudeHomeListed(home, machineIdNow()),
+    claudeHomeListed,
+    listedCodexHome,
     receipts,
     createAgent: () => backend.onCreateAgent, forkAgent: () => backend.onForkAgent,
     prepareCreate: creator.prepare, prepareEngine: prepareNativeLaunch,

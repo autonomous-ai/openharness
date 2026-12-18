@@ -12,6 +12,7 @@ import { getCurrentTest } from 'vitest/suite'
 import { APP_BUNDLES } from './cable/hosts/hostDetect.js'
 import { observedTitle } from './cable/hosts/observedTitle.js'
 import { MAX_HINTS, MAX_TITLE, parseObservedHook } from './core/observedHook.js'
+import { createHomeAdopter } from './engines/kit/homeAdoption.js'
 import { ENGINES } from './engines/types.js'
 import { CLAUDE_STOP_FAILURE_KINDS } from './hookServer.js'
 import { HARNESS_OWNER_OPTION, HARNESS_SESSION_PREFIX, harnessPaneOwner, ownerCommand, paneOwnerFormat } from './lib/harnessSessionLabel.js'
@@ -2153,6 +2154,307 @@ syncBuiltinESMExports();\n`)
   }, hookCase(2))
 })
 
+// A core that stopped in the middle of a restart into another home left the row with no process and that home pending on
+// its launch (registry.beginHomeRestart). With the daemon down the engine's hook settles it, by the registry's own rule.
+describe('hook notify, a row with a home pending', () => {
+  type Engine = 'claude' | 'codex'
+  const ID = '019f8dae-e5f4-7c11-90d1-600854063b2c'
+  const homeOf = { claude: 'claudeHome', codex: 'codexHome' } as const
+
+  function world(engine: Engine) {
+    // Short enough for the daemon's socket beside its data.
+    const dir = realpathSync(shortHome())
+    const dataDir = join(dir, 'data'), registry = join(dataDir, 'registry.json')
+    mkdirSync(dataDir, { mode: 0o700 })
+    const home = (name: string) => join(dir, name)
+    /** The conversation's transcript in [from], written there. */
+    const transcript = (from: string, id = ID): string => {
+      const path = engine === 'claude' ? join(from, 'projects', 'demo', `${id}.jsonl`)
+        : join(from, 'sessions', '2026', '12', '18', `rollout-2026-12-18T10-00-00-${id}.jsonl`)
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, engine === 'claude' ? '{}\n' : `${JSON.stringify({ type: 'session_meta', payload: { id, cwd: '/tmp/demo', source: 'cli' } })}\n`)
+      return path
+    }
+    /** A link in [from] to [to]'s sessions, or to the part of them at [below]. */
+    const share = (from: string, to: string, ...below: string[]) => {
+      const folder = join(engine === 'claude' ? 'projects' : 'sessions', ...below)
+      mkdirSync(dirname(join(from, folder)), { recursive: true }); mkdirSync(join(to, folder), { recursive: true })
+      symlinkSync(join(to, folder), join(from, folder))
+    }
+    const row = (fields: Record<string, unknown>) => ({
+      schemaVersion: 2, active: true, agentId: 'agent-moved', sessionId: ID, boundAt: 1, engine, gateway: null, grid: null,
+      codexHome: null, claudeHome: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%7' }],
+      primaryRuntimeKey: 'tmux\u0000%7', tmuxPane: '%7', source: null, title: null, model: null, cliVersion: null,
+      processIdentity: null, registeredAt: 1, updatedAt: 1, touchedAt: 1, lastHookAt: 1, lastTranscriptAt: 1, resumeOnly: true, ...fields,
+    })
+    const save = (fields: Record<string, unknown>): string => {
+      const text = JSON.stringify([row(fields)])
+      writeLegacyStateFile(registry, text)
+      return text
+    }
+    /** A hook of the engine running in [from] (null: the machine's default, `default`), saying [path]. Claude Code's
+     *  command names the default's projects in every home the daemon refreshed; Codex's names the home it is in. */
+    const hook = (from: string | null, path: string, input: Record<string, unknown> = {}, opts: Partial<RunHookOpts> = {}) => runHook({
+      port: 9, tmuxPane: '%7', processEngine: engine, engine, dataDir,
+      claudeProjectsDir: join(home('default'), 'projects'), codexHome: from ?? home('default'),
+      env: { CODEX_HOME: engine === 'codex' ? from ?? '' : '' },
+      input: { hook_event_name: 'SessionStart', source: 'resume', session_id: ID, transcript_path: path, cwd: '/tmp/demo', ...input },
+      ...opts,
+    })
+    const text = () => readFileSync(registry, 'utf8')
+    return { dataDir, home, transcript, share, save, hook, text, rows: () => JSON.parse(text()) as Array<Record<string, unknown>> }
+  }
+  const launch = (home: string | null, transcriptPath: string) => ({
+    state: 'starting', nativeToken: '11111111-2222-4333-8444-555555555555', home: { home, transcriptPath },
+  })
+
+  it.each(['claude', 'codex'] as const)('%s from the new home: the same agent, its home and path together', async (engine) => {
+    const w = world(engine), next = w.home('b')
+    const was = w.transcript(w.home('default')), now = w.transcript(next)
+    // Adopted too, as a launch's Claude Code home is: still the home it names, not the machine's default.
+    createHomeAdopter(join(w.dataDir, 'engine-homes.json')).adopt({ claude: [next], codex: [next] })
+    w.save({ transcriptPath: was, launch: launch(next, now) })
+    await w.hook(next, now)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', sessionId: ID, [homeOf[engine]]: next, transcriptPath: now,
+      processIdentity: { pid: 7001 }, resumeOnly: true })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(1))
+
+  it.each(['claude', 'codex'] as const)('%s from the home it had: the pending one goes, and the row is as it was', async (engine) => {
+    const w = world(engine), own = w.home('a'), next = w.home('b')
+    const was = w.transcript(own), now = w.transcript(next)
+    w.save({ [homeOf[engine]]: own, transcriptPath: was, launch: launch(next, now) })
+    await w.hook(own, was)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: own, transcriptPath: was, processIdentity: { pid: 7001 } })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(1))
+
+  it.each(['claude', 'codex'] as const)('%s back in the machine\'s default: no home', async (engine) => {
+    const w = world(engine), own = w.home('b')
+    const was = w.transcript(own), now = w.transcript(w.home('default'))
+    w.save({ [homeOf[engine]]: own, transcriptPath: was, launch: launch(null, now) })
+    await w.hook(null, now)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: null, transcriptPath: now })
+  }, hookCase(1))
+
+  it.each(['claude', 'codex'] as const)('%s in a home that is neither: nothing changes', async (engine) => {
+    const w = world(engine), other = w.home('c')
+    const was = w.transcript(w.home('a')), now = w.transcript(w.home('b')), elsewhere = w.transcript(other)
+    const named = w.save({ [homeOf[engine]]: w.home('a'), transcriptPath: was, launch: launch(w.home('b'), now) })
+    await w.hook(other, elsewhere, {}, { claudeProjectsDir: join(other, 'projects') })
+    expect(w.text()).toBe(named)
+    // Nor is it the machine's default, which the daemon's own home and the adopted ones are.
+    const own = w.save({ transcriptPath: w.transcript(w.home('default')), launch: launch(w.home('b'), now) })
+    await w.hook(other, elsewhere)
+    expect(w.text()).toBe(own)
+  }, hookCase(2))
+
+  it.each([['claude', 'journal'], ['codex', 'journal'], ['claude', 'first file'], ['codex', 'first file']] as const)(
+    '%s in a home the person moved it to is in the machine\'s default, as the daemon\'s %s of adopted homes has it', async (engine, kept) => {
+      const w = world(engine), moved = w.home('moved'), file = join(w.dataDir, 'engine-homes.json')
+      const homes = { claude: [], codex: [], [engine]: [moved] }
+      if (kept === 'journal') createHomeAdopter(file).adopt(homes)
+      else writeFileSync(file, JSON.stringify(homes), { mode: 0o600 })
+      const was = w.transcript(moved)
+      w.save({ transcriptPath: was, launch: launch(w.home('b'), w.transcript(w.home('b'))) })
+      await w.hook(moved, was)
+      expect(w.rows()).toHaveLength(1)
+      expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', [homeOf[engine]]: null, transcriptPath: was })
+      expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+    }, hookCase(1))
+
+  it('a Codex hook whose own home is not the one its rollout is in changes nothing', async () => {
+    const w = world('codex'), own = w.home('a'), next = w.home('b'), now = w.transcript(next)
+    const before = w.save({ codexHome: own, transcriptPath: w.transcript(own), launch: launch(next, now) })
+    await w.hook(next, now, {}, { env: { CODEX_HOME: own } })
+    expect(w.text()).toBe(before)
+  }, hookCase(1))
+
+  // Codex names a rollout by its home's real path, while a row keeps the home as the person spelled it.
+  it('a home spelled through a link is the folder it leads to, the new one and the one the row has', async () => {
+    const w = world('codex'), own = w.home('a'), next = w.home('b')
+    const was = w.transcript(own), now = w.transcript(next)
+    const ownLink = w.home('link-a'), nextLink = w.home('link-b')
+    symlinkSync(own, ownLink); symlinkSync(next, nextLink)
+    const pending = { codexHome: ownLink, transcriptPath: was, launch: launch(nextLink, join(nextLink, now.slice(next.length + 1))) }
+    w.save(pending)
+    await w.hook(nextLink, now)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: nextLink, transcriptPath: now })
+    w.save(pending)
+    await w.hook(ownLink, was)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', codexHome: ownLink, transcriptPath: was })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(2))
+
+  it('a row whose process the daemon had found before it stopped is settled the same way', async () => {
+    const w = world('claude'), next = w.home('b'), now = w.transcript(next)
+    w.save({ transcriptPath: w.transcript(w.home('default')), launch: { ...launch(next, now), state: 'ready' },
+      processIdentity: { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' } })
+    await w.hook(next, now)
+    expect(w.rows()[0]).toMatchObject({ agentId: 'agent-moved', claudeHome: next, transcriptPath: now })
+    expect(w.rows()[0].launch).toEqual({ state: 'ready' })
+  }, hookCase(1))
+
+  it('a pending home no core wrote is a new agent as before', async () => {
+    const w = world('claude'), was = w.transcript(w.home('default'))
+    w.save({ transcriptPath: was, launch: launch('b', was) })
+    await w.hook(null, was)
+    expect(w.rows()).toHaveLength(1)
+    expect(w.rows()[0].agentId).not.toBe('agent-moved')
+  }, hookCase(1))
+
+  // One table of facts for both who settle a pending home: the hook on its own with the daemon down, and the registry, by
+  // the same hook, with it up.
+  describe('is settled the same with the daemon down and with it up', () => {
+    const OTHER = '019f8dae-e5f4-7c11-90d1-600854063b2e'
+    type World = ReturnType<typeof world>
+    /** The row's own home, the one pending, the one the engine runs in (null: the default, which Codex does not name),
+     *  the conversation and the path its hook says; and where that leaves the row, `'pending'` when nothing changes, with
+     *  the file it knows there when the path said is none. */
+    interface Facts { own: string | null; to: string | null; from: string | null; id?: string; path: string; leaves: string | null; known?: string }
+    /** [path] under a project, or a year, where nothing is. */
+    const elsewhere = (path: string) => path.replace(/\/(demo|2026)\//, '/elsewhere/')
+    const engines = ['claude', 'codex'] as const
+    const both = (what: string, facts: (w: World) => Facts) => engines.map((engine) => [what, engine, facts] as const)
+
+    /** What a hook settles of each row. */
+    const settled = (engine: Engine, rows: Array<Record<string, unknown>>) => rows.map((row) => ({ agentId: row.agentId, sessionId: row.sessionId,
+      home: row[homeOf[engine]] ?? null, transcriptPath: row.transcriptPath, pending: (row.launch as { home?: unknown } | undefined)?.home ?? null }))
+
+    /** The same hook to a daemon that is up: it finds the engine by its pane first, as discovery does. */
+    async function up(w: World, engine: Engine, { from, path, id = ID }: Facts) {
+      vi.stubEnv('ADAPTER_DATA_DIR', w.dataDir)
+      vi.stubEnv('CLAUDE_PROJECTS_DIR', join(w.home('default'), 'projects')); vi.stubEnv('CODEX_HOME', w.home('default'))
+      vi.resetModules()
+      onTestFinished(() => { vi.unstubAllEnvs(); vi.resetModules() })
+      const { registry } = await import('./lib/registry.js'), { startHookServer } = await import('./hookServer.js')
+      registry.load()
+      await registry.openProcessAgent({ engine, tmuxPane: '%7', cwd: '/tmp/demo',
+        processIdentity: { pid: 7001, executable: engine, startMarker: 'Mon Aug 10 10:00:01 2026' } })
+      const bound = vi.fn(), held = vi.fn(), log = vi.spyOn(console, 'log')
+      onTestFinished(() => { log.mockRestore() })
+      const port = 10, started = await startHookServer(0, { onRegistered: bound, onSessionEnd: () => {}, onAdmissionHeld: held },
+        { socketPath: socketPathIn(w.dataDir, localSocketName(port)) })
+      servers.push(started.server); pipeServers.push(() => started.localSocket!.close())
+      await w.hook(from, path, { session_id: id }, { port })
+      // The hook leaves before a slow daemon is done with it: bound, held or ignored, each is said.
+      await vi.waitFor(() => expect(bound.mock.calls.length + held.mock.calls.length
+        + log.mock.calls.filter(([line]) => /^\[hooks\] .* ignored/.test(String(line))).length).toBeGreaterThan(0), { timeout: 10_000 })
+      await registry.flush()
+      return settled(engine, w.rows())
+    }
+
+    it.each<readonly [string, Engine, (w: World) => Facts]>([
+      ...both('from the new home', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: w.home('b') })),
+      ...both('from the home it had', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') })),
+      ...both('from a home that is neither', (w) => ({ own: w.home('a'), to: w.home('b'), from: w.home('c'), path: w.transcript(w.home('c')), leaves: 'pending' })),
+      ...both('another conversation, from the new home', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('b'), id: OTHER, path: w.transcript(w.home('b'), OTHER), leaves: w.home('b') })),
+      ...both('another conversation, from the home it had', (w) => (
+        { own: null, to: w.home('b'), from: null, id: OTHER, path: w.transcript(w.home('default'), OTHER), leaves: null })),
+      ...both('another conversation, from a home that is neither', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('c'), id: OTHER, path: w.transcript(w.home('c'), OTHER), leaves: 'pending' })),
+      ...both('from the home it had, whose sessions the new home shares', (w) => {
+        w.share(w.home('b'), w.home('a'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') }
+      }),
+      ...both('from the default it had, whose sessions the new home shares', (w) => {
+        w.share(w.home('b'), w.home('default'))
+        return { own: null, to: w.home('b'), from: null, path: w.transcript(w.home('default')), leaves: null }
+      }),
+      ...both('from the new home, which shares the sessions of the home it had', (w) => {
+        w.share(w.home('b'), w.home('a'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: w.home('b') }
+      }),
+      // As Codex names it, by the home's real path.
+      ...both('from the home it had, named through a link, whose sessions the new home shares', (w) => {
+        w.share(w.home('b'), w.home('a')); symlinkSync(w.home('a'), w.home('link-a'))
+        return { own: w.home('link-a'), to: w.home('b'), from: w.home('link-a'), path: w.transcript(w.home('a')), leaves: w.home('link-a') }
+      }),
+      ['from the home it had, where one project is the new home\'s', 'claude', (w) => {
+        w.share(w.home('a'), w.home('b'), 'demo')
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: w.transcript(w.home('a')), leaves: w.home('a') }
+      }],
+      // A Codex home's sessions are its own: one whose year is another home's proves neither.
+      ['from the new home, where one year is the home\'s it had', 'codex', (w) => {
+        w.share(w.home('b'), w.home('a'), '2026')
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: w.transcript(w.home('b')), leaves: 'pending' }
+      }],
+      // Claude Code resumed from another folder says a path it never writes, under the project it stands in: it goes on in
+      // the file its row knows in that home.
+      ['from the new home, with a transcript that is not there', 'claude', (w) => {
+        const known = w.transcript(w.home('b'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: elsewhere(known), leaves: w.home('b'), known }
+      }],
+      ['from the home it had, with a transcript that is not there', 'claude', (w) => {
+        const known = w.transcript(w.home('a'))
+        return { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: elsewhere(known), leaves: w.home('a'), known }
+      }],
+      ['from the default it had, with a transcript that is not there', 'claude', (w) => {
+        const known = w.transcript(w.home('default'))
+        return { own: null, to: w.home('b'), from: null, path: elsewhere(known), leaves: null, known }
+      }],
+      ['another conversation, with a transcript that is not there', 'claude', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('b'), id: OTHER, path: elsewhere(w.transcript(w.home('b'), OTHER)), leaves: 'pending' })],
+      ['from a home that is neither, with a transcript that is not there', 'claude', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('c'), path: elsewhere(w.transcript(w.home('c'))), leaves: 'pending' })],
+      // A Codex names the file it writes, so one that is not there yet is waited for.
+      ['from the new home, with a transcript that is not there', 'codex', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('b'), path: elsewhere(w.transcript(w.home('b'))), leaves: 'pending' })],
+      ['from the home it had, with a transcript that is not there', 'codex', (w) => (
+        { own: w.home('a'), to: w.home('b'), from: w.home('a'), path: elsewhere(w.transcript(w.home('a'))), leaves: 'pending' })],
+      // The daemon's own CODEX_HOME, moved by its environment alone: Codex names it as it does any home.
+      ['from the default it had, which it names', 'codex', (w) => (
+        { own: null, to: w.home('b'), from: w.home('default'), path: w.transcript(w.home('default')), leaves: null })],
+      ['another conversation, from the default it had, which it names', 'codex', (w) => (
+        { own: null, to: w.home('b'), from: w.home('default'), id: OTHER, path: w.transcript(w.home('default'), OTHER), leaves: null })],
+      ['back in the default, which it names', 'codex', (w) => (
+        { own: w.home('a'), to: null, from: w.home('default'), path: w.transcript(w.home('default')), leaves: null })],
+      ['from the default it had, which it names and the new home is a link to', 'codex', (w) => {
+        mkdirSync(w.home('default')); symlinkSync(w.home('default'), w.home('b'))
+        return { own: null, to: w.home('b'), from: w.home('default'), path: w.transcript(w.home('default')), leaves: null }
+      }],
+      ['from a home that is neither, nor the default', 'codex', (w) => (
+        { own: null, to: w.home('b'), from: w.home('c'), path: w.transcript(w.home('c')), leaves: 'pending' })],
+    ])('%s: %s', async (_what, engine, facts) => {
+      const w = world(engine), { own, to, ...said } = facts(w), id = said.id ?? ID
+      const was = w.transcript(own ?? w.home('default')), pending = launch(to, w.transcript(to ?? w.home('default')))
+      const save = () => w.save({ [homeOf[engine]]: own, transcriptPath: was, launch: pending })
+      // Claude Code's homes are all ones the daemon knows.
+      createHomeAdopter(join(w.dataDir, 'engine-homes.json')).adopt({ claude: [own, to].filter((home) => home !== null), codex: [] })
+      save()
+      await w.hook(said.from, said.path, { session_id: id })
+      const down = settled(engine, w.rows())
+      save()
+      expect(await up(w, engine, { own, to, ...said })).toEqual(down)
+      expect(down).toEqual([said.leaves === 'pending'
+        ? { agentId: 'agent-moved', sessionId: ID, home: own, transcriptPath: was, pending: pending.home }
+        : { agentId: 'agent-moved', sessionId: id, home: said.leaves, transcriptPath: said.known ?? said.path, pending: null }])
+    }, hookCase(2))
+  })
+
+  it('a row with no pending home is written byte for byte as before', async () => {
+    const w = world('claude'), path = w.transcript(w.home('default'))
+    const found = { pid: 7001, executable: 'claude', startMarker: 'Mon Aug 10 10:00:01 2026' }
+    w.save({ transcriptPath: path, launch: { state: 'starting' }, processIdentity: found })
+    await w.hook(null, path)
+    expect(w.text().replace(/("(?:boundAt|updatedAt|touchedAt|lastHookAt)": )\d{13}\b/g, '$10')).toBe(JSON.stringify([{
+      schemaVersion: 2, active: true, agentId: 'agent-moved', sessionId: ID, boundAt: 0, engine: 'claude', gateway: null, grid: null,
+      codexHome: null, claudeHome: null, projectDir: 'demo', cwd: '/tmp/demo', runtimes: [{ backend: 'tmux', paneId: '%7' }],
+      primaryRuntimeKey: 'tmux\u0000%7', tmuxPane: '%7', source: 'resume', title: null, model: null, cliVersion: null,
+      // On Linux the hook also keeps the process's start in ticks, read from /proc.
+      processIdentity: { ...found, ...(process.platform === 'linux' ? { startTicks: 12345 } : {}) },
+      registeredAt: 1, updatedAt: 0, touchedAt: 0, lastHookAt: 0, lastTranscriptAt: 1, resumeOnly: true,
+      transcriptPath: path, launch: { state: 'ready' }, hermesHome: null,
+    }], null, 2))
+  }, hookCase(1))
+})
+
 describe('hook notify Grok lifecycle', () => {
   it('resolves updates.jsonl, registers lifecycle events, and uses only StopFailure as a close fallback', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'adapter-hook-grok-'))
@@ -2774,6 +3076,18 @@ describe('the hook\'s Harness folder override, with Windows paths', () => {
       .toEqual(['C:\\Users\\me\\data', 'C:\\data', 'C:\\Users\\me\\data', 'D:\\data', 'D:\\data\\', ''])
   })
 })
+
+// The hook keeps its own copy of the registry's check, and each runs here from its text, as homePath above does.
+it.each([['the hook', HOOK], ['the registry', fileURLToPath(new URL('./lib/registry.ts', import.meta.url))]])(
+  'a file is within a folder on its own drive alone, with Windows paths: %s', (_whose, file) => {
+    const source = /^function isWithin\([^]*?\n\}$/m.exec(readFileSync(file, 'utf8'))?.[0].replace(/: (string|boolean)\b/g, '')
+    if (!source) throw new Error('no isWithin')
+    const isWithin = runInNewContext(`(${source})`, { ...win32 }) as (root: string, file: string) => boolean
+    const root = 'C:\\Users\\me\\.claude\\projects'
+    expect([root, `${root}\\-w\\a.jsonl`, 'c:\\users\\me\\.claude\\projects\\-w\\a.jsonl'].map(path => isWithin(root, path))).toEqual([true, true, true])
+    expect(['D:\\Users\\me\\.claude\\projects\\-w\\a.jsonl', '\\\\host\\share\\a.jsonl', 'C:\\Users\\me\\.claude\\a.jsonl'].map(path => isWithin(root, path)))
+      .toEqual([false, false, false])
+  })
 
 describe('hook notify in a Harness pty host pane (Windows)', () => {
   const sessionStart = () => {

@@ -874,6 +874,23 @@ describe('binding a running process to its session', () => {
       expect(findResumedTranscript).toHaveBeenCalledWith('codex', 'codex-resumed', { codexHome: undefined })
     })
 
+    // The home a conversation left keeps its copy, under the same id.
+    it('with a copy in two homes, binds the one in the home its row names, and neither when the row names none', async () => {
+      vi.mocked(findResumedTranscript).mockImplementation(async (_engine, _id, options) => {
+        if (!options?.claudeHome) throw new IdentityReadUnavailable('more than one transcript matches the resumed conversation')
+        return `${options.claudeHome}/projects/-work/moved.jsonl`
+      })
+      const run = setup(), unknown = agent({ sessionId: '', claudeHome: null })
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(unknown)
+      await run.binding.bindObservedAgent(observed({ resumeSessionId: 'moved' }))
+      expect(run.deps.registry.register).not.toHaveBeenCalled()
+      expect(unknown).toMatchObject({ sessionId: '', identityHold: expect.stringContaining('more than one transcript') })
+      vi.mocked(run.deps.registry.byProcess).mockReturnValue(agent({ sessionId: '', claudeHome: '/b' }))
+      await run.binding.bindObservedAgent(observed({ resumeSessionId: 'moved' }))
+      expect(run.deps.registry.register).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ sessionId: 'moved', transcriptPath: '/b/projects/-work/moved.jsonl' }), expect.anything())
+    })
+
     it('binds and follows Copilot resume while the optional loader cannot answer', async () => {
       const run = setup()
       vi.mocked(run.deps.registry.byProcess).mockReturnValue(agent({ sessionId: '' }))

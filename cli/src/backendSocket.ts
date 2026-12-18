@@ -270,8 +270,9 @@ export class BackendSocket {
     Promise<{ ok: true } | { ok: false; error: string; detail?: string }>) | null = null
   /** The requests that start an agent's process, answered through their last argument: `agent_create`,
    *  `agent_create_status`, `agent_resume` and `agent_restart`, and `agent_fork` (cli.ts binds
-   *  core/agents/launches.ts). Null answers UNSUPPORTED_ON_REMOTE, or UNSUPPORTED for a status. */
-  createProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'owner' | 'guest'>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
+   *  core/agents/launches.ts). Null answers UNSUPPORTED_ON_REMOTE, or UNSUPPORTED for a status. A create's
+   *  `asker.ownerApp` is `restartProvider`'s: only the owner's own app may name a Codex home this machine does not list. */
+  createProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'owner' | 'guest'> & { ownerApp: boolean }, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
   createStatusProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
   cancelCreateProvider: ((payload: Record<string, unknown>, asker: Pick<Asker, 'local' | 'guest'>, reply: (result: Record<string, unknown>) => void) => Promise<void>) | null = null
   /** `asker.ownerApp`: the request is from the machine owner's own app (the Desktop, a paired app or browser), not a
@@ -1041,6 +1042,8 @@ export class BackendSocket {
     // Who may act as this machine's owner: a process here, or the owner's own paired app or browser, whose
     // session the gateway says is a `web` one. A device, an observer or a guest may not.
     const owner = local || (role === 'web' && guest === undefined)
+    // The owner's own app: a window, a paired app or browser, not a tool on this machine (an agent's own CLI).
+    const ownerApp = owner && !this.toolClients.has(connId)
     const lifecycleTarget = (frame.payload as { agentId?: unknown } | undefined)?.agentId
     if (typeof lifecycleTarget === 'string' && this.purgeAgentService?.busy(lifecycleTarget)
       && ['agent_close', 'agent_delete', 'agent_resume', 'agent_restart', 'agent_retarget', 'agent_update'].includes(type)) {
@@ -1246,7 +1249,7 @@ export class BackendSocket {
 
         // A new agent (core/agents/launches.ts, bound by cli.ts).
         case 'agent_create':
-          if (this.createProvider) await this.createProvider(payload, asker, answer)
+          if (this.createProvider) await this.createProvider(payload, { ...asker, ownerApp }, answer)
           else answer({ error: 'UNSUPPORTED_ON_REMOTE' })
           return
 
@@ -1351,7 +1354,7 @@ export class BackendSocket {
         // A saved conversation resumed, or a live process relaunched in its pane (core/agents/launches.ts).
         case 'agent_resume':
         case 'agent_restart':
-          if (this.restartProvider) await this.restartProvider(type, payload, answer, { ownerApp: owner && !this.toolClients.has(connId) })
+          if (this.restartProvider) await this.restartProvider(type, payload, answer, { ownerApp })
           else answer({ error: 'UNSUPPORTED_ON_REMOTE' })
           return
 

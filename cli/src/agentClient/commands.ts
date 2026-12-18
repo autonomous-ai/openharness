@@ -762,7 +762,7 @@ async function programReply(s: Setup, o: Opened, t: ProgramTarget, text: string,
   }
   const reason = typeof reply.reason === 'string' ? reply.reason : String(reply.state)
   if (reply.state === 'rejected') {
-    if (/^(agent_gone|runtime_gone)/.test(reason)) return programFailure(s, json, 'NOT_RUNNING', `${name} is no longer running (${reason}). Run harness ensure.`, EXIT.stopped, { reason })
+    if (/^(agent_gone|runtime_gone|stopped)/.test(reason)) return programFailure(s, json, 'NOT_RUNNING', `${name} is no longer running (${reason}). Run harness ensure.`, EXIT.stopped, { reason })
     // Enter held back, or a paste that failed partway: the words may be in its box. Followed, not sent again.
     if (/^(enter_withheld|paste_failed)/.test(reason)) return unconfirmed(inputId, reason)
     return programFailure(s, json, 'ENGINE_NOT_READY', `${name} did not take the words (${reason}). Nothing was taken; try again.`, EXIT.refused, { reason })

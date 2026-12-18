@@ -314,7 +314,7 @@ it('keeps every refusal core/agents can answer named: in a fixed kind, or in the
   const codes = new Set<string>()
   for (const name of readdirSync(root)) {
     if (!name.endsWith('.ts') || name.endsWith('.spec.ts')) continue
-    for (const match of readFileSync(join(root, name), 'utf8').matchAll(/error: '([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1])
+    for (const match of readFileSync(join(root, name), 'utf8').matchAll(/(?:error: |\brefuse\()'([A-Z][A-Z0-9_]*)'/g)) codes.add(match[1])
   }
   // These helpers answer through core/agents too. Scanning only that directory missed Windows' new
   // refusal and every Git worktree refusal (five unlisted launch failures on 2026-10-21).

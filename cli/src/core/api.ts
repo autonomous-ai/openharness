@@ -26,6 +26,7 @@ import type { AutonomousDeviceAgent, AutonomousDeviceDelivery } from '../lib/aut
 import type { StoreAgent } from '../lib/autonomous-device/store.js'
 import type { DshLaunchAnswer, DshLaunchRequest, DshMaterializeAnswer, DshMaterializeRequest } from '../dsh/launchWire.js'
 import type { AgentDshContext } from '../lib/agentFrame.js'
+import type { TranscriptHome } from '../lib/sessionRepair.js'
 import type { GridAccess } from '../lib/gridAttach.js'
 import type { createHarnessResourcesReader } from '../lib/harnessResources.js'
 import type { createHarnessStorageReader } from '../lib/harnessTelemetry.js'
@@ -114,7 +115,7 @@ export interface ConversationReads {
   recaps(sessionId: string, n: number): Promise<string[]>
   /** The core verifies process birth, ownership and deletion; discovery never binds the agent. */
   discover(agentId: string): Promise<{ engine: AgentEngine; sessionId: string; transcriptPath: string | null } | null>
-  findTranscript(engine: AgentEngine, sessionId: string, options: { codexHome?: string }): Promise<string | null>
+  findTranscript(engine: AgentEngine, sessionId: string, options: TranscriptHome): Promise<string | null>
   transcriptOk(engine: AgentEngine, path: string, codexHome: string | null): Promise<boolean>
 }
 

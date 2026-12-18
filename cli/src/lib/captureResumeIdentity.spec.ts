@@ -80,7 +80,20 @@ it.each([null, '/stale'])('repairs a known id with missing or invalid path %s', 
   vi.mocked(savedTranscriptEvidence).mockImplementation((_engine, _id, path) => ({ path: path === '/found' ? path : null, fileKey: 'fixture', verify: vi.fn() }))
   vi.mocked(findResumedTranscript).mockResolvedValue('/found')
   expect(await captureResumeIdentity(row)).toMatchObject({ sessionId: 'known', transcriptPath: '/found' })
-  expect(findResumedTranscript).toHaveBeenCalledWith('claude', 'known', { codexHome: '/profile' })
+  // The path it had says which home the conversation was in, for a row that names none.
+  expect(findResumedTranscript).toHaveBeenCalledWith('claude', 'known', { codexHome: '/profile', transcriptPath: transcriptPath ?? undefined })
+})
+// The home the conversation left keeps its copy, under the same id.
+it.each(['known id', 'explicit resume'])('at a Stop, finds the copy in the home its row names: %s', async evidence => {
+  Object.assign(row, { claudeHome: '/b', sessionId: evidence === 'known id' ? 'moved' : '', transcriptPath: null })
+  vi.mocked(resumeSessionId).mockReturnValue('moved')
+  vi.mocked(findResumedTranscript).mockImplementation(async (_engine, id, options) => {
+    if (!options?.claudeHome) throw new IdentityReadUnavailable('more than one transcript matches the resumed conversation')
+    return `${options.claudeHome}/projects/-work/${id}.jsonl`
+  })
+  expect(await captureResumeIdentity(row)).toMatchObject({ sessionId: 'moved', transcriptPath: '/b/projects/-work/moved.jsonl' })
+  row.claudeHome = null
+  await expect(captureResumeIdentity(row)).rejects.toMatchObject({ code: 'IDENTITY_UNAVAILABLE' })
 })
 it.each([null, '/unsafe'])('holds the known id when its file is unavailable: %s', async path => {
   row.sessionId = 'known'; vi.mocked(findResumedTranscript).mockResolvedValue(path)

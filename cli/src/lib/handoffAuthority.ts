@@ -32,6 +32,13 @@ export function handoffSessionFact(session: RegisteredSession): HandoffSessionFa
   ])) }
 }
 
+/** The rows whose home can hold the conversation [sessionId] that [fork] took from [parent], the likeliest first: the
+ *  parent's while it is still on it. A parent that has gone on to another may have carried that one into another home: the
+ *  fork's names the one the parent had when it was made. */
+export function forkHolders(sessionId: string, parent: RegisteredSession, fork: RegisteredSession): RegisteredSession[] {
+  return parent.sessionId === sessionId ? [parent] : [fork, parent]
+}
+
 export const nativeContentVersion = (info: BigIntStats): string =>
   `${info.dev}:${info.ino}:${info.mode}:${info.uid}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
 export type HandoffIntent = { agentId: string; changeId: string; targetEngine: string }

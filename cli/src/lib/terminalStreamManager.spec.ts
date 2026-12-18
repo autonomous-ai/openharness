@@ -1900,6 +1900,40 @@ describe('TerminalStreamManager', () => {
     })
   })
 
+  // What a restart into another home asks as its hold begins: the gate counts only what comes after that.
+  describe('a stream\'s writes under way', () => {
+    const frame = (kind: TerminalBinaryKind, streamId: string, seq: number, bytes: Uint8Array) =>
+      manager.handleBinary('web-1', { kind, streamId, seq, bytes, compressed: false })
+    const upload = async (streamId: string, payload: Record<string, unknown>, kind: TerminalBinaryKind) => {
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, totalBytes: 1, ...payload })
+      await frame(kind, streamId, 0, Uint8Array.of(0x89))
+    }
+    it.each<[string, number, (streamId: string) => Promise<unknown>]>([
+      ['two keystrokes are', 2, async (id) => { await frame(TerminalBinaryKind.input, id, 0, Buffer.from('a')); await frame(TerminalBinaryKind.input, id, 1, Buffer.from('b')) }],
+      ['a paste is', 1, (id) => frame(TerminalBinaryKind.paste, id, 0, Buffer.from('P'))],
+      ['an image is, while it is saved too,', 1, (id) => upload(id, { uploadKind: 'image' }, TerminalBinaryKind.imagePaste)],
+      ['a file is', 1, (id) => upload(id, { uploadKind: 'file', filename: 'a.txt' }, TerminalBinaryKind.pasteFile)],
+      ['a scroll is', 1, (id) => manager.handleFrame('web-1', 'terminal_scroll', { streamId: id, direction: 'up', lines: 3 })],
+    ])('%s counted until the pane has all of it, its stream closed or not', async (_what, writes, write) => {
+      await manager.handleFrame('web-1', 'terminal_open', { requestId: 'open', protocolVersion: 3, agentId: 'agent-1', cols: 100, rows: 30 })
+      const streamId = String(sent.findLast((f) => f.type === 'terminal_ready')!.payload.streamId)
+      const landing: Array<() => void> = []
+      const lands = <T>(result: T) => () => new Promise<T>((resolve) => { landing.push(() => resolve(result)) })
+      vi.mocked(writePasteImageFile).mockImplementationOnce(lands('/fake/paste-images/a.png'))
+      Object.assign(stream, { writeRaw: lands(TERMINAL_ACTION_SUCCEEDED), pasteRaw: lands(TERMINAL_ACTION_SUCCEEDED), scroll: lands(TERMINAL_ACTION_SUCCEEDED) })
+      expect(manager.writesUnderWay('agent-1')).toBe(false)
+      const written = write(streamId)
+      await vi.waitFor(() => expect(landing).toHaveLength(writes))
+      expect([manager.writesUnderWay('agent-1'), manager.writesUnderWay('agent-2')]).toEqual([true, false])
+      await manager.closeConnection('web-1')
+      while (landing.length > 1) landing.shift()!()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(manager.writesUnderWay('agent-1')).toBe(true)
+      await vi.waitFor(() => { for (const land of landing.splice(0)) land(); expect(manager.writesUnderWay('agent-1')).toBe(false) })
+      await written
+    })
+  })
+
   describe('while an agent changes host', () => {
     const oldPane = { backend: 'ptyhost' as const, instance: 'p2', paneId: '%1' }
     const newPane = { backend: 'ptyhost' as const, instance: 'p2-0.5.0', paneId: '%7' }
@@ -1994,6 +2028,51 @@ describe('TerminalStreamManager', () => {
       expect(opens[0].stream.order).toEqual([])
       expect(rawWrites).toEqual([])
       expect(sent.filter(frame => frame.type === 'terminal_error')).toHaveLength(4)
+    })
+
+    it.each([
+      ['nothing started again', 'Not sent: this harness is not running.'],
+      ['an uncertain move', 'This harness is held until the daemon restarts.'],
+    ])('every write held through %s is told, in order, with the words for it', async (name, message) => {
+      await openFrame('web-1')
+      const streamId = readyFor('web-1')
+      gate.hold('agent-1')
+      const png = Uint8Array.of(0x89, 0x50, 0x4e, 0x47)
+      await input('web-1', streamId, 0, 'a')
+      await paste('web-1', streamId, 'P')
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, uploadKind: 'image', totalBytes: png.length })
+      await manager.handleBinary('web-1', { kind: TerminalBinaryKind.imagePaste, streamId, seq: 0, compressed: false, bytes: png })
+      await manager.handleFrame('web-1', 'terminal_scroll', { streamId, direction: 'up', lines: 3 })
+      await (name === 'an uncertain move' ? gate.refuse('agent-1') : gate.refuseQueued('agent-1'))
+      expect(sent.filter((f) => f.type === 'terminal_error').map((f) => f.payload)).toEqual([
+        expect.objectContaining({ streamId, code: 'TERMINAL_INPUT_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_FAILED', message }),
+        expect.objectContaining({ streamId, code: 'TERMINAL_SCROLL_FAILED', message }),
+      ])
+      expect(opens[0].stream.order).toEqual([])
+      // Not held any more: the next keystroke goes through.
+      await input('web-1', streamId, 1, 'b')
+      expect(opens[0].stream.order).toEqual(['raw:b'])
+    })
+
+    it('an image being saved as its agent is refused is told so, and never reaches the pane', async () => {
+      await openFrame('web-1')
+      const streamId = readyFor('web-1')
+      let save!: (path: string) => void
+      vi.mocked(writePasteImageFile).mockImplementationOnce(() => new Promise((resolve) => { save = resolve }))
+      gate.hold('agent-1')
+      await manager.handleFrame('web-1', 'terminal_chunked_upload_begin', { streamId, uploadKind: 'image', totalBytes: 1 })
+      await manager.handleBinary('web-1', { kind: TerminalBinaryKind.imagePaste, streamId, seq: 0, compressed: false, bytes: Uint8Array.of(0x89) })
+      const draining = gate.release('agent-1')
+      const refusing = gate.refuse('agent-1')
+      save('/fake/paste-images/late.png')
+      await Promise.all([draining, refusing])
+      expect(sent.filter((f) => f.type === 'terminal_error').map((f) => f.payload)).toEqual([
+        expect.objectContaining({ streamId, code: 'TERMINAL_PASTE_IMAGE_FAILED', message: 'This harness is held until the daemon restarts.' }),
+      ])
+      expect(writeImageToOsClipboard).not.toHaveBeenCalled()
+      expect(opens[0].stream.order).toEqual([])
     })
 
     it('held input whose stream closed during the move still reaches the row\'s pane', async () => {

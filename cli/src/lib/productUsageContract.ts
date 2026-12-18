@@ -180,6 +180,8 @@ export const LAUNCH_ERROR_CODES = [
   'restart_failed', 'restart_unsupported_backend', 'retarget_unsupported_backend', 'fork_on_grid_unsupported',
   'fork_unsupported', 'no_active_process', 'opencode_sqlite_missing', 'unavailable', 'missing_name', 'missing_update',
   'invalid_close_request', 'invalid_delete_request', 'close_failed', 'delete_failed',
+  // A restart into another home of its engine (core/agents/restartHome.ts, launches.ts).
+  'invalid_home', 'home_unsupported', 'conversation_not_copied', 'session_not_idle',
   // A Stop (`agent_delete`) the machine could not confirm, or whose harness changed while it saved
   // (lib/stopAgentService.ts): 3 of the phone's 4 stops on 2026-10-19 were refused as `other`, the kind it falls under.
   'stop_unconfirmed',

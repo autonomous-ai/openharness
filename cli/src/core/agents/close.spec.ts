@@ -209,6 +209,42 @@ describe('closing agents no window shows', () => {
     })
   })
 
+  describe('the same idle check, for one more caller', () => {
+    const composer = (text: string) => `${'─'.repeat(60)}\n❯ ${text}\n${'─'.repeat(60)}\n  ? for shortcuts`
+
+    it.each<[string, string, Partial<ClosingDeps>]>([
+      ['idle', composer(''), {}],
+      ['working', composer(''), { sessionTurnState: vi.fn(() => true) }],
+      ['needs_input', composer(''), { openQuestions: { has: vi.fn(() => true) } }],
+      ['draft', composer('half a thought'), {}],
+    ])('answers %s as agent_close with mode inspect does', async (activity, screen, over) => {
+      // The real rule, once for each of the two reads.
+      const { inspectCloseActivity: real } = await vi.importActual<typeof import('../../lib/closeAgentService.js')>('../../lib/closeAgentService.js')
+      vi.mocked(inspectCloseActivity).mockImplementationOnce(real).mockImplementationOnce(real)
+      const session = row({ runtimes: [] })
+      const registry = { byAgent: vi.fn(() => session), list: vi.fn(() => []) } as unknown as ClosingDeps['registry']
+      const { closing } = setup({ registry, captureTerminal: vi.fn(async () => screen), ...over })
+      expect(await closing.closeAgentService.request({ agentId: 'a1', sessionId: 's1', createdAt: new Date(0).toISOString(), mode: 'inspect' }))
+        .toEqual({ activity })
+      expect(await closing.idle.activity(session)).toEqual({ activity, dialog: null })
+    })
+
+    it('is current until a turn begins', () => {
+      let turnOpen = false
+      const { closing } = setup({ sessionTurnState: vi.fn(() => turnOpen) })
+      expect(closing.idle.current(row())).toBe(true)
+      turnOpen = true
+      expect(closing.idle.current(row())).toBe(false)
+    })
+
+    it('counts the background commands, and says null when they cannot be known', async () => {
+      const count = (backgroundCommands?: ClosingDeps['backgroundCommands']) => setup({ backgroundCommands }).closing.idle.backgroundCommands(row())
+      expect(await count(async () => 2)).toBe(2)
+      expect(await count(async () => { throw new Error('unreadable') })).toBeNull()
+      expect(await count()).toBeNull()
+    })
+  })
+
   describe('whether the engine\'s own store holds nothing a resume would bring back', () => {
     // The fixtures' store: one user row, under the key `agent:main:plain`.
     const fixtures = join(import.meta.dirname, '..', '..', 'engines', 'openclaw', '__fixtures__')

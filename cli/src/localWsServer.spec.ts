@@ -138,7 +138,7 @@ describe('local CLI WebSocket', () => {
       ws.send(JSON.stringify({ type: 'machine_select', payload: { machineId, localProtocolVersion: 1, ...(tool ? { tool } : {}) } }))
       const frame = await connected
       expect(frame.type).toBe('connected')
-      if (tool) expect(frame.payload).toMatchObject({ features: ['openclaw-local', 'dial-watch'] })
+      if (tool) expect(frame.payload).toMatchObject({ features: ['openclaw-local', 'dial-watch', 'restart-home'] })
       else expect(frame.payload).not.toHaveProperty('features')
       ws.close()
       await local!.close()

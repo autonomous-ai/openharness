@@ -289,6 +289,9 @@ export interface EngineLaunch {
   /** How a new session is launched with a model and effort of its own, for this session only. */
   modelArgs?: ModelArgsContract
   forkArgs: { lead: string[]; after?: string[] }
+  /** Variables of the engine's every run in a pane Harness starts, over the person's own, and its process's alone: the
+   *  shell the pane becomes has the person's values again, or none (kit/launchStartup.ts). */
+  runEnvironment?: Readonly<Record<string, string>>
   instructionFiles: readonly string[]
   contextArgs?: ContextArgsTemplate
   envArgs?: EnvArgsTemplate

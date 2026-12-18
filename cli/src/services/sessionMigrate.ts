@@ -133,7 +133,8 @@ async function migrate(deps: MigrateDeps, agentId: string, target: MigrateEngine
   const vouched = async (path: string | null | undefined) => !!path && !isSubagentTranscript(path) && await reads.transcriptOk(from, path, home)
   let path = await vouched(session.transcriptPath) ? session.transcriptPath : null
   if (!path) {
-    const found = await reads.findTranscript(from, session.sessionId, home ? { codexHome: home } : {})
+    const found = await reads.findTranscript(from, session.sessionId,
+      { codexHome: home ?? undefined, claudeHome: session.claudeHome, transcriptPath: session.transcriptPath })
     tick()
     if (await vouched(found)) path = found
   }
