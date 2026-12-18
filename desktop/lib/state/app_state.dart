@@ -16204,6 +16204,11 @@ class AppNotifier extends ChangeNotifier {
     return null;
   }
 
+  /// Retry on a failed clone tile: a new start with the same choices, in
+  /// the same tile.
+  void retryClonePane(int paneId) =>
+      _cloneFollows[paneId]?.retry(_newCreationId());
+
   void _followClone(TerminalPane pane) {
     final follow = ClonePaneFollow(
       clone: pane.clone!,

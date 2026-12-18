@@ -2335,6 +2335,28 @@ class _PaneContent extends StatelessWidget {
                   progress: follow?.progress,
                   supportsCancel: follow?.supportsCancel ?? false,
                   onCancel: follow?.cancelling == true ? null : close,
+                  onRetry: () => notifier.retryClonePane(pane.id),
+                  // New Harness on the same machine and choices, for a folder
+                  // that is there already; the tile it replaces goes.
+                  onChooseFolder: () {
+                    final prompt = clone.choices['prompt'];
+                    unawaited(
+                      showNewAgentDialog(
+                        context,
+                        notifier,
+                        clone.machineId,
+                        source: 'clone_pane',
+                        initialEngine:
+                            clone.choices['dsh'] as String? ?? clone.engine,
+                        initialPrompt: prompt is String ? prompt : null,
+                        chooseFolder: true,
+                        swarmId: swarmId,
+                        split: clone.split,
+                        placement: clone.placement,
+                      ),
+                    );
+                    unawaited(notifier.closePane(pane.id, swarmId: swarmId));
+                  },
                   failure: failure == null
                       ? null
                       : cloneFailureLine(

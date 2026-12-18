@@ -83,6 +83,10 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
   /// The workspace's chrome, for a caller above its [WorkspaceChromeScope]
   /// (the workspace itself); others' is read from [context].
   WorkspaceChrome? chrome,
+
+  /// Open on Existing folder with none chosen yet: a clone tile's Choose
+  /// folder, for the folder that the clone could not make.
+  bool chooseFolder = false,
 }) {
   if (initialDraft != null) {
     machineId = initialDraft.machineId;
@@ -132,6 +136,7 @@ Future<NewAgentDialogResult?> showNewAgentDialog(
         initialEngineProbe: initialEngineProbe,
         offerFindExisting: offerFindExisting,
         offerBackToSearch: offerBackToSearch,
+        chooseFolder: chooseFolder,
       );
       final scoped = chrome == null
           ? dialog
@@ -179,7 +184,11 @@ class _NewAgentDialog extends StatefulWidget {
     required this.offerBackToSearch,
     this.initialEngine,
     this.initialPrompt,
+    this.chooseFolder = false,
   });
+
+  /// Open on Existing folder with none chosen yet ([showNewAgentDialog]).
+  final bool chooseFolder;
 
   /// An engine or harness to open on, chosen elsewhere (the store); null lets
   /// the remembered or first installed engine win.
@@ -235,7 +244,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
   late _FolderSource _folderSource =
       widget.initialProjectFolder?.repository != null
       ? _FolderSource.remote
-      : widget.initialFolder == null
+      : widget.initialFolder == null && !widget.chooseFolder
       ? _FolderSource.newProject
       : _FolderSource.local;
   String? _preparedFolder;
@@ -1524,6 +1533,7 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
               notifier: widget.notifier,
               machineId: _machineId,
               initialFolder: _folder,
+              chooseFolder: _folderSource == _FolderSource.local,
               initialProject: _repository != null
                   ? ProjectFolderRequest.remote(_repository!)
                   : _projectName != null

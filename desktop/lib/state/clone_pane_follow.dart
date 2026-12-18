@@ -64,6 +64,22 @@ class ClonePaneFollow extends ChangeNotifier {
 
   void start() => unawaited(_create(_epoch));
 
+  /// Starts again after a failure, in the same tile: a new start
+  /// ([creationId]) with the same choices.
+  void retry(String creationId) {
+    _end();
+    clone
+      ..creationId = creationId
+      ..attempt += 1;
+    failure = null;
+    progress = null;
+    supportsCancel = true;
+    _revision = null;
+    _cancelling = false;
+    notifyListeners();
+    start();
+  }
+
   /// Whether a Cancel was sent and the start has not ended yet.
   bool get cancelling => _cancelling;
   bool _cancelling = false;
