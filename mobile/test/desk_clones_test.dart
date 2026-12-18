@@ -54,8 +54,8 @@ void main() {
     ]);
   });
 
-  test('clone.add once, moved by its add; clone.remove; a full tab takes '
-      'no clone', () {
+  test('clone.add once; clone.move; clone.remove, which a later move does '
+      'not undo; a full tab takes no clone', () {
     var tabs = applyDeskOps(
       [
         _tab(['a']),
@@ -65,6 +65,15 @@ void main() {
         {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
       ],
     );
+    expect(tabs.single.clones, [_clone(_c1, 1)]);
+    final move = {
+      'op': 'clone.move',
+      'tabId': 't',
+      'machineId': 'm',
+      'creationId': _c1,
+      'index': 0,
+    };
+    tabs = applyDeskOps(tabs, [move]);
     expect(tabs.single.clones, [_clone(_c1, 0)]);
     tabs = applyDeskOps(tabs, [
       {'op': 'clone.remove', 'tabId': 't', 'machineId': 'm', 'creationId': _c1},
@@ -72,6 +81,7 @@ void main() {
     ]);
     expect(tabs.single.clones, isEmpty);
     expect(tabs.single.panes.map((p) => p.agentId), ['a', 'big']);
+    expect(applyDeskOps(tabs, [move]).single.clones, isEmpty);
     final full = _tab(
       [for (var i = 0; i < deskMaxPanes - 1; i++) 'a$i'],
       [_clone(_c1, 0)],

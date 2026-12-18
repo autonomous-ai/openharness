@@ -152,7 +152,13 @@ void main() {
           ],
         ),
         [
-          {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
+          {
+            'op': 'clone.move',
+            'tabId': 't',
+            'machineId': 'm',
+            'creationId': _c1,
+            'index': 0,
+          },
         ],
       );
       expect(
@@ -168,6 +174,32 @@ void main() {
       );
     });
 
+    test('a clone moves only when the order of the tiles changes: an agent '
+        'that left before it changes its number alone', () {
+      expect(
+        deskDiff(
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab([], [_clone(_c1, 0)]),
+          ],
+        ).map((op) => op['op']),
+        ['pane.remove'],
+      );
+      expect(
+        deskDiff(
+          [
+            _tab(['a'], [_clone(_c1, 1)]),
+          ],
+          [
+            _tab(['new', 'a'], [_clone(_c1, 2)]),
+          ],
+        ).map((op) => op['op']),
+        ['pane.add', 'clone.move'],
+      );
+    });
+
     test('a new tab with a clone creates it with its clone', () {
       final ops = deskDiff([], [
         _tab([], [_clone(_c1, 0)]),
@@ -177,7 +209,8 @@ void main() {
   });
 
   group('applyDeskOps, as the backend', () {
-    test('adds a clone once, moves it by its add, removes it', () {
+    test('adds a clone once, moves it, removes it; a move after that '
+        'brings nothing back', () {
       var tabs = applyDeskOps(
         [
           _tab(['a']),
@@ -191,6 +224,15 @@ void main() {
       tabs = applyDeskOps(tabs, [
         {'op': 'clone.add', 'tabId': 't', ..._clone(_c1, 0).toJson()},
       ]);
+      expect(tabs.single.clones, [_clone(_c1, 1)]);
+      final move = {
+        'op': 'clone.move',
+        'tabId': 't',
+        'machineId': 'm',
+        'creationId': _c1,
+        'index': 0,
+      };
+      tabs = applyDeskOps(tabs, [move]);
       expect(tabs.single.clones, [_clone(_c1, 0)]);
       tabs = applyDeskOps(tabs, [
         {
@@ -203,6 +245,7 @@ void main() {
       ]);
       expect(tabs.single.clones, isEmpty);
       expect(tabs.single.panes.map((p) => p.agentId), ['a', 'big']);
+      expect(applyDeskOps(tabs, [move]).single.clones, isEmpty);
     });
 
     test('a clone counts among the tab\'s $deskMaxPanes tiles', () {
