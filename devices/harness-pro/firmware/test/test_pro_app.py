@@ -31,6 +31,7 @@ code = r'''
 #include <sys/mman.h>
 #include <unistd.h>
 #include <sys/wait.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -222,6 +223,20 @@ bool pro_cable_ask(const char *agent, const char *ask) {
     snprintf(AK.ask, sizeof AK.ask, "%s", ask);
     return !AK.fail;
 }
+// What the code logs (HOST_ESP_LOG_HOOK): the asks' lines (#5643), in order, the level's "W: " included.
+static struct { int n; char line[8][64]; } LOGS;
+void host_esp_logi(const char *tag, const char *fmt, ...) {
+    (void)tag;
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (strstr(line, "ask") && LOGS.n < 8) snprintf(LOGS.line[LOGS.n++], sizeof LOGS.line[0], "%s", line);
+}
+// Named only by log lines (the alive line's, the touch health's), which the hook compiles in.
+const char *esp_err_to_name(esp_err_t code) { (void)code; return "err"; }
+uint32_t pro_cable_seq_gaps(void) { return 0; }
 uint32_t esp_random(void) { static uint32_t n = 0x1000; return n++; }
 cable_link_stats_t cable_link_stats(void) { return (cable_link_stats_t){0}; }
 void cable_link_sender(cable_sender_t who) { (void)who; }
@@ -367,6 +382,7 @@ static void setup(void) {
     memset(&SC, 0, sizeof SC);
     memset(&IG, 0, sizeof IG);
     memset(&AK, 0, sizeof AK);
+    memset(&LOGS, 0, sizeof LOGS);
     LIB.n = 0; LIB.ok = true; LIB.supported = true;
     pod_roster_row_t rows[] = {{"a1", "Alpha", "claude", "mac", NULL, 0}, {"a2", "Bravo", "codex", "mac", NULL, 0}, {"a3", "Charlie", "claude", "mac", NULL, 0}};
     pod_ui_roster(&U, rows, 3);
@@ -4451,6 +4467,33 @@ static void asks_close_and_count(void) {
     CHECK(m.asks_status == 1 && m.asks_needs == 1 && m.asks_closed == 3);
 }
 
+// The glass line counts an ask as sent once the cable took it, by kind, and each that failed: the daemon's ok false, a
+// send the link refused, no answer within POD_ASK_ANSWER_MS. Each failure logs one warning that names no agent; an
+// answer to another ask, a late one, or an ok is none.
+static void asks_count_failures(void) {
+    asks_open_on_a1();
+    AK.fail = true;
+    tap(POD_A_ASK, 0);   // the link refused it
+    AK.fail = false;
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    pro_app_ask_done("a1", "status", false);   // another ask's
+    pro_app_ask_done("a1", "needs", false);    // the daemon refused it
+    hold_pet();
+    tap(POD_A_ASK, 0);
+    now += POD_ASK_ANSWER_MS;
+    pro_app_tick();   // no answer
+    pro_app_ask_done("a1", "status", false);   // too late
+    hold_pet();
+    tap(POD_A_ASK, 1);
+    pro_app_ask_done("a1", "needs", true);
+    field_measures_t m;
+    pro_app_field_measures(&m);
+    CHECK(AK.n == 4 && m.asks_status == 1 && m.asks_needs == 2 && m.asks_failed == 3 && m.asks_closed == 0);
+    CHECK(LOGS.n == 3 && !strcmp(LOGS.line[0], "W: ask: failed (not sent)") && !strcmp(LOGS.line[1], "W: ask: failed (refused)") &&
+          !strcmp(LOGS.line[2], "W: ask: failed (no answer)"));
+}
+
 // A voice's result is its own screen's alone: the error of a voice sent earlier, coming while the ask's sending screen
 // is up, neither ends that screen nor puts its words over it.
 static void voice_error_spares_the_ask(void) {
@@ -4720,7 +4763,7 @@ int main(int argc, char **argv) {
         {"actions_not_sent_say_so", actions_not_sent_say_so},
         {"ask_hold_then_tap_sends", ask_hold_then_tap_sends}, {"asks_off_hold_talks", asks_off_hold_talks},
         {"ask_refused_says_not_sent", ask_refused_says_not_sent}, {"asks_close_and_count", asks_close_and_count},
-        {"voice_error_spares_the_ask", voice_error_spares_the_ask},
+        {"voice_error_spares_the_ask", voice_error_spares_the_ask}, {"asks_count_failures", asks_count_failures},
         {"toast_lines_fit", toast_lines_fit},   // last: it reads the CLI's fixture, so every replay above runs without it
     };
     if (argc > 1 && !strcmp(argv[1], "--each")) {   // every replay in its own process: which ones fail, not just the first
@@ -4807,8 +4850,9 @@ with tempfile.TemporaryDirectory(prefix="harness-pro-app-") as directory:
             subprocess.run([cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wframe-larger-than=1024", "-O1",
                             *extra, *include, "-c", str(guarded), "-o", os.devnull], check=True)
         executable = directory / ("pro_app_" + label.split()[0])
+        # HOST_ESP_LOG_HOOK: the log lines reach the test's host_esp_logi, which keeps the asks' (#5643).
         command = [cc, "-std=c11", "-D_DEFAULT_SOURCE", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g", sanitize, recover,
-                   *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
+                   "-DHOST_ESP_LOG_HOOK", *extra, *include, str(source), *map(str, modules), "-lpthread", "-o", str(executable)]
         subprocess.run(command, check=True)
         only = [os.environ["PRO_APP_TEST"]] if os.environ.get("PRO_APP_TEST") else []   # one replay by name, for debugging
         # toast_lines_fit reads the daemon's toast lines from the fixture the CLI's test writes (#5364).

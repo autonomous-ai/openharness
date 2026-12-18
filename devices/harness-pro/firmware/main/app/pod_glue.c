@@ -1582,6 +1582,12 @@ bool pod_ui_asks_close(pod_ui_t *u)
 
 bool pod_ui_ask_sending(const pod_ui_t *u) { return pod_ui_talking(u) && u->nav.sending && u->nav.asked; }
 
+void pod_ui_ask_went(pod_ui_t *u, const char *ask)
+{
+    (void)u;
+    (void)ask;
+}
+
 pod_out_t pod_ui_ask_done(pod_ui_t *u, const char *agent, const char *ask, bool ok, uint32_t now_ms)
 {
     pod_out_t none;

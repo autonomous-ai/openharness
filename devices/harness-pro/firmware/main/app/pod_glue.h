@@ -131,7 +131,7 @@ typedef struct {
     uint8_t ask_kind, ask_out_kind, ask_depth;
     pod_view_t ask_view;
     char ask_agent[ID_MAX], ask_out[ID_MAX];
-    uint32_t ask_out_ms, asks_status, asks_needs, asks_closed;
+    uint32_t ask_out_ms, asks_status, asks_needs, asks_failed, asks_closed;
 } pod_ui_t;
 
 // The root is Home; the start (pod_ui_start) waits for the next link-up.
@@ -322,6 +322,8 @@ bool pod_ui_asks_close(pod_ui_t *);
 // screen, while it is up, goes back to the screen it came from and says "Not sent" (pod_ui_unsend); with none, "Not
 // sent" shows, unless a voice's screen is up (Talk, a card's Reply), which it would read as.
 pod_out_t pod_ui_ask_done(pod_ui_t *, const char *agent, const char *ask, bool ok, uint32_t now_ms);
+// The ask's frame went on the cable (pro_app, after the tap's lock): counted as sent, by kind ("status", "needs").
+void pod_ui_ask_went(pod_ui_t *, const char *ask);
 // Talk's sending screen is up for an ask, not a voice: a voice's result leaves it alone (pro_app_voice_result).
 bool pod_ui_ask_sending(const pod_ui_t *);
 

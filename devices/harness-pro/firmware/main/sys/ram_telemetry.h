@@ -54,7 +54,7 @@ typedef struct {
     uint32_t lock_wait_max_us, lock_hold_max_us, scene_max_us, send_max_us;
     uint32_t awake_s, asleep_s, wakes_touch, wakes_button, wakes_alert, wakes_update, wakes_unlock;
     uint32_t sleeps_lock, sleeps_button, sleeps_locked, sleeps_deferred, rests;   // the glass line's (#5553)
-    uint32_t asks_status, asks_needs, asks_closed;   // the glass line's too: the pet's asks (#5643)
+    uint32_t asks_status, asks_needs, asks_failed, asks_closed;   // the glass line's too: the pet's asks (#5643)
     bool die_ok;          // the die temperature read (#5473): die= on the line, else none
     int32_t die_tenths;   // tenths of a degree; ram_telemetry_periodic fills both
 } field_measures_t;

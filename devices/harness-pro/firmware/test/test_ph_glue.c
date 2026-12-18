@@ -4559,7 +4559,9 @@ static void asks_tap_sends(void) {
     pod_out_t o = t_(false, x, y, t + 460);
     CHECK(o.fx == POD_FX_ASK && !strcmp(o.agent, "a2") && !strcmp(o.row, "status"));
     CHECK(!U.ask_open && top()->view == POD_V_TALK && U.nav.sending && !strcmp(U.nav.sent_agent, "a2") && U.nav.talk_prev == POD_V_AGENT);
-    CHECK(!U.hands_free && U.asks_status == 1 && U.asks_needs == 0 && U.asks_closed == 0);
+    CHECK(!U.hands_free && U.asks_status == 0 && U.asks_needs == 0 && U.asks_closed == 0);   // sent once the cable took it
+    pod_ui_ask_went(&U, "status");
+    CHECK(U.asks_status == 1 && U.asks_needs == 0 && U.asks_failed == 0);
     render(t + 500);
     CHECK(U.frame.asks == POD_ASKS_OFF && !find(POD_A_ASK));   // Talk's SEND: no asks there
     t = asks_opened(0);
@@ -4569,7 +4571,9 @@ static void asks_tap_sends(void) {
     render(t + 410);
     CHECK(U.frame.asks == POD_ASKS_NEEDS);
     o = t_(false, mid_x(nd), mid_y(nd), t + 450);
-    CHECK(o.fx == POD_FX_ASK && !strcmp(o.agent, "a1") && !strcmp(o.row, "needs") && U.asks_needs == 1);
+    CHECK(o.fx == POD_FX_ASK && !strcmp(o.agent, "a1") && !strcmp(o.row, "needs") && U.asks_needs == 0);
+    pod_ui_ask_went(&U, "needs");
+    CHECK(U.asks_status == 0 && U.asks_needs == 1);
     CHECK(top()->view == POD_V_TALK && U.nav.sending && !strcmp(U.nav.sent_agent, "a1"));
 }
 
@@ -4766,10 +4770,10 @@ static void asks_answer(void) {
     CHECK(tap_(mid_x(st), mid_y(st), t + 400).fx == POD_FX_ASK && top()->view == POD_V_TALK);
     pod_ui_ask_done(&U, "a2", "needs", false, t + 600);
     pod_ui_ask_done(&U, "a1", "status", false, t + 600);
-    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on && U.asks_failed == 0);
     pod_ui_ask_done(&U, "a2", "status", false, t + 700);
     CHECK(top()->view == POD_V_AGENT && !U.nav.sending && !pod_ui_talking(&U));
-    CHECK(U.notice_on && !strcmp(U.notice, "Not sent"));
+    CHECK(U.notice_on && !strcmp(U.notice, "Not sent") && U.asks_failed == 1);   // counted once, as failed
     t = asks_opened(1);
     st = find_arg(POD_A_ASK, 0);
     tap_(mid_x(st), mid_y(st), t + 400);
@@ -4779,7 +4783,7 @@ static void asks_answer(void) {
     pod_ui_ask_done(&U, "a2", "status", false, t + 900);   // answered already: a second answer does nothing
     CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
     pod_ui_clock_tick(&U, t + 450 + POD_ASK_ANSWER_MS);   // nor does the answer's time
-    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
+    CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on && U.asks_failed == 0);
     // No answer (a daemon that drops the ask): POD_ASK_ANSWER_MS after it went, "Not sent", and the clock wakes for it.
     t = asks_opened(1);
     st = find_arg(POD_A_ASK, 1);
@@ -4789,9 +4793,9 @@ static void asks_answer(void) {
     pod_ui_clock_tick(&U, due - 1);
     CHECK(top()->view == POD_V_TALK && U.nav.sending && !U.notice_on);
     CHECK(pod_ui_clock_tick(&U, due));
-    CHECK(top()->view == POD_V_AGENT && !U.nav.sending && U.notice_on && !strcmp(U.notice, "Not sent"));
+    CHECK(top()->view == POD_V_AGENT && !U.nav.sending && U.notice_on && !strcmp(U.notice, "Not sent") && U.asks_failed == 1);
     pod_ui_ask_done(&U, "a2", "needs", true, due + 100);   // too late: nothing
-    CHECK(top()->view == POD_V_AGENT && !pod_ui_talking(&U));
+    CHECK(top()->view == POD_V_AGENT && !pod_ui_talking(&U) && U.asks_failed == 1);
 }
 
 // An ask's failure is its own sending screen's alone: a voice sent after it, to that agent or another, keeps its sending
