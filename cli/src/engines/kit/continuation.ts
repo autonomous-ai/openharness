@@ -1,8 +1,9 @@
 /**
  * A conversation continued in another file, as an engine's session store declares it (`continuation`). Moved
  * from lib/sessionRepair.ts (claudeContinuation), whose every answer this reproduces
- * (engines/sessionStore.golden.spec.ts). Cheap and bounded: it runs on every reconciler pass, so a continuation
- * that is real binds on the pass after its first turn lands.
+ * (engines/sessionStore.golden.spec.ts). Cheap and bounded: a reconciler pass asks it once the transcript moved, or
+ * while a marker waits for its file's first turn (core/agents/bind.ts `due`), so a continuation that is real binds on
+ * the pass after its first turn lands.
  */
 import { dirname, join } from 'node:path'
 import type { SessionStoreContract } from '../facets/sessionStore.js'
@@ -69,8 +70,12 @@ async function hasConversationTurn(rule: Continuation, path: string): Promise<bo
   return head.length >= rule.headBytes
 }
 
-/** The session a transcript's last record says the conversation continued in, once that file holds a turn. */
-export async function continuedIn(rule: Continuation, transcriptPath: string): Promise<{ sessionId: string; transcriptPath: string } | null> {
+/**
+ * The session a transcript's last record says the conversation continued in, once that file holds a turn. [waiting] is
+ * told of a marker whose file is not there or holds no turn yet: the transcript that ends in it does not grow, and only
+ * that file's first turn makes it a continuation.
+ */
+export async function continuedIn(rule: Continuation, transcriptPath: string, waiting?: () => void): Promise<{ sessionId: string; transcriptPath: string } | null> {
   let tail: string
   try {
     tail = await tailBytes(transcriptPath, rule.tailBytes)
@@ -92,8 +97,12 @@ export async function continuedIn(rule: Continuation, transcriptPath: string): P
   try {
     await transcriptStat(nextPath)
   } catch {
+    waiting?.()
     return null
   }
-  if (!await hasConversationTurn(rule, nextPath)) return null
+  if (!await hasConversationTurn(rule, nextPath)) {
+    waiting?.()
+    return null
+  }
   return { sessionId: nextId, transcriptPath: nextPath }
 }

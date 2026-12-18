@@ -5,7 +5,7 @@ import { AtomicWriteUnconfirmed } from './secureState.js'
 import type { DiscoveredTerminalAgent, TerminalAgentProbe } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
-import { terminalRouteKey } from './terminalRuntime.js'
+import { terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalInventoryResult, TerminalRuntimeRef } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
@@ -1449,6 +1449,34 @@ describe('a pass applies only what changed', () => {
       expect(run.scan).toHaveBeenCalledTimes(3)
       await vi.advanceTimersByTimeAsync(1)
       expect(run.scan).toHaveBeenCalledTimes(4)
+    } finally { reconciler.stop() }
+  })
+
+  // Its process runs in the pane it kept, though no agent was seen there: the pane it lost is taken off by the same
+  // callback, whose answer counts as any.
+  it('onObserved answering soon for an agent that lost one of its panes brings the next pass within the activity period', async () => {
+    vi.useFakeTimers()
+    const run = fleet(1)
+    const row = run.rows[0]!
+    row.runtimes = [pane(0), pane(1)]
+    const scan = vi.fn(async () => ({ ...probe([{ instanceId: 'tmux:default', result: { state: 'available', roots: roots(1) } }]),
+      paneProcesses: new Map([[terminalPlacementKey(pane(0)), [row.processIdentity!]]]) }))
+    const onObserved = vi.fn(async (agent: DiscoveredTerminalAgent, current: RegisteredSession) => {
+      current.runtimes = agent.runtimes
+      return 'soon' as const
+    })
+    const reconciler = new TerminalAgentReconciler({ current: () => run.rows, backends: [], backendOrder: ['tmux'], probe: scan,
+      onDiscovered: vi.fn(), onObserved, onDormant: vi.fn(), onRemoved: vi.fn() } as Deps)
+    try {
+      // A miss to confirm, then confirmed: the pane is taken off.
+      await reconciler.start(30_000)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(onObserved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runtimes: [pane(0)] }), row)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(scan).toHaveBeenCalledTimes(3)
+      // Nothing more to come soon: the backstop's.
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(scan).toHaveBeenCalledTimes(3)
     } finally { reconciler.stop() }
   })
 })

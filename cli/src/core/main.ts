@@ -2128,6 +2128,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     forgetSession,
     announceSession,
     bindObservedAgent,
+    bindDue: binding.due,
     syncRecapPool,
     attachSession,
     invalidateTerminalControl,

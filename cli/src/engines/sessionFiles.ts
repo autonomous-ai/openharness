@@ -40,8 +40,8 @@ export function findSessionFileOf(engine: AgentEngine | string, id: string, root
 }
 
 /** The file a conversation continued in, when its transcript's last record says it moved there and that file holds
- *  a turn; null for an engine that declares no continuation. */
-export function continuationOf(engine: AgentEngine | string, transcriptPath: string): Promise<{ sessionId: string; transcriptPath: string } | null> {
+ *  a turn; null for an engine that declares no continuation. [waiting]: as `continuedIn`'s. */
+export function continuationOf(engine: AgentEngine | string, transcriptPath: string, waiting?: () => void): Promise<{ sessionId: string; transcriptPath: string } | null> {
   const rule = sessionStoreOf(engine)?.continuation
-  return rule ? continuedIn(rule, transcriptPath) : Promise.resolve(null)
+  return rule ? continuedIn(rule, transcriptPath, waiting) : Promise.resolve(null)
 }

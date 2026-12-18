@@ -732,6 +732,13 @@ describe('discovery', () => {
       expect(run.deps.announceSession).not.toHaveBeenCalled()
     })
 
+    it('tells no look of a row removed while the bind was asked', async () => {
+      const current = settled()
+      const run = over(current, { bindDue: vi.fn(async () => { run.rows.delete(current.agentId); return false }) })
+      await expect(run.handlers.onUnchanged(seen(), current)).resolves.toBe(true)
+      expect(run.deps.attach).not.toHaveBeenCalled()
+    })
+
     // One row per write onObserved makes, and per thing it does beyond a look.
     it.each<[string, Partial<RegisteredSession>, Partial<DiscoveredTerminalAgent>?, ((run: ReturnType<typeof setup>) => void)?]>([
       // It returns before anything while a resume is not admitted; an unready launch is confirmed (`confirmLaunch`).
@@ -772,14 +779,17 @@ describe('discovery', () => {
     it('onObserved writes only what differs: over a row that records the observation it looks and binds, and writes nothing', async () => {
       const current = settled()
       const run = over(current)
+      // The bypass is told each time: the registry writes it only when it changed (registry.ts `setBypassPermission`).
+      const writes = writers.filter(writer => writer !== 'setBypassPermission')
       await run.handlers.onObserved(seen(), current)
-      for (const writer of writers) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      for (const writer of writes) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      expect(run.deps.registry.setBypassPermission).toHaveBeenCalledExactlyOnceWith('a1', false)
       expect(run.deps.attach).toHaveBeenCalledExactlyOnceWith(current)
       expect(run.deps.bindObservedAgent).toHaveBeenCalledWith(seen())
       // Each differing field is written, and only it.
       await run.handlers.onObserved(seen({ args: 'claude --permission-mode plan' }), current)
       expect(run.deps.registry.setPermissionMode).toHaveBeenCalledExactlyOnceWith('a1', 'plan')
-      for (const writer of writers.filter(writer => writer !== 'setPermissionMode')) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      for (const writer of writes.filter(writer => writer !== 'setPermissionMode')) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
     })
 
     // The next pass within the activity period, not at the backstop: a session repair still sweeping, an OpenClaw pane

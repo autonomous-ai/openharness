@@ -815,7 +815,7 @@ describe('binding a running process to its session', () => {
       vi.mocked(run.deps.registry.register).mockResolvedValueOnce({ entry: agent({ sessionId: 's2' }), ...meta({ isNew: true }) } as never)
       await run.binding.bindObservedAgent(observed())
       expect(vi.mocked(run.deps.registry.register).mock.calls[0][0]).toMatchObject({ engine: 'claude', sessionId: 's2', source: 'claude-continuation', hookEvent: 'ClaudeContinuation' })
-      expect(continuationOf).toHaveBeenCalledWith('claude', transcript)
+      expect(continuationOf).toHaveBeenCalledWith('claude', transcript, expect.any(Function))
       expect(run.deps.attachSession).toHaveBeenCalledTimes(1)
       vi.mocked(run.deps.registry.register).mockResolvedValueOnce(null)
       await run.binding.bindObservedAgent(observed())
@@ -909,6 +909,29 @@ describe('binding a running process to its session', () => {
         row.transcriptPath = join(dir, 'gone.jsonl')
         await pass(); await pass()
         expect(continuationOf).toHaveBeenCalledTimes(6)
+      })
+
+      it('keeps the looks of the registry\'s rows alone, and is due for a transcript it cannot state', async () => {
+        const { run, transcript, row, pass } = bound()
+        await pass()
+        await expect(run.binding.due(row)).resolves.toBe(false)
+        // Its row gone, another agent's first look lets go of its look.
+        run.byAgent.delete(row.agentId)
+        const next = agent({ agentId: 'a2', sessionId: 's9', transcriptPath: transcript })
+        run.byAgent.set(next.agentId, next)
+        vi.mocked(run.deps.registry.byProcess).mockReturnValue(next)
+        await run.binding.bindObservedAgent(observed())
+        expect(continuationOf).toHaveBeenCalledTimes(2)
+        run.byAgent.set(row.agentId, row)
+        await expect(run.binding.due(row)).resolves.toBe(true)
+        // A live agent's look is kept as another's first one is taken.
+        vi.mocked(run.deps.registry.byProcess).mockReturnValue(row)
+        await pass()
+        await expect(run.binding.due(row)).resolves.toBe(false)
+        await expect(run.binding.due(next)).resolves.toBe(false)
+        // Gone where it was: nothing proves it did not move.
+        rmSync(transcript)
+        await expect(run.binding.due(next)).resolves.toBe(true)
       })
 
       it('is due for a hold a failed read set, until a pass reads completely', async () => {

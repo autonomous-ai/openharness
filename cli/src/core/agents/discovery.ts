@@ -14,6 +14,7 @@
 import { OPENCLAW_FIRST_TASK, OPENCLAW_STATES, readOpenclawScreen } from '../../engines/openclaw/contract.js'
 import { externalResumePending } from '../../lib/externalResume.js'
 import { paneReadIdentity } from '../transcripts/readIdentity.js'
+import { isDeepStrictEqual } from 'node:util'
 import { isTerminalEngine } from '../../engines/types.js'
 import type { AutonomousDeviceInput } from '../deviceInput.js'
 import type { QuestionWatcher } from '../../lib/questionController.js'
@@ -27,7 +28,7 @@ import { checkPidRuntime } from '../../lib/deleteAgentFallback.js'
 import type { SessionInputController } from '../../lib/sessionInput.js'
 import type { StoppedAgentStore } from '../../lib/stoppedAgents.js'
 import type { DiscoveredTerminalAgent } from '../../lib/terminalAgentDiscovery.js'
-import { TERMINAL_SERVER_GONE, type AbsenceReason } from '../../lib/terminalAgentReconciler.js'
+import { TERMINAL_SERVER_GONE, type AbsenceReason, type PassAnswer } from '../../lib/terminalAgentReconciler.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { primaryRuntime, sameProcessIdentity, sameTerminalPlacement, terminalRouteKey } from '../../lib/terminalRuntime.js'
 import { bypassPermissionActive, permissionModeFromArgv } from '../../lib/processTable.js'
@@ -43,7 +44,9 @@ export interface DiscoveryDeps {
   taken: (from: string, to: RegisteredSession) => void
   forgetSession: (id: string, opts?: { force?: boolean; agentId?: string; captured?: RegisteredSession; keepViews?: boolean }) => Promise<void>
   announceSession: (session: RegisteredSession) => void
-  bindObservedAgent: (observed: DiscoveredTerminalAgent) => Promise<void>
+  bindObservedAgent: (observed: DiscoveredTerminalAgent) => Promise<PassAnswer>
+  /** Whether a bind pass over the row's process may read or bind anything (bind.ts `due`). */
+  bindDue: (row: RegisteredSession) => Promise<boolean>
   syncRecapPool: () => void
   attachSession: (session: RegisteredSession) => Promise<boolean>
   invalidateTerminalControl: (agentId: string) => void
@@ -68,7 +71,7 @@ export interface DiscoveryDeps {
 }
 
 export function createDiscoveryHandlers({
-  registry, attach, taken, forgetSession, announceSession, bindObservedAgent, syncRecapPool, attachSession,
+  registry, attach, taken, forgetSession, announceSession, bindObservedAgent, bindDue, syncRecapPool, attachSession,
   invalidateTerminalControl, input, deviceInput, questionWatcher, stopHeartbeat, retainExitedSession,
   stoppedAgents, send, sendCommander, publishStoppedAgent, restoreDegraded, terminals, current: operationCurrent,
 }: DiscoveryDeps) {
@@ -146,7 +149,46 @@ export function createDiscoveryHandlers({
     const read = runtime ? await terminals.backendFor(runtime)?.capture(runtime).catch(() => null) : null
     return read?.state === 'succeeded' && readOpenclawScreen(read.value).footer !== null
   }
-  const onDiscovered = async (observed: DiscoveredTerminalAgent): Promise<void> => {
+  /*
+   * What onObserved does to a row beyond a look, each under its condition. A pass skips an observation that has not
+   * changed only once none of them holds for its row (`onUnchanged`), so a write added to onObserved is put under a
+   * condition here, and asked there too (#5674).
+   */
+  /** An external resume not admitted yet: nothing is applied until it is. */
+  const resumeWaits = (row: RegisteredSession): boolean => externalResumePending(row.externalResume)
+  /** A launch not confirmed ready yet (or failed): its running process confirms it. */
+  const unready = (row: RegisteredSession): boolean => row.launch?.state !== undefined && row.launch.state !== 'ready'
+  /**
+   * A terminal holding an engine: the engine of the harness this pane belonged to never stopped, and it comes back under
+   * its own id and name; or the engine was typed into a terminal, which adopts it. Also when the terminal row has
+   * adopted that engine already (a build with the engine fix but not this one), as long as no conversation is bound.
+   */
+  const holds = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean => !isTerminalEngine(observed.engine)
+    && (isTerminalEngine(row.engine) || (!!row.terminalHost && !row.sessionId && row.engine === observed.engine))
+  /**
+   * What `updateRuntimes` and `updateProcessIdentity` would change: the panes and the primary one, active, the pane
+   * marked available, the process, and the gateway and grid its command line says.
+   */
+  const placeMoved = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean =>
+    !isDeepStrictEqual(row.runtimes, observed.runtimes) || row.primaryRuntimeKey !== observed.primaryRuntimeKey
+    || !row.active || !registry.terminalAvailable(row.agentId)
+    || !isDeepStrictEqual(row.processIdentity, observed.processIdentity)
+    || (observed.gateway !== undefined && row.gateway !== observed.gateway)
+    || (observed.grid !== undefined && !isDeepStrictEqual(row.grid, observed.grid))
+  const bypassMoved = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean =>
+    (row.bypassPermission === true) !== bypassPermissionActive(observed.engine, observed.args)
+  /** The mode the argv names, for a row that recorded none. */
+  const modeToLearn = (observed: DiscoveredTerminalAgent, row: RegisteredSession): string | null =>
+    row.permissionMode ? null : permissionModeFromArgv(observed.engine, observed.args)
+  const codexHomeToLearn = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean => !!observed.codexHome && !row.codexHome
+  const hermesHomeToLearn = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean => !!observed.hermesHome && !row.hermesHome
+  /** No conversation bound, or a hold on it: a woken one is announced rather than attached. */
+  const unbound = (row: RegisteredSession): boolean => !row.sessionId || !!row.identityHold
+  const unsettled = (observed: DiscoveredTerminalAgent, row: RegisteredSession): boolean => resumeWaits(row) || unready(row)
+    || holds(observed, row) || placeMoved(observed, row) || bypassMoved(observed, row) || modeToLearn(observed, row) !== null
+    || codexHomeToLearn(observed, row) || hermesHomeToLearn(observed, row) || unbound(row)
+
+  const onDiscovered = async (observed: DiscoveredTerminalAgent): Promise<PassAnswer> => {
     if (observed.engine === 'openclaw' && !await showsOpenclaw(observed)) return
     const launching = observed.runtimes
       .map((runtime) => registry.byRuntimeEngine(runtime, observed.engine))
@@ -188,10 +230,10 @@ export function createDiscoveryHandlers({
       console.log(`[discovery] ${sid(opened.entry.agentId)} opened · engine=${observed.engine} · terminal=${observed.primaryRuntimeKey}`)
       announceSession(opened.entry)
     }
-    await bindObservedAgent(observed)
+    return bindObservedAgent(observed)
   }
-  const onObserved = async (observed: DiscoveredTerminalAgent, current: RegisteredSession): Promise<void> => {
-    if (externalResumePending(current.externalResume)) return
+  const onObserved = async (observed: DiscoveredTerminalAgent, current: RegisteredSession): Promise<PassAnswer> => {
+    if (resumeWaits(current)) return
     // A first task OpenClaw never took failed the launch while its TUI ran on (bind.ts): confirming that same process
     // would make the agent ready again and hide why. A new process in the pane is a new start, confirmed as any.
     if (current.launch?.state === 'failed' && current.launch.error === OPENCLAW_FIRST_TASK.error
@@ -202,13 +244,10 @@ export function createDiscoveryHandlers({
     // line says nothing of the grid, which never counts as a move (lib/gridAssignmentWire.ts `gridAssignmentEvidence`).
     const gridMoved = observed.grid !== undefined
       && !sameGridAssignment(current.grid ?? null, observed.grid)
-    const wasLaunching = current.launch?.state !== undefined && current.launch.state !== 'ready'
+    const wasLaunching = unready(current)
     // Not typed in: the engine of the harness this pane belonged to never stopped. It comes back under its own id
-    // and name, and the terminal tile moves to it; nothing is restarted. Also when the terminal row has adopted that
-    // engine already (a build with the engine fix but not this one), as long as no conversation is bound to it.
-    const holder = !isTerminalEngine(observed.engine) && (isTerminalEngine(current.engine)
-      || (!!current.terminalHost && !current.sessionId && current.engine === observed.engine))
-    const owner = holder && firstLook(current, observed) ? archivedOwner(current, observed) : undefined
+    // and name, and the terminal tile moves to it; nothing is restarted.
+    const owner = holds(observed, current) && firstLook(current, observed) ? archivedOwner(current, observed) : undefined
     const authority = observedAuthority(observed, current)
     let revived: RegisteredSession | null = null
     if (owner) {
@@ -253,7 +292,7 @@ export function createDiscoveryHandlers({
     }
     if (adopted) console.log(`[discovery] ${sid(current.agentId)} terminal → ${observed.engine} · ${observed.primaryRuntimeKey}`)
     if (adopted && previous) paneTaken(previous, adopted)
-    if (!wasLaunching && !adopted) {
+    if (!wasLaunching && !adopted && placeMoved(observed, current)) {
       registry.updateRuntimes(current.agentId, observed.runtimes, observed.primaryRuntimeKey)
       registry.updateProcessIdentity(current.agentId, observed.processIdentity, observed.gateway, observed.grid)
     }
@@ -267,20 +306,18 @@ export function createDiscoveryHandlers({
     // that never did (adopted from a terminal, written by an older build, created by a path that
     // passes no mode) learns it from the same argv — so its restart brings back
     // `--dangerously-skip-permissions`, not the auto mode `bypassPermission` alone would pick.
-    if (!current.permissionMode) {
-      const mode = permissionModeFromArgv(observed.engine, observed.args)
-      if (mode) registry.setPermissionMode(current.agentId, mode)
-    }
+    const mode = modeToLearn(observed, current)
+    if (mode) registry.setPermissionMode(current.agentId, mode)
     // Same idea for a Codex profile: a row that never learned which CODEX_HOME its process runs
     // under learns it from the process, before the hook path validates a transcript against it.
     // Fill-only — a profile the row already knows is never re-derived.
-    if (observed.codexHome && !current.codexHome) registry.setCodexHome(current.agentId, observed.codexHome)
+    if (codexHomeToLearn(observed, current)) registry.setCodexHome(current.agentId, observed.codexHome!)
     // …and a Hermes home the same way, from the store its process holds open. A row that learns it here never
     // has to look its session up store by store (openharness#191). The daemon's path of a sandbox's home is marked, so
     // a relaunch does not export it. A home the row has is never marked: a descriptor cannot tell an older daemon's
     // row from one Harness launched by name, whose relaunch must export it.
-    if (observed.hermesHome && !current.hermesHome) {
-      registry.setHermesHome(current.agentId, observed.hermesHome, observed.hermesHomeDerived === true)
+    if (hermesHomeToLearn(observed, current)) {
+      registry.setHermesHome(current.agentId, observed.hermesHome!, observed.hermesHomeDerived === true)
     }
     // And it is looked at again for the services that follow agents: whatever path brought this agent back to running,
     // it passes here (decision 14), and a viewer follows its harness's update. The registry's row now, not the scan's.
@@ -296,14 +333,14 @@ export function createDiscoveryHandlers({
     // nothing will ever mark ready (openharness#189). And nothing was actually protected by the
     // wait: a hook of the resumed process that names another conversation binds it as a rotation
     // (`registry.register`), whatever is written here.
-    await bindObservedAgent(observed)
+    const soon = await bindObservedAgent(observed)
     if (wasDormant || wasLaunching || adopted) {
       const active = registry.byAgent(current.agentId)
-      if (!active) return
-      if (!active.sessionId || active.identityHold) {
+      if (!active) return soon
+      if (unbound(active)) {
         syncRecapPool()
         announceSession(active)
-        return
+        return soon
       }
       // Not awaited: the attach reads this agent's whole history, and this callback runs inside the
       // reconcile pass whose completion is what publishes `discoveryReady`. One agent's slow store
@@ -321,7 +358,7 @@ export function createDiscoveryHandlers({
       }).catch((err) => {
         console.error(`[discovery] ${sid(active.agentId)} attach failed:`, errorKind(err))
       })
-      return
+      return soon
     }
     // An agent that was already awake changed grid under us. Nobody was told: this branch wrote the
     // new assignment into the registry and stopped, so the app went on drawing the old one until
@@ -329,9 +366,21 @@ export function createDiscoveryHandlers({
     // grid it had left. The retarget path has always announced (it is the same fact, arriving by a
     // different door); this is the door an engine's own `exec` comes through, which is what an
     // install-then-launch does the moment the install finishes.
-    if (!gridMoved) return
+    if (!gridMoved) return soon
     const refreshed = registry.byAgent(current.agentId)
     if (refreshed) announceSession(refreshed)
+    return soon
+  }
+  /**
+   * An observation the pass last applied to [row], which still records it: settled when nothing above is due for it
+   * and no bind pass is either, and then only looked at, for the services that follow agents. The bind's answer may
+   * wait on a stat, so it is asked first: what is checked after it is the row as it is then.
+   */
+  const onUnchanged = async (observed: DiscoveredTerminalAgent, row: RegisteredSession): Promise<boolean> => {
+    if (await bindDue(row) || unsettled(observed, row)) return false
+    const live = registry.byAgent(row.agentId)
+    if (live) attach(live)
+    return true
   }
   const onDormant = async (agent: RegisteredSession, reason: AbsenceReason): Promise<void> => {
     if (!agent.active || agent.launch?.state === 'held') return
@@ -440,5 +489,5 @@ export function createDiscoveryHandlers({
     if (revive) registry.setActive(agent.agentId, true)
     if (available && (changed || revive)) announceSession(agent)
   }
-  return { onDiscovered, onObserved, onDormant, onRemoved, onTerminalAvailability }
+  return { onDiscovered, onObserved, onUnchanged, onDormant, onRemoved, onTerminalAvailability }
 }

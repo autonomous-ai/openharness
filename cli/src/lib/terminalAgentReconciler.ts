@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import type { RegisteredSession } from './registry.js'
 import { RegistryPersistenceUnavailable } from './registryPersistence.js'
@@ -53,12 +54,21 @@ function withinDeadline<T>(work: Promise<T>, ms: number): Promise<T | typeof GIV
   }).finally(() => clearTimeout(timer))
 }
 
+/** What a callback may answer of a pass: `soon` has the next pass come within [RECONCILE_ACTIVITY_MS], not at the
+ *  backstop (a session repair still sweeping, a pane that waits on its own screen). */
+export type PassAnswer = 'soon' | void
+
 export interface TerminalAgentReconcilerDeps {
   current: () => RegisteredSession[]
   backends: readonly TerminalBackend[]
   backendOrder: readonly string[]
-  onDiscovered: (agent: DiscoveredTerminalAgent) => void | Promise<void>
-  onObserved: (agent: DiscoveredTerminalAgent, current: RegisteredSession) => void | Promise<void>
+  onDiscovered: (agent: DiscoveredTerminalAgent) => PassAnswer | Promise<PassAnswer>
+  onObserved: (agent: DiscoveredTerminalAgent, current: RegisteredSession) => PassAnswer | Promise<PassAnswer>
+  /**
+   * Asked instead of [onObserved] when the observation is the one last applied to the row and the row still records it
+   * (`rowRecords`): true when nothing is due for it, and the pass leaves it at that; false has [onObserved] apply it.
+   */
+  onUnchanged?: (agent: DiscoveredTerminalAgent, current: RegisteredSession) => boolean | Promise<boolean>
   onDormant: (current: RegisteredSession, reason: AbsenceReason) => void | Promise<void>
   onRemoved: (current: RegisteredSession, reason: AbsenceReason) => void | Promise<void>
   onTerminalAvailability?: (current: RegisteredSession, available: boolean) => void | Promise<void>
@@ -75,6 +85,28 @@ export interface TerminalAgentReconcilerDeps {
   /** True while something steps once a pass (a pty host drain): the next pass then comes within
    *  [RECONCILE_ACTIVITY_MS], not at the backstop. */
   busy?: () => boolean
+}
+
+/**
+ * Every field of an observation, as one string: two looks that saw the same thing give the same key. Keys are sorted, so
+ * the order a probe filled them in says nothing; the runtimes come sorted by placement (`mergeTerminalRuntimes`).
+ */
+function observationKey(observed: DiscoveredTerminalAgent): string {
+  return JSON.stringify(observed, (_key, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) // an object's keys are never equal
+    : value)
+}
+
+/**
+ * Whether the row records what the observation saw, as applying it leaves the row: the same engine and process in the
+ * same panes, the same primary one, active, and its launch ready. Read inside the pass's transaction, so a row another
+ * door changed since the observation was last applied (a restart's rebind, a launch, a dormancy) is applied again.
+ */
+function rowRecords(current: RegisteredSession, observed: DiscoveredTerminalAgent): boolean {
+  return current.engine === observed.engine && current.active && (!current.launch || current.launch.state === 'ready')
+    && current.primaryRuntimeKey === observed.primaryRuntimeKey
+    && isDeepStrictEqual(current.processIdentity, observed.processIdentity)
+    && isDeepStrictEqual(current.runtimes, observed.runtimes)
 }
 
 function currentProcessKey(session: RegisteredSession): string | null {
@@ -183,6 +215,13 @@ export class TerminalAgentReconciler {
   private activityTimer: NodeJS.Timeout | null = null
   private started = false
   private waitingForStart: boolean
+  /**
+   * The observation last applied to each agent, by its key (`observationKey`): the agents the last pass that applied and
+   * was kept observed, and no other. A pass that throws or whose storage refused it leaves none, so the next applies
+   * every observation again. A pass every 5 s that wrote every row it saw cost the core 111 ms a minute in registry
+   * writes alone at 128 idle harnesses (#5674).
+   */
+  private applied = new Map<string, string>()
 
   constructor(private readonly deps: TerminalAgentReconcilerDeps) {
     this.waitingForStart = deps.deferUntilStart === true
@@ -337,16 +376,16 @@ export class TerminalAgentReconciler {
       this.pending = false
       this.refused = false
       const looked = this.completedPasses
-      let unconfirmed = false
+      let soon = false
       try {
-        unconfirmed = await this.reconcileOnce()
+        soon = await this.reconcileOnce()
         if (!this.refused) this.outageSaid = false
       } finally {
         this.backstop?.refresh()
         // The next pass within the activity period, not at the backstop: this one did not look (it threw, gave up
-        // its probe, had no process table, or storage refused it), it counted a miss it has yet to confirm, or
-        // something steps once a pass.
-        if (unconfirmed || this.completedPasses === looked || this.deps.busy?.()) this.activity()
+        // its probe, had no process table, or storage refused it), it counted a miss it has yet to confirm, an agent
+        // asked for one soon, or something steps once a pass.
+        if (soon || this.completedPasses === looked || this.deps.busy?.()) this.activity()
       }
     }
   }
@@ -378,9 +417,10 @@ export class TerminalAgentReconciler {
     }
   }
 
-  /** One pass. True when it counted a miss short of [MISS_LIMIT]: the next pass confirms it. */
+  /** One pass. True when the next should come soon: it counted a miss short of [MISS_LIMIT], which the next confirms,
+   *  or an agent's callback answered `soon`. */
   private async reconcileOnce(): Promise<boolean> {
-    let unconfirmed = false
+    let soon = false
     const hints = new Map(this.hints)
     // What every agent was when the probe began. A probe is evidence only about what it could have
     // seen: an agent created, a pane given to it, or an engine identified while the probe ran (the
@@ -456,6 +496,10 @@ export class TerminalAgentReconciler {
     for (const key of [...this.suppressed]) if (!observedKeys.has(key)) this.suppressed.delete(key)
     probe.agents = probe.agents.filter((agent) => !this.suppressed.has(processIdentityKey(agent.engine, agent.processIdentity)))
 
+    // What this pass applies, or leaves as it was, by agent: remembered once its batch is kept.
+    const memo = this.applied
+    this.applied = new Map()
+    const seen = new Map<string, { key: string; runtimes: readonly TerminalRuntimeRef[] }>()
     const apply = async (): Promise<void> => {
       const before = this.deps.current()
       const observedByProcess = new Map(probe.agents.map((agent) => [
@@ -544,7 +588,7 @@ export class TerminalAgentReconciler {
           const miss = { count: (prior?.count ?? 0) + 1, serverGone: prior ? prior.serverGone : serverEnded.has(target.instanceId) }
           if (miss.count < MISS_LIMIT) {
             this.misses.set(missKey, miss)
-            unconfirmed = true
+            soon = true
             continue
           }
           this.misses.delete(missKey)
@@ -577,7 +621,7 @@ export class TerminalAgentReconciler {
             await this.deps.onDormant(current, `engine process absent after ${MISS_LIMIT} confirmed scans`)
           } else {
             this.engineMisses.set(current.agentId, { processKey, count: misses })
-            unconfirmed = true
+            soon = true
           }
         }
 
@@ -592,7 +636,13 @@ export class TerminalAgentReconciler {
             ...observed,
             runtimes: mergeTerminalRuntimes(unknownRuntimes, [...nextRuntimes, ...observed.runtimes]),
           }
-          await this.deps.onObserved(merged, current)
+          // Skipped only when this is the observation last applied to the agent, the row still records it, and the
+          // handler finds nothing due for the row (Review Focus 1, docs/plans/2026-12-18-idle-cpu-plan.md).
+          const key = observationKey(merged)
+          const settled = memo.get(current.agentId) === key && rowRecords(current, merged)
+            && !this.routeHeld(merged.runtimes, probeSeq) && await this.deps.onUnchanged?.(merged, current) === true
+          if (!settled && await this.deps.onObserved(merged, current) === 'soon') soon = true
+          seen.set(current.agentId, { key, runtimes: merged.runtimes })
         } else if (nextRuntimes.length < current.runtimes.length) {
           if (nextRuntimes.length === 0) {
             await this.deps.onTerminalAvailability?.(current, false)
@@ -600,7 +650,7 @@ export class TerminalAgentReconciler {
               ? TERMINAL_SERVER_GONE
               : `terminal runtime absent after ${MISS_LIMIT} confirmed scans`)
           } else {
-            await this.deps.onObserved({
+            const answer = await this.deps.onObserved({
               engine: current.engine,
               cwd: current.cwd ?? '',
               processIdentity: current.processIdentity!,
@@ -611,6 +661,7 @@ export class TerminalAgentReconciler {
                 ? current.primaryRuntimeKey
                 : terminalRouteKey(nextRuntimes[0]),
             }, current)
+            if (answer === 'soon') soon = true
           }
         }
       }
@@ -621,17 +672,22 @@ export class TerminalAgentReconciler {
         // The replacement process for a restart in progress: the restart handler will bind it via
         // `updateProcessIdentity` itself once confirmed, not through ordinary discovery.
         if (this.routeHeld(observed.runtimes, probeSeq)) continue
-        await this.deps.onDiscovered(observed)
+        if (await this.deps.onDiscovered(observed) === 'soon') soon = true
       }
     }
 
     if (this.deps.transaction) await this.batch(this.deps.transaction(apply))
     else await apply()
+    // Kept: what it applied is what the next pass compares with. A route held or released since the probe began is not
+    // remembered, as the probe cannot speak for it.
+    if (!this.refused) {
+      for (const [agentId, { key, runtimes }] of seen) if (!this.routeHeld(runtimes, probeSeq)) this.applied.set(agentId, key)
+    }
     // Readiness is published last: clients must never observe ready=true between the inventory read and
     // the authoritative availability/registry update.
     this.deps.onProbeStatus?.({ ready: true, error: probeReason })
     this.deps.onReconciled?.(probe.agents.filter(agent => !this.routeHeld(agent.runtimes, probeSeq)))
     if (!this.refused) this.completedPasses++
-    return unconfirmed
+    return soon
   }
 }

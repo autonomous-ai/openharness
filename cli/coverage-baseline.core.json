@@ -186,7 +186,7 @@
   "lib/sqliteRead.ts": {"statements": 3, "branches": 1, "functions": 1, "lines": 2},
   "lib/sqliteThread.ts": {"statements": 5, "branches": 2, "functions": 0, "lines": 0},
   "lib/terminalAgentDiscovery.ts": {"statements": 9, "branches": 9, "functions": 2, "lines": 7},
-  "lib/terminalAgentReconciler.ts": {"statements": 12, "branches": 19, "functions": 4, "lines": 8},
+  "lib/terminalAgentReconciler.ts": {"statements": 10, "branches": 16, "functions": 3, "lines": 6},
   "lib/terminalBackendCoordinator.ts": {"statements": 30, "branches": 28, "functions": 11, "lines": 15},
   "lib/terminalBinary.ts": {"statements": 17, "branches": 17, "functions": 0, "lines": 4},
   "lib/terminalStreamManager.ts": {"statements": 163, "branches": 151, "functions": 17, "lines": 102},
