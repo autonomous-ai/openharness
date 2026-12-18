@@ -96,8 +96,9 @@ describe('the account\'s machines', () => {
     // The log froze here, or a fork suspended its key: the person reviews the list.
     expect(notLinkedReason('studio', trust({ frozen: true }))).toBe('frozen')
     expect(notLinkedReason('studio', trust({ suspended: ['k-studio'] }))).toBe('suspended')
-    // Its key was blocked or taken out here: it signs in again, with a new key.
-    expect(notLinkedReason('studio', trust({ blocked: ['k-studio'] }))).toBe('removed')
+    // Unpaired here (`harness unpair`): only linking it again lifts the block (groupSyncer.linked).
+    expect(notLinkedReason('studio', trust({ blocked: ['k-studio'] }))).toBe('unpaired')
+    // Taken out of the group: its next sign-in adds it again, newer than the removal (trustGroup.remove).
     expect(notLinkedReason('studio', trust({ removed: ['k-studio'] }))).toBe('removed')
   })
 
@@ -109,7 +110,7 @@ describe('the account\'s machines', () => {
     store.write({ ...store.read(), state: { ...emptyDevLogState('acct'), active: { [PUB]: member } } })
     new TrustGroupStore().block(PUB)
     expect(readTrust()).toEqual({ frozen: false, members: [{ pub: PUB, machineId: 'studio' }], suspended: [], blocked: [PUB], removed: [] })
-    expect(notLinkedReason('studio', readTrust())).toBe('removed')
+    expect(notLinkedReason('studio', readTrust())).toBe('unpaired')
   })
 
   it('names the dial hosts this computer holds no pin for, and says so only when no dial can be reached (#5597, the PO)', () => {
@@ -119,7 +120,7 @@ describe('the account\'s machines', () => {
     const air = machine('air', { name: 'MacBook Air', dial: true })
     const pinned = (id: string) => id === 'pro'
     write([machine('here', { local: true }), studio, machine('plain'), machine('pro', { name: 'MacBook Pro', dial: true })])
-    const reasons = { studio: 'not_yet', air: 'not_yet' } as Record<string, 'not_yet' | 'frozen' | 'suspended' | 'removed'>
+    const reasons = { studio: 'not_yet', air: 'not_yet' } as Record<string, 'not_yet' | 'frozen' | 'suspended' | 'removed' | 'unpaired'>
     const why = (id: string) => reasons[id]
     expect(readAccountDials(dir, pinned, why)).toEqual({ hosts: [{ machineId: 'pro', name: 'MacBook Pro' }], unlinked: [{ machineId: 'studio', name: 'Mac Studio', reason: 'not_yet' }], here: false })
     // A dial it can reach: nothing to say.
@@ -140,6 +141,14 @@ describe('the account\'s machines', () => {
     ].join('\n'))
     reasons.studio = 'removed'
     expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were removed from your devices; sign in on each again to add them back')
+    reasons.studio = 'unpaired'
+    reasons.air = 'unpaired'
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were unpaired here; link them again with harness link connect')
+    reasons.air = 'not_yet'
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe([
+      'no dial: MacBook Air is not trusted here yet; it will be once both are signed in and online',
+      'no dial: Mac Studio was unpaired here; link it again with harness link connect',
+    ].join('\n'))
     // A dial here, or no dial anywhere: the plain answer.
     write([machine('here', { local: true, dial: true }), studio])
     expect(readAccountDials(dir, pinned, why).here).toBe(true)
