@@ -143,11 +143,11 @@ describe('the account\'s machines', () => {
     expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were removed from your devices; sign in on each again to add them back')
     reasons.studio = 'unpaired'
     reasons.air = 'unpaired'
-    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were unpaired here; link them again with harness link connect')
+    expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe('no dial: Mac Studio, MacBook Air were unpaired here; link each again with harness link connect <its id>')
     reasons.air = 'not_yet'
     expect(notLinkedLine(readAccountDials(dir, pinned, why))).toBe([
       'no dial: MacBook Air is not trusted here yet; it will be once both are signed in and online',
-      'no dial: Mac Studio was unpaired here; link it again with harness link connect',
+      'no dial: Mac Studio was unpaired here; link it again with harness link connect studio',
     ].join('\n'))
     // A dial here, or no dial anywhere: the plain answer.
     write([machine('here', { local: true, dial: true }), studio])

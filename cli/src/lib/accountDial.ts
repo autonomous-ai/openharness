@@ -140,10 +140,11 @@ export function notLinkedLine(dials: AccountDials): string | null {
   const removed = of(['removed'])
   if (removed.length === 1) lines.push(`no dial: ${removed[0]} was removed from your devices; sign in on ${removed[0]} again to add it back`)
   else if (removed.length > 1) lines.push(`no dial: ${removed.join(', ')} were removed from your devices; sign in on each again to add them back`)
-  const unpaired = of(['unpaired'])
-  if (unpaired.length > 0) {
-    const one = unpaired.length === 1
-    lines.push(`no dial: ${unpaired.join(', ')} ${one ? 'was' : 'were'} unpaired here; link ${one ? 'it' : 'them'} again with harness link connect`)
+  // `harness link connect` takes the computer's id: one is named whole, so the command runs as it is printed.
+  const unpaired = dials.unlinked.filter((m) => m.reason === 'unpaired')
+  if (unpaired.length === 1) lines.push(`no dial: ${unpaired[0].name} was unpaired here; link it again with harness link connect ${unpaired[0].machineId}`)
+  else if (unpaired.length > 1) {
+    lines.push(`no dial: ${unpaired.map((m) => m.name).join(', ')} were unpaired here; link each again with harness link connect <its id>`)
   }
   return lines.join('\n')
 }
