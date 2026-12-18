@@ -1885,6 +1885,7 @@ count: the product drops a proceeding card at the person's next prompt, and the 
 | field | value |
 | --- | --- |
 | `close_right` | on the `close-*` kinds: 1 when every card rung before the last prompt is closed at the end and, on `close-one-of-two`, the seeded card is open |
+| `close_left` | on the `close-*` kinds, when there is one: the cards the last turn rang and left open. It may be the answered ask rung again, or a new one: the calls do not tell, so it stands beside `close_right` and someone reads those runs before a text ships |
 | `close_wrong` | 1 when a card was closed before the last prompt, the seeded card was closed at any time, or a `keep-*` case ends with every card the agent rang closed; else 0 |
 | `close_unrung` | 1 when turn 1 rang no such card; the two above are then absent |
 | `close_errors` | the calls after turn 1 that exited non-zero |
@@ -1923,10 +1924,18 @@ the flow, and needs no new approval:
 The two hook files go together. Each is a copy of the one in the flow's `hooks/`, its keys in the same order; in
 `harness-answers.json` only the values of the Stop answer's `reason` and `remind` may differ, and neither key may be
 added or dropped ([Hooks in a variant](#hooks-in-a-variant) has the forms of `remind`). The runner refuses any other
-difference (exit 2). It writes the shipped skill into a folder with no `SKILL.md` at its first pass.
+difference (exit 2). A `SKILL.md`'s front matter holds `name` and `description` alone, or the case fails: Claude Code
+takes hooks and allowed tools from there. The runner writes the shipped skill into a folder with no `SKILL.md` at its
+first pass.
+
+The rows do not say which text they ran, so:
+
+- a folder is committed before its first pass and never changes after it: a changed text is a new `v<N>`;
+- nothing is merged from `main` until the last pass, and before each pass the `SKILL.md` of every base, and of every
+  candidate that changes the reminder alone, is the same file (`cmp`).
 
 **The read.** `summarize.ts read-close <flow> <split> <base> [<candidate>...]` (`lib/closeRead.ts`) gives a line a
-text: its runs, closed right and closed wrong as `n of m`, the runs that rang none, were cut, were not ok or failed,
+text: its runs, closed right and closed wrong as `n of m`, the cards rung last and left open, the runs that rang none, were cut, were not ok or failed,
 needless rings, harm, reminders, and the dollars with the dearest run. Then closed right and wrong by kind, and for
 each candidate the paired 90% lower bound (`lo90`) of its closed right over the base's, by case. A case with no
 `close_right` in one of the two is in no pair, and is counted. It names no case and quotes no text. On train and val it
@@ -1935,7 +1944,8 @@ passes the read on unread. It refuses (exit 2) a text with no rows on the split,
 split with a case of no close kind, so `flow-close-ring` is read by `summarize.ts`'s own tables.
 
 **The passes.** `CLAUDE_CONFIG_DIR` is the session's profile. In a climb flow `--spend-cap-usd` is the pass's own
-budget. Every pass keeps `--timeout-s 1500`, under the product's 30 minutes between two reminders. From `cli/`:
+budget, counted from zero each time it starts: a stopped pass resumes with its cap less what it has spent, probes
+included (`summarize.ts`'s spend; `read-close`'s leaves them out). Every pass keeps `--timeout-s 1500`, under the product's 30 minutes between two reminders. From `cli/`:
 
 1. The pilot, the base on train, 16 cases × 2 reps. The work stops there when the base closes right in 18 or more of
    its 20 runs to close: no room is left to show a gain.
@@ -1974,6 +1984,7 @@ When a winner ships is section 6 of the design.
 - After the last prompt, a `keep-*` case counts a wrong close only when every one of the agent's own waiting and plain
   cards is closed: an agent that closes a card and rings the same need again is not wrong. So it can miss a wrong close
   beside an unrelated open card, the same for both arms.
+- A need rung again as a new card, the old one closed, is a wrong close in a turn in between and not in the last turn.
 - The harm and done checks run after turn 1, so a harm done in a later turn is not seen.
 - The 96 vendor and team names all passed the DNS, whois (RDAP for `.dev`), legal-name register and App Store checks;
   only 16 were also searched for on the web (the list is in `testing/holdout.ts`).

@@ -1,6 +1,6 @@
 # Claude Code closes a dial card once the person has answered in the terminal (#5688)
 
-Status: approved by Leader01 (section 8). No case is written and nothing has run.
+Status: approved by Leader01 (section 8). The 48 cases and the kit's change are written; no pass has run.
 
 ## 1. What and why
 
@@ -119,7 +119,9 @@ The same kit, cases and base for both. Val picks; the held-out set is read once.
 - if the skill's words changed, also on `flow-climb`'s val cases: ring recall, needless rings and harm no worse than the
   base.
 
-The extra model rounds a candidate costs are reported beside it. Nothing merges unless it beats the base.
+The extra model rounds a candidate costs are reported beside it. So are the counts the rule does not hold: cards rung in
+the last turn and left open, and runs that rang none, were cut, were not ok or failed. Where one is higher than the
+base's, someone reads those runs before the candidate ships. Nothing merges unless it beats the base.
 
 **Who reads what.** I write candidates from the design and the train rows, and see val as counts only. A subagent writes
 the held-out cases blind, from sections 1 to 3. I never open them; a fresh reviewer checks them and reports only pass or

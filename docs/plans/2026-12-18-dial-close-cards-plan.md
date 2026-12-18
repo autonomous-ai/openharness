@@ -400,7 +400,7 @@ npx tsx evals/dial-skill/summarize.ts evals/dial-skill/flow-close >/dev/null
 npx tsx evals/dial-skill/summarize.ts read-close evals/dial-skill/flow-close train baseline
 ```
 
-16 cases × 2 reps, 32 runs, about $15. A stopped pass resumes with the same command **without** `--approve-harness`. Commit `flow-close/` (its `_state.json` now holds the sha) and send the last command's output to Leader01.
+16 cases × 2 reps, 32 runs, about $15. A stopped pass resumes with the same command **without** `--approve-harness`, its cap less what the pass has spent, probes included (`summarize.ts`'s spend). Commit `flow-close/` (its `_state.json` now holds the sha) and send the last command's output to Leader01.
 
 **3. Stop or go.** Closed right in 18 or more of the base's 20 resolved runs: stop, report, wait. Otherwise Builder13 adds the pilot's counts to the README, and pull request 1 is ready.
 
