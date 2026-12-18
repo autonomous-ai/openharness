@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AccountMachine } from '../lib/accountDial.js'
-import type { NoticePostCard } from './noticeFrames.js'
-import { NoticePosts, type PostResult } from './noticePosts.js'
+import type { NoticePostCard, NoticeRowCard, RowKind } from './noticeFrames.js'
+import { STOPPED_LINE, type NeedRow } from './needs.js'
+import {
+  NoticePosts, ROWS_TOLD_MAX, RowsOut, rowKindOf, type NoticePostsDeps, type PostResult, type RowsChange, type RowsPosted,
+} from './noticePosts.js'
 
 const SELF = 'machine-self'
 const A: AccountMachine = { machineId: 'machine-a', name: 'Studio' }
@@ -16,13 +19,35 @@ const card = (id = ID): NoticePostCard =>
 const took = (...ids: string[]) => ({ taken: ids, limited: [], dial: true })
 const closeOf = (id = ID) => ({ machineId: SELF, ids: [id] })
 
+// This computer's own Needs you rows (#5683): a stopped turn's row as Needs makes it, and as a post carries it.
+const S1 = 's0a1b2c3d'
+const S2 = 's1b2c3d4e'
+const S3 = 's2c3d4e5f'
+const U1 = 'u0a1b2c3d'
+/** The [k]th stopped row's id. */
+const sid = (k: number): string => `s${k.toString(16).padStart(8, '0')}`
+const AGENT_CARD: NoticePostCard['agent'] = { id: AGENT, name: 'api', engine: 'claude', pane: true }
+const rowCard = (id = S1, sound = true): NoticeRowCard =>
+  ({ id, kind: 'stopped', line: STOPPED_LINE, where: 'Harness', act: '', sound, agent: AGENT_CARD })
+const quotaCard: NoticeRowCard =
+  { id: U1, kind: 'quota', line: 'Usage limit · resets 3:50pm', where: 'Harness', act: 'v', sound: true, agent: AGENT_CARD }
+const rowsPost = (rows: NoticeRowCard[], all = false) =>
+  ({ kind: 'post', machineId: SELF, restored: false, cards: [], rows, ...(all && { all: true }) })
+const rowsClose = (...ids: string[]) => ({ machineId: SELF, ids })
+/** A stopped row at [at] (wall clock), new at [newAt] (monotonic) when it rang. */
+const need = (id: string, at: number, newAt?: number, more: Partial<NeedRow> = {}): NeedRow => ({
+  id, agentId: AGENT, engine: 'claude', text: STOPPED_LINE, at, kind: 'pane', act: '', where: 'Harness', newAt, takes: true,
+  ...more,
+})
+
 interface Ask {
   machineId: string; type: string; payload: Record<string, unknown>; timeoutMs: number
   answer(payload: Record<string, unknown>): void
   fail(error: unknown): void
 }
 
-function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[] = []) {
+function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[] = [],
+  rows: Pick<NoticePostsDeps, 'syncRows' | 'rowsPosted'> = {}) {
   const asks: Ask[] = []
   const logs: string[] = []
   const noDial: string[] = []
@@ -41,6 +66,7 @@ function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[]
       return { cancel: () => clearTimeout(timer) }
     },
     log: (line) => logs.push(line),
+    ...rows,
   })
   /** The asks of [type] sent to [machineId], in order. */
   const to = (machineId: string, type = 'notice_post') => asks.filter((a) => a.machineId === machineId && a.type === type)
@@ -52,7 +78,13 @@ function setup(hosts: readonly AccountMachine[] = [A, C], open: NoticePostCard[]
     void posts.post(c).then((result) => { seen.result = result })
     return seen
   }
-  return { posts, asks, logs, noDial, state, to, closes, post }
+  /** Posts [rows]; what it resolves shows on the returned object once told. */
+  const postRows = (rows: NoticeRowCard[], all = false) => {
+    const seen: { result?: RowsPosted } = {}
+    void posts.postRows(rows, all).then((result) => { seen.result = result })
+    return seen
+  }
+  return { posts, asks, logs, noDial, state, to, closes, post, postRows }
 }
 
 const flush = () => vi.advanceTimersByTimeAsync(0)
@@ -288,5 +320,377 @@ describe('NoticePosts', () => {
     await flush()
     expect(t.logs.slice(4)).toEqual(['[device] notice · close · E2EE_SESSION_GONE', '[device] notice · close · error'])
     expect(t.logs.join('\n')).not.toMatch(new RegExp([ID, SELF, A.machineId, A.name, D.name, AGENT].join('|')))
+  })
+})
+
+describe('NoticePosts: this computer\'s own rows (#5683)', () => {
+  beforeEach(() => { vi.useFakeTimers({ now: START }) })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('posts rows to every host, all when asked, and never again', async () => {
+    const t = setup([A, C, D])
+    t.postRows([rowCard(S1)])
+    t.postRows([], true)
+    const sent = [rowsPost([rowCard(S1)]), rowsPost([], true)].flatMap((payload) =>
+      [A, C, D].map(({ machineId }) => ({ machineId, type: 'notice_post', payload, timeoutMs: 15_000 })))
+    expect(t.asks.map(({ machineId, type, payload, timeoutMs }) => ({ machineId, type, payload, timeoutMs }))).toStrictEqual(sent)
+    for (const ask of t.asks) ask.fail(new Error('E2EE_SESSION_GONE'))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(t.asks).toHaveLength(6)
+  })
+
+  it('resolves, once every host answered, the rows no host took and whether a host with a dial answered', async () => {
+    const E = { machineId: 'machine-e', name: 'Mini' }
+    const t = setup([A, C, D, E])
+    const seen = t.postRows([rowCard(S1), rowCard(S2), quotaCard])
+    t.to(A.machineId)[0].answer({ taken: [S1], limited: [S2, U1], dial: true })
+    t.to(C.machineId)[0].answer({ taken: [], limited: [], dial: false })
+    t.to(D.machineId)[0].fail(new Error('UNSUPPORTED'))
+    await flush()
+    expect(seen.result).toBeUndefined()
+    t.to(E.machineId)[0].answer(took(S2))
+    await flush()
+    // A limited, a no dial and a failure are each no take.
+    expect(seen.result).toEqual({ untaken: [U1], applied: true })
+
+    const u = setup([A, C])
+    const none = u.postRows([rowCard(S1)])
+    u.to(A.machineId)[0].answer({ taken: [], limited: [], dial: false })
+    u.to(C.machineId)[0].fail(new Error('NOT_LINKED'))
+    await flush()
+    expect(none.result).toEqual({ untaken: [S1], applied: false })
+
+    const alone = setup([])
+    const nowhere = alone.postRows([rowCard(S1)])
+    await flush()
+    expect(nowhere.result).toEqual({ untaken: [S1], applied: false })
+  })
+
+  it('logs each host\'s outcome once a kind, an empty all post as all, with no id, text or name', async () => {
+    const E = { machineId: 'machine-e', name: 'Mini' }
+    const t = setup([A, C, D, E])
+    t.postRows([rowCard(S1), rowCard(S2)])
+    t.to(A.machineId)[0].answer({ taken: [S1], limited: [S2], dial: true })
+    t.to(C.machineId)[0].answer(took(S1, S2))
+    // An older host refuses a post of rows alone (its cards empty) whole.
+    t.to(D.machineId)[0].fail(new Error('BAD_REQUEST'))
+    t.to(E.machineId)[0].fail(new Error(`notice_post timed out at ${E.name}`))
+    await flush()
+    expect(t.logs).toEqual([
+      '[device] row · post · stopped · taken', '[device] row · post · stopped · limited',
+      '[device] row · post · stopped · BAD_REQUEST', '[device] row · post · stopped · error',
+    ])
+
+    t.postRows([rowCard(S1), quotaCard])
+    t.to(A.machineId)[1].answer({ taken: [], limited: [], dial: false })
+    t.to(C.machineId)[1].answer({ taken: 'all' })
+    // A host with a dial that neither took nor limited a row.
+    t.to(D.machineId)[1].answer({ taken: [], limited: [], dial: true })
+    t.to(E.machineId)[1].answer(took(S1, U1))
+    await flush()
+    expect(t.logs.slice(4)).toEqual([
+      '[device] row · post · stopped · no dial', '[device] row · post · quota · no dial',
+      '[device] row · post · stopped · malformed', '[device] row · post · quota · malformed',
+      '[device] row · post · stopped · missed', '[device] row · post · quota · missed',
+      '[device] row · post · stopped · taken', '[device] row · post · quota · taken',
+    ])
+
+    t.postRows([], true)
+    t.to(A.machineId)[2].answer(took())
+    t.to(C.machineId)[2].answer({ taken: [], limited: [], dial: false })
+    t.to(D.machineId)[2].fail(new Error('E2EE_SESSION_GONE'))
+    t.to(E.machineId)[2].answer(took())
+    await flush()
+    expect(t.logs.slice(12)).toEqual([
+      '[device] row · post · all · taken', '[device] row · post · all · no dial', '[device] row · post · all · E2EE_SESSION_GONE',
+    ])
+    expect(t.logs.join('\n')).not.toMatch(new RegExp([S1, S2, U1, SELF, A.machineId, A.name, E.name, AGENT, STOPPED_LINE].join('|')))
+  })
+
+  it('tells the counts once a post with rows, whatever the hosts, and none for an empty all post', async () => {
+    const counted: Array<[readonly RowKind[], boolean]> = []
+    const t = setup([A, C], [], { rowsPosted: (kinds, taken) => { counted.push([kinds, taken]) } })
+    t.postRows([rowCard(S1), rowCard(S2), quotaCard])
+    t.to(A.machineId)[0].answer(took(S1))
+    t.to(C.machineId)[0].answer(took(S1, S2))
+    await flush()
+    expect(counted).toEqual([[['stopped', 'stopped', 'quota'], true]])
+
+    t.postRows([rowCard(S3)])
+    t.to(A.machineId)[1].answer({ taken: [], limited: [S3], dial: true })
+    t.to(C.machineId)[1].fail(new Error('NOT_LINKED'))
+    await flush()
+    expect(counted.slice(1)).toEqual([[['stopped'], false]])
+
+    const empty = t.postRows([], true)
+    t.to(A.machineId)[2].answer(took())
+    t.to(C.machineId)[2].answer(took())
+    await flush()
+    expect(empty.result).toEqual({ untaken: [], applied: true })
+    expect(counted).toHaveLength(2)
+  })
+
+  it('closes rows at every host listed now and every host that took one, logging each failure once', async () => {
+    const t = setup([A, C])
+    t.postRows([rowCard(S1), rowCard(S2)])
+    t.to(A.machineId)[0].answer({ taken: [S1], limited: [S2], dial: true })
+    t.to(C.machineId)[0].answer({ taken: [], limited: [], dial: false })
+    await flush()
+    // A's row lost its dial and D's gained one: A still holds S1.
+    t.state.hosts = [C, D]
+    t.posts.rowsClosed([S1, S2])
+    expect(t.closes()).toEqual([
+      [C.machineId, rowsClose(S1, S2)], [D.machineId, rowsClose(S1, S2)], [A.machineId, rowsClose(S1, S2)],
+    ])
+    expect(t.to(A.machineId, 'notice_close')[0].timeoutMs).toBe(15_000)
+    const posted = t.logs.length
+    t.to(A.machineId, 'notice_close')[0].fail(new Error('NOT_LINKED'))
+    t.to(C.machineId, 'notice_close')[0].fail(new Error('NOT_LINKED'))
+    t.to(D.machineId, 'notice_close')[0].fail(new Error(`${D.name} is gone`))
+    await flush()
+    expect(t.logs.slice(posted)).toEqual(['[device] row · close · NOT_LINKED', '[device] row · close · error'])
+
+    // Closed, it is held nowhere.
+    t.state.hosts = []
+    t.posts.rowsClosed([S1])
+    expect(t.closes()).toHaveLength(3)
+  })
+
+  it('closes a row at a host that took it after it closed here, and keeps a take once it is posted again', async () => {
+    const t = setup([A])
+    t.postRows([rowCard(S1)])
+    t.state.hosts = []
+    t.posts.rowsClosed([S1])
+    expect(t.closes()).toEqual([])
+    t.to(A.machineId)[0].answer(took(S1))
+    await flush()
+    expect(t.closes()).toEqual([[A.machineId, rowsClose(S1)]])
+
+    t.state.hosts = [A]
+    t.postRows([rowCard(S1)])
+    t.to(A.machineId)[1].answer(took(S1))
+    await flush()
+    t.state.hosts = []
+    t.posts.rowsClosed([S1])
+    expect(t.closes()).toEqual([[A.machineId, rowsClose(S1)], [A.machineId, rowsClose(S1)]])
+  })
+
+  it('keeps the hosts of 64 rows at most for their closes, the oldest not on its way forgotten first', async () => {
+    const t = setup([A])
+    // One row's post is still on its way while the rest are taken.
+    t.postRows([rowCard(sid(0))])
+    const taken = Array.from({ length: ROWS_TOLD_MAX }, (_, k) => rowCard(sid(k + 1)))
+    for (const rows of [taken.slice(0, 40), taken.slice(40)]) {
+      t.postRows(rows)
+      t.to(A.machineId).at(-1)!.answer(took(...rows.map(({ id }) => id)))
+      await flush()
+    }
+    t.to(A.machineId)[0].answer(took(sid(0)))
+    await flush()
+    t.state.hosts = []
+    for (const k of [0, 1, 2]) t.posts.rowsClosed([sid(k)])
+    // The oldest taken, sid(1), was forgotten for the newest; sid(0) was on its way then.
+    expect(t.closes()).toEqual([[A.machineId, rowsClose(sid(0))], [A.machineId, rowsClose(sid(2))]])
+  })
+
+  it('answers a sync with this computer\'s rows and those it holds that are gone, then closes them at that host', () => {
+    const syncRows = vi.fn(() => ({ rows: [rowCard(S1, false)], gone: [S2] }))
+    const t = setup([], [card('00000001')], { syncRows })
+    expect(t.posts.synced({ kind: 'sync', machineId: A.machineId, held: [], heldRows: [S1, S2] })).toEqual({
+      post: { kind: 'post', machineId: SELF, restored: true, cards: [card('00000001')], rows: [rowCard(S1, false)] },
+      gone: [],
+      goneRows: [S2],
+    })
+    expect(syncRows).toHaveBeenCalledWith([S1, S2])
+    expect(t.asks).toEqual([])
+    t.posts.rowsClosed([S1])
+    expect(t.closes()).toEqual([[A.machineId, rowsClose(S1)]])
+  })
+})
+
+describe('rowKindOf', () => {
+  it('is stopped for a stopped row, and none for a card, another computer\'s row or a row of a kind not posted yet', () => {
+    expect(rowKindOf(need(S1, 1))).toBe('stopped')
+    for (const row of [
+      need('0a1b2c3d', 1, undefined, { kind: 'card', act: 'v' }),
+      need('r0a1b2c3d', 1, undefined, { kind: 'card', act: 'v' }),
+      need('w0a1b2c3d', 1, undefined, { kind: 'wait' }),
+      need('q0a1b2c3d', 1),
+      need('d0a1b2c3d', 1),
+      need(U1, 1, undefined, { act: 'v' }),
+    ]) expect(rowKindOf(row)).toBeUndefined()
+  })
+})
+
+describe('RowsOut', () => {
+  function rowsOut() {
+    const refused: RowKind[] = []
+    const out = new RowsOut({ agent: ({ agentId }) => ({ ...AGENT_CARD, id: agentId }), refused: (kind) => { refused.push(kind) } })
+    return { out, refused }
+  }
+  /** [change] but for its seq. */
+  const told = ({ post, close, all }: RowsChange) => ({ post, close, all })
+
+  it('posts a row new since posting began with a sound, the first change whole as all, then only what changed', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const rows = [need(S1, 1, 50), need(S2, 2, 150)]
+    const first = out.changed(rows)
+    expect(told(first)).toEqual({ post: [rowCard(S1, false), rowCard(S2, true)], close: [], all: true })
+    out.answered(first.seq, [], true)
+    const next = out.changed([...rows, need(S3, 3, 160)])
+    expect(told(next)).toEqual({ post: [rowCard(S3, true)], close: [], all: false })
+    expect(next.seq).toBeGreaterThan(first.seq)
+    out.answered(next.seq, [], true)
+    // Taken, they stay posted.
+    expect(told(out.changed([...rows, need(S3, 3, 160)]))).toEqual({ post: [], close: [], all: false })
+  })
+
+  it('posts a changed row again with no sound, and closes a row that went', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 150), need(S2, 2, 150)])
+    out.answered(first.seq, [], true)
+    expect(told(out.changed([need(S1, 1, 150, { text: 'Stopped again' })]))).toEqual({
+      post: [{ ...rowCard(S1, false), line: 'Stopped again' }], close: [S2], all: false,
+    })
+  })
+
+  it('posts the newest forty rows by their age, and closes the oldest once a newer one comes', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const rows = Array.from({ length: 40 }, (_, k) => need(sid(k), 10 + k))
+    const first = out.changed(rows)
+    expect(first.post.map(({ id }) => id)).toEqual(rows.map(({ id }) => id))
+    out.answered(first.seq, [], true)
+    // Not in the order of their age: the newest by it are kept, all the same.
+    expect(told(out.changed([need(sid(40), 60), ...rows]))).toEqual({ post: [rowCard(sid(40), false)], close: [sid(0)], all: false })
+  })
+
+  it('sounds a row that went and came back only once it is new again', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 150)])
+    expect(first.post).toEqual([rowCard(S1, true)])
+    out.answered(first.seq, [], true)
+    expect(out.changed([]).close).toEqual([S1])
+    expect(out.changed([need(S1, 1, 150)]).post).toEqual([rowCard(S1, false)])
+    expect(out.changed([]).close).toEqual([S1])
+    expect(out.changed([need(S1, 1, 170)]).post).toEqual([rowCard(S1, true)])
+  })
+
+  it('keeps what it told of 64 rows, the oldest forgotten first', () => {
+    const { out } = rowsOut()
+    out.begin(0)
+    const rows = Array.from({ length: ROWS_TOLD_MAX + 1 }, (_, k) => need(sid(k), k, 10))
+    const first = out.changed(rows.slice(0, 40))
+    out.answered(first.seq, [], true)
+    expect(out.changed(rows.slice(40)).post.every(({ sound }) => sound)).toBe(true)
+    expect(out.changed(rows.slice(0, 2)).post).toEqual([rowCard(sid(0), true), rowCard(sid(1), false)])
+  })
+
+  it('leaves out a row the wire would refuse, told once while it stays out, and posts the rest', () => {
+    const { out, refused } = rowsOut()
+    out.begin(100)
+    const rows = [need(S1, 1, 150), need(S2, 2, 150, { agentId: 'not-a-uuid' }), need(S3, 3, 150, { text: 'x'.repeat(240) })]
+    const first = out.changed(rows)
+    expect(first.post).toEqual([rowCard(S1, true)])
+    expect(refused).toEqual(['stopped', 'stopped'])
+    out.answered(first.seq, [], true)
+    out.changed(rows)
+    expect(refused).toHaveLength(2)
+    // Gone and back, it is told again.
+    out.changed(rows.slice(0, 1))
+    out.changed(rows.slice(0, 2))
+    expect(refused).toHaveLength(3)
+  })
+
+  it('answers a sync with every row quiet and the held rows gone, and holds them posted', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 150)])
+    out.answered(first.seq, [], true)
+    const rows = [need(S1, 1, 150), need(S2, 2, 160)]
+    expect(out.synced(rows, [S1, S3])).toEqual({ rows: [rowCard(S1, false), rowCard(S2, false)], gone: [S3] })
+    expect(told(out.changed(rows))).toEqual({ post: [], close: [], all: false })
+    expect(told(out.changed(rows.slice(0, 1)))).toEqual({ post: [], close: [S2], all: false })
+  })
+
+  it('posts every row again as all after an end and a begin, whatever the posts before them answer', () => {
+    const { out } = rowsOut()
+    const rows = [need(S1, 1, 150), need(S2, 2, 50)]
+    out.begin(100)
+    const first = out.changed(rows)
+    out.answered(first.seq, [], true)
+    expect(told(out.changed(rows))).toEqual({ post: [], close: [], all: false })
+    out.end()
+    out.begin(200)
+    // What was posted is forgotten: S2, gone meanwhile, is closed by the all post.
+    const again = out.changed(rows.slice(0, 1))
+    expect(told(again)).toEqual({ post: [rowCard(S1, false)], close: [], all: true })
+    // That all post's answer comes after the next end and begin: it is the earlier posting's, and owes the new one nothing.
+    out.end()
+    out.begin(300)
+    out.answered(again.seq, [], true)
+    expect(told(out.changed(rows))).toEqual({ post: [rowCard(S1, false), rowCard(S2, false)], close: [], all: true })
+  })
+
+  it('says all after a start, even with no row, until a host with a dial applied it (Review Focus 6)', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    expect(told(out.changed([]))).toEqual({ post: [], close: [], all: true })
+
+    const restarted = rowsOut().out
+    restarted.begin(100)
+    const rows = [need(S1, 1, 50), need(S2, 2, 60)]
+    const first = restarted.changed(rows)
+    expect(told(first)).toEqual({ post: [rowCard(S1, false), rowCard(S2, false)], close: [], all: true })
+    // No host with a dial: the next change is the whole target again, though nothing changed.
+    restarted.answered(first.seq, [], false)
+    const again = restarted.changed(rows)
+    expect(told(again)).toEqual({ post: [rowCard(S1, false), rowCard(S2, false)], close: [], all: true })
+    restarted.answered(again.seq, [], true)
+    expect(told(restarted.changed(rows.slice(0, 1)))).toEqual({ post: [], close: [S2], all: false })
+  })
+
+  it('posts a row no host took again, ringing while it is new, and forgets one never taken', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const rows = [need(S1, 1, 150), need(S2, 2, 160)]
+    const first = out.changed(rows)
+    out.answered(first.seq, [S2], true)
+    const next = out.changed(rows)
+    expect(told(next)).toEqual({ post: [rowCard(S2, true)], close: [], all: false })
+    // Never taken, it went: no host holds it to close.
+    out.answered(next.seq, [S2], true)
+    expect(told(out.changed(rows.slice(0, 1)))).toEqual({ post: [], close: [], all: false })
+  })
+
+  it('posts again a change of a row a host took before that no host took, and closes it when it goes', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 150)])
+    out.answered(first.seq, [], true)
+    const changed = [need(S1, 1, 150, { text: 'Stopped again' })]
+    const lost = out.changed(changed)
+    expect(lost.post).toEqual([{ ...rowCard(S1, false), line: 'Stopped again' }])
+    out.answered(lost.seq, [S1], true)
+    const again = out.changed(changed)
+    expect(again.post).toEqual([{ ...rowCard(S1, true), line: 'Stopped again' }])
+    out.answered(again.seq, [S1], true)
+    expect(told(out.changed([]))).toEqual({ post: [], close: [S1], all: false })
+  })
+
+  it('lets a late answer to an older post change nothing a newer post carried', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 150)])
+    out.answered(first.seq, [], true)
+    const one = out.changed([need(S1, 1, 150, { text: 'One' })])
+    const two = out.changed([need(S1, 1, 150, { text: 'Two' })])
+    out.answered(one.seq, [S1], true)
+    expect(told(out.changed([need(S1, 1, 150, { text: 'Two' })]))).toEqual({ post: [], close: [], all: false })
+    out.answered(two.seq, [], true)
+    expect(told(out.changed([]))).toEqual({ post: [], close: [S1], all: false })
   })
 })
