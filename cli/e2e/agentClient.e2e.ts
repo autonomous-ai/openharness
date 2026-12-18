@@ -297,8 +297,15 @@ describe('Harness for agents, end to end', () => {
     const again = await client.request('agent_close', { agentId: kid.id, sessionId: kid.sessionId, createdAt: kid.createdAt, mode: 'idle' }, 60_000)
     expect(again, JSON.stringify(again)).toMatchObject({ closed: true })
 
-    // The person closes lead2 from a terminal: the one they typed into stays, the other closes.
-    const byPerson = await harness(d, '', ['close', 'lead2', '--now'])
+    // The person closes lead2 from a terminal. With no terminal to ask on and no word on what it started, the close is
+    // refused and closes nothing (#5704): the one they typed into is theirs and not counted.
+    const unsaid = await harness(d, '', ['close', 'lead2', '--now'])
+    expect(unsaid.code, unsaid.out + unsaid.err).toBe(5)
+    expect(unsaid.err).toContain('lead2 started 1 harness here. Add --with-children to close them too, or --only to keep them.')
+    expect(await stateOf(second)).toBe('active')
+    expect(await stateOf(left)).toBe('active')
+    // With --with-children: the one they typed into stays, the other closes.
+    const byPerson = await harness(d, '', ['close', 'lead2', '--now', '--with-children'])
     expect(byPerson.code, byPerson.out + byPerson.err).toBe(0)
     await until('left to close with lead2', async () => (await stateOf(left)) === 'stopped' || null, 60_000, 500)
     expect(await stateOf(joined)).toBe('active')
