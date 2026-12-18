@@ -221,6 +221,43 @@ describe('closing the harnesses a closed harness started', () => {
     await tries
     expect(timed.closeStarted).toHaveBeenCalledTimes(CASCADE_TRIES)
   })
+
+  it('keeps one that would not close when the core cannot say at its retry, closes it at the next look, and else says it by count (#5693)', async () => {
+    /** The cleanup on a core that cannot say at the refreshes [blindAt] says, which then lists none, as in the
+     *  cleanup's own process (services/agentCleanupProcess.ts). */
+    const blindAt = (sessions: RegisteredSession[], refuse: Record<string, AgentCloseResult>, blind: (refresh: number) => boolean) => {
+      let answers = true
+      let refreshes = 0
+      const t = setup(sessions, {}, { refuse, refresh: async () => (answers = !blind(++refreshes)) })
+      vi.mocked(t.core.agents.live).mockImplementation(() => (answers ? [...sessions] : []))
+      return t
+    }
+    const refuse: Record<string, AgentCloseResult> = { b: { error: 'CLOSE_FAILED' } }
+    const back = blindAt([kid('a'), kid('b')], refuse, (refresh) => refresh === 2)
+    back.stopped('lead')
+    await settle()
+    expect(back.closeStarted.mock.calls).toEqual([['a', 'now'], ['b', 'now']])
+    delete refuse.b
+    back.tick()!()
+    await settle()
+    expect(back.closeStarted.mock.calls).toEqual([['a', 'now'], ['b', 'now'], ['b', 'now']])
+    expect(back.log.mock.calls.map(([line]) => line)).toEqual([
+      '[agent-cleanup] closed a: the harness that started it was closed. Its conversation is kept.',
+      '[agent-cleanup] closed b: the harness that started it was closed. Its conversation is kept.',
+    ])
+    // Blind from its retry on: said once its tries are spent, and tried no more.
+    const gone = blindAt([kid('a')], { a: { error: 'CLOSE_FAILED' } }, (refresh) => refresh > 1)
+    gone.stopped('lead')
+    await settle()
+    for (let looks = 0; looks < 3; looks++) {
+      gone.tick()!()
+      await settle()
+    }
+    expect(gone.closeStarted.mock.calls).toEqual([['a', 'now']])
+    expect(gone.log.mock.calls).toEqual([
+      ['[agent-cleanup] could not close 1 harness (the harness that started it was closed); the core did not say which harnesses live'],
+    ])
+  })
 })
 
 // A harness a starter started on another of the person's computers closes with it there, by that computer's own record
@@ -869,20 +906,67 @@ describe('asking the starters\' computers once, as it starts (#5693)', () => {
     ])
   })
 
-  it('takes an answer as closed by once its first try could close by it, the core blind only at a retry (#5693)', async () => {
+  it('keeps one that would not close when the core cannot say at its retry, and closes it alone at the next look (#5693)', async () => {
     started(50, 'lead', 'kid1')
+    started(50, 'lead', 'kid2')
     const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> =>
       ({ stopped: [{ agentId: 'lead', at: 100 }] }))
-    // The core says which harnesses live for the start's ask and the first try, then no more.
+    // The core says which harnesses live for the start's ask and the first try, not at the retry, and again after.
     let refreshes = 0
-    const t = setup([far('kid1')], {}, { ask, refresh: async () => ++refreshes <= 2, refuse: { kid1: { error: 'CLOSE_FAILED' } } })
+    const refuse: Record<string, AgentCloseResult> = { kid2: { error: 'CLOSE_FAILED' } }
+    const sessions = [far('kid1'), far('kid2')]
+    const t = setup(sessions, {}, { ask, refresh: async () => ++refreshes !== 3, refuse })
     await t.cleanup.onCoreReady()
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now'], ['kid2', 'now']])
+    // The person resumed kid1 to read it meanwhile, and kid2 would close now.
+    sessions.push(far('kid1'))
+    delete refuse.kid2
     t.tick()!()
     await settle()
-    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now']])
+    expect(t.closeStarted.mock.calls).toEqual([['kid1', 'now'], ['kid2', 'now'], ['kid2', 'now']])
     expect(t.waited).toEqual([CASCADE_RETRY_MS])
+    // Its answer was closed by: that computer is not asked again.
     expect(ask).toHaveBeenCalledTimes(1)
-    expect(lines(t.log)).toEqual(['[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped'])
+    expect(lines(t.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
+      '[agent-cleanup] closed kid1: the harness that started it on another computer was closed. Its conversation is kept.',
+      '[agent-cleanup] closed kid2: the harness that started it on another computer was closed. Its conversation is kept.',
+    ])
+  })
+
+  it('says the ones it kept once their three tries are spent, by count when the core cannot say at the last, and tries them no more (#5693)', async () => {
+    started(50, 'lead', 'kid1')
+    started(50, 'lead', 'kid2')
+    const ask = vi.fn(async (_machineId: string, _payload: Record<string, unknown>, _timeoutMs: number): Promise<Record<string, unknown>> =>
+      ({ stopped: [{ agentId: 'lead', at: 100 }] }))
+    const refuse: Record<string, AgentCloseResult> = { kid1: { error: 'CLOSE_FAILED' }, kid2: { error: 'CLOSE_FAILED' } }
+    // The core says which harnesses live for the start's ask and the first try, then no more.
+    let refreshes = 0
+    const blind = setup([far('kid1'), far('kid2')], {}, { ask, refresh: async () => ++refreshes <= 2, refuse })
+    await blind.cleanup.onCoreReady()
+    for (let looks = 0; looks < 3; looks++) {
+      blind.tick()!()
+      await settle()
+    }
+    expect(blind.closeStarted.mock.calls).toEqual([['kid1', 'now'], ['kid2', 'now']])
+    // No names, no ids: a count.
+    expect(lines(blind.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
+      '[agent-cleanup] could not close 2 harnesses (the harness that started it on another computer was closed); the core did not say which harnesses live',
+    ])
+    // Blind at the retry alone, and refused at the look: its last try's refusal is said as any other.
+    let answers = 0
+    const refused = setup([far('kid1')], {}, { ask, refresh: async () => ++answers !== 3, refuse })
+    await refused.cleanup.onCoreReady()
+    for (let looks = 0; looks < 3; looks++) {
+      refused.tick()!()
+      await settle()
+    }
+    expect(refused.closeStarted.mock.calls).toEqual([['kid1', 'now'], ['kid1', 'now']])
+    expect(lines(refused.log)).toEqual([
+      '[agent-cleanup] asked 1 other computer which starters stopped: 1 stopped',
+      '[agent-cleanup] could not close kid1 (the harness that started it on another computer was closed): CLOSE_FAILED',
+    ])
   })
 
   it('a later file read of a starter the ask closed for closes nothing again', async () => {
