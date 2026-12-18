@@ -618,6 +618,7 @@ void main() {
       ),
       'ship it',
     );
+    await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     expect(sends().single.payload, {'agentId': 'x', 'content': 'ship it'});
@@ -634,6 +635,7 @@ void main() {
       ),
       'again',
     );
+    await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await tester.pump();
     sends().last.answer.completeError(
