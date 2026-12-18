@@ -21404,6 +21404,12 @@ class AppNotifier extends ChangeNotifier {
     // Streams nobody shows any more.
     for (final pane in released.toSet()) {
       if (!allPanes.contains(pane)) {
+        // A clone tile the desk never held, in a tab closed elsewhere: no
+        // other window knew of it, so this one stops its clone.
+        if (pane.clone case final clone?
+            when clone.onDesk != CloneOnDesk.held) {
+          _stopLeavingClone(pane);
+        }
         unawaited(_detachSession(pane, sendClose: true));
       }
     }
