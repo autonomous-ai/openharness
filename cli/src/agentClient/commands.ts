@@ -2123,6 +2123,9 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
     if (names.length !== 1) throw new UsageError(names.length ? 'Close one harness at a time.' : 'Name the harness to close.')
     if (flags.has('--with-children') && flags.has('--only')) throw new UsageError('Give --with-children or --only, not both.')
     if (flags.has(PROGRAM_TOKEN_FLAG) && machine !== null) throw new UsageError(`${PROGRAM_TOKEN_FLAG} is for a harness on this computer: leave out --machine.`)
+    if (flags.has(PROGRAM_TOKEN_FLAG) && (flags.has('--with-children') || flags.has('--only'))) {
+      throw new UsageError(`${PROGRAM_TOKEN_FLAG} closes what its harness started with it: leave out --with-children and --only.`)
+    }
     const away = await machineOf(s, s.where(), machine)
     const o = await opened(s)
     let t: Target | null = null
@@ -2170,8 +2173,9 @@ export function closeCommand(argv: readonly string[], deps: ClientDeps = {}): Pr
         // The daemon's idle close refuses it anyway: refused before the person is asked what to do with its harnesses.
         if (screen && screen !== 'idle') throw busy(screen === 'needs-input')
       }
-      // The person's close only: an agent's target started none (the depth rule), so it asks nothing.
-      const notKept = o.caller ? [] : await childrenChoice(s, o, t, name, flags, 'closed')
+      // The person's close only: an agent's target started none (the depth rule), so it asks nothing. A program has no
+      // one to ask: what its harness started closes with it, as before, and the cleanup logs them by count.
+      const notKept = o.caller || p ? [] : await childrenChoice(s, o, t, name, flags, 'closed')
       if (!notKept) { s.out('Nothing was closed.'); return EXIT.ok }
       const reply = await t.daemon.request('agent_close', {
         agentId: t.frame.id, sessionId: t.frame.sessionId ?? '', createdAt: t.frame.createdAt ?? '', mode: flags.has('--now') ? 'now' : 'idle',
