@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentEngine } from '../engines/types.js'
 import { screenFor } from '../engines/screens.js'
-import { CLAUDE_TRUST_PROMPT, CODEX_UPDATE_PROMPT } from './__fixtures__/takeoverScreens.js'
+import { CLAUDE_TRUST_PROMPT } from './__fixtures__/takeoverScreens.js'
 import { BACK_OFF_MIN, LAUNCH_READ_MS, LAUNCHES_MAX, QuestionWatcher, dialogRequestId, type QuestionView, type QuestionWatcherDeps } from './questionController.js'
 import type { RegisteredSession } from './registry.js'
 
@@ -15,6 +15,9 @@ const fixture = (name: string) => readFileSync(new URL(`./__fixtures__/${name}`,
 /** A question that keeps its id by its words, and an approval, whose id is its whole body's. */
 const QUESTION = fixture('question-single.txt')
 const APPROVAL = fixture('permission-claude.txt')
+/** Codex 0.178.0's own captures (#5649, engines/codex/__fixtures__). */
+const codex = (name: string) => readFileSync(new URL(`../engines/codex/__fixtures__/${name}`, import.meta.url), 'utf8')
+const CODEX_UPDATE_PROMPT = codex('update-prompt-0.178.0-100x30.txt')
 
 // A pane Harness opened, before its conversation binds (#5650): read from its launch on the watcher's own path, and a
 // screen the engine's own reader names rings as a dialog in a turn does.
