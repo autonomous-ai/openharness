@@ -127,8 +127,11 @@ person's, and "Close all" closes them, as the stop of the old run does today. Th
 are wired in `desktop/lib/screens/swarm_screen.dart`, which the Harness tabs share with the unmaintained Swarm: it
 changes only where those closes are wired (the leader), and the PR says so. The warning's choice stands for Stop's own
 confirmation; Delete keeps its prompt after the warning, as it erases the conversation. The dialog is the Desktop's
-prompt surface (`DesktopPromptSurface`), three buttons: Cancel (plain), Only \<name\> (plain), Close all (danger, the
-primary, on Return). A tab or a pane with several parents: one warning with the total, and the choice applies to each.
+prompt surface (`DesktopPromptSurface`), three buttons: Cancel (plain, focused when it opens, so Return cancels), Only
+\<name\> (plain), Close all (danger, the primary). A tab or a pane with several parents: one warning with the total, and
+the choice applies to each. Both `children` asks carry `closing`, every harness the close stops (the tab's or the
+pane's, at most 128). On a computer shared with the person as a guest, the warning shows the counts and offers Close all
+and Cancel, no Only.
 Here the answer is at once (the ledger and this computer's live agents); the other computers' counts come within the
 12 s, the dialog showing "Counting…" for them, with every button there from the start. The design doc and its gallery
 gain the three-button warning in the same PR.
