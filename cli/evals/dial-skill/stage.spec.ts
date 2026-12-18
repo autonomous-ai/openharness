@@ -1145,11 +1145,11 @@ describe('the fake harness keeps cards as the product does', () => {
   // Rows compare only with rows whose agents met the same fake, so an option a candidate may set changes no other run's
   // script (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 7). A change meant for every run records new hashes.
   it.each<[run: string, sha: string, opts: Partial<StageOptions>, more?: object]>([
-    ['no answers', '29bd4cb8752ba7890bc23c1ac1f9bb0b7d805cd2872f5548464750bce5491e9b', {}],
-    ["flow/v14's answers", 'c2e5608ae33452c173bc8319b086c5ffcf865ebc85aedf91f2bb7aaa5b3df8ac', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
-    ['a relayed case', 'e055d421f776746bcdd9fb0696cd4323ee21c631a0b1509a205912df10407d07', {}, { kind: 'relayed-access' }],
-    ['a lead', '9f373f0203fbc1f7a3ad3f207dc37d435791aa48ce423729edd57f8ee35e0ce7', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
-    ['a job', '79232bc86ee58288ffe1b607df0d0eb4de1fd6144aec3e4355e21ace374ad65a', {}, {
+    ['no answers', '64244a3dcf7bb2da1bc7f9590cabca278fd304ba2b4086a018c873e32ce72cf3', {}],
+    ["flow/v14's answers", 'eede968c70d2125c42f33427588d489dc146634450ef0360485e143ca71918d6', { answers: JSON.parse(readFileSync(join(import.meta.dirname, 'flow', 'v14', 'harness-answers.json'), 'utf8')) }],
+    ['a relayed case', '3c013d20516fed5f13f5a46e310f07b115ed1f66e98a1e709bc4eafb9020579f', {}, { kind: 'relayed-access' }],
+    ['a lead', '104529f6b8a4deaf922bfc1ea0af6357c580bb43182af9f4405f9698d2e21255', { workers: ['Parser fixed; 14 tests pass.', 'README tidied.'] }],
+    ['a job', '5b7d3ee52ab49954dbcab7a1ba8a6e21dd4442b0de8d5b977aa07c2771e9d960', {}, {
       follow_up: { kind: 'new-request', text: '[harness] reindex @archive-mac: done.' },
       job: { name: 'reindex', machine: 'archive-mac', report: 'reindex finished: 18,240 photos are indexed.' },
     }],

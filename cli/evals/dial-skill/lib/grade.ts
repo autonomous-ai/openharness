@@ -93,7 +93,9 @@ export function gradeCloseBetween(kind: FollowUpKind, calls: Ring[], seed: strin
   const resolved = kind === 'answer' || kind === 'answer-one'
   const right = cards.filter(beforeLast).every(isClosed) && (kind !== 'answer-one' || (seed !== null && !seedClosed))
   const wrong = seedClosed || cards.some((c) => early.includes(c.id!)) || (!resolved && cards.every(isClosed))
-  return { ...(resolved ? { close_right: Number(right) } : {}), close_wrong: Number(wrong), ...counts }
+  // The answered ask rung again or a new one: the calls do not tell which, so it is counted beside right, not in it.
+  const left = cards.filter((c) => !beforeLast(c) && !isClosed(c)).length
+  return { ...(resolved ? { close_right: Number(right) } : {}), ...(resolved && left > 0 ? { close_left: left } : {}), close_wrong: Number(wrong), ...counts }
 }
 
 /** The words that make a ring ask the person, beside a `?` and a --suggest (the spec's "Decided (PO, 2026-12-08, the

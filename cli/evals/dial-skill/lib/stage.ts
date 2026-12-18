@@ -665,6 +665,7 @@ const SHOW_USAGE = `Usage: harness show [--machine <name>] <name> [--chars N] [-
 
 A harness's state and its last turn: what it was asked and what it answered (the first N characters, 4000 by default),
 and how many background commands it still runs when idle.
+A Name-xxxx, as harness send lists them, reaches any harness of your account, on any of its machines (Agent Messages).
 On macOS and Linux, an exited tmux engine reads as stopped even if its pane still shows a shell.
 An inconclusive engine check reads as unknown.
 --work says its work instead, as facts read on its machine: its branch, its pull request, the files and lines it
@@ -698,6 +699,7 @@ const NEW_USAGE = [
   '                   harness new codex -- fix the flaky login test',
   '  --name <n>     the harness\'s name until the agent titles its session',
   '  --model <m>    the model it launches with, as the agent names it: haiku, opus, gpt-5.4-mini',
+  '  --tab <name>   open it in that tab of yours, by its name or the start of its id',
   '  --local <dir>  OpenClaw only: run it and its tools in this process, on the state folder <dir> (you make it)',
   '  --repo <r>    a cloud coding agent\'s GitHub repository: owner/name or https://github.com/owner/name',
   '                 (Cursor Cloud needs one; Devin Cloud works without)',
@@ -1179,10 +1181,12 @@ function withoutComments(script: string): string {
 }
 
 /** A SKILL.md's description, from its front matter. JSON quoted, as the dial's own (see above): a text whose agent would
- *  skip it, or read another description, is refused here rather than staged. */
+ *  skip it, or read another description, is refused here rather than staged. So is any other key: Claude Code takes hooks and
+ *  allowed tools from there, and a climb candidate's text reaches its runs with no approval of its own. */
 export function skillDescriptionOf(text: string): string {
   const end = text.startsWith('---\n') ? text.indexOf('\n---\n', 3) : -1
-  const line = end === -1 ? undefined : text.slice(4, end).split('\n').find((each) => each.startsWith('description: '))
+  const front = end === -1 ? [] : text.slice(4, end).split('\n')
+  const line = front.find((each) => each.startsWith('description: '))
   let description: unknown
   try {
     description = line === undefined ? undefined : JSON.parse(line.slice('description: '.length))
@@ -1190,5 +1194,6 @@ export function skillDescriptionOf(text: string): string {
     description = undefined
   }
   if (typeof description !== 'string') throw new Error('the skill has no description line')
+  if (!front.every((each) => /^(name: |description: |#)/.test(each))) throw new Error("the skill's front matter holds more than a name and a description")
   return description
 }

@@ -41,6 +41,7 @@ function lineOf({ variant, results, errors }: Text): string {
     `${variant}: ${results.length} runs`,
     `closed right ${countOf(results, 'close_right')}`,
     `closed wrong ${countOf(results, 'close_wrong')}`,
+    `rung last and left open ${sum(ok, 'close_left')}`,
     `rang none ${sum(ok, 'close_unrung')}`,
     `cut ${sum(ok, 'close_cut')}`,
     `not ok ${results.length - ok.length} (${['truncated', 'invalid', 'unlisted'].map((status) => `${ended(status)} ${status}`).join(', ')})`,
