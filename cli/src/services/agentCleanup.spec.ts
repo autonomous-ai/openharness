@@ -14,11 +14,12 @@ import { ACROSS_MS, ASK_AGAIN_MS, BACKGROUND_CLOSE_MS, CASCADE_RETRY_MS, CASCADE
 import { processLockIdentity } from '../lib/processLiveness.js'
 import { addStarterStop, starterStopsPath, type StarterStop } from '../lib/starterStops.js'
 
-// Pass-through, recording each call that opens, writes or renames a file by its name.
-const disk = vi.hoisted(() => ({ events: [] as string[][] }))
+// Pass-through, recording each call that opens, writes or renames a file by its name; and, apart, each whole read.
+const disk = vi.hoisted(() => ({ events: [] as string[][], reads: [] as string[] }))
 vi.mock('node:fs', async (original) => {
   const actual = await original<typeof import('node:fs')>()
   return { ...actual,
+    readFileSync: ((...args: unknown[]) => { disk.reads.push(String(args[0])); return Reflect.apply(actual.readFileSync, undefined, args) }) as typeof actual.readFileSync,
     openSync: (...args: Parameters<typeof actual.openSync>) => { disk.events.push(['open', String(args[0])]); return actual.openSync(...args) },
     writeFileSync: (...args: Parameters<typeof actual.writeFileSync>) => { disk.events.push(['write', String(args[0])]); return actual.writeFileSync(...args) },
     renameSync: (...args: Parameters<typeof actual.renameSync>) => { disk.events.push(['rename', String(args[0]), String(args[1])]); return actual.renameSync(...args) },
@@ -371,6 +372,22 @@ describe('telling the other computers a starter stopped (#5693)', () => {
     await settle()
     expect(t.ask).not.toHaveBeenCalled()
     expect(t.log).not.toHaveBeenCalled()
+  })
+
+  it('reads the ledger once for stops that come together, as a tab of agents closing at once (#5693)', async () => {
+    // Each read is both files whole, up to 4 MB: 13 ms, so 128 stops each reading them held this process 1.7 s.
+    for (let i = 0; i < 8; i++) started(NOW - MIN, `lead${i}`, 'm-b', `k${i}`)
+    const t = setup([])
+    disk.reads = []
+    for (let i = 0; i < 8; i++) t.stopped(`lead${i}`)
+    await settle()
+    expect(t.ask).toHaveBeenCalledTimes(8)
+    expect(disk.reads.filter((file) => file === ledgerPath(dir))).toHaveLength(1)
+    // A stop after them reads what was written since.
+    started(NOW, 'late', 'm-c', 'k-late')
+    t.stopped('late')
+    await settle()
+    expect(t.ask).toHaveBeenLastCalledWith('m-c', stopOf('late'), ACROSS_MS)
   })
 
   it('asks another computer through this computer\'s own daemon, by its port and data folder', async () => {
