@@ -1138,6 +1138,29 @@ describe('harness new: the tab it opens in (#5656)', () => {
       error: '"Solo" is shared with another account. Only the person puts a harness there, in the app. Nothing was started.' })
   })
 
+  it('keeps the tab of a harness still installing, and says the next command puts it there', async () => {
+    const installing = { state: 'pending', held: { service: 'install', detail: 'Installing Codex.' } }
+    const start = async (argv: string[], unrecorded: string | null = null) => {
+      let clock = 0
+      const desk = door([SOLO]), asked: unknown[] = []
+      const socket = new FakeSocket((frame) => frame.type === 'agent_create' || frame.type === 'agent_create_status' ? installing : null)
+      const origin = { ...inPane(), pending: (machineId: string, creation: Record<string, unknown>) => { asked.push([machineId, creation]); return unrecorded } }
+      const d = deps(['codex', '--name', 'gpu', ...argv], socket, { origin: async () => origin, desk: () => desk, now: () => clock, sleep: async (ms) => { clock += ms } })
+      expect(await newCommand(d)).toBe(0)
+      expect(desk.adds).toEqual([])
+      return { note: d.out[0]!.split('\n')[0], asked, creationId: createOf(socket)!.creationId }
+    }
+    const note = 'gpu on this computer: installing Codex. It starts by itself once installed; do not start it again.'
+    const solo = await start(['--tab', 'Solo'])
+    expect(solo.asked).toEqual([['m2', { creationId: solo.creationId, name: 'gpu', engine: 'codex', tabId: 't-solo' }]])
+    expect(solo.note).toBe(`${note} Your next harness command then puts it in "Solo".`)
+    const beside = await start([])
+    expect(beside.asked).toEqual([['m2', { creationId: beside.creationId, name: 'gpu', engine: 'codex' }]])
+    expect(beside.note).toBe(note)
+    // Not recorded, no later command knows of it: no promise of its tab.
+    expect((await start(['--tab', 'Solo'], 'Harness could not record it.')).note).toBe(note)
+  })
+
   it('starts with no tab named when the desk cannot be read', async () => {
     const desk = door(), socket = makes()
     const d = deps(['codex'], socket, { origin: async () => inPane(), desk: () => desk })

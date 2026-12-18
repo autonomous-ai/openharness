@@ -6,9 +6,10 @@ import { addressOf, agentOrigin, AGENTS_START_AGENTS_OFF, closeCommand, deleteCo
 import { LIMITS } from '../messages/model.js'
 import { MESSAGE_LINES } from '../messages/messageLines.js'
 import { refusalOf, type Rpc } from '../messages/rpc.js'
+import type { StartWord } from '../messages/startLog.js'
 import { AgentClientError, type Daemon, type PushedEvent, type Where } from './daemon.js'
-import { DESK_MAX_PANES, type DeskDoor, type DeskTab } from './deskTab.js'
-import { Ledger, ledgerPath, type Starter } from './ledger.js'
+import { DESK_MAX_PANES, type Added, type DeskDoor, type DeskTab } from './deskTab.js'
+import { Ledger, ledgerPath, type LedgerMember, type Starter } from './ledger.js'
 import { agentSettingsPath, type AgentSettings } from '../lib/agentSettings.js'
 import { setAgentSettingsForTest, signedOutForTest, TEST_ACCOUNT } from '../testing/agentSettings.js'
 import type { Frame } from './model.js'
@@ -2008,6 +2009,96 @@ describe('a harness asked for that has not started (its engine still installing)
     h.out.length = 0
     expect(await psCommand([], h.deps)).toBe(EXIT.ok)
     expect(h.out.join('\n')).toMatch(/\naway +Codex +starting +you /)
+  })
+
+  /** A desk whose `add` answers [state], for the tab "Solo", and what was added to it. */
+  const soloDesk = (state: Added['state'], onAdd = () => {}) => {
+    const adds: Array<[string, LedgerMember]> = [], words: StartWord[] = []
+    const tab: DeskTab = { id: 't-solo', name: 'Solo', named: true, panes: [] }
+    const door: DeskDoor = {
+      ...fakeDesk(null).desk(), log: async (word) => { words.push(word) },
+      add: async (tabId, pane) => { onAdd(); adds.push([tabId, pane]); return { state, tab: state === 'added' || state === 'full' ? tab : null } },
+    }
+    return { adds, words, desk: () => door }
+  }
+  const askedInSolo = (ledger: Ledger, by = 'lead') => ledger.append({ at: NOW, depth: 1, by: { machineId: 'm', agentId: by, name: by, engine: 'claude' },
+    creation: { machineId: 'm', creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' } })
+  const K1 = { machineId: 'm', agentId: 'k1' }
+  const madeK1 = () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('lead', { engine: 'claude' }), frame('k1', { name: 'cx' })]
+    d.extra.agent_create_status = () => ({ state: 'created', agent: frame('k1', { name: 'cx' }) })
+    return d
+  }
+
+  it('puts a harness that started by itself in the tab it was asked for, once (#5656)', async () => {
+    const recorded: unknown[] = []
+    const desk = soloDesk('added', () => { recorded.push(h.ledger.parentOf(K1)) })
+    const h = harness(madeK1(), { desk: desk.desk })
+    askedInSolo(h.ledger)
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([['t-solo', K1]])
+    expect(desk.words).toEqual(['PANE_ADDED'])
+    // Not recorded yet as it is added: a verb cut off there leaves the pending line, and the next one finishes it.
+    expect(recorded).toEqual([null])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ by: { agentId: 'lead' }, child: { creationId: 'c1' } })
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toHaveLength(1)
+    expect(h.err).toEqual([])
+  })
+
+  it.each([
+    ['full', 'cx runs, but "Solo" filled meanwhile. It is in ⌘O.'],
+    ['gone', 'cx runs, but its tab was closed meanwhile. It is in ⌘O.'],
+    ['failed', 'cx runs, but Harness could not put it in its tab. It is in ⌘O.'],
+  ] as const)('says a harness that started by itself is not in its tab (%s), beside the JSON, and records it (#5656)', async (state, line) => {
+    const desk = soloDesk(state)
+    const h = harness(madeK1(), { desk: desk.desk })
+    askedInSolo(h.ledger)
+    expect(await psCommand(['--json'], h.deps)).toBe(EXIT.ok)
+    expect(h.err).toEqual([line])
+    expect(h.out).toHaveLength(1)
+    JSON.parse(h.out[0])
+    expect(desk.words).toEqual(['PANE_NOT_ADDED'])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ child: { creationId: 'c1' } })
+  })
+
+  it('puts another harness\'s start in its tab too, with no word of it to this caller (#5656)', async () => {
+    const desk = soloDesk('full')
+    const h = harness(madeK1(), { desk: desk.desk })
+    askedInSolo(h.ledger, 'other')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([['t-solo', K1]])
+    expect(h.err).toEqual([])
+    expect(h.ledger.parentOf(K1)).toMatchObject({ by: { agentId: 'other' } })
+  })
+
+  it('opens no desk for a harness asked for in no tab (#5656)', async () => {
+    let desks = 0
+    const h = harness(madeK1(), { desk: () => { desks++; return soloDesk('added').desk() } })
+    asked(h.ledger, 'cx', 'c1')
+    expect(await psCommand([], h.deps)).toBe(EXIT.ok)
+    expect(h.ledger.parentOf(K1)).not.toBeNull()
+    expect(desks).toBe(0)
+  })
+
+  it('puts one that starts while its starter waits on it in the tab its start was recorded with (#5656)', async () => {
+    const d = new FakeDaemon(), desk = soloDesk('full')
+    d.frames = [frame('lead', { engine: 'claude' })]
+    let asks = 0
+    d.extra.agent_create_status = () => {
+      if (++asks < 3) return installing
+      // Made: in the list from now on, as the daemon lists what it made.
+      if (!d.frames.some((f) => f.id === 'k1')) d.frames.push(frame('k1', { name: 'cx' }))
+      return { state: 'created', agent: frame('k1', { name: 'cx' }) }
+    }
+    d.pages.set('s-k1', [{ events: [ev('user_message', { content: 'go' }), ev('text_delta', { content: 'done' })], hasMore: false }])
+    const h = harness(d, { desk: desk.desk })
+    const origin = (await agentOrigin(h.deps))!
+    expect(origin.pending!('m', { creationId: 'c1', name: 'cx', engine: 'codex', tabId: 't-solo' })).toBeNull()
+    expect(await waitCommand(['cx'], h.deps)).toBe(EXIT.ok)
+    expect(desk.adds).toEqual([['t-solo', K1]])
+    expect(h.err).toEqual(['cx runs, but "Solo" filled meanwhile. It is in ⌘O.'])
   })
 })
 

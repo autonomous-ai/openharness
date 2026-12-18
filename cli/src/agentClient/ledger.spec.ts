@@ -123,6 +123,19 @@ describe('the ledger of who started which harness', () => {
       expect(parsePending(bad), bad).toBeNull()
     }
   })
+
+  // A tab's id is sent to the desk: one it would not take is dropped, and who asked for the harness is still known.
+  it('keeps the tab a harness was asked for in, and drops an id no tab has, never the line (#5656)', () => {
+    const ledger = fresh()
+    const line = (creationId: string, tabId: unknown) => ({ at: 10, depth: 1, by: { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' },
+      creation: { machineId: 'm', creationId, name: 'cx', engine: 'codex', tabId } }) as Pending
+    ledger.append(line('c1', 't-solo'))
+    expect(ledger.pendingOf(null, 10)).toEqual([line('c1', 't-solo')])
+    for (const bad of ['', 'a/b', 'x'.repeat(65), 't-solo\n', 7, null]) {
+      const read = parsePending(JSON.stringify(line('c2', bad)))
+      expect(read?.creation, String(bad)).toEqual({ machineId: 'm', creationId: 'c2', name: 'cx', engine: 'codex' })
+    }
+  })
 })
 
 describe('one lock for every writer of the ledger', () => {
