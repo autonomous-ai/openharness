@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,10 +11,12 @@ import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { answers, silentDisk } from '../testing/silentDisk.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
 
 /** What the service starts with when it is given no parts: no engine is run here, no shell, and no daemon is asked. */
 const real = vi.hoisted(() => ({ shell: {} as Record<string, string>, asked: [] as string[], status: 0 }))
+vi.mock('node:fs/promises', async (original) => (await import('../testing/silentDisk.js')).withSilentDisk(await original()))
 vi.mock('../lib/engineAccount.js', async (original) => ({
   ...await original<typeof import('../lib/engineAccount.js')>(),
   claudeStatus: async () => { real.status++; return { loggedIn: false } },
@@ -317,6 +319,91 @@ describe('where new agents start', () => {
     expect(await start(service)).toEqual({ error: 'INTERNAL' })
     rmSync(file, { recursive: true })
     expect(claude(await start(service))).toMatchObject({ newAgentsHome: null })
+  })
+})
+
+describe('the account an agent is on', () => {
+  const agent = (over: Partial<AgentView> = {}) => ({ agentId: 'a1', engine: 'claude', active: true, ...over }) as AgentView
+  const on = (service: Service, agentId: unknown = 'a1', asker = HERE): Promise<Json> => service.ask('accounts_list', { agentId }, asker)
+  const account = async (...saved: AgentView[]): Promise<Json> => on(started({ rows: async () => saved }))
+
+  it('is the added one whose folder it runs in, by the id the list has, here and from another computer', async () => {
+    link('work'); link('spare')
+    const service = started({ rows: async () => [agent({ agentId: 'a0' }), agent({ claudeHome: join(home, 'work') })] })
+    const { accounts } = await list(service)
+    for (const asker of [HERE, AWAY]) expect(await on(service, 'a1', asker)).toEqual({ agentId: 'a1', account: accounts.find((row: Json) => row.id === idOf('work')).id })
+  })
+
+  it("is System default, with its folder written out on the agent's row and with none there", async () => {
+    link('work'); folder('.claude'); folder('.codex')
+    const none = { transcriptPath: join(home, '.claude', 'projects', 'p', 'one.jsonl') }
+    expect(await account(agent({ engine: 'codex', codexHome: join(home, '.codex') }))).toEqual({ agentId: 'a1', account: idOf('codex default') })
+    expect(await account(agent({ claudeHome: join(home, '.claude') }))).toEqual({ agentId: 'a1', account: idOf('claude default') })
+    expect(await account(agent(none))).toEqual({ agentId: 'a1', account: idOf('claude default') })
+  })
+
+  it('is the same one by a link to its folder, added or the default', async () => {
+    link('work'); folder('.codex')
+    symlinkSync(join(home, 'work'), join(home, 'to-work'), 'junction'); symlinkSync(join(home, '.codex'), join(home, 'to-codex'), 'junction')
+    expect(await account(agent({ claudeHome: join(home, 'to-work') }))).toEqual({ agentId: 'a1', account: idOf('work') })
+    expect(await account(agent({ engine: 'codex', codexHome: join(home, 'to-codex') }))).toEqual({ agentId: 'a1', account: idOf('codex default') })
+  })
+
+  it.each<[string, Partial<AgentView>]>([
+    ['a local or shared', { grid: { baseUrl: 'http://127.0.0.1:1', model: 'made-up' } }], ['an API', { gateway: 'ori' }],
+  ])('is its own while it runs on %s model', async (_, model) => {
+    link('work')
+    expect(await account(agent({ ...model, claudeHome: join(home, 'work') }))).toEqual({ agentId: 'a1', account: idOf('work') })
+  })
+
+  it('is where it runs now, whatever was saved of it before, and the saved one once it has stopped', async () => {
+    link('work'); link('spare')
+    const before = agent({ claudeHome: join(home, 'spare'), active: false })
+    expect(await account(agent({ claudeHome: join(home, 'work') }), before)).toEqual({ agentId: 'a1', account: idOf('work') })
+    expect(await account(before)).toEqual({ agentId: 'a1', account: idOf('spare') })
+  })
+
+  it('is null in the folder of none of them, and for an engine that has no accounts', async () => {
+    link('work'); folder('.claude')
+    for (const claudeHome of [folder('stranger'), join(home, 'gone')]) expect(await account(agent({ claudeHome }))).toEqual({ agentId: 'a1', account: null })
+    expect(await account(agent({ engine: 'opencode' }))).toEqual({ agentId: 'a1', account: null })
+  })
+
+  it('of no such agent is not found, and an id that is no text is no request', async () => {
+    const service = started({ rows: async () => [agent()] })
+    expect(await on(service, 'a2')).toEqual({ error: 'NOT_FOUND' })
+    for (const agentId of ['', 1, null, true, ['a1'], {}]) expect(await on(service, agentId), JSON.stringify(agentId)).toEqual({ error: 'INVALID_REQUEST' })
+  })
+
+  it('is told by nobody but their own people', async () => {
+    link('work')
+    const service = started({ rows: async () => [agent({ claudeHome: join(home, 'work') })] })
+    for (const asker of [{ local: false, owner: false, guest: 'kim@example.invalid' }, { local: false, owner: true }]) expect(await on(service, 'a1', asker)).toEqual({ error: 'OWNER_REQUIRED' })
+  })
+
+  it("can't be told while its folder doesn't answer, which is waited for no longer than any other, and is once it does", async () => {
+    link('work'); symlinkSync(join(home, 'work'), join(home, 'to-work'), 'junction')
+    const service = started({ rows: async () => [agent({ claudeHome: join(home, 'to-work') }), agent({ agentId: 'a2', claudeHome: folder('.claude') })] })
+    await isUp(service)
+    logged = []
+    silentDisk.path = join(home, 'work')
+    try {
+      expect(await on(service)).toEqual({ error: 'NOT_ANSWERING' })
+      expect(await on(service, 'a2')).toEqual({ agentId: 'a2', account: idOf('claude default') })
+    } finally { await answers() }
+    expect(logged).toEqual(["[accounts] an agent's account not told · ETIMEDOUT"])
+    expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
+  }, 15_000)
+
+  it('is answered with no engine started and no sign-in, usage or other computer asked', async () => {
+    link('work')
+    other.answer = holds([there(X)])
+    const read = vi.fn(async () => null), look = vi.fn(CORE.look)
+    const service = started({ rows: async () => [agent({ claudeHome: join(home, 'work') })], door: { ...CORE, look, usage: read, link: vi.fn(), endSignIn: vi.fn() } })
+    await isUp(service)
+    read.mockClear(); other.sent = []; asked = []; real.status = 0; now += 2 * MINUTE
+    expect(await on(service)).toEqual({ agentId: 'a1', account: idOf('work') })
+    expect([asked, other.sent, read.mock.calls, look.mock.calls, real.status]).toEqual([[], [], [], [], 0])
   })
 })
 
