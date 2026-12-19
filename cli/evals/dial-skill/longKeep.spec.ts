@@ -1,7 +1,7 @@
 /** The copies of a long case (docs/plans/2026-12-19-dial-long-sessions-plan.md, Decision 6). The temp folder, the profile and
  *  the flow are the spec's own: what is put back and removed here is whole folders. */
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -363,12 +363,12 @@ describe('refuses, with nothing removed or written', () => {
     const calls = [() => copies().last(), () => copies().putBack('12'), () => keep(st, '13')]
     refused('run folder', calls)
 
-    rmSync(st.root)
+    unlinkSync(st.root)
     // A link to nothing is one too.
     symlinkSync(join(temp, 'nothing'), st.root)
     refused('run folder', calls)
 
-    rmSync(st.root)
+    unlinkSync(st.root)
     renameSync(join(temp, 'real'), st.root)
     renameSync(join(temp, 'work'), join(temp, 'real'))
     symlinkSync(join(temp, 'real'), join(temp, 'work'))
@@ -413,7 +413,7 @@ describe('refuses, with nothing removed or written', () => {
     renameSync(profile, join(own, 'profile-1'))
     symlinkSync(other, profile)
     refused('profile')
-    rmSync(profile)
+    unlinkSync(profile)
     refused('profile')
   })
 
@@ -438,7 +438,7 @@ describe('refuses, with nothing removed or written', () => {
     // A known name that is a link, or a file.
     symlinkSync(victim, join(dir, '13'))
     refused('is no copy', all)
-    rmSync(join(dir, '13'))
+    unlinkSync(join(dir, '13'))
     writeFileSync(join(dir, '13.part'), '')
     refused('is no copy', all)
   })
@@ -449,7 +449,7 @@ describe('refuses, with nothing removed or written', () => {
     symlinkSync(join(own, 'elsewhere'), dir)
     refused('is a link', all)
 
-    rmSync(dir)
+    unlinkSync(dir)
     renameSync(join(own, 'elsewhere'), dir)
     renameSync(dirname(dir), join(own, 'elsewhere'))
     symlinkSync(join(own, 'elsewhere'), dirname(dir))
