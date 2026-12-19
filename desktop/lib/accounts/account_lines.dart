@@ -4,7 +4,7 @@ library;
 import '../usage/usage_window.dart';
 import 'accounts_models.dart';
 
-const kThisDevice = 'This device';
+const kThisMachine = 'This machine';
 const kActive = 'Active';
 const kSignIn = 'Sign in';
 const kDismiss = 'Dismiss';
@@ -74,7 +74,7 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.apiKey:
       return 'Uses an API key';
     case AccountState.missing:
-      return 'Missing';
+      return 'Folder not found';
     case AccountState.unknown:
       return "Couldn't check the sign-in";
     case AccountState.signedIn:

@@ -118,7 +118,7 @@ class _AccountsSectionState extends State<AccountsSection> {
                       bottom: AppDesktop.controlGap,
                     ),
                     child: Text(
-                      kThisDevice,
+                      kThisMachine,
                       style: AppType.caption(color: AppPalette.textSecondary),
                     ),
                   ),

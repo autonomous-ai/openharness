@@ -214,7 +214,7 @@ void main() {
     (tester) async {
       final desk = _Desk()..machine = (_) => _claude;
       await desk.show(tester);
-      expect(find.text('Sign in in your browser'), findsOneWidget);
+      expect(find.text('Sign in with your browser'), findsOneWidget);
       expect(find.text('Use the account you want to add.'), findsOneWidget);
       expect(find.text('Waiting for Mac Studio…'), findsOneWidget);
       expect(_buttons(tester), ['Open again', 'Copy link', 'Cancel']);
@@ -412,7 +412,7 @@ void main() {
         desk.machine = (_) => _claude;
         await _press(tester, 'Try again');
         expect(find.text(line), findsNothing);
-        expect(find.text('Sign in in your browser'), findsOneWidget);
+        expect(find.text('Sign in with your browser'), findsOneWidget);
       });
     }
 

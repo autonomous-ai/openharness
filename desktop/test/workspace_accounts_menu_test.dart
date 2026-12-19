@@ -6,6 +6,7 @@ import 'dart:async';
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/accounts_models.dart';
@@ -496,7 +497,7 @@ void main() {
         'Lab',
         'Sign in to see usage',
         'Account 4',
-        'Missing',
+        'Folder not found',
         'Use Account 5 on this machine',
         'Uses an API key',
         'Sign in to Team on studio',
@@ -518,7 +519,7 @@ void main() {
       expect(menu.bottom, lessThanOrEqualTo(clicked.top));
       expect(menu.left, closeTo(clicked.left, 12));
       // What can't be used is no button.
-      for (final text in ['Sign in to see usage', 'Missing']) {
+      for (final text in ['Sign in to see usage', 'Folder not found']) {
         await f.tap(f.says(text));
       }
       expect(f.picks(studio), isEmpty);
@@ -601,7 +602,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(f.says('Missing'), findsOneWidget);
+      expect(f.says('Folder not found'), findsOneWidget);
       await f.tap(f.says('Use System default on this machine'));
       expect(f.picks(studio).single['id'], 'default');
       expect(
@@ -889,7 +890,18 @@ void main() {
   testWidgets('lays out with large text, and scrolls where it is too long', (
     tester,
   ) async {
-    final f = _Fixture(tester, [_Daemon('studio', claude: _claude())]);
+    // As wide as letters are: the tests' own font has square ones.
+    final mono = rootBundle.load('assets/fonts/roboto-mono/RobotoMono.ttf');
+    await (FontLoader(grid.AppType.sansFamily)..addFont(mono)).load();
+    final f = _Fixture(tester, [
+      _Daemon(
+        'studio',
+        claude: [
+          ..._claude().where((each) => each['id'] != 'gone'),
+          _account('gone', number: 4, name: 'g' * 64, state: 'missing'),
+        ],
+      ),
+    ]);
     await f.app.accounts.refreshAll();
     tester.view
       ..devicePixelRatio = 1
@@ -933,6 +945,14 @@ void main() {
     expect(
       tester.getRect(f.menu),
       rectMoreOrLessEquals(const Rect.fromLTRB(40, 8, 360, 440), epsilon: 2),
+    );
+    // Whole, under a name that is cut.
+    final gone = tester.renderObject<RenderParagraph>(
+      f.says('Folder not found'),
+    );
+    expect(
+      gone.getMaxIntrinsicWidth(double.infinity),
+      lessThanOrEqualTo(gone.size.width),
     );
     await tester.scrollUntilVisible(
       f.says('Manage accounts…'),

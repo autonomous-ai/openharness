@@ -350,7 +350,7 @@ void main() {
     await f.show();
     f
       ..has('key', 'Uses an API key')
-      ..has('gone', 'Missing')
+      ..has('gone', 'Folder not found')
       ..has('gone', 'Active')
       ..has('odd', "Couldn't check the sign-in")
       ..has('full', 'me@example.invalid · Account 4')
@@ -612,16 +612,16 @@ void main() {
       );
       expect(find.text('MacBook Pro · Dell'), findsOneWidget);
       // This computer is said once, over its accounts; the others have their names.
-      expect(find.text('This device'), findsOneWidget);
+      expect(find.text('This machine'), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('This device')).dy,
+        tester.getTopLeft(find.text('This machine')).dy,
         lessThan(tester.getTopLeft(find.text('Claude Code').first).dy),
       );
       expect(f.row('work-b'), findsNothing);
       await tester.tap(find.text('Other machines'));
       await tester.pumpAndSettle();
       expect(find.text('add claude on MacBook Pro'), findsOneWidget);
-      expect(find.text('This device'), findsOneWidget);
+      expect(find.text('This machine'), findsOneWidget);
       f
         ..has('work-b', '61% used · resets in 3h 11m')
         ..has('default-b', 'System default');
@@ -863,10 +863,16 @@ void main() {
         usage: [_read(100)],
         more: {'sameAs': 'default', 'inUse': true},
       );
+      final gone = _account(
+        'gone',
+        number: 13,
+        name: 'g' * 64,
+        state: 'missing',
+      );
       f
         ..add(
           'Mac Studio',
-          _Service([..._people(), long])
+          _Service([..._people(), long, gone])
             ..sameAsDefault = 'long'
             ..notHere = [
               {'key': 't', 'number': 4, 'name': 'T' * 64},
@@ -888,6 +894,7 @@ void main() {
             AppIconButton(icon: AppIcons.ellipsis, onPressed: () {}),
         onSignIn: (_, _, _) async => null,
       );
+      f.has('gone', 'Folder not found');
       await tester.scrollUntilVisible(
         find.text('Other machines'),
         200,

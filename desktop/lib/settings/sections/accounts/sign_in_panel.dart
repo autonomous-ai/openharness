@@ -211,7 +211,7 @@ class _SignInPanelState extends State<SignInPanel> {
     return switch (step) {
       SignInStep.browser => [
         gap,
-        Text('Sign in in your browser', style: body),
+        Text('Sign in with your browser', style: body),
         const SizedBox(height: 4),
         Text(switch (widget.accountName) {
           final name? => useAccountLine(name),

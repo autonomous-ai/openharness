@@ -716,7 +716,7 @@ void main() {
       expect(studio.started.last, containsPair('prompt', 'Second'));
 
       await window.openAccounts();
-      expect(window.inRow('new-claude', 'Missing'), findsOneWidget);
+      expect(window.inRow('new-claude', 'Folder not found'), findsOneWidget);
       await window.choose('new-claude', 'Lab', 'Remove…');
       await window.tap(find.widgetWithText(FilledButton, 'Remove'));
       expect(window.row('new-claude'), findsNothing);
@@ -791,11 +791,11 @@ void main() {
         expect(find.text(startGoneLine('Work', 1)), findsOneWidget);
         barSays('—', folderGoneLine('Work', 1));
         await window.openAccounts();
-        expect(window.inRow('work', 'Missing'), findsOneWidget);
+        expect(window.inRow('work', 'Folder not found'), findsOneWidget);
 
         studio.reading!.complete();
         await window.settle();
-        expect(window.inRow('work', 'Missing'), findsOneWidget);
+        expect(window.inRow('work', 'Folder not found'), findsOneWidget);
         await window.leaveSettings();
         barSays('—', folderGoneLine('Work', 1));
       },

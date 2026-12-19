@@ -1171,8 +1171,8 @@ a green `Active` badge on the one new agents start on, and under it its email,
 organization and plan. Right, in a 300-point column: `61% used · resets in 3h 11m`
 over its Usage bar, then refresh and ⋯. With no figure the line says why and no
 bar is drawn: `Sign in to see usage`, with `Sign in` in place of refresh, `Uses an
-API key`, `Missing` once its folder is gone, `Couldn't check the sign-in`, also
-while its folder's disk doesn't answer. One nobody has read says nothing, never
+API key`, `Folder not found` once its folder is gone, `Couldn't check the sign-in`,
+also while its folder's disk doesn't answer. One nobody has read says nothing, never
 0%. The last figure stands until its window's reset, from an hour on with its age
 in place of the reset, `61% used · 2h ago`; then it is `Usage unavailable`, with
 no bar, as one with no reset named is after an hour. At its limit the line is
@@ -1182,7 +1182,7 @@ another row's too says `Same account as Work` under it; where that is System
 default, `Dismiss` takes the line away for good. One signed in on another computer
 only is a row with `Sign in to Work on Mac Studio` and `Sign in`.
 
-Under `This device`, each engine has its heading with `Add account` at the right,
+Under `This machine`, each engine has its heading with `Add account` at the right,
 then System default, the count and Search, and the added accounts, which a grip on
 the left drags into order. One alone has no grip, nor do rows a search found. ⋯ is
 `Use`, for new agents on that computer, where the account isn't in use and could
@@ -1207,7 +1207,7 @@ already. One step at a time:
 | Step | What it shows |
 | --- | --- |
 | Opening | `Opening the sign-in page…` alone |
-| In the browser | `Sign in in your browser`, which account to use, Open again and Copy link |
+| In the browser | `Sign in with your browser`, which account to use, Open again and Copy link |
 | A code to paste | Claude Code: its field, focused; Enter sends it |
 | A code to enter | Codex: the code at 36 points, Copy, and Open page as the primary |
 | Finishing | `Finishing…` alone |

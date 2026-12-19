@@ -180,7 +180,7 @@ void main() {
         '4% used',
         'Sign in to see usage',
         'Uses an API key',
-        'Missing',
+        'Folder not found',
         "Couldn't check the sign-in",
       ],
     );

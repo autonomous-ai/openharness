@@ -453,7 +453,7 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
   order and carry on.` and the warning `The labs may treat this as avoiding their limits and lock the account.`
 - **Per engine:** the System default row, then search with a count, then the added accounts in order, dragged to change
   it, and `Add account` with its menu (`Sign in`, `Use a folder…`).
-- **An added account's row:** name, `This device`, `Active`, organization and plan, the usage bar with percent used and
+- **An added account's row:** name, `This machine`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
 - An account with no name of the person's also says `Account 2`, which is what agents call it.
 - **⋯:** `Use` while another account is in use, `Rename`, `Sign in again`, and `Remove…` in red, with a confirm. System
@@ -490,7 +490,7 @@ crosses. When B is this computer, the redirect reaches the login by itself and A
 ```
 Add Claude Code account · Mac Studio            Add Codex account · Mac Studio
 ┌──────────────────────────────────────┐        ┌──────────────────────────────────────┐
-│ Sign in in your browser              │        │ Open the page and enter this code    │
+│ Sign in with your browser            │        │ Open the page and enter this code    │
 │ Use the account you want to add.     │        │                                      │
 │                                      │        │   ABCD-12345   [Copy]                │
 │ [Open again]  [Copy link]            │        │                                      │

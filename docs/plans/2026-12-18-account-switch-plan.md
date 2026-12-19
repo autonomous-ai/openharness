@@ -68,7 +68,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `unsure` | `Switched to <B>. Check that it went on.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
-  | The screen, beyond the spec | `Missing` (a folder that is gone); `3 left to move`; `Same account as <A>` |
+  | The screen, beyond the spec | `Folder not found` (a folder that is gone); `3 left to move`; `Same account as <A>` |
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
   | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH`; `NOT_ANSWERING` | `That isn't a folder.`; `Harness can't use that folder.`; `Couldn't reach that folder. Try again.` |
   | `TOO_MANY` | `Claude Code has 32 accounts already.` |
@@ -1257,11 +1257,11 @@ exact" with it.
   `settings_compact.dart`; `desktop/lib/settings/sections/accounts/accounts_section.dart`, `account_row.dart`,
   `other_machines.dart`; `desktop/test/accounts_section_test.dart`, `settings_section_test.dart`.
 - **Red:** per engine, System default first, not draggable and with no `Rename`; when its account has a name, `System
-  default · Work`, then the count and search, then the rows; a drag sends `order` · a row's name, `This device`,
+  default · Work`, then the count and search, then the rows; a drag sends `order` · a row's name, `This machine`,
   `Active`, organization and plan, percent used, `resets in 3h 11m`, refresh · one with no name of the person's, or a
   name with an `@`, also says `Account 2`, which is what agents call it · signed out `Sign in to see usage`, at its
-  limit `Limited`, a folder that is gone `Missing` · the same account twice said once and dismissed for good, and on the
-  row of any other `Same account as <A>` · `Other machines ›` has the same rows and menus, add, sign in and remove too ·
+  limit `Limited`, a folder that is gone `Folder not found` · the same account twice said once and dismissed for good, and
+  on the row of any other `Same account as <A>` · `Other machines ›` has the same rows and menus, add, sign in and remove too ·
   one account on two computers: the same name, place and percent on both, and a rename or a drag on either shows on the
   other · a machine with no accounts service: the section says nothing for it · 200% text and a narrow window lay out.
 - **Depends on:** 4.1. **Effort:** high.
