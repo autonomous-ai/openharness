@@ -182,7 +182,7 @@ describe('a look at an agent', () => {
     ['at a dialog', { activity: 'needs_input', dialog: 'account' }, { state: 'asks', dialog: 'account', commands: 0 }],
     ['at a question', { activity: 'needs_input' }, { state: 'asks', dialog: null, commands: 0 }],
     ['with unsent text', { activity: 'draft' }, { state: 'draft', dialog: null, commands: 0 }],
-    ['not readable', { activity: 'unknown' }, { state: 'unknown', dialog: null, commands: 0 }],
+    ['not readable', { activity: 'unknown' }, { state: 'unreadable', dialog: null, commands: 0 }],
     ['in a state this one has no word for', { activity: 'dreaming' }, { state: 'unknown', dialog: null, commands: 0 }],
     ['another by now', { error: 'AGENT_CHANGED' }, { state: 'unknown', dialog: null, commands: 0 }],
     ['closed by now', { closed: true }, { state: 'unknown', dialog: null, commands: 0 }],
@@ -212,6 +212,16 @@ describe('an agent followed until it no longer works', () => {
     const { core, sent } = working('draft')
     expect(await core.settled(ROW, never())).toMatchObject({ state: 'draft' })
     expect(sent).toEqual([{ type: 'agents_watch', payload: { agentIds: [AGENT] } }, INSPECT])
+  })
+
+  // A core that has only just started finds its agents before it reads them.
+  it('looks again when it can\'t be read yet', async () => {
+    const { core, doing } = working('unknown')
+    const settled = core.settled(ROW, never())
+    await tick()
+    doing.now = 'idle'
+    await tick(1_000)
+    expect(await settled).toMatchObject({ state: 'idle' })
   })
 
   it('looks again at each change the daemon pushes', async () => {

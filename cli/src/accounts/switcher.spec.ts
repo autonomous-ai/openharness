@@ -99,6 +99,8 @@ let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
 const WORKING: Look = { state: 'working', dialog: null, commands: 0 }
+/** As a core that has just started answers, until it reads the agent again. */
+const UNREADABLE: Look = { state: 'unreadable', dialog: null, commands: 0 }
 
 /** The folder of an account, by its name. */
 const folder = (name: string, engine: AccountEngine = 'claude'): string =>
@@ -182,7 +184,7 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   const it = agents.get(agentId)
   if (!it) return { refused: 'other' }
   const { row, doing } = it
-  if (doing.state !== 'idle') return { refused: doing.state === 'unknown' ? 'changed' : doing.state }
+  if (doing.state !== 'idle') return { refused: doing.state === 'unknown' || doing.state === 'unreadable' ? 'changed' : doing.state }
   if (doing.commands && !commandsMayEnd) return { refused: 'commands' }
   if (row.sessionId !== sessionId || statSync(row.transcriptPath!).size !== bytes) return { refused: 'changed' }
   const { engine } = row, codex = engine === 'codex'
@@ -205,7 +207,7 @@ const door: SwitchDeps['door'] = {
     try {
       for (;;) {
         const doing = agents.get(agentId)?.doing
-        if (doing?.state !== 'working') return doing ?? { state: 'unknown', dialog: null, commands: 0 }
+        if (!doing || !['working', 'unreadable'].includes(doing.state)) return doing ?? { state: 'unknown', dialog: null, commands: 0 }
         let wake!: () => void, stop!: () => void
         try {
           await new Promise<void>((resolve, reject) => {
@@ -419,7 +421,7 @@ describe('an agent at its limit', () => {
     ['unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
     ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2 }],
     ['a question', { state: 'asks', dialog: 'permission', commands: 0 }, { why: 'busy' }],
-    ['a screen that can\'t be read', { state: 'unknown', dialog: null, commands: 0 }, { why: 'busy' }],
+    ['another agent in its place', { state: 'unknown', dialog: null, commands: 0 }, { why: 'busy' }],
   ])('with %s is left as it is, and the row says why', async (_, doing, why) => {
     await start('b')
     agent()
@@ -432,6 +434,18 @@ describe('an agent at its limit', () => {
     // The choice stays: nobody answered that stop, and nobody picked.
     expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
     expect(ends).toEqual([['claude', 'tap', 'refused']])
+  })
+
+  it('that can\'t be read for 30 s is left as it is, and the row says why', async () => {
+    await start('b')
+    agent()
+    does(UNREADABLE)
+    const ended = switched()
+    await until(() => watching === 1)
+    await vi.advanceTimersByTimeAsync(30 * SECOND)
+    expect(await ended).toBe('refused')
+    untouched()
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), why: 'busy' })
   })
 
   it('with background commands goes once the person said that they may end', async () => {
@@ -672,7 +686,7 @@ describe('an account picked by name', () => {
     does({ state: 'idle', dialog: null, commands: 3 })
     expect(await no()).toEqual({ why: 'commands', commands: 3 })
     expect(await switcher.check(row, account('b'), true)).toBeNull()
-    does({ state: 'unknown', dialog: null, commands: 0 })
+    does(UNREADABLE)
     expect(await no()).toEqual({ why: 'busy' })
     // It can wait for these to end.
     for (const state of ['working', 'asks'] as const) {
@@ -2182,6 +2196,21 @@ describe('a service that starts again', () => {
     expect(switcher.state('agent-1')).toMatchObject(state)
     expect(ends).toEqual([['claude', 'tap', end]])
   })
+
+  it.each<[SwitchRecord['step'], Partial<SwitchRecord>]>([['restarting', {}], ['waiting', { named: true }]])(
+    'as the core does: at %s, %o, it waits until the agent can be read again, and then goes on', async (step, what) => {
+      await start('b')
+      const row = agent(), to = join(folder('b'), 'projects', '-work-app', basename(row.transcriptPath!))
+      mkdirSync(dirname(to), { recursive: true })
+      writeFileSync(to, readFileSync(row.transcriptPath!))
+      does(UNREADABLE)
+      await left(step, what)
+      await until(() => watching === 1 || !store.switches(now).length)
+      expect(restarts).toEqual([])
+      does(IDLE)
+      await over()
+      expect([switcher.state('agent-1')?.show, restarts.length, said.length]).toEqual(['moved', 1, 1])
+    })
 
   it('whose restart ends in another file of the conversation sends the agent back', async () => {
     await start('b')
