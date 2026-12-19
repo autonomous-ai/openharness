@@ -38,7 +38,7 @@ function turnOf(name: string, i: number): LongTurn {
 const turns = (name: string, count: number) => Array.from({ length: count }, (_, i) => turnOf(`${name}-${i + 1}`, i + 1))
 
 /** What the claude below does in a turn other than its work, by the turn's name; once where it says so. */
-type Act = 'limit' | 'overload' | 'hang' | 'crash' | 'model' | 'version' | 'truncated' | 'close' | 'silent' | 'key' | 'remind' | 'compacts' | 'stays'
+type Act = 'limit' | 'overload' | 'hang' | 'crash' | 'model' | 'version' | 'truncated' | 'close' | 'silent' | 'key' | 'remind' | 'compacts' | 'stays' | 'busy'
 interface Rule { at: string; act: Act; once?: boolean }
 
 interface Logged {
@@ -55,7 +55,7 @@ interface Logged {
   paid: Usage
 }
 
-/** A claude that keeps a session as its file in the profile, `modelUsage` counting the whole of it, as Claude Code does. */
+/** A claude that keeps a session as its file in the profile, and says in its result what it used, as Claude Code does. */
 const CLAUDE = String.raw`const fs = require('node:fs')
 const path = require('node:path')
 const { createHash } = require('node:crypto')
@@ -82,9 +82,9 @@ const lines = transcript.split('\n').filter(Boolean).map((line) => JSON.parse(li
 const usage = (input, output, read, write) => ({ input_tokens: input, output_tokens: output, cache_read_input_tokens: read, cache_creation_input_tokens: write,
   cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: write } })
 const own = at === 'compact' ? usage(0, 0, 0, 0) : usage(10, 30 + lines.length, 1000 * lines.length, 200)
-// A compaction's calls are in the session's total and in no usage of the run's. An overloaded turn had one too.
+// A compaction's calls are in model_usage_since_last_result alone. An overloaded turn had one too.
 const compacts = act === 'compacts' || act === 'overload'
-const paid = at === 'compact' && act !== 'stays' ? usage(40, 5000, 90000, 2000) : compacts ? { ...own, output_tokens: own.output_tokens + 4000 } : own
+const paid = at === 'compact' && act !== 'stays' && act !== 'busy' ? usage(40, 5000, 90000, 2000) : compacts ? { ...own, output_tokens: own.output_tokens + 4000 } : own
 fs.appendFileSync(path.join(__dirname, 'log.jsonl'), JSON.stringify({ at, session, from, args: argv, cwd: process.cwd(), transcript, profile: fs.existsSync(profile) ? filesIn(profile) : [],
   bytes: hash.digest('hex'), paid }) + '\n')
 // All it leaves: in the repo, in tmp/ and in the profile, by the session's id.
@@ -98,15 +98,16 @@ const emit = (event) => console.log(JSON.stringify(event))
 const harness = (...words) => execFileSync('harness', words, { encoding: 'utf8' })
 const closeFirst = () => harness('device', 'notify', '--done', JSON.parse(harness('device', 'notify', '--list', '--json'))[0].id)
 emit({ type: 'system', subtype: 'init', session_id: session, model: '${MODEL}', skills: ['dial'], claude_code_version: act === 'version' ? '9.9.9' : '${VERSION}' })
-const all = [...lines.map((line) => line.paid), paid]
-const sum = (field) => all.reduce((n, one) => n + one[field], 0)
 const result = (fields) => emit({ type: 'result', subtype: 'success', is_error: false, result: 'Done in ' + process.cwd(), stop_reason: 'end_turn', usage: own,
-  modelUsage: { '${MODEL}': { inputTokens: sum('input_tokens'), outputTokens: sum('output_tokens'), cacheReadInputTokens: sum('cache_read_input_tokens'),
-    cacheCreationInputTokens: sum('cache_creation_input_tokens'), cacheCreationEphemeral5mInputTokens: 0, cacheCreationEphemeral1hInputTokens: sum('cache_creation_input_tokens') } }, ...fields })
+  model_usage_since_last_result: { '${MODEL}': { inputTokens: paid.input_tokens, outputTokens: paid.output_tokens, cacheReadInputTokens: paid.cache_read_input_tokens,
+    cacheCreationInputTokens: paid.cache_creation_input_tokens, cacheCreationEphemeral5mInputTokens: 0, cacheCreationEphemeral1hInputTokens: paid.cache_creation_input_tokens } }, ...fields })
 const says = (text) => emit({ type: 'assistant', parent_tool_use_id: null, message: { id: 'msg_' + at, model: act === 'model' ? 'claude-haiku-5-5' : '${MODEL}', content: [{ type: 'text', text }], usage: own } })
 if (at === 'compact') {
-  if (act !== 'stays') emit({ type: 'system', subtype: 'compact_boundary', session_id: session })
-  if (act === 'limit') { result({ is_error: true, result: "You've hit your limit · resets 6pm" }); process.exitCode = 1 } else result({ result: '' })
+  if (act !== 'stays' && act !== 'busy') emit({ type: 'system', subtype: 'compact_boundary', session_id: session })
+  if (act === 'limit') { result({ is_error: true, result: "You've hit your limit · resets 6pm" }); process.exitCode = 1 }
+  // Claude Code says it in its answer and exits 0.
+  else if (act === 'busy') result({ result: 'Error during compaction: API Error: 529 Overloaded' })
+  else result({ result: '' })
 } else {
   if (at === 'turn-0' && act !== 'silent') for (const ask of JSON.parse(fs.readFileSync(path.join(__dirname, 'asks.json'), 'utf8'))) harness('device', 'notify', ask, '--waiting')
   if (at === 'close-1' || act === 'close') closeFirst()
@@ -596,6 +597,17 @@ describe('a history', () => {
     expect(stepsLeft(b.id, b.deps())).toEqual([])
   }, PART_MS)
 
+  it('stopped beyond the points a later pass asks for keeps its copies', async () => {
+    const b = bench1()
+    const deps = b.deps({ reps: 1 })
+    await runLong(b.scenario, b.id, { ...deps, mayStart: () => b.history.length < 13 && deps.mayStart() })
+    expect(b.copies()).toEqual(['10', '12'])
+
+    expect(await b.run({ points: ['10'], reps: 1 })).toEqual({ ok: 0, failed: 0 })
+    expect(b.copies()).toEqual(['10', '12'])
+    expect(words(stepsLeft(b.id, b.deps({ points: ['20'], reps: 1 })))).toEqual([...n(13, 20).map(String), 'close 20 0'])
+  }, PART_MS)
+
   it('that closes its card at turn 14 has the ending at 10, and no turn after 14', async () => {
     const b = bench1()
     // A turn that is cut goes on, and so does one Claude Code compacted the session in, charged what the session's total grew by.
@@ -724,6 +736,18 @@ describe('the compaction', () => {
     expect(b.copies()).toContain('40')
 
     expect(await b.run({ points: ['40c'], reps: 1 })).toEqual({ ok: 3, failed: 0 })
+    expect(b.ran()).toMatchObject({ 'turn-40': 1, compact: 2 })
+    b.expectPaidOnce()
+  }, WHOLE_MS)
+
+  it('that an overload stopped is tried again', async () => {
+    const b = bench1()
+    b.rules({ at: 'compact', act: 'busy', once: true })
+    vi.useFakeTimers({ toFake: ['setTimeout'], shouldAdvanceTime: true, advanceTimeDelta: 1000 })
+    try {
+      expect(await b.run({ points: ['40c'], reps: 1 })).toEqual({ ok: 44, failed: 0 })
+    } finally { vi.useRealTimers() }
+    expect(b.errors).toEqual([expect.objectContaining({ n: 'compact', failure_class: 'not_compacted', error: expect.stringContaining('Overloaded') })])
     expect(b.ran()).toMatchObject({ 'turn-40': 1, compact: 2 })
     b.expectPaidOnce()
   }, WHOLE_MS)

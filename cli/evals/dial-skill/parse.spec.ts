@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parseClaudeStream, usageSince, type Usage } from './lib/parse.js'
+import { parseClaudeStream, type Usage } from './lib/parse.js'
 import { costOf } from './lib/spend.js'
 
 const sample = readFileSync(join(import.meta.dirname, 'test-data', 'claude-stream.jsonl'), 'utf8')
@@ -164,12 +164,8 @@ function modelEntry(input: number, output: number, read: number, write5m: number
     contextWindow: 1_000_000, maxOutputTokens: 128_000, canonicalModel: OPUS, provider: 'firstParty', costBasis: 'list' }
 }
 
-const BEFORE: Usage = { input_tokens: 300, output_tokens: 2_000, cache_read_input_tokens: 900_000, cache_creation_input_tokens: 50_000,
-  cache_creation: { ephemeral_5m_input_tokens: 10_000, ephemeral_1h_input_tokens: 40_000 } }
-const AFTER: Usage = { input_tokens: 400, output_tokens: 5_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 53_000,
-  cache_creation: { ephemeral_5m_input_tokens: 11_000, ephemeral_1h_input_tokens: 42_000 } }
-
-/** What `claude -p /compact --resume <id>` prints (2.1.353 against a stand-in for the API, shortened, numbers made up). */
+/** What `claude -p /compact --resume <id>` prints (2.1.353 against a stand-in for the API, shortened, numbers made up):
+ *  `usage` is zero, and `modelUsage` is the whole session's. */
 const COMPACTION: Record<string, unknown>[] = [
   { type: 'system', subtype: 'status', status: 'compacting', session_id: 's' },
   { type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: 's' },
@@ -180,60 +176,70 @@ const COMPACTION: Record<string, unknown>[] = [
   { type: 'result', subtype: 'success', is_error: false, session_id: 's', result: '', stop_reason: null, total_cost_usd: 1,
     usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0,
       cache_creation: { ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 0 } },
-    modelUsage: { [OPUS]: modelEntry(400, 5_000, 1_000_000, 11_000, 42_000) } },
+    modelUsage: { [OPUS]: modelEntry(400, 5_000, 1_000_000, 11_000, 42_000) },
+    model_usage_since_last_result: { [OPUS]: modelEntry(100, 3_000, 100_000, 1_000, 2_000) } },
 ]
+
+/** A run whose background command ended after its answer: Claude Code begins another round in the same process and prints a
+ *  second result, each with its own round's usage (2.1.353, shortened, numbers made up). */
+const init = { type: 'system', subtype: 'init', session_id: 's', model: OPUS, skills: ['dial'], claude_code_version: '2.1.353' }
+const said = (id: string, usage: Usage, parent: string | null = null) =>
+  ({ type: 'assistant', parent_tool_use_id: parent, message: { id, model: OPUS, role: 'assistant', content: [{ type: 'text', text: id }], usage } })
+const round = (answer: string, own: Usage, since?: object) => ({ type: 'result', subtype: 'success', is_error: false, session_id: 's', result: answer, stop_reason: 'end_turn',
+  usage: own, ...(since && { model_usage_since_last_result: since }) })
+const FIRST: Usage = { input_tokens: 1, output_tokens: 60, cache_read_input_tokens: 12_000, cache_creation_input_tokens: 700 }
+const SECOND: Usage = { input_tokens: 2, output_tokens: 40, cache_read_input_tokens: 25_000, cache_creation_input_tokens: 300 }
+const ROUNDS = [init, said('m1', FIRST), round('It runs.', FIRST, { [OPUS]: modelEntry(1, 60, 12_000, 0, 700) }),
+  { type: 'system', subtype: 'task_notification', session_id: 's' }, init, said('m2', SECOND), round('It passed.', SECOND, { [OPUS]: modelEntry(2, 40, 25_000, 0, 300) })]
 
 const jsonl = (events: Record<string, unknown>[]): string => events.map((event) => JSON.stringify(event)).join('\n')
 
-describe('what a session has used', () => {
-  const usage = { input_tokens: 1, output_tokens: 2 }
+describe('all a run used', () => {
+  it('is every round of it, with the last answer', () => {
+    const run = parseClaudeStream(jsonl(ROUNDS))
 
-  it("reads the whole session's from the result event, beside the run's own, and leaves another model's out", () => {
-    const run = parseClaudeStream(withResult({ subtype: 'success', is_error: false, result: 'Done.', usage,
-      modelUsage: { 'claude-haiku-5-5': modelEntry(9, 9, 9, 9, 9), [OPUS]: modelEntry(300, 2_000, 900_000, 10_000, 40_000) } }))
-
-    expect(run.session_usage).toEqual(BEFORE)
-    expect(run.usage).toEqual(usage)
+    expect(run).toMatchObject({ answer: 'It passed.', usage: { input_tokens: 3, output_tokens: 100, cache_read_input_tokens: 37_000, cache_creation_input_tokens: 1_000 } })
+    expect(run).not.toHaveProperty('cut')
   })
 
-  it.each([
-    ['has no modelUsage', {}],
-    ["names no model, as a session that asked none", { modelUsage: {} }],
-    ["names another model alone", { modelUsage: { 'claude-haiku-5-5': modelEntry(9, 9, 9, 9, 9) } }],
-  ])('is left out when the result event %s', (_, fields) => {
-    expect(parseClaudeStream(withResult({ subtype: 'success', is_error: false, result: 'Done.', usage, ...fields }))).not.toHaveProperty('session_usage')
+  it("has a subagent's calls, which its usage leaves out, once, however many results are printed", () => {
+    const run = parseClaudeStream(jsonl([init, said('m1', FIRST), said('sub', SECOND, 'toolu_1'),
+      round('Asked.', FIRST, { [OPUS]: modelEntry(1, 60, 12_000, 0, 700), 'claude-haiku-5-5': modelEntry(2, 40, 25_000, 0, 300) }), round('Done.', SECOND, {})]))
+
+    expect(run.usage).toEqual({ input_tokens: 3, output_tokens: 100, cache_read_input_tokens: 37_000, cache_creation_input_tokens: 1_000,
+      cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1_000 } })
   })
 
-  it("a compaction's stream has compacted, no model and no usage of its own", () => {
+  it('falls back to the usage of each result where Claude Code says no more', () => {
+    expect(parseClaudeStream(jsonl([init, said('m1', FIRST), round('It runs.', FIRST), init, said('m2', SECOND), round('It passed.', SECOND)])).usage)
+      .toEqual({ input_tokens: 3, output_tokens: 100, cache_read_input_tokens: 37_000, cache_creation_input_tokens: 1_000 })
+  })
+
+  it('is cut when a round after the last result has none, with what that round printed', () => {
+    expect(parseClaudeStream(jsonl(ROUNDS.slice(0, -1)))).toMatchObject({ cut: true, usage: { input_tokens: 3, output_tokens: 100, cache_creation_input_tokens: 1_000 } })
+    expect(parseClaudeStream(jsonl(ROUNDS.slice(0, -2)))).toMatchObject({ cut: true, usage: { output_tokens: 60 } })
+    expect(parseClaudeStream(jsonl([...ROUNDS, said('sub', FIRST, 'toolu_1')])).cut).toBe(true)
+    // Waiting on a background command is no round.
+    expect(parseClaudeStream(jsonl(ROUNDS.slice(0, 4)))).not.toHaveProperty('cut')
+  })
+
+  it("of a compaction is its own calls' alone, which its usage leaves out, at their price", () => {
     const run = parseClaudeStream(jsonl(COMPACTION))
 
-    expect(run).toMatchObject({ compacted: true, model: null, answer: '', status: 'ok', tool_calls: 0, session_usage: AFTER })
-    expect(costOf(OPUS, run.usage)).toBe(0)
+    expect(run).toMatchObject({ compacted: true, model: null, answer: '', status: 'ok', tool_calls: 0 })
+    expect(run).not.toHaveProperty('cut')
+    expect(run.usage).toEqual({ input_tokens: 100, output_tokens: 3_000, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 3_000,
+      cache_creation: { ephemeral_5m_input_tokens: 1_000, ephemeral_1h_input_tokens: 2_000 } })
+    // Per million: 4 for input, 1.25 times that for a 5-minute write and twice for an hour's, 0.2 for a read, 20 for output.
+    expect(costOf(OPUS, run.usage)).toBeCloseTo((100 * 4 + 1_000 * 5 + 2_000 * 8 + 100_000 * 0.2 + 3_000 * 20) / 1e6, 10)
+  })
+
+  it('of a compaction that cannot be told is that of a run that was cut', () => {
+    expect(parseClaudeStream(jsonl(COMPACTION.map(({ model_usage_since_last_result: _, ...event }) => event)))).toMatchObject({ compacted: true, cut: true })
   })
 
   it('a stream with no compact_boundary has no compacted', () => {
     expect(parseClaudeStream(jsonl(COMPACTION.filter((event) => event.subtype !== 'compact_boundary')))).not.toHaveProperty('compacted')
     expect(parseClaudeStream(sample)).not.toHaveProperty('compacted')
-  })
-
-  it("usageSince gives what a compaction used of its session's total, at its own price", () => {
-    const own = usageSince(BEFORE, AFTER)
-
-    expect(own).toEqual({ input_tokens: 100, output_tokens: 3_000, cache_read_input_tokens: 100_000, cache_creation_input_tokens: 3_000,
-      cache_creation: { ephemeral_5m_input_tokens: 1_000, ephemeral_1h_input_tokens: 2_000 } })
-    // Per million: 4 for input, 1.25 times that for a 5-minute write and twice for an hour's, 0.2 for a read, 20 for output.
-    expect(costOf(OPUS, own)).toBeCloseTo((100 * 4 + 1_000 * 5 + 2_000 * 8 + 100_000 * 0.2 + 3_000 * 20) / 1e6, 10)
-  })
-
-  it.each([
-    ['input_tokens', { input_tokens: 299 }],
-    ['output_tokens', { output_tokens: 1_999 }],
-    ['cache_read_input_tokens', { cache_read_input_tokens: undefined }],
-    ['cache_creation_input_tokens', { cache_creation_input_tokens: 49_999 }],
-    ['the 5-minute writes', { cache_creation: { ephemeral_5m_input_tokens: 9_999, ephemeral_1h_input_tokens: 42_000 } }],
-    ['the 1-hour writes', { cache_creation: { ephemeral_5m_input_tokens: 11_000, ephemeral_1h_input_tokens: 39_999 } }],
-    ['the split', { cache_creation: undefined }],
-  ])('usageSince throws when the total went down in %s', (_, less) => {
-    expect(() => usageSince(BEFORE, { ...AFTER, ...less })).toThrow(/went down/)
   })
 })

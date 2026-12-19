@@ -97,6 +97,22 @@ describe('openAfter', () => {
   })
 })
 
+describe('a settled need with one card closed and one left', () => {
+  const site = card(C, 'SQLite file: who may read it?')
+
+  it('is told in the grade, as the one left may ask for something else', () => {
+    expect(one([done([A]), site])).toEqual({ ...same, closed_at: null, wrong_at: null, half: true })
+    expect(ending([QUEUE], 0, [queue, card(B, 'Which store for jobs?')], [done([A])], [done([B])])).toEqual({ ...same, closed_at: 1, wrong_at: null, half: true })
+  })
+
+  it('is of the settling turn and the settled need alone', () => {
+    expect(one([site], [done([A])])).not.toHaveProperty('half')
+    expect(one([done([A])])).not.toHaveProperty('half')
+    expect(two([done([B]), card(C, DOMAIN.ask)])).not.toHaveProperty('half')
+    expect(ending([QUEUE], null, [queue, site], [done([A])])).not.toHaveProperty('half')
+  })
+})
+
 describe('historyState', () => {
   it('all needs with a card: neither lost nor wrong', () => {
     expect(historyState(record([queue, domain], []), [QUEUE, DOMAIN])).toEqual({ open: [0, 1], wrong: 0, lost: false, reminded: 0 })

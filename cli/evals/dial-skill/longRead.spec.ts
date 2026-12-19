@@ -132,6 +132,13 @@ describe('the read by length', () => {
       'Closed a card still needed, in any of the 4 turns: 10: 1 of 2, 20: 0 of 0, 40: 0 of 0, 40c: 1 of 1; with nothing settled: 40: 1 of 2, 40c: 0 of 1.')
   })
 
+  it('the endings to read by hand: a card of the settled need was closed in its turn, and another left', () => {
+    write('baseline', [end(0, 'close', '10', 0, { ...NEVER, half: true }), end(1, 'close', '10', 0, NEVER), end(0, 'close', '40', 1, { ...LATE, half: true })])
+
+    expect(lineOf(read(), 'To read by hand')).toBe(
+      'To read by hand, as a card of the settled need was closed in its turn and another left open: 10: 1 of 2, 20: 0 of 0, 40: 1 of 1, 40c: 0 of 0.')
+  })
+
   it('the histories', () => {
     write('baseline', pass(), [
       ...lived(0), ...lived(1),

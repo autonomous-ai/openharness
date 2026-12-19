@@ -370,16 +370,16 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(SAMPLE)}))`)
     await expect(runAgent('claude', need, staged(), config(bin))).rejects.toMatchObject({ model: 'claude-opus-5-5', usage: { input_tokens: 7, output_tokens: 3 } })
   })
 
-  it("rejects a failed compaction with its session's usage, as its own is zero though it was billed", async () => {
+  it("rejects a failed compaction with what it was billed, which its usage leaves out", async () => {
     const events = [
       { type: 'system', subtype: 'init', session_id: 's', model: 'claude-opus-5-5' },
       { type: 'result', subtype: 'error_during_execution', is_error: true, usage: { input_tokens: 0, output_tokens: 0 },
-        modelUsage: { 'claude-opus-5-5': { inputTokens: 7, outputTokens: 3 } } },
+        model_usage_since_last_result: { 'claude-opus-5-5': { inputTokens: 7, outputTokens: 3 } } },
     ]
     const bin = fake('claude', `process.stdout.write(${JSON.stringify(events.map((e) => `${JSON.stringify(e)}\n`).join(''))}); process.exitCode = 1`)
 
     await expect(runTurn('claude', '/compact', staged(), config(bin), { id: randomUUID(), resume: true }))
-      .rejects.toMatchObject({ usage: { input_tokens: 0, output_tokens: 0 }, session_usage: { input_tokens: 7, output_tokens: 3 } })
+      .rejects.toMatchObject({ usage: { input_tokens: 7, output_tokens: 3 } })
   })
 
   it('rejects a timed-out run with the model its stream reported', async () => {

@@ -12,7 +12,6 @@ import { markLong, stage, unstage, unstageLive, type Staged } from './lib/stage.
 const SHA = 'a'.repeat(64)
 const SESSION = '0b5c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3'
 const OTHER = '9f8e7d6c-5b4a-4321-8fed-cba987654321'
-const USAGE = { input_tokens: 5, output_tokens: 7 }
 
 /** All the spec makes, the real path of it. */
 let own: string
@@ -79,7 +78,7 @@ function tree(folder: string): Record<string, string> {
 }
 
 const copies = (sha: string | null = SHA) => new Copies(dir, sha)
-const keep = (st: Staged, name: string) => copies().keep(st, { name, at: Number.parseInt(name) * 60_000, session_usage: USAGE, row: { n: name } })
+const keep = (st: Staged, name: string) => copies().keep(st, { name, at: Number.parseInt(name) * 60_000, row: { n: name } })
 const names = () => readdirSync(dir).sort()
 
 /** Writes a copy's kept.json again with `change` made to it. */
@@ -190,7 +189,7 @@ describe('which copies there are', () => {
     for (let n = 0; n <= 12; n++) keep(st, `${n}`)
 
     expect(names()).toEqual(['10', '12'])
-    expect(copies().last()).toEqual({ name: '12', at: 720_000, profile, harness_sha: SHA, session_usage: USAGE, row: { n: '12' }, st })
+    expect(copies().last()).toEqual({ name: '12', at: 720_000, profile, harness_sha: SHA, row: { n: '12' }, st })
     expect([copies().has('10'), copies().has('11')]).toEqual([true, false])
     for (const name of ['20', '39', '40', '40c']) keep(st, name)
     expect(names()).toEqual(['10', '20', '40', '40c'])
