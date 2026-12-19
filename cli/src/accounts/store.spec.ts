@@ -21,12 +21,12 @@ const unflushed = vi.hoisted(() => ({ folder: '' }))
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof import('node:fs/promises')>()
   return { ...actual,
-    stat: (async (path: string) => {
+    stat: (async (path: string, ...how: []) => {
       if (path === silent.folder) {
         silent.looks++
         await new Promise<void>((resolve) => { silent.answer = resolve })
       }
-      return actual.stat(path)
+      return actual.stat(path, ...how)
     }) as typeof actual.stat,
     open: (async (path: string, ...how: [string, number?]) => {
       if (path === unflushed.folder) throw Object.assign(new Error('EINVAL: fixture'), { code: 'EINVAL' })
@@ -1089,6 +1089,18 @@ describe("an account's folder, read from the files for its sign-in", () => {
       environment = { CLAUDE_CONFIG_DIR: join(home, 'b'), CODEX_HOME: join(home, 'x') }
       expect([await read(b), await read(x)]).toEqual([null, null])
       expect(await read(a)).not.toBeNull()
+    })
+
+    // As a Mac has every folder of its data volume, a Windows computer its own shares, and Linux a bind mount.
+    it.runIf(process.platform === 'darwin')("is none for System default's own by another path, which no link leads to", async () => {
+      const other = join('/System/Volumes/Data', folder('a'))
+      link('claude', other)
+      const store = await started(), account = id(store, 'a')
+      expect(await read(account)).toEqual({ engine: 'claude', home: other })
+      environment = { CLAUDE_CONFIG_DIR: join(home, 'a') }
+      expect(await read(account)).toBeNull()
+      await store.look()
+      expect(store.list('claude').map((each) => each.home)).toEqual([null])
     })
 
     it('is none for one that is linked no more', async () => {
