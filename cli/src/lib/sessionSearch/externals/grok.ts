@@ -17,10 +17,10 @@ import { externalEvidenceActive, externalReadFailed } from '../evidence.js'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
-import { agentCommandOwnershipSnapshot } from '../../engineBin.js'
+import type { AgentCommandOwnershipSnapshot } from '../../engineBin.js'
 import { argvTokens, commandOf, engineProcessMatch } from '../../processTable.js'
 import { forEachLine } from '../../transcriptLines.js'
-import { absoluteFolder, entries, epochMs, fileStamp, parseLine, readJson, readTail, record, text, UUID } from './support.js'
+import { absoluteFolder, entries, epochMs, fileStamp, parseLine, readJson, readTail, record, text, UUID, ownershipOf } from './support.js'
 import type { ExternalProvider, ExternalSession, OwnerClaim, ProcessView, RunningProcess, ScanContext } from './types.js'
 
 export interface GrokOptions { home: string }
@@ -167,7 +167,7 @@ async function streamOf(home: string, sessionId: string, cwd: string): Promise<s
  * Whether [row] is a Grok. `agent` is also Cursor's name, and Cursor's `agent` is a node process
  * carrying its package's path, so an `agent` that is not Cursor's is Grok's.
  */
-function isGrok(row: RunningProcess, ownership: ReturnType<typeof agentCommandOwnershipSnapshot>): boolean {
+function isGrok(row: RunningProcess, ownership: AgentCommandOwnershipSnapshot): boolean {
   if (engineProcessMatch(row, 'grok', ownership).score > 0) return true
   const named = [basename(commandOf(row)), basename(argvTokens(row.args)[0] ?? '')].some((name) => name.toLowerCase() === 'agent')
   return named && engineProcessMatch(row, 'cursor', ownership).score === 0
@@ -234,7 +234,7 @@ export function grokProvider(options: GrokOptions): ExternalProvider {
         byPid.set(pid, [...byPid.get(pid) ?? [], { sessionId, cwd: text(entry?.cwd), at: at ?? 0 }])
       }
       const rows = new Map((await view.list()).map((row) => [row.pid, row]))
-      const ownership = agentCommandOwnershipSnapshot()
+      const ownership = await ownershipOf(view)
       const claims: OwnerClaim[] = []
       for (const [pid, held] of byPid) {
         const row = rows.get(pid)

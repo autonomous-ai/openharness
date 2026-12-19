@@ -123,7 +123,8 @@ old backend leaves `notify` answering `no dial` at once.
   **ok**: B's open cards that A does not hold, as a `restored` post (no ring), and the ids A holds that B no longer
   holds, which A closes with no ring. So the wake is a
   request B answers, never a refusal; a dial host restarted by an update, or a dial plugged in later, gets B's open cards
-  the same way. A machine offline at the attach is synced when it comes online. A dial-less account sends and reads
+  the same way. A machine offline at the attach is synced when it comes online, and one whose cards closed as it was out
+  of reach for a minute, when it is next heard from. A dial-less account sends and reads
   nothing new: no watch, no push, no read at start.
 - **`notify` with no listener** reads `machines.json` (a regular file, at most 1 MiB, its owner rows only). When another
   machine shows `dial: true`, it sends the same devices request, then waits for the listener up to 5 s, and posts as

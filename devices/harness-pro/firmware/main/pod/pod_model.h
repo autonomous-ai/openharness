@@ -270,8 +270,8 @@ pod_state_t pod_model_eff(const pod_model_t *, const pod_agent_t *);
 // frame), else NULL. Without: its stored question until the daemon closes it or the link drops, else "" while a status
 // alone says POD_ASKING, else NULL.
 const char *pod_model_asks(const pod_model_t *, const pod_agent_t *);
-// Advance the model's clock (never backwards), and the wall clock's base with it. Feeds that carry now_ms do it
-// themselves; the renderer calls it.
+// Advance the model's clock (never backwards), and the wall clock's base and the Needs you rows' ages with it. Feeds
+// that carry now_ms do it themselves; the renderer calls it.
 void pod_model_clock(pod_model_t *, uint32_t now_ms);
 bool pod_model_opens_on_recap(const pod_model_t *, const pod_agent_t *);
 
@@ -318,8 +318,12 @@ int pod_model_take_reads(pod_model_t *, pod_read_out_t out[], int max);
 // A `clock` frame: epoch_s true at now_ms. offset_min must be -720..840, the wire's range: the cable drops a frame
 // outside it whole.
 void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, uint32_t now_ms);
-// "now", "3m", "1h", "2d" for an age in seconds (pod_shared.c).
+// "now", "3m", "1h", "2d" for an age in seconds (pod_shared.c), at most "99d": never more than 3 characters.
+enum { POD_AGE_DAYS_MAX = 99 };
 void pod_fmt_age(char *out, size_t n, uint32_t secs);
+// The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; a day past 99
+// days (they never change; a finite wake). The one turnover every age on the glass redraws at.
+uint32_t pod_age_next_ms(uint64_t age_ms);
 // The agents working now (pod_model_eff): Home's pill and its Working card's pages.
 int pod_home_working(const pod_model_t *);
 // POD_TAB_RECENT: the Recent list, the agents with the most recent tasks, from every tab. POD_TAB_APP: an app's ring, the agents

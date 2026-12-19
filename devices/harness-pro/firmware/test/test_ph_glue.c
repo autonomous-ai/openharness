@@ -3528,8 +3528,8 @@ static void talk_over_ends_reply(void) {
     }
 }
 
-// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits a minute and a
-// Reply's listening scene steps at its own rate.
+// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits for its age's
+// next turnover (#5735: asked at 1000, "1m" at 61000) and a Reply's listening scene steps at its own rate.
 static void reply_scene_wakes(void) {
     needs_fresh();
     calm();   // Home under the card: no pet, no equaliser (the row's agent is not held, so no tab asks)
@@ -3539,11 +3539,32 @@ static void reply_scene_wakes(void) {
     pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
     render(2000);
     CHECK(top()->view == POD_V_TABS && !pod_ui_pet_on_screen(&U));
-    CHECK(pod_ui_wake_ms(&U, 2000) == 60000);
+    CHECK(pod_ui_wake_ms(&U, 2000) == 59000);
     reply_up();
     for (uint32_t t = 2100; t < 3100; t += 7) CHECK(pod_ui_wake_ms(&U, t) == ph_need_next_ms(&U.nav, &U.model, t));
     uint32_t mn;
     CHECK(wakes_in(2100, 1000, &mn) > 10 && mn < 100);
+}
+
+// #5735: an age past 99 days never turns over: the card and Notices wait a day at most, not a wrapped edge that makes
+// every tick due (the render loop's second).
+static void ages_past_99_days_wait(void) {
+    for (int notices = 0; notices < 2; notices++) {
+        needs_fresh();
+        calm();
+        ht_need_t z = need_("z1", "zz", HT_NEED_CARD, HT_NEED_VOICE, !notices);
+        z.age_s = HT_NEEDS_AGE_MAX_S;
+        feed(1, &z, 1000);
+        if (notices) act(POD_A_INBOX, 0);
+        else CHECK(pod_ui_needs_take(&U, 1000));
+        pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
+        CHECK(pod_ui_card_up(&U) == !notices && (!notices || top()->view == POD_V_INBOX));
+        render(2000);
+        const uint32_t w = pod_ui_wake_ms(&U, 2000);
+        CHECK(w > 60000 && w <= 86400000u);   // the age's own edge (no row's minute), a day at most
+        pod_ui_clock_tick(&U, 2000);
+        CHECK(!pod_ui_clock_tick(&U, 3000));
+    }
 }
 
 // News of the agent whose room is under the card is not looked at, as the card covers it: it alerts and stays unread.
@@ -5065,6 +5086,7 @@ int main(void) {
     link_down_ends_the_reply();
     talk_over_ends_reply();
     reply_scene_wakes();
+    ages_past_99_days_wait();
     news_under_card();
     tap_pane_row_own_agent();
     clarify_focus_moves_nothing();

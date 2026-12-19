@@ -100,15 +100,15 @@ openai/codex#12299. No real account's quota.
   and the recaps in the edge process tell that turn's `turn_started`, working cards and end a round trip later: a turn
   whose start and failure the core read at once (a Codex rollout written in one go) reaches the devices failed first.
   An error card of an agent whose last card was no turn under way marks it (`startsBehind`, `services/devices.ts`): the
-  next `turn_started` within `QUOTA_TURN_MS` is that turn's own and clears nothing, and its working cards until that
+  next `turn_started` within `LATE_START_MS` (5 s) is that turn's own and clears nothing, and its working cards until that
   turn's end are dropped, so no dial shows it working again and its failure stays its last turn; at that end its sums
   and start reading go, as a failed turn's do, so a Pro gets no stats for it. Any failed turn, a quota stop's or not.
   Found on Ken's round dial (2026-12-15): Codex's row was told, then closed by its own late start.
   No frame names its turn: the core's error card and the recaps' cards carry the agent and the session alone. So the
   order parts them where it can (a second start is always the next turn's, and the failed turn's own start comes before
-  its end), and `QUOTA_TURN_MS` bounds the rest. Left: a failed turn whose own start is never told (Cursor's
+  its end), and `LATE_START_MS` bounds the rest. Left: a failed turn whose own start is never told (Cursor's
   `errorIfSilent`, a turn begun before the session attached) leaves the mark standing, and a real next turn started
-  within `QUOTA_TURN_MS` of the failure is taken for that start: its working cards wait for its end or the window, and a
+  within `LATE_START_MS` of the failure is taken for that start: its working cards wait for its end or the window, and a
   quota row stays until the turn after. Parting them exactly needs the turn's identity on the core's error card.
 
 ### D3. Codex: the core's error card, read in the devices; the core rule removed

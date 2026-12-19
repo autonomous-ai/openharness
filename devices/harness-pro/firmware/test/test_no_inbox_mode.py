@@ -82,8 +82,8 @@ PRO = "devices/harness-pro/firmware/main/"
 GONE_IN = [
     (r'"screen"', [PRO + "cable/pro_cable.c", PRO + "sys/config_store.c"]),
     (r"\bdrag_px\b", [PRO + "app/pod_glue.c", PRO + "pod/home/ph.h", PRO + "pod/pod_nav.h"]),
-    (r"\bgot_ms\b", [PRO + "cable/pro_cable.c", PRO + "pod/home/ph.h", PRO + "pod/needs.h", PRO + "pod/pod_shared.c",
-                     PRO + "pod/pod_view.c"]),
+    # needs.h's ht_need_t holds got_ms and age_s again: a row's age, which the card and Notices show (#5735).
+    (r"\bgot_ms\b", [PRO + "cable/pro_cable.c", PRO + "pod/home/ph.h", PRO + "pod/pod_shared.c", PRO + "pod/pod_view.c"]),
     (r"\bpod_check\b", [PRO + "pod/pod_draw.c", PRO + "pod/pod_draw.h",
                         "devices/harness-max/firmware/main/app/max_view.c"]),
 ]
@@ -93,7 +93,6 @@ STRUCTS = [
     ("devices/harness-pro/firmware/main/pod/pod_model.h", "pod_wall_t", r"\bh24\b"),
     ("devices/harness-pro/firmware/main/pod/pod_nav.h", "pod_card_t", r"\bsent_ms\b"),
     ("devices/harness-pro/firmware/main/pod/needs.h", "ht_need_t", r"\bapp\b"),
-    ("devices/harness-pro/firmware/main/pod/needs.h", "ht_need_t", r"\bage_s\b"),
 ]
 # Lines that must be there: Pets' stack holds 4 frames, the Inbox mode's fifth gone.
 KEEP = [

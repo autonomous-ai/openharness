@@ -40,8 +40,8 @@ function setup() {
     runtimeProfiles: { forget: vi.fn() },
     watcher: { removeSession: vi.fn(async () => {}) },
     stopHeartbeat: vi.fn(),
-    input: { forget: vi.fn() },
-    deviceInput: { forget: vi.fn() },
+    input: { forget: vi.fn(), rebound: vi.fn() },
+    deviceInput: { forget: vi.fn(), rebound: vi.fn() },
     ended: vi.fn(),
     mirror: { forget: vi.fn() },
     clients: { send: vi.fn(), sendCommander: vi.fn() },
@@ -284,6 +284,16 @@ describe('forgetting a session', () => {
     const bare = setup()
     await bare.forgetSession('s9')
     expect(bare.deps.clients.sendCommander).toHaveBeenCalledWith({ type: 'agent_deleted', payload: { agentId: 's9' } })
+  })
+
+  it('keeps the input of an agent that is in another conversation, and only its (#5748)', async () => {
+    const { deps, forgetSession } = setup()
+    await forgetSession('s1', { force: true, keepAgent: true, keepInput: true, agentId: 'a1' })
+    for (const route of [deps.input, deps.deviceInput]) {
+      expect(route.rebound).toHaveBeenCalledExactlyOnceWith('a1')
+      expect(route.forget).not.toHaveBeenCalled()
+    }
+    expect(deps.normalizers.forget).toHaveBeenCalledWith('s1')
   })
 
   it('clears agent-keyed input after binding revalidation has already released the session index', async () => {

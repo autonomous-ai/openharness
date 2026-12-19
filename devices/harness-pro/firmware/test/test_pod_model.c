@@ -1834,6 +1834,33 @@ static void pod_model_test_needs_revision(void) {
     CHECK(M.revision != rev);
 }
 
+// #5735: the daemon sends no frame when only ages change, so on a quiet link the clock alone moves a row's age. A row a
+// day old, then the clock alone, an hour a tick from a stamp that wraps on the way: to the ms each tick, 51d 50 days on
+// (past the 49.7 days 32 bits of ms hold) and 99d, the most, 98 days on. The whole seconds past a day move into age_s,
+// so the time since got_ms stays under a day and a second, and a read a few ms before got_ms is still 0 since. Nothing
+// drawn changes: no redraw.
+static void pod_model_test_needs_age_on_a_quiet_link(void) {
+    fresh();
+    pod_model_needs_on(&M, true, true);
+    ht_need_t rows[] = {waiting("r1", "a1", "Ship it?")};
+    rows[0].age_s = 86400;
+    const uint32_t t0 = 0xFFFF0000u;
+    pod_model_needs(&M, rows, 1, 1, t0);
+    const ht_need_t *r = &M.needs.row[0];
+    const uint32_t rev = M.revision;
+    char age[8];
+    for (uint64_t h = 1; h <= 98u * 24u; h++) {
+        const uint64_t on = h * 3600000u + 500u;
+        const uint32_t now = t0 + (uint32_t)on;
+        pod_model_clock(&M, now);
+        CHECK(ht_need_age_ms(r, now) == 86400000u + on);
+        pod_fmt_age(age, sizeof age, (uint32_t)(ht_need_age_ms(r, now) / 1000u));
+        if (h == 50u * 24u) CHECK(!strcmp(age, "51d"));
+    }
+    CHECK(!strcmp(age, "99d") && r->age_s == HT_NEEDS_AGE_MAX_S && M.revision == rev);
+    CHECK(ht_since_ms(M.clock_ms, r->got_ms) < 86401000u && ht_need_age_ms(r, r->got_ms - 5u) == 8553600000ull);
+}
+
 // A tab names an agent by the swarms frame's member id, whether the roster placed it or not (#4860).
 static void pod_model_test_tab_names(void) {
     fresh();   // a1 a2 a3 on the roster
@@ -1926,6 +1953,7 @@ int main(void) {
     pod_model_test_need_who();
     pod_model_test_needs_off_forgets();
     pod_model_test_needs_revision();
+    pod_model_test_needs_age_on_a_quiet_link();
     pod_model_test_tab_names();
     pod_model_test_tab_agents();
     printf("Pod model: PASS (%d checks)\n", checks);
