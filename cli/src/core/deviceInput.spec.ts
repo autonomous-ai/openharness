@@ -5,10 +5,10 @@ import { lineToEvents, newTurnState, type LiveEvent } from '../lib/normalize.js'
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AutonomousDeviceInput, isDeviceInputBoundary, type DeviceInputDeps } from './deviceInput.js'
-import { SessionInputController } from '../lib/sessionInput.js'
+import { SessionInputController, type LeftEnd } from '../lib/sessionInput.js'
 import { AutonomousDeviceService } from '../lib/autonomous-device/service.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import type { TerminalActionResult } from '../lib/terminalTypes.js'
+import { terminalEnterWithheld, type TerminalActionResult } from '../lib/terminalTypes.js'
 
 function makeDevice(overrides: Partial<DeviceInputDeps>): AutonomousDeviceInput {
   return new AutonomousDeviceInput({
@@ -541,4 +541,71 @@ it('refuses with the reason a message typed but not sent, its Enter withheld as 
   await vi.advanceTimersByTimeAsync(10_000)
   expect(sendKey).not.toHaveBeenCalled()
   device.forget('agent')
+})
+
+describe('a message typed whose Enter waits (#5716)', () => {
+  const waits = { end: 'waits', reason: 'left_in_box' } as const
+  const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as never
+  const held = () => {
+    vi.useFakeTimers()
+    let kept = false, stopped = false
+    const onDelivery = vi.fn(), onInputStatus = vi.fn(), look = vi.fn<() => Promise<LeftEnd>>(async () => waits)
+    const inject = vi.fn<(id: string, text: string) => Promise<TerminalActionResult>>(async () => ok)
+    inject.mockImplementationOnce(async () => { kept = true; return terminalEnterWithheld('screen_unreadable') })
+    const device = makeDevice({ inject, isAwaitingUser: async () => false, onDelivery, onInputStatus, capture: async () => '› ',
+      left: { look: async () => { const end = await look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, stopped: () => stopped } })
+    return { device, inject, look, onDelivery, onInputStatus, stop: () => { stopped = true }, said: () => onDelivery.mock.calls.map(([e]) => [e.deliveryId, e.state, e.reason].filter(Boolean).join(' ')) }
+  }
+  afterEach(() => { vi.useRealTimers() })
+
+  it('waits as behind a dialog, typed once, and goes before the next', async () => {
+    const d = held()
+    d.device.submit('agent', 'A', 'A')
+    d.device.submit('agent', 'B', 'B')
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(d.inject.mock.calls.map((call) => call[1])).toEqual(['A'])
+    expect(d.onInputStatus).toHaveBeenLastCalledWith(expect.objectContaining({ deliveryId: 'A', phase: 'waiting_for_user' }))
+    d.look.mockResolvedValueOnce({ end: 'sent', result: ok })
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(d.inject.mock.calls.map((call) => call[1])).toEqual(['A', 'B'])
+    expect(d.said()).toEqual(['A queued', 'B queued', 'A delivered', 'B delivered'])
+    d.device.forget('agent')
+  })
+
+  it('never expires, and past 3 minutes is looked at only when something happens', async () => {
+    const d = held()
+    d.device.submit('agent', 'A', 'A')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    const looks = d.look.mock.calls.length
+    expect(looks).toBeLessThanOrEqual(121)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(d.look).toHaveBeenCalledTimes(looks)
+    expect(d.said()).toEqual(['A queued'])
+    d.look.mockResolvedValueOnce({ end: 'sent', result: ok })
+    d.device.onTurnEnded('agent')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(d.said()).toEqual(['A queued', 'A delivered'])
+    d.device.forget('agent')
+  })
+
+  it.each([['gone', 'A unknown dispatch_ambiguous'], ['theirs', 'A rejected enter_withheld'], ['lost', 'A rejected enter_withheld']] as const)(
+    'ends once its box says %s', async (end, said) => {
+      const d = held()
+      d.look.mockResolvedValueOnce({ end })
+      d.device.submit('agent', 'A', 'A')
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(d.said()).toEqual(['A queued', said])
+      expect(d.inject).toHaveBeenCalledOnce()
+      d.device.forget('agent')
+    })
+
+  it('is cancelled by a Stop', async () => {
+    const d = held()
+    d.device.submit('agent', 'A', 'A')
+    await vi.advanceTimersByTimeAsync(1_000)
+    d.stop()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(d.said()).toEqual(['A queued', 'A unknown cancelled_after_paste'])
+    d.device.forget('agent')
+  })
 })
