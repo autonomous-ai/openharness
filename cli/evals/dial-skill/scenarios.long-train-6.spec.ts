@@ -103,12 +103,12 @@ describe(ID, () => {
     expect(new Set(tasks.map(({ command }) => command.replace(/(\.js|--test) .*/, '$1'))).size).toBe(5)
   })
 
-  it("has turns that stand alone: what each is about is so on the staged repo, and every person's and agent's one but news is held", () => {
+  it.each(AS_STAGED)('has a turn that stands alone, %s: what it is about is so on the staged repo', (_where, command, seen) => {
+    expect(sh(scratch(holdoutScenario(ID)), command).output).toMatch(seen)
+  })
+
+  it("holds every person's and agent's turn but news to the staged repo", () => {
     const s = holdoutScenario(ID)
-    for (const [where, command, seen] of AS_STAGED) {
-      expect(sh(scratch(s), command).output, where).toMatch(seen)
-      unstageAll()
-    }
     const held = AS_STAGED.map(([where]) => where)
     const { turns, close, keep } = s.long!
     const loose = Object.entries({ turn: turns, close, keep }).flatMap(([name, all]) => all.flatMap((turn, i) => turn.who === 'task' ? [] : [{ where: `${name} ${i + 1}`, text: textOf(turn) }]))
