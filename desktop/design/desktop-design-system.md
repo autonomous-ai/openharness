@@ -678,7 +678,11 @@ row stays live over it and a click there leaves Settings, then acts. Only a
 real modal dialog holds the titlebar. The bell's empty inbox is its heading
 and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
-`notification-inbox`). The inbox opens from View → Notifications… on every
+`notification-inbox`). An entry says where its agent is, `Mac Studio  harness
+main`. One of an agent at its account's limit says that first, `Personal hit its
+limit · Mac Studio`, or `Every Claude Code account is at its limit · Mac Studio`,
+until the limit is answered. The line is cut at its end; the tooltip and VoiceOver
+have all of it. The inbox opens from View → Notifications… on every
 system, in the Mac's menu bar and in the in-window menu on Windows and Linux
 (Windows' ☰ has no Window menu): Harness has no menu-bar or tray icon of its
 own; the Harness Device app's is the one (#5341).
@@ -1141,32 +1145,38 @@ separate and remains hover-revealed.
 
 **Pane notes** (`PaneNote`) — one 30-point line under the header, in flow so it
 covers none of the terminal, on a 10% warning tint with a 14-point warning-ink
-mark and one body line that truncates with its full text on hover. Two say why
+mark and one body line that truncates with its full text on hover; its buttons are
+accent labels in the same face. Two say why
 an agent cannot work: its model not answering (`PaneModelNote`, with Pick
 another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
 is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
 A note is gone the moment the daemon stops sending it.
 
-**Account note** (`AccountNote`; gallery `account-note`) — the pane note of an agent's
-account, for Claude Code and Codex. It wraps, to 6 lines, with its buttons beneath
-where they don't fit beside it, as a narrow pane would cut the names; one line is as
-tall as any pane note. Buttons are accent text with 8 points between them. At a limit, with the triangle mark:
-`Personal hit its limit (resets 3:45 pm)`, `Switch to Work` and `Wait`, with
-` · 2 background commands will stop` when the switch ends them; `Sign in to Work
-first`, `Sign in` (opens that computer's Accounts page) and `Wait`; or `Every Claude
-Code account is at its limit · first reset 3:45 pm (Work)`, `Wait` and, with room
-there, `Use Codex`. With the arrows mark: `Switches to Work when this turn ends` and
-`Cancel`, `Switching to Work…`, `Switched from Personal (limit) to Work · same
-conversation`. A switch that was not made says why, such as `Send or clear your text
-first`, with `Switch to Work` and `Wait`, or `Dismiss` where no limit is open;
-`Claude Code can't continue this conversation on Work` has `Go back to Personal`. A
-Codex agent is offered no switch yet (`AccountEngine.switchesAgents`): its limit's line
-has `Wait` alone, and what its computer says of a switch asked elsewhere still shows. A
-tap dims the buttons until the agent's next frame, and one that was not taken says
-why in the line's place. An account is named as on the Accounts page, never by an
-email. On someone else's computer it says `Switched accounts` alone. The same limit
-is one row in Needs you and one alert, gone with the line or once a switch begins.
+**Account note** (`AccountNote`; gallery `account-note`) — the pane note of an
+agent's account, for Claude Code and Codex. It wraps, to 6 lines, with its buttons
+beneath where they don't fit beside it, as a narrow pane would cut the names; one
+line is as tall as any pane note. Buttons are accent text with 8 points between
+them. At a limit, with the triangle mark: `Personal hit its limit (resets 3:45
+pm)`, `Switch to Work` and `Wait`, with ` · 2 background commands will stop` when
+the switch ends them, or ` · Sign in to Work on Mac Studio`, the agent's computer,
+with `Sign in` (opens that computer's Accounts page, and begins there for an
+account that only another computer has) and `Wait`; or `Every Claude Code account
+is at its limit · first reset 3:45 pm (Work)`, `Wait` and, with room there, `Use
+Codex`. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
+`Switching to Work…`, `Switched from Personal (limit) to Work · same
+conversation`. A switch that was not made says why, such as `Send or clear your
+text first`, with `Switch to Work` and `Wait`, or `Dismiss` where no limit is
+open; `Claude Code can't continue this conversation on Work` has `Go back to
+Personal`. A Codex agent is offered no switch yet
+(`AccountEngine.switchesAgents`): its limit's line has `Wait` alone, and what its
+computer says of a switch asked elsewhere still shows, with `Go back to Personal`
+where Codex refused it: the way out of that one, not an offer. `Switch to Work`
+comes once the account's name was read, not before. A tap dims the buttons until the
+agent's next frame, and one that was not taken says why in the line's place. An
+account is named as on the Accounts page, never by an email. On someone else's
+computer it says `Switched accounts` alone. The same limit is one row in Needs you
+and one alert, gone with the line or once a switch begins.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its
@@ -1299,23 +1309,30 @@ has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no lis
 says what each reported account has used.
 
 **Models' accounts** (`SwarmSearchResults`; gallery `models-accounts`) — the Models picker lists one
-computer's accounts, named as on the Accounts page and never by an email: the name, the lab muted
-beside it, and that page's line flush right, `4% used · resets in 3h 11m`. A long name is cut before
-its lab and figures are. The one in use has an accent `●` in a column of its own, and VoiceOver hears
-`In use`. The button is in the preview, as any model's is, with `Refresh`; a click on a row selects
-it, and Return does what its button says. Who opened the picker decides what that is:
+computer's accounts, each named as its pane and its buttons name it (`System default`, never an email):
+the name, the lab muted beside it, and the Accounts page's line flush right, `4% used · resets in 3h
+11m`. A long name is cut before its lab and figures are. The one in use has an accent `●` in a column of
+its own, and VoiceOver hears `In use`. The button is in the preview, as any model's is, with `Refresh`,
+under the Accounts page's name in full (`System default · Personal`), which a search finds too; a click
+on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
-  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit.
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,
+  uses an API key, or is the same one in a second folder; none does where the pane's own uses an API key.
   Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to
-  Personal first`. Other engines' accounts, and a Codex pane's until `AccountEngine.switchesAgents`
-  allows it, are listed with no button. A pane on someone else's computer lists no accounts.
+  Personal first`. Where its computer doesn't say which account that is, as for a new agent before its
+  conversation is found, and its folder is no account's, no row has `●` and the way back is a row of its
+  own, `Its own account`. Other engines' accounts, and a Codex pane's until
+  `AccountEngine.switchesAgents` allows it, are listed with no button. A pane on someone else's computer
+  lists no accounts.
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
   start on, and `Use` picks another, with the picker still open.
 
-Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
+The list opens on the account in use. Where it was open before its computer had told its accounts, that one
+is selected as they come, and a press within a double click of it does nothing: it was for what was there
+before. Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

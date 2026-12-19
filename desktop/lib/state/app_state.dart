@@ -288,14 +288,18 @@ class AgentForkAttempt {
   Future<ForkAgentResult>? get pending => _inFlight;
 }
 
-/// One account an engine can run under on a machine, as Change agent offers it to an agent of another engine.
+/// One account an engine can run under on a machine, as Change agent offers it.
 class AgentProfile {
   const AgentProfile({
+    required this.id,
     required this.key,
     required this.label,
     this.path,
     this.usedPercent,
   });
+
+  /// The account's Swarm profile id ([swarmProfileId]): what `usage_read` and the current-account check use.
+  final String id;
 
   /// What [AppNotifier.changeAgent] is given: the folder, or `'default'` for the default account.
   final String key;
@@ -489,6 +493,16 @@ class _AccountStop {
 
   final String id;
   bool isOpen = true, isRead;
+
+  /// The state under which an answer found it over: told again in another one, it is asked about after all.
+  AgentAccountState? overIn;
+
+  /// Whether the engine's question would be about this limit, until a switch was asked for or a turn began. Then the
+  /// agent has gone on, though the stop has no answer, and asks for itself.
+  bool takesQuestions = true;
+
+  /// Whether the question that is open, or was last, is about it.
+  bool hasQuestion = true;
 }
 
 class MachineState {
@@ -12316,6 +12330,13 @@ class AppNotifier extends ChangeNotifier {
     String type,
     Map<String, dynamic> payload,
   ) async {
+    final agentId = payload['agentId'];
+    AgentAccountState? state() =>
+        stateOf(machineId)?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull
+            ?.accountState;
+    final before = state();
     try {
       return await _conn(machineId).request(
         type,
@@ -12324,10 +12345,11 @@ class AppNotifier extends ChangeNotifier {
         timeout: const Duration(seconds: 40),
       );
     } on WsRequestFailure catch (failure) {
-      final agentId = payload['agentId'];
       if (failure.code == 'STALE_STOP' &&
           agentId is String &&
-          unreadAccountStop(machineId, agentId) == payload['stop']) {
+          unreadAccountStop(machineId, agentId) == payload['stop'] &&
+          state() == before) {
+        stateOf(machineId)?._accountStops[agentId]?.overIn = before;
         readAgentNotification(machineId, agentId);
       }
       return {...failure.payload, 'error': failure.code};
@@ -12351,13 +12373,20 @@ class AppNotifier extends ChangeNotifier {
     final known = machine._accountStops[agent.id];
     if (state != null && state.asks) {
       if (known?.id == state.stop) {
-        known!.isOpen = true;
+        known!
+          ..isOpen = true
+          ..takesQuestions &= state.isOffer;
+        if (known.overIn case final over? when over != state) {
+          known
+            ..isRead = false
+            ..overIn = null;
+        }
         return;
       }
       machine._accountStops[agent.id] = _AccountStop(
         state.stop!,
         isRead: questionNotificationRead(machineId, agent.id),
-      );
+      )..takesQuestions = state.isOffer;
       // The engine may have asked about this same limit already.
       if (questionFor(machineId, agent.id) == null) {
         _raiseAlert(machine, agent.id, AlertKind.needsYou);
@@ -12368,9 +12397,11 @@ class AppNotifier extends ChangeNotifier {
     known.isOpen = false;
     // It was answered: should that come to nothing, it is asked again.
     if (state != null) known.isRead = false;
-    // And so was the engine's own question, which can stay on its screen.
-    _readQuestion(machineId, agent.id);
-    if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou) {
+    // And so was the engine's question about it, which can stay on its screen.
+    if (known.hasQuestion) _readQuestion(machineId, agent.id);
+    if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou &&
+        (questionFor(machineId, agent.id) == null ||
+            questionNotificationRead(machineId, agent.id))) {
       _forgetUnread(machineId, agent.id);
     }
   }
@@ -15354,6 +15385,7 @@ class AppNotifier extends ChangeNotifier {
             cached = _usageCache[key] = (at: clock.now(), used: used);
           }
           return AgentProfile(
+            id: p.id,
             key: p.isDefault ? 'default' : p.path,
             label: p.label,
             path: p.path,
@@ -17895,8 +17927,8 @@ class AppNotifier extends ChangeNotifier {
   bool Function(String machineId, String agentId)? canChangeCompanionAgent;
   void Function(String machineId, String agentId)? openAgentPicker;
 
-  /// Opens Settings on the accounts of that computer. Null when no screen can.
-  void Function(String machineId)? openAccounts;
+  /// Opens Settings on the accounts of that computer, and begins the sign-in [signInTo] there. Null when no screen can.
+  void Function(String machineId, {SignInAsked? signInTo})? openAccounts;
 
   /// Shows the person a message once a switch is done (the handoff hints). Set by the screen on
   /// top, which shows it as a snack bar; null when no screen is listening.
@@ -17920,6 +17952,17 @@ class AppNotifier extends ChangeNotifier {
       ...supported.where((id) => id != 'opencode'),
     ];
   }
+
+  /// Whether [source] already runs [engine] with [profile], or is switched to it from its model chip instead: a change to
+  /// it does nothing.
+  bool _onAgent(Agent source, String engine, String? profile) =>
+      source.engine == engine &&
+      (profile == null ||
+          AccountEngine.switchesAgentsOf(engine) ||
+          sameAgentProfile(
+            profile,
+            source.engine == 'claude' ? source.claudeHome : source.codexHome,
+          ));
 
   /// Why [changeAgent] refuses to switch [source] to [engine], before it looks at a switch
   /// already under way; null when it may.
@@ -17968,7 +18011,7 @@ class AppNotifier extends ChangeNotifier {
         .where((a) => a.id == agentId)
         .firstOrNull;
     if (source == null ||
-        source.engine == engine ||
+        _onAgent(source, engine, profile) ||
         _agentChangeRefusal(machineId, source, engine) != null) {
       return false;
     }
@@ -17994,7 +18037,7 @@ class AppNotifier extends ChangeNotifier {
     if (source == null) {
       return Future.value('This harness is no longer available.');
     }
-    if (source.engine == engine) return Future.value();
+    if (_onAgent(source, engine, profile)) return Future.value();
     if (_agentChangeRefusal(machineId, source, engine) case final refusal?) {
       return Future.value(refusal);
     }
@@ -23468,9 +23511,11 @@ class AppNotifier extends ChangeNotifier {
               _readQuestionNotifications.remove(
                 AgentUnread.keyFor(machineId, agentId),
               );
-              // At a limit it is about that one, which has alerted already.
               final stop = machine._accountStops[agentId];
-              if (stop == null || !stop.isOpen) {
+              final ofStop = stop != null && stop.isOpen && stop.takesQuestions;
+              stop?.hasQuestion = ofStop;
+              // That limit has alerted already.
+              if (!ofStop) {
                 _raiseAlert(machine, agentId, AlertKind.needsYou);
               } else if (stop.isRead) {
                 _readQuestion(machineId, agentId);
@@ -23507,6 +23552,7 @@ class AppNotifier extends ChangeNotifier {
         if (agentId != null) {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
+            machine._accountStops[agentId]?.takesQuestions = false;
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes

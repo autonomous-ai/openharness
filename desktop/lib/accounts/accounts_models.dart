@@ -18,8 +18,13 @@ enum AccountEngine {
   final String label, lab;
 
   /// Whether a switch of its agents is offered. Not for Codex yet: nobody has checked that it resumes a real conversation
-  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same.
+  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same, with
+  /// `Go back` where the lab refused it: that is the way out of one, not an offer.
   bool get switchesAgents => this == claude;
+
+  /// The same of an agent of [engine], which may be one without accounts.
+  static bool switchesAgentsOf(String? engine) =>
+      values.asNameMap()[engine]?.switchesAgents ?? false;
 }
 
 /// Who an account's folder is signed in as. [apiKey]: not a subscription. [missing]: the folder is gone.
@@ -144,6 +149,7 @@ class AccountChoice {
     required this.state,
     this.from,
     this.to,
+    this.isNaming = false,
     this.codex = false,
     this.signsIn = false,
     this.busy = false,
@@ -156,6 +162,9 @@ class AccountChoice {
 
   /// What the two accounts are called, or null for one that can't be named without an email.
   final String? from, to;
+
+  /// What [to] is called is still to be read.
+  final bool isNaming;
 
   /// Codex is signed in there with room, where no account of the agent's own engine is left.
   final bool codex;

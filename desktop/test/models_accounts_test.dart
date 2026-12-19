@@ -33,6 +33,9 @@ typedef _Json = Map<String, dynamic>;
 /// The folder of [name]'s account; System default has none.
 String _folder(String name) => '/made/up/$name';
 
+/// Codex's own folder, which the row of every Codex agent names, also on System default.
+const _codexHome = '/made/up/.codex';
+
 String _id(String name, {String on = 'studio', String engine = 'claude'}) =>
     swarmProfileId(on, engine, name == 'default' ? name : _folder(name));
 
@@ -97,6 +100,20 @@ class _Computer extends WsConn {
   /// Why it takes no pick.
   String? refusesUse;
 
+  /// The account it says an agent runs on, by the agent, in place of the one it was opened on; one that isn't here has
+  /// neither a home nor a conversation yet.
+  Map<String, String?>? runsOn;
+  final openedOn = <String, String?>{};
+
+  /// Not for a Harness from before, which answers that with its list.
+  bool says = true;
+
+  /// The agents it was asked that of.
+  final located = <Object?>[];
+
+  /// Holds its word on that, when set.
+  Completer<void>? locating;
+
   late final inUse = {
     if (claude.isNotEmpty) 'claude': claude.first['id'],
     if (codex.isNotEmpty) 'codex': codex.first['id'],
@@ -141,6 +158,17 @@ class _Computer extends WsConn {
         await thinking?.future;
         if (refusesUse case final error?) _refuse(type, {'error': error});
         inUse['${payload['engine']}'] = payload['id'];
+      case 'accounts_list' when payload.containsKey('agentId'):
+        located.add(payload['agentId']);
+        await locating?.future;
+        if (says) {
+          final runsOn = this.runsOn ?? openedOn;
+          final agent = '${payload['agentId']}';
+          if (!runsOn.containsKey(agent)) {
+            _refuse(type, {'error': 'NOT_KNOWN_YET'});
+          }
+          return {'agentId': agent, 'account': runsOn[agent]};
+        }
       case 'accounts_list':
         if (payload['refresh'] case final String id) refreshed.add(id);
     }
@@ -326,8 +354,14 @@ class _Window {
     String engine = 'claude',
     String account = 'default',
     String? model,
+    String? session,
     _Json? says,
   }) async {
+    final its = _id(account, on: on.machineId, engine: engine);
+    on.openedOn[id] =
+        [...on.claude, ...on.codex].any((each) => each['id'] == its)
+        ? its
+        : null;
     await app.handleEventForTest(on.machineId, {
       'type': 'agent_synced',
       'payload': {
@@ -336,9 +370,13 @@ class _Window {
           'name': 'Builder $id',
           'engine': engine,
           'terminal': {'available': true},
-          if (account != 'default') '${engine}Home': _folder(account),
+          if (account != 'default')
+            '${engine}Home': _folder(account)
+          else if (engine == 'codex')
+            'codexHome': _codexHome,
           if (model != null)
             'grid': {'model': model, 'baseUrl': 'http://localhost:1/v1'},
+          'sessionId': ?session,
           'accountState': ?says,
         },
       },
@@ -466,7 +504,7 @@ void main() {
           'pane: Builder a1 · Claude Code',
         ]);
         expect(window.said('default'), [
-          'System default · Personal',
+          'System default',
           'Anthropic',
           '73% used · resets in 3h 0m',
         ]);
@@ -547,7 +585,7 @@ void main() {
               cut(
                 find.descendant(
                   of: window.row('default'),
-                  matching: find.text('System default · Personal'),
+                  matching: find.text('System default'),
                 ),
               ),
               isFalse,
@@ -586,7 +624,7 @@ void main() {
           findsOneWidget,
         );
         final other = find.bySemanticsLabel(
-          'System default · Personal\n'
+          'System default\n'
           'Anthropic · Mac Studio · 73% used · resets in 3h 0m',
         );
         expect(other, findsOneWidget);
@@ -603,6 +641,26 @@ void main() {
       },
     );
 
+    testWidgets('System default is found by the person\'s name for it', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openChip();
+      window.search.setQuery(':Personal');
+      await window.settle();
+      expect(window.accountRows, 1);
+      expect(window.said('default'), contains('System default'));
+      // Which one that is, the preview says once.
+      expect(
+        find.textContaining('Personal', findRichText: false),
+        findsNWidgets(2),
+      );
+      expect(find.text('System default · Personal'), findsOneWidget);
+    });
+
     testWidgets('it opens on the pane\'s own, or on the one in use', (
       tester,
     ) async {
@@ -615,7 +673,7 @@ void main() {
       await window.close();
       await chord(tester, LogicalKeyboardKey.keyI);
       await window.settle();
-      expect(window.search.selected?.title, 'System default · Personal');
+      expect(window.search.selected?.title, 'System default');
     });
 
     testWidgets('each row says what its account has used, as its page does', (
@@ -778,6 +836,51 @@ void main() {
       expect(window.open, isFalse);
     });
 
+    for (final closes in [true, false]) {
+      testWidgets(
+        'another one picked while the first has no answer is asked for too, ${closes ? 'with the list opened again' : 'in the same list'}',
+        (tester) async {
+          final (studio, window) = await opened(
+            tester,
+            computer: _Computer('studio', [
+              _account('default', used: 73),
+              _account('work', number: 1, name: 'Work', used: 4),
+              _account('third', number: 2, name: 'Third', used: 5),
+            ]),
+          );
+          final first = studio.thinking = Completer();
+          await window.tap(window.row('work'));
+          await window.tap(window.button('Switch this pane'));
+          if (closes) {
+            await window.close();
+            await window.openChip();
+          }
+          studio
+            ..thinking = Completer()
+            ..switched = _refused('draft');
+          await window.tap(window.row('third'));
+          await window.tap(window.button('Switch this pane'));
+          expect(studio.asked, [
+            for (final to in ['work', 'third'])
+              [
+                'accounts_switch',
+                {'agentId': 'a1', 'to': _id(to)},
+              ],
+          ]);
+          // What comes of the first is no more said, nor does it close the list.
+          first.complete();
+          await window.settle();
+          expect(window.open, isTrue);
+          expect(find.text('Send or clear your text first'), findsNothing);
+          studio.thinking!.complete();
+          await window.settle();
+          expect(window.open, isTrue);
+          expect(find.text('Send or clear your text first'), findsOneWidget);
+          expect(window.search.selected?.title, 'Third');
+        },
+      );
+    }
+
     testWidgets('Return on the row does what its button says', (tester) async {
       final (studio, window) = await opened(tester);
       await window.select('work');
@@ -831,6 +934,65 @@ void main() {
       expect(studio.asked, isEmpty);
     });
 
+    for (final (what, own, offers) in [
+      ('is an API key', {'state': 'apiKey'}, false),
+      (
+        'is signed out and nobody knows whose it was',
+        {'state': 'out', 'key': null},
+        false,
+      ),
+      ('is signed out since', {'state': 'out'}, true),
+      ('could not be read yet', {'state': 'unknown', 'key': null}, true),
+    ]) {
+      testWidgets(
+        'a pane whose account $what is ${offers ? '' : 'not '}switched',
+        (tester) async {
+          final (_, window) = await opened(
+            tester,
+            computer: _Computer('studio', [
+              {..._account('default'), ...own},
+              _account('work', number: 1, name: 'Work', used: 4),
+            ]),
+          );
+          await window.tap(window.row('work'));
+          expect(window.buttons, [if (offers) 'Switch this pane', 'Refresh']);
+          await window.close();
+
+          // Back on its own it isn't switched either.
+          await window.frame(window.computers.single, model: 'qwen-local');
+          await window.openChip();
+          await window.tap(window.row('work'));
+          expect(window.buttons, ['Refresh']);
+          expect(
+            find.text('Back to System default first'),
+            offers ? findsOneWidget : findsNothing,
+          );
+        },
+      );
+    }
+
+    testWidgets('a pane is offered only the accounts it can go on with', (
+      tester,
+    ) async {
+      final (_, window) = await opened(
+        tester,
+        computer: _Computer('studio', [
+          _account('default', used: 20, key: 'ada'),
+          _account('api', number: 1, name: 'Key', state: 'apiKey'),
+          _account('same', number: 2, name: 'Same', key: 'ada'),
+          _account('gone', number: 3, name: 'Old', state: 'missing'),
+          _account('unsure', number: 4, name: 'Far', state: 'unknown'),
+        ]),
+      );
+      for (final account in ['api', 'same', 'gone', 'unsure']) {
+        await window.tap(window.row(account));
+        expect(window.buttons, [
+          if (account == 'unsure') 'Switch this pane',
+          'Refresh',
+        ], reason: account);
+      }
+    });
+
     testWidgets('a pane on another computer is switched there', (tester) async {
       final studio = _studio();
       final book = _Computer('book', [
@@ -862,7 +1024,7 @@ void main() {
           _account('default', engine: 'codex', used: 16),
           _account('work', engine: 'codex', number: 1, name: 'Work', used: 4),
         ],
-      );
+      )..runsOn = {'a1': _id('default', engine: 'codex')};
       final (_, window) = await opened(
         tester,
         computer: studio,
@@ -884,8 +1046,11 @@ void main() {
         _refused('other_copy'),
         'Work already has another copy of this conversation',
       ),
-      (_refused('two_panes'), 'Open in another pane. Close that one first.'),
-      (_refused('signed_out'), 'Sign in to Work first'),
+      (
+        _refused('two_panes'),
+        'This conversation is open in another pane. Close it first.',
+      ),
+      (_refused('signed_out'), 'Sign in to Work on Mac Studio'),
       (_refused('busy'), 'Still working. Try again.'),
       (_refused('disk'), 'Not enough disk space to switch'),
       (
@@ -955,6 +1120,39 @@ void main() {
       expect(window.open, isFalse);
     });
 
+    for (final (what, forgets) in [
+      (
+        'once the line that says how many is gone',
+        // As another model's Use does when it begins.
+        (_Window window) async => window.search
+          ..modelUseErrorId = null
+          ..modelUseError = null,
+      ),
+      (
+        'a minute later, when there can be more',
+        (_Window window) => window.tester.pump(const Duration(minutes: 1)),
+      ),
+    ]) {
+      testWidgets('background commands end on no press $what', (tester) async {
+        final (studio, window) = await opened(tester);
+        studio.switched = _refused('commands', commands: 2);
+        await window.tap(window.row('work'));
+        await window.tap(window.button('Switch this pane'));
+        await forgets(window);
+        await window.tap(window.row('default'));
+        await window.tap(window.row('work'));
+        studio.switched = _refused('commands', commands: 5);
+        await window.tap(window.button(window.buttons.first));
+        expect(studio.asked.last, [
+          'accounts_switch',
+          {'agentId': 'a1', 'to': _id('work')},
+        ]);
+        expect(studio.asked, hasLength(2));
+        expect(find.text('5 background commands will stop'), findsOneWidget);
+        expect(window.buttons, ['Switch anyway', 'Refresh']);
+      });
+    }
+
     testWidgets('a refusal is read out, also with the details hidden', (
       tester,
     ) async {
@@ -1003,7 +1201,7 @@ void main() {
               _account('default', engine: 'codex', used: 16),
               _account('work', engine: 'codex', number: 1, name: 'Work'),
             ],
-          ),
+          )..runsOn = {'a1': _id('default', engine: engine)},
           engine: engine,
           model: 'qwen-local',
         );
@@ -1030,6 +1228,192 @@ void main() {
         ]);
         expect(window.open, isFalse);
       });
+    }
+
+    testWidgets('a folder that is a link is the account it leads to', (
+      tester,
+    ) async {
+      final studio = _studio()..runsOn = {'a1': _id('work')};
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'link');
+      await window.show();
+      await window.openChip();
+      expect(window.said('work').first, '●');
+      await window.tap(window.row('work'));
+      expect(window.buttons, ['Refresh']);
+      await window.tap(window.row('default'));
+      expect(window.buttons, ['Switch this pane', 'Refresh']);
+      await window.close();
+
+      await window.frame(studio, account: 'link', model: 'qwen-local');
+      await window.openChip();
+      expect(window.accountRows, 3);
+      await window.tap(window.row('default'));
+      expect(find.text('Back to Work first'), findsOneWidget);
+      await window.tap(window.row('work'));
+      await window.tap(window.button('Use'));
+      expect(studio.asked, [
+        [
+          'agent_retarget',
+          {'agentId': 'a1', 'clearGrid': true},
+        ],
+      ]);
+    });
+
+    testWidgets('a Codex pane\'s own folder is System default\'s', (
+      tester,
+    ) async {
+      final studio = _studio()
+        ..runsOn = {'a1': _id('default', engine: 'codex')};
+      final (_, window) = await opened(
+        tester,
+        computer: studio,
+        engine: 'codex',
+        model: 'qwen-local',
+      );
+      expect(window.accountRows, 3);
+      await window.tap(window.row('default', engine: 'codex'));
+      expect(window.buttons, ['Use', 'Refresh']);
+      await window.close();
+
+      await window.frame(studio, engine: 'codex');
+      await window.openChip();
+      expect(window.said('default', engine: 'codex').first, '●');
+    });
+
+    for (final (said, byFolder) in [('it is on none', false), (null, true)]) {
+      testWidgets(
+        'a pane in the folder of an account, where its computer says ${said ?? 'nothing'}',
+        (tester) async {
+          final studio = _studio()
+            ..says = said != null
+            ..runsOn = {'a1': null};
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, account: 'work');
+          await window.show();
+          await window.openChip();
+          expect(find.text('●'), byFolder ? findsOneWidget : findsNothing);
+          await window.close();
+          await window.frame(studio, account: 'work', model: 'qwen-local');
+          await window.openChip();
+          expect(window.accountRows, byFolder ? 3 : 4);
+          await window.close();
+
+          // With no folder on its row either, it is not taken for System default's.
+          await window.frame(studio);
+          await window.openChip();
+          expect(find.text('●'), findsNothing);
+        },
+      );
+    }
+
+    for (final account in ['default', 'work']) {
+      testWidgets(
+        'a new agent is on no account until its conversation tells which: $account',
+        (tester) async {
+          final studio = _studio()..runsOn = {};
+          final (_, window) = await opened(tester, computer: studio);
+          expect(find.text('●'), findsNothing);
+          final selected = window.search.selected?.id;
+          await window.frame(studio);
+          expect(studio.located, ['a1']);
+
+          studio.runsOn = {'a1': _id(account)};
+          for (var i = 0; i < 2; i++) {
+            await window.frame(studio, session: 'conversation-1');
+          }
+          expect(studio.located, ['a1', 'a1']);
+          expect(window.said(account).first, '●');
+          expect(find.text('●'), findsOneWidget);
+          expect(window.search.selected?.id, selected);
+          expect(studio.asked, isEmpty);
+        },
+      );
+    }
+
+    testWidgets('its computer is asked whose the pane is once a home', (
+      tester,
+    ) async {
+      final studio = _studio()..runsOn = {'a1': _id('default')};
+      final (_, window) = await opened(tester, computer: studio);
+      for (var i = 0; i < 2; i++) {
+        await window.frame(studio);
+      }
+      expect(studio.located, ['a1']);
+      expect(window.said('default').first, '●');
+
+      // It is moved while the list is open, to a folder that is a link.
+      studio.runsOn = {'a1': _id('work')};
+      await window.frame(studio, account: 'link');
+      expect(studio.located, ['a1', 'a1']);
+      expect(window.said('work').first, '●');
+      expect(window.said('default').first, 'System default');
+      await window.close();
+
+      // New agents are no pane's.
+      await window.openModels();
+      expect(studio.located, hasLength(2));
+    });
+
+    for (final (engine, account, runsOn) in [
+      for (final (engine, account) in [
+        ('claude', 'link'),
+        ('claude', 'default'),
+        ('codex', 'link'),
+      ])
+        for (final said in <Map<String, String?>?>[
+          null,
+          {'a1': null},
+          {},
+        ])
+          (engine, account, said),
+    ]) {
+      testWidgets(
+        'a $engine pane ($account) whose account is answered $runsOn goes back to its own all the same',
+        (tester) async {
+          final studio = _studio()
+            ..says = runsOn != null
+            ..runsOn = runsOn;
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, engine: engine, account: account);
+          await window.show();
+          await window.openChip();
+          expect(find.text('●'), findsNothing);
+          expect(find.text('Its own account'), findsNothing);
+          await window.close();
+
+          await window.frame(
+            studio,
+            engine: engine,
+            account: account,
+            model: 'qwen-local',
+          );
+          await window.openChip();
+          expect(find.text('●'), findsNothing);
+          final own = find.byKey(ValueKey('model:account:$engine:'));
+          expect(window.words(own), [
+            'Its own account',
+            engine == 'claude' ? 'Anthropic' : 'OpenAI',
+          ]);
+          expect(window.accountRows, 4);
+          await window.tap(window.row('default', engine: engine));
+          expect(window.buttons, ['Refresh']);
+          expect(
+            find.text('Back to its own account first'),
+            engine == 'claude' ? findsOneWidget : findsNothing,
+          );
+          await window.tap(own);
+          expect(window.buttons, ['Use', 'Refresh']);
+          await window.tap(window.button('Use'));
+          expect(studio.asked, [
+            [
+              'agent_retarget',
+              {'agentId': 'a1', 'clearGrid': true},
+            ],
+          ]);
+          expect(window.open, isFalse);
+        },
+      );
     }
 
     for (final (what, change) in [
@@ -1109,7 +1493,7 @@ void main() {
       expect(studio.asked, [used('work')]);
       // The list says so, as the status bar's menu does.
       expect(window.said('work').first, '●');
-      expect(window.said('default').first, 'System default · Personal');
+      expect(window.said('default').first, 'System default');
       expect(window.buttons, ['Refresh']);
       expect(
         window.app.accounts.forNewAgents('studio', 'claude')?.name,
@@ -1228,6 +1612,127 @@ void main() {
       }
     }
   });
+
+  group('as its accounts take the place of the rows before,', () {
+    for (final (from, model) in [
+      ('a pane\'s chip', null),
+      ('the chip of a pane on another model', 'qwen-local'),
+      ('Models alone', null),
+    ]) {
+      for (final press in ['Return', 'a click', 'a double click']) {
+        testWidgets('$press from $from picks none, and its own is selected', (
+          tester,
+        ) async {
+          final studio = _studio()
+            ..refuses = 'TIMEOUT'
+            ..inUse['claude'] = _id('work');
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, account: 'work', model: model);
+          await window.show();
+          await (from == 'Models alone'
+              ? window.openModels()
+              : window.openChip());
+          final search = window.search;
+          search.move(
+            search.rows.indexWhere((row) => row.title.startsWith('Anthropic')) -
+                search.cursor,
+          );
+          await window.settle();
+          final button = tester.getCenter(window.button('Refresh'));
+          Future<void> pressed() => press == 'Return'
+              ? tester.sendKeyEvent(LogicalKeyboardKey.enter)
+              : tester.tapAt(button);
+
+          if (press == 'a double click') await pressed();
+          studio.refuses = null;
+          unawaited(window.app.accounts.refresh('studio'));
+          for (var i = 0; i < 4; i++) {
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+          expect(window.accountRows, 3);
+          await pressed();
+          if (press == 'a double click') {
+            await tester.pump(const Duration(milliseconds: 200));
+            await pressed();
+          }
+          await window.settle();
+          expect(studio.asked, isEmpty);
+          expect(window.open, isTrue);
+          expect(search.selected?.title, 'Work');
+
+          // Once it can be read, it is a press for what it says.
+          await window.tap(window.row('default'));
+          if (model == null) {
+            await window.tap(
+              window.button(
+                from == 'Models alone' ? 'Use' : 'Switch this pane',
+              ),
+            );
+            expect(studio.asked, hasLength(1));
+          }
+        });
+      }
+    }
+
+    testWidgets('also where its computer says only then which is the pane\'s', (
+      tester,
+    ) async {
+      final studio = _studio()..runsOn = {'a1': _id('work')};
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'link');
+      await window.show();
+      studio.locating = Completer();
+      await window.openChip();
+      expect(window.search.selected?.title, 'System default');
+      studio.locating!.complete();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await window.settle();
+      expect(studio.asked, isEmpty);
+      expect(window.search.selected?.title, 'Work');
+      await window.close();
+
+      // Not from under a row that the person chose.
+      studio.locating = Completer();
+      await window.openChip();
+      await window.select('default', engine: 'codex');
+      studio.locating!.complete();
+      await window.settle();
+      expect(
+        window.search.selected?.id,
+        window.idOf('default', engine: 'codex'),
+      );
+    });
+  });
+
+  for (final accounts in [true, false]) {
+    testWidgets(
+      'until a computer says whether it has accounts, alone offers no pick; it ${accounts ? 'has' : 'has none'}',
+      (tester) async {
+        final studio = _studio()..refuses = 'TIMEOUT';
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio, model: 'qwen-local');
+        await window.show();
+        await window.openModels();
+        final search = window.search;
+        search.move(
+          search.rows.indexWhere((row) => row.title.startsWith('Anthropic')) -
+              search.cursor,
+        );
+        await window.settle();
+        expect(window.buttons, ['Refresh']);
+        expect(find.text('Unavailable'), findsNothing);
+
+        // The answer comes, with the list open.
+        studio.refuses = accounts ? null : 'UNSUPPORTED';
+        await window.app.accounts.refresh('studio');
+        await window.settle();
+        expect(window.accountRows, accounts ? 3 : 0);
+        if (!accounts) expect(find.text('Use'), findsOneWidget);
+        expect(studio.asked, isEmpty);
+      },
+    );
+  }
 
   group('a model that is no account\'s is for the focused pane, as before', () {
     for (final (from, opens) in [

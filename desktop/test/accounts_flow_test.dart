@@ -87,6 +87,9 @@ class _Computer extends WsConn {
   /// Claude Code's accounts that only other computers have: a sign-in here is to the first.
   final notHere = <_Json>[];
 
+  /// What its agents are offered at a limit.
+  final choices = <_Json>[];
+
   /// Where its logins wait for the page to return to.
   final int port;
   late final inUse = {
@@ -176,6 +179,8 @@ class _Computer extends WsConn {
               },
           ],
         };
+      case 'accounts_list' when payload.containsKey('agentId'):
+        return {'agentId': payload['agentId'], 'account': claude.first['id']};
       case 'accounts_add':
         added++;
         final account = _empty('new-$engine');
@@ -208,7 +213,7 @@ class _Computer extends WsConn {
         }
         return {'ok': true};
       case 'accounts_choices':
-        return const {'choices': <Object?>[]};
+        return {'choices': choices};
       case 'accounts_switch':
         switches.add({...payload});
         return const {'ok': true};
@@ -906,7 +911,10 @@ void main() {
         'to': 'work',
       };
       await window.frame(studio, {...choice, 'why': 'signed_out'});
-      expect(find.text('Sign in to Work first'), findsOneWidget);
+      expect(
+        find.text('System default hit its limit · Sign in to Work on studio'),
+        findsOneWidget,
+      );
       expect(await window.isInNeedsYou(), isTrue);
       await window.tap(
         find.descendant(
@@ -942,6 +950,58 @@ void main() {
     },
   );
 
+  for (final same in [false, true]) {
+    testWidgets(
+      'at a limit, the account of another computer is signed in to from the pane${same ? ', or found on the page where two have its name' : ''}',
+      (tester) async {
+        const state = {
+          'show': 'choice',
+          'stop': 'a-stop',
+          'why': 'signed_out',
+          'from': 'default',
+        };
+        final studio =
+            _Computer(
+                'studio',
+                claude: [_account('default', used: 100)],
+                port: 1,
+              )
+              ..notHere.addAll([
+                {'key': 'lab', 'number': 2, 'name': 'Lab'},
+                {'key': 'team', 'number': 3, 'name': 'Team'},
+                if (same) {'key': 'other', 'number': 4, 'name': 'Team'},
+              ])
+              ..choices.add({
+                'agentId': 'a1',
+                'state': state,
+                'from': 'System default',
+                'to': 'Team',
+                'codex': false,
+              });
+        final window = _Window(tester, [studio]);
+        window.openAgent(studio);
+        await window.frame(studio, state);
+        await window.show();
+        expect(
+          find.text('System default hit its limit · Sign in to Team on studio'),
+          findsOneWidget,
+        );
+        await window.tap(
+          find.descendant(
+            of: find.byType(PaneNote),
+            matching: find.text('Sign in'),
+          ),
+        );
+        expect(find.byType(AccountsSection), findsOneWidget);
+        expect(
+          find.text('Sign in to Team · studio'),
+          same ? findsNothing : findsOneWidget,
+        );
+        expect(studio.added, same ? 0 : 1);
+      },
+    );
+  }
+
   testWidgets(
     'a pane goes on with another account from its model chip, and new agents from Models',
     (tester) async {
@@ -973,6 +1033,13 @@ void main() {
         find.byKey(const ValueKey(('pane-model', 'studio', 'a1'))),
       );
       expect(find.text('pane: Fix the login · Claude Code'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('model:account:claude:$own')),
+          matching: find.text('●'),
+        ),
+        findsOneWidget,
+      );
       await window.tap(row);
       await window.tap(button('Switch this pane'));
       expect(row, findsNothing);

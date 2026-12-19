@@ -71,6 +71,9 @@ class SwarmSearchDraft {
   final SwarmGroupScope? groupScope;
 }
 
+/// What tells which account an agent runs on.
+typedef _AgentPlace = ({String? home, String? session});
+
 /// One search session, shared by the native/Flutter input and its results.
 /// Keystrokes only filter the cached catalog; they never query a machine.
 class SwarmSearchController extends ChangeNotifier {
@@ -111,8 +114,10 @@ class SwarmSearchController extends ChangeNotifier {
       )..addListener(_contentChanged);
     }
     models?.showAccountsOf(modelsPane?.machineId);
+    _readPaneAccount();
     _refresh();
     app.addListener(_refresh);
+    app.addListener(_readPaneAccount);
     app.experimentalFeatures.addListener(_refresh);
     projects?.addListener(_refresh);
     models?.addListener(_modelsChanged);
@@ -317,20 +322,70 @@ class SwarmSearchController extends ChangeNotifier {
       .where(_isPaneOwn)
       .firstOrNull;
 
+  /// What [modelsPane]'s agent was on when its computer was asked which account it runs on, and what that said. A folder
+  /// alone doesn't always tell: it can be a link, and Codex's own is written out where System default's id has none.
+  ({_AgentPlace place, ({String? id})? said})? _paneAccount;
+
+  /// It was asked again, so the row that is selected has been seen: the answer moves the mark alone.
+  bool _askedAgain = false;
+
+  /// Asked as the picker opens, and again when the agent has another home or conversation meanwhile.
+  void _readPaneAccount() {
+    final agent = _paneAgent;
+    if (agent == null) return;
+    final place = _placeOf(agent);
+    if (_paneAccount case final asked?) {
+      if (asked.place == place) return;
+      _askedAgain = true;
+    }
+    _paneAccount = (place: place, said: null);
+    app.accounts.accountOf(modelsPane!.machineId, agent.id).then((said) {
+      if (_disposed || _paneAccount?.place != place) return;
+      _paneAccount = (place: place, said: said);
+      _modelsChanged();
+    });
+  }
+
+  static _AgentPlace _placeOf(Agent agent) =>
+      (home: agent.claudeHome ?? agent.codexHome, session: agent.sessionId);
+
   /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
   bool _isPaneOwn(EngineAccount account) {
     final agent = _paneAgent;
     if (agent == null || agent.engine != account.engine.name) return false;
-    final home = switch (account.engine) {
-      AccountEngine.claude => agent.claudeHome,
-      AccountEngine.codex => agent.codexHome,
-    };
-    return account.id ==
-        swarmProfileId(
-          modelsPane!.machineId,
-          account.engine.name,
-          home ?? 'default',
-        );
+    if (account.id.isEmpty) return true;
+    final place = _placeOf(agent);
+    if (_paneAccount case (place: final asked, said: (:final id))
+        when asked == place) {
+      return account.id == id;
+    }
+    // With no home it isn't System default's for sure: one started by hand in another account's folder has none either,
+    // until its conversation is found.
+    final home = place.home;
+    return home != null &&
+        account.id ==
+            swarmProfileId(modelsPane!.machineId, account.engine.name, home);
+  }
+
+  /// Whether [row] is left out: the way back to the pane's own account, which is that account's row where it can be told.
+  bool _isNoWayBack(SwarmDestination row) =>
+      models?.entries[row.modelId]?.isPanesOwn == true &&
+      (accountPick(row) == null || _ownAccount != null);
+
+  /// Whether [modelsPane]'s agent can go on with [account], its limit aside: what its computer would refuse whatever the
+  /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known is.
+  bool _takesPane(EngineAccount account) {
+    if (!account.engine.switchesAgents ||
+        !account.hasLogin ||
+        account.state == AccountState.apiKey) {
+      return false;
+    }
+    final own = _ownAccount;
+    if (own == null) return true;
+    if (own.state == AccountState.apiKey) return false;
+    if (own.key == null) return own.state == AccountState.unknown;
+    // The same one in a second folder.
+    return account.state != AccountState.signedIn || account.key != own.key;
   }
 
   /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.
@@ -345,31 +400,41 @@ class SwarmSearchController extends ChangeNotifier {
       return null;
     }
     if (agent.gridModel != null) return _isPaneOwn(account) ? kUse : null;
-    if (!account.engine.switchesAgents ||
-        isLimited(account, paneListClock.now())) {
+    if (!_takesPane(account) || isLimited(account, paneListClock.now())) {
       return null;
     }
-    return _warned?.id == row.id ? kSwitchAnyway : kSwitchPane;
+    return _warningOn(row) == null ? kSwitchPane : kSwitchAnyway;
   }
 
-  bool _picking = false;
+  /// The row whose pick has no answer yet, and how many picks there were: the last one counts.
+  String? _picking;
+  int _picks = 0;
 
   /// The account whose row says that the agent's background commands will stop, and since when.
   ({String id, DateTime at})? _warned;
 
-  /// Does what [accountPick] says of [row], once at a time. [done]: it was taken, and [modelsPane] tells the rest; with none
+  /// Since when [row] says so. Null: its line is gone.
+  DateTime? _warningOn(SwarmDestination row) =>
+      _warned?.id == row.id && modelUseErrorId == row.modelId
+      ? _warned!.at
+      : null;
+
+  /// Does what [accountPick] says of [row], once until it is answered. [done]: it was taken, and [modelsPane] tells the rest; with none
   /// the row's mark does. [said]: why it was not, which the row's preview says too while this picker is open.
   Future<({bool done, String? said})> pickAccount(
     SwarmDestination row, {
     required bool h24,
   }) async {
-    final pane = modelsPane, warned = _warned;
-    if (_picking ||
+    final pane = modelsPane, warned = _warningOn(row), now = clock.now();
+    if (_accountsCameAt case final at?
+        when now.difference(at) < kDoubleTapTimeout) {
+      _accountsCameAt = now;
+      return (done: false, said: null);
+    }
+    if (_picking == row.id ||
         accountPick(row) == null ||
         // The second press of a double click came for the words that were on the button before.
-        warned != null &&
-            warned.id == row.id &&
-            clock.now().difference(warned.at) < kDoubleTapTimeout) {
+        warned != null && now.difference(warned) < kDoubleTapTimeout) {
       return (done: false, said: null);
     }
     if (pane != null && _paneAgent!.gridModel != null) {
@@ -378,7 +443,8 @@ class SwarmSearchController extends ChangeNotifier {
     }
     final to = models!.entries[row.modelId]!.account!;
     final from = _ownAccount;
-    _picking = true;
+    final pick = ++_picks;
+    _picking = row.id;
     final (:refused, :error) = pane == null
         ? (
             refused: null,
@@ -388,14 +454,21 @@ class SwarmSearchController extends ChangeNotifier {
             pane.machineId,
             pane.agentId,
             to: to,
-            mayEnd: warned?.id == row.id,
+            // After a minute there can be more: it is asked again, and says how many.
+            mayEnd:
+                warned != null &&
+                now.difference(warned) < const Duration(minutes: 1),
           );
-    _picking = false;
+    if (pick != _picks) return (done: false, said: null);
+    _picking = null;
     final said = refused == null
         ? error
         : switchWhyLine(
             refused.why!,
             engine: to.engine,
+            computer:
+                app.stateOf(pane!.machineId)?.machine.displayName ??
+                'that computer',
             from: from == null ? null : accountName(from),
             to: accountName(to),
             reset: switch (refused.resetsAt) {
@@ -613,7 +686,7 @@ class SwarmSearchController extends ChangeNotifier {
       }
       if (account.state == AccountState.signedOut) return 'Not signed in';
       if (agent?.gridModel == null ||
-          !account.engine.switchesAgents ||
+          !_takesPane(account) ||
           _isPaneOwn(account)) {
         return null;
       }
@@ -622,7 +695,7 @@ class SwarmSearchController extends ChangeNotifier {
     }
     if (modelSelectionEngine == null) return 'No active harness';
     if (entry.subscription case final subscription?) {
-      if (_accountsUnknown) return null;
+      if (awaitsAccounts(row)) return null;
       if (subscription['engine'] != modelSelectionEngine) {
         return subscription['engine'] == 'claude'
             ? 'Claude only'
@@ -759,8 +832,12 @@ class SwarmSearchController extends ChangeNotifier {
     return null;
   }
 
-  /// Whether a subscription picked here may be one of this computer's accounts, for new agents: no pane changes then.
-  bool get _accountsUnknown => modelsPane == null && !models!.hasNoAccounts;
+  /// Whether [row] is a subscription that may be one of this computer's accounts, for new agents, or a pane's login, which
+  /// its computer hasn't said yet: nothing is offered for it until then.
+  bool awaitsAccounts(SwarmDestination? row) =>
+      modelsPane == null &&
+      models?.entries[row?.modelId]?.subscription != null &&
+      !models!.hasNoAccounts;
 
   bool canSelectModel(SwarmDestination? row) {
     if (isAccountRow(row)) return accountPick(row) != null;
@@ -768,7 +845,7 @@ class SwarmSearchController extends ChangeNotifier {
       return false;
     }
     if (models?.entries[row?.modelId]?.subscription != null) {
-      return !_accountsUnknown && isFocusedLogin(row!);
+      return !awaitsAccounts(row) && isFocusedLogin(row!);
     }
     return selectableGridModel(row) != null ||
         selectableApiModel(row) != null ||
@@ -1239,8 +1316,8 @@ class SwarmSearchController extends ChangeNotifier {
       .where((a) => a.id == agentSelectionId)
       .firstOrNull;
 
-  /// The accounts of each engine on the selected agent's machine, read when it is selected. Its own engine has one row:
-  /// its accounts are its model chip's, and are read here only to know whether one can be added.
+  /// The accounts of each engine on the selected agent's machine, read when it is selected. Where its model chip switches
+  /// it ([_chipEngine]) its own engine has one row, and they are read only to know whether one can be added.
   final _agentProfiles = <String, List<AgentProfile>>{};
   void setAgentSelection(String machineId, String agentId) {
     agentSelectionMachineId = machineId;
@@ -1248,7 +1325,7 @@ class SwarmSearchController extends ChangeNotifier {
     _agentProfiles.clear();
     _filter();
     notifyListeners();
-    final own = agentSelection?.engine;
+    final own = _chipEngine;
     for (final engine in const ['claude', 'codex']) {
       if (engine == own && engine != 'claude') continue;
       app.agentProfiles(machineId, engine, usage: engine != own).then((
@@ -1260,6 +1337,13 @@ class SwarmSearchController extends ChangeNotifier {
         notifyListeners();
       });
     }
+  }
+
+  /// The selected agent's engine, where its model chip has its other accounts ([AccountEngine.switchesAgents]). Null: they
+  /// are rows here, each a new conversation.
+  String? get _chipEngine {
+    final engine = agentSelection?.engine;
+    return AccountEngine.switchesAgentsOf(engine) ? engine : null;
   }
 
   bool canSelectAgent(String engine) =>
@@ -1746,9 +1830,25 @@ class SwarmSearchController extends ChangeNotifier {
 
   void _modelsChanged() {
     if (!isModelMode) return;
+    final before = selected?.id;
     _filter();
+    // The accounts took the place of the row that was selected, or only now it is said which is the pane's, and the person
+    // has selected none: not one that a pick would go to.
+    if (isAccountRow(selected) &&
+        (selected!.id != before ||
+            !_chosen &&
+                !_askedAgain &&
+                matchQuery.trim().isEmpty &&
+                _paneAgent?.gridModel == null)) {
+      final own = rows.indexWhere(isFocusedLogin);
+      if (own >= 0) move(own - cursor);
+      if (selected!.id != before) _accountsCameAt = clock.now();
+    }
     notifyListeners();
   }
+
+  /// When the selection last went to an account by itself, or a press was held to be for what was there before.
+  DateTime? _accountsCameAt;
 
   Map<String, DshEntry> _storeEntries = {};
   Map<String, DshEntry> get storeEntries => _storeEntries;
@@ -2000,9 +2100,22 @@ class SwarmSearchController extends ChangeNotifier {
               : a.label.compareTo(b.label),
         );
       final current = agentSelection;
+      // The agent's account id: its folder's, or the engine's default.
+      final currentHome = current?.engine == 'claude'
+          ? current?.claudeHome
+          : current?.codexHome;
+      final currentId = current == null
+          ? null
+          : swarmProfileId(
+              agentSelectionMachineId!,
+              current.engine ?? '',
+              currentHome ?? 'default',
+            );
       // [profile]: the one of the engine's several accounts the row is for.
       SwarmDestination row(EngineIdentity engine, [AgentProfile? profile]) {
-        final isCurrent = current?.engine == engine.id;
+        final isCurrent =
+            current?.engine == engine.id &&
+            (profile == null || profile.id == currentId);
         final base = engine.id == 'claude' ? 'Claude Code' : engine.label;
         return SwarmDestination(
           id: 'engine:${engine.id}${profile == null ? '' : ':${profile.key}'}',
@@ -2035,7 +2148,7 @@ class SwarmSearchController extends ChangeNotifier {
           if ('${engine.label} ${engine.id}'.toLowerCase().contains(
             matchQuery.toLowerCase(),
           ))
-            if (engine.id != current?.engine &&
+            if (engine.id != _chipEngine &&
                 (_agentProfiles[engine.id]?.length ?? 0) > 1)
               for (final profile in _agentProfiles[engine.id]!)
                 row(engine, profile)
@@ -2102,7 +2215,9 @@ class SwarmSearchController extends ChangeNotifier {
     var candidates = isCommandMode
         ? availableCommands
         : isModelMode
-        ? models?.rows ?? const <SwarmDestination>[]
+        ? (models?.rows ?? const <SwarmDestination>[])
+              .where((row) => !_isNoWayBack(row))
+              .toList()
         : isStoreMode
         ? _storeDestinations
         : byActivity && sessionFilter == SessionFilter.needsInput
@@ -2790,6 +2905,7 @@ class SwarmSearchController extends ChangeNotifier {
     _modelUseTimer?.cancel();
     if (_modelUseWait?.isCompleted == false) _modelUseWait!.complete();
     app.removeListener(_refresh);
+    app.removeListener(_readPaneAccount);
     app.experimentalFeatures.removeListener(_refresh);
     projects?.removeListener(_refresh);
     models?.removeListener(_modelsChanged);

@@ -55,14 +55,15 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | Where | Line |
   |---|---|
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
+  | The choice with `signed_out`: the account is added here and signed out, or on another computer only | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `Wait`. `<computer>`: the agent's |
   | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
   | `moved`, at a limit; not at one | `Switched from <A> (limit) to <B> · same conversation`; `Switched from <A> to <B> · same conversation` |
   | `no_room` | `<B> is at its limit (resets 3:45 pm)` |
   | `draft`; `commands` | `Send or clear your text first`; `2 background commands will stop` |
   | `other_copy` | `<B> already has another copy of this conversation` |
-  | `two_panes` | `Open in another pane. Close that one first.` |
-  | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
+  | `two_panes` | `This conversation is open in another pane. Close it first.` |
+  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `Still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
@@ -1542,16 +1543,26 @@ over all machines, titled by the lab and the email.
 | From the chip, the pane on a local, shared or API model | The pane goes back to its own login | The same, on its own account's row. Other accounts say `Back to <A> first` |
 | From ⌘K alone | As from the chip, on the focused pane | The account for new agents. No pane changes |
 | From the status bar (`_openSubscription`) | Opens this list at that row | Gone: 4.5's menu picks, by the same call as ⌘K |
-| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone: the chip keeps the conversation. Another engine's accounts stay there |
+| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone where the chip switches the agent (`AccountEngine.switchesAgents`), which keeps the conversation: so not yet for Codex. Another engine's accounts stay there |
 
 - **Code:**
   - **Who asked:** `_openPaneModels` passes its pane on, and the picker keeps it until it closes. ⌘:, ⌘K and the menu
     pass none. Local, shared and API rows do as today from each.
   - **Rows:** from the chip, the accounts of the pane's machine; alone, this computer's, under `New agents · <machine>`.
-    The name is the Accounts screen's, the owner's own screen. `●` is the pane's account from the chip, and the account
+    The name is the one the pane and its buttons say (`System default`); the Accounts screen's in full heads the preview
+    and is found by a search. `●` is the pane's account from the chip, and the account
     in use alone; a pane on another model has its `●` there. The status is never `Use` in place of the figures.
+  - **Which account a pane is on:** its computer says (`accounts_list { agentId }` → `{ agentId, account }`), asked as
+    the chip opens the list and when the agent's home or conversation changes while it is open; the mark moves then,
+    not the selection. `NOT_KNOWN_YET`: it has neither yet, and could be one started by hand in any account's folder.
+    The agent's row alone doesn't tell it: the id is of the place a folder leads to, and Codex's own folder is written
+    out. `null` is no account. Not told: matched by the row's folder, and with none on the row it is not taken for
+    System default's. Where none fits, no row has `●`, and a pane on another model goes back by a row of its own, `Its
+    own account`.
   - **From the chip:** accounts of the other engine say `Codex only` (`Claude only`), as today. One at its limit says
-    `Limited`, one signed out `Not signed in`: no button. Alone, one at its limit can be picked, as in the status bar.
+    `Limited`, one signed out `Not signed in`: no button. None either on one with an API key, on the pane's own account
+    in a second folder, or where the pane's own has an API key: its computer refuses each. Alone, one at its limit can be
+    picked, as in the status bar.
   - **The model** (Opus, Sonnet) is not picked here: the switched agent keeps its own, and `/model` stays in the engine.
   - **Answers.** Idle: the picker closes and the pane says `Switching to <B>…`. Working: it closes and the pane says
     `Switches to <B> when this turn ends` with `Cancel`. Unsent text: it stays open with `Send or clear your text
@@ -1570,10 +1581,12 @@ over all machines, titled by the lab and the email.
   - a pane on a local model: its own account's row brings it back by today's `clearGrid`, another's is off with its
     reason · Codex the same · a local model picked from each entry: as today, test by test;
   - the focused pane changes, closes or gets another agent while the list is open: the pick changes nothing;
-  - working, unsent text, background commands, each refusal: as under "Answers" · picked twice fast: one request;
+  - working, unsent text, background commands, each refusal: as under "Answers" · picked twice fast: one request, and
+    another one picked before the answer: the last counts, also right after `Wait` or `Cancel`;
   - the pane on another computer: asked there, its accounts listed · a shared pane: no account row · an older CLI:
     today's rows and pick;
-  - `&` on a Claude Code agent: one Claude Code row, `Current agent`; its Codex accounts as today.
+  - `&` on a Claude Code agent: one Claude Code row, `Current agent`; its Codex accounts as today · on a Codex agent:
+    all as today, its own other accounts too, each a new conversation.
 - **Depends on:** 4.1, 4.5, 4.6, 4.7 (all edit `swarm_search.dart` or draw its line). **Effort:** high.
 
 **The phone's twin,** for the record, not changed: Find's `:` lists the agent's own subscription as one row (lab,

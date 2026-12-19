@@ -756,7 +756,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         catalog.manager.apis.refresh(),
         catalog.subscriptions.refresh(),
         if (model?.account case final account?)
-          app.accounts.refresh(catalog.accountsMachineId!, id: account.id),
+          app.accounts.refresh(
+            catalog.accountsMachineId!,
+            id: model!.isPanesOwn ? null : account.id,
+          ),
       ]);
       return model?.controller?.error ??
           catalog.manager.error ??
@@ -1557,7 +1560,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       ),
       children: [
         Text(
-          entry.name,
+          entry.title,
           style: desktop
               ? DesktopChrome.text(size: 15, medium: true)
               : terminalContentStyle(color: theme.foreground)

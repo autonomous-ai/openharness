@@ -623,4 +623,43 @@ void main() {
     await f.answer('accounts_switch', const {'error': 'NO_ACCOUNTS'});
     expect((await fourth).error, "Couldn't switch the account. Try again.");
   });
+
+  test('another one picked before the first has its answer is sent, and the last counts', () async {
+    final f = _Fixture();
+    await f.listed();
+    f.frame(_choice);
+    final [own, work, lab] = f.controller.of('studio').single.accounts;
+    Future<SwitchAnswer> pick(EngineAccount to) =>
+        f.controller.switchAgent('studio', 'a1', to: to);
+    unawaited(f.controller.answer(f.choice()!, SwitchTap.wait));
+    final picks = [pick(work), pick(lab), pick(own), pick(own)];
+    await pumpEventQueue();
+    expect(f.sent('accounts_switch'), [
+      {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait'},
+      {'agentId': 'a1', 'to': 'work'},
+      {'agentId': 'a1', 'to': 'lab'},
+      {'agentId': 'a1', 'to': 'default'},
+    ]);
+    final answers = [
+      for (final each in f.asked)
+        if (each.type == 'accounts_switch') each.answer,
+    ];
+    // Also one that comes after the last one's.
+    for (final (i, answer) in [
+      (0, const {'error': 'INTERNAL'}),
+      (1, const {'error': 'REFUSED', 'why': 'draft'}),
+      (3, const {'state': 'waiting'}),
+      (2, const {'error': 'REFUSED', 'why': 'disk'}),
+    ]) {
+      expect(f.choice()!.busy, isTrue);
+      answers[i].complete(answer);
+      await pumpEventQueue();
+    }
+    for (final pick in picks) {
+      expect(await pick, (refused: null, error: null));
+    }
+    expect((f.choice()!.state, f.choice()!.error), (_choice, null));
+    // Its next frame tells what came of it.
+    expect(f.choice()!.busy, isTrue);
+  });
 }

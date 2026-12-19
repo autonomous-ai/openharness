@@ -81,6 +81,8 @@ class _NotificationInboxState extends State<NotificationInbox> {
     _refresh();
     widget.app.addListener(_changed);
     widget.app.agentUnread.addListener(_changed);
+    // An account's name can come after its agent's frame.
+    widget.app.accounts.addListener(_changed);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focus.requestFocus();
     });
@@ -172,6 +174,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
   void dispose() {
     widget.app.removeListener(_changed);
     widget.app.agentUnread.removeListener(_changed);
+    widget.app.accounts.removeListener(_changed);
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
@@ -365,7 +368,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
     final selected = row.id == _selected;
     final focused = selected && _focus.hasPrimaryFocus;
     return Semantics(
-      label: '${row.title}, $statusLabel, ${row.detail}',
+      label: '${row.title}, $statusLabel, ${row.line}',
       button: true,
       excludeSemantics: true,
       enabled: onTap != null,
@@ -402,7 +405,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 children: [
                   Expanded(
                     child: Tooltip(
-                      message: '${row.title}\n${row.detail}',
+                      message: '${row.title}\n${row.line}',
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -420,7 +423,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            row.detail,
+                            row.line,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: DesktopChrome.metadata(),

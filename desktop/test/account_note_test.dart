@@ -2,6 +2,8 @@
 /// from the frames its computer sends.
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +12,7 @@ import 'package:harness/accounts/account_note.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/pane_note.dart';
@@ -65,6 +68,9 @@ class _Computer extends WsConn {
   bool codex = false;
   String name = 'Work';
 
+  /// Holds what its accounts are called, when set.
+  Completer<void>? reading;
+
   /// Whose accounts it has.
   String engine = 'claude';
 
@@ -87,6 +93,7 @@ class _Computer extends WsConn {
   }) async {
     if (!type.startsWith('accounts_')) return const {};
     asked.add((type, payload));
+    if (type != 'accounts_switch') await reading?.future;
     return switch (type) {
       'accounts_choices' => {
         'choices': [
@@ -298,6 +305,52 @@ void main() {
     expect(pane.line, isNull);
   });
 
+  testWidgets('the line and its buttons are in the interface\'s font', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_choice());
+    final texts = tester.widgetList<RichText>(
+      find.descendant(
+        of: find.descendant(of: pane.note, matching: find.byType(Text)),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(texts, hasLength(3));
+    expect(
+      {for (final text in texts) text.text.style!.fontFamily},
+      {AppType.sansFamily},
+    );
+    expect(tester.getSize(pane.note).height, kPaneNoteHeight);
+  });
+
+  testWidgets('no switch is offered before it says to which account', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    final reading = pane.computer.reading = Completer();
+    await pane.open(_choice());
+    expect(pane.line, 'This account hit its limit (resets 3:45 pm)');
+    expect(pane.buttons, ['Wait']);
+    reading.complete();
+    await pane.settle();
+    expect(pane.line, 'System default hit its limit (resets 3:45 pm)');
+    expect(pane.buttons, ['Switch to Work', 'Wait']);
+  });
+
+  testWidgets(
+    'one that its computer names by an email alone is offered without a name',
+    (tester) async {
+      final pane = _Pane(tester);
+      pane.computer.name = 'ada@example.invalid';
+      await pane.open(_choice(to: 'not-listed'));
+      expect(pane.buttons, ['Switch', 'Wait']);
+      expect(find.textContaining('@'), findsNothing);
+      await pane.tap('Switch');
+      expect(pane.computer.switches, hasLength(1));
+    },
+  );
+
   testWidgets('Wait is sent, and the line goes with the frame', (tester) async {
     final pane = _Pane(tester);
     await pane.open(_choice());
@@ -360,7 +413,7 @@ void main() {
 
   testWidgets('why it was not switched, with what can be done', (tester) async {
     final pane = _Pane(tester);
-    pane.app.openAccounts = (_) {};
+    pane.app.openAccounts = (_, {signInTo}) {};
     await pane.open();
     for (final (state, line, buttons) in <(_Json, String?, List<String>)>[
       (
@@ -380,7 +433,7 @@ void main() {
       ),
       (
         _refused('two_panes'),
-        'Open in another pane. Close that one first.',
+        'This conversation is open in another pane. Close it first.',
         ['Switch to Work', 'Dismiss'],
       ),
       (
@@ -407,7 +460,7 @@ void main() {
       ),
       (
         _refused('signed_out', stop: 'stop-1'),
-        'Sign in to Work first',
+        'Sign in to Work on Mac Studio',
         ['Sign in', 'Wait'],
       ),
       (
@@ -452,9 +505,12 @@ void main() {
     (tester) async {
       final pane = _Pane(tester, on: 'book');
       final opened = <String>[];
-      pane.app.openAccounts = opened.add;
+      pane.app.openAccounts = (computer, {signInTo}) => opened.add(computer);
       await pane.open(_choice(why: 'signed_out', to: null));
-      expect(pane.line, 'Sign in to Work first');
+      expect(
+        pane.line,
+        'System default hit its limit (resets 3:45 pm) · Sign in to Work on Ada’s MacBook',
+      );
       expect(pane.buttons, ['Sign in', 'Wait']);
       await pane.tap('Sign in');
       expect(opened, ['book']);
@@ -537,7 +593,7 @@ void main() {
       for (final on in ['studio', 'book']) {
         for (final (engine, offered) in [('codex', false), ('claude', true)]) {
           final pane = _Pane(tester, on: on)..computer.engine = engine;
-          pane.app.openAccounts = (_) {};
+          pane.app.openAccounts = (_, {signInTo}) {};
           await pane.open(_choice());
           expect(pane.line, limit);
           expect(pane.buttons, [if (offered) 'Switch to Work', 'Wait']);
@@ -565,7 +621,10 @@ void main() {
               _refused('draft', stop: 'stop-1'),
               'Send or clear your text first | Wait',
             ),
-            (_refused('signed_out'), 'Sign in to Work first | Dismiss'),
+            (
+              _refused('signed_out'),
+              'Sign in to Work on ${on == 'studio' ? 'Mac Studio' : 'Ada’s MacBook'} | Dismiss',
+            ),
             (
               _refused('lab_refused'),
               "Codex can't continue this conversation on Work | Go back to System default",
