@@ -244,7 +244,7 @@ describe('the folders', () => {
     expect(store.inUse('claude')).toEqual(before[1])
   })
 
-  it('one that does not answer counts as gone after its time, and is not asked again until it has', async () => {
+  it('one that does not answer is as it was, never gone: the account in use stays so, and it is not asked again until it has', async () => {
     const store = await started('a', 'b')
     await store.use('claude', id(store, 'a'))
     silent.folder = join(home, 'a')
@@ -254,7 +254,9 @@ describe('the folders', () => {
     await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     await look
-    expect(store.inUse('claude').home).toBeNull()
+    expect(store.inUse('claude').home).toBe(join(home, 'a'))
+    expect(await store.use('claude', id(store, 'b'))).toBe(true)
+    expect(await store.use('claude', id(store, 'a'))).toBe(true)
     expect(names(store)).toEqual(['default', 'a', 'b'])
     await store.look()
     expect([silent.looks, vi.getTimerCount()]).toEqual([1, 0])
@@ -264,6 +266,28 @@ describe('the folders', () => {
       await store.look()
       expect(store.inUse('claude').home).toBe(join(home, 'a'))
     })
+  })
+
+  it("while System default's own does not answer, every folder is as it was, and a new one is not taken for another", async () => {
+    const store = await started('a')
+    const before = store.list('claude')
+    link('claude', folder('b'))
+    rmSync(join(home, 'a'), { recursive: true })
+    silent.folder = folder('.claude')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const look = store.look()
+    await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await look
+    expect(store.list('claude')).toEqual(before)
+    await expect(store.add('claude', join(home, 'b'))).rejects.toMatchObject({ code: 'ETIMEDOUT' })
+    silent.folder = ''
+    silent.answer()
+    await vi.waitFor(async () => {
+      await store.look()
+      expect(names(store)).toEqual(['default', 'a', 'b'])
+    })
+    expect(await store.use('claude', id(store, 'a'))).toBe(false)
   })
 
   it('keeps all of it when this computer gets another machine id, under its new ids', async () => {
@@ -1110,14 +1134,14 @@ describe("an account's folder, read from the files for its sign-in", () => {
     })
   })
 
-  it("is none while System default's own folder does not answer: it may be the same one", async () => {
+  it("is an error while System default's own folder does not answer: it may be the same one", async () => {
     const a = id(await started('a'), 'a')
     silent.folder = folder('.claude')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const asked = read(a)
+    const said = expect(read(a)).rejects.toMatchObject({ code: 'ETIMEDOUT' })
     await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
-    expect(await asked).toBeNull()
+    await said
     silent.folder = ''
     silent.answer()
     await vi.waitFor(async () => expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') }))
@@ -1131,15 +1155,15 @@ describe("an account's folder, read from the files for its sign-in", () => {
   })
 
   // A sign-in's screen asks every 2 s, and each question holds one of the process's few file threads.
-  it('is none after its time for a folder that does not answer, which is not asked again until it has', async () => {
+  it('is an error after its time for a folder that does not answer, which is not asked again until it has', async () => {
     const a = id(await started('a'), 'a')
     silent.folder = join(home, 'a')
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const asked = read(a)
+    const said = expect(read(a)).rejects.toMatchObject({ code: 'ETIMEDOUT' })
     await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
-    expect(await asked).toBeNull()
-    expect(await read(a)).toBeNull()
+    await said
+    await expect(read(a)).rejects.toMatchObject({ code: 'ETIMEDOUT' })
     expect(silent.looks).toBe(1)
     silent.folder = ''
     silent.answer()

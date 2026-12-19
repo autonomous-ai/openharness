@@ -116,6 +116,7 @@ const identities = () => createIdentities({
 /** The service as it starts, or starts again. */
 const folders = (over: Partial<FoldersDeps> = {}) => createFolders({
   store, dataDir: data, home, env: async () => launch, identities: identities(), door: { link, endSignIn },
+  shellAnswers: async () => true,
   start: (asked) => { started.push(asked); const run = startEngine(asked); ran.push(run); return run },
   ...over,
 })
@@ -284,10 +285,10 @@ describe('a folder linked', () => {
   })
 
   // The core waits for the disk as it links, and every service in its process with it.
-  it('one on a disk that does not answer is not found, and the core is not asked', async () => {
+  it('one on a disk that does not answer is said to be, and the core is not asked', async () => {
     const folder = silentDisk.path = join(root, 'mine'), asked = vi.fn(link)
     mkdirSync(folder)
-    expect(await folders({ door: { link: asked, endSignIn } }).link('claude', folder)).toEqual({ error: 'NOT_FOUND' })
+    expect(await folders({ door: { link: asked, endSignIn } }).link('claude', folder)).toEqual({ error: 'NOT_ANSWERING' })
     expect(asked).not.toHaveBeenCalled()
   })
 
@@ -420,6 +421,14 @@ describe('an account removed', () => {
     expect(logged).toEqual(['[accounts] claude sign-out failed · not over in its time'])
     // Its turn is free again.
     expect(await folders().remove(account.id, [])).toEqual({ ok: true })
+  }, SLOW)
+
+  // System default may be this very folder, by what the shell alone sets.
+  it('while the login shell says nothing: nothing is signed out, and the account stays', async () => {
+    const account = await made()
+    expect(await folders({ shellAnswers: async () => false }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
+    expect([signedIn(account.home), added('claude')]).toEqual([true, [account]])
+    expect(logged).toEqual(['[accounts] claude sign-out failed · SHELL_NOT_READ'])
   }, SLOW)
 
   it('while another account is on a disk that does not answer: it is signed out and goes all the same', async () => {
