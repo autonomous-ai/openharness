@@ -144,6 +144,8 @@ export function createStopWatch({ onStop, log: write }: {
     if (!same) {
       // By the old watch, which the new one's start takes the place of.
       rested(transcript)
+      // Once for that watch, also where none can take its place.
+      transcript.well = false
       // A watch follows the file it was given, not the one that took its name.
       unwatch(transcript)
       transcript.file = file
