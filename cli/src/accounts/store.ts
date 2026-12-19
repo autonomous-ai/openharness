@@ -16,9 +16,10 @@ import { harnessRoot } from '../config/harnessHome.js'
 import { homeIsAbsolute } from '../engines/kit/homeAdoption.js'
 import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
-import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
-import { readLinkedCodexHomes } from '../lib/codexHomes.js'
+import { linkedPathsToChange as linkedClaude, profileId } from '../lib/claudeHomes.js'
+import { linkedPathsToChange as linkedCodex } from '../lib/codexProfiles.js'
 import { NETWORK_ERRORS } from '../lib/folderCheck.js'
+import { errorKind } from '../lib/log.js'
 import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered, isNoAnswer, noAnswer } from './answered.js'
@@ -55,7 +56,8 @@ export interface StoreDeps extends DefaultsDeps {
 
 export interface AccountStore {
   /** Looks at the folders: which are linked, which are there, which are one. At the start, for a list, before a choice and
-   *  a switch. Until then they are as the last look found them, and so is one whose disk doesn't answer. */
+   *  a switch. Until then they are as the last look found them, and so is one whose disk doesn't answer, or whose engine's
+   *  list can't be read. */
   look(): Promise<void>
   /** Throws while the accounts can't be read. The answers below are of none then, which no other computer is to take for
    *  an account that is signed out here. */
@@ -156,7 +158,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
   /** Every linked folder of [engine] looked at, and [adding]: the folder that path is, when it is there. Rejects while
-   *  System default's own folder doesn't answer, or [adding]: what they are can't be told then. */
+   *  their list can't be read, or System default's own folder or [adding] doesn't answer: what they are can't be told. */
   async function look(draft: Accounts, engine: AccountEngine, adding?: string): Promise<Folder | undefined> {
     const paths = linkedFolders(engine)
     if (adding !== undefined) paths.add(adding)
@@ -340,7 +342,8 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, { key:
     typeof id === 'string' && isKey(key) ? [[id, { key, ...(isTime(since, ANY_TIME) ? { since } : {}) }]] : []))
 }
 
-/** Whether [id] is an added account's, whatever its folder is now. No folder is looked at. */
+/** Whether [id] is an added account's, whatever its folder is now. No folder is looked at. Throws, as the two below, while
+ *  the files that say so can't be read. */
 export const isAccount = (dataDir: string, id: string): boolean => addedFolder(dataDir, id) !== null
 
 /** Whether [id] is an added account in a folder the person linked, not in one Harness made. No folder is looked at. */
@@ -348,6 +351,7 @@ export const isLinkedAccount = (dataDir: string, id: string): boolean => addedFo
 
 function addedFolder(dataDir: string, id: string): Folder & { home: string } | null {
   const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
+  if (read.state === 'unreadable' && read.readFailed) throw noAnswer()
   const kept = read.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
@@ -357,7 +361,8 @@ function addedFolder(dataDir: string, id: string): Folder & { home: string } | n
 /** The added account [id] stands for, for its sign-in and its usage: its folder by the very text it was linked by. The file keeps it, and
  *  its place is looked at afresh: a login saved there signs out whoever was signed in. Null: System default, also when the
  *  folder has become its own; one removed or linked no more; one whose folder is gone, or is another now; or no such id.
- *  Rejects while its folder doesn't answer, or System default's own, as it may be the same one. */
+ *  Rejects while its folder doesn't answer, or System default's own, as it may be the same one, or a list it is on can't
+ *  be read. */
 export async function readAccountFolder(
   dataDir: string, id: string, deps: DefaultsDeps = {},
 ): Promise<{ engine: AccountEngine; home: string } | null> {
@@ -428,8 +433,16 @@ async function seenAt(home: string): Promise<Seen | null> {
   }
 }
 
-export const linkedFolders = (engine: AccountEngine): Set<string> =>
-  new Set(engine === 'claude' ? readLinkedPaths() : readLinkedCodexHomes())
+/** The folders linked for [engine]. Throws, as for a disk that doesn't answer, while their list can't be read: that says
+ *  nothing of what is on it. The other readers take it for an empty one (lib/claudeHomes.ts, lib/codexHomes.ts). */
+export function linkedFolders(engine: AccountEngine): Set<string> {
+  try {
+    return engine === 'claude' ? linkedClaude() : linkedCodex()
+  } catch (error) {
+    console.log(`[accounts] ${engine} linked list not read · ${errorKind(error)}`)
+    throw noAnswer()
+  }
+}
 
 /** System default's own, which are no account's. Claude Code's login with no folder named also has a file in the home
  *  itself, which no launch takes as a folder. */

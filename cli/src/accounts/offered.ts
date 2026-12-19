@@ -42,6 +42,10 @@ const DISK: DiscoveryFs = {
 /** One that doesn't answer is not offered. */
 const seen = (folder: string): ReturnType<typeof see> => see(folder).catch(() => null)
 
+function linkedIfRead(engine: AccountEngine): Iterable<string> {
+  try { return linkedFolders(engine) } catch { return [] }
+}
+
 /** [added]: the engine's accounts. Neither one of theirs is offered, by whatever path, nor System default's folder. */
 export async function offeredFolders(
   engine: AccountEngine, added: readonly Account[], { home, environment }: { home: string; environment: NodeJS.ProcessEnv },
@@ -50,7 +54,7 @@ export async function offeredFolders(
   const reals = new Set(taken.flatMap((each) => each?.real ?? []))
   const named = engine === 'claude' ? await claudeFolders(home) : (await discoverCodexProfiles({ home, environment: defined(environment) }, { fs: DISK })).paths
   const offered: Offered[] = []
-  for (const each of await Promise.all([...linkedFolders(engine), ...named].map(seen))) {
+  for (const each of await Promise.all([...linkedIfRead(engine), ...named].map(seen))) {
     if (!each || reals.has(each.real)) continue
     reals.add(each.real)
     offered.push({ path: each.home, label: engine === 'claude' ? profileFor('', each.home, each.path, home).label : profileLabel(each.home) })
