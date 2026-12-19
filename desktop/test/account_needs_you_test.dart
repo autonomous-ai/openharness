@@ -145,20 +145,20 @@ class _Window {
     'payload': const <String, dynamic>{},
   });
 
-  /// Its turn ended, with [payload]: empty where it went well, `limit` where it was refused at one (#5766).
+  /// Its turn ended, with [payload]: empty where it went well, and where it was refused at a limit as well.
   Future<void> turnEnded([_Json payload = const {}]) => app.handleEventForTest(
     'm',
     {'type': 'turn_ended', 'agentId': 'a1', 'payload': payload},
   );
 
-  /// The person, a queued message or a teammate has it begin a turn, which that limit refuses: [state] is told after its
+  /// The person writes to it, and the turn that begins is refused at that limit: [state] is told about a second after its
   /// end, or before.
   Future<void> refusedAgain(_Json state, {bool endFirst = true}) async {
-    await turnStarted();
     await account(null);
-    if (endFirst) await turnEnded(const {'limit': true});
+    await turnStarted();
+    if (endFirst) await turnEnded();
     await account(state);
-    if (!endFirst) await turnEnded(const {'limit': true});
+    if (!endFirst) await turnEnded();
   }
 
   static final _row = find.byKey(const ValueKey('notification:m/a1'));
@@ -541,7 +541,8 @@ void main() {
           ]) {
             final w = _Window();
             await w.account(at(1, alone: alone));
-            await w.turnEnded(const {'limit': true});
+            // Its own end, also where that is heard last.
+            await w.turnEnded();
             for (final stop in [2, 3, 4]) {
               await then(w);
               await w.refusedAgain(
@@ -642,7 +643,7 @@ void main() {
           await w.account(null);
           if (stopFirst) await w.account(at(stop));
           await w.question('menu');
-          await w.turnEnded(const {'limit': true});
+          await w.turnEnded();
           await w.account(at(stop));
           expect(w.inbox, _entry);
           expect(w.alerts, 1, reason: 'the menu $stop, $stopFirst');
