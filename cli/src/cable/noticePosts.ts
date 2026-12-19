@@ -446,13 +446,16 @@ export class RowsOut {
     if (applied && seq === this.lastAll) this.allOwed = false
   }
 
-  /** A host's sync: every row of the target, quiet, and those of [held] not among them. The host holds the target now. */
+  /** A host's sync: every row of the target, quiet, and those of [held] not among them. The host holds the target now, and
+   *  each row was told there: a host syncs as a dial comes to it, which rings no row made before it, as a dial attached here
+   *  rings none (NeedsDial.greeted). */
   synced(rows: readonly NeedRow[], held: readonly string[]): { rows: NoticeRowCard[]; gone: string[] } {
     const seq = ++this.seq
     const target = this.target(rows)
-    for (const { card } of target) {
+    for (const { row, card } of target) {
       const key = keyOf(card)
       this.posted.set(card.id, { key, seq, took: key })
+      if (row.newAt !== undefined) this.tell(card.id, row.newAt)
     }
     const ids = new Set(target.map(({ card }) => card.id))
     return { rows: target.map(({ card }) => card), gone: held.filter((id) => !ids.has(id)) }

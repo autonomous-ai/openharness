@@ -44,8 +44,8 @@ export interface RemoteRow {
   /** The id here of the row it took the place of, resolved once the whole post is applied, while that row is held. */
   replaces?: string
   agentId: string; agent: NoticePostCard['agent']; sound: boolean; at: number
-  /** When its own post first showed it, monotonic. None for one a sync brought, made there any time before, or once its
-   *  agent's next turn started. */
+  /** When its own post first showed it, monotonic. None for one made there any time before, which a sync brought or a post
+   *  of every row brought quiet, or once its agent's next turn started. */
   made?: number
 }
 
@@ -175,7 +175,7 @@ export class RemoteNotices {
         }
         // A held row keeps its row, agent and first showing: the dials hold it there already.
         const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
-          was?.at ?? this.deps.clock(), was ? was.made : post.restored ? undefined : now)
+          was?.at ?? this.deps.clock(), was ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
         mine.set(card.id, fresh)
         this.rowShelf.machines.set(machineId, mine)
         this.rowIds.set(fresh.row, fresh)
