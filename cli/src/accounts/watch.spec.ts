@@ -375,7 +375,7 @@ describe('what is said of a stop that nobody can place', () => {
       if (payload.error) payload.error.message = 'You’ve hit your usage limit for GPT-5.3 Codex (Spark). Switch to another model now, or try again later.'
     })],
   ])('Codex\'s %s: that its type isn\'t known, without the words', async (_, written) => {
-    clock(Date.parse('2026-12-18T03:51:27.500Z'))
+    clock(Date.parse('2026-12-18T03:51:27.111Z'))
     fakeWatches()
     writeFileSync(path, written)
     follow.row(row({ engine: 'codex' }))

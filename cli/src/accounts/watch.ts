@@ -42,8 +42,7 @@ const LINE_END = 0x0a
 interface Transcript {
   readonly engine: AccountEngine
   readonly path: string
-  /** When it was first followed. A stop from over a minute before is an old one: a new agent's first prompt can be refused
-   *  before the core says which file is its own. */
+  /** When it was first followed: a stop from before is an old one. */
   readonly since: number
   watcher?: FSWatcher
   timer?: NodeJS.Timeout
@@ -153,7 +152,9 @@ export function createStopWatch({ onStop, log: write }: {
     if (agent.told.includes(which)) return
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
-    if (at < since - MINUTE && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
+    // A new agent's first prompt can be refused before the core says which file is its own.
+    const from = registeredAt > since - MINUTE ? since - MINUTE : since
+    if (at < from && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [which, ...agent.told].slice(0, TOLD_MAX)
     if (!stop && quota.kind === 'usage') log('limit type not known')
     const its = async () => onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
