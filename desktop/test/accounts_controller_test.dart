@@ -628,6 +628,92 @@ void main() {
     });
   });
 
+  group('a list that failed', () {
+    const refused = <String, dynamic>{'error': 'INTERNAL'};
+    const minute = Duration(minutes: 1);
+
+    /// A computer that connected, with somebody listening, whose first list failed.
+    (_Fixture, VoidCallback, void Function(Map<String, dynamic>)) failed(
+      FakeAsync async,
+    ) {
+      final f = _Fixture();
+      void look() {}
+      f.controller.addListener(look);
+      f.controller.machineConnected('studio');
+      void answer(Map<String, dynamic> reply) {
+        f.asked.last.answer.complete(reply);
+        async.flushMicrotasks();
+      }
+
+      answer(refused);
+      expect(f.controller.statusOf('studio'), AccountsStatus.failed);
+      return (f, look, answer);
+    }
+
+    test('is asked again after 1, 2 and 5 minutes, then no more', () {
+      fakeAsync((async) {
+        final (f, _, answer) = failed(async);
+        for (final (i, minutes) in const [1, 2, 5].indexed) {
+          async.elapse(
+            Duration(minutes: minutes) - const Duration(seconds: 1),
+          );
+          expect(f.lists, hasLength(1 + i));
+          async.elapse(const Duration(seconds: 1));
+          expect(f.lists, hasLength(2 + i));
+          answer(refused);
+        }
+        async.elapse(const Duration(hours: 2));
+        expect(f.lists, hasLength(4));
+        expect(async.pendingTimers, isEmpty);
+        // The computer is there anew.
+        f.controller.machineConnected('studio');
+        answer(refused);
+        async.elapse(minute);
+        expect(f.lists, hasLength(6));
+        answer(_list([_default]));
+        expect(f.controller.statusOf('studio'), AccountsStatus.read);
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('is not asked again once another was answered', () {
+      fakeAsync((async) {
+        final (f, _, answer) = failed(async);
+        unawaited(f.controller.refresh('studio'));
+        answer(_list([_default]));
+        expect(async.pendingTimers, isEmpty);
+      });
+    });
+
+    test('is asked again out of sight only on the return', () {
+      fakeAsync((async) {
+        final (f, _, _) = failed(async);
+        f.inSight.value = false;
+        async.elapse(const Duration(hours: 1));
+        expect(f.lists, hasLength(1));
+        f.inSight.value = true;
+        expect(f.lists, hasLength(2));
+      });
+    });
+
+    for (final (how, ends) in <(String, void Function(_Fixture, VoidCallback))>[
+      ('its computer is gone', (f, _) => f.controller.machineGone('studio')),
+      ('the person signed out', (f, _) => f.controller.reset()),
+      ('nobody looks', (f, look) => f.controller.removeListener(look)),
+      ('the app is over', (f, _) => f.controller.dispose()),
+    ]) {
+      test('is not asked again once $how', () {
+        fakeAsync((async) {
+          final (f, look, _) = failed(async);
+          ends(f, look);
+          expect(async.pendingTimers, isEmpty);
+          async.elapse(const Duration(hours: 1));
+          expect(f.lists, hasLength(1));
+        });
+      });
+    }
+  });
+
   group('a computer that connects', () {
     const connectEvery = AccountsController.connectEvery;
     void at(FakeAsync async, Duration later) => async.elapse(later);
