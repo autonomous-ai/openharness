@@ -11,6 +11,7 @@ accounts/identity.spec.ts
 accounts/offered.spec.ts
 accounts/setup.spec.ts
 accounts/store.spec.ts
+accounts/watch.spec.ts
 agentClient/commands.spec.ts
 agentClient/computerUse.spec.ts
 agentClient/daemon.spec.ts
