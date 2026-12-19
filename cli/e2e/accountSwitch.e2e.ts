@@ -475,7 +475,7 @@ describe('claude: an agent goes on under another account', () => {
     rmSync(keys, { force: true })
     const from = d.log().length
     expect((await agent.tap({ stop: last.stop, action: 'wait', menu: menu() })).answer).toEqual({ ok: true })
-    await until('the core to have looked', () => d.log().slice(from).includes('nothing typed'), 10_000, 20)
+    await until('the open question to be looked at', () => d.log().slice(from).includes('limit menu not answered · not open'), 30_000, 20)
     expect([pressed(), await agent.choice()]).toEqual(['', undefined])
     expect(await agent.screen()).toContain('not sent yet')
     expect(agent.said(agent.a, 'not sent yet')).toBe(0)

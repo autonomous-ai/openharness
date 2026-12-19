@@ -2,6 +2,7 @@
  * What the accounts service asks of the daemon, as any tool of this computer's owner would: over its local line
  * (agentClient/daemon.ts), opened for one request and closed after it.
  */
+import { isDeepStrictEqual } from 'node:util'
 import { AgentClientError, DEFAULT_TIMEOUT_MS, openDaemon, whereFor, type Asked, type Daemon } from '../agentClient/daemon.js'
 import { limitMenuAnswer } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
@@ -28,9 +29,10 @@ export interface CoreDoor {
    *  core hasn't read yet is waited for as long. False when it wasn't there, or is still: a question that isn't the menu by
    *  all its rows is never answered. */
   closeLimitMenu(row: AgentView): Promise<boolean>
-  /** Has Claude Code wait at that menu, and go on by itself once the limit resets. [rows]: the menu's, as a client was told them.
-   *  False: the pane doesn't show it, and nothing was pressed. Rejects when the answer wasn't taken. */
-  waitAtLimitMenu(agentId: string, rows: readonly string[]): Promise<boolean>
+  /** Has Claude Code wait at that menu, and go on by itself once the limit resets. [rows]: the menu's, as the person saw them.
+   *  False: the question that is open now isn't the menu with those very rows, and nothing was pressed. Rejects when the
+   *  answer wasn't taken. */
+  waitAtLimitMenu(row: AgentView, rows: readonly string[]): Promise<boolean>
   /** Brings the agent back in [home] (null: the machine's default) with the conversation [sessionId], whose transcript was
    *  [bytes] long as it was copied there. It is sent once: with no answer, its end is asked for by its [creationId], a new one
    *  for each try, as the core answers one it knows with that one's end. It refuses when more background commands run than
@@ -248,6 +250,16 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     try { return asksUnnamed(await lookOn(line, row)) ? rows : null } finally { line.close() }
   }
 
+  /** The rows of the question that is open, waited for while the core hasn't read it yet. Null: none that could be the menu. */
+  async function openRows(row: AgentView): Promise<readonly string[] | null> {
+    // Another engine's question of the same words would be an agent's own.
+    if (row.engine !== 'claude') return null
+    let rows = await asking(row)
+    // Followed first, so that one the core reads from now on is told of.
+    if (rows === 'untold') await watchedMenu(row, async () => (rows = await asking(row)) !== 'untold')
+    return rows === 'untold' ? null : rows
+  }
+
   return {
     async look(row) {
       const line = await open()
@@ -255,12 +267,7 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
     },
     settled: (row, signal) => watched(row, signal, ({ state }) => state !== 'working' && state !== 'unreadable'),
     async closeLimitMenu(row) {
-      // Another engine's question of the same words would be an agent's own.
-      if (row.engine !== 'claude') return false
-      let rows = await asking(row)
-      // Followed first, so that one the core reads from now on is told of.
-      if (rows === 'untold') await watchedMenu(row, async () => (rows = await asking(row)) !== 'untold')
-      const stop = rows && rows !== 'untold' && limitMenuAnswer(rows, 'stop')
+      const rows = await openRows(row), stop = rows && limitMenuAnswer(rows, 'stop')
       if (!stop) return false
       const { ok } = await ask('question_response', { agentId: row.agentId, ...stop, requestId: '' })
       if (ok !== true) return false
@@ -268,10 +275,11 @@ export function createCoreDoor(connect: (asked?: Asked) => Promise<Daemon> = (as
       await watchedMenu(row, (look) => !asksUnnamed(look)).catch(() => {})
       return true
     },
-    async waitAtLimitMenu(agentId, rows) {
+    async waitAtLimitMenu(row, rows) {
       const wait = limitMenuAnswer(rows, 'wait')
-      if (!wait) return false
-      const { ok, error } = await ask('question_response', { agentId, ...wait, requestId: '' })
+      // The rows a client sends don't say whether the question takes any text, as each of an agent's own does.
+      if (!wait || !isDeepStrictEqual(await openRows(row), rows)) return false
+      const { ok, error } = await ask('question_response', { agentId: row.agentId, ...wait, requestId: '' })
       if (ok === true) return true
       if (error === 'STALE_QUESTION') return false
       throw refusal(error, 'Harness did not answer the limit menu.')

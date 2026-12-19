@@ -530,7 +530,7 @@ describe("Claude Code's limit menu, waited at", () => {
       return reply
     }, [], () => [question(MENU)])
     expect(await core.waitAtLimitMenu(ROW, MENU).catch((error: AgentClientError) => error.code)).toBe(comes)
-    expect(sent).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, requestId: '', ...limitMenuAnswer(MENU, 'wait') } }])
+    expect(sent).toEqual([INSPECT, { type: 'question_response', payload: { agentId: AGENT, ...limitMenuAnswer(MENU, 'wait') } }])
   })
 
   // As the core tells a line that opens what is asked now, whatever rows the app sent.

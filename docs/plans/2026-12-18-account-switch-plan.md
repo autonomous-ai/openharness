@@ -1046,9 +1046,10 @@ export function createChoices(deps: ChoiceDeps): {
   - **A stop** is worked once the core says it can move an agent (`moves`), the other computers were asked (10 minutes) and
     every account here was read. An agent's end drops its choice, but not the end that its own switch makes.
   - **`accounts_switch`:** `wait` and `dismiss` both take the line away, also a refusal that was read, and answer at once.
-    `wait` then has Claude Code wait too: `menu` is the rows of its limit menu as the app was told them, and the core's
-    `question_response` types the second only where the pane shows those very rows (`waitAtLimitMenu`,
-    `accounts/coreDoor.ts`). With no such menu, or another one by then, nothing is typed. `dismiss` never asks the engine
+    `wait` then has Claude Code wait too: `menu` is the rows of its limit menu as the app was told them. The door reads the
+    question that is open now, as it does before it closes the menu: only where that is the menu with those very rows, and
+    takes no free text, is its second row answered, and the core types it only where the pane shows them still
+    (`waitAtLimitMenu`, `accounts/coreDoor.ts`). With no such menu, or another one by then, nothing is typed. `dismiss` never asks the engine
     anything. `back` is for `lab_refused` alone. Such a conversation is not offered again. A tap on a stop that is over is `STALE_STOP`; a second one is `ALREADY`.
     `switch` without `to` is `INVALID_REQUEST`. With a `to` that the choice doesn't offer any more it is `STALE_OFFER`: nothing
     is asked of the agent, a refusal that named the old account goes, and the row has the choice as it is now.

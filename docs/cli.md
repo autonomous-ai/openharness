@@ -533,7 +533,7 @@ known at once) and the row offers the new one.
 may end, as many as the person was told of: they end with the old engine. Where more run by then, nothing ends, and the
 row says the new count. `wait` takes the line away as `dismiss` does, and has Claude Code wait in its own limit menu, so it
 goes on by itself at the reset: `menu` is that menu's rows as `commander_question` told them. The answer is typed only where
-the pane still shows those very rows.
+that very menu is open still, never into a question of the agent's own.
 
 The agent stays the same one, in its pane, with its conversation:
 

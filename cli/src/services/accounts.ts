@@ -472,11 +472,15 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!isText(stop)) return INVALID
     if (action === 'wait' || action === 'dismiss') {
       if (!Array.isArray(menu) || !menu.every(isText)) return INVALID
+      const row = running.get(agentId)
       // Both: what became of the switch, and the choice that is still there.
       const read = switcher.dismiss(agentId, stop)
       if (!choices.wait(agentId, stop) && !read) return { error: 'STALE_STOP' }
       // Its line is gone, whatever comes of this.
-      if (action === 'wait') door.waitAtLimitMenu(agentId, menu).catch((error: unknown) => { log(`limit menu not answered · ${errorKind(error)}`) })
+      if (action === 'wait' && row) {
+        door.waitAtLimitMenu(row, menu).then((waits) => { if (!waits) log('limit menu not answered · not open') },
+          (error: unknown) => { log(`limit menu not answered · ${errorKind(error)}`) })
+      }
       return { ok: true }
     }
     if (action !== 'back' && (action !== 'switch' || !isText(to))) return INVALID

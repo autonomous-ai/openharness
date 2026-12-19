@@ -697,7 +697,7 @@ describe('an agent that stops at its limit', () => {
   const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
   const resets = () => Math.round((at + 3 * HOUR) / 1000) * 1000
   const row = (over: Partial<AgentView> = {}): AgentView =>
-    ({ agentId: 'one', engine: 'claude', sessionId: SESSION, claudeHome: join(home, 'work'), model: null, transcriptPath: path, active: true, frameEpoch: 'core:1', ...over }) as AgentView
+    ({ agentId: 'one', engine: 'claude', sessionId: SESSION, claudeHome: join(home, 'work'), model: null, transcriptPath: path, registeredAt: 1, active: true, frameEpoch: 'core:1', ...over }) as AgentView
   const room = (usedPercent: number): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: resets(), at: Date.now() })
   beforeEach(() => {
     at = Date.now()
@@ -1209,6 +1209,7 @@ describe('an agent that stops at its limit', () => {
         expect(service.published.at(-1)).toEqual(['one', {}])
         await soon(() => expect(menu.mock.settledResults).toEqual([{ type: 'fulfilled', value: false }]))
         expect(sent).toEqual(['agent_close'])
+        expect(logged.filter((line) => line.includes('menu'))).toEqual(['[accounts] limit menu not answered · not open'])
       })
 
       it('at a switch that was refused', async () => {
