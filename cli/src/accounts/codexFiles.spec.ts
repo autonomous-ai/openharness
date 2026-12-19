@@ -144,11 +144,13 @@ describe('a conversation that begins in another rollout', () => {
     expect(await coming(join(home, at(ID, DAY, twice)))).toEqual([at(ID, DAY, twice), at(ID, DAY, once), at(ID)])
   })
 
-  it('32 come, and one more is refused: it would go on without its beginning', async () => {
-    const chain = Array.from({ length: 34 }, (_, i) => i ? idOf(i) : ID)
-    for (const [i, id] of chain.entries()) put(at(id), lines(meta(id, i === 32 ? {} : { from: [chain[i + 1], ''] })))
-    expect(await coming()).toEqual(chain.slice(0, 33).map((id) => at(id)))
-    put(at(chain[32]), lines(meta(chain[32], { from: [chain[33], ''] })))
+  // Each edit of the newest prompt begins another.
+  it('1,000 come, and one more is refused: it would go on without its beginning', async () => {
+    const chain = Array.from({ length: 1002 }, (_, i) => i ? idOf(i) : ID)
+    for (const [i, id] of chain.entries()) put(at(id), lines(meta(id, i === 1000 ? {} : { from: [chain[i + 1], ''] })))
+    const { others } = await files()
+    expect(others.map(({ from }) => relative(home, from).split(sep).join('/'))).toEqual(chain.slice(1, 1001).map((id) => at(id)))
+    put(at(chain[1000]), lines(meta(chain[1000], { from: [chain[1001], ''] })))
     await expect(files()).rejects.toMatchObject({ code: 'TOO_MANY_PARENTS' })
   })
 
