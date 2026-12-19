@@ -12,7 +12,11 @@ import 'package:harness_mobile/widgets/rename_agent_dialog.dart'
     show showDeskTabRenameDialog;
 
 import 'agent_index.dart';
+
+import 'package:harness_mobile/state/desk_sync.dart' show DeskCloneRef;
+
 import 'agents_page.dart' show showAgentActions;
+import 'clone_row.dart';
 import 'desk_groups.dart';
 import 'desk_tab_filter_bar.dart';
 import 'find_row.dart';
@@ -476,12 +480,35 @@ class PhoneSearchResultsState extends State<PhoneSearchResults> {
       needsYou.forEach(row);
       items.add(() => const FindHeader('recent'));
     }
-    rest.forEach(row);
+    // A tab's clone tiles (#5664), each before the harness at its place.
+    final clones = tab == null || typed
+        ? const <(int, DeskCloneRef)>[]
+        : tab.clones;
+    var cloned = 0;
+    void clonesUpTo(int? place) {
+      while (cloned < clones.length &&
+          (place == null || clones[cloned].$1 <= place)) {
+        final clone = clones[cloned++].$2;
+        items.add(
+          () => CloneRow(
+            key: ValueKey(clone.key),
+            notifier: widget.notifier,
+            clone: clone,
+          ),
+        );
+      }
+    }
+
+    for (final each in rest) {
+      if (clones.isNotEmpty) clonesUpTo(tab!.placeOf(each.entry!));
+      row(each);
+    }
+    clonesUpTo(null);
     if (current != null) row(current);
     // At the end and without a heading: each one's own word on the right says `paused`.
     pausedRows.forEach(row);
     // A tab still loading is not empty: saying it cannot be reached reads as its owner gone.
-    if (ordered.isEmpty && tab?.coming != true) {
+    if (ordered.isEmpty && clones.isEmpty && tab?.coming != true) {
       items.add(
         () => Padding(
           padding: const EdgeInsets.fromLTRB(Tty.origin, 20, Tty.origin, 8),

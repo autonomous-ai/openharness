@@ -110,7 +110,7 @@ import { limitMenu, menuCard, type LimitMenu } from '../cable/limitMenu.js'
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
 import { parseNoticeAnswerOutcome, type NoticePostCard } from '../cable/noticeFrames.js'
-import { NOTICE_POST_WAIT_MS, NoticePosts, type PostResult } from '../cable/noticePosts.js'
+import { NOTICE_POST_WAIT_MS, NoticePosts } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import { REMOTE_ROW_ID, RemoteNotices, type RemoteCard, type RemoteChange } from '../cable/remoteNotices.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
@@ -2823,6 +2823,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const posts = new NoticePosts({
     hosts,
     ask: noticeAsk,
+    // Its own word, as its sync is, so it is taken at once. The list is read too, if 45 s old: a replug there may have
+    // crossed the answer.
+    noDial: (machineId) => {
+      machines.applyLive([{ machineId, online: true, dial: false }])
+      fleet?.readList()
+    },
     // A sync's cards are restored, which never ring.
     open: () => notices.open().map((card) => asPost(card, false)),
     self,
@@ -3001,9 +3007,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     followHosts()
     if (skill && hosts().length > 0) part.call('skill', () => skillPassed(skill.accountDialSeen()))
   }))
-  /** A list that names a dial host with no dial, or a dial host as none: read once more, which the fleet bounds to once in
-   *  45 s, so a burst reads once (Review Focus 4). */
-  const listStale = (): void => fleet?.readList()
 
   // Another computer's cards on the dials here: each agent's newest as its question, rung once, and every one a row of the
   // dials that say `needs`. Named by that computer's name on this one's list, never the card's.
@@ -4616,17 +4619,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** A new card here as its post carries it: it rings there as it may here. */
   const outgoing = ({ id, quiet }: NonNullable<NoticeOutcome['card']>): NoticePostCard => asPost(notices.card(id)!, !quiet)
-  /** One post of a new card to the account's dial hosts, never retried: one that says it has no dial shows the list behind. */
-  const postOut = async (card: NoticePostCard): Promise<PostResult> => {
-    const result = await posts.post(card)
-    if (result.stale) listStale()
-    return result
-  }
   /** A card offered to the dials elsewhere: shown once one took it (NOTICE_TAKE_MS), else as if never made, and closed at a
    *  host that takes it late. `no dial` names each host that took nothing. */
   const offered = async (caller: NoticeCaller, stops: boolean, offer: NoticeOffer): Promise<NoticeReply> => {
     const card = outgoing(offer.outcome.card!)
-    const { taken, limited, missed } = await postOut(card)
+    const { taken, limited, missed } = await posts.post(card)
     let answer: NoticeReply = { result: 'no dial' }
     part.call('notices', () => {
       if (taken) {
@@ -4667,7 +4664,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (cable.isConnected || hosts().length === 0) {
         const outcome = notices.notify(ask)
         answer = noticeTold(caller, stops, outcome)
-        if (outcome.card && !outcome.same) void postOut(outgoing(outcome.card))
+        if (outcome.card && !outcome.same) void posts.post(outgoing(outcome.card))
         return
       }
       const offer = notices.offer(ask)
@@ -5526,9 +5523,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       linked,
       // With no dial attached it takes nothing, and says so: the card's computer answers `no dial` (Review Focus 4).
       posted: (from, post) => dialOn ? { ...remote.post(from, post), dial: true } : { taken: [], limited: [], dial: false },
-      // A sync comes from a dial host only: a row that says no dial is behind.
+      // A sync comes from a dial host only, so it is that computer's own word that it has a dial: taken as it is, with no
+      // read, as one a moment before its dial came back said none (#5597).
       synced: (from, sync) => {
-        if (!machines.find(from)!.dial) listStale()
+        machines.applyLive([{ machineId: from, online: true, dial: true }])
         return posts.synced(sync)
       },
       closed: (from, ids) => remote.close(from, ids),

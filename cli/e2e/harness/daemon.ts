@@ -97,8 +97,8 @@ export interface EngineConfig {
 }
 
 export interface DaemonOptions {
-  /** Extra environment for the daemon. */
-  env?: Record<string, string>
+  /** Extra environment for the daemon. A name given as undefined is left unset, the harness's own setting of it too. */
+  env?: Record<string, string | undefined>
   /** More lines for the env file a start through `harness start` reads (`shellEnv`): what reaches that daemon only
    *  through the file, as it does on a person's computer. */
   envFile?: Record<string, string>
@@ -321,6 +321,10 @@ export const until = async <T>(what: string, probe: () => Promise<T | null | und
   }
   throw new Error(`timed out after ${ms}ms waiting for ${what}${last ? ` (last error: ${String(last)})` : ''}`)
 }
+
+/** The `env` of a daemon that keeps the product's own discovery backstop, 30 s, where every other daemon under test has
+ *  5 s: unset, as an empty value reads as 0, which a daemon refuses to start on (config/env.ts). */
+export const PRODUCT_BACKSTOP = { TERMINAL_RECONCILE_INTERVAL_MS: undefined, TMUX_REAP_INTERVAL_MS: undefined } satisfies DaemonOptions['env']
 
 /** How many daemons have been started beside another in this process: each gets its own folder. */
 let besideCount = 0

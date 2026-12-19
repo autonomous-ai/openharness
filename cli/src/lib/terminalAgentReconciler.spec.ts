@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RegistryOwnershipChanged, type RegisteredSession } from './registry.js'
 import { RegistryPersistenceUnavailable } from './registryPersistence.js'
 import { AtomicWriteUnconfirmed } from './secureState.js'
 import type { DiscoveredTerminalAgent, TerminalAgentProbe } from './terminalAgentDiscovery.js'
 import type { TerminalBackend } from './terminalBackend.js'
 import { TerminalAgentReconciler } from './terminalAgentReconciler.js'
-import { terminalRouteKey } from './terminalRuntime.js'
+import { terminalPlacementKey, terminalRouteKey } from './terminalRuntime.js'
 import type { TerminalInventoryResult, TerminalRuntimeRef } from './terminalTypes.js'
 
 const tmux: TerminalRuntimeRef = { backend: 'tmux', paneId: '%1' }
@@ -783,49 +783,268 @@ describe('a row matched by its route, before or without its process', () => {
 
 })
 
-describe('start()', () => {
-  it('keeps scanning when the opening pass fails — the interval is armed before it runs', async () => {
-    // Awaiting first meant one bad probe left discovery unscheduled for the life of the daemon, and
-    // rejected the caller's start-up on the way: no agents, no liveness, `discoveryReady` never true.
-    vi.useFakeTimers()
-    try {
-      let pass = 0
-      const scan = vi.fn(async () => {
-        pass++
-        if (pass === 1) throw new Error('ps timed out')
-        return probe([])
-      })
-      const reconciler = new TerminalAgentReconciler({
-        current: () => [], backends: [], backendOrder: ['tmux'],
-        onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn(),
-        probe: scan,
-      })
-      await expect(reconciler.start(5_000)).resolves.toBeUndefined()
-      expect(scan).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(5_000)
+/**
+ * A pass every 5 s cost the core most of its idle CPU at 128 harnesses (#5674). With no activity a pass comes at the
+ * backstop (`TERMINAL_RECONCILE_INTERVAL_MS`, 30 s by default); activity, and a pass that leaves something to confirm,
+ * bring one within 5 s.
+ */
+describe('the schedule', () => {
+  const BACKSTOP = 30_000
+  const live = (roots: Array<{ runtime: TerminalRuntimeRef; rootPid: number; cwd: string }> = []) =>
+    probe([{ instanceId: 'tmux:default', result: { state: 'available', roots } }])
+  type Deps = ConstructorParameters<typeof TerminalAgentReconciler>[0]
+  function schedule(overrides: Partial<Deps> = {}) {
+    const scan = vi.fn(async (_hints: ReadonlyMap<string, unknown>) => live())
+    const reconciler = new TerminalAgentReconciler({
+      current: () => [], backends: [], backendOrder: ['tmux'],
+      onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn(),
+      probe: scan, ...overrides,
+    })
+    return { reconciler, scan }
+  }
+  let stops: Array<() => void> = []
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop()
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+  async function started<Run extends { reconciler: TerminalAgentReconciler }>(run: Run): Promise<Run> {
+    stops.push(() => run.reconciler.stop())
+    await run.reconciler.start(BACKSTOP)
+    return run
+  }
+
+  it('with no activity, the next pass comes at the backstop, not at 5 s', async () => {
+    const { scan } = await started(schedule())
+    expect(scan).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(BACKSTOP - 1)
+    expect(scan).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(BACKSTOP)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it('activity brings a pass within 5 s, and more activity in that period no second one', async () => {
+    const { reconciler, scan } = await started(schedule())
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(1_000)
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(3_900)
+    reconciler.activity()
+    expect(scan).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+    // Activity after that pass is a new period.
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it('each pass re-arms the backstop: the next comes a backstop after the last pass, whatever asked for it', async () => {
+    const { reconciler, scan } = await started(schedule())
+    await vi.advanceTimersByTimeAsync(10_000)
+    await reconciler.trigger()
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(BACKSTOP - 1)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  // A pass that did not look found nothing: the next tries again within 5 s, as discovery did when it ran every 5 s,
+  // so `discoveryReady` after a failed opening pass and a failing tmux's recovery keep today's pace.
+  it.each<[string, Partial<Deps>]>([
+    ['it threw', { probe: vi.fn().mockRejectedValueOnce(new Error('ps timed out')).mockResolvedValue(live()) }],
+    ['its probe was given up', { passDeadlineMs: 1_000,
+      probe: vi.fn().mockReturnValueOnce(new Promise<TerminalAgentProbe>(() => {})).mockResolvedValue(live()) }],
+    ['there was no process table', { probe: vi.fn().mockResolvedValueOnce({ ...live(), processTableAvailable: false }).mockResolvedValue(live()) }],
+    ['storage refused its batch', { current: () => [session()], probe: vi.fn(async () => live()),
+      transaction: vi.fn(async (apply: () => unknown) => apply())
+        .mockRejectedValueOnce(new RegistryPersistenceUnavailable('registry storage has no available space (ENOSPC)')) as Deps['transaction'] }],
+  ])('a pass that did not look, because %s, is followed by one within 5 s', async (_why, deps) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const run = schedule({ passDeadlineMs: 1_000, ...deps })
+    stops.push(() => run.reconciler.stop())
+    const opening = run.reconciler.start(BACKSTOP)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await opening
+    const probed = deps.probe as ReturnType<typeof vi.fn>
+    expect(probed).toHaveBeenCalledTimes(1)
+    expect(run.reconciler.passes).toBe(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(probed).toHaveBeenCalledTimes(2)
+    expect(run.reconciler.passes).toBe(1)
+    // That one looked: the next waits for the backstop.
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(probed).toHaveBeenCalledTimes(2)
+  })
+
+  describe('a first miss is confirmed within 5 s, not at the backstop', () => {
+    const pane = { runtime: tmux, rootPid: 1, cwd: '/work' }
+
+    it('an engine gone from its pane is dormant 5 s after the pass that first missed it', async () => {
+      const current = session([tmux])
+      const onDormant = vi.fn()
+      const scan = vi.fn(async () => live([pane]))
+      scan.mockResolvedValueOnce(probe(live([pane]).targets, [observed([tmux])]))
+      const validate = vi.fn(async () => ({ state: 'alive' as const }))
+      await started(schedule({ current: () => [current], probe: scan, onDormant,
+        backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] }))
+      await vi.advanceTimersByTimeAsync(BACKSTOP)
       expect(scan).toHaveBeenCalledTimes(2)
-      reconciler.stop()
-    } finally {
-      vi.useRealTimers()
-    }
+      expect(onDormant).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(scan).toHaveBeenCalledTimes(3)
+      expect(onDormant).toHaveBeenCalledWith(current, 'engine process absent after 2 confirmed scans')
+    })
+
+    it('a pane gone is removed 5 s after the pass that first missed it', async () => {
+      const current = session([tmux])
+      const onRemoved = vi.fn()
+      const scan = vi.fn(async () => live())
+      scan.mockResolvedValueOnce(probe(live([pane]).targets, [observed([tmux])]))
+      const validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'process exited' }))
+      await started(schedule({ current: () => [current], probe: scan, onRemoved,
+        backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] }))
+      await vi.advanceTimersByTimeAsync(BACKSTOP)
+      expect(onRemoved).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(onRemoved).toHaveBeenCalledWith(current, 'terminal runtime absent after 2 confirmed scans')
+    })
+
+    // `onRemoved` keeps the row of a held launch, and of an agent restore never got to (core/agents/discovery.ts): its
+    // pane is missed for as long as the row stays. Each time its misses were counted again the first one asked for a pass
+    // soon, so two such agents whose panes went one pass apart kept a pass coming every 5 s for good (#5674).
+    describe('of an agent `onRemoved` keeps with no pane', () => {
+      const row = (n: number): RegisteredSession => ({ ...session([{ backend: 'tmux', paneId: `%${n}` }]), agentId: `agent-${n}`,
+        active: false, processIdentity: { ...identity, pid: 40 + n }, launch: { state: 'held', service: 'folder', detail: 'Waiting' } } as RegisteredSession)
+      /** Agents whose panes are up but for those in [gone]; `onRemoved` keeps every row. */
+      async function kept(...rows: RegisteredSession[]) {
+        const gone = new Set<string>()
+        const scan = vi.fn(async () => live(rows.flatMap(({ runtimes: [runtime] }) =>
+          gone.has((runtime as { paneId: string }).paneId) ? [] : [{ runtime: runtime!, rootPid: 1, cwd: '/work' }])))
+        const onRemoved = vi.fn()
+        const validate = vi.fn(async () => ({ state: 'gone' as const, reason: 'process exited' }))
+        await started(schedule({ current: () => [...rows], probe: scan, onRemoved,
+          backends: [{ instanceId: 'tmux:default', validate } as unknown as TerminalBackend] }))
+        return { rows, gone, scan, onRemoved }
+      }
+
+      it('asks for no more passes soon: two whose panes went one pass apart leave the backstop\'s pace', async () => {
+        const { rows, gone, scan, onRemoved } = await kept(row(1), row(2))
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        gone.add('%2')
+        await vi.advanceTimersByTimeAsync(10_000)
+        // Each missed for the first time, and confirmed within 5 s of it.
+        expect(onRemoved.mock.calls.map(([agent]) => agent)).toEqual(rows)
+        expect(scan).toHaveBeenCalledTimes(4)
+        await vi.advanceTimersByTimeAsync(4 * BACKSTOP)
+        expect(scan).toHaveBeenCalledTimes(8)
+        // Told of again all the same, as its launch may no longer be held.
+        expect(onRemoved.mock.calls.length).toBeGreaterThan(4)
+      })
+
+      it('is missed for the first time again once its pane was seen', async () => {
+        const { gone, scan, onRemoved } = await kept(row(1))
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP + 5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(1)
+        gone.clear()
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        expect(scan).toHaveBeenCalledTimes(5)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(2)
+      })
+
+      it.each(['later', 'by `onRemoved`, as any other agent\'s'])('is forgotten once its row goes %s: one under its id again is missed for the first time', async (goes) => {
+        const { rows, gone, onRemoved } = await kept(row(1))
+        const [back] = rows
+        if (goes !== 'later') onRemoved.mockImplementationOnce(() => { rows.splice(0) })
+        gone.add('%1')
+        await vi.advanceTimersByTimeAsync(BACKSTOP + 5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(1)
+        rows.splice(0)
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        rows.push(back!)
+        await vi.advanceTimersByTimeAsync(BACKSTOP)
+        expect(onRemoved).toHaveBeenCalledTimes(1)
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(onRemoved).toHaveBeenCalledTimes(2)
+      })
+    })
+  })
+
+  it('a released route brings a pass within 5 s, whether its holder released it or its hold ran out', async () => {
+    const { reconciler, scan } = await started(schedule())
+    const release = reconciler.holdRoute(terminalRouteKey(tmux), null)
+    await vi.advanceTimersByTimeAsync(1_000)
+    release()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+
+    reconciler.holdRoute(terminalRouteKey(tmux), 10_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+
+    // Releasing a route nobody holds changes nothing.
+    reconciler.releaseRoute(terminalRouteKey(tmux))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+  })
+
+  it('while busy() answers true, the next pass comes within 5 s', async () => {
+    let busy = true
+    const { scan } = await started(schedule({ busy: () => busy }))
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(3)
+    busy = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(scan).toHaveBeenCalledTimes(4)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(scan).toHaveBeenCalledTimes(4)
+  })
+
+  it('stop() clears both timers: no pass after it, activity included', async () => {
+    const { reconciler, scan } = await started(schedule())
+    reconciler.activity()
+    reconciler.stop()
+    expect(vi.getTimerCount()).toBe(0)
+    reconciler.activity()
+    await vi.advanceTimersByTimeAsync(BACKSTOP * 2)
+    expect(scan).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pass in flight at stop() arms nothing when it ends, though it did not look', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let fail!: (error: Error) => void
+    const scan = vi.fn(async () => live())
+    const { reconciler } = await started(schedule({ probe: scan }))
+    scan.mockReturnValueOnce(new Promise<TerminalAgentProbe>((_resolve, reject) => { fail = reject }))
+    reconciler.nudge()
+    reconciler.stop()
+    fail(new Error('ps timed out'))
+    await vi.advanceTimersByTimeAsync(BACKSTOP * 2)
+    expect(scan).toHaveBeenCalledTimes(2)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('logs a failed opening pass by its kind, as its message may quote a path', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     class ProbeFailed extends Error {}
-    const reconciler = new TerminalAgentReconciler({
-      current: () => [], backends: [], backendOrder: ['tmux'],
-      onDiscovered: vi.fn(), onObserved: vi.fn(), onDormant: vi.fn(), onRemoved: vi.fn(),
-      probe: async () => { throw new ProbeFailed("ps failed reading '/Users/someone/private'") },
-    })
-    try {
-      await reconciler.start(60_000)
-      expect(warn).toHaveBeenCalledWith('[discovery] a pass failed, the next one tries again · ProbeFailed')
-      expect(warn.mock.calls.flat().join(' ')).not.toContain('/Users/someone')
-    } finally {
-      reconciler.stop()
-      warn.mockRestore()
-    }
+    await started(schedule({ probe: async () => { throw new ProbeFailed("ps failed reading '/Users/someone/private'") } }))
+    expect(warn).toHaveBeenCalledWith('[discovery] a pass failed, the next one tries again · ProbeFailed')
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('/Users/someone')
   })
 })
 
@@ -1070,7 +1289,7 @@ describe('a pass whose observations cannot be saved', () => {
   // the fatal guard logged an unhandled rejection for a rare ownership race (e2e/diskfull.e2e.ts asserts none).
   it.each([
     ['asked for', (reconciler: TerminalAgentReconciler) => reconciler.nudge()],
-    ['on the interval', (reconciler: TerminalAgentReconciler) => { void reconciler.start(5) }],
+    ['from start()', (reconciler: TerminalAgentReconciler) => { void reconciler.start(30_000) }],
   ])('logs a failed pass %s by its kind and leaves no rejection unhandled', async (_how, ask) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const unhandled = vi.fn()
@@ -1087,5 +1306,453 @@ describe('a pass whose observations cannot be saved', () => {
       run.reconciler.stop()
       process.off('unhandledRejection', unhandled)
     }
+  })
+})
+
+// At 128 harnesses a pass every 5 s wrote every row it saw, though nothing had changed: the writes and their row
+// fingerprints were the most of the apply's 217 ms a minute (#5674). A pass now applies an observation only when it
+// differs from the one last applied to that agent, or the row no longer records it, or the row has something due
+// (`onUnchanged`, core/agents/discovery.ts).
+describe('a pass applies only what changed', () => {
+  type Deps = ConstructorParameters<typeof TerminalAgentReconciler>[0]
+  const pane = (n: number): TerminalRuntimeRef => ({ backend: 'tmux', paneId: `%${n}` })
+  const roots = (count: number) => Array.from({ length: count }, (_, n) => ({ runtime: pane(n), rootPid: 1000 + n, cwd: '/work' }))
+  /** [count] agents, each in its own pane. The fake `onObserved` records what it saw on the row, as discovery's writes do,
+   *  so after a pass that applied, the row agrees with the observation. */
+  function fleet(count: number, over: Partial<Deps> = {}) {
+    const rows = Array.from({ length: count }, (_, n): RegisteredSession => ({ ...session([pane(n)]),
+      agentId: `agent-${n}`, sessionId: `session-${n}`, processIdentity: { ...identity, pid: 1000 + n } }))
+    const seen = rows.map((row, n): DiscoveredTerminalAgent => ({ ...observed([pane(n)]), processIdentity: row.processIdentity! }))
+    let inventory = roots(count)
+    const scan = vi.fn(async () => probe([{ instanceId: 'tmux:default', result: { state: 'available', roots: inventory } }], [...seen]))
+    const onObserved = vi.fn(async (agent: DiscoveredTerminalAgent, row: RegisteredSession): Promise<'soon' | void> => {
+      row.processIdentity = agent.processIdentity
+      row.runtimes = agent.runtimes
+      row.primaryRuntimeKey = agent.primaryRuntimeKey
+      row.active = true
+    })
+    const onUnchanged = vi.fn((_agent: DiscoveredTerminalAgent, _row: RegisteredSession) => true)
+    const reconciler = new TerminalAgentReconciler({
+      current: () => rows, backends: [], backendOrder: ['tmux'], probe: scan,
+      onDiscovered: vi.fn(), onObserved, onUnchanged, onDormant: vi.fn(), onRemoved: vi.fn(), ...over,
+    } as Deps)
+    return { rows, seen, scan, onObserved, onUnchanged, reconciler, inventory: (next: typeof inventory) => { inventory = next } }
+  }
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
+
+  it('a second pass over 128 unchanged agents calls onObserved 0 times (today 128)', async () => {
+    const run = fleet(128)
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(128)
+    expect(run.onUnchanged).not.toHaveBeenCalled()
+    run.onObserved.mockClear()
+    await run.reconciler.trigger()
+    expect(run.onObserved).not.toHaveBeenCalled()
+    expect(run.onUnchanged).toHaveBeenCalledTimes(128)
+    expect(run.onUnchanged).toHaveBeenCalledWith(expect.objectContaining({ processIdentity: run.rows[5]!.processIdentity }), run.rows[5])
+  })
+
+  // An agent whose row has no session yet is matched by its pane, so its process may change under it (a launcher's exec);
+  // its pane is the second of two so either may become its primary one.
+  describe('an observation that differs in any field is applied', () => {
+    function twoPanes() {
+      const run = fleet(1)
+      run.rows[0]!.sessionId = ''
+      run.inventory(roots(3))
+      run.seen[0] = { ...run.seen[0]!, runtimes: [pane(0), pane(1)], primaryRuntimeKey: terminalRouteKey(pane(0)) }
+      return run
+    }
+    it.each<[string, (agent: DiscoveredTerminalAgent) => DiscoveredTerminalAgent]>([
+      // A process the pane's launcher replaced.
+      ['pid', (agent) => ({ ...agent, processIdentity: { ...agent.processIdentity, pid: 7 } })],
+      // The same process after a clock step (ProcessIdentity.startTicks).
+      ['start marker', (agent) => ({ ...agent, processIdentity: { ...agent.processIdentity, startMarker: 'Sat Aug 15 11:00:00 2026' } })],
+      // A process that renamed itself, or one now in full mode.
+      ['args', (agent) => ({ ...agent, args: 'claude --dangerously-skip-permissions' })],
+      ['cwd', (agent) => ({ ...agent, cwd: '/elsewhere' })],
+      // A pane moved, or one more added.
+      ['runtimes', (agent) => ({ ...agent, runtimes: [pane(0), pane(1), pane(2)] })],
+      ['primaryRuntimeKey', (agent) => ({ ...agent, primaryRuntimeKey: terminalRouteKey(pane(1)) })],
+      // A profile home found later.
+      ['codexHome', (agent) => ({ ...agent, codexHome: '/codex-home' })],
+      ['gateway', (agent) => ({ ...agent, gateway: 'ori' as const })],
+    ])('%s', async (_field, change) => {
+      const run = twoPanes()
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(1)
+      expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+      run.seen[0] = change(run.seen[0]!)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onObserved).toHaveBeenLastCalledWith(run.seen[0], run.rows[0])
+      expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+      // Applied, it is the one the next pass compares with.
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).toHaveBeenCalledTimes(2)
+    })
+  })
+
+  it('onUnchanged answering false has onObserved run', async () => {
+    const run = fleet(1)
+    run.onUnchanged.mockReturnValue(false)
+    await run.reconciler.trigger()
+    await run.reconciler.trigger()
+    expect(run.onUnchanged).toHaveBeenCalledOnce()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+  })
+
+  // Evidence newer than the state (core rule 6): a skip needs the row as it is now to agree, not only the observation.
+  it.each<[string, (row: RegisteredSession) => void]>([
+    // As a restart that rebound the row leaves it, the same pid and start under another executable.
+    ['another processIdentity', (row) => { row.processIdentity = { ...row.processIdentity!, executable: 'claude-2' } }],
+    // A row moved to another pane of its own, or that lost one.
+    ['another placement', (row) => { row.primaryRuntimeKey = terminalRouteKey(pane(1)) }],
+    ['dormant', (row) => { row.active = false }],
+    ['launch starting', (row) => { row.launch = { state: 'starting' } }],
+  ])('a row that no longer agrees is applied though the observation is the same: %s', async (_how, change) => {
+    const run = fleet(1)
+    run.rows[0]!.runtimes = [pane(0), pane(1)]
+    run.inventory(roots(2))
+    run.seen[0] = { ...run.seen[0]!, runtimes: [pane(0), pane(1)] }
+    await run.reconciler.trigger()
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(1)
+    change(run.rows[0]!)
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+    expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+  })
+
+  it('a pass whose batch storage refused memoizes nothing: the next pass applies again', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    // Two batches a pass; the second pass's apply is refused.
+    let batch = 0
+    const run = fleet(1, { transaction: async (apply) => {
+      const result = await apply()
+      if (batch++ === 3) throw new RegistryPersistenceUnavailable('registry storage has no available space (ENOSPC)')
+      return result
+    } })
+    await run.reconciler.trigger()
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(1)
+    expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+    expect(run.onUnchanged).toHaveBeenCalledTimes(1)
+  })
+
+  // A settled pass saves nothing of its own, so what a failed write left unsaved is asked for (registry.diskFailure.spec.ts).
+  it('asks once a pass for what is unsaved, inside its transaction, and not after its first batch was refused', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let open = false, refuseNext = false
+    const saveUnsaved = vi.fn(() => { expect(open).toBe(true) })
+    const run = fleet(2, { saveUnsaved, transaction: async (apply) => {
+      open = true
+      try { return await apply() } finally {
+        open = false
+        if (refuseNext) { refuseNext = false; throw new RegistryPersistenceUnavailable('registry storage has no available space (ENOSPC)') }
+      }
+    } } as Partial<Deps>)
+    for (let pass = 1; pass <= 2; pass++) {
+      await run.reconciler.trigger()
+      expect(saveUnsaved).toHaveBeenCalledTimes(pass)
+    }
+    refuseNext = true
+    await run.reconciler.trigger()
+    expect(saveUnsaved).toHaveBeenCalledTimes(2)
+    await run.reconciler.trigger()
+    expect(saveUnsaved).toHaveBeenCalledTimes(3)
+  })
+
+  it('a pass that throws memoizes nothing: the next pass applies again', async () => {
+    const run = fleet(2)
+    await run.reconciler.trigger()
+    run.onUnchanged.mockImplementationOnce(() => { throw new Error('fixture') })
+    await expect(run.reconciler.trigger()).rejects.toThrow('fixture')
+    run.onObserved.mockClear()
+    await run.reconciler.trigger()
+    expect(run.onObserved).toHaveBeenCalledTimes(2)
+  })
+
+  describe('an agent not observed, held or dormant is forgotten: seen again, it is applied', () => {
+    it('not observed for a pass', async () => {
+      const run = fleet(1)
+      await run.reconciler.trigger()
+      const seen = run.seen.splice(0)
+      await run.reconciler.trigger()
+      run.seen.push(...seen)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+
+    it('held for a pass', async () => {
+      const run = fleet(1)
+      await run.reconciler.trigger()
+      const release = run.reconciler.holdRoute(terminalRouteKey(pane(0)), null)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(1)
+      release()
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+
+    // Held or released while the probe ran: what it saw is applied, never remembered as applied.
+    it('held while the pass ran', async () => {
+      const run = fleet(1)
+      run.onObserved.mockImplementationOnce(async (agent, row) => {
+        Object.assign(row, { processIdentity: agent.processIdentity, runtimes: agent.runtimes, primaryRuntimeKey: agent.primaryRuntimeKey })
+        run.reconciler.holdRoute(terminalRouteKey(pane(0)), null)()
+      })
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+
+    it('dormant, then woken', async () => {
+      const run = fleet(1)
+      run.reconciler = new TerminalAgentReconciler({ current: () => run.rows, backends: [], backendOrder: ['tmux'], probe: run.scan,
+        onDiscovered: vi.fn(), onObserved: run.onObserved, onUnchanged: run.onUnchanged, onRemoved: vi.fn(),
+        onDormant: (row) => { row.active = false } } as Deps)
+      await run.reconciler.trigger()
+      const seen = run.seen.splice(0)
+      await run.reconciler.trigger()
+      await run.reconciler.trigger()
+      expect(run.rows[0]!.active).toBe(false)
+      // Woken by another door (its hook), before the pass sees its engine again.
+      run.rows[0]!.active = true
+      run.seen.push(...seen)
+      await run.reconciler.trigger()
+      expect(run.onObserved).toHaveBeenCalledTimes(2)
+      expect(run.onUnchanged).not.toHaveBeenCalled()
+    })
+  })
+
+  it.each(['onObserved', 'onDiscovered'] as const)('%s answering soon brings the next pass within the activity period', async (callback) => {
+    vi.useFakeTimers()
+    const run = fleet(1)
+    // Every pass asks it: a row with something due, or a process no row owns.
+    run.onUnchanged.mockReturnValue(false)
+    if (callback === 'onDiscovered') run.rows.splice(0)
+    const answer = vi.fn(async (): Promise<'soon' | void> => 'soon')
+    const reconciler = new TerminalAgentReconciler({ current: () => run.rows, backends: [], backendOrder: ['tmux'], probe: run.scan,
+      onDiscovered: vi.fn(), onObserved: run.onObserved, onUnchanged: run.onUnchanged, onDormant: vi.fn(), onRemoved: vi.fn(),
+      [callback]: answer } as Deps)
+    try {
+      await reconciler.start(30_000)
+      expect(answer).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(run.scan).toHaveBeenCalledTimes(2)
+      // Not soon: the backstop's.
+      answer.mockResolvedValue(undefined)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(run.scan).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(run.scan).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(run.scan).toHaveBeenCalledTimes(4)
+    } finally { reconciler.stop() }
+  })
+
+  // Its process runs in the pane it kept, though no agent was seen there: the pane it lost is taken off by the same
+  // callback, whose answer counts as any.
+  it('onObserved answering soon for an agent that lost one of its panes brings the next pass within the activity period', async () => {
+    vi.useFakeTimers()
+    const run = fleet(1)
+    const row = run.rows[0]!
+    row.runtimes = [pane(0), pane(1)]
+    const scan = vi.fn(async () => ({ ...probe([{ instanceId: 'tmux:default', result: { state: 'available', roots: roots(1) } }]),
+      paneProcesses: new Map([[terminalPlacementKey(pane(0)), [row.processIdentity!]]]) }))
+    const onObserved = vi.fn(async (agent: DiscoveredTerminalAgent, current: RegisteredSession) => {
+      current.runtimes = agent.runtimes
+      return 'soon' as const
+    })
+    const reconciler = new TerminalAgentReconciler({ current: () => run.rows, backends: [], backendOrder: ['tmux'], probe: scan,
+      onDiscovered: vi.fn(), onObserved, onDormant: vi.fn(), onRemoved: vi.fn() } as Deps)
+    try {
+      // A miss to confirm, then confirmed: the pane is taken off.
+      await reconciler.start(30_000)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(onObserved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ runtimes: [pane(0)] }), row)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(scan).toHaveBeenCalledTimes(3)
+      // Nothing more to come soon: the backstop's.
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(scan).toHaveBeenCalledTimes(3)
+    } finally { reconciler.stop() }
+  })
+})
+
+// A pass reads each pane's title from its own listing (`TerminalRootObservation.title`) and tells which panes' titles are
+// worth working out again: a title read every 5 s for every agent cost 64 ms a minute at 128 idle harnesses, most of it a
+// copy of the environment per Codex row (#5674).
+describe('the titles a pass tells', () => {
+  type Deps = ConstructorParameters<typeof TerminalAgentReconciler>[0]
+  const pane = (n: number): TerminalRuntimeRef => ({ backend: 'tmux', paneId: `%${n}` })
+  const route = (n: number) => terminalRouteKey(pane(n))
+  /** Two agents, each in its own pane, and the titles their panes show now: undefined for none, null for a pane the
+   *  listing does not have. */
+  function titled(over: Partial<Deps> = {}) {
+    const rows = [0, 1].map((n): RegisteredSession => ({ ...session([pane(n)]),
+      agentId: `agent-${n}`, sessionId: `session-${n}`, processIdentity: { ...identity, pid: 1000 + n } }))
+    const titles: Array<string | null | undefined> = ['Fix the login test', 'Write the docs']
+    let processTableAvailable = true
+    const scan = vi.fn(async () => ({
+      ...probe([{ instanceId: 'tmux:default', result: { state: 'available', roots: rows.flatMap((_, n) => titles[n] === null ? [] : [{
+        runtime: pane(n), rootPid: 1000 + n, cwd: '/work', ...(titles[n] ? { title: titles[n] } : {}),
+      }]) } }], rows.map((row, n) => ({ ...observed([pane(n)]), processIdentity: { ...identity, pid: 1000 + n } }))),
+      processTableAvailable,
+    }))
+    const onTitles = vi.fn((_titles: ReadonlyMap<string, string>, _changed: ReadonlySet<string>): void | Promise<void> => {})
+    const reconciler = new TerminalAgentReconciler({
+      current: () => rows, backends: [], backendOrder: ['tmux'], probe: scan, onDiscovered: vi.fn(), onObserved: vi.fn(),
+      onUnchanged: () => true, onDormant: vi.fn(), onRemoved: vi.fn(), onTitles, ...over,
+    } as Deps)
+    return { rows, titles, scan, onTitles, reconciler, table: (available: boolean) => { processTableAvailable = available } }
+  }
+  const told = (onTitles: ReturnType<typeof titled>['onTitles']) => {
+    const [titles, changed] = onTitles.mock.lastCall!
+    return { titles: Object.fromEntries(titles), changed: [...changed].sort() }
+  }
+
+  it('a pass where no raw title changed works out no title', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    expect(run.onTitles).toHaveBeenCalledOnce()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the login test', [route(1)]: 'Write the docs' }, changed: [route(0), route(1)] })
+    await run.reconciler.trigger()
+    expect(run.onTitles).toHaveBeenCalledTimes(2)
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the login test', [route(1)]: 'Write the docs' }, changed: [] })
+  })
+
+  it('a title that changed, or a pane given to another agent or session, is told as changed', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    run.titles[0] = 'Fix the logout test'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(0)])
+    // A title the engine took off is a change too.
+    run.titles[1] = undefined
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the logout test' }, changed: [route(1)] })
+    // `/clear`: another session in the same pane, whose title is still the one before.
+    run.titles[1] = 'Write the docs'
+    await run.reconciler.trigger()
+    run.rows[0]!.sessionId = 'session-2'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(0)])
+    // The pane given to another agent.
+    run.rows[1]!.agentId = 'agent-2'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(1)])
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([])
+  })
+
+  it('tells none from a pass that did not look, and the next that looks tells what changed since the last told', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    run.titles[0] = 'Fix the logout test'
+    run.table(false)
+    await run.reconciler.trigger()
+    expect(run.onTitles).toHaveBeenCalledOnce()
+    run.table(true)
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(0)])
+  })
+
+  it('a telling that failed is told again: the next pass has the same panes changed', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const run = titled()
+      run.onTitles.mockRejectedValueOnce(Object.assign(new Error('/Users/someone/.codex/session_index.jsonl'), { code: 'EACCES' }))
+      expect(await run.reconciler.trigger()).toBe(true)
+      expect(run.reconciler.passes).toBe(1)
+      // By its kind alone: the message may quote a path.
+      expect(error).toHaveBeenCalledExactlyOnceWith('[terminal-title] sync failed · EACCES')
+      await run.reconciler.trigger()
+      expect(told(run.onTitles).changed).toEqual([route(0), route(1)])
+      await run.reconciler.trigger()
+      expect(told(run.onTitles).changed).toEqual([])
+    } finally { error.mockRestore() }
+  })
+
+  // A pane no agent has yet (a terminal opened a moment ago) is told too, as no one's; a backend that did not answer lists
+  // nothing to tell.
+  it('tells a pane no agent has, and nothing of a backend that did not answer', async () => {
+    const run = titled()
+    const other: TerminalRuntimeRef = { backend: 'ptyhost', instance: 'p1', paneId: '%1' }
+    let answered = true
+    run.scan.mockImplementation(async () => probe([
+      { instanceId: 'tmux:default', result: { state: 'available', roots: [{ runtime: pane(5), rootPid: 5, cwd: '/work', title: 'Shell' }] } },
+      { instanceId: 'ptyhost:p1', result: answered
+        ? { state: 'available', roots: [{ runtime: other, rootPid: 6, cwd: '/work', title: 'Elsewhere' }] }
+        : { state: 'unavailable', reason: 'closed' } },
+    ]))
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(5)]: 'Shell', [terminalRouteKey(other)]: 'Elsewhere' },
+      changed: [route(5), terminalRouteKey(other)].sort() })
+    answered = false
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(5)]: 'Shell' }, changed: [] })
+  })
+
+  // A Windows guest's own host (lib/windows/guestHostBackend.ts) is routed by the coordinator but never discovered: its
+  // panes' titles were read only by the 5 s title timer, which the pass replaced. Each pass reads them as its own are,
+  // and a guest pane is never an agent the pass finds.
+  it('reads a guest host\'s titles each pass, and finds no agent on it', async () => {
+    const guestPane: TerminalRuntimeRef = { backend: 'ptyhost', instance: 'guest-1', paneId: '%7' }
+    const guestRoute = terminalRouteKey(guestPane)
+    let guestTitle: string | undefined = 'Plan the release'
+    let guestAnswer: 'available' | 'unavailable' | 'throws' = 'available'
+    const inventory = vi.fn(async () => {
+      if (guestAnswer === 'throws') throw new Error('pipe closed')
+      return guestAnswer === 'available'
+        ? { state: 'available' as const, roots: [{ runtime: guestPane, rootPid: 77, cwd: 'C:\\work', ...(guestTitle ? { title: guestTitle } : {}) }] }
+        : { state: 'unavailable' as const, reason: 'closed' }
+    })
+    const guestHost = { name: 'ptyhost', instanceId: 'ptyhost:guest-1', inventory } as unknown as TerminalBackend
+    const onDiscovered = vi.fn()
+    // The guest's agent is a row, as guestCreate registers it; the probe lists only the two agents in the daemon's panes.
+    const guestRow: RegisteredSession = { ...session([guestPane]), agentId: 'agent-guest', sessionId: 'session-guest' }
+    const run = titled({ titleHosts: () => [guestHost], onDiscovered, current: () => [...run.rows, guestRow] })
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).titles[guestRoute]).toBe('Plan the release')
+    expect(told(run.onTitles).changed).toContain(guestRoute)
+    guestTitle = 'Ship the release'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({
+      titles: { [route(0)]: 'Fix the login test', [route(1)]: 'Write the docs', [guestRoute]: 'Ship the release' },
+      changed: [guestRoute],
+    })
+    // Read as a title alone: the pass's probe never lists the guest's host, nor finds an agent on its pane.
+    expect(onDiscovered).not.toHaveBeenCalled()
+    // A guest host that cannot answer, or throws, tells nothing of its panes and fails no pass.
+    guestAnswer = 'unavailable'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).titles[guestRoute]).toBeUndefined()
+    guestAnswer = 'throws'
+    expect(await run.reconciler.trigger()).toBe(true)
+    expect(told(run.onTitles).titles[guestRoute]).toBeUndefined()
+    guestAnswer = 'available'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([guestRoute])
+  })
+
+  // What a pass tells is kept only for the panes it listed: a pane gone and back (its server restarted, its id reused)
+  // is told as changed.
+  it('forgets a pane gone from the listing: back, it is told as changed', async () => {
+    const run = titled()
+    await run.reconciler.trigger()
+    run.titles[1] = null
+    await run.reconciler.trigger()
+    expect(told(run.onTitles)).toEqual({ titles: { [route(0)]: 'Fix the login test' }, changed: [] })
+    run.titles[1] = 'Write the docs'
+    await run.reconciler.trigger()
+    expect(told(run.onTitles).changed).toEqual([route(1)])
   })
 })

@@ -278,11 +278,11 @@ describe('laneAsks', () => {
     const ask = laneAsks(lane({ ok: false, error: 'NOT_ALLOWED' }))
     const logs: string[] = []
     const posts = new NoticePosts({
-      hosts: () => [{ machineId: B, name: 'Studio' }], ask, open: () => [], self: () => SELF, now: () => 0,
+      hosts: () => [{ machineId: B, name: 'Studio' }], noDial: () => {}, ask, open: () => [], self: () => SELF, now: () => 0,
       setTimer: (ms, run) => { const timer = setTimeout(run, ms); return { cancel: () => clearTimeout(timer) } },
       log: (line) => { logs.push(line) },
     })
-    expect(await posts.post(card())).toEqual({ taken: false, limited: false, missed: ['Studio'], stale: false })
+    expect(await posts.post(card())).toEqual({ taken: false, limited: false, missed: ['Studio'] })
     const syncs = new NoticeSyncs({
       machines: () => [{ machineId: B, name: 'Studio' }], dialHere: () => true, held: () => [],
       ask: (machineId, payload, timeoutMs) => ask(machineId, 'notice_post', payload, timeoutMs),

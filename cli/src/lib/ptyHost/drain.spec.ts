@@ -377,7 +377,6 @@ describe.runIf(PTY_PROTOCOL >= 2)('a drain backend', () => {
     expect(replaced).toHaveBeenCalledTimes(1)
     expect(await backend.prepare({ ownedPanes: new Map() })).toEqual({ state: 'ready' })
     expect(await backend.inventory()).toEqual({ state: 'available', roots: [] })
-    expect(await backend.titles()).toEqual({ state: 'succeeded', value: new Map() })
     expect(await backend.rootProcess(OLD_PANE)).toBe('missing')
     expect(await backend.validate(OLD_PANE, { engine: 'claude' })).toMatchObject({ state: 'gone' })
     expect(await backend.paneState(OLD_PANE)).toBe('gone')

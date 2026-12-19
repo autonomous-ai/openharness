@@ -125,7 +125,8 @@ export const CODEX_SCREENS: readonly Screen[] = [
   {
     id: 'workspace-owner-nudge',
     since: '0.174.0',
-    sources: ['select:chatwidget/rate_limits.rs'],
+    // actionable_banner.rs draws the nudge as a picker (its From<ActionableBanner> for SelectionViewParams).
+    sources: ['select:chatwidget/rate_limits.rs', 'select:bottom_pane/actionable_banner.rs'],
     outcome: {
       read: 'permission',
       // It needs a real business workspace out of credits.
@@ -166,6 +167,91 @@ export const CODEX_SCREENS: readonly Screen[] = [
     since: '0.174.0',
     sources: ['view:McpServerElicitationOverlay'],
     outcome: { read: 'question', captures: [...sized('mcp-tool-approval'), ...sized('mcp-elicitation')] },
+  },
+  // First seen in 0.174.0, left by #5623 (#5653).
+  {
+    id: 'plan-implementation',
+    since: '0.174.0',
+    sources: ['select:chatwidget/plan_implementation.rs'],
+    outcome: { read: 'permission', captures: sized('plan-implementation') },
+  },
+  {
+    id: 'safety-recourse',
+    since: '0.174.0',
+    // app/safety_recourse.rs draws nothing: it sends the picker chatwidget/safety_recourse.rs builds.
+    sources: ['select:chatwidget/safety_recourse.rs'],
+    outcome: {
+      read: 'safety',
+      // The Daybreak row needs an eligible account.
+      fromSource: 'codex-rs/tui/src/chatwidget/safety_recourse.rs',
+      captures: [...sized('safety-recourse'), fromSource('safety-recourse-daybreak')],
+    },
+  },
+  {
+    id: 'misalignment',
+    since: '0.174.0',
+    // app/misalignment_policy.rs opens only what the person opens from the stop (open_misalignment_review: its
+    // confirmation and the `What we detected` pager), no wait; the stop is the picker chatwidget/misalignment_policy.rs
+    // builds.
+    sources: ['select:chatwidget/misalignment_policy.rs'],
+    outcome: { read: 'safety', captures: [...sized('misalignment-stopped'), ...sized('misalignment-paused')] },
+  },
+  {
+    id: 'luna-reserve-model-picker',
+    since: '0.174.0',
+    sources: ['select:chatwidget/luna_reserve_model.rs'],
+    outcome: { notAWait: "`/model`'s picker while on Luna Reserve, which the person opens" },
+  },
+  {
+    id: 'permission-discovery',
+    since: '0.174.0',
+    sources: ['select:chatwidget/permission_discovery.rs'],
+    outcome: {
+      notAWait:
+        "`/permissions`' menu on a remote workspace, which the person opens; `permission_discovery.rs` draws " +
+        'nothing of its own',
+    },
+  },
+  {
+    id: 'luna-reserve-upsell',
+    since: '0.174.0',
+    sources: ['select:bottom_pane/actionable_banner.rs'],
+    outcome: {
+      notAWait:
+        'the Luna Reserve and usage-limit upsell (`chatwidget/backend_banners.rs`): the usage-limit stop it comes ' +
+        'with rings as a quota stop, on Luna Reserve the work goes on, and its rows buy credits or upgrade, so none ' +
+        'is offered (`engines/codex/screen.ts`)',
+    },
+  },
+  {
+    id: 'welcome',
+    since: '0.174.0',
+    sources: ['loop:onboarding/welcome.rs'],
+    outcome: {
+      notAWait:
+        'the header over sign-in, which reads as `sign_in` (`sign-in-0.178.0-*` show it); it never waits on its own',
+    },
+  },
+  {
+    id: 'sign-in-gateway',
+    since: '0.174.0',
+    sources: ['select:onboarding/gateway.rs'],
+    outcome: { notAWait: "sign-in's sub-steps, which the person enters from its `Sign in another way`" },
+  },
+  {
+    id: 'startup-draft',
+    since: '0.174.0',
+    sources: ['loop:startup_draft.rs'],
+    outcome: { notAWait: 'the composer Codex draws while it starts, under every 0.178.0 launch capture' },
+  },
+  {
+    id: 'backend-selection',
+    since: '0.174.0',
+    sources: ['loop:app/backend_selection.rs'],
+    outcome: {
+      notAWait:
+        'a new chat on another backend, which the person starts; Harness runs one local backend (`--no-daemon`)',
+    },
   },
   {
     id: 'resume-and-fork',

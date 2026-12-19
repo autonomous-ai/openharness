@@ -25,7 +25,7 @@ function setup(isolated = true) {
   })
   const profiles = createRuntimeProfiles({ local, handles: engine => isolated && engine === 'codex',
     resolve: value => [session.agentId, session.sessionId].includes(value) ? session : undefined,
-    transport: { read, connected: vi.fn(), disconnected: vi.fn() } })
+    transport: { read, connected: vi.fn(), disconnected: vi.fn() }, saveVersion: vi.fn() })
   active.push(profiles)
   return { session, target: { ...target, id }, local, read, profiles }
 }

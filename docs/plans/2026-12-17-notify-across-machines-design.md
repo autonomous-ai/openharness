@@ -115,10 +115,13 @@ old backend leaves `notify` answering `no dial` at once.
 
 - **The dial host wakes B** (the leader, Q1 (c)). A's devices send each linked machine of the account a
   `notice_post` of kind `sync` (the first of the PM's three entries; no fourth) when a dial attaches on A, and when a
-  linked machine comes online on A's live list (`machines_status`), at most once a minute a machine. The sync names
-  the card ids A holds from that machine (none at a fresh attach). B's core starts B's devices on demand to route it
-  (`core/serviceLinks.ts:119`, up to 20 s), and B's handler answers **ok**: B's open cards that A does not hold, as a
-  `restored` post (no ring), and the ids A holds that B no longer holds, which A closes with no ring. So the wake is a
+  linked machine comes online on A's live list (`machines_status`). A dial back on A is told at once, at most three syncs
+  a minute a machine however sent; a coming online, at most one a minute. What is past either goes once a minute has
+  passed since the last. The sync is A's own word that it has a dial, so B takes it with no list read, as it takes
+  A's answer to a post that it has none. The sync names the card ids A holds from that machine (none at a fresh attach).
+  B's core starts B's devices on demand to route it (`core/serviceLinks.ts:119`, up to 20 s), and B's handler answers
+  **ok**: B's open cards that A does not hold, as a `restored` post (no ring), and the ids A holds that B no longer
+  holds, which A closes with no ring. So the wake is a
   request B answers, never a refusal; a dial host restarted by an update, or a dial plugged in later, gets B's open cards
   the same way. A machine offline at the attach is synced when it comes online. A dial-less account sends and reads
   nothing new: no watch, no push, no read at start.
@@ -214,8 +217,8 @@ old backend leaves `notify` answering `no dial` at once.
 - **Two PRs** (the leader, Q7): Part A, the backend, merges and deploys first, on Ken's word through the PM. Part B,
   the CLI, works against the old backend as `no dial`.
 - **An old backend**: no `dial` flag, no `dials` read, no `lane=send`. A dial host's sync still wakes B over the
-  commander it already holds, but B sees no machine with `dial: true`, so B holds no lane and posts nothing; `notify`
-  answers `no dial` at once, as today. No hang, no retry loop.
+  commander it already holds, and is A's word that it has a dial, so B holds its lane and posts to A until B next reads
+  its list, whose rows say no dial; then `notify` answers `no dial` at once. No hang, no retry loop.
 - **An old CLI on a dial host**: it does not know `notice_post` (its core answers `UNSUPPORTED`). B counts that machine
   as not taken and names it; it never waits past 3 s.
 - **An old CLI on B**: unchanged; its notices stay local.

@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createRuntimeProfiles, type RuntimeProfilesDeps } from '../core/engines/runtimeProfiles.js'
 import { runtime as claudeRuntime } from '../engines/claude/runtimeProfile.js'
 import { RuntimeProfileState } from './runtimeProfileState.js'
 import { engineNow, loadEngine } from '../engines/inProcess.js'
@@ -90,4 +91,31 @@ it('drops an optional config refresh queued by a row replaced before the refresh
   expect(config).not.toHaveBeenCalled()
   expect(loadEngine).not.toHaveBeenCalled()
   profiles.forget(old.sessionId)
+})
+
+// A pass saved every row it saw until #5674, and that was what stored a version written on one.
+it.each(['inline', 'worker'] as const)('a version read %s is in the saved registry with no pass and no other save', async where => {
+  root = mkdtempSync(join(tmpdir(), 'profile-registry-'))
+  vi.stubEnv('ADAPTER_DATA_DIR', root)
+  vi.stubEnv('CLAUDE_PROJECTS_DIR', root)
+  vi.resetModules()
+  const { registry } = await import('./registry.js')
+  registry.load()
+  const opened = await registry.openProcessAgent({ engine: 'claude', tmuxPane: '%83', cwd: root,
+    processIdentity: { pid: 7003, executable: 'claude', startMarker: 'fixture' } })
+  const row = registry.byAgent(opened!.entry.agentId)!
+  row.sessionId = 'bound-session'
+  await registry.flush()
+  const saved = () => (JSON.parse(readFileSync(join(root!, 'registry.json'), 'utf8')) as Array<{ cliVersion: string | null }>)[0]!.cliVersion
+  expect(saved()).toBeNull()
+  // As core/main.ts composes it.
+  const profiles = createRuntimeProfiles({ local: new RuntimeProfileState(() => claudeRuntime, id => registry.resolve(id)),
+    handles: () => where === 'worker', resolve: id => registry.resolve(id), saveVersion: () => registry.saveVersion(),
+    transport: { read: async (_engine, context) => ({ state: context.state, cliVersion: '2.1.300', control: null, selectedModel: null,
+      supportsControl: true }), connected: () => {}, disconnected: () => {} } } as RuntimeProfilesDeps)
+  if (where === 'worker') await profiles.ingestPane(row, 'a pane')
+  else profiles.ingest(row, JSON.stringify({ type: 'assistant', version: '2.1.300' }))
+  await vi.waitFor(() => expect(saved()).toBe('2.1.300'))
+  profiles.stop()
+  await registry.flush({ exiting: true })
 })

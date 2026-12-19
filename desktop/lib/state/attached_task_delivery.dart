@@ -139,6 +139,38 @@ Future<String?> deliverAttachedTask(
       : 'The files are attached, but the task was not sent.';
 }
 
+/// Hands [files], then [task], to the agent a New Harness started, detached
+/// from its form, which may already be gone: [report] is told of a problem.
+void handOverFiles(
+  AppNotifier app, {
+  required String machineId,
+  required String agentId,
+  required List<HarnessAttachment> files,
+  required String task,
+  required void Function(String message)? report,
+}) {
+  if (files.isEmpty) return;
+  unawaited(
+    deliverAttachedTask(
+      app,
+      machineId: machineId,
+      agentId: agentId,
+      files: files,
+      task: task,
+    ).then((problem) {
+      if (problem != null) report?.call(problem);
+    }),
+  );
+}
+
+/// What a form says of files for a machine that cannot take them.
+String cannotAttachFiles(String machine) =>
+    'Update Harness CLI on $machine to attach files, or remove them.';
+
+/// What is said when a start named no agent to hand the files to.
+const kStartedWithoutFiles =
+    'The harness started without its files. Attach them in its pane.';
+
 /// A guest of a write-shared harness drives [agentId]'s terminal, which the
 /// wait never takes from them: its end says so, not a failure to open that
 /// would send the person looking for a fault.

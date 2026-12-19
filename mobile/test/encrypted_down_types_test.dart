@@ -140,4 +140,12 @@ void main() {
     }
     expect(sent.difference(encryptedDownTypes), isEmpty);
   });
+
+  test('a clone is watched and cancelled sealed', () {
+    // Listed before the phone's progress screen sends them (#5664), so its
+    // first send is not refused E2EE_REQUIRED.
+    const clone = {'project_clone_watch', 'project_clone_cancel'};
+    expect(machineRequests, containsAll(clone));
+    expect(encryptedDownTypes, containsAll(clone));
+  });
 }

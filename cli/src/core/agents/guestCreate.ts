@@ -32,9 +32,9 @@ export interface GuestCreateDeps {
   /** The tmux backend; null where the configuration lists no tmux. */
   tmuxBackend: () => CreateAgentPaneDeps['tmuxBackend'] | null
   /** The pane backend of a guest's own host, for a launch that must not be made by this account (Windows: the
-   *  guest's `harness-pty` host, lib/windows/guestHostBackend.ts); absent where the platform has no such host.
-   *  Resolves null when that host cannot be reached: the owner's backend is never a fallback. */
-  guestBackend?: (user: string) => Promise<(CreateAgentPaneDeps['tmuxBackend'] & GuestEngineBackend) | null>
+   *  guest's `harness-pty` host, lib/windows/guestHostBackend.ts). Asked only for a launch that names its host
+   *  (`guestHostUser`). Null when that host cannot be reached: the owner's backend is never a fallback. */
+  guestBackend: (user: string) => Promise<(CreateAgentPaneDeps['tmuxBackend'] & GuestEngineBackend) | null>
     | (CreateAgentPaneDeps['tmuxBackend'] & GuestEngineBackend) | null
   /** Makes sure the guest's engine is installed for its account first (Windows: lib/windows/guestEngine.ts); a seam
    *  for tests. Only called for a launch on a guest's own host. */
@@ -108,7 +108,7 @@ export function createGuestCreate(deps: GuestCreateDeps) {
     let argv = launch.argv
     const hostUser = launch.guestHostUser
     if (hostUser) {
-      const host = await deps.guestBackend?.(hostUser) ?? null
+      const host = await deps.guestBackend(hostUser)
       if (!host) {
         return { ok: false, error: 'GUEST_HOST_UNAVAILABLE',
           detail: 'The guest\'s own terminal host is not running on this computer. Turn sharing on again for it.' }

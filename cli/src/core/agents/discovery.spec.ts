@@ -70,6 +70,7 @@ function setup(over: Partial<DiscoveryDeps> = {}) {
     forgetSession: vi.fn(),
     announceSession: vi.fn(),
     bindObservedAgent: vi.fn(async () => {}),
+    bindDue: vi.fn(async () => false),
     syncRecapPool: vi.fn(),
     attachSession: vi.fn(async () => true),
     invalidateTerminalControl: vi.fn(),
@@ -323,6 +324,25 @@ describe('discovery', () => {
       await run.handlers.onObserved(openclaw, row({ engine: 'openclaw' }))
       expect(capture).not.toHaveBeenCalled()
       expect(run.deps.registry.updateProcessIdentity).toHaveBeenCalled()
+    })
+
+    // Typed into a pane nobody views: with a pass every 30 s, one that came before the TUI drew its footer left the pane
+    // for the next (#5674). Another `openclaw` command draws none however long it runs.
+    it('looks again soon at an `openclaw` that shows no TUI yet, for its first minute', async () => {
+      const capture = vi.fn(async () => ({ state: 'succeeded' as const, value: '$ openclaw logs --follow\n' }))
+      const run = setup({ terminals: { backendFor: vi.fn(() => ({ paneState, capture }) as unknown as TerminalBackend) } })
+      run.rows.set('a1', row({ engine: 'terminal' } as Partial<RegisteredSession>))
+      const startedAt = (ms: number) => seen({ engine: 'openclaw', args: 'openclaw', processIdentity: { pid: 42, startMarker: new Date(ms).toISOString(), executable: 'openclaw' } })
+      for (const [openclaw, answer] of [
+        [startedAt(Date.now()), 'soon'], [startedAt(Date.now() - 61_000), undefined],
+        // A start that cannot be read says nothing of its first minute.
+        [seen({ engine: 'openclaw', args: 'openclaw' }), undefined],
+      ] as const) {
+        expect(await run.handlers.onDiscovered(openclaw)).toBe(answer)
+        expect(await run.handlers.onObserved(openclaw, row({ engine: 'terminal' } as Partial<RegisteredSession>))).toBe(answer)
+      }
+      expect(run.deps.registry.openProcessAgent).not.toHaveBeenCalled()
+      expect(run.deps.registry.adoptEngine).not.toHaveBeenCalled()
     })
 
     it('never takes an `openclaw` process for OpenClaw while its screen cannot be read', async () => {
@@ -704,6 +724,111 @@ describe('discovery', () => {
       run.rows.clear()
       await run.handlers.onObserved(seen({ grid: grid('g3') } as Partial<DiscoveredTerminalAgent>), row())
       expect(run.deps.announceSession).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // A pass skips an observation that has not changed only once this says nothing is due for its row (#5674): every write
+  // onObserved makes, and everything it does beyond a look, is under a condition asked here too.
+  describe('an unchanged observation', () => {
+    /** A bound, active, ready Claude row that records everything `seen()` says. */
+    const settled = (over: Partial<RegisteredSession> = {}) => row({ processIdentity: seen().processIdentity,
+      launch: { state: 'ready' }, ...over } as Partial<RegisteredSession>)
+    const writers = ['openProcessAgent', 'adoptEngine', 'reinstateArchived', 'confirmLaunch', 'updateRuntimes', 'updateProcessIdentity',
+      'setBypassPermission', 'setPermissionMode', 'setCodexHome', 'setHermesHome', 'setLaunch', 'setActive', 'setTerminalAvailable'] as const
+    /** Its pane available, as the pass that applied it left it (registry.ts `updateRuntimes`). */
+    function over(current: RegisteredSession, deps: Partial<DiscoveryDeps> = {}) {
+      const run = setup(deps)
+      run.rows.set(current.agentId, current)
+      vi.mocked(run.deps.registry.terminalAvailable).mockReturnValue(true)
+      return run
+    }
+
+    it('is settled for a bound, active, ready Claude row whose transcript has not moved: the followers are told a look and nothing is written', async () => {
+      const current = settled()
+      const run = over(current)
+      await expect(run.handlers.onUnchanged(seen(), current)).resolves.toBe(true)
+      for (const writer of writers) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      expect(run.deps.bindDue).toHaveBeenCalledWith(current)
+      expect(run.deps.bindObservedAgent).not.toHaveBeenCalled()
+      expect(run.deps.attach).toHaveBeenCalledExactlyOnceWith(current)
+      expect(run.deps.announceSession).not.toHaveBeenCalled()
+    })
+
+    it('tells no look of a row removed while the bind was asked', async () => {
+      const current = settled()
+      const run = over(current, { bindDue: vi.fn(async () => { run.rows.delete(current.agentId); return false }) })
+      await expect(run.handlers.onUnchanged(seen(), current)).resolves.toBe(true)
+      expect(run.deps.attach).not.toHaveBeenCalled()
+    })
+
+    // One row per write onObserved makes, and per thing it does beyond a look.
+    it.each<[string, Partial<RegisteredSession>, Partial<DiscoveredTerminalAgent>?, ((run: ReturnType<typeof setup>) => void)?]>([
+      // It returns before anything while a resume is not admitted; an unready launch is confirmed (`confirmLaunch`).
+      ['a resume waits to be admitted', { externalResume: { phase: 'waiting' } as RegisteredSession['externalResume'] }],
+      ['its launch is starting', { launch: { state: 'starting' } }],
+      ['its launch failed', { launch: { state: 'failed', ...OPENCLAW_FIRST_TASK } }],
+      // Woken: attached and announced.
+      ['it is dormant', { active: false }],
+      // A terminal the engine runs in adopts it, or gives the pane back to the harness it was archived from.
+      ['it is a terminal an engine runs in', { engine: 'terminal' }],
+      // What `updateRuntimes` and `updateProcessIdentity` write: a pane moved or added, another process, its gateway and
+      // grid as its command line says them, and its pane marked available.
+      ['its panes differ', { runtimes: [{ backend: 'tmux', paneId: '%0' }, { backend: 'tmux', paneId: '%1' }] }],
+      ['its primary pane differs', { primaryRuntimeKey: 'tmux:%1' }],
+      ['its process differs', { processIdentity: { pid: 42, startMarker: 'earlier' } as RegisteredSession['processIdentity'] }],
+      ['its pane is not marked available', {}, {}, (run) => { vi.mocked(run.deps.registry.terminalAvailable).mockReturnValue(false) }],
+      ['its gateway differs', {}, { gateway: 'ori' }],
+      ['its grid moved', { grid: grid('g1') } as Partial<RegisteredSession>, { grid: grid('g2') } as Partial<DiscoveredTerminalAgent>],
+      ['its command line names no grid, where it had none recorded', {}, { grid: null }],
+      // The fill-ins: `setBypassPermission`, `setPermissionMode`, `setCodexHome`, `setHermesHome`.
+      ['its bypass flag differs', { permissionMode: 'full' }, { args: 'claude --dangerously-skip-permissions' }],
+      ['there is a permission mode to learn', {}, { args: 'claude --permission-mode plan' }],
+      ['there is a Codex home to learn', {}, { codexHome: '/codex' }],
+      ['there is a Hermes home to learn', {}, { hermesHome: '/hermes' }],
+      // The bind: a repair, a hold to revalidate, or a read due (core/agents/bind.ts `due`).
+      ['it has no session', { sessionId: '' }],
+      ['it is held', { identityHold: 'waiting for native evidence' }],
+      ['its binding is due', {}, {}, (run) => { vi.mocked(run.deps.bindDue).mockResolvedValue(true) }],
+    ])('is not settled when %s', async (_why, rowOver, seenOver = {}, arrange) => {
+      const current = settled(rowOver)
+      const run = over(current)
+      arrange?.(run)
+      await expect(run.handlers.onUnchanged(seen(seenOver), current)).resolves.toBe(false)
+      expect(run.deps.attach).not.toHaveBeenCalled()
+      for (const writer of writers) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+    })
+
+    it('onObserved writes only what differs: over a row that records the observation it looks and binds, and writes nothing', async () => {
+      const current = settled()
+      const run = over(current)
+      // The bypass is told each time: the registry writes it only when it changed (registry.ts `setBypassPermission`).
+      const writes = writers.filter(writer => writer !== 'setBypassPermission')
+      await run.handlers.onObserved(seen(), current)
+      for (const writer of writes) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+      expect(run.deps.registry.setBypassPermission).toHaveBeenCalledExactlyOnceWith('a1', false)
+      expect(run.deps.attach).toHaveBeenCalledExactlyOnceWith(current)
+      expect(run.deps.bindObservedAgent).toHaveBeenCalledWith(seen())
+      // Each differing field is written, and only it.
+      await run.handlers.onObserved(seen({ args: 'claude --permission-mode plan' }), current)
+      expect(run.deps.registry.setPermissionMode).toHaveBeenCalledExactlyOnceWith('a1', 'plan')
+      for (const writer of writes.filter(writer => writer !== 'setPermissionMode')) expect(run.deps.registry[writer], writer).not.toHaveBeenCalled()
+    })
+
+    // The next pass within the activity period, not at the backstop: a session repair still sweeping, an OpenClaw pane
+    // that waits (bind.ts).
+    it('onObserved and onDiscovered answer soon when the bind does', async () => {
+      const run = setup({ bindObservedAgent: vi.fn(async () => 'soon' as const) })
+      run.rows.set('a1', row())
+      await expect(run.handlers.onObserved(seen(), row())).resolves.toBe('soon')
+      // Woken, with and without a conversation.
+      await expect(run.handlers.onObserved(seen(), row({ active: false }))).resolves.toBe('soon')
+      run.rows.set('a1', row({ sessionId: '' }))
+      await expect(run.handlers.onObserved(seen(), row({ active: false, sessionId: '' }))).resolves.toBe('soon')
+      // Its grid moved.
+      await expect(run.handlers.onObserved(seen({ grid: grid('g2') } as Partial<DiscoveredTerminalAgent>), row())).resolves.toBe('soon')
+      vi.mocked(run.deps.registry.openProcessAgent).mockResolvedValueOnce({ entry: row({ agentId: 'new' }), isNew: true, evicted: [] } as never)
+      await expect(run.handlers.onDiscovered(seen())).resolves.toBe('soon')
+      expect(run.deps.bindObservedAgent).toHaveBeenCalledTimes(5)
     })
   })
 

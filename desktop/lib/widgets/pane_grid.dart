@@ -22,7 +22,9 @@ import 'window_chrome.dart';
 import '../browser/browser_panel.dart';
 import '../clipboard/image_bytes.dart';
 import '../core/runtime_platform.dart';
+import '../core/github_repository.dart';
 import '../core/models.dart' show AgentBrowser, ConnectionStatus;
+import '../core/project_folder.dart' show ProjectFolderRequest;
 import '../clipboard/native_clipboard.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/appearance_prefs_store.dart';
@@ -32,6 +34,7 @@ import '../shortcuts/app_shortcuts.dart' hide TerminalKey;
 import '../state/account_devices.dart' show registerRefusalSentence;
 import '../state/app_state.dart';
 import '../state/desk_sync.dart' show deskMaxArrangedTiles;
+import '../state/harness_placement.dart';
 import '../state/harness_sessions.dart' show heldLaunchDetail;
 import '../state/pane_preset.dart';
 import '../state/pane_arrangement.dart';
@@ -39,6 +42,7 @@ import '../state/pane_list.dart';
 import 'pane_fixed_width.dart';
 import 'pane_list.dart' show PaneListColumn, kPaneListWidth;
 import 'pane_name.dart';
+import '../state/clone_pane.dart';
 import '../state/terminal_pane.dart';
 import '../state/workspace_chrome.dart';
 import '../terminal/terminal_binary.dart';
@@ -46,6 +50,8 @@ import '../terminal/terminal_text.dart';
 import '../terminal/terminal_session.dart';
 import '../theme/app_theme.dart';
 import 'agent_drag.dart';
+import 'clone_pane_view.dart';
+import 'engine_identity.dart' show engineIdentity;
 import 'cloud_chat_pane.dart';
 import 'harness_join_guide_screen.dart';
 import 'link_machine_screen.dart';
@@ -2437,6 +2443,57 @@ class _PaneContent extends StatelessWidget {
   onOpenModels;
   final void Function(int paneId, PaneResizeAxis axis)? onSplitPane;
 
+  /// New Harness from a failed clone tile: Choose folder, or Retry on a start
+  /// made elsewhere or before this run. It opens on everything this window
+  /// still holds of the form it started the tile from; for any other, on the
+  /// repository and the agent alone (the desk does not carry the task), so the
+  /// person sees what will start. Once that starts it takes this tile's place;
+  /// closed without a start, the tile stays with all it had.
+  Future<void> _startAgain(
+    BuildContext context,
+    ClonePane clone,
+    String swarmId, {
+    bool chooseFolder = false,
+  }) async {
+    final failed = clone.creationId;
+    final form = clone.form?.pending == true ? clone.form : null;
+    final repository = GitHubRepository.parse(clone.repository);
+    final dsh = clone.choices['dsh'] as String?;
+    final prompt = clone.choices['prompt'];
+    final before = notifier.allPanes.toSet();
+    final result = await showNewAgentDialog(
+      context,
+      notifier,
+      clone.machineId,
+      source: 'clone_pane',
+      initialDraft: form?.draft,
+      attachments: form?.attachments,
+      initialEngine: dsh ?? clone.engine,
+      initialPrompt: prompt is String ? prompt : null,
+      initialProjectFolder: chooseFolder || repository == null
+          ? null
+          : ProjectFolderRequest.remote(repository),
+      chooseFolder: chooseFolder,
+      swarmId: swarmId,
+      // A harness's start made its tile a tab of its own: this one stays there.
+      placement: dsh == null ? null : HarnessPlacement.currentTab,
+    );
+    if (result != NewAgentDialogResult.created) return;
+    form?.drop();
+    // Not a tile that took another computer's Retry meanwhile: that start is
+    // running, and closing its tile would stop it.
+    if (pane.clone?.creationId != failed) return;
+    final tab = notifier.swarms.where((tab) => tab.id == swarmId).firstOrNull;
+    final made = tab?.panes
+        .where((each) => each.id == tab.focusedPaneId)
+        .firstOrNull;
+    await notifier.replaceClonePane(
+      pane.id,
+      before.contains(made) ? null : made,
+      swarmId,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     TerminalFontScope.watch(context);
@@ -2459,6 +2516,62 @@ class _PaneContent extends StatelessWidget {
             notifier.preparePaneSplit(axis, paneId: pane.id) != null
         ? () => onSplitPane!(pane.id, axis)
         : null;
+
+    // A start from a repository whose agent does not exist yet: the clone,
+    // its numbers and its way out, until the agent fills this same tile.
+    if (pane.clone case final clone?) {
+      final follow = notifier.cloneFollow(pane.id);
+      return Column(
+        children: [
+          _PaneHeader(
+            title: paneName(notifier, pane),
+            onClose: close,
+            activity: machine == null
+                ? null
+                : Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Text(
+                      machine.machine.displayName,
+                      overflow: TextOverflow.ellipsis,
+                      style: grid.AppType.caption(color: AppColors.muted),
+                    ),
+                  ),
+          ),
+          Divider(height: 1, color: AppColors.border),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: follow ?? notifier,
+              builder: (context, _) {
+                final failure = follow?.failure;
+                return ClonePaneView(
+                  repository: clone.repository,
+                  engineLabel: engineIdentity(clone.engine).label,
+                  progress: follow?.progress,
+                  supportsCancel: follow?.supportsCancel ?? false,
+                  onCancel: follow?.cancelling == true ? null : close,
+                  onRetry: clone.startedHere
+                      ? () => notifier.retryClonePane(pane.id)
+                      : () => unawaited(_startAgain(context, clone, swarmId)),
+                  onChooseFolder: () => unawaited(
+                    _startAgain(context, clone, swarmId, chooseFolder: true),
+                  ),
+                  failure: failure == null
+                      ? null
+                      : cloneFailureLine(
+                          code: failure.code,
+                          detail: failure.detail,
+                          accessDenied: failure.accessDenied,
+                          machine:
+                              machine?.machine.displayName ?? clone.machineId,
+                          repository: clone.repository,
+                        ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    }
 
     if (pane.sharedHarness case final grant?) {
       return SharedHarnessPanel(

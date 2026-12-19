@@ -5,14 +5,22 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import 'repository_clone.dart';
 import 'git_worktree.dart';
+import 'github_repository.dart';
+
+/// Why a project folder could not be prepared, in words for the person.
+class ProjectFolderException implements Exception {
+  const ProjectFolderException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
 
 /// A new project's name the person typed whose folder is already there. Its
 /// name is never quietly changed, so it is refused like the machine's
 /// `PROJECT_EXISTS`, with [folder] when what is there is a folder to start in
 /// — offered as "Use the existing folder", used only once they choose it.
-class ProjectExistsException extends RepositoryCloneException {
+class ProjectExistsException extends ProjectFolderException {
   const ProjectExistsException(super.message, {this.folder});
   final String? folder;
 }
@@ -210,14 +218,15 @@ class ProjectFolderRequest {
   /// names remote projects the same way (cli/src/lib/agentNames.ts).
   Future<String> prepareLocal({
     String? projectHome,
-    RepositoryClone Function()? createClone,
     String label = 'harness',
     DateTime Function()? now,
-    void Function(String alias)? onClonedVia,
   }) async {
+    // A repository is its machine's to clone, this computer's included
+    // (#5664): nothing here prepares one.
+    assert(repository == null, 'a repository start prepares no folder here');
     final home = maybeHomeDir();
     if (projectHome == null && (home == null || !p.isAbsolute(home))) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not find your home folder. Browse for a folder.',
       );
     }
@@ -235,12 +244,6 @@ class ProjectFolderRequest {
         );
       }
       await root.create(recursive: true);
-      if (repository case final repo?) {
-        final clone = createClone?.call() ?? RepositoryClone();
-        final folder = await clone.run(repo, root.path);
-        if (clone.clonedVia case final alias?) onClonedVia?.call(alias);
-        return folder;
-      }
       if (folderName case final named?) {
         // A name somebody chose is never quietly changed: an existing folder
         // is theirs to pick as an existing project, as a clone's is.
@@ -290,11 +293,11 @@ class ProjectFolderRequest {
         }
       }
     } on FileSystemException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a project folder. Browse for a folder you can edit.',
       );
     } on ProcessException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a project folder. Browse for a folder you can edit.',
       );
     }

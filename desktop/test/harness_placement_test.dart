@@ -94,6 +94,17 @@ class _Connection extends WsConn {
       return Future.value({});
     }
     final reply = Completer<Map<String, dynamic>>();
+    // A clone tile asks its status beside the create (#5664): held, as here
+    // the create's own answer says how it went.
+    if (type == 'agent_create_status' &&
+        requests.any(
+          (asked) =>
+              asked.type == 'agent_create' &&
+              asked.payload['creationId'] == payload['creationId'] &&
+              !asked.reply.isCompleted,
+        )) {
+      return reply.future;
+    }
     requests.add((type: type, payload: payload, reply: reply));
     return reply.future;
   }

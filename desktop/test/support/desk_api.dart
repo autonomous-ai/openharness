@@ -6,7 +6,7 @@ import 'package:harness/core/config.dart';
 import 'package:harness/state/desk_sync.dart';
 
 /// [ops] applied as the backend applies them (`backend/src/lib/desk.ts`): in
-/// order, a `pane.add` to a tab that already holds [deskMaxPanes] panes
+/// order, a `pane.add` to a tab that already holds [deskMaxPanes] tiles
 /// changes nothing (`DESK_MAX_PANES`), and a tab keeps of its layout only
 /// what `layoutKept` keeps. Every fake desk in these tests applies ops so.
 List<DeskTab> applyBackendDeskOps(
@@ -14,10 +14,10 @@ List<DeskTab> applyBackendDeskOps(
   List<Map<String, dynamic>> ops,
 ) {
   for (final op in ops) {
+    final tab = tabs.where((t) => t.id == op['tabId']).firstOrNull;
+    // A clone is one of the tab's tiles too (#5664).
     if (op['op'] == 'pane.add' &&
-        (tabs.where((t) => t.id == op['tabId']).firstOrNull?.panes.length ??
-                0) >=
-            deskMaxPanes) {
+        (tab?.panes.length ?? 0) + (tab?.clones.length ?? 0) >= deskMaxPanes) {
       continue;
     }
     tabs = [
@@ -74,6 +74,9 @@ class DeskApi extends ApiClient {
   /// meanwhile queues behind the write that is out.
   Completer<void>? writeGate;
 
+  /// While set, a read waits for it before it answers.
+  Completer<void>? readGate;
+
   DeskTab? tab(String id) => doc.tabs.where((t) => t.id == id).firstOrNull;
 
   /// The `pane.add` ops sent for [agentId], into [tabId] when given.
@@ -93,6 +96,7 @@ class DeskApi extends ApiClient {
   @override
   Future<Map<String, dynamic>?> desk() async {
     reads++;
+    if (readGate case final gate?) await gate.future;
     if (failWith case final error?) throw error;
     return _json();
   }

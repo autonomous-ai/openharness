@@ -421,7 +421,7 @@ function boundedCandidateNames(directory: string, wanted: Set<string>, wantedKey
 }
 
 let pathLine = '[engine] PATH: every folder read'
-/** Kinds only (a folder's name is personal), and only when the line changes: a pass runs every 5 s. */
+/** Kinds only (a folder's name is personal), and only when the line changes: every discovery pass calls it. */
 function reportPathFolders(unlisted: string[], skipped: string[]): void {
   const part = (kinds: string[], state: string, then = '') => kinds.length
     ? [`${kinds.length} ${kinds.length > 1 ? 'folders' : 'folder'} ${state} (${[...new Set(kinds)].sort().join(', ')})${then}`] : []
@@ -542,6 +542,26 @@ export function agentCommandOwnershipSnapshotAsync(): Promise<AgentCommandOwners
     if (ownershipFlight === result) ownershipFlight = null
   }).catch(() => {})
   return result
+}
+
+const fingerprints = new WeakMap<AgentCommandOwnershipSnapshot, string>()
+const sortedKeys = (keys: ReadonlySet<string> | undefined) => [...keys ?? []].sort()
+
+/**
+ * Everything an engine match reads of the machine: the lookup's inputs (PATH, the engines' path overrides) and the
+ * file key of every engine command found. Discovery keeps what it learned of each process while this is unchanged
+ * (processTable.ts `createProcessFacts`); an engine updated on disk changes it, so every process is read again
+ * and still matches the new install.
+ */
+export function ownershipFingerprint(snapshot: AgentCommandOwnershipSnapshot): string {
+  let fingerprint = fingerprints.get(snapshot)
+  if (fingerprint === undefined) {
+    fingerprint = JSON.stringify([ownershipKey(),
+      ...PROCESS_ENGINES.map(engine => sortedKeys(snapshot.engineFileKeys?.get(engine))),
+      sortedKeys(snapshot.cursorFileKeys), sortedKeys(snapshot.grokFileKeys), sortedKeys(snapshot.conflictingFileKeys)])
+    fingerprints.set(snapshot, fingerprint)
+  }
+  return fingerprint
 }
 
 /** Historical name retained while callers migrate; the snapshot now covers every engine. */

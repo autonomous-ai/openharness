@@ -23,7 +23,7 @@ import '../core/fuzzy_match.dart';
 import '../core/git_worktree.dart';
 import '../core/permission_modes.dart';
 import '../core/project_folder.dart';
-import '../core/repository_clone.dart';
+import '../core/github_repository.dart';
 import '../core/ssh_hosts.dart';
 import '../core/test_run.dart';
 import '../finder/finder_availability.dart';
@@ -31,6 +31,7 @@ import '../widgets/engine_identity.dart';
 import '../widgets/resting_model_words.dart';
 import 'app_state.dart';
 import 'attached_task_delivery.dart';
+import 'clone_pane.dart' show NewHarnessStart;
 import 'harness_placement.dart';
 import 'harness_attachments.dart';
 import 'pane_arrangement.dart';
@@ -349,6 +350,23 @@ class NewHarnessDraft {
   // unresolved prompt is dismissed and then restored.
   final bool dismissalWarningShown;
   final Map<String, NewHarnessProject> projectsByMachine;
+
+  /// The person's choices and words alone, with no receipt or error, as a
+  /// start from a repository keeps them. The full form that opens on them has
+  /// no Finder: its chat's agent is chosen there.
+  NewHarnessDraft get forAnotherStart => NewHarnessDraft(
+    machineId: machineId,
+    engine: engine,
+    harnessId: isFinderEngine(harnessId) ? null : harnessId,
+    model: model,
+    advancedOpen: advancedOpen,
+    project: project,
+    task: task,
+    permissionMode: permissionMode,
+    profile: profile,
+    profileChosen: profileChosen,
+    projectsByMachine: projectsByMachine,
+  );
 
   ProjectFolderRequest? get projectFolderRequest {
     final folder = project.folder;
@@ -3802,69 +3820,6 @@ class NewHarnessController extends ChangeNotifier {
 
   static const _startingLine = 'Starting harness…';
 
-  /// A repository whose checkout is already there is used, not cloned, and the
-  /// line said Cloning for that moment anyway. Only the preparation decides,
-  /// and on another computer it says nothing until it is done, so look at the
-  /// same place first and leave the creation itself waiting on nothing.
-  Future<void> _sayWhenCloning(
-    GitHubRepository repository,
-    AgentCreationAttempt attempt,
-  ) async {
-    final free = await _cloneDestinationIsFree(repository);
-    if (!free ||
-        _disposed ||
-        !busy ||
-        !identical(attempt, _attempt) ||
-        status != _startingLine) {
-      return;
-    }
-    status = 'Cloning ${repository.slug}…';
-    notifyListeners();
-  }
-
-  /// Whether nothing is at `<projects folder>/<name>` where the harness will
-  /// run. Saying nothing about a clone is less wrong than announcing one that
-  /// is not happening, so false also covers a computer that cannot say.
-  Future<bool> _cloneDestinationIsFree(GitHubRepository repository) async {
-    final id = _machineId;
-    final home = await _ensureHome(id);
-    if (home == null) return false;
-    final root = _pathsFor(id, home).join(home, 'harnesses');
-    if (app.stateOf(id)?.isLocalMachine == true) {
-      final kind = await FileSystemEntity.type(
-        p.join(root, repository.name),
-        followLinks: false,
-      );
-      return kind == FileSystemEntityType.notFound;
-    }
-    // fs_list_dir (cli fsBrowse.ts) leaves hidden folders out: `.github` would
-    // look free whether it is there or not.
-    if (repository.name.startsWith('.')) return false;
-    // This app is not told which folder that computer's daemon uses: Harness OS
-    // keeps its projects in ~/projects (cli projectsRoot). A case-insensitive
-    // disk holds `Repo` as `repo`, so any spelling may be the same folder.
-    final name = repository.name.toLowerCase();
-    for (final folder in [root, _pathsFor(id, home).join(home, 'projects')]) {
-      final answer = await app.listRemoteFolder(id, folder);
-      // The first clone on that computer: the folder is made for it.
-      if (answer['error'] == 'NOT_FOUND') continue;
-      final entries = answer['entries'];
-      if (answer['error'] != null ||
-          entries is! List ||
-          answer['truncated'] == true) {
-        return false;
-      }
-      final listed = entries.any(
-        (entry) =>
-            entry is Map &&
-            entry['name'] is String &&
-            (entry['name'] as String).toLowerCase() == name,
-      );
-      if (listed) return false;
-    }
-    return true;
-  }
-
   /// Folders another computer has said are there though their parent's listing
   /// leaves them out: fs_list_dir (cli fsBrowse.ts) hides dot folders, so each
   /// is asked about by its own path. Not a [_listings] entry: a failed listing
@@ -4241,12 +4196,6 @@ class NewHarnessController extends ChangeNotifier {
       status = recheck ? 'Checking on the harness…' : _startingLine;
       notifyListeners();
     }
-    if (!recheck && !asGuest) {
-      // What is sent, not what is shown: a terminal takes no project.
-      if (projectFolderRequest?.repository case final repository?) {
-        unawaited(_sayWhenCloning(repository, attempt));
-      }
-    }
     if (model != null && !recheck) {
       await refreshModels();
       if (_disposed) return NewHarnessOutcome.failed;
@@ -4306,9 +4255,7 @@ class NewHarnessController extends ChangeNotifier {
         ? attachments?.files ?? const <HarnessAttachment>[]
         : const <HarnessAttachment>[];
     if (files.isNotEmpty && !canAttachFiles(app, _machineId)) {
-      return _fail(
-        'Update Harness CLI on $machineLabel to attach files, or remove them.',
-      );
+      return _fail(cannotAttachFiles(machineLabel));
     }
     final launchSetup = LaunchSetup(
       engine: base,
@@ -4319,9 +4266,43 @@ class NewHarnessController extends ChangeNotifier {
       profileMachineId: _machineId,
     );
     // Working in a picked worktree says nothing about the next harness's.
-    final launchedWorktree =
-        _recoveredWorktreePreference ??
-        (choosesBranch && !inWorktree ? worktree : null);
+    final launchedWorktree = worktreeToRemember;
+    // The choices as they are now: a clone can end long after this box.
+    final machineId = _machineId;
+    final finder = isFinder;
+    final report = attachments?.onDeliveryProblem;
+    String? started(String agentId, String? folder) {
+      handOverFiles(
+        app,
+        machineId: machineId,
+        agentId: agentId,
+        files: files,
+        task: firstMessage,
+        report: report,
+      );
+      if (finder) {
+        final problem = folder == null
+            ? 'The chat has no folder for the Finder to show.'
+            : app.openFinderBeside(machineId, agentId, folder);
+        if (problem != null) return problem;
+      }
+      // A Finder's chat is remembered as its agent; the Finder itself is not.
+      unawaited(
+        app.agentPreference.remember(
+          choice,
+          harnessId: harness,
+          setup: launchSetup,
+          worktree: launchedWorktree,
+        ),
+      );
+      return null;
+    }
+
+    final form = attempt.form = NewHarnessStart(
+      draft: draft.forAnotherStart,
+      attachments: attachments?.copy(),
+      onStarted: started,
+    );
     final failure = await app.createAgent(
       _machineId,
       engine: base,
@@ -4358,30 +4339,17 @@ class NewHarnessController extends ChangeNotifier {
       attempt: attempt,
     );
     // Before the disposed check: on an empty tab the new pane replaces this
-    // box as soon as it opens, disposing it while createAgent returns — and
-    // the files still have to follow the harness there.
-    if (failure == null && files.isNotEmpty) {
-      _deliverFiles(attempt.agentId, files, firstMessage);
-    }
-    if (failure == null && isFinder && attempt.agentId != null) {
-      final root = attempt.preparedFolder ?? folder;
-      final problem = root == null
-          ? 'The chat has no folder for the Finder to show.'
-          : app.openFinderBeside(_machineId, attempt.agentId!, root);
-      if (problem != null) return _fail('Chat started. $problem');
-    }
-    // Creation can replace an embedded form before this future returns. Save
-    // the confirmed choices even if that form has already been disposed. A
-    // Finder's chat is remembered as its agent; the Finder itself is not.
-    if (failure == null && attempt.agentId != null) {
-      unawaited(
-        app.agentPreference.remember(
-          choice,
-          harnessId: harness,
-          setup: launchSetup,
-          worktree: worktreeToRemember,
-        ),
-      );
+    // box as soon as it opens, disposing it while createAgent returns, and
+    // what follows the start still has to run.
+    if (failure == null) {
+      // Handed over: a box still open must not send them again.
+      if (files.isNotEmpty && !_disposed) attachments?.clear();
+      if (attempt.agentId case final agentId?) {
+        final problem = form.run(agentId, attempt.preparedFolder ?? folder);
+        if (problem != null) return _fail('Chat started. $problem');
+      } else if (files.isNotEmpty && attempt.form != null) {
+        report?.call(kStartedWithoutFiles);
+      }
     }
     if (_disposed) return NewHarnessOutcome.failed;
     if (failure != null) {
@@ -4443,34 +4411,6 @@ class NewHarnessController extends ChangeNotifier {
     busy = false;
     status = null;
     return NewHarnessOutcome.created;
-  }
-
-  /// Hands a created harness its files and then its task, detached from this
-  /// box, which may already be gone ([deliverAttachedTask]).
-  void _deliverFiles(
-    String? agentId,
-    List<HarnessAttachment> files,
-    String task,
-  ) {
-    final report = attachments?.onDeliveryProblem;
-    if (!_disposed) attachments?.clear();
-    if (agentId == null) {
-      report?.call(
-        'The harness started without its files. Attach them in its pane.',
-      );
-      return;
-    }
-    unawaited(
-      deliverAttachedTask(
-        app,
-        machineId: _machineId,
-        agentId: agentId,
-        files: files,
-        task: task,
-      ).then((problem) {
-        if (problem != null) report?.call(problem);
-      }),
-    );
   }
 
   NewHarnessOutcome _fail(String message) {

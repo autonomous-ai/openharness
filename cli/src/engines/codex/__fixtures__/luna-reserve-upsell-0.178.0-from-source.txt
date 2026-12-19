@@ -1,0 +1,25 @@
+  >_ OpenAI Codex (v0.178.0)
+     <tmp>/work
+
+  Tip: Use the desktop app. Run codex app to open it. It installs automatically if needed.
+
+
+› Say done.
+
+
+• Done.
+
+⚠ Heads up, you have less than 5% of your 5h limit left. Run /status for a breakdown.
+
+  Worked for 6s • 18:40
+
+
+  You’re now using Luna, a faster model for simpler tasks.
+  Add credits or upgrade to continue using the most advanced models.
+
+
+  1. Add credits
+› 2. Upgrade
+  3. Continue with Luna Reserve
+
+  Press enter to confirm or esc to continue working

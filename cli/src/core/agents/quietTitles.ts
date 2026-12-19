@@ -9,9 +9,10 @@
  *
  * An agent is in a quiet stretch from the start of a turn a quiet delivery started (core/deliveries.ts `quietStarted`) to the start
  * of its next turn (core/turns/funnel.ts), or to its end (core/main.ts `agentEnded`). A title first read in it is the quiet line's: never taken, then or later
- * (lib/registry.ts `updateTitle`, `quietTitle`). The title sync reads every 5 s, and an engine titles a prompt seconds after it, so
- * each edge waits for one more read: a title that came before the edge is judged by the stretch it came in. None is from the
- * turn that moved the edge: an engine titles a prompt with a model call, which takes longer than the read.
+ * (lib/registry.ts `updateTitle`, `quietTitle`). Each discovery pass reads the titles (core/main.ts `syncTerminalTitles`), and an
+ * engine titles a prompt seconds after it, so each edge waits for one more read, a pass that begins after it: a title that came
+ * before the edge is judged by the stretch it came in. None is from the turn that moved the edge: an engine titles a prompt with a
+ * model call, which takes longer than the read.
  */
 import { errorKind } from '../../lib/log.js'
 
@@ -19,7 +20,7 @@ import { errorKind } from '../../lib/log.js'
 export const QUIET_STRETCHES_KEPT = 1_000
 
 export interface QuietTitlesDeps {
-  /** Read every agent's engine title now, each judged by `quiet` (the title sync, core/main.ts). */
+  /** Read the engines' titles now, each judged by `quiet`: a discovery pass that begins after the call (core/main.ts). */
   read: () => Promise<void>
   log: (line: string) => void
 }

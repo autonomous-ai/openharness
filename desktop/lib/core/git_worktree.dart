@@ -9,7 +9,7 @@ import 'dart:math';
 import 'package:path/path.dart' as p;
 
 import 'program_path.dart';
-import 'repository_clone.dart';
+import 'project_folder.dart';
 
 class GitBranch {
   const GitBranch(
@@ -246,13 +246,13 @@ Future<Map<String, List<String>?>> _refreshRemoteBranches(
 }) async {
   final key = await _commonDir(source, startProcess);
   if (key == null) {
-    throw const RepositoryCloneException('Git is unavailable.');
+    throw const ProjectFolderException('Git is unavailable.');
   }
   if (_branchRefreshes[key] case final pending?) return pending;
   final refresh = () async {
     final remotes = await _git(source, ['remote'], startProcess: startProcess);
     if (remotes.code != 0) {
-      throw const RepositoryCloneException('Git is unavailable.');
+      throw const ProjectFolderException('Git is unavailable.');
     }
     final results = await Future.wait([
       for (final remote
@@ -276,7 +276,7 @@ Future<Map<String, List<String>?>> _refreshRemoteBranches(
                     ]
                   : null,
             );
-          } on RepositoryCloneException {
+          } on ProjectFolderException {
             return MapEntry<String, List<String>?>(remote, null);
           }
         }(),
@@ -342,7 +342,7 @@ Future<Map<String, dynamic>> readLocalGitProject(
           source,
           startProcess: startProcess,
         );
-      } on RepositoryCloneException {
+      } on ProjectFolderException {
         /* Keep saved choices available offline. */
       }
     }
@@ -438,7 +438,7 @@ Future<Map<String, dynamic>> readLocalGitProject(
           },
       ],
     };
-  } on RepositoryCloneException {
+  } on ProjectFolderException {
     return {'error': 'GIT_UNAVAILABLE'};
   }
 }
@@ -477,11 +477,11 @@ Future<String> prepareGitProject(
       branchRef != null && !validGitRef(branchRef) ||
       branchName != null && !plausibleBranchName(branchName) ||
       existingBranch && branchName == null) {
-    throw const RepositoryCloneException('Choose a Git project and branch.');
+    throw const ProjectFolderException('Choose a Git project and branch.');
   }
   final root = await git(['rev-parse', '--show-toplevel']);
   if (root.code != 0) {
-    throw const RepositoryCloneException('Choose a Git working folder.');
+    throw const ProjectFolderException('Choose a Git working folder.');
   }
   // A new branch for the folder itself: [branchRef] names it and does not exist.
   final creating = !worktree && branchName != null && !existingBranch;
@@ -489,7 +489,7 @@ Future<String> prepareGitProject(
   if (branchRef != null && !creating && remote == null) {
     final ref = await git(['show-ref', '--verify', '--hash', '--', branchRef]);
     if (ref.code != 0) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'That branch is no longer available. Choose another branch.',
       );
     }
@@ -524,7 +524,7 @@ Future<String> prepareGitProject(
         fetch.remote,
         fetch.refspec,
       ], timeout: const Duration(seconds: 10));
-    } on RepositoryCloneException {
+    } on ProjectFolderException {
       // Too slow: start from the last fetch.
     }
   }
@@ -545,13 +545,13 @@ Future<String> prepareGitProject(
     '$start^{commit}',
   ]);
   if (head.code != 0) {
-    throw const RepositoryCloneException(
+    throw const ProjectFolderException(
       'Worktree needs a branch with at least one commit. Turn Worktree off for an empty repository.',
     );
   }
   final prefix = await git(['rev-parse', '--show-prefix']);
   if (prefix.code != 0) {
-    throw const RepositoryCloneException('Could not read the project folder.');
+    throw const ProjectFolderException('Could not read the project folder.');
   }
   final relative = prefix.output;
   if (relative.isNotEmpty) {
@@ -561,7 +561,7 @@ Future<String> prepareGitProject(
       '${head.output}:${relative.replaceFirst(RegExp(r'/$'), '')}',
     ]);
     if (tree.code != 0 || tree.output != 'tree') {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'This folder is not in the selected branch. Choose the repository root.',
       );
     }
@@ -582,23 +582,23 @@ Future<String> prepareGitProject(
       'refs/heads/$branchName',
     ]);
     if (exists.code == 0) {
-      throw RepositoryCloneException(
+      throw ProjectFolderException(
         'A branch named $branchName already exists. Choose it instead.',
       );
     }
     final format = await git(['check-ref-format', '--branch', branchName]);
     if (format.code != 0) {
-      throw RepositoryCloneException('$branchName is not a valid branch name.');
+      throw ProjectFolderException('$branchName is not a valid branch name.');
     }
     final made = await git(['switch', '-c', branchName]);
     if (made.code != 0) {
-      throw RepositoryCloneException('Could not create $branchName here.');
+      throw ProjectFolderException('Could not create $branchName here.');
     }
     return source;
   }
   if (!worktree) {
     if (branchRef == null || !branchRef.startsWith('refs/heads/')) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Choose a local branch, or turn Worktree on.',
       );
     }
@@ -615,7 +615,7 @@ Future<String> prepareGitProject(
     }
     final status = await git(['status', '--porcelain']);
     if (status.code != 0 || status.output.isNotEmpty) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'This folder has uncommitted changes. Commit or stash them before switching branches, or turn Worktree on.',
       );
     }
@@ -625,7 +625,7 @@ Future<String> prepareGitProject(
       branchRef.substring('refs/heads/'.length),
     ], timeout: const Duration(minutes: 2));
     if (result.code != 0) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not switch branches. Commit or stash conflicting changes, or turn Worktree on.',
       );
     }
@@ -637,7 +637,7 @@ Future<String> prepareGitProject(
       : p.basename(root.output);
   final common = await _commonDir(source, startProcess);
   if (common == null) {
-    throw const RepositoryCloneException('Could not read the project folder.');
+    throw const ProjectFolderException('Could not read the project folder.');
   }
   // The repository's starts take turns: [taken] is read before the branch
   // exists, so two at once could draw the same name; Git refuses a second
@@ -663,7 +663,7 @@ Future<String> prepareGitProject(
     }
     if (existingBranch) {
       if (!taken.contains('refs/heads/$branch')) {
-        throw const RepositoryCloneException(
+        throw const ProjectFolderException(
           'That branch is no longer available. Choose another branch.',
         );
       }
@@ -672,19 +672,19 @@ Future<String> prepareGitProject(
       final now = await git(['worktree', 'list', '--porcelain']);
       final current = now.code == 0 ? _parseWorktrees(now.output) : trees;
       if (current.any((tree) => tree.ref == 'refs/heads/$branch')) {
-        throw RepositoryCloneException(
+        throw ProjectFolderException(
           '$branch is checked out in another worktree. Turn Worktree off to open it there.',
         );
       }
     } else {
       if (taken.contains('refs/heads/$branch')) {
-        throw RepositoryCloneException(
+        throw ProjectFolderException(
           'A branch named $branch already exists. Choose another name.',
         );
       }
       final format = await git(['check-ref-format', '--branch', branch]);
       if (format.code != 0) {
-        throw RepositoryCloneException('$branch is not a valid branch name.');
+        throw ProjectFolderException('$branch is not a valid branch name.');
       }
     }
     late final String destination;
@@ -715,7 +715,7 @@ Future<String> prepareGitProject(
           break;
         }
         if (_diskFullMessage(reservation.stderr.toString())) {
-          throw const RepositoryCloneException(_worktreeDiskFull);
+          throw const ProjectFolderException(_worktreeDiskFull);
         }
         if (await FileSystemEntity.type(folder, followLinks: false) ==
             FileSystemEntityType.notFound) {
@@ -724,13 +724,13 @@ Future<String> prepareGitProject(
       }
     } on FileSystemException catch (error) {
       if ([28, 69, 122].contains(error.osError?.errorCode)) {
-        throw const RepositoryCloneException(_worktreeDiskFull);
+        throw const ProjectFolderException(_worktreeDiskFull);
       }
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a worktree folder. Check folder permissions, then retry.',
       );
     } on ProcessException {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'Could not create a worktree folder. Check folder permissions, then retry.',
       );
     }
@@ -746,7 +746,7 @@ Future<String> prepareGitProject(
           !mappings.contains('refs/heads/*:refs/remotes/${remote.remote}/*')) {
         final configured = await git(['config', '--add', key, remote.refspec]);
         if (configured.code != 0) {
-          throw const RepositoryCloneException(
+          throw const ProjectFolderException(
             'Could not set up branch tracking. Check Git permissions, then retry.',
           );
         }
@@ -762,7 +762,7 @@ Future<String> prepareGitProject(
             : ['--no-track', branch, head.output],
       ]);
       if (made.code != 0) {
-        throw RepositoryCloneException(
+        throw ProjectFolderException(
           _diskFullMessage(made.errorOutput)
               ? _worktreeDiskFull
               : 'Could not create the worktree at $destination. Check Git and folder permissions, then retry.',
@@ -785,7 +785,7 @@ Future<String> prepareGitProject(
     ], timeout: const Duration(minutes: 2));
     if (result.code != 0) {
       // A partial checkout or branch stays available for recovery.
-      throw RepositoryCloneException(
+      throw ProjectFolderException(
         _diskFullMessage(result.errorOutput)
             ? _worktreeDiskFull
             : 'Could not create the worktree at $destination. Check Git and folder permissions, then retry.',
@@ -988,7 +988,7 @@ Future<void> _copyIncluded(
     return;
   } on ProcessException {
     return;
-  } on RepositoryCloneException {
+  } on ProjectFolderException {
     return;
   }
 }
@@ -1003,7 +1003,7 @@ bool _diskFullMessage(String message) => RegExp(
 
 /// Runs git in [source] the way every reader here does: a scrubbed
 /// environment, no prompts, at most 1 MiB of output, and a deadline. Throws
-/// [RepositoryCloneException] when git cannot start, overflows or times out.
+/// [ProjectFolderException] when git cannot start, overflows or times out.
 Future<({int code, String output, String errorOutput})> runLocalGit(
   String source,
   List<String> arguments, {
@@ -1046,7 +1046,7 @@ Future<({int code, String output, String errorOutput})> _git(
               includeParentEnvironment: false,
             ));
   } on ProcessException {
-    throw const RepositoryCloneException(
+    throw const ProjectFolderException(
       'Git could not start. Install Git, then retry.',
     );
   }
@@ -1090,7 +1090,7 @@ Future<({int code, String output, String errorOutput})> _git(
       errDone.future,
     ]).timeout(timeout);
     if (overflow) {
-      throw const RepositoryCloneException(
+      throw const ProjectFolderException(
         'This repository has too many branches to read.',
       );
     }
@@ -1101,7 +1101,7 @@ Future<({int code, String output, String errorOutput})> _git(
     );
   } on TimeoutException {
     process.kill(ProcessSignal.sigkill);
-    throw const RepositoryCloneException(
+    throw const ProjectFolderException(
       'Git took too long. Check this machine, then retry.',
     );
   } finally {

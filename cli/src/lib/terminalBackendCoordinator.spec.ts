@@ -23,7 +23,6 @@ function backend(instanceId: string, submit: TerminalBackend['submitText']): Ter
   return {
     name: 'tmux', instanceId, prepare: vi.fn(), capabilities: vi.fn(),
     create: vi.fn(), kill: vi.fn(), inventory: vi.fn(),
-    titles: vi.fn(async () => ({ state: 'succeeded' as const, value: new Map() })),
     validate: vi.fn(async () => ({ state: 'alive' as const })), capture: vi.fn(), typeLiteral: vi.fn(), submitText: submit,
     sendKey: vi.fn(), setTitle: vi.fn(), notify: vi.fn(),
     releaseHold: vi.fn(), paneState: vi.fn(), paneInfo: vi.fn(), rootProcess: vi.fn(),
@@ -139,18 +138,14 @@ describe('TerminalBackendCoordinator', () => {
     )).resolves.toEqual({ state: 'failed', reason: 'tmux pane is unavailable' })
   })
 
-  it('merges title snapshots and prefers the primary runtime title', async () => {
-    const tmuxBackend = backend('tmux:default', vi.fn())
-    tmuxBackend.titles = vi.fn(async () => ({ state: 'succeeded' as const, value: new Map([
-      [terminalRouteKey(tmux), 'first title'],
-      [terminalRouteKey(second), 'second title'],
-    ]) }))
-    const coordinator = new TerminalBackendCoordinator([tmuxBackend], ['tmux'])
+  it('prefers the primary runtime\'s title among those a pass read', async () => {
+    const coordinator = new TerminalBackendCoordinator([backend('tmux:default', vi.fn())], ['tmux'])
     const current = session()
     current.primaryRuntimeKey = terminalRouteKey(second)
-    const titles = await coordinator.titles()
-    expect(titles.size).toBe(2)
+    const titles = new Map([[terminalRouteKey(tmux), 'first title'], [terminalRouteKey(second), 'second title']])
     expect(coordinator.titleFor(current, titles)).toBe('second title')
+    expect(coordinator.titleFor(current, new Map([[terminalRouteKey(tmux), 'first title']]))).toBe('first title')
+    expect(coordinator.titleFor(current, new Map())).toBeUndefined()
   })
 
   it('fails over only when dispatch is proven not to have started', async () => {
@@ -318,6 +313,41 @@ describe('TerminalBackendCoordinator', () => {
     await coordinator.submitTextLease(acquired.value, 'hello', options)
     await coordinator.submitTextForLease(session(), acquired.value, 'hello', options)
     expect(submit.mock.calls.map((call) => (call as unknown[])[2])).toEqual([options, options, options])
+  })
+
+  // What Harness types can start or stop an engine in a pane nobody views: discovery looks within 5 s (#5674).
+  it('tells onWrite before each write it dispatches, and not for a read', async () => {
+    const log: string[] = []
+    const dispatched = (op: string) => vi.fn(async () => {
+      log.push(op)
+      return { state: 'succeeded' as const, dispatch: 'executed' as const }
+    })
+    const terminal = backend('tmux:default', dispatched('submit'))
+    terminal.typeLiteral = dispatched('type')
+    terminal.sendKey = dispatched('key')
+    terminal.capture = vi.fn(async () => ({ state: 'succeeded' as const, value: 'screen' }))
+    const coordinator = new TerminalBackendCoordinator([terminal], ['tmux'], { onWrite: () => log.push('told') })
+    const current = session()
+    const acquired = await coordinator.acquireLease(current)
+    if (acquired.state !== 'succeeded') throw new Error('no lease')
+
+    await coordinator.capture(current)
+    await coordinator.captureLease(acquired.value)
+    await coordinator.validateLease(acquired.value, current)
+    expect(log).toEqual([])
+
+    await coordinator.submitText(current, 'hello')
+    await coordinator.typeLiteral(current, 'hello')
+    await coordinator.sendKey(current, 'enter')
+    await coordinator.sendLegacyKey(current, 'Enter')
+    await coordinator.typeLiteralLease(acquired.value, 'hello')
+    await coordinator.submitTextLease(acquired.value, 'hello')
+    await coordinator.submitTextForLease(current, acquired.value, 'hello')
+    await coordinator.sendLegacyKeyLease(acquired.value, 'Enter')
+    expect(log).toEqual([
+      'told', 'submit', 'told', 'type', 'told', 'key', 'told', 'key',
+      'told', 'type', 'told', 'submit', 'told', 'submit', 'told', 'key',
+    ])
   })
 
   it('keeps an active lease valid when the backends are replaced by the same instance', async () => {

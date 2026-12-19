@@ -311,17 +311,20 @@ included, filters the recent projects as before.
   GitHub host**. Another computer's daemon checks its own aliases at launch.
 - A terminal takes no project, so it clones nothing: a link shows a disabled **A terminal
   can't clone**, and changing to Terminal with a clone chosen asks for a folder or an agent.
-- While it clones the line reads **Cloning owner/repo…**. A checkout of that
-  repository already in the projects folder (`~/harnesses`, or `~/projects` on Harness
-  OS, under any spelling of its name) is used, not cloned, and the line
-  stays **Starting harness…**, as it does when the computer cannot say. A clone refused
-  access tries the other transport, then up to three `~/.ssh/config` aliases
-  leading to github.com. It moves on after a refusal or a host key ssh will not
-  trust, never after a network failure or a timeout. Through an alias, the workspace
-  says **Cloned via \<alias\>** once. Refused everywhere: **No access to owner/repo on
-  \<computer\>**, with the task and choices kept. When an untrusted host key was among
-  the failures, the line names the key and `ssh -T git@github.com` instead: GitHub
-  was not asked, and that key may have changed.
+- Start closes New Harness at once, and the clone pane shows the clone
+  (desktop-design-system.md, Clone pane). Every machine clones its own, this
+  computer included. A checkout of that repository already in the projects
+  folder (`~/harnesses`, or `~/projects` on Harness OS, under any spelling of its
+  name) is used, not cloned. Before it clones, the machine probes each way in
+  (`git ls-remote`, 15 s each): the other transport after a refusal, then up to
+  three `~/.ssh/config` aliases leading to github.com. It moves on after a
+  refusal or a host key ssh will not trust, never after a network failure or a
+  timeout, and clones once, by the first way that answers. Through an alias, the
+  workspace says **Cloned via \<alias\>** once. Refused everywhere: **No access to
+  owner/repo on \<computer\>** in the pane, with Retry and Choose folder. When an
+  untrusted host key was among the failures, the line names the key and
+  `ssh -T git@github.com` instead: GitHub was not asked, and that key may have
+  changed.
 - A remote path ending in a hidden folder is asked about by its own path, because
   its parent's listing leaves it out; there it shows **Open**.
 - An alias `ssh -G` cannot read stays offered, and its launch says so; only an
@@ -371,10 +374,10 @@ not a guarantee about every possible external machine or agent failure.
 - `test/generated_project_launch_test.dart` and
   `test/new_harness_project_context_test.dart`: generated versus edited names,
   collisions, delayed replies, and machine-specific project choices.
-- `test/project_exists_test.dart` and `test/repository_clone_test.dart`: an
-  explicit name's existing folder offered and used only when chosen, on this
-  computer and another machine, and a clone reusing a checkout of the same
-  repository. `cli/src/lib/projectFolder.spec.ts` covers the daemon's side.
+- `test/project_exists_test.dart`: an explicit name's existing folder offered
+  and used only when chosen, on this computer and another machine.
+  `cli/src/lib/projectFolder.spec.ts` covers the daemon's side, a clone reusing
+  a checkout of the same repository included.
 - `integration_test/native_workspace_e2e_test.dart`: native onboarding,
   Cmd-T/Cmd-Shift-P creation, edited defaults, Store product switching for Open/Try,
   the Models menu, and terminal input immediately after starting without a

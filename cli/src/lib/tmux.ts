@@ -31,28 +31,6 @@ export function cleanPaneTitle(title: string): string | null {
   return cleaned || null
 }
 
-/** Current tmux pane titles keyed by pane id. AI CLIs update this with their live session title. */
-export function listPaneTitles(): Promise<Map<string, string>> {
-  // No server, as tmux said under a minute ago, and still no socket: no titles, without starting tmux (`noServer`).
-  if (noTmuxServerYet()) return Promise.resolve(new Map())
-  return new Promise((resolve) => {
-    run('tmux', ['list-panes', '-a', '-F', '#{pane_id}|#{pane_title}'], { timeout: 2000 }, (err, stdout, stderr) => {
-      const titles = new Map<string, string>()
-      heardFromTmux(err ? String(stderr ?? '') : null)
-      if (err) { resolve(titles); return }
-      for (const line of stdout.split('\n')) {
-        const separator = line.indexOf('|')
-        if (separator < 0) continue
-        const pane = line.slice(0, separator)
-        if (!/^%\d+$/.test(pane)) continue
-        const title = cleanPaneTitle(line.slice(separator + 1))
-        if (title) titles.set(pane, title)
-      }
-      resolve(titles)
-    })
-  })
-}
-
 /**
  * Whether tmux failed because no server is running on its socket: then it has no panes at all, which
  * is an answer, not a tmux that cannot be asked. tmux says it two ways (measured on 3.7c):

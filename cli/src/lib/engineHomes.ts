@@ -309,13 +309,18 @@ function movedHome(value: string | undefined): string | null {
  * written to `~/.codex` alone, so an agent on its own profile, or a person who moved CODEX_HOME, got
  * Codex's trust prompt in a folder Harness had just made.
  */
-export function launchCodexHome(codexHome: string | null | undefined, environment: NodeJS.ProcessEnv = launchEnvironment()): string {
+export function launchCodexHome(codexHome: string | null | undefined, environment?: NodeJS.ProcessEnv): string {
   return launchHome('CODEX_HOME', codexHome, environment)
 }
 
-/** The same, for the home any daemon setting names (an engine's launch contract declares which: engines/launches.ts). */
-export function launchHome(setting: FolderSetting, profile: string | null | undefined, environment: NodeJS.ProcessEnv = launchEnvironment()): string {
-  return profile || movedHome(environment[setting]) || env[setting]
+/**
+ * The same, for the home any daemon setting names (an engine's launch contract declares which: engines/launches.ts).
+ * With a profile it reads no environment, and without [environment] only [setting], as `launchEnvironment` has it: every
+ * Codex row's thread name asks at each discovery pass, and a copy of both environments for each was most of the title
+ * sync's cost at 128 idle harnesses (#5674).
+ */
+export function launchHome(setting: FolderSetting, profile: string | null | undefined, environment?: NodeJS.ProcessEnv): string {
+  return profile || movedHome(environment ? environment[setting] : loginShellEnvironment()[setting] ?? process.env[setting]) || env[setting]
 }
 
 /** Found by QA on a quiet machine: activity, close and Monitor looked at another server when the process's

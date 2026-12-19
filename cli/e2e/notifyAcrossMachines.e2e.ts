@@ -7,23 +7,31 @@
  * - B's `notify` rings A's dials and prints `shown <id>`; a Reply spoken on A reaches B's agent and closes the card on A,
  *   and `--done` on B closes another;
  * - B gone a minute closes its cards on A with no ring, and B back brings them again with no second ring;
- * - with no dial anywhere, or an old backend, `notify` on B answers `no dial` at once, and B holds no send-only lane;
- * - an account with no dial reads no machine list at idle, and nor does a B woken by A's sync, past the sync's one read;
+ * - with no dial anywhere, `notify` on B answers `no dial` at once; on an old backend, whose list never says a dial, A's
+ *   sync is word enough, and B's notice rings A's dial;
+ * - an account with no dial reads no machine list at idle, and nor does a B woken by A's sync;
  * - B's devices that start knowing A's dial, as after any restart, hold the lane once they reach the core, and a replug of
- *   A's dial syncs B again, both ends logging it (#5597, the real check).
+ *   A's dial syncs B again, both ends logging it (#5597, the real check);
+ * - on the real backend (harness/realBackend.ts, only with HARNESS_E2E_SERVICES_DIR), two computers that trust each other
+ *   by the account's own device key log: ✕ on A's dial clears B's card everywhere and B's agent is told nothing, `notify`
+ *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, at once inside A's
+ *   minute for a sync too. A Reply is the fake backend's alone.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import { heardClip } from '../src/cable/__fixtures__/heardClip.js'
 import { MIN_CLAUDE } from '../src/devices/claudePlugin.js'
 import { LocalClient } from './harness/client.js'
 import { until, type IsolatedDaemon } from './harness/daemon.js'
+import { Desk, untilUnplugged } from './harness/desk.js'
 import { FakeDial, type DialMessage } from './harness/fakeDial.js'
 import { fileBundle } from './harness/fileBundle.js'
 import { startFleet, type Fleet, type FleetOptions } from './harness/fleet.js'
+import { account, signIn, startRealBackend, type RealBackend } from './harness/realBackend.js'
 
 // The daemons and the commands on a build: from the sources the CLI carries no Claude Code plugin to set up.
 const bundle = fileBundle()
@@ -43,6 +51,9 @@ const SHOWN = /^shown [0-9a-f]{8}$/
  *  close may lag it: the live list's word reaches the devices, and the close the dial. */
 const LOSS_MS = 60_000
 const LOSS_LATE_MS = 15_000
+
+/** Two computers of one account, on either backend. */
+type Computers = Record<'a' | 'b', { daemon: IsolatedDaemon; machineId: string }>
 
 type Row = Record<string, unknown>
 const rowsOf = (frame: DialMessage): Row[] => (frame.items ?? []) as Row[]
@@ -134,7 +145,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     until('B\'s devices to start', () => { const pids = f.b.daemon.servicePids('devices'); return pids.length > 0 ? pids : null }, 60_000, 200)
 
   /** A Claude Code agent in a Harness pane on B, bound to its conversation, and how its shell calls the daemon. */
-  async function agentOnB(f: Fleet): Promise<{ agentId: string; sessionId: string; window: LocalClient; caller: Record<string, string>; cwd: string }> {
+  async function agentOnB(f: Computers): Promise<{ agentId: string; sessionId: string; window: LocalClient; caller: Record<string, string>; cwd: string }> {
     const window = await LocalClient.connect(f.b.daemon, { machineId: f.b.machineId })
     windows.push(window)
     const cwd = join(f.b.daemon.projectsDir, 'lives-on-b')
@@ -336,7 +347,7 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     }
   }, 300_000)
 
-  it('answers no dial at once, with no dial anywhere or an old backend', async () => {
+  it('answers no dial at once with no dial anywhere, and rings A\'s dial on an old backend by A\'s sync alone', async () => {
     // No dial anywhere: nothing to wake, so the answer is at once and B starts no devices.
     let f = await fresh({ dialOnA: false })
     const plain = outsider(f.b.daemon)
@@ -347,27 +358,24 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     expect(f.b.daemon.servicePids('devices')).toEqual([])
     expect(f.b.daemon.log()).not.toContain('asking for the devices\' process')
 
-    // An old backend: its rows say no dial, it ignores the hello's and the lane's word. A's sync still wakes B, which reads
-    // the list once for it, sees no dial, holds no lane and answers no dial at once.
+    // An old backend: its rows say no dial, it ignores the hello's and the lane's word. A's sync still wakes B, and says
+    // itself that A has a dial: B reads no list for it, holds its lane and posts there.
     f = await fresh({ backend: { oldBackend: true } })
     const { b, backend } = f
     const listed = backend.machineReads.get(b.machineId) ?? 0
     await f.dial!.greet()
     await devicesOnB(f)
     const woken = Date.now()
-    await until('B to read the list for A\'s sync', () => (backend.machineReads.get(b.machineId) ?? 0) > listed || null, 30_000, 100)
+    await until('B\'s lane to hold a session with A', () => b.daemon.log().includes(`device: e2e session ready ${f.a.machineId}`) || null, 30_000, 100)
     const old = outsider(b.daemon)
+    const since = f.dial!.messages.length
     const answered = await notify(b.daemon, old.caller, old.cwd, [LINE])
-    expect(answered, answered.err).toMatchObject({ code: 0, out: 'no dial' })
-    console.log(`[notifyAcrossMachines] old backend: notify took ${answered.ms} ms`)
-    expect(answered.ms).toBeLessThan(1_000)
-    // No loop: within the minute after the wake B reads the list once at most, and never asks for a send-only lane.
-    const reads = backend.machineReads.get(b.machineId) ?? 0
+    expect(answered, answered.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
+    await f.dial!.next((m) => m.t === 'question' && JSON.stringify(m).includes(LINE), 30_000, 'B\'s card on A', since)
+    // No loop: within the minute after the wake B reads no list and asks for its lane once.
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, 60_000 - (Date.now() - woken))))
-    expect(backend.machineReads.get(b.machineId) ?? 0).toBe(reads)
-    expect(reads - listed).toBe(1)
-    expect(backend.sendLaneAsks.get(b.machineId) ?? 0).toBe(0)
-    expect(backend.lanes(b.machineId)).toEqual([])
+    expect(backend.machineReads.get(b.machineId) ?? 0).toBe(listed)
+    expect(backend.sendLaneAsks.get(b.machineId) ?? 0).toBe(1)
   }, 300_000)
 
   it('reads nothing new on a dial-less account, and nothing at idle on a woken B', async () => {
@@ -382,14 +390,140 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
     expect(f.backend.devicesOpen()).toBe(0)
     for (const machine of [f.a, f.b]) expect(machine.daemon.servicePids('devices')).toEqual([])
 
-    // A's dial: B is woken by A's sync and reads the list once for it, then nothing for two minutes.
+    // A's dial: B is woken by A's sync, and reads no list for it nor for two minutes after.
     f = await fresh()
     const listed = f.backend.machineReads.get(f.b.machineId) ?? 0
     await attached(f)
-    await until('B to read the list for A\'s sync', () => (f.backend.machineReads.get(f.b.machineId) ?? 0) > listed || null, 30_000, 100)
-    const woken = f.backend.machineReads.get(f.b.machineId)!
-    expect(woken - listed).toBe(1)
     await new Promise((resolve) => setTimeout(resolve, IDLE_MS))
-    expect(f.backend.machineReads.get(f.b.machineId)).toBe(woken)
+    expect(f.backend.machineReads.get(f.b.machineId) ?? 0).toBe(listed)
   }, 420_000)
+
+  describe.skipIf(!process.env.HARNESS_E2E_SERVICES_DIR)('on the real backend', () => {
+    const who = account('notices')
+    const SERIAL = 'E2E-DIAL'
+    let backend: RealBackend | undefined
+    let folder = ''
+    let desk: Desk
+    beforeAll(async () => {
+      folder = mkdtempSync(join(tmpdir(), 'harness-notices-desk-'))
+      desk = new Desk(join(folder, 'dials.json'))
+      writeFileSync(desk.file, '[]')
+      backend = await startRealBackend([who], () => {})
+    }, 180_000)
+    afterAll(async () => {
+      await desk.close()
+      await backend?.stop()
+      rmSync(folder, { recursive: true, force: true })
+    })
+
+    /** A pins and trusts B's key and B A's, each read from the account's device key log: nothing here writes either file. */
+    const trusting = ({ a, b }: Computers): Promise<unknown> => until('each computer to trust the other by the device key log', () => {
+      const names = (d: IsolatedDaemon, file: string, machineId: string): boolean => {
+        const path = join(d.dataDir, 'e2e', file)
+        return existsSync(path) && (JSON.parse(readFileSync(path, 'utf8')) as Array<{ machineId?: string }>).some((each) => each.machineId === machineId)
+      }
+      return ['machinePeers.json', 'paired.json'].every((file) => names(a.daemon, file, b.machineId) && names(b.daemon, file, a.machineId)) || null
+    }, 90_000, 200)
+    /** Until the backend's list of the account's machines says whether A has a dial. */
+    const backendSays = (machineId: string, dial: boolean): Promise<unknown> => until(`the backend to say ${dial ? 'a' : 'no'} dial on A`, async () => {
+      const { body } = await backend!.api(who, '/api/machines')
+      const rows = (body.machines ?? body.data.machines) as Array<{ machineId: string; dial?: boolean }>
+      return (rows.find((each) => each.machineId === machineId)!.dial === true) === dial || null
+    }, 30_000, 100)
+
+    it('clears B\'s card by ✕ on A\'s dial, answers no dial once it is unplugged, and rings it again, once, when it is back', async () => {
+      const A = await signIn(backend!, who, { CABLE_DISABLE: 'false', HARNESSD_TEST_DIAL_PORT: desk.file })
+      const B = await signIn(backend!, who)
+      windows.push(A.client, B.client)
+      const both: Computers = { a: A, b: B }
+      let dial: FakeDial | undefined
+      onTestFailed(() => {
+        for (const [name, { daemon }] of [['A', A], ['B', B]] as const) console.log(`---- daemon ${name} log\n${daemon.log().split('\n').slice(-200).join('\n')}`)
+        console.log(`---- backend log\n${readFileSync(backend!.logPath, 'utf8').split('\n').slice(-100).join('\n')}`)
+        console.log(`---- the dial heard\n${dial?.messages.map((m) => m.t).join(' ')}`)
+        for (const m of dial?.messages.filter((m) => m.t === 'needs') ?? []) console.log(JSON.stringify(m))
+      })
+      await trusting(both)
+      for (const { daemon } of [A, B]) await listMachines(daemon)
+      dial = await desk.plug(SERIAL, 'e2:e0:00:00:00:01', NEEDS_DIAL.capabilities)
+      await dial.next((m) => m.t === 'agents.end', 60_000, 'its first list')
+      await backendSays(A.machineId, true)
+      await until('B\'s lane to hold a session with A', () => B.daemon.log().includes(`device: e2e session ready ${A.machineId}`) || null, 60_000, 200)
+      const { agentId, window, caller, cwd } = await agentOnB(both)
+
+      // ✕ on the row of B's card: gone from A's dial at once, closed on B, and its agent told nothing.
+      const told = window.frames.length
+      const shown = await notify(B.daemon, caller, cwd, [LINE, '--waiting'])
+      expect(shown, shown.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
+      const row = await needsRow(dial, (each) => each.text === waiting(LINE), 'the card from B as a row')
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), kind: 'card', ring: true })
+      const open = async (): Promise<string> => {
+        const list = await notify(B.daemon, caller, cwd, ['--list'])
+        expect(list.code, list.err).toBe(0)
+        return list.out
+      }
+      expect(await open()).toContain(shown.out.slice('shown '.length))
+      const pressed = dial.messages.length
+      dial.send({ t: 'needs.ignore', id: row.id })
+      await dial.next((m) => m.t === 'needs' && !rowsOf(m).some((each) => each.id === row.id), 30_000, 'the row gone on A', pressed)
+      await until('B\'s list of its open cards to be empty', async () => await open() === '' || null, 30_000, 200)
+      // The person's own next words are the barrier: they start the agent's first turn since its card.
+      await window.turn(agentId, 'carry on')
+      expect(window.frames.slice(told).filter((frame) => frame.type === 'turn_started' && frame.agentId === agentId)
+        .map((frame) => frame.payload?.userMessage)).toEqual(['carry on'])
+
+      // A's dial unplugged: B is told `no dial`, and at once.
+      const plain = outsider(B.daemon)
+      // Attached longer than B's list is fresh (45 s) and A's minute for a sync, as a person's dial is.
+      await new Promise((resolve) => setTimeout(resolve, 61_000))
+      await desk.unplug(SERIAL)
+      await untilUnplugged(A.client, SERIAL)
+      await backendSays(A.machineId, false)
+      // Against another command asked just before, which answers at once: what is bounded is the wait for a dial, not Node's start.
+      const list = await notify(B.daemon, plain.caller, plain.cwd, ['--list'])
+      const none = await notify(B.daemon, plain.caller, plain.cwd, [AGAIN])
+      expect(none, none.err).toMatchObject({ code: 0, out: 'no dial' })
+      console.log(`[notifyAcrossMachines] A's dial unplugged, real backend: notify took ${none.ms} ms, --list ${list.ms} ms`)
+      expect(none.ms - list.ms).toBeLessThan(1_000)
+
+      // The same dial in again: A tells B, and B's notice rings it, once.
+      const synced = (): number => A.daemon.log().split('[device] notice · sync · ok').length
+      let before = synced()
+      let plugged = Date.now()
+      dial = await desk.plug(SERIAL, 'e2:e0:00:00:00:01', NEEDS_DIAL.capabilities)
+      await until('A\'s sync of B once the dial is back', () => synced() > before || null, 60_000, 100)
+      const toldAt = Date.now()
+      console.log(`[notifyAcrossMachines] A's dial back after a minute: B told in ${toldAt - plugged} ms`)
+      const again = await notify(B.daemon, plain.caller, plain.cwd, [AGAIN])
+      expect(again, again.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
+      const back = await needsRow(dial, (each) => each.text === AGAIN, 'B\'s card on the dial again')
+      // The list asked for now is the barrier: no second ring came before it.
+      const asked = dial.messages.length
+      dial.send({ t: 'agents.list' })
+      const end = await dial.next((m) => m.t === 'agents.end', 30_000, 'the list', asked)
+      await dial.next((m) => m.t === 'needs', 30_000, 'the rows after the list', dial.messages.indexOf(end))
+      expect(rowRang(dial, back.id)).toHaveLength(1)
+      expect(anyRowRang(dial, 0)).toHaveLength(1)
+
+      // Out and in again inside A's minute for B, while B read its list, as it does when a machine is renamed: A tells B
+      // at once, with no wait for the minute.
+      await desk.unplug(SERIAL)
+      await untilUnplugged(A.client, SERIAL)
+      await backendSays(A.machineId, false)
+      expect((await backend!.api(who, `/api/machines/${A.machineId}`, 'PATCH', { name: 'Studio' })).status).toBe(200)
+      await until('B\'s list to say no dial on A', () => {
+        const rows = JSON.parse(readFileSync(join(B.daemon.dataDir, 'machines.json'), 'utf8')).machines as Array<{ name: string; dial?: boolean }>
+        return rows.some((each) => each.name === 'Studio' && each.dial !== true) || null
+      }, 30_000, 100)
+      before = synced()
+      plugged = Date.now()
+      dial = await desk.plug(SERIAL, 'e2:e0:00:00:00:01', NEEDS_DIAL.capabilities)
+      await until('A\'s sync of B inside its minute', () => synced() > before || null, 90_000, 200)
+      console.log(`[notifyAcrossMachines] A's dial back inside the minute: B told in ${Date.now() - plugged} ms, ${Date.now() - toldAt} ms after the last`)
+      expect(Date.now() - toldAt).toBeLessThan(30_000)
+      const sooner = await notify(B.daemon, plain.caller, plain.cwd, [LINE])
+      expect(sooner, sooner.err).toMatchObject({ code: 0, out: expect.stringMatching(SHOWN) })
+      await needsRow(dial, (each) => each.text === LINE, 'B\'s card on the dial back inside the minute')
+    }, 300_000)
+  })
 })

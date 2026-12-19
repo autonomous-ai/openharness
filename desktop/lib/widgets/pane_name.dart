@@ -16,6 +16,8 @@ String paneName(AppNotifier app, TerminalPane pane) {
   Agent? agent(String? id) =>
       machine?.agents.where((agent) => agent.id == id).firstOrNull;
   if (pane.sharedHarness case final grant?) return grant.name;
+  // A clone tile is named after its repository until its agent starts.
+  if (pane.clone case final clone?) return clone.repository.split('/').last;
   switch (pane.kind) {
     case PaneKind.web:
       return viewerPaneName(

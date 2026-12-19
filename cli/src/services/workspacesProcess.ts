@@ -11,7 +11,7 @@
  * removed on a timer (#4166). The git work is this process's alone: a hang or a crash in it costs workspaces, and the
  * master starts them again.
  */
-import type { AgentView, CoreApi } from '../core/api.js'
+import type { AgentView, CoreApi, CorePorts, ServiceRequests } from '../core/api.js'
 import { ACCOUNT_BACKEND_OFF, CONVERSATIONS_OFF, AGENT_ACTIONS_OFF, DAEMON_UNKNOWN, DELIVERIES_OFF, emptyPorts, LANE_OFF, resolveAgent, TERMINALS_OFF } from '../core/api.js'
 import { gitProjectFolderOf } from '../lib/gitProjectFolder.js'
 import { errorKind } from '../lib/log.js'
@@ -31,7 +31,7 @@ export interface WorkspacesServiceOptions {
   /** Swapped in tests for one that does not touch the real socket or process. */
   run?: typeof runServiceProcess
   /** Swapped in tests for workspaces that touch no repository. */
-  start?: typeof startWorkspaces
+  start?: (core: CoreApi, ports: CorePorts) => ServiceRequests | void
 }
 
 const isSession = (value: unknown): value is RegisteredSession =>
@@ -132,7 +132,9 @@ export function runWorkspacesService(options: WorkspacesServiceOptions): Service
   api.usage = processCoreApi(options.dataDir, 'workspaces', {
     ask: (query, payload) => core?.query(query, payload) ?? Promise.resolve({ error: 'SERVICE_UNAVAILABLE' }),
   }).usage
-  ;(options.start ?? startWorkspaces)(publisher.scope(api), ports)
+  // A count the core cannot take now is lost: counters are measures, never state.
+  api.count = metric => { void core?.query('count', { metric }).catch(() => {}) }
+  const answers = (options.start ?? startWorkspaces)(publisher.scope(api), ports) ?? {}
   if (!ports.workspaces) throw new Error('workspaces did not start')
   const workspaces = ports.workspaces
 
@@ -142,8 +144,10 @@ export function runWorkspacesService(options: WorkspacesServiceOptions): Service
     socketPath: options.socketPath,
     machineId: options.machineId,
     token: options.token,
-    // The apps ask workspaces nothing: only the core does, for the git it runs none of (core/workspacesLink.ts).
+    // The core asks for the git it runs none of (core/workspacesLink.ts); the apps follow and stop a clone from its pane
+    // (`project_clone_watch`, `project_clone_cancel`), which workspaces' start answers.
     requests: {
+      ...answers,
       prepareFolder: (payload) => {
         const project = gitProjectFolderOf(payload.project)
         return project ? workspaces.prepareFolder(project, { cloneFallback: payload.cloneFallback === true })

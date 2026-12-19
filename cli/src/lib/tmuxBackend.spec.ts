@@ -333,6 +333,24 @@ esac
     expect(inventory.roots.map((root) => root.runtime.paneId)).toEqual(['%1', '%3', '%4'])
   })
 
+  // The pass's own listing carries each pane's title, cleaned as a name is: no second `list-panes` reads them (#5674).
+  // A kitty graphics query tmux took as a title is none (terminalTitle.ts).
+  it('inventory carries each root\'s title', async () => {
+    const calls = recordingTmux('%1|100:9|harness-claude-1|/work/a|%1|✳ Fix the login test|daemon-a\\n'
+      + '%2|101:9|harness-claude-2|/work/b|%2||daemon-a\\n'
+      + '%3|102:9|harness-claude-3|/work/c|%3|Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA|daemon-a\\n')
+    expect(await new TmuxBackend(undefined, () => 'daemon-a').inventory()).toEqual({
+      state: 'available',
+      server: '9',
+      roots: [
+        { runtime: { backend: 'tmux', paneId: '%1' }, rootPid: 100, cwd: '/work/a', title: 'Fix the login test' },
+        { runtime: { backend: 'tmux', paneId: '%2' }, rootPid: 101, cwd: '/work/b' },
+        { runtime: { backend: 'tmux', paneId: '%3' }, rootPid: 102, cwd: '/work/c' },
+      ],
+    })
+    expect(calls().filter((call) => call.startsWith('list-panes'))).toHaveLength(1)
+  })
+
   it('rejects broad tmux targets before executing a command', async () => {
     const backend = new TmuxBackend()
     expect(await backend.kill({ backend: 'tmux', paneId: '*' })).toMatchObject({ state: 'failed', dispatch: 'not_started' })

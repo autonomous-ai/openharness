@@ -19,6 +19,7 @@ function setup(over: Partial<GuestCreateDeps> & { answer?: GuestLaunch; spawn?: 
   const deps: GuestCreateDeps = {
     launch: vi.fn(async () => over.answer ?? launched),
     tmuxBackend: () => tmux as never,
+    guestBackend: () => null,
     ensureEngine: vi.fn(async () => ({ ok: true as const })),
     resolveEngine: vi.fn((_engine: string, argv: readonly string[]) => [...argv]),
     registry: { openPendingAgent: vi.fn(async () => over.register === false ? null : session) },

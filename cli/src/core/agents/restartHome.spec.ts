@@ -585,7 +585,7 @@ let server: Server | undefined
  *  [pass]: discovery's look at the pane, which a hook waits for once its own processes are read. */
 async function hookServer(engine: Engine, { agentId }: { agentId: string }, pass = async () => {}) {
   const { resolveHookAgent } = createEngineHooks({ tmuxBackend: {}, registry, syncSession: () => {},
-    agentReconciler: { triggerHint: async () => { await pass(); return true }, nudge: () => {} } })
+    agentReconciler: { triggerHint: async () => { await pass(); return true }, nudge: () => {}, activity: () => {} } })
   const bound = vi.fn(), started = await startHookServer(0, { onRegistered: bound, onSessionEnd: () => {}, resolveHookAgent }, { peerAccount: async () => true })
   server = started.server
   return {
