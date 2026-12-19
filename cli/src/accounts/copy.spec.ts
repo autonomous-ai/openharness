@@ -84,6 +84,18 @@ it('brings the transcript last, once all it names is there', async () => {
   expect(beside).toEqual(Object.fromEntries(names.map((name) => [basename(name), name])))
 })
 
+// Codex's own earlier rollouts: with one of them there and not the newest, it would go on in that one.
+it('what the transcript begins in comes after it, one at a time in the order it is given', async () => {
+  for (const path of [TRANSCRIPT, 'newest', 'older', 'oldest', 'results/1.txt']) put(home, path, `talk ${path}\n`)
+  const all = session(...['newest', 'older', 'oldest'].map((path) => file(path, { upTo: 5, after: true })), file('results/1.txt'))
+  const there: string[][] = []
+  parts.first = () => { there.push(Object.keys(tree(into)).sort()) }
+  expect(await copySession(all)).toMatchObject({ ok: true })
+  expect(parts.begun).toEqual(['1.txt', 'one.jsonl', 'newest', 'older', 'oldest'])
+  const before = (n: number): string[] => parts.begun.slice(0, n).sort()
+  expect(there).toEqual([0, 1, 2, 3, 4].map(before))
+})
+
 describe('a copy that is there already', () => {
   const ours = 'talk 1\nmode a\ntalk 2\n'
 

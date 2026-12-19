@@ -11,8 +11,9 @@ import { LOOK_MS } from './answered.js'
 import { codexFiles } from './codexFiles.js'
 import { copySession } from './copy.js'
 
-/** Each folder read, how many more names than it has the year's has, and each compressed file opened. */
-const disk = vi.hoisted(() => ({ read: [] as string[], more: 0, opened: [] as { fd: number }[] }))
+/** Each folder read, how many more names than it has the year's has, each compressed file opened, and the file whose copy has no
+ *  room. */
+const disk = vi.hoisted(() => ({ read: [] as string[], more: 0, opened: [] as { fd: number }[], full: '' }))
 vi.mock('node:fs/promises', async (real) => {
   const fs = (await import('../testing/silentDisk.js')).withSilentDisk(await real())
   const readdir = async (path: string, options: object) => {
@@ -23,6 +24,7 @@ vi.mock('node:fs/promises', async (real) => {
     return [...inside.filter((_, i) => i % 2), ...inside.filter((_, i) => !(i % 2))]
   }
   const open = async (...args: Parameters<typeof fs.open>) => {
+    if (disk.full && String(args[0]).endsWith(`${disk.full}.harness-part`)) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
     const file = await fs.open(...args)
     if (String(args[0]).endsWith('.zst')) disk.opened.push(file)
     return file
@@ -44,7 +46,7 @@ beforeEach(() => {
   home = join(root, 'Công ty của tôi', '.codex')
   into = join(root, 'tài khoản hai')
   for (const folder of [home, into]) mkdirSync(folder, { recursive: true })
-  Object.assign(disk, { read: [], more: 0, opened: [] })
+  Object.assign(disk, { read: [], more: 0, opened: [], full: '' })
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -332,6 +334,39 @@ describe('the conversation\'s subagents', () => {
     put(at(one), lines(subagent(one, ID), line('response_item', { type: 'function_call', call_id: 'c1', name: 'exec_command', arguments: '{"cmd":"ls"}' })))
     expect(await copied()).toMatchObject({ ok: true })
     expect(codexSubagentResolverFor(into)(one)).toMatchObject({ agentType: 'Scout', totalToolUseCount: 1 })
+  })
+})
+
+// Codex there goes on in the newest rollout the conversation has: with an older one and not the newest, it would be in that.
+describe('the copy of one whose earlier prompt was edited twice can stop at each file, and the next one ends it', () => {
+  const [once, twice, one] = [idOf(0x2000), idOf(0x2001), idOf(0x3000)]
+  const parent = lines(meta(PARENT), said('0'))
+  const first = lines(meta(ID, { forked_from_id: PARENT, from: [PARENT, parent] }), answered(one), said('1'))
+  const second = lines(meta(ID, { from: [ID, first] }), said('2'))
+  const own = [at(ID, DAY, twice), at(ID, DAY, once), at(ID)]
+  const edited = () => files(join(home, own[0]))
+  beforeEach(() => {
+    const texts = [lines(meta(ID, { from: [once, second] }), said('3')), second, first]
+    for (const [i, path] of own.entries()) put(path, texts[i])
+    put(at(PARENT), parent)
+    put(at(one), lines(subagent(one, ID), said('1')))
+  })
+
+  it.each([
+    ['the parent of its first, a fork', at(PARENT), []],
+    ['its subagent', at(one), []],
+    ['its rollout', own[0], []],
+    ['the one before', own[1], [own[0]]],
+    ['its first', own[2], [own[0], own[1]]],
+  ])('at %s', async (_, path, there) => {
+    disk.full = path
+    expect(await copySession(await edited())).toEqual({ ok: false, why: 'disk' })
+    const left = Object.keys(tree(into))
+    expect(left.filter((each) => each.includes(ID)).sort()).toEqual([...there].sort())
+    expect(left).not.toContain(path)
+    disk.full = ''
+    expect(await copySession(await edited())).toMatchObject({ ok: true })
+    expect(tree(into)).toEqual(tree(home))
   })
 })
 
