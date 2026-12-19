@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'account_lines.dart';
 import 'accounts_models.dart';
 
 /// One of the person's own computers. [online]: it can be asked now.
@@ -27,18 +28,20 @@ enum AccountsStatus { reading, read, failed, unsupported, away }
 /// Every change answers the error to show, or null.
 class AccountsController extends ChangeNotifier {
   AccountsController({
-    required List<AccountsComputer> Function() computers,
+    required this._computers,
     required AccountsAsk ask,
-    ValueListenable<bool>? foreground,
-  }) : _computers = computers,
-       _request = ask,
-       _foreground = foreground {
-    foreground?.addListener(_foregroundChanged);
+    this._foreground,
+    this._agentName,
+  }) : _request = ask {
+    _foreground?.addListener(_foregroundChanged);
   }
 
   final List<AccountsComputer> Function() _computers;
   final AccountsAsk _request;
   final ValueListenable<bool>? _foreground;
+
+  /// What the window calls an agent, or null for one it doesn't list.
+  final String? Function(String machineId, String agentId)? _agentName;
 
   /// Before each further try of an add whose service did not answer. It may be copying a large setup, for longer than
   /// the daemon waits for it, and the same request again answers that same account.
@@ -161,7 +164,9 @@ class AccountsController extends ChangeNotifier {
       }
       final account = answer['account'];
       final id = account is Map ? account['id'] : null;
-      if (id is! String) return (id: null, error: _errorOf(answer));
+      if (id is! String) {
+        return (id: null, error: addError(answer, engine, _nameOf(machineId)));
+      }
       if (path == null) _adding.remove((machineId, engine));
       _readAfresh(machineId);
       return (id: id, error: null);
@@ -174,7 +179,12 @@ class AccountsController extends ChangeNotifier {
     final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
     // One that is gone already is what was asked for.
     if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
-      return _errorOf(answer);
+      return removeError(
+        answer,
+        account,
+        _nameOf(machineId),
+        (id) => _agentName?.call(machineId, id),
+      );
     }
     if (machine != null && identical(machine, _machines[machineId])) {
       machine
@@ -299,7 +309,9 @@ class AccountsController extends ChangeNotifier {
     Map<String, dynamic> payload, [
     _Change Function(int asked)? shown,
   ]) async {
-    if (!_canAsk(machineId)) return _errorOf(_unreachable);
+    if (!_canAsk(machineId)) {
+      return updateError(_unreachable, _nameOf(machineId));
+    }
     final asked = ++_asked;
     final machine = _machines.putIfAbsent(machineId, _Machine.new);
     final change = shown?.call(asked);
@@ -320,14 +332,16 @@ class AccountsController extends ChangeNotifier {
       _changes.remove(change);
       _changed();
       if (answer['error'] == 'NOT_FOUND') _readAfresh(machineId);
-      return _errorOf(gone ? _unreachable : answer);
+      return updateError(gone ? _unreachable : answer, _nameOf(machineId));
     }
     change?.done = true;
     _take(machineId, machine, asked, answer);
     return null;
   }
 
-  String _errorOf(Map<String, dynamic> answer) => '${answer['error']}';
+  String _nameOf(String machineId) =>
+      computers.where((each) => each.id == machineId).firstOrNull?.name ??
+      'That computer';
 
   /// Whose each of [machineId]'s accounts is.
   Map<String, String> _keysOf(String machineId) => {

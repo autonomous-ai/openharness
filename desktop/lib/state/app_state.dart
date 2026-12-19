@@ -12250,6 +12250,11 @@ class AppNotifier extends ChangeNotifier {
     computers: () => _accountsComputers,
     ask: _askAccounts,
     foreground: foreground,
+    agentName: (machineId, agentId) =>
+        stateOf(machineId)?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull
+            ?.displayName,
   );
 
   List<AccountsComputer> get _accountsComputers {

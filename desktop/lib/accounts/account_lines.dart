@@ -1,0 +1,154 @@
+/// Every word the app says about an account (docs/plans/2026-12-18-account-switch-plan.md, "Copy, exact").
+library;
+
+import '../usage/usage_window.dart';
+import 'accounts_models.dart';
+
+const kActive = 'Active';
+const kSignIn = 'Sign in';
+const kDismiss = 'Dismiss';
+const kTryAgain = 'Try again';
+const kOtherMachines = 'Other machines';
+const kRefreshAccount = 'Refresh';
+const kNoAccountsMatch = 'No accounts match';
+
+const _systemDefault = 'System default';
+
+/// An account as its row names it. One the person gave no name, or an email as its name, also says its number: that is
+/// what agents call it.
+String accountTitle(EngineAccount account) => account.isDefault
+    ? [_systemDefault, ?account.name].join(' · ')
+    : _title(account.name, account.number);
+
+String elsewhereTitle(AccountElsewhere account) =>
+    _title(account.name, account.number);
+
+/// An account as another line names it: never by an email.
+String accountName(EngineAccount account) =>
+    account.isDefault ? _systemDefault : _name(account.name, account.number);
+
+String _title(String? name, int? number) {
+  final said = _name(name, number);
+  return name == null || name == said ? said : '$name · $said';
+}
+
+String _name(String? name, int? number) =>
+    name != null && !name.contains('@') ? name : ['Account', ?number].join(' ');
+
+/// Who is signed in there, for the account's owner alone.
+String? identityLine(EngineAccount account) {
+  final plan = account.plan;
+  final said = [
+    ?account.email,
+    ?account.organization,
+    if (plan != null) plan[0].toUpperCase() + plan.substring(1),
+  ].join(' · ');
+  return said.isEmpty ? null : said;
+}
+
+/// What is used of [account], by [usage], or why that isn't known. Null: nothing has read it yet, or not since it reset.
+String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
+  switch (account.state) {
+    case AccountState.signedOut:
+      return 'Sign in to see usage';
+    case AccountState.apiKey:
+      return 'Uses an API key';
+    case AccountState.missing:
+      return 'Missing';
+    case AccountState.unknown:
+      return "Couldn't check the sign-in";
+    case AccountState.signedIn:
+  }
+  if (isLimited(account, now)) {
+    return _resets('Limited', account.limitedUntil, now);
+  }
+  final shown = usage?.shown(now);
+  return shown == null
+      ? null
+      : _resets('${_percent(shown.usedPercent)} used', shown.resetsAt, now);
+}
+
+bool isLimited(EngineAccount account, DateTime now) =>
+    account.limitedUntil?.isAfter(now) ?? false;
+
+String _resets(String line, DateTime? at, DateTime now) {
+  final left = countdownLabel(at, now);
+  return left == null ? line : '$line · resets in $left';
+}
+
+/// Neither 0% nor 100% for what is only close to it.
+String _percent(double used) {
+  if (used > 0 && used < 1) return '<1%';
+  return '${used > 99 && used < 100 ? 99 : used.round()}%';
+}
+
+String signInOnLine(AccountElsewhere account, String computer) =>
+    'Sign in to ${_name(account.name, account.number)} on $computer';
+
+String sameAccountLine(EngineAccount other) =>
+    'Same account as ${accountName(other)}';
+
+String accountsCount(int count) => count == 1 ? '1 account' : '$count accounts';
+
+String unreachableLine(String computer) => "$computer isn't reachable.";
+
+String unreadLine(String computer) =>
+    "Couldn't read the accounts on $computer.";
+
+/// Why an account was not added. [answer]: the refusal.
+String addError(
+  Map<String, dynamic> answer,
+  AccountEngine engine,
+  String computer,
+) => switch (answer['error']) {
+  'NOT_FOUND' => "That isn't a folder.",
+  'INVALID_PATH' => "Harness can't use that folder.",
+  'TOO_MANY' => '${engine.label} has 32 accounts already.',
+  _ =>
+    _computerError(answer, computer) ?? "Couldn't add the account. Try again.",
+};
+
+/// Why [account] was not removed. [agentName]: what the window calls an agent, or null for one it doesn't list.
+String removeError(
+  Map<String, dynamic> answer,
+  EngineAccount account,
+  String computer,
+  String? Function(String agentId) agentName,
+) {
+  final name = accountName(account);
+  return switch (answer['error']) {
+    'IN_USE' => _inUse(name, answer['agents'], agentName),
+    'SIGN_OUT_FAILED' => '$name is still signed in, so it stays. Try again.',
+    _ =>
+      _computerError(answer, computer) ?? "Couldn't remove $name. Try again.",
+  };
+}
+
+String _inUse(
+  String name,
+  Object? agents,
+  String? Function(String agentId) agentName,
+) {
+  final ids = agents is List ? agents : const [];
+  final named = ids.whereType<String>().map(agentName).nonNulls.firstOrNull;
+  final others = ids.length - 1;
+  if (ids.isEmpty) return '$name is in use.';
+  if (named == null) {
+    return '$name is in use by ${ids.length} ${ids.length == 1 ? 'agent' : 'agents'}.';
+  }
+  return '$name is in use by $named${others == 0 ? '' : ' and $others more'}.';
+}
+
+/// Why a rename, a drag, a pick or a dismissal was not kept.
+String updateError(Map<String, dynamic> answer, String computer) =>
+    switch (answer['error']) {
+      'NOT_FOUND' => 'That account was removed.',
+      _ => _computerError(answer, computer) ?? "Couldn't save that. Try again.",
+    };
+
+String? _computerError(Map<String, dynamic> answer, String computer) =>
+    switch (answer['error']) {
+      'UNREACHABLE' => unreachableLine(computer),
+      'UNSUPPORTED' => 'Update Harness on $computer.',
+      _ => null,
+    };
