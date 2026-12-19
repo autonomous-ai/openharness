@@ -1198,7 +1198,7 @@ describe('cancelled', () => {
     for (const wake of [...heard]) wake()
     held.go()
     expect(await ended).toBe('refused')
-    expect([restarts, said, switcher.state('agent-1'), store.switches(now)]).toEqual([[], [], null, []])
+    expect([agents.size, said, switcher.state('agent-1'), store.switches(now)]).toEqual([0, [], null, []])
     expect(readFileSync(row.transcriptPath!, 'utf8')).toContain('first')
   })
 
@@ -1220,6 +1220,8 @@ describe('cancelled', () => {
     held.go()
     expect(await ended).toBe('refused')
     await until(() => logged.some((text) => text.includes('ENOSPC')))
+    unsaved.clear()
+    expect(await take({ row: agent('agent-2', { n: 2 }) }).ended).toBe('done')
     untouched()
   })
 })
@@ -1324,6 +1326,11 @@ describe('an agent at work that was picked an account for', () => {
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), why: 'busy' })
     expect([switcher.state('agent-2')?.show, vi.getTimerCount()]).toEqual(['waiting', 1])
     untouched()
+    // The row still says it once the turn that took so long is over, and no longer after the next one.
+    switcher.turnEnded(rowOf('agent-1'), false)
+    expect(switcher.state('agent-1')?.why).toBe('busy')
+    switcher.turnEnded(rowOf('agent-1'), false)
+    expect(switcher.state('agent-1')).toBeNull()
     now += 10 * MINUTE
     await vi.advanceTimersByTimeAsync(10 * MINUTE)
     expect(await second.ended).toBe('refused')
