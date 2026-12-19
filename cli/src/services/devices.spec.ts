@@ -33357,6 +33357,9 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   const FIRST = { key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }
   const asks = (side: Side, requestId = 'r_1', question: unknown = FIRST, queued = false) =>
     side.card({ type: 'commander_question', agentId: agentOf(side, 1), payload: { requestId, questions: [question], ...(queued && { queued: true }) } })
+  /** Claude Code's usage-limit menu (#5326), asked as that question. */
+  const MENU = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
+    options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
   const closesIt = (side: Side, requestId = 'r_1') =>
     side.card({ type: 'commander_question_close', agentId: agentOf(side, 1), payload: { requestId } })
 
@@ -33593,8 +33596,6 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   })
 
   describe('opened on the round dial', () => {
-    const MENU = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
-      options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan'] }
     const asked: Step = (_p, on) => asks(on)
     const quota: Step = (_p, on) => on.listener.quota({ engine: 'claude', sessionId: `s-${on.machineId}-1`, kind: 'weekly' })
     const menu: Step = (_p, on) => asks(on, 'm_1', MENU)
@@ -33634,6 +33635,64 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
+  // The read of B's view its turn's start asked for gives its engine, though it lands after the engine left, as its answer
+  // and the exit may come in one go (#5545, #5683).
+  it.each<[string, boolean, (p: Pair) => void, number]>([
+    ['and its row is made as it lands', false, () => {}, 1],
+    ['its engine typed into a terminal, and its row is made as it lands', true, () => {}, 1],
+    ['and no row once its place closed', false, (p) => closePlace(p.b), 0],
+  ])('a turn stopped before the read its start asked for lands waits for it, %s', async (_, typed, meanwhile, rows) => {
+    const { p, land } = await unviewed('b', typed)
+    ofAgent(p.b, 1, { kind: 'turn_started' })
+    stopTurn(p.b)
+    meanwhile(p)
+    await settle()
+    expect(rowsOn(p.pro)).toEqual([])
+    land()
+    await settle()
+    for (const dial of [p.pro, p.round]) {
+      expect([rowsOn(dial).map(({ text }) => text), ringsOn(dial)]).toEqual([Array(rows).fill(STOPPED_LINE), rows])
+    }
+  })
+
+  it('a stopped turn of an engine typed into a terminal the view still lists: its start reads the engine', async () => {
+    const { p, land } = await unviewed('b', true)
+    ofAgent(p.b, 1, { kind: 'turn_started' })
+    land()
+    await settle()
+    stopTurn(p.b)
+    await settle()
+    for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 1])
+  })
+
+  // What the core asks or says of a pane is of a Harness agent, listed yet or not: a new agent's first dialog comes before
+  // any turn (#5683).
+  it.each<[string, (side: Side) => void, (p: Pair) => Dial[]]>([
+    ['a dialog', (side) => side.card({ type: 'commander_question', agentId: agentOf(side, 1), payload: { requestId: 'd_1', questions: [], dialog: 'trust' } }), ({ pro, round }) => [pro, round]],
+    ['a question', (side) => asks(side), ({ pro, round }) => [pro, round]],
+    // Only a dial that picks shows it.
+    ['the usage-limit menu', (side) => asks(side, 'm_1', MENU), ({ pro }) => [pro]],
+  ])('%s of an agent the view does not list yet hangs on that agent at once, rung once, its engine told as the read lands', async (_, need, on) => {
+    const { p, land } = await unviewed()
+    await vi.advanceTimersByTimeAsync(5_000)
+    need(p.b)
+    await settle()
+    for (const dial of on(p)) expect([onlyRow(dial).agentId, ringsOn(dial)]).toEqual([agentOf(p.b, 1), 1])
+    land()
+    await settle()
+    for (const dial of on(p)) expect([onlyRow(dial), ringsOn(dial)]).toEqual([expect.objectContaining({ agentId: agentOf(p.b, 1), engine: 'claude' }), 1])
+  })
+
+  it('a stopped turn\'s row hangs on the shell its engine left, which the view does not list yet', async () => {
+    const p = await pair()
+    const { byAgent } = p.b.core.agents
+    const listed = vi.mocked(byAgent).getMockImplementation()!
+    vi.mocked(byAgent).mockImplementation((agentId) => agentId === shellOf(p.b, 1) ? undefined : listed(agentId))
+    stopTurn(p.b)
+    await settle()
+    for (const dial of [p.pro, p.round]) expect([onlyRow(dial).agentId, ringsOn(dial)]).toEqual([shellOf(p.b, 1), 1])
+  })
+
   // The engine waits on a dialog in its pane (#5479): the core says so with its kind, and says its close.
   it('a dialog in a Harness pane: made, ignored on the Pro and closed, made by another agent and closed, as if its agent ran on A', async () => {
     const DIALOGS = ['account', 'trust'] as const
@@ -33665,6 +33724,29 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(rowsOf(local)).toEqual([[expect.objectContaining({ kind: 'pane', act: '', text: TRUST, ring: true })], []])
     expect(remote).toEqual(local)
   })
+
+  /** A pair whose [on] reads its core's view once more, one read shared by all who ask, which [land] ends: until then that
+   *  view lists none of its agents, or with [typed] the terminals their engines were typed into (#5683). */
+  const unviewed = async (on: 'a' | 'b' = 'b', typed = false) => {
+    let viewed = true
+    let end = (): void => {}
+    const reading = new Promise<void>((resolve) => { end = resolve })
+    const read = vi.fn(() => reading)
+    const p = await pair({ over: (machineId) => machineId === (on === 'b' ? B : A) ? { refresh: () => viewed ? Promise.resolve() : read() } : {} })
+    const { agents } = p[on].core
+    const [all, advertised, byAgent] = [agents.all, agents.advertised, agents.byAgent].map((of) => vi.mocked(of).getMockImplementation()!) as
+      [CoreApi['agents']['all'], CoreApi['agents']['advertised'], CoreApi['agents']['byAgent']]
+    const seen = <T extends { engine: string; sessionId: string }>(agent: T): T[] =>
+      viewed ? [agent] : typed ? [{ ...agent, engine: 'terminal', sessionId: '' }] : []
+    vi.mocked(agents.all).mockImplementation(() => all().flatMap(seen))
+    vi.mocked(agents.advertised).mockImplementation(() => advertised().flatMap(seen))
+    vi.mocked(agents.byAgent).mockImplementation((agentId) => [byAgent(agentId)].flatMap((agent) => agent ? seen(agent) : [])[0])
+    viewed = false
+    return { p, read,
+      land: () => { viewed = true; end() },
+      /** The read ends with the view as it was, as one that failed does (services/devicesProcess.ts). */
+      miss: end }
+  }
 
   /** How B hears that A has a dial: A's sync as it comes, or, that sync lost, the next read of the list. */
   const HEARS = [['by its sync', false], ['by the list, its sync lost', true]] as const
@@ -33921,6 +34003,130 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       const { local, remote } = await parity([made('weekly'), made('credits')])
       expect(rowsOf(local).map((rows) => rows.map(({ text, ring }) => [text, ring]))).toEqual([[['Usage limit reached', true]], [['Out of credits', undefined]]])
       expect(remote).toEqual(local)
+    })
+
+    // With no dial on B its devices read the core's view at a turn's start alone, so a new agent's first turn may stop
+    // before that read lands (#5683).
+    describe('of an agent its computer\'s view does not list yet', () => {
+      const started = (side: Side, n: number) => ofAgent(side, n, { kind: 'turn_started' })
+      const failed = (side: Side, n: number) => ofAgent(side, n, { kind: 'error', text: deviceErrorText(USAGE, 'codex') })
+      const gone = (side: Side, n: number) => side.card({ type: 'agent_deleted', payload: { agentId: agentOf(side, n) } })
+      /** What that dial was rung by, in order: a failed turn's card, or a row. */
+      const rungBy = (dial: Dial) => dial.heard.flatMap(({ t, items }) => t === 'turn.error' ? [t]
+        : t === 'needs' ? (items as Item[]).filter(({ ring }) => ring).map(() => 'row') : [])
+      /** What the log says of a hook's report of a session no list holds. */
+      const UNLISTED = ['[device] quota · claude · weekly · unlisted']
+      const STOPS: ReadonlyArray<[string, number, (side: Side, n: number) => void, string[]]> =
+        [['Codex, by its failed turn', 7, failed, []], ['Claude Code, by its hook\'s report', 1, reported, UNLISTED]]
+
+      it.each([
+        ['its card first', false, 'after its card came', 'turn.error'], ['its row first', false, 'at once', 'row'],
+        ['its card first, its engine typed into a terminal', true, 'after its card came', 'turn.error'],
+      ] as const)('Codex, %s: its row is made once the read lands, one entry and one ring', async (_, typed, lands, sound) => {
+        const { p, land } = await unviewed('b', typed)
+        started(p.b, 7)
+        failed(p.b, 7)
+        if (lands === 'at once') land()
+        await settle()
+        for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toHaveLength(lands === 'at once' ? 1 : 0)
+        land()
+        await settle()
+        for (const dial of [p.pro, p.round]) {
+          expect(onlyRow(dial)).toMatchObject({ kind: 'pane', act: 'v', text: LIMIT, agentId: agentOf(p.b, 7) })
+          expect(rungBy(dial)).toEqual([sound])
+        }
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(sound === 'row'
+          ? { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 } : FAILED)
+      })
+
+      it('on one computer its card rings at once, and the row takes its place with no ring', async () => {
+        const { p, land } = await unviewed('a')
+        started(p.a, 7)
+        failed(p.a, 7)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect([rungBy(dial), rowsOn(dial)]).toEqual([['turn.error'], []])
+        land()
+        await settle()
+        for (const dial of [p.pro, p.round]) {
+          expect(onlyRow(dial)).toMatchObject({ kind: 'pane', act: 'v', text: LIMIT })
+          expect(rungBy(dial)).toEqual(['turn.error'])
+          expect(cardsOf(dial.heard).at(-1)).toEqual({ t: 'notif.seen' })
+        }
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual({ dial_ring_failed_harness: 1, dial_ring_failed_kind_quota: 1, dial_ring_installation_days: 1 })
+      })
+
+      it('Claude Code, by its hook\'s report: its row is made once the read lands, rung once', async () => {
+        const { p, land } = await unviewed()
+        reported(p.b, 1)
+        await settle()
+        expect(quotaLines(p.b)).toEqual(UNLISTED)
+        land()
+        await settle()
+        for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, rungBy(dial)]).toEqual([LIMIT, ['row']])
+      })
+
+      it.each(STOPS.flatMap(([who, n, stop, logged]) => [
+        [`${who}, then its next turn`, n, stop, logged, (side: Side) => started(side, n)],
+        [`${who}, then deleted`, n, stop, logged, (side: Side) => gone(side, n)],
+      ] as const))('%s before the read lands: no row', async (_, n, stop, logged, over) => {
+        const { p, land } = await unviewed()
+        started(p.b, n)
+        works(p.b, n)
+        stop(p.b, n)
+        over(p.b)
+        land()
+        await settle()
+        expect([rowsOn(p.pro), quotaLines(p.b)]).toEqual([[], logged])
+      })
+
+      it('its own start, told after its failure, is no next turn: its row is made', async () => {
+        const { p, land } = await unviewed()
+        failed(p.b, 7)
+        started(p.b, 7)
+        land()
+        await settle()
+        expect(onlyRow(p.pro)).toMatchObject({ text: LIMIT })
+      })
+
+      it.each<[string, (read: Awaited<ReturnType<typeof unviewed>>) => unknown]>([
+        ['that fails, or does not list it', ({ miss }) => miss()],
+        ['that hangs, whatever it says once the stop is old', async ({ land }) => {
+          await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS)
+          land()
+        }],
+      ])('a read %s leaves the failed turn\'s card as it is told, at once, and no row', async (_, ends) => {
+        const held = await unviewed()
+        const { p } = held
+        failed(p.b, 7)
+        reported(p.b, 1)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect(rungBy(dial)).toEqual(['turn.error'])
+        await ends(held)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect([rungBy(dial), rowsOn(dial)]).toEqual([['turn.error'], []])
+        expect(quotaLines(p.b)).toEqual(UNLISTED)
+      })
+
+      it('the 64 newest stops wait for a read', async () => {
+        const { p, land } = await unviewed()
+        for (const n of [1, 2, ...Array.from({ length: 63 }, (_, i) => 100 + i)]) reported(p.b, n)
+        land()
+        await settle()
+        expect(onlyRow(p.pro).agentId).toBe(agentOf(p.b, 2))
+      })
+
+      it('nothing is read for an agent the view lists, nor for a failure that is no quota stop', async () => {
+        const { p, read, land } = await unviewed()
+        ofAgent(p.b, 7, { kind: 'error', text: 'The server is overloaded' })
+        expect(read).not.toHaveBeenCalled()
+        land()
+        await settle()
+        failed(p.b, 8)
+        reported(p.b, 1)
+        await settle()
+        expect(rowsOn(p.pro)).toHaveLength(2)
+        expect(read).not.toHaveBeenCalled()
+      })
     })
 
     // One stop reaches A twice: its row, by B's post, and its turn's end, a card of the fleet's. They are one need there, as
