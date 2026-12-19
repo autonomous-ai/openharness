@@ -3117,9 +3117,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     remote.back(machineId)
     rowsOut.link(machineId, true)
   }
+  /** It came up, or the lane opened to it: its link was down till now, though the lane tells gone only a machine it had a
+   *  session with. */
+  const cameBack = (machineId: string): void => {
+    rowsOut.link(machineId, false)
+    back(machineId)
+  }
   fleet?.onLane((event) => part.call('dial', () => {
     if (event.kind === 'open') {
-      for (const m of machines.list().machines) if (m.state === 'ready') back(m.machineId)
+      for (const m of machines.list().machines) if (m.state === 'ready') cameBack(m.machineId)
     } else if (event.kind === 'gone') {
       remote.lost(event.machineId)
       rowsOut.link(event.machineId, false)
@@ -3129,7 +3135,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
   }))
   machines.onOnline((machineId) => part.call('dial', () => {
-    back(machineId)
+    cameBack(machineId)
     syncs.online(machineId)
   }))
   /** The send-only lane is held while the account has a dial elsewhere and none is attached here, and never once the
