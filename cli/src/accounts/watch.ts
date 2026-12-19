@@ -64,8 +64,9 @@ interface Followed {
 }
 
 export function createStopWatch({ onStop, log }: {
-  /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. */
-  onStop(found: FoundStop, row: AgentView): void
+  /** Each stop once. Of a guest's agent `stop` is null: the account is the owner's to change. Not waited for, and one that
+   *  fails is not told again: how far it got isn't known here. */
+  onStop(found: FoundStop, row: AgentView): void | Promise<void>
   log(line: string): void
 }): { row(row: AgentView): void; ended(agentId: string): void; close(): void } {
   const agents = new Map<string, Followed>()
@@ -146,7 +147,8 @@ export function createStopWatch({ onStop, log }: {
     if (at < since && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [at, ...agent.told].slice(0, TOLD_MAX)
     if (engine === 'claude' && !stop && quota.kind === 'usage') log('limit type not known')
-    onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
+    const its = async () => onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
+    its().catch((error: unknown) => log(`telling a stop failed · ${errorKind(error)}`))
   }
 
   /** It asks the disk on this thread, so only for a file that has just answered. */
