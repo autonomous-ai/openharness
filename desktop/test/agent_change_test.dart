@@ -1611,40 +1611,116 @@ void main() {
   );
 
   group('accounts', () {
+    test('an agent whose chip switches it has one row of its own engine, and one per account of another', () async {
+      final connection = ProfileConnection();
+      final app = fixture(connection, sourceEngine: 'claude');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      final search = SwarmSearchController(app, []);
+      addTearDown(search.dispose);
+      search.setQuery('&');
+      search.setAgentSelection('m', 'a0');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final titles = [for (final r in search.rows) r.title];
+      expect(titles.where((title) => title.startsWith('Claude')), [
+        'Claude Code',
+      ]);
+      expect(
+        titles,
+        containsAll(['Codex · Default', 'Codex · A', 'Codex · B']),
+      );
+      final current = search.rows.singleWhere((r) => r.current);
+      expect(current.title, 'Claude Code');
+      expect(current.detail, 'Current agent');
+      // What its own accounts have used is the model chip's to say.
+      expect([
+        for (final read in connection.usageReads)
+          (read['profile'] as Map)['engine'],
+      ], isNot(contains('claude')));
+      expect(search.rows.last.addsClaudeAccount, isTrue);
+    });
+
+    test('a Codex agent, which its chip doesn\'t switch, has one row per account of every engine', () async {
+      for (final (home, own) in [
+        (null, 'Codex · Default'),
+        ('/home/me/.codex-a', 'Codex · A'),
+      ]) {
+        final connection = ProfileConnection();
+        final app = fixture(connection, sourceEngine: 'codex', codexHome: home);
+        app.stateOf('m')!.localOnly = true;
+        addTearDown(app.dispose);
+        final search = SwarmSearchController(app, []);
+        addTearDown(search.dispose);
+        search.setQuery('&');
+        search.setAgentSelection('m', 'a0');
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final titles = [for (final r in search.rows) r.title];
+        expect(
+          titles,
+          containsAll([
+            'Claude · Default',
+            'Claude · Work',
+            'Codex · Default',
+            'Codex · A',
+            'Codex · B',
+          ]),
+        );
+        expect(titles, isNot(contains('Codex')));
+        expect(search.rows.singleWhere((r) => r.current).title, own);
+        final a = search.rows.firstWhere((r) => r.title == 'Codex · A');
+        expect(a.detail, '40% used');
+        expect(a.agentProfile, '/home/me/.codex-a');
+      }
+    });
+
     test(
-      'an agent has one row of its own engine, and one per account of another',
+      'a Codex agent changes to another of its accounts in a new conversation',
       () async {
-        for (final (engine, own, others) in [
-          (
-            'claude',
-            'Claude Code',
-            ['Codex · Default', 'Codex · A', 'Codex · B'],
+        final connection = ProfileConnection();
+        final app = fixture(connection, sourceEngine: 'codex');
+        app.stateOf('m')!.localOnly = true;
+        addTearDown(app.dispose);
+        app.stateOf('m')!.engines.replace(const [
+          EngineAvailability(
+            engine: 'codex',
+            installed: true,
+            supportsCodexHome: true,
           ),
-          ('codex', 'Codex', ['Claude · Default', 'Claude · Work']),
-        ]) {
-          final connection = ProfileConnection();
-          final app = fixture(connection, sourceEngine: engine);
-          app.stateOf('m')!.localOnly = true;
-          addTearDown(app.dispose);
-          final search = SwarmSearchController(app, []);
-          addTearDown(search.dispose);
-          search.setQuery('&');
-          search.setAgentSelection('m', 'a0');
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          final titles = [for (final r in search.rows) r.title];
-          expect(titles.where((title) => title.startsWith(own)), [own]);
-          expect(titles, containsAll(others));
-          final current = search.rows.firstWhere((r) => r.title == own);
-          expect(current.current, isTrue);
-          expect(current.detail, 'Current agent');
-          expect(search.rows.where((r) => r.current), hasLength(1));
-          // What its own accounts have used is the model chip's to say.
-          expect([
-            for (final read in connection.usageReads)
-              (read['profile'] as Map)['engine'],
-          ], isNot(contains(engine)));
-          expect(search.rows.last.addsClaudeAccount, isTrue);
-        }
+        ]);
+        await app.addAgentToSwarm('m', 'a0');
+        expect(
+          app.changeAgentStops(
+            'm',
+            'a0',
+            'codex',
+            profile: '/home/me/.codex-b',
+          ),
+          isTrue,
+        );
+        // The one it is on is no change.
+        expect(
+          app.changeAgentStops('m', 'a0', 'codex', profile: 'default'),
+          isFalse,
+        );
+        expect(
+          await app.changeAgent('m', 'a0', 'codex', profile: 'default'),
+          isNull,
+        );
+        expect(connection.events, isEmpty);
+        expect(
+          await app.changeAgent(
+            'm',
+            'a0',
+            'codex',
+            profile: '/home/me/.codex-b',
+          ),
+          isNull,
+        );
+        expect(connection.events, ['save/stop', 'start']);
+        expect(
+          connection.creations.single,
+          containsPair('codexHome', '/home/me/.codex-b'),
+        );
       },
     );
 
@@ -1705,7 +1781,7 @@ void main() {
     });
 
     test(
-      'a change to the engine it runs does nothing, whichever account',
+      'a change to Claude Code from itself does nothing, whichever account',
       () async {
         for (final profile in [null, 'default', '/home/me/.claude-work']) {
           final connection = ProfileConnection();
