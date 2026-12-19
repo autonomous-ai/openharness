@@ -10,6 +10,7 @@ import 'package:harness/accounts/account_note.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/shared/theme/app_type.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/widgets/pane_note.dart';
@@ -296,6 +297,25 @@ void main() {
     // The next turn: its computer says no more of it.
     await pane.frame(null);
     expect(pane.line, isNull);
+  });
+
+  testWidgets('the line and its buttons are in the interface\'s font', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_choice());
+    final texts = tester.widgetList<RichText>(
+      find.descendant(
+        of: find.descendant(of: pane.note, matching: find.byType(Text)),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(texts, hasLength(3));
+    expect(
+      {for (final text in texts) text.text.style!.fontFamily},
+      {AppType.sansFamily},
+    );
+    expect(tester.getSize(pane.note).height, kPaneNoteHeight);
   });
 
   testWidgets('Wait is sent, and the line goes with the frame', (tester) async {
