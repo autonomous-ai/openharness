@@ -24,10 +24,10 @@ vi.mock('../accounts/store.js', async (original) => {
   return { ...real, readAccountFolder: vi.fn(real.readAccountFolder) }
 })
 
-/** What the person's shell sets. */
-const shell = vi.hoisted(() => ({ sets: {} as Record<string, string> }))
+/** What the person's shell sets, and whether it says so when it is asked. */
+const shell = vi.hoisted(() => ({ sets: {} as Record<string, string>, answers: true }))
 vi.mock('../lib/loginShellEnv.js', async (original) => ({
-  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => shell.sets,
+  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => shell.sets, loginShellAnswers: async () => shell.answers,
 }))
 
 const OWNER = { local: true, owner: true }
@@ -140,7 +140,7 @@ describe('an added account signed in, named by its id', () => {
     vi.mocked(readAccountFolder).mockClear()
   })
   afterEach(() => {
-    shell.sets = {}
+    Object.assign(shell, { sets: {}, answers: true })
     vi.unstubAllEnvs()
     rmSync(root, { recursive: true, force: true })
     for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
@@ -173,6 +173,25 @@ describe('an added account signed in, named by its id', () => {
     shell.sets = { CLAUDE_CONFIG_DIR: work, CODEX_HOME: team }
     for (const home of [work, team]) expect(await asks({ account: idOf(home), start: true })).toEqual(NOT_FOUND)
     expect(read).not.toHaveBeenCalled()
+  })
+
+  // The shell may set that very folder as System default's, and the login there would take the place of the person's own.
+  it("doesn't start in a folder the person linked while their shell says nothing, and starts in one Harness made", async () => {
+    const made = folder('.harness/claude-profiles/new')
+    linkClaudeProfile(made, 'machine-1')
+    await store.look()
+    shell.answers = false
+    for (const name of ['work', 'team']) {
+      expect(await asks({ account: idOf(join(root, name)), start: true }))
+        .toEqual({ error: 'SHELL_NOT_READ', detail: "Couldn't read your shell's setup. Try again." })
+    }
+    expect(read).not.toHaveBeenCalled()
+    await asks({ account: idOf(made), start: true })
+    // One that runs is followed, and ended, all the same.
+    for (const payload of [{}, { cancel: true }]) await asks({ account: idOf(join(root, 'work')), ...payload })
+    expect(read).toHaveBeenCalledTimes(3)
+    shell.answers = true
+    expect(await asks({ account: idOf(join(root, 'work')), start: true })).toEqual({ ok: true, state: 'starting' })
   })
 
   // Who the computer is shared with may control it, and is its `owner` so; the accounts are the person's own.

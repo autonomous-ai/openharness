@@ -482,7 +482,9 @@ A person can have several Claude Code and Codex accounts on one computer, 32 of 
 engine's normal login. Each has a folder of its own, which the engine is given as `CLAUDE_CONFIG_DIR` or `CODEX_HOME`:
 one Harness made, or one the person linked. The daemon answers `accounts_list`, `accounts_add`, `accounts_update` and
 `accounts_remove`, to the computer's owner alone; no app has a screen for them yet. Removing an account signs a folder
-Harness made out with the engine's own logout. It deletes no folder.
+Harness made out with the engine's own logout. It deletes no folder. While the login shell doesn't say its environment, no
+sign-in starts in a folder the person linked (`SHELL_NOT_READ`): that one may be System default's own, and a login there
+would take the place of the person's.
 
 | In Harness's data folder | What it holds |
 |---|---|

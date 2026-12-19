@@ -3,7 +3,7 @@ import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 const fake = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node:child_process', () => ({ spawn: fake.spawn }))
-import { loginShellEnvironment, resetLoginShellEnvironmentCache, warmLoginShellEnvironment } from './loginShellEnv.js'
+import { loginShellAnswers, loginShellEnvironment, resetLoginShellEnvironmentCache, warmLoginShellEnvironment } from './loginShellEnv.js'
 function shell() {
   const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), kill: vi.fn() })
   fake.spawn.mockReturnValue(child)
@@ -59,5 +59,18 @@ it.skipIf(process.platform === 'win32')('asks a shell that said nothing again af
   expect((await next).PATH).toBe('/now')
   await vi.advanceTimersByTimeAsync(3_600_000)
   expect((await warmLoginShellEnvironment()).PATH).toBe('/now')
+  expect(fake.spawn).toHaveBeenCalledTimes(2)
+})
+it.skipIf(process.platform === 'win32')('a shell that said nothing is asked again at once for who must know, and an answer it gave is kept', async () => {
+  let child = shell()
+  const first = loginShellAnswers()
+  child.emit('close', 1)
+  expect(await first).toBe(false)
+  expect(fake.spawn).toHaveBeenCalledTimes(1)
+  child = shell()
+  const again = loginShellAnswers()
+  child.stdout.emit('data', Buffer.from('__HARNESS_ENV_BEGIN__PATH=/now\0')); child.emit('close', 0)
+  expect(await again).toBe(true)
+  expect(await loginShellAnswers()).toBe(true)
   expect(fake.spawn).toHaveBeenCalledTimes(2)
 })

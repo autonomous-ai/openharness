@@ -296,8 +296,7 @@ const endCodex = (child: ChildProcess): Promise<boolean> => new Promise((answer)
  *  itself in place (@anthropic-ai/claude-code 2.1.352). On Windows a kill is TerminateProcess of that one process, and the
  *  job Node starts it in holds it alone (docs/windows-rules.md): what it started, an engine's own program behind a wrapper
  *  (npm's codex.js runs codex.exe), with its login server on 127.0.0.1, ends with it only where that wrapper ties it so. So
- *  its whole tree is ended (lib/windows/endChildTree.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`)
- *  and as cable/hosts/orca.ts ends its watch (#5390). */
+ *  its whole tree is ended (lib/windows/endChildTree.ts), as a launch's engine is (lib/ptyHostBackend.ts `signalProcess`). */
 function endLogin(engine: SignInEngine, child: ChildProcess): void | Promise<boolean> {
   if (process.platform === 'win32') void endChildTree(child)
   else if (engine === 'codex') return endCodex(child)
