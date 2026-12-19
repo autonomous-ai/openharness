@@ -30,6 +30,15 @@ describe('readWindow', () => {
     expect(readWindow(line([900, 50, 'wsl.exe'], [OURS, 60, 'node.exe'], [600, 10, 'services.exe']), OURS).says).toBe('ConsoleWindowClass of wsl.exe < gone')
   })
 
+  // Where Windows Terminal is the default, as on CI's windows-latest, a console that any program opens is shown by it, and a
+  // service of Windows starts it: our own window read as the computer's there (#5774).
+  it.each(['WindowsTerminal.exe', 'OpenConsole.exe', 'conhost.exe'])('a window of %s that a service started counts as ours: it shows another program\'s console, and does not say whose', (host) => {
+    expect(readWindow(line([900, 50, host], [700, 20, 'svchost.exe'], [600, 10, 'services.exe']), OURS))
+      .toEqual({ ours: true, says: `ConsoleWindowClass of ${host} < svchost.exe, for a program it does not name` })
+    // Started by the program itself, it is that program's.
+    expect(readWindow(line([900, 50, host], [800, 40, 'wsl.exe'], [700, 20, 'svchost.exe'], [600, 10, 'services.exe']), OURS).ours).toBe(false)
+  })
+
   it('a start Windows does not tell, 0, proves no such thing', () => {
     expect(readWindow(line([900, 50, 'wsl.exe'], [700, 0, 'svchost.exe'], [600, 10, 'services.exe']), OURS).ours).toBe(false)
     expect(readWindow(line([900, 0, 'wsl.exe'], [700, 20, 'svchost.exe'], [600, 10, 'services.exe']), OURS).ours).toBe(false)
