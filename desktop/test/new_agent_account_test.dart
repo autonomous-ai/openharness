@@ -481,18 +481,34 @@ void main() {
       },
     );
 
-    // The second is what one answers a question it doesn't know that came through a Harness here of its own age.
-    for (final code in ['UNSUPPORTED', 'E2EE_REQUIRED']) {
+    // The second is what one answers a question it doesn't know that came through a Harness here of its own age. A
+    // current one says it too when its line changed under the question, so it is asked once more.
+    for (final (code, asks) in [('UNSUPPORTED', 1), ('E2EE_REQUIRED', 2)]) {
       test(
         'on a Harness from before accounts starts as it did ($code)',
         () async {
           f.daemon.answers['accounts_list'] = () async => _refused(code);
           expect(await f.create('claude'), isNull);
-          expect(f.daemon.asks, ['accounts_list', 'agent_create']);
+          expect(f.daemon.asks, [
+            for (var i = 0; i < asks; i++) 'accounts_list',
+            'agent_create',
+          ]);
           expect(f.daemon.created.keys, isNot(contains('claudeHome')));
         },
       );
     }
+
+    test(
+      'whose question lost its line starts on the account in use',
+      () async {
+        f.daemon.answers['accounts_list'] = () async {
+          f.daemon.answers.remove('accounts_list');
+          return _refused('E2EE_REQUIRED');
+        };
+        expect(await f.create('claude'), isNull);
+        expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+      },
+    );
 
     test(
       'whose new project takes another name keeps the folder of its first try',
