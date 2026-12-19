@@ -370,11 +370,16 @@ describe('a file\'s last lines', () => {
 describe('whether a limit\'s name is a model\'s', () => {
   it.each([
     ['Opus', 'claude-opus-5-5'], ['Opus 5.5', 'claude-opus-5-5'], ['opus 5.5', 'claude-opus-5-5[1m]'], ['Opus 5', 'claude-opus-5-20260101'],
-    ['Sonnet 3.5', 'claude-3-5-sonnet-20241022'], ['GPT-5.3-Codex-Spark', 'gpt-5.3-codex-spark'],
+    ['Sonnet 3.5', 'claude-3-5-sonnet-20241022'], ['GPT-5.3-Codex-Spark', 'gpt-5.3-codex-spark'], ['Fable 5.2', 'claude-fable-5-2'],
+    // Whatever else the id ends with.
+    ['Opus', 'claude-opus-5-5-fast'], ['Opus 5.5', 'claude-opus-5-5-fast[1m]'], ['Opus', 'claude-opus-6-preview'], ['Opus 6', 'claude-opus-6-preview-2'],
+    ['Opus', 'opus'], ['Opus', 'opus[1m]'], ['Haiku', 'claude-3-5-haiku-latest'],
   ])('%s is %s', (limit, model) => { expect(modelIs(limit, model)).toBe(true) })
 
   it.each([
     ['Opus', 'claude-sonnet-5-5'], ['Opus 5', 'claude-opus-5-5'], ['Opus 4.5', 'claude-opus-5-4'], ['GPT-5.3-Codex', 'gpt-5.3-codex-spark'],
-    ['GPT-5.3-Codex-Spark', 'gpt-5.3-codex'], ['', 'claude-opus-5-5'],
+    ['GPT-5.3-Codex-Spark', 'gpt-5.3-codex'], ['', 'claude-opus-5-5'], ['Opus 5', 'claude-opus-5-5-fast'], ['Opus 5.5', 'claude-opus-5-fast-5'],
+    // It plans on Opus and works on Sonnet, so Opus's limit doesn't stop it alone.
+    ['Opus', 'opusplan'], ['Opus', 'opusplan[1m]'],
   ])('%s is not %s', (limit, model) => { expect(modelIs(limit, model)).toBe(false) })
 })
