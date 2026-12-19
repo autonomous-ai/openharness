@@ -276,7 +276,7 @@ describe('a reason a receiving computer writes, by its code (#5463)', () => {
     PANE_DIALOG: 'a dialog is open in its pane',
     PANE_UNAVAILABLE: 'its pane is unavailable',
     PANE_WRITE_WAITING: 'waiting to be written',
-    ENTER_WITHHELD: 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it',
+    ENTER_WITHHELD: 'typed into its input box but not sent yet; press Enter in its pane to send it now',
     PANE_UNCONFIRMED: 'unconfirmed: inspect its pane',
     PANE_LEASE: 'terminal control lease is unavailable or changed',
     STOPPED: 'its harness is stopped',

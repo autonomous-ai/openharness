@@ -27,12 +27,13 @@ function paragraphsEnd(lines: readonly string[], composer: number): number | nul
   return footer.length <= 3 && footer.every(drawn) && lines.slice(composer + 1, last).every((line) => !line.trim() || drawn(line)) ? last : null
 }
 
-export function composerState(capture: string): ComposerState {
-  const { lines, raw } = screenLines(capture)
+/** The composer as drawn: its first row's index, the index past its last, and whether 0.174+'s rule is above it; null with
+ *  none on screen. */
+function composerBox(lines: string[], raw: string[]): { composer: number; end: number; ruled: boolean } | null {
   const composer = lines.findLastIndex((line) => CODEX_COMPOSER.test(line) && !CODEX_PICKER_ROW.test(line))
   // Bold, on a row of its own under a blank one or Codex's rule: not a line of the conversation, nor a disabled composer.
   const ruled = RULE.test(lines[composer - 1] ?? '')
-  if (composer < 0 || !startsBold(raw[composer]) || (composer > 0 && lines[composer - 1].trim() && !ruled)) return 'absent'
+  if (composer < 0 || !startsBold(raw[composer]) || (composer > 0 && lines[composer - 1].trim() && !ruled)) return null
   // The draft's further lines, then a blank row and the footer: nothing more is drawn under Codex's
   // composer, so more is some other screen under a line of the conversation. Codex shades its composer
   // (0.162 on a dark pane): the shaded rows are the draft, blank ones included. Ending a draft at its first
@@ -45,9 +46,29 @@ export function composerState(capture: string): ComposerState {
   while (end < lines.length && !RULE.test(lines[end]) && (shade ? shades[end] === shade : lines[end].trim())) end++
   if (lines.slice(end).filter((line) => line.trim()).length > 3) {
     const paragraphs = shade ? null : paragraphsEnd(lines, composer)
-    if (paragraphs === null) return 'absent'
+    if (paragraphs === null) return null
     end = paragraphs
   }
+  return { composer, end, ruled }
+}
+
+/** The rows of the composer, its `›` off the first, as many as it shows; null with none on screen. */
+export function composerRows(capture: string): string[] | null {
+  const { lines, raw } = screenLines(capture)
+  const box = composerBox(lines, raw)
+  if (!box) return null
+  const { composer, ruled } = box
+  // A draft in paragraphs goes on past its first blank row: to the rule under it, or with none to the footer.
+  const under = ruled ? lines.findIndex((line, index) => index > composer && RULE.test(line)) : paragraphsEnd(lines, composer) ?? -1
+  const end = Math.max(box.end, under)
+  return [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end)]
+}
+
+export function composerState(capture: string): ComposerState {
+  const { lines, raw } = screenLines(capture)
+  const box = composerBox(lines, raw)
+  if (!box) return 'absent'
+  const { composer, end, ruled } = box
   const draft = [lines[composer].replace(/^[›»]\s?/, ''), ...lines.slice(composer + 1, end).map((line) => line.trim()).filter(Boolean)].join(' ').trim()
   const token = typedToken(draft)
   // A voice send was refused as popup_open even though the recording had transcribed. Looking through

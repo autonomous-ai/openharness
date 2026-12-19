@@ -30,6 +30,10 @@ export interface SubmissionReading {
   /** The Device's stricter reading of the same: only the engine's own prompt rows count, and a pane
    *  with none drawn is unreadable rather than read whole. */
   nativeDraft: 'pending' | 'clear' | 'unreadable'
+  /** What the engine's input box holds, against the prompt: `own`, exactly it; `maybe`, what it would look like folded into
+   *  the engine's label or shown in part, which a person's text could too; `empty`; `other`, text that is not the prompt;
+   *  `unreadable`, no box on screen. */
+  box: 'empty' | 'own' | 'maybe' | 'other' | 'unreadable'
 }
 
 /** Where, in a prompt as the engine recorded it, the text that was typed lies: its own wrapping left out. */

@@ -5,6 +5,8 @@
  * decides as it did before the move.
  */
 import type { SubmissionReading } from '../facets/submission.js'
+import type { AgentEngine } from '../types.js'
+import { inspectPane } from './pane.js'
 import { composerHolds, composerShown, visibleTerminal } from './submission.js'
 
 /** The Device's reading: only `❯` and `›` start a composer, a pane with neither is unreadable rather than read
@@ -17,6 +19,34 @@ function nativeDraft(capture: string, content: string): SubmissionReading['nativ
   return normalize(lines.slice(index).join('\n')).includes(normalize(content)) ? 'pending' : 'clear'
 }
 
-export function readNativeSubmission(capture: string, prompt: string): SubmissionReading {
-  return { draft: composerHolds(capture, prompt), composer: composerShown(capture), nativeDraft: nativeDraft(capture, prompt) }
+/** Claude Code's label for a paste past 800 characters or two lines, and for the folded middle of a very long one (2.1.353);
+ *  Codex's for one past 1000 characters. Read with every space out, as rows wrap anywhere. */
+const CLAUDE_LABEL = /^\[Pastedtext#\d+(?:\+(\d+)lines?)?\]$/
+const CLAUDE_CUT = /^(.*)\[\.\.\.Truncatedtext#\d+\+\d+lines\.\.\.\](.*)$/
+const CODEX_LABEL = /^\[PastedContent(\d+)chars\]$/
+
+/**
+ * The box's rows against the prompt, compared without spaces: a row wraps inside a word too. Codex's label counts the
+ * characters, which is its own; Claude Code's counts lines only, and a person's paste of as many draws the same one.
+ */
+function readBox(engine: AgentEngine, capture: string, rows: string[] | null, prompt: string): SubmissionReading['box'] {
+  if (!rows) return 'unreadable'
+  const bare = (text: string): string => visibleTerminal(text).replace(/\s+/g, '')
+  const shown = bare(rows.join('')), typed = bare(prompt)
+  if (!shown || (rows.slice(1).every((row) => !row.trim()) && !inspectPane(engine, capture).draft)) return 'empty'
+  if (!typed) return 'other'
+  if (shown === typed) return 'own'
+  const codex = engine === 'codex' ? CODEX_LABEL.exec(shown) : null
+  if (codex) return Number(codex[1]) === [...prompt].length ? 'own' : 'other'
+  const label = engine === 'claude' ? CLAUDE_LABEL.exec(shown) : null
+  if (label) return Number(label[1] ?? 0) === prompt.split('\n').length - 1 ? 'maybe' : 'other'
+  const cut = engine === 'claude' ? CLAUDE_CUT.exec(shown) : null
+  if (cut) return typed.startsWith(cut[1]) && typed.endsWith(cut[2]) ? 'maybe' : 'other'
+  return typed.includes(shown) ? 'maybe' : 'other'
+}
+
+/** [engine]'s reading, the rows of its box found by its own composer reader. */
+export function nativeSubmission(engine: AgentEngine, composerRows: (capture: string) => string[] | null) {
+  return (capture: string, prompt: string): SubmissionReading => ({ draft: composerHolds(capture, prompt), composer: composerShown(capture),
+    nativeDraft: nativeDraft(capture, prompt), box: readBox(engine, capture, composerRows(capture), prompt) })
 }
