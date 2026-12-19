@@ -1,8 +1,8 @@
 /**
  * What the accounts service keeps, in two files of this computer, and the one writer of both:
  * - `accounts.json`: the account folders, whose each was when last read, the one in use, the removed; by key, the names,
- *   places and numbers (shared.ts), also of accounts only other computers have; the limits set aside here; and what each
- *   linked computer last said. An account is its key there: no email, organization, plan or login.
+ *   places and numbers (shared.ts), also of accounts only other computers have; and what each linked computer last said.
+ *   An account is its key there: no email, organization, plan or login.
  * - `accounts-state.json`: the cooldowns.
  *
  * Read once at the start, then answered from memory. Each change is written in turn, and its promise ends once it is on
@@ -63,8 +63,7 @@ export interface AccountStore {
   list(engine: AccountEngine): Account[]
   /** System default when none is picked, or the one that is has gone. */
   inUse(engine: AccountEngine): Account
-  /** Also sets the limits that account is at aside, here alone, each until it ends. False: no such account, or its folder
-   *  is gone. */
+  /** False: no such account, or its folder is gone. */
   use(engine: AccountEngine, id: string): Promise<boolean>
   /** The person read that System default's account is an added one too, and need not be told again while it is. */
   dismiss(engine: AccountEngine): Promise<void>
@@ -85,19 +84,12 @@ export interface AccountStore {
   add(engine: AccountEngine, home: string): Promise<Account>
   /** A mark here: the lists of linked folders are the models service's to write. */
   remove(id: string): Promise<void>
-  /** What is chosen by: none ended, none set aside here. */
-  cooldowns(now: number): Cooldown[]
   /** What is shown: none ended. */
   limits(now: number): Cooldown[]
   /** What another computer is told: the ended ones too, as one that missed an end would bring that limit back. */
   held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
-  /** A reading taken [at] shows room: the cooldown with its `ended`, for the other computers. Null when none is older.
-   *  [model]: whose week it is, for `model`. One model's room ends no other's. */
-  endCooldown(
-    engine: AccountEngine, key: string, window: LimitWindow, model: string | undefined, at: number,
-  ): Promise<Cooldown | null>
   /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay: its
    *  service has them in memory alone, so none after a restart. */
   heard(entry: Heard): Promise<void>
@@ -133,7 +125,7 @@ interface Folder {
 
 type Limit = Pick<Cooldown, 'engine' | 'key' | 'window' | 'model' | 'until'>
 
-interface Accounts { folders: Folder[]; accounts: SharedAccount[]; aside: Limit[]; heard: Heard[] }
+interface Accounts { folders: Folder[]; accounts: SharedAccount[]; heard: Heard[] }
 interface State { cooldowns: Cooldown[] }
 
 export function createAccountStore(dataDir: string, deps: StoreDeps): AccountStore {
@@ -223,10 +215,6 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       if (!picked) return false
       for (const folder of ofEngine) delete folder.inUse
       picked.inUse = true
-      const now = deps.now()
-      const at = limits(now).filter((each) => each.engine === engine && each.key === picked.key).map(limitOf)
-      const others = draft.aside.filter((each) => each.until > now && !at.some((one) => isSameLimit(one, each)))
-      draft.aside = lastEnding([...others, ...at])
       return true
     }),
     dismiss: (engine) => change(accounts, (draft) => {
@@ -302,10 +290,6 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       folder.removed = true
       delete folder.inUse
     }),
-    cooldowns: (now) => {
-      const aside = accounts.kept().aside.filter((each) => each.until > now)
-      return limits(now).filter((each) => !aside.some((one) => isSameLimit(one, each)))
-    },
     limits,
     held,
     cool: (entries, now) => change(state, (draft) => {
@@ -318,13 +302,6 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       }
       draft.cooldowns = lastEnding(after)
       return draft.cooldowns.filter((each) => !before.some((one) => isDeepStrictEqual(one, each)))
-    }),
-    endCooldown: (engine, key, window, model, at) => change(state, (draft) => {
-      const cooling = draft.cooldowns.find((each) => isSameLimit(each, { engine, key, window, model })
-        && each.until > deps.now() && each.ended === undefined && each.hitAt <= at)
-      if (!cooling) return null
-      cooling.ended = at
-      return cooling
     }),
     heard: (entry) => change(accounts, (draft) => {
       const said = heardFrom(entry, deps.now() + AHEAD_MAX_MS)
@@ -546,7 +523,6 @@ function accountsFrom(value: Record<string, unknown>, deps: StoreDeps): Accounts
       ...folders.filter((folder) => folder.home !== null),
     ],
     accounts: sharedFrom(value.accounts, ANY_TIME),
-    aside: items(value.aside).flatMap((entry) => limitFrom(entry, ANY_TIME) ?? []),
     heard: items(value.heard).flatMap((entry) => heardFrom(entry, ANY_TIME) ?? []),
   }
   for (const folder of from.folders) if (folder.home !== null && !folder.removed) stand(from, folder, deps.now())

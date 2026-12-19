@@ -322,7 +322,7 @@ describe('a person\'s accounts on two computers', () => {
     }
   }, 300_000)
 
-  it('a limit met while the other was off is asked for as it starts, one set aside stays aside, and a computer unlinked hears nothing', async () => {
+  it('a limit met while the other was off is asked for as it starts, and a computer unlinked hears nothing', async () => {
     await start()
     for (const computer of [a, b]) for (const name of ['work', 'home']) await computer.add(name)
     await b.off()
@@ -333,17 +333,6 @@ describe('a person\'s accounts on two computers', () => {
     // By its service's own start: nobody has asked B for a list.
     await until('A\'s limit on B', () => b.kept('accounts-state.json').cooldowns?.some((each: Json) => each.key === key && each.until === RESETS), 30_000)
     expect(await b.of('work')).toMatchObject({ limitedUntil: RESETS })
-
-    // Picked all the same on B: its limit is set aside there, and there alone.
-    await b.update('use', { id: (await b.of('work'))!.id })
-    const aside = [expect.objectContaining({ key, window: 'five_hour', until: RESETS })]
-    expect(b.kept('accounts.json').aside).toEqual(aside)
-    a.report('work', 1, { five: 100 })
-    await a.list()
-    await b.restartService()
-    await b.asks('home')
-    expect(b.kept('accounts.json').aside).toEqual(aside)
-    expect(a.kept('accounts.json').aside).toEqual([])
 
     const other = await a.add('third')
     await b.asks('home'); await a.asks('home')

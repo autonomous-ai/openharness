@@ -175,14 +175,14 @@ Nothing offers a switch when this lands: no client asks, and no account is added
 | Task | 2A: accounts | 2B: the switch |
 |---|---|---|
 | 2.1 | `AccountEngine`, `Account`, `Identity`, `LimitWindow`, `UsageWindow`, `Cooldown`, `SharedAccount`, and `Heard` below | `Stop`, `SwitchWhy`, `SwitchBy`, `AccountState`, `SwitchRecord`, `SwitchEnd` |
-| 2.2 | All but 2B's | `pickedAt` by agent, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
+| 2.2 | All but 2B's | `pickedAt` by agent, `cooldowns`, `endCooldown` (with the model, for a model's week), the limits `use` sets aside, `handled`, `handle`, `switches`, `saveSwitch`, `endSwitch` |
 | 2.7 | `fromReading` | `cooldownOf`, `counts`, `blocked`, `nextAccount` |
 | 2.12 | `link` | The rest |
-| 2.14 | All, with `Heard` | |
+| 2.14 | All but 2B's, with `Heard` | A limit set aside here stays aside |
 | 2.16 | The service and its place in the edge host; `accounts_list`, `_update`, `_add`, `_remove`, `_sync` | `accounts_choices`, `accounts_switch`, the frame's `accountState` |
 | 2.17 | The seal of 2A's requests | The seal of the other two |
 | 2.18 | Identity, logout, usage, sign-in | Limits, the menu, the account screen, refusals, models |
-| 2.20 | The fleet's cooldown, names and order; the heap during a setup; the footprint | The kills at each step; the heap during a copy |
+| 2.20 | The fleet's cooldown, names and order; the heap during a setup; the footprint | A limit set aside on one computer stays aside there; the kills at each step; the heap during a copy |
 | 2.21 | The account added, signed in and removed | The rest |
 | 2.22 | Its own half | Its own half |
 | Whole | 2.3, 2.4, 2.10, 2.11, 2.15, 2.24 to 2.28, 2.30 | 2.5, 2.6, 2.8, 2.9, 2.13, 2.19, 2.23 |

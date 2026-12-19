@@ -146,9 +146,7 @@ describe('a change made here', () => {
       others.map((other) => ({ from: 'studio', to: other, payload: { at: now, cooldowns: [cooldown(W)] } })))
     for (const other of [macbook, dell]) expect(other.store.limits(now)).toEqual([cooldown(W)])
 
-    const ended = await studio.store.endCooldown('claude', W, 'five_hour', undefined, NOW + 1)
-    studio.exchange.send({ cooldowns: [ended!] })
-    await quiet(studio)
+    await meets(studio, cooldown(W, { ended: NOW + 1 }))
     expect(wire.slice(2).map(({ from, to, payload }) => [from, to, payload.cooldowns])).toEqual(
       others.map((other) => ['studio', other, [cooldown(W, { ended: NOW + 1 })]]))
     for (const other of [macbook, dell]) expect(other.store.limits(now)).toEqual([])
@@ -430,19 +428,6 @@ describe('what another computer puts here', () => {
     for (const said of [{ shared: long(null) }, { cooldowns: long(null) }, { shared: [], accounts: long(null) },
       { cooldowns: [], accounts: [{ ...account(X, reading(40, NOW)), windows: long(null) }] }]) await studio.exchange.take({ at: now, ...said })
     expect(last).toBeLessThan(256)
-  })
-
-  it('a limit set aside here stays aside', async () => {
-    const studio = computer('studio'), macbook = computer('macbook')
-    const [{ id }] = studio.store.list('claude')
-    await studio.store.setKey(id, W)
-    await meets(studio, cooldown(W))
-    await studio.store.use('claude', id)
-    const later = cooldown(W, { hitAt: NOW + 1, until: NOW + 6 * HOUR })
-    await meets(macbook, later)
-    await studio.exchange.ask()
-    expect(studio.store.limits(now)).toEqual([later])
-    expect(studio.store.cooldowns(now)).toEqual([])
   })
 
   it('one that ended does not come back from a third computer that missed its end', async () => {

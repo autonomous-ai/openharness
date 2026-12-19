@@ -691,7 +691,7 @@ describe('cooldowns', () => {
     const before = written('accounts-state.json')
     expect(await store.cool([cooldown(W)], now)).toEqual([])
     expect(written('accounts-state.json')).toBe(before)
-    expect([store.limits(NOW + HOUR), store.cooldowns(NOW + HOUR)]).toEqual([[], []])
+    expect(store.limits(NOW + HOUR)).toEqual([])
     expect(await store.cool([cooldown(X, { until: NOW })], now)).toEqual([])
   })
 
@@ -706,7 +706,7 @@ describe('cooldowns', () => {
       expect(await store.cool([again], now)).toEqual([again])
       expect(store.limits(now)).toEqual([again])
       expect(await store.cool([ended], now)).toEqual([])
-      expect(store.cooldowns(now)).toEqual([again])
+      expect(store.limits(now)).toEqual([again])
     }
   })
 
@@ -717,23 +717,15 @@ describe('cooldowns', () => {
     expect(store.limits(now)).toEqual([cooldown(W, { hitAt: 0, until: NOW + 2 * HOUR })])
   })
 
-  it('a reading with room ends the limit older than it, and only that', async () => {
+  it('one that ended stays so after a restart, and the others stay', async () => {
     const week = cooldown(W, { window: 'seven_day' })
     const store = await started()
     await store.cool([cooldown(W), week], now)
-    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW - 1)).toBeNull()
-    expect(await store.endCooldown('claude', X, 'five_hour', undefined, NOW + 1)).toBeNull()
-    expect(await store.endCooldown('codex', W, 'five_hour', undefined, NOW + 1)).toBeNull()
-    expect(store.limits(now)).toHaveLength(2)
-    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 1)).toEqual(cooldown(W, { ended: NOW + 1 }))
-    expect(await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 2)).toBeNull()
-    expect(store.limits(now)).toEqual([week])
-    // An older word of it from another computer does not bring it back, also after a restart.
+    await store.cool([cooldown(W, { ended: NOW + 1 })], now)
     const restarted = opened()
+    // An older word of it, from another computer.
     expect(await restarted.cool([cooldown(W)], now)).toEqual([])
     expect(restarted.limits(now)).toEqual([week])
-    now = NOW + HOUR
-    expect(await store.endCooldown('claude', W, 'seven_day', undefined, now)).toBeNull()
   })
 
   it('all that are held, for another computer, are with the ended ones, each until its time', async () => {
@@ -741,15 +733,9 @@ describe('cooldowns', () => {
     const store = await started()
     expect(store.held(now)).toEqual([])
     await store.cool([cooldown(W), week], now)
-    await store.endCooldown('claude', W, 'five_hour', undefined, NOW + 1)
+    await store.cool([cooldown(W, { ended: NOW + 1 })], now)
     expect(store.limits(now)).toEqual([week])
     expect(store.held(now)).toEqual([week, cooldown(W, { ended: NOW + 1 })])
-    // Set aside here alone: the others are told of it all the same.
-    link('claude', folder('a'))
-    await store.look()
-    await store.setKey(id(store, 'a'), X)
-    await store.use('claude', id(store, 'a'))
-    expect(store.cooldowns(now)).toEqual([])
     expect(opened().held(now)).toEqual([week, cooldown(W, { ended: NOW + 1 })])
     expect(store.held(NOW + HOUR)).toEqual([week])
     expect(store.held(NOW + 2 * HOUR)).toEqual([])
@@ -759,12 +745,9 @@ describe('cooldowns', () => {
     const opus = cooldown(W, { window: 'model', model: 'Opus' }), sonnet = cooldown(W, { window: 'model', model: 'Sonnet' })
     const store = await started()
     await store.cool([opus, sonnet], now)
-    // With no model said, nothing tells whose week has room.
-    expect(await store.endCooldown('claude', W, 'model', undefined, NOW + 1)).toBeNull()
-    expect(await store.endCooldown('claude', W, 'model', 'Haiku', NOW + 1)).toBeNull()
-    expect(await store.endCooldown('claude', W, 'model', 'Sonnet', NOW + 1)).toEqual({ ...sonnet, ended: NOW + 1 })
+    expect(await store.cool([{ ...sonnet, ended: NOW + 1 }], now)).toEqual([{ ...sonnet, ended: NOW + 1 }])
     expect(store.limits(now)).toEqual([opus])
-    // The same when another computer tells it: its end is of that model alone.
+    // An older word of the one that ended does not bring it back.
     expect(await store.cool([{ ...opus, ended: NOW + 2 }, sonnet], now)).toEqual([{ ...opus, ended: NOW + 2 }])
     expect(store.limits(now)).toEqual([])
   })
@@ -793,30 +776,6 @@ describe('cooldowns', () => {
     const store = await started()
     const bad = { ...cooldown(Y), ...over } as Cooldown
     expect(await store.cool([cooldown(W), bad, null as unknown as Cooldown, cooldown(X)], now)).toEqual([cooldown(W), cooldown(X)])
-  })
-
-  it('picking an account at its limit sets that aside here until it ends, and it still shows', async () => {
-    const store = await started('a', 'b')
-    const b = id(store, 'b')
-    await store.setKey(id(store, 'a'), W); await store.setKey(b, X)
-    const week = cooldown(X, { window: 'seven_day', until: NOW + 2 * HOUR })
-    await store.cool([cooldown(W), cooldown(X), week], now)
-    await store.use('claude', b)
-    expect(store.cooldowns(now)).toEqual([cooldown(W)])
-    // The same one heard again, and a later word of it.
-    await store.cool([cooldown(X, { hitAt: NOW + 5 })], now)
-    expect(store.cooldowns(now)).toEqual([cooldown(W)])
-    expect(store.limits(now)).toHaveLength(3)
-    const again = opened()
-    expect(again.cooldowns(now)).toEqual([cooldown(W)])
-    // The week's own ends later. A limit met after the first one ended counts.
-    now = NOW + HOUR
-    const next = cooldown(X, { until: NOW + 6 * HOUR, hitAt: now })
-    await again.cool([next], now)
-    expect(again.cooldowns(now)).toEqual([next])
-    // Nothing is set aside for a pick of one with room, and what is over goes from the file.
-    await again.use('claude', id(store, 'a'))
-    expect(JSON.parse(readFileSync(file(), 'utf8')).aside).toEqual([expect.objectContaining({ key: X, window: 'seven_day' })])
   })
 })
 
@@ -1022,7 +981,7 @@ describe('the two files', () => {
     writeFileSync(file(), JSON.stringify(saved))
     const store = opened()
     expect(rows(store)).toEqual([['default', null, null], ['a', 'Work', 1], ['b', null, 2]])
-    writeFileSync(file(), '{"folders":{},"accounts":7,"aside":null}')
+    writeFileSync(file(), '{"folders":{},"accounts":7}')
     expect(names(opened())).toEqual(['default'])
   })
 
