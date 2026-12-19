@@ -140,10 +140,10 @@ async function reading<T>(from: string, openFrom: (path: string) => Promise<File
       return { bytes, sha256: hash.digest('hex') }
     })
   } finally {
-    // What is under way holds it. One that has not answered is not waited for.
+    // What is under way holds it. One that has not answered is not waited for, and what was read stands, closed or not.
     const closed = Promise.resolve(asked).catch(() => {}).then(() => source.close())
     closed.catch(() => {})
-    await answered(from, () => closed)
+    await answered(from, () => closed).catch(() => {})
   }
 }
 
