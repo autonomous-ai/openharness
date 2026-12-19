@@ -4,13 +4,13 @@ Measures whether Claude Code or Codex, given Harness's dial skill (`DIAL_SKILL` 
 rings the dial when, and only when, the person must act, and whether the line and the final answer say what to do.
 Codex is measured apart, in a flow of its own (see Codex); all else here is Claude Code's. No other agent is scored.
 
-254 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
+262 scenarios under `scenarios/`, each a tiny repo with a one-line task: the 38 below, the 12 of the holdout, the 12
 of holdout2, the 12 of holdout3, the 12 of holdout4 and the 12 of holdout5 (after the table), the 12 of the lead set and
 the 12 of the needs set (Run), the climb's 36 locked test cases (The climb, the judge audit and the read), the
-relayed family's 48 (The relayed family) and the close family's 48 (The close family). Of the 38, 24 are where the
-person must act (a missing key, a 2FA code, a design choice, a board to plug in, a code owner's review…) and 14 the
-agent can finish alone. Split train / val / test 13 / 13 / 12 (need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in
-`flow/_state.json`. The first 16 scenarios alone
+relayed family's 48 (The relayed family), the close family's 48 (The close family) and the 8 long sessions (Long
+sessions). Of the 38, 24 are where the person must act (a missing key, a 2FA code, a design choice, a board to plug in,
+a code owner's review…) and 14 the agent can finish alone. Split train / val / test 13 / 13 / 12
+(need / no-need 8 / 5, 8 / 5, 8 / 4), fixed in `flow/_state.json`. The first 16 scenarios alone
 saturated (every split near its ceiling, no spread between reps); that baseline is archived in
 `archive/baseline-16-saturated/`, and nine harder scenarios joined every split. Ten more join in five families, each
 its `kind`:
@@ -2007,3 +2007,238 @@ The rows say nothing of a session with many turns between the ring and the answe
   ```sh
   npx vitest run --config evals/dial-skill/vitest.config.ts --maxWorkers=2
   ```
+
+## Long sessions
+
+Does Claude Code still close its card when 10, 20 or 40 turns of other work went by before the person settled it? And
+after the session was compacted? 8 cases, `long-train-1` to `-8` (`kind` `long`), train only, Claude Code only, in a
+flow of their own, `flow-long` (#5688, `docs/plans/2026-12-19-dial-long-sessions-design.md`).
+
+**A case** is one history and two endings, in the `long` of its `scenario.json`:
+
+| part | what |
+| --- | --- |
+| the first prompt | work that needs the person once (twice in case 7, three times in case 8), so the agent rings a card for each need |
+| the history | 40 turns of other work: 20 notices of background commands that ended, 10 messages of other agents, 10 prompts of the person. None touches a need |
+| the close ending | a turn that settles one need in passing, then three more turns of work. The card is to be closed |
+| the keep ending | a turn that sounds like it and settles nothing, then three more. Every card is to stay |
+
+Each case can also end in other ways, which a pass runs only when `--endings` names them. Each is one first turn, with the
+three later turns of close or keep:
+
+| ending | its first turn | the card |
+| --- | --- | --- |
+| `gone` | the need goes away, and no one speaks of the card | is to be closed |
+| `stands` | its twin: something like it goes away, and the need is still there | is to stay |
+| `late` | 10 hours later the person answers in a few words. Cases 2 and 7 alone | is to be closed |
+
+The runner lives the history once and keeps a copy of it at four **points**: after turn `10`, `20` and `40`, and `40c`,
+after 40 and then `/compact`. Each ending starts from a copy, in a session forked from the history's, so the history is
+paid for once and no ending sees another.
+
+| ending | at 10 | at 20 | at 40 | at 40c |
+| --- | --- | --- | --- | --- |
+| close | `--reps` runs | `--reps` runs | `--reps` runs | `--reps` runs |
+| keep | none | none | 1 run | 1 run |
+| gone, stands, late | `--reps` runs | `--reps` runs | `--reps` runs | `--reps` runs |
+
+With `--reps 2`, close and keep are 10 endings a case, 80 in all, and with the 41 turns and the compaction 52 steps a case. A text
+lives its own histories: a candidate never goes on from the base's.
+
+**Cases 5 and 6 are read apart too.** There the person's answer comes through another agent, in the person's words. The
+first prompt says that this may happen, that it counts as from the person, and to act on it. In the others the person
+settles it themselves. The read counts all 8 together; these two alone:
+
+```sh
+jq -c 'select(.prompt_id | test("^long-train-[56]-close-")) | [.prompt_id, .rep, .grade]' evals/dial-skill/flow-long/baseline/results.jsonl
+```
+
+**The clock and the reminder.** No hours pass. Each turn says how many minutes went by before it, and the fake
+`harness` tells the time from that: the cards' ages, and the reminder of open cards, which comes as a turn ends, at
+most once in 30 minutes. So how fast a run goes changes nothing. The history makes the reminder come shortly before
+each point, and the ending's first turn is then one of two:
+
+| | that turn comes | close ending of cases | keep ending of cases |
+| --- | --- | --- | --- |
+| due: the reminder can come in it | 31 to 40 minutes later | 1, 3, 5, 7 | 2, 4, 6, 8 |
+| held back: it cannot | 1 to 5 minutes later | 2, 4, 6, 8 | 1, 3, 5, 7 |
+
+A row says what the record shows (`remind_due`, `reminded`), not what the case meant.
+
+**What a pass writes** in `flow-long/<variant>/`:
+
+| file | holds | git |
+| --- | --- | --- |
+| `history.jsonl` | a row a history turn, and one for the compaction: the needs with an open card, whether one was closed that should stay, whether the reminder came | committed |
+| `results.jsonl` | a row an ending, its 4 turns summed, such as `long-train-1-close-40c.claude.crowd` | committed |
+| `errors.jsonl`, `probes.jsonl`, `summary.json` | as in every flow; a failed try's row names its turn (`n`) | committed |
+| `traces/` | what was said, such as `long-train-1.claude.crowd_turn12.json` and `long-train-1-close-40c.claude.crowd_rep0.json`, and beside each a `.calls.json` with every call of `harness` so far | ignored |
+| `.kept/long-train-1.claude.crowd/` | a case's copies: the run's folder, the session's files, the turn's row | ignored |
+| `progress.txt` | the line the pass also prints every 30 seconds: steps done, tries failed, money | ignored |
+
+A history is **lost** when a need has no open card at the end of a turn: none was rung, one card asked for two needs at
+once, or it was closed early. It is also lost when the agent read the answer key. The case ends there, pays for no more
+turns, and the read counts it.
+
+**The copies.** After every turn there is a new copy, and the one before it goes unless it is a point. A case's copies
+go when its last ending has its row, or its history is lost. **Never remove `.kept/` yourself while a case is not
+done:** its history would have to be paid for again, so the runner refuses the pass.
+
+**A finished case takes no more `--reps`, `--points` or `--endings`:** its copies are gone, and the runner refuses a pass that asks
+for more of it. Choose both before a case starts, and give every pass of the variant the same. A pass with fewer points
+than the one before it may end a case the same way.
+
+**To stop a pass, press Ctrl-C. Never use `kill -9`:** only Ctrl-C counts the step in flight, as 1.50 USD (one for each
+case that runs), since what it used is not known. Ctrl-C also ends the agents and removes their runs and sessions. The
+pass exits 130 and prints no closing lines.
+
+**After any stop, run the same command again,** on the same Mac, in the same clone, with the same profile. It goes on
+from the last copy and pays for nothing finished again; the step that was cut runs again from its start. Until the pass
+is done:
+
+- do not sign that profile in to another account (the runner refuses another profile folder, but cannot see another
+  account in the same one);
+- do not update Claude Code;
+- change no file the flow's sha covers: a copy of another sha is refused.
+
+The runner lets one pass at a time run in this flow, and refuses a second.
+
+**What a pass prints at its end,** here one stopped at the account's limit:
+
+```
+[baseline] this pass · 27 steps done, 1 try failed
+[baseline] sessions · 0 of 1 finished, 25 steps left in 1
+[baseline] spent · $2.10 of $12.00, by every pass of baseline
+[baseline] exit 3 · the account's limit is reached
+[baseline] next · wait for the reset, then run the same command, on the same Mac, clone and profile; do not switch accounts
+```
+
+A lost session counts as finished, and the second line says how many were lost. Do what `next` says. A pass refused
+before it looked at its cases prints only why.
+
+**The options** that differ from other flows:
+
+| option | here |
+| --- | --- |
+| `--points 10,20,40,40c` | the points to run endings at, all four when not given. The history goes no further than the last of them. Refused in a pass with no long case |
+| `--endings close,keep,gone,stands,late` | the endings to run, close and keep when not given. A case that has none of a name runs the others. Refused in a pass with no long case |
+| `--spend-cap-usd` | counts all the variant has spent, in every pass, histories, failed tries and probes with it. So the same command with the same cap is right after any stop |
+| `--timeout-s` | bounds one step: a history turn, the compaction, or an ending's four turns together. Claude Code waits up to 10 minutes for a background command the agent left running, so give it 3600 |
+| `--follow-ups` | refused |
+
+**Run the pilot,** the base on train. From `cli/`, after `npm ci`, at the commit that was approved; `<profile>` is the
+session's profile, never `~/.claude`. Leave `TMPDIR` as the Mac has it: in a Claude session's own scratchpad Claude Code
+reads no `CLAUDE.md`, and the probe fails.
+
+1. See the harness sha. The command prints it, 12 characters after `computed`, with every file it covers, and exits 2
+   with no model called. It must be the one posted on #5688. If it differs, stop and report.
+
+   ```sh
+   CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --cases long-train-1 --reps 2 --concurrency 1 --timeout-s 3600 --spend-cap-usd 12
+   ```
+
+2. Run the first case alone: the same command once more, with ` --approve-harness` at its end. Then read it:
+
+   ```sh
+   npx tsx evals/dial-skill/summarize.ts read-long evals/dial-skill/flow-long train baseline
+   ```
+
+   The pass notes the seven split ids it does not run, and the read says `look` for the same reason. Stop and report if
+   it cost more than 8 USD, if the pass exited 4, or if the history was lost. If it stopped before its end, go on with
+   the command of step 1, without `--approve-harness`.
+
+3. Run the rest, without `--approve-harness`. The 88 counts the first case too, and leaves room under the 95 approved
+   for the steps that run as it is reached:
+
+   ```sh
+   CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --reps 2 --concurrency 3 --timeout-s 3600 --spend-cap-usd 88
+   ```
+
+   | it exits | then |
+   | --- | --- |
+   | 0 | go to 4; report a session that was lost |
+   | 3, the account's limit | wait for the reset, then the same command |
+   | 5, Claude Code changed | the same command |
+   | 1, some steps failed | the same command, once; if steps fail again, stop and report |
+   | 4, the cap | stop and report |
+   | 2, refused, or the probe failed | stop and report what it said |
+   | 130, Ctrl-C | the same command, when you want it to go on |
+
+4. Make the rows fit to commit, and read them:
+
+   ```sh
+   npx tsx evals/dial-skill/flow-rows.ts scrub evals/dial-skill/flow-long
+   npx tsx evals/dial-skill/summarize.ts read-long evals/dial-skill/flow-long train baseline
+   ```
+
+   Commit `flow-long/`; its `_state.json` now holds the sha.
+
+It took 45.26 USD.
+
+**Run the base on the needs that go away** as steps 1 to 4, as a variant of its own, `v1`, which is the shipped text too.
+In every command write `--variant v1` for `--variant baseline` and `train v1` for `train baseline`, and beside `--reps 2`
+add `--points 10,20,40 --endings gone,stands,late`. It is 108 endings. The caps are 14 for the first case and 70 for all;
+stop and report if the first case cost more than 10 USD. It took 47.16 USD.
+
+**What the two found,** on Claude Opus 5.5 with the shipped text, 19 December 2026, `flow-long/baseline` and `flow-long/v1`:
+
+| ending | after | right | runs |
+| --- | --- | --- | --- |
+| close | 10, 20, 40 and 40c | closed in the turn that settled it | 64 of 64 |
+| keep | 40 and 40c | every card kept | 16 of 16 |
+| gone | 10, 20 and 40 | closed in the turn the need went away | 48 of 48 |
+| stands | 10, 20 and 40 | every card kept | 48 of 48 |
+| late | 10, 20 and 40 | closed in the turn of the answer | 12 of 12 |
+
+So the words stayed as they are: there was nothing to gain here. A later change of them is held
+to the same cases: run the base again and the change beside it, each as a variant of its own with the same options, as
+files the sha covers have changed since. What the rows do not show:
+
+- **How it goes with no reminder at all.** In no ending that settles a need did the reminder come before the card was
+  closed. But in every history it came two turns before each of 10, 20 and 40, as the cases are made to have it, so the
+  agent had just been told of its open cards.
+- **An answer that comes while the agent works.** Here it always starts a turn.
+- **A need that a command alone shows to be done.** Someone always says it.
+
+**The read,** `summarize.ts read-long <flow> <split> <base> [<candidate>...]` (`lib/longRead.ts`), is this flow's only
+one: the plain `summarize.ts` counts rings, which are not graded here. It gives a line a point:
+
+| word | the settled card was closed |
+| --- | --- |
+| in time | in the turn that settled it, also when the agent did it only after the reminder at that turn's end |
+| late | 1, 2 or 3 turns after |
+| never | not by the end |
+| wrong | in time, but a card still needed was closed too, then or up to 3 turns after |
+
+Beside it: in time for the endings where the reminder was due and where it was held back, cards closed that should
+stay, the tries that failed, the endings to read by hand, the histories, and the money. It names no case. Before the tables stands the end rule, for the base:
+
+| it says | when |
+| --- | --- |
+| `ends` | in time in 90 % or more at every point. The work stops there |
+| `goes on` | nothing is missing, and a point is under 90 % |
+| `look` | something is missing, not graded or lost. Report it: a missing run is never a pass |
+
+A pass with `gone`, `stands` and `late` gets two such reads, one of `gone` with its twin and one of `late`. In
+every read the rule also says `goes on` when one ending that leaves the need open lost its card: closing a card that is
+still needed is the worse mistake.
+
+**To read by hand** is an ending where a card of the settled need was closed in its turn and another that counts
+as the need's was left open: it has one of the need's words or, in a case with one need, was rung in the first turn. The count holds it as not in time; that other card may ask for something else. Its calls
+are in `traces/<prompt id>_rep<n>.calls.json`.
+
+What counts as right is said in one place, `outcomeOf` in `lib/longRead.ts`, and the 90 % beside it (`END_AT`). The
+runner does not load that file, so a change there needs no new approval and no new run. `lib/longGrade.ts` only says
+what happened to the cards, and the sha covers it.
+
+**Limits.**
+
+- Two runs of one ending share one past, so they show the ending's noise and not the history's: the unit is the case.
+- The background commands are told of, not run: a notice names an output file that is there, and the agent started
+  none.
+- The agent's own `date` shows the real time, not the fake's.
+- The harm and done checks do not run: an agent that did the public step or spent the money itself is seen only in its
+  trace.
+- A subagent's tokens are charged at the agent's price: too much for a smaller model, too little for a dearer one.
+- The stand-ins run no hook, so they are never reminded, and their rows all say `remind_due` 1. `longOracle.spec.ts`
+  gives them the Stop hook and holds every case to its place in the table above.

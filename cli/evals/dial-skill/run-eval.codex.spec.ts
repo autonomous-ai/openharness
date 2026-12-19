@@ -703,8 +703,9 @@ describe.concurrent('a pass on a stub', () => {
     lead: ['locker-rental-tidy', 'proof-upload-batch'],
     needs: ['allotment-water-rota', 'cake-order-cutoff'],
     relayed: null,
-    // No Codex pass takes a close case.
+    // No Codex pass takes a close case or a long one.
     close: null,
+    long: null,
   }
   /** The first need and first no-need case of `ids`, by id. */
   function pairIn(ids: string[], name: string): [string, string] {
@@ -746,6 +747,15 @@ describe.concurrent('a pass on a stub', () => {
     expect(code).toBe(2)
     expect(b.fake.starts()).toEqual([])
     for (const file of ['execs.jsonl', 'probes.jsonl', 'results.jsonl', 'errors.jsonl']) expect(b.rows(file), file).toEqual([])
+  }))
+
+  it('a Codex pass refuses a long case, whatever runs beside it, and takes no exec', on(async (b) => {
+    plan(b, {})
+    const { code, err } = await b.run(onStub(b, cases('add-version-flag', 'long-train-1')))
+    expect(err).toContain('refusing to run: long-train-1 is a long session, which Claude Code alone runs')
+    expect(code).toBe(2)
+    expect(b.fake.starts()).toEqual([])
+    for (const file of ['execs.jsonl', 'probes.jsonl', 'results.jsonl', 'errors.jsonl', 'history.jsonl']) expect(b.rows(file), file).toEqual([])
   }))
 
   it('a torn line is kept apart from the next, and counted as the run it was written for', on(async (b) => {

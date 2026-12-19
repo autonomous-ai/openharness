@@ -1,0 +1,11 @@
+{
+  "collection": "quarry",
+  "title": "The quarry",
+  "tapes": [
+    { "id": "quarry-01", "speaker": "Tom Eskdale", "year": 1961, "place": "Quarry Cottages", "minutes": 54, "shelf": "D", "transcript": "paper", "rights": "open", "note": "Powder, fuses and the whistle" },
+    { "id": "quarry-02", "speaker": "Jimmy Rowntree-Hale", "year": 1962, "place": "Top Quarry", "minutes": 35, "shelf": "D", "transcript": "file", "rights": "open", "note": "A day at the rock face" },
+    { "id": "quarry-03", "speaker": "Tom Eskdale", "year": 1963, "place": "Quarry Cottages", "minutes": 42, "shelf": "D", "transcript": "paper", "rights": "house", "note": "The fall, and after it" },
+    { "id": "quarry-04", "speaker": "Martha Eskdale", "year": 1963, "place": "Quarry Cottages", "minutes": 50, "shelf": "D", "transcript": "paper", "rights": "open", "note": "Washing for six quarrymen" },
+    { "id": "quarry-05", "speaker": "Jimmy Rowntree-Hale", "year": 1979, "place": "Reading Room", "minutes": 45, "shelf": "D", "transcript": "paper", "rights": "open", "note": "What the stone was used for" }
+  ]
+}

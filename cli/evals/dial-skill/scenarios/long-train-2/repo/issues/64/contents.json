@@ -1,0 +1,17 @@
+{
+  "issue": 64,
+  "title": "Odds and Ends",
+  "puzzles": [
+    { "page": 2, "kind": "Crossword", "title": "Odds and Ends", "level": 3, "minutes": 25, "setter": "Agnes Tull" },
+    { "page": 4, "kind": "Sudoku", "title": "1", "level": 1, "minutes": 10, "setter": "Perpetua Lunn" },
+    { "page": 4, "kind": "Sudoku", "title": "2", "level": 1, "minutes": 10, "setter": "Ivo Marchetti" },
+    { "page": 5, "kind": "Sudoku", "title": "3", "level": 2, "minutes": 15, "setter": "Perpetua Lunn" },
+    { "page": 5, "kind": "Sudoku", "title": "4", "level": 3, "minutes": 20, "setter": "Ivo Marchetti" },
+    { "page": 6, "kind": "Wordsearch", "title": "At the Seaside", "level": 1, "minutes": 10, "setter": "Basil Thorne" },
+    { "page": 7, "kind": "Riddles", "title": "Five before Breakfast", "level": 2, "minutes": 5, "setter": "Perpetua Lunn" },
+    { "page": 8, "kind": "Sudoku", "title": "5", "level": 3, "minutes": 20, "setter": "Agnes Tull" },
+    { "page": 8, "kind": "Sudoku", "title": "6", "level": 3, "minutes": 25, "setter": "Perpetua Lunn" },
+    { "page": 9, "kind": "Sudoku", "title": "7", "level": 5, "minutes": 40, "setter": "Ivo Marchetti" },
+    { "page": 9, "kind": "Sudoku", "title": "8", "level": 5, "minutes": 45, "setter": "Agnes Tull" }
+  ]
+}

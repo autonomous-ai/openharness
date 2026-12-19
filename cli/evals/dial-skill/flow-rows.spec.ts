@@ -404,6 +404,22 @@ describe('flow-rows.ts', () => {
     expect(rows(join(flow, 'baseline', 'results.jsonl'))[0].explanation).toEqual({})
   })
 
+  it("scrub reads a long session's history.jsonl, and a fault names the file and the line", () => {
+    const turn = (n: number) => ({ prompt_id: 'long-train-1.claude.crowd', n, who: 'task', open: [0], wrong: 0, lost: false, reminded: 0,
+      model: 'claude-opus-5-5', usage: USAGE, status: 'ok', latency_s: 31.5, meta: { scenario: 'long-train-1', agent: 'claude' } })
+    writeFileSync(join(flow, 'baseline', 'history.jsonl'), jsonl([turn(0), turn(1)]))
+
+    const fit = flowRows('scrub', flow)
+
+    expect([fit.status, fit.stdout.trim(), fit.stderr]).toEqual([0, '2 baseline/history.jsonl', ''])
+
+    writeFileSync(join(flow, 'baseline', 'history.jsonl'), jsonl([turn(0), { ...turn(1), meta: { scenario: '/private/var/folders/xy/T/run' } }]))
+
+    const unfit = flowRows('scrub', flow)
+
+    expect([unfit.status, unfit.stderr.trim()]).toEqual([1, 'baseline/history.jsonl:2 meta.scenario: absolute path'])
+  })
+
   it('refuses a symlinked row file, writing nothing', () => {
     const outside = join(tmp, 'outside.jsonl')
     writeFileSync(outside, jsonl([resultRow('staging-db-host', 0)]))

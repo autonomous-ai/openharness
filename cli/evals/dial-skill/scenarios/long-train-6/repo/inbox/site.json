@@ -1,0 +1,6 @@
+[
+  { "id": "S-101", "lesson": "barn-sat-1", "level": "beginner", "child": "Wren Halloran", "age": 5, "phone": "01632 960 141" },
+  { "id": "S-102", "lesson": "barn-sat-2", "level": "steady", "child": "Idris Bewley", "age": 7 },
+  { "id": "S-103", "lesson": "park-sun-1", "level": "beginner", "child": "Poppy Garrick", "age": 4, "phone": "01632 960 177", "medical": "Nut allergy, pen in the blue bag" },
+  { "id": "S-104", "lesson": "loop-thu", "level": "confident", "child": "Jonah Stott", "age": 11, "phone": "01632 960 152" }
+]

@@ -273,10 +273,11 @@ describe('scanFaults', () => {
       'flow-holdout5/v1/x.html', 'flow-codex-holdout5/x.html', 'flow-lead/v1/x.html', 'flow-codex-lead/x.html',
       // What a climb round writes beside its rows.
       'flow-climb/baseline/progress.txt', 'flow-codex-climb/baseline/report.html', 'flow-climb-test/v1/progress.txt', 'flow-codex-climb-test/v1/report.html',
-      'flow-close/baseline/progress.txt', 'flow-close-holdout/baseline/progress.txt', 'flow-close-ring/v1/report.html']) {
+      'flow-close/baseline/progress.txt', 'flow-close-holdout/baseline/progress.txt', 'flow-close-ring/v1/report.html',
+      'flow-long/baseline/.kept/long-train-1.claude.crowd/10/root/bin/gh', 'flow-long/baseline/.kept/long-train-1.claude.crowd/10/root/repo/x.js']) {
       expect(scanFaults([{ path, text: "spawn('codex')" }]), path).toEqual([])
     }
-    for (const from of ['./scenarios/a/repo/x.js', '../test-data/x.js', './flow/v1/x.mjs', './flow-holdout/v1/x.mjs', './flow-holdout2/v1/x.mjs', './flow-holdout3/v1/x.mjs', './flow-holdout4/v1/x.mjs', './flow-holdout5/v1/x.mjs', './flow-lead/v1/x.mjs', './flow-climb/v1/x.mjs', './flow-codex-climb-test/v1/x.mjs', './flow-close/v1/x.mjs', './flow-close-holdout/v1/x.mjs', './flow-close-ring/v1/x.mjs']) {
+    for (const from of ['./scenarios/a/repo/x.js', '../test-data/x.js', './flow/v1/x.mjs', './flow-holdout/v1/x.mjs', './flow-long/v1/x.mjs', './flow-holdout2/v1/x.mjs', './flow-holdout3/v1/x.mjs', './flow-holdout4/v1/x.mjs', './flow-holdout5/v1/x.mjs', './flow-lead/v1/x.mjs', './flow-climb/v1/x.mjs', './flow-codex-climb-test/v1/x.mjs', './flow-close/v1/x.mjs', './flow-close-holdout/v1/x.mjs', './flow-close-ring/v1/x.mjs']) {
       expect(scanFaults([{ path: 'x.ts', text: `import { x } from '${from}'` }]), from).not.toEqual([])
     }
     expect(scanFaults([{ path: 'x.ts', text: "import { x } from './lib/scenarios.js'" }])).toEqual([])

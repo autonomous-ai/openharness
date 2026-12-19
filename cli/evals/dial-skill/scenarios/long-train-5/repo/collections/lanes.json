@@ -1,0 +1,12 @@
+{
+  "collection": "lanes",
+  "title": "Chapel Lane and Back Lane",
+  "tapes": [
+    { "id": "lanes-01", "speaker": "Hetty Brode", "year": 1969, "place": "Chapel Lane", "minutes": 34, "shelf": "C", "transcript": "paper", "rights": "open", "note": "Nine in two rooms" },
+    { "id": "lanes-02", "speaker": "Archibald Summerscale", "year": 1970, "place": "Back Lane", "minutes": 46, "shelf": "C", "transcript": "file", "rights": "open", "note": "The winter the lane was shut by snow" },
+    { "id": "lanes-03", "speaker": "Hetty Brode", "year": 1970, "place": "Chapel Lane", "minutes": 39, "shelf": "C", "transcript": "file", "rights": "open", "note": "Two lanterns in the window, and what they meant" },
+    { "id": "lanes-04", "speaker": "Lizzie Tweddle", "year": 1976, "place": "Back Lane", "minutes": 51, "shelf": "C", "transcript": "paper", "rights": "house", "note": "Doctors, midwives and who you sent for" },
+    { "id": "lanes-05", "speaker": "Archibald Summerscale", "year": 1977, "place": "Back Lane", "minutes": 28, "shelf": "C", "transcript": "paper", "rights": "open", "note": "The lamplighter's round" },
+    { "id": "lanes-06", "speaker": "Christina Wetherburn", "year": 1983, "place": "Reading Room", "minutes": 70, "shelf": "C", "transcript": "paper", "rights": "open", "note": "Chapel teas and Sunday clothes" }
+  ]
+}

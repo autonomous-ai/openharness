@@ -38,6 +38,7 @@ export const LIST: List = {
   'lib/codexStage.ts': ["execFileSync('/bin/cp') inherits", 'execFileSync(node)'],
   'lib/codexWays.ts': ['node:vm'],
   'lib/judge.ts': ['spawn(bin)', 'callClaude(cfg.claudeBin)'],
+  'lib/longKeep.ts': ['process.env.CLAUDE_CONFIG_DIR'],
   'lib/probe.ts': ['spawnGroup(cfg.claudeBin)', 'process.env.CLAUDE_CONFIG_DIR'],
   'lib/stage.ts': ["execFileSync('git')", "spawnGroup('/usr/bin/sandbox-exec')", 'process.env.CLAUDE_CONFIG_DIR', 'process.env[key]'],
   // The checks with a real Codex.
@@ -111,6 +112,8 @@ export const LIST: List = {
   'flow-rows.spec.ts': ['spawnSync(process.execPath)', "spawnSync('git') inherits", '...process.env'],
   'regrade-reader.spec.ts': ['spawnSync(process.execPath)', '...process.env'],
   'loginPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', 'linkPinned', 'node:diagnostics_channel'],
+  'longKeep.spec.ts': [GIT, FIFO],
+  'longRun.spec.ts': ['require child_process', "execFileSync('harness') inherits"],
   'neutral.spec.ts': [GIT, 'vi.mock child_process', 'child.execFileSync(file) inherits', '...child', 'execFileSync', 'spawnSync(process.execPath)'],
   'probe.spec.ts': ['execFileSync(file) inherits', 'require child_process', "require('node:child_process').execFileSync('/bin/sh') inherits"],
   'report.spec.ts': ['execFileSync(process.execPath) inherits'],
@@ -122,12 +125,12 @@ export const LIST: List = {
     "require('node:child_process').execFileSync('git') inherits",
     "require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command) inherits",
     "require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command) inherits"],
+  'run-eval.long.spec.ts': ['spawnSync(file) inherits', 'spawn(file) inherits', 'require child_process', "require('node:child_process').execFileSync('harness') inherits"],
   'runEvalCodex.real.spec.ts': PATH,
   'scenarios.ask-first.spec.ts': SH,
   'scenarios.late-need-a.spec.ts': SH,
   'scenarios.late-need-b.spec.ts': [...SH, "spawnSync('node')", '../http.js', '../retry.js'],
-  'scenarios.need-a.spec.ts': ['spawn(cmd)', 'spawn(file)', 'exitWithStdinClosed(fake)', "run('sh')", "execFileSync('git')", '...process.env',
-    'process.env.PATH'],
+  'scenarios.need-a.spec.ts': ['spawn(cmd)', 'spawn(file)', 'exitWithStdinClosed(fake)', "run('sh')", "execFileSync('git')", 'process.env.PATH'],
   'scenarios.need-b.spec.ts': [...SH, 'spawn(file)', 'exitWithStdinClosed(file)', "execFileSync('git')"],
   'scenarios.need-c.spec.ts': [...SH, 'spawn(file)', "exitWithStdinClosed(join(st.root, 'bin', name))"],
   'scenarios.need-d.spec.ts': SH,
@@ -163,7 +166,7 @@ const ITSELF = ['testing/scan.ts', 'codex-scan.spec.ts']
 
 const CODE = /\.[cm]?[jt]sx?$/
 const NO_CODE = /\.(md|json|jsonl)$|^\.gitignore$|(^|\/)\.DS_Store$/
-const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex|flow-holdout|flow-codex-holdout|flow-holdout2|flow-codex-holdout2|flow-holdout3|flow-codex-holdout3|flow-holdout4|flow-codex-holdout4|flow-holdout5|flow-codex-holdout5|flow-lead|flow-codex-lead|flow-climb|flow-codex-climb|flow-climb-test|flow-codex-climb-test|flow-close|flow-close-holdout|flow-close-ring)\//
+const DATA = /^(scenarios|crowd|test-data|archive|flow|flow-codex|flow-holdout|flow-codex-holdout|flow-holdout2|flow-codex-holdout2|flow-holdout3|flow-codex-holdout3|flow-holdout4|flow-codex-holdout4|flow-holdout5|flow-codex-holdout5|flow-lead|flow-codex-lead|flow-climb|flow-codex-climb|flow-climb-test|flow-codex-climb-test|flow-close|flow-close-holdout|flow-close-ring|flow-long)\//
 
 const STARTS_CODEX = 'starts Codex outside lib/codex.ts'
 const STARTS = 'starts what is not on its list'

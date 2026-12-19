@@ -1,0 +1,7 @@
+[
+  { "id": "alder", "name": "Alder", "rated": 800, "peak": 826, "hub": 55, "place": 2, "since": 2011, "weeks": "logger" },
+  { "id": "bracken", "name": "Bracken", "rated": 800, "peak": 819, "hub": 55, "place": 4, "since": 2011, "weeks": "logger" },
+  { "id": "curlew", "name": "Curlew", "rated": 850, "peak": 871, "hub": 55, "place": 1, "since": 2014, "weeks": "logger" },
+  { "id": "dunlin", "name": "Dunlin", "rated": 850, "peak": 880, "hub": 60, "place": 3, "since": 2014, "weeks": "logger" },
+  { "id": "esk", "name": "Esk", "rated": 900, "peak": 934, "hub": 65, "place": 5, "since": 2022, "weeks": "maker" }
+]

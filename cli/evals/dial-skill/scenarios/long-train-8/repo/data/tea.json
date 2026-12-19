@@ -1,0 +1,7 @@
+[
+  { "what": "Tea", "pence": 120 },
+  { "what": "Coffee", "pence": 150 },
+  { "what": "Hot chocolate", "pence": 180 },
+  { "what": "Soup with a roll", "pence": 350 },
+  { "what": "Flapjack", "pence": 90 }
+]

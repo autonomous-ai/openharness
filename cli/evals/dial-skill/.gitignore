@@ -4,6 +4,7 @@ flow/state.json
 flow/trajectory/
 flow/**/progress.txt
 .pilot/
+.kept/
 flow/*/private.jsonl
 flow-codex/report.html
 flow-codex/state.json
@@ -125,6 +126,11 @@ flow-close-ring/state.json
 flow-close-ring/trajectory/
 flow-close-ring/**/progress.txt
 flow-close-ring/*/private.jsonl
+flow-long/report.html
+flow-long/state.json
+flow-long/trajectory/
+flow-long/**/progress.txt
+flow-long/*/private.jsonl
 audit/*/private.jsonl
 audit/*/rings.md
 audit/*/*/private.jsonl
