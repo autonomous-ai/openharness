@@ -30,12 +30,16 @@ EngineAccount _account({
   limitedUntil: limitedUntil,
 );
 
-AccountUsage _usage(double used, {Duration? resetsIn}) => AccountUsage([
+AccountUsage _usage(
+  double used, {
+  Duration? resetsIn,
+  Duration ago = Duration.zero,
+}) => AccountUsage([
   AccountWindow(
     limit: AccountLimit.fiveHour,
     label: 'Session',
     usedPercent: used,
-    at: _now,
+    at: _now.subtract(ago),
     resetsAt: resetsIn == null ? null : _now.add(resetsIn),
   ),
 ]);
@@ -79,6 +83,46 @@ void main() {
     );
     expect(identityLine(_account(plan: 'pro')), 'Pro');
     expect(identityLine(_account()), isNull);
+  });
+
+  test('a figure says its age from two minutes on, and goes after an hour', () {
+    const threeHours = Duration(hours: 3, minutes: 11);
+    for (final (ago, said) in const [
+      (Duration(seconds: 119), '61% used · resets in 3h 11m'),
+      (Duration(minutes: 2), '61% used · resets in 3h 11m\nRead 2 min ago'),
+      (Duration(minutes: 12), '61% used · resets in 3h 11m\nRead 12 min ago'),
+      (Duration(hours: 1), '61% used · resets in 3h 11m\nRead 60 min ago'),
+      (Duration(hours: 1, milliseconds: 1), 'Usage unavailable'),
+      (Duration(hours: 4), 'Usage unavailable'),
+    ]) {
+      final usage = _usage(61, resetsIn: threeHours, ago: ago);
+      expect(usageLine(_account(), usage, _now), said);
+      // A limit lasts until it resets, however long ago it was read.
+      expect(
+        usageLine(_account(limitedUntil: _now.add(threeHours)), usage, _now),
+        'Limited · resets in 3h 11m',
+      );
+    }
+    // One that has started over says nothing, however old.
+    expect(
+      usageLine(
+        _account(),
+        _usage(61, resetsIn: Duration.zero, ago: const Duration(hours: 4)),
+        _now,
+      ),
+      isNull,
+    );
+    // The fuller limit of those that are not too old.
+    final both = AccountUsage([
+      ..._usage(10, ago: const Duration(minutes: 5)).windows,
+      AccountWindow(
+        limit: AccountLimit.weekly,
+        label: 'Weekly',
+        usedPercent: 90,
+        at: _now.subtract(const Duration(hours: 2)),
+      ),
+    ]);
+    expect(usageLine(_account(), both, _now), '10% used\nRead 5 min ago');
   });
 
   test('its usage, or why it has none', () {

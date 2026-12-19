@@ -15,6 +15,7 @@ import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
+import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 const _now = 1790000000000;
@@ -1296,14 +1297,14 @@ void main() {
     );
     expect(shown([_window(90, resetsAt: _now)]), isNull);
     // With no reset named: 5 hours, or a week.
+    bool isOver(String window, int hours) => usage([
+      _window(90, window: window, resetsAt: null, at: _now - hours * _hour),
+    ]).windows.single.isOver(now);
+    expect(isOver('five_hour', 4), isFalse);
+    expect(isOver('five_hour', 5), isTrue);
+    expect(isOver('seven_day', 5), isFalse);
+    expect(isOver('seven_day', 7 * 24), isTrue);
     expect(shown([_window(90, resetsAt: null)]), 90);
-    expect(shown([_window(90, resetsAt: null, at: _now - 5 * _hour)]), isNull);
-    expect(
-      shown([
-        _window(90, window: 'seven_day', resetsAt: null, at: _now - 5 * _hour),
-      ]),
-      90,
-    );
     // One model's week leaves the account its others.
     expect(shown([_window(90, window: 'model', model: 'Opus')]), isNull);
   });
@@ -1396,6 +1397,51 @@ void main() {
       await pumpEventQueue();
       expect(f.asked, ['studio usage_read']);
     });
+
+    test(
+      'the read of every 45 minutes asks for the added account in use too',
+      () {
+        fakeAsync((async) {
+          final f = _AppFixture();
+          f.add('studio', here: true);
+          f.list = [
+            {..._default, 'inUse': false},
+            {..._work, 'inUse': true},
+          ];
+          unawaited(f.app.accounts.refreshAll());
+          async.flushMicrotasks();
+          List<String> read() {
+            f.asked.clear();
+            unawaited(f.app.readMachineUsage('studio'));
+            async.flushMicrotasks();
+            return [...f.asked];
+          }
+
+          const plain = 'studio usage_read';
+          const both = [plain, '$plain claude work'];
+          async.elapse(ModelsMenuController.safetyNet);
+          expect(read(), both);
+          // It was asked for just now.
+          expect(read(), [plain]);
+          // However the reads fall, no reading of it gets to the age at which it is not shown.
+          var asked = Duration.zero, passed = Duration.zero;
+          for (final wait in const [
+            Duration(minutes: 14),
+            ModelsMenuController.safetyNet,
+            Duration(minutes: 16),
+            ModelsMenuController.safetyNet,
+          ]) {
+            async.elapse(wait);
+            passed += wait;
+            if (read().length == 1) continue;
+            expect(passed - asked, lessThan(ModelsMenuController.maxAge));
+            asked = passed;
+          }
+          expect(asked, passed);
+          f.app.dispose();
+        });
+      },
+    );
 
     test('one that goes off loses its accounts, and is read when it is back while somebody looks', () async {
       final f = _AppFixture();

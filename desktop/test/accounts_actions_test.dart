@@ -158,6 +158,12 @@ class _Service {
             if (each['id'] != payload['id']) each,
         ];
         return {'ok': true};
+      case 'accounts_update' when payload['action'] == 'order':
+        claude = [
+          claude.first,
+          for (final id in payload['ids'] as List)
+            claude.firstWhere((each) => each['id'] == id),
+        ];
       case 'accounts_update':
         claude = [
           for (final each in claude)
@@ -1133,6 +1139,90 @@ void main() {
     expect(find.text('Add account'), findsNothing);
     expect(find.text("$_computer isn't reachable."), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an account moves by its menu as by its handle, by keys too', (
+    tester,
+  ) async {
+    final service = _Service(
+      claude: [
+        _default(),
+        for (final (i, id) in ['a', 'b', 'c'].indexed)
+          _account(id, key: id, number: i + 1),
+      ],
+    );
+    final desk = _Desk(tester, service, here: true);
+    await desk.show();
+    Future<void> offers(int number, List<String> moves) async {
+      await desk.menu('abc'[number - 1], 'Account $number');
+      for (final move in ['Move up', 'Move down']) {
+        expect(
+          find.text(move),
+          moves.contains(move) ? findsOneWidget : findsNothing,
+          reason: 'Account $number, $move',
+        );
+      }
+      await desk.key(LogicalKeyboardKey.escape);
+    }
+
+    // Each only where it can move.
+    await offers(1, ['Move down']);
+    await offers(2, ['Move up', 'Move down']);
+    await offers(3, ['Move up']);
+    await desk.choose('a', 'Account 1', 'Move down');
+    expect(service.of('accounts_update').single['ids'], ['b', 'a', 'c']);
+
+    FocusNode focused() => FocusManager.instance.primaryFocus!;
+    FocusNode more() => Focus.of(
+      tester.element(
+        desk.within(
+          'a',
+          find.descendant(
+            of: find.byTooltip('More for Account 1'),
+            matching: find.byType(Icon),
+          ),
+        ),
+      ),
+    );
+    more().requestFocus();
+    await desk.settle();
+    for (final (downs, ids) in [
+      // Rename, Sign in again, Move up, Move down.
+      (3, ['b', 'c', 'a']),
+      (2, ['b', 'a', 'c']),
+      (2, ['a', 'b', 'c']),
+    ]) {
+      await desk.key(LogicalKeyboardKey.enter);
+      for (var i = 0; i < downs; i++) {
+        await desk.key(LogicalKeyboardKey.arrowDown);
+      }
+      await desk.key(LogicalKeyboardKey.enter);
+      await desk.settle();
+      expect(service.of('accounts_update').last['ids'], ids);
+      expect(focused(), more());
+      expect(
+        tester.getTopLeft(desk.row('a')).dy,
+        lessThan(tester.getTopLeft(desk.row(ids.last)).dy + 1),
+      );
+    }
+
+    // Not among the rows of a search, whose places are not the list's.
+    await tester.enterText(
+      find.byKey(const ValueKey('accounts-search:claude')),
+      'account',
+    );
+    await desk.settle();
+    await offers(2, []);
+
+    // Nor one alone.
+    service.claude = [_default(), service.claude.last];
+    await tester.enterText(
+      find.byKey(const ValueKey('accounts-search:claude')),
+      '',
+    );
+    unawaited(desk.app.accounts.refreshAll());
+    await desk.settle();
+    await offers(3, []);
   });
 
   testWidgets('by keys alone, focus comes back to where it was', (

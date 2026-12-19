@@ -553,21 +553,27 @@ void main() {
     expect(find.text('Codex profile: Default'), findsOneWidget);
   });
 
-  testWidgets('Add Claude account… opens the accounts', (tester) async {
-    f.app.adoptSessionForTest(terminal('a0', []));
-    await mount(tester, f.app);
-    await tester.tap(find.byKey(const ValueKey('pane-agent-control')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('swarm-search-input')),
-      '&add claude',
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Add Claude account…'), findsWidgets);
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(find.byType(AccountsSection), findsOneWidget);
-    expect(f.daemon.all('agent_create'), isEmpty);
-    await tester.pumpWidget(const SizedBox());
-  });
+  testWidgets(
+    'Add Claude account… opens the accounts, on the computer it was picked for',
+    (tester) async {
+      f.app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, f.app);
+      await tester.tap(find.byKey(const ValueKey('pane-agent-control')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('swarm-search-input')),
+        '&add claude',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Add Claude account…'), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AccountsSection>(find.byType(AccountsSection)).opensOn,
+        'm',
+      );
+      expect(f.daemon.all('agent_create'), isEmpty);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

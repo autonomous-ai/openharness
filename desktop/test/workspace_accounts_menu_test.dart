@@ -139,7 +139,8 @@ class _Rows extends ModelsMenuController {
   List<Map<String, Object?>> get rows => values;
 
   @override
-  Future<void> refresh() async {}
+  Future<void> refresh() async => refreshes++;
+  int refreshes = 0;
 }
 
 class _Fixture {
@@ -244,12 +245,16 @@ void main() {
       inUse: inUse,
       limitedUntil: limited,
     );
-    AccountUsage read(double used, {DateTime? resets}) => AccountUsage([
+    AccountUsage read(
+      double used, {
+      DateTime? resets,
+      Duration ago = Duration.zero,
+    }) => AccountUsage([
       AccountWindow(
         limit: AccountLimit.fiveHour,
         label: 'Session',
         usedPercent: used,
-        at: now,
+        at: now.subtract(ago),
         resetsAt: resets ?? now.add(const Duration(hours: 2)),
       ),
     ]);
@@ -292,6 +297,71 @@ void main() {
     ).accounts.single;
     expect((limited.figure, limited.tone), ('—', WorkspaceUsageTone.exhausted));
     expect(limited.detail, contains('Limited · resets in 9m'));
+    // An old figure says so, and one of over an hour is no figure.
+    final old = of(claude, read(30, ago: const Duration(minutes: 12)));
+    expect(old.accounts.single.figure, '30%');
+    expect(old.detail.split('\n'), [
+      'Claude Code',
+      'Account 1',
+      '30% used · resets in 2h 0m',
+      'Read 12 min ago',
+      'Session — 30% used · resets in 2h 0m',
+    ]);
+    const hours = Duration(hours: 1, seconds: 1);
+    final tooOld = of(claude, read(96, ago: hours)).accounts.single;
+    expect((tooOld.figure, tooOld.tone), ('—', WorkspaceUsageTone.normal));
+    expect(tooOld.detail.split('\n'), [
+      'Claude Code',
+      'Account 1',
+      'Usage unavailable',
+    ]);
+    // A limit stays until it resets, and what was read with it says its age.
+    final untilNine = account(
+      AccountEngine.claude,
+      limited: now.add(const Duration(minutes: 9)),
+    );
+    for (final (ago, figure, lines) in [
+      (
+        const Duration(minutes: 12),
+        '100%',
+        ['Read 12 min ago', 'Session — 100% used · resets in 2h 0m'],
+      ),
+      (hours, '—', <String>[]),
+    ]) {
+      final shown = of(untilNine, read(100, ago: ago)).accounts.single;
+      expect(
+        (shown.figure, shown.tone),
+        (figure, WorkspaceUsageTone.exhausted),
+      );
+      expect(shown.detail.split('\n').skip(2), [
+        'Limited · resets in 9m',
+        ...lines,
+      ]);
+    }
+    // No figure but for an account that is signed in: not what was read before it was signed out.
+    for (final state in AccountState.values) {
+      if (state == AccountState.signedIn) continue;
+      final usage = read(100), other = account(AccountEngine.claude);
+      final shown = WorkspaceSubscriptionUsage.fromAccounts(
+        [
+          EngineAccounts(
+            engine: AccountEngine.claude,
+            accounts: [
+              account(
+                AccountEngine.claude,
+                state: state,
+                limited: now.add(const Duration(minutes: 9)),
+              ),
+              other,
+            ],
+          ),
+        ],
+        usageOf: (_) => usage,
+        now: now,
+      ).accounts.single;
+      expect((shown.figure, shown.tone), ('—', WorkspaceUsageTone.normal));
+      expect(shown.detail, isNot(contains(RegExp('%|Limited|Session'))));
+    }
     // An engine nobody signed in to is not there, and no id names anybody.
     final both = WorkspaceSubscriptionUsage.fromAccounts(
       [
@@ -351,6 +421,7 @@ void main() {
         findsOneWidget,
       );
       await f.tap(f.control('claude'));
+      expect(f.rows.refreshes, 0, reason: 'The list is read');
       expect(find.byType(DesktopSearchPanel), findsNothing);
       for (final text in [
         'Claude Code',
@@ -456,6 +527,31 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('an old reading says its age under its figure', (tester) async {
+    final old = {
+      ..._read(61),
+      'at': DateTime.now()
+          .subtract(const Duration(minutes: 12, seconds: 9))
+          .millisecondsSinceEpoch,
+    };
+    final f = _Fixture(tester, [
+      _Daemon(
+        'studio',
+        claude: [
+          _account('default', inUse: true, usage: [old]),
+          _account('work', number: 1, name: 'Work', usage: [_read(4)]),
+        ],
+      ),
+    ]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    final figure = tester.getRect(f.says('61% used · resets in 3h 11m'));
+    final age = tester.getRect(f.says('Read 12 min ago'));
+    expect(age.topLeft, figure.bottomLeft);
+    final next = tester.getRect(f.says('Use Work on this machine'));
+    expect(next.top, greaterThan(age.bottom));
+  });
+
   testWidgets('the keyboard picks too', (tester) async {
     final studio = _Daemon('studio', claude: _claude());
     final f = _Fixture(tester, [studio]);
@@ -491,6 +587,8 @@ void main() {
       ];
       await f.show();
       await f.tap(f.control('claude:0'));
+      // What it shows may be old too.
+      expect(f.rows.refreshes, 1);
       expect(f.says('73% used'), findsOneWidget);
       expect(f.says('ada@example.invalid'), findsOneWidget);
       expect(f.says('Manage accounts…'), findsOneWidget);

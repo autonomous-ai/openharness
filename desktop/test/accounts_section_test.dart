@@ -181,6 +181,8 @@ class _Fixture {
     AddAccountSlot? addAccount,
     AccountMenuSlot? menu,
     AccountSignInSlot? onSignIn,
+    String? opensOn,
+    bool settles = true,
   }) async {
     tester.view
       ..devicePixelRatio = 1
@@ -201,11 +203,12 @@ class _Fixture {
             addAccount: addAccount,
             menu: menu,
             onSignIn: onSignIn,
+            opensOn: opensOn,
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settles) await tester.pumpAndSettle();
   }
 
   Finder row(String id) => find.byKey(ValueKey('account:$id'));
@@ -595,7 +598,7 @@ void main() {
       await f.show(
         addAccount: (computer, engine) =>
             Text('add ${engine.engine.name} on ${computer.name}'),
-        menu: (computer, account) => Tooltip(
+        menu: (computer, account, _) => Tooltip(
           message: 'menu ${account.id} on ${computer.name}',
           child: const Icon(AppIcons.ellipsis),
         ),
@@ -657,6 +660,114 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('an old reading says its age, and one of over an hour is none', (
+    tester,
+  ) async {
+    final f = _Fixture(tester);
+    _Json ago(Duration ago) => {
+      ..._read(61),
+      'at': _now.subtract(ago).millisecondsSinceEpoch,
+    };
+    f.add(
+      'Mac Studio',
+      _Service([
+        _account('default', usage: [ago(const Duration(minutes: 12))]),
+        _account('work', number: 1, usage: [ago(const Duration(minutes: 61))]),
+      ]),
+      here: true,
+    );
+    await f.show();
+    f
+      ..has('default', '61% used · resets in 3h 11m\nRead 12 min ago')
+      ..has('work', 'Usage unavailable');
+    expect(f.within('default', find.byType(UsageBar)), findsOneWidget);
+    expect(f.within('work', find.byType(UsageBar)), findsNothing);
+  });
+
+  group('opened for another computer', () {
+    _Fixture fixture(WidgetTester tester) => _Fixture(tester)
+      ..add(
+        'Mac Studio',
+        _Service([
+          for (var i = 0; i < 24; i++)
+            _account('here$i', number: i == 0 ? null : i),
+        ]),
+        here: true,
+      )
+      ..add(
+        'MacBook Pro',
+        _Service([
+          for (var i = 0; i < 24; i++)
+            _account('book$i', number: i == 0 ? null : i),
+        ]),
+      )
+      ..add('Dell', _Service([_account('dell')]));
+    final dell = find.byKey(const ValueKey('accounts-of:Dell'));
+    final book = find.byKey(const ValueKey('accounts-of:MacBook Pro'));
+    Rect page(WidgetTester tester) =>
+        tester.getRect(find.byType(Scrollable).first);
+
+    testWidgets('its part is unfolded and in view', (tester) async {
+      final f = fixture(tester);
+      await f.show(opensOn: 'MacBook Pro');
+      expect(tester.getRect(book).top, closeTo(page(tester).top, 1));
+      expect(f.row('book0').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('it stays in view while the lists over it are read', (
+      tester,
+    ) async {
+      final f = fixture(tester);
+      for (final each in f.services.values) {
+        each.hold = Completer();
+      }
+      await f.show(opensOn: 'Dell', settles: false);
+      for (final name in ['Dell', 'MacBook Pro', 'Mac Studio']) {
+        f.services[name]!.hold!.complete();
+        await tester.pump();
+        await tester.pump();
+        expect(page(tester).overlaps(tester.getRect(dell)), isTrue);
+      }
+      await tester.pumpAndSettle();
+      expect(f.row('dell').hitTestable(), findsOneWidget);
+
+      // Then it moves only as the person scrolls it.
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 5000));
+      await tester.pumpAndSettle();
+      expect(f.row('here0').hitTestable(), findsOneWidget);
+      unawaited(f.app.accounts.refreshAll());
+      await tester.pumpAndSettle();
+      expect(f.row('here0').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('a person who scrolls meanwhile stays where they are', (
+      tester,
+    ) async {
+      final f = fixture(tester);
+      final held = f.services['Dell']!.hold = Completer();
+      await f.show(opensOn: 'Dell', settles: false);
+      await tester.pump();
+      await tester.pump();
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 9000));
+      await tester.pump();
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(f.row('here0').hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('this computer, or one that is not there, opens it as ever', (
+      tester,
+    ) async {
+      for (final name in ['Mac Studio', 'Gone', null]) {
+        final f = fixture(tester);
+        await f.show(opensOn: name);
+        expect(f.row('here0').hitTestable(), findsOneWidget);
+        expect(book, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+  });
 
   testWidgets('a computer with no accounts service has nothing said of it', (
     tester,
@@ -757,7 +868,7 @@ void main() {
         text: text,
         addAccount: (_, _) =>
             OutlinedButton(onPressed: () {}, child: const Text('Add account')),
-        menu: (_, _) =>
+        menu: (_, _, _) =>
             AppIconButton(icon: AppIcons.ellipsis, onPressed: () {}),
         onSignIn: (_, _, _) async => null,
       );
