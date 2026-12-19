@@ -2,6 +2,8 @@
  * The console windows a person would have seen on Windows during a check, and whose they are: a window this run opened is a
  * fault, one the computer opened by itself is not (#5772: `wsl`'s on CI's Windows ARM machine). The watch says which programs
  * led to each window; [readWindow] judges, on every platform alike.
+ * What Harness starts through a service of Windows (its scheduled task, the uninstaller's last step through WMI) has no
+ * program of this run above it and reads as the computer's: a check of those cannot use this.
  */
 import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

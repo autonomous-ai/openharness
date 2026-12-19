@@ -11,7 +11,8 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { modulesByPath, runPowershellAsync } from '../src/lib/windows/powershell.js'
 import { consoleWindowsDuring } from './harness/consoleWindows.js'
 import { CLI_ROOT, until } from './harness/daemon.js'
 import { besideEnvironment, endedWithin, ownHomes, sealedPath } from './harness/windowsDaemon.js'
@@ -207,20 +208,34 @@ describe('the Windows dial tools', () => {
   })
 
   // Whose a window is by what led to it: src/testing/consoleWindows.spec.ts, on every platform.
-  it.runIf(process.platform === 'win32')('the watch for console windows sees ours, also once the program that started it has gone, and none of a hidden one', async () => {
+  it.runIf(process.platform === 'win32')('the watch for console windows tells ours, also once the program that started it has gone, from the computer\'s own, and sees no hidden one', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'console windows '))
+    const log = vi.spyOn(console, 'log')
+    const shows = (name: string): string => `ping -n 3 127.0.0.1 >nul & echo ended> ${name}`
+    const ended = (name: string): Promise<boolean> => until(`the end of ${name}`, () => existsSync(join(dir, name)), 60_000)
     /** cmd.exe with no console of its own: what it runs opens one. */
     const cmd = (command: string, options: object = { detached: true }): void => {
       spawn('cmd.exe', ['/d', '/s', '/c', `"${command}"`], { cwd: dir, stdio: 'ignore', windowsVerbatimArguments: true, ...options }).unref()
     }
-    const shows = (said: string): string => `ping -n 3 127.0.0.1 >nul & echo ${said}> ${said}`
-    const during = (command: string, said: string, options?: object): Promise<string> =>
-      consoleWindowsDuring(dir, async () => { cmd(command, options); await until(`${said}'s end`, () => existsSync(join(dir, said)), 60_000) })
+    // Windows' own service starts this one: no program of this run led to it.
+    const create = `${modulesByPath('CimCmdlets')}\n[void](Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:LINE; CurrentDirectory = $env:DIR })`
     try {
-      expect(await during(shows('seen'), 'seen')).toMatch(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe$/i)
-      expect(await during(`start "" cmd /d /c "${shows('left')}"`, 'left')).toMatch(/^ConsoleWindowClass of cmd\.exe < /i)
-      expect(await during(shows('hidden'), 'hidden', { windowsHide: true })).toBe('')
+      const ours = await consoleWindowsDuring(dir, async () => {
+        cmd(shows('seen'))
+        await ended('seen')
+        cmd(`start "" cmd /d /c "${shows('left')}"`)
+        await ended('left')
+        cmd(shows('hidden'), { windowsHide: true })
+        await ended('hidden')
+        expect(await runPowershellAsync(create, { LINE: `cmd.exe /d /c "${shows('theirs')}"`, DIR: dir }, 60_000)).toMatchObject({ status: 0, stderr: '' })
+        await ended('theirs')
+      })
+      expect(ours.split('\n')).toEqual([
+        expect.stringMatching(/^ConsoleWindowClass of ping\.exe < cmd\.exe < node\.exe$/i), expect.stringMatching(/^ConsoleWindowClass of cmd\.exe < (gone|cmd\.exe < node\.exe)$/i),
+      ])
+      expect(log.mock.calls.flat()).toEqual([expect.stringMatching(/^\[windows\] not ours: ConsoleWindowClass of cmd\.exe < WmiPrvSE\.exe < svchost\.exe < services\.exe$/i)])
     } finally {
+      log.mockRestore()
       rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
     }
   })
