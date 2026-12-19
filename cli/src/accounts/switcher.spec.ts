@@ -14,15 +14,20 @@ import { createAccountStore, type AccountStore } from './store.js'
 import { accountOf, createSwitcher, type Look, type Restarted, type SwitchDeps } from './switcher.js'
 import type { Account, AccountEngine, Identity, Stop, SwitchBy, SwitchRecord, UsageWindow } from './types.js'
 
-/** All that was done, in its order; and what happens before a copy and before the setup is brought, which can fail it. */
+/** All that was done, in its order; and what happens before a copy, before the setup is brought and before half files are dropped,
+ *  which can fail it. */
 const did = vi.hoisted(() => ({
   calls: [] as string[], copying: (_files: unknown): unknown => undefined, preparing: (): unknown => undefined,
+  dropping: (): unknown => undefined,
 }))
 vi.mock('./copy.js', async (real) => {
   const actual = await real<typeof import('./copy.js')>()
   return { ...actual, copySession: async (files: SessionFiles) => {
     did.calls.push('copy')
     return await did.copying(files) ?? actual.copySession(files)
+  }, dropParts: async (files: SessionFiles) => {
+    await did.dropping()
+    return actual.dropParts(files)
   } }
 })
 vi.mock('./setup.js', async (real) => {
@@ -319,7 +324,7 @@ beforeEach(() => {
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
   mkdirSync(data, { mode: 0o700 })
   now = NOW
-  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined })
+  Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined, dropping: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; ends = []; saved = []; unsaved = new Map()
   agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false; broken = null; dying = async () => {}
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
@@ -563,6 +568,9 @@ describe('the account it is on', () => {
     expect(await accountOf({ ...row, claudeHome: null, transcriptPath: null }, accounts, launch)).toBeNull()
     symlinkSync(folder('b'), join(home, 'link'), 'junction')
     expect(await accountOf({ ...row, claudeHome: join(home, 'link') }, accounts, launch)).toEqual(account('b'))
+    const byLink = join(home, 'link', relative(folder('b'), row.transcriptPath!))
+    expect(await accountOf({ ...row, claudeHome: null, transcriptPath: byLink }, accounts, launch)).toEqual(account('b'))
+    expect(await accountOf({ ...row, claudeHome: null, transcriptPath: join(home, '.claude.json') }, accounts, launch).catch(() => null)).toBeNull()
   })
 
   it.each(['another folder', 'a folder that is gone', 'one that doesn\'t answer'])('can\'t be told (%s): the agent stays, and nobody is asked', async (what) => {
@@ -661,6 +669,15 @@ describe('an account picked by name', () => {
     agents.set('agent-2', { row: { ...row, agentId: 'agent-2' }, doing: IDLE })
     expect(await no()).toEqual({ why: 'two_panes' })
     expect([saved, changed, restarts, did.calls.includes('closeLimitMenu')]).toEqual([[], [], [], false])
+  })
+
+  it('is asked of an agent on an account that nobody knows, or of a core that is away: it can\'t go now', async () => {
+    await start('b')
+    const row = agent('agent-1', { on: 'elsewhere' })
+    expect(await switcher.check(row, account('b'), false)).toEqual({ why: 'busy' })
+    broken = 'live'
+    expect(await switcher.check(row, account('b'), false)).toEqual({ why: 'busy' })
+    expect(logged).toEqual(['[accounts] claude switch not checked · DISCONNECTED'])
   })
 })
 
@@ -828,14 +845,43 @@ describe('the copy and the restart', () => {
     expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
   })
 
-  it('that can\'t be sent back is never said to be on the old account', async () => {
+  /** The engine comes back in another conversation. */
+  const strays: typeof instead[0] = async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return ran }
+
+  it.each<[string, number, () => void]>([
+    ['as the core won\'t', 2, () => {}],
+    ['as it runs on where it was', 2, () => { instead.push(async () => ({ ran: 'old', sessionId: idOf(7) })) }],
+    ['as its files can\'t be copied back', 1, () => { did.copying = () => copies() === 2 ? { ok: false, why: 'disk' } : undefined }],
+    ['as the step can\'t be saved', 1, () => { during(2, () => { unsaved.set('said', failure('ENOSPC')) }) }],
+  ])('that can\'t be sent back, %s, is never said to be on the old account', async (_, asks, happens) => {
     await start('b')
     agent()
-    instead = [async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return ran }]
+    instead = [strays]
+    happens()
     expect(await switched()).toBe('went_back')
-    expect(restarts).toHaveLength(2)
-    expect(said).toEqual([])
+    expect([restarts.length, said, store.switches(now)]).toEqual([asks, [], []])
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
+  })
+
+  it.each<[string, () => void]>([
+    ['in another conversation', () => {}],
+    ['before Claude Code\'s account screen', () => { instead[0] = async (_, as) => { const ran = await as(); does({ state: 'asks', dialog: 'account', commands: 0 }); return ran } }],
+  ])('%s, and still on its way back: its record stays until that is known', async (_, happens) => {
+    await start('b')
+    agent()
+    const there = rowOf()
+    instead = [strays, async () => {
+      agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } } as unknown as AgentView
+      throw failure('RESTART_UNCONFIRMED')
+    }]
+    happens()
+    expect(await switched()).toBe('went_back')
+    expect([switcher.state('agent-1')?.why, ends]).toEqual(['unsure', []])
+    expect(store.switches(now)).toMatchObject([{ step: 'restarting', said: true, creationId: restarts[1].creationId }])
+    agents.set('agent-1', { row: there, doing: IDLE })
+    await switcher.resume([there])
+    await until(() => ends.length === 1)
+    expect([switcher.state('agent-1')?.why, restarts.length, said]).toEqual(['went_back', 2, []])
   })
 
   it('closed by the person as it came back is over, with nothing on its row', async () => {
@@ -976,8 +1022,10 @@ describe('the first turn after a switch', () => {
     await codex()
     expect(await switched({ stop })).toBe('done')
     changed = []
+    // Two that end at once are one refusal.
     turn('bad_request')
-    await until(() => ends.length === 2)
+    switcher.turnEnded(rowOf(), true)
+    await until(() => ends.length === 2 && vi.getTimerCount() === 0)
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: stop.id, from: id('default', 'codex'), to: id('b', 'codex') })
     expect([restarts.length, said.length, changed]).toEqual([1, 1, ['agent-1']])
     expect(ends).toEqual([['codex', 'tap', 'done'], ['codex', 'tap', 'server_refused']])
@@ -1448,6 +1496,18 @@ describe('an agent at work that was picked an account for', () => {
     expect(restarted()).toEqual(['agent-1 c'])
   })
 
+  it('that is on an account nobody knows by then stays', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    const { ended } = take(pick())
+    await waits()
+    agents.get('agent-1')!.row = { ...rowOf(), claudeHome: join(home, 'gone') }
+    ends_('')
+    expect(await ended).toBe('refused')
+    expect([copies(), restarts, switcher.state('agent-1')?.why]).toEqual([0, [], 'busy'])
+  })
+
   it('closed while it waits: over at the next word of it, with nothing on its row', async () => {
     await start('b')
     const row = agent('agent-1', { lines: '' })
@@ -1596,6 +1656,15 @@ describe('a service that starts again', () => {
     expect([copies(), switcher.state('agent-1'), store.handled(STOP)]).toEqual([0, null, false])
     // It can be asked for again.
     expect(await switched()).toBe('done')
+  })
+
+  it('and can\'t drop the half files says so in one line: the switch is over all the same', async () => {
+    await start('b')
+    agent()
+    did.dropping = () => { throw failure('EACCES') }
+    await left('copying')
+    await over()
+    expect([restarts, switcher.state('agent-1'), logged.filter((text) => /half/.test(text)).length]).toEqual([[], null, 1])
   })
 
   it.each(['waiting', 'copying'] as const)('lets one picked by name wait again (%s), until its 30 minutes are over', async (step) => {
