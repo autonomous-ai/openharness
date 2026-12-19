@@ -439,6 +439,12 @@ export class SessionInputController {
     return launchBound(session, this.controlSession(session.agentId))
   }
 
+  /** The record a message finished by a look at its box ([finishTyped]) is checked under: the agent's as it now stands, as the
+   *  look read it, which may be in another conversation than the one typed in (#5748). */
+  private enteredSession(session: RegisteredSession): RegisteredSession {
+    return this.controlSession(session.agentId) ?? session
+  }
+
   /** Waits, bounded, for the engine's reader to start (`engineStarting`), saying so once to the person (a team delivery is
    *  automatic: its mailbox hears how it ends); one that does not come in time is logged by name. Whether it waited: the agent may
    *  have gone meanwhile, which its caller checks again. */
@@ -1410,7 +1416,7 @@ export class SessionInputController {
     state.ambiguousDispatch = typeof delivery !== 'boolean' && delivery.dispatch === 'possibly_executed'
     this.pasted(state, firstPaste)
     this.deps.onSubmitted?.(sessionId, content)
-    this.armSubmitCheck(sessionId, session, state)
+    this.armSubmitCheck(sessionId, delivery === written ? session : this.enteredSession(session), state)
   }
 
   /**
@@ -1581,7 +1587,7 @@ export class SessionInputController {
         this.onTurnStarted(sessionId, observed)
       }
       this.deps.onSubmitted?.(sessionId, content)
-      this.armSubmitCheck(sessionId, session, state)
+      this.armSubmitCheck(sessionId, delivery === written ? session : this.enteredSession(session), state)
     } catch {
       this.finishDelivery(sessionId, state, state.writing || state.awaitingFingerprint ? 'unknown' : 'rejected', state.writing || state.awaitingFingerprint ? 'dispatch_ambiguous' : 'runtime_gone_pre_paste')
       this.deps.onError(sessionId, 'The message delivery could not be confirmed. Check the agent before trying again.')
