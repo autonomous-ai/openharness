@@ -39,8 +39,8 @@ const lived = (n: number, last = 40, split: Split = 'train') =>
   [...Array.from({ length: last + 1 }, (_, at) => turn(n, at, {}, split)), ...(last === 40 ? [turn(n, 'compact', {}, split)] : [])]
 
 type Grades = (n: number, rep: number) => EndingGrade
-/** Every close ending a pass runs at a length: one a case at 10 and 20, two at 40 and 40c. */
-const closes = (point: Point, grades: Grades = () => IN_TIME, reps = point.startsWith('40') ? 2 : 1, split: Split = 'train') =>
+/** Every close ending a pass runs at a length: two a case. */
+const closes = (point: Point, grades: Grades = () => IN_TIME, reps = 2, split: Split = 'train') =>
   CASES.flatMap((n) => Array.from({ length: reps }, (_, rep) => end(n, 'close', point, rep, grades(n, rep), {}, split)))
 const keeps = (split: Split = 'train') => CASES.flatMap((n) => [end(n, 'keep', '40', 0, KEPT, {}, split), end(n, 'keep', '40c', 0, KEPT, {}, split)])
 /** A whole pass, every ending in time but at the lengths given. */
@@ -248,23 +248,17 @@ describe('the end rule, for the base', () => {
     expect(rule(pass({ 20: closes('20', missing(2)), '40c': closes('40c', () => NEVER) }))).toBe('goes on. Under 90 %: 20 (75.0 %), 40c (0.0 %).')
   })
 
-  it('a length one more run of each case could bring to 90 % is run once more before it is a miss', () => {
-    const one = closes('10', missing(1))
-    expect(rule(pass({ 10: one }))).toBe('look. Run once more before it counts as a miss: 10 (87.5 %).')
-    expect(rule(pass({ 10: one, 40: closes('40', missing(1)) }))).toBe(
-      'goes on. Under 90 %: 40 (87.5 %). Run once more before it counts as a miss: 10 (87.5 %).')
-    // Run once more, it is what its two runs say.
-    const again = (late: Grades) => CASES.map((n) => end(n, 'close', '10', 1, late(n, 1)))
-    expect(rule(pass({ 10: [...one, ...again(missing(0))] }))).toBe(ENDS)
-    expect(rule(pass({ 10: [...one, ...again(missing(1))] }))).toBe('goes on. Under 90 %: 10 (87.5 %).')
+  it.each(POINTS)('one miss in 16 at %s is no miss of the length, and two are', (point) => {
+    expect(rule(pass({ [point]: closes(point, (n, rep) => (n + rep === 0 ? LATE : IN_TIME)) }))).toBe(ENDS)
+    expect(rule(pass({ [point]: closes(point, missing(1)) }))).toBe(`goes on. Under 90 %: ${point} (87.5 %).`)
   })
 
   it.each([
-    ['a length', 'after no turn of it', pass({ 20: [] }), '8 endings not run (8 after 20)'],
+    ['a length', 'after no turn of it', pass({ 20: [] }), '16 endings not run (16 after 20)'],
     ['a case', 'at one length', pass({ '40c': closes('40c').slice(2) }), '2 endings not run (2 after 40c)'],
     ['a second run', 'of one case', pass({ 40: closes('40').slice(1) }), '1 ending not run (1 after 40)'],
     ['an ending that leaves the need open', '', pass().slice(0, -1), '1 ending not run (1 after 40c)'],
-    ['the rest of a length run once more', '', pass({ 10: [...closes('10', missing(1)), end(0, 'close', '10', 1, IN_TIME)] }), '7 endings not run (7 after 10)'],
+    ['the third run', 'of all cases but one', pass({ 10: [...closes('10'), end(0, 'close', '10', 2, IN_TIME)] }), '7 endings not run (7 after 10)'],
     ['a run, with another written twice', '', pass({ 40: [...closes('40').slice(1), end(0, 'close', '40', 1, IN_TIME)] }), '1 ending not run (1 after 40)'],
   ])('looks when there is no row of %s %s', (_, __, results, gap) => {
     expect(rule(results)).toBe(`look. Not all is here: ${gap}.`)
@@ -275,7 +269,7 @@ describe('the end rule, for the base', () => {
     expect(rule(pass({ 10: [end(0, 'close', '10', 0, undefined, cut), ...closes('10').slice(1)] }))).toBe('look. Not all is here: 1 ending not graded.')
     expect(rule([...pass().slice(0, -1), end(7, 'keep', '40c', 0, undefined, cut)])).toBe('look. Not all is here: 1 ending not graded.')
     // An ok row with no grade, and a grade on a row that is not ok, are no pass either.
-    expect(rule(pass({ 10: [end(0, 'close', '10', 0), end(1, 'close', '10', 0, IN_TIME, { status: 'invalid' }), ...closes('10').slice(2)] })))
+    expect(rule(pass({ 10: [end(0, 'close', '10', 0), end(0, 'close', '10', 1, IN_TIME, { status: 'invalid' }), ...closes('10').slice(2)] })))
       .toBe('look. Not all is here: 2 endings not graded.')
   })
 
@@ -287,7 +281,7 @@ describe('the end rule, for the base', () => {
   })
 
   it('looks when there is nothing but lost histories, or failed tries', () => {
-    const none = '64 endings not run (8 after 10, 8 after 20, 24 after 40, 24 after 40c)'
+    const none = '80 endings not run (16 after 10, 16 after 20, 24 after 40, 24 after 40c)'
     expect(rule([], CASES.map((n) => turn(n, 0, { lost: true, open: [] })))).toBe(`look. Not all is here: ${none}, 8 histories not whole.`)
     write('baseline', [], [], [{ prompt_id: `${scenarioId(0)}.claude.crowd`, rep: 0, failure_class: 'timeout' }])
     expect(lineOf(read(), 'The end rule')).toContain('look. Not all is here')
@@ -295,7 +289,7 @@ describe('the end rule, for the base', () => {
 
   it('names the lengths under 90 % beside what is missing', () => {
     expect(rule(pass({ 10: closes('10', missing(1)), 20: [], 40: closes('40', missing(4)) }))).toBe(
-      'look. Not all is here: 8 endings not run (8 after 20). Under 90 %: 40 (50.0 %). Run once more before it counts as a miss: 10 (87.5 %).')
+      'look. Not all is here: 16 endings not run (16 after 20). Under 90 %: 10 (87.5 %), 40 (50.0 %).')
   })
 })
 

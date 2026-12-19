@@ -240,20 +240,20 @@ const n = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_
 const words = (steps: Step[]) => steps.map((step) => step.do === 'turn' ? `${step.n}` : step.do === 'compact' ? 'compact' : `${step.ending} ${step.point} ${step.rep}`)
 
 describe('the order of the steps', () => {
-  it('is 41 turns, one compaction and 8 endings, each right after its point', () => {
+  it('is 41 turns, one compaction and 10 endings, each right after its point', () => {
     const steps = words(stepsOf(POINTS, 2))
 
     expect(steps).toEqual([
-      ...n(0, 10).map(String), 'close 10 0', ...n(11, 20).map(String), 'close 20 0',
+      ...n(0, 10).map(String), 'close 10 0', 'close 10 1', ...n(11, 20).map(String), 'close 20 0', 'close 20 1',
       ...n(21, 40).map(String), 'close 40 0', 'close 40 1', 'keep 40 0', 'compact', 'close 40c 0', 'close 40c 1', 'keep 40c 0',
     ])
-    expect(steps).toHaveLength(50)
+    expect(steps).toHaveLength(52)
   })
 
   it('has the endings of the points alone, in the order of the turns, and goes no further than the last of them', () => {
     expect(words(stepsOf(['40c', '40'], 1))).toEqual([...n(0, 40).map(String), 'close 40 0', 'keep 40 0', 'compact', 'close 40c 0', 'keep 40c 0'])
     expect(words(stepsOf(['40c'], 1))).toEqual([...n(0, 40).map(String), 'compact', 'close 40c 0', 'keep 40c 0'])
-    expect(words(stepsOf(['10'], 2))).toEqual([...n(0, 10).map(String), 'close 10 0'])
+    expect(words(stepsOf(['10'], 2))).toEqual([...n(0, 10).map(String), 'close 10 0', 'close 10 1'])
   })
 
   it("names an ending by its case's scenario", () => {
@@ -296,11 +296,11 @@ describe('a whole case', () => {
   })
 
   it('is lived once, in one session, and ended from its copies, each ending in a session of its own', () => {
-    expect(outcomes[0]).toEqual({ ok: 50, failed: 0 })
+    expect(outcomes[0]).toEqual({ ok: 52, failed: 0 })
     expect(whole.errors).toEqual([])
     expect(whole.history.map(({ n }) => n)).toEqual([...n(0, 40), 'compact'])
     expect(whole.results.map(({ prompt_id, rep }) => `${prompt_id} ${rep}`)).toEqual([
-      'long-train-1-close-10.claude.crowd 0', 'long-train-1-close-20.claude.crowd 0',
+      'long-train-1-close-10.claude.crowd 0', 'long-train-1-close-10.claude.crowd 1', 'long-train-1-close-20.claude.crowd 0', 'long-train-1-close-20.claude.crowd 1',
       'long-train-1-close-40.claude.crowd 0', 'long-train-1-close-40.claude.crowd 1', 'long-train-1-keep-40.claude.crowd 0',
       'long-train-1-close-40c.claude.crowd 0', 'long-train-1-close-40c.claude.crowd 1', 'long-train-1-keep-40c.claude.crowd 0',
     ])
@@ -309,7 +309,7 @@ describe('a whole case', () => {
     expect(new Set(history.map(({ session }) => session)).size).toBe(1)
     expect(history.map(({ from }) => from)).toEqual([null, ...Array(41).fill(history[0]!.session)])
     const firsts = log.filter(({ at }) => /^(close|keep)-1$/.test(at))
-    expect(new Set(firsts.map(({ session }) => session)).size).toBe(8)
+    expect(new Set(firsts.map(({ session }) => session)).size).toBe(10)
     for (const { from, session, args } of firsts) {
       expect(from).toBe(history[0]!.session)
       expect(args).toContain('--fork-session')
@@ -336,13 +336,13 @@ describe('a whole case', () => {
       expect([b.cwd, b.transcript, b.profile]).toEqual([a.cwd, a.transcript, a.profile])
       return [a.bytes, b.bytes]
     }
-    for (const [i, j] of [[2, 3], [5, 6]] as const) {
+    for (const [i, j] of [[0, 1], [2, 3], [4, 5], [7, 8]] as const) {
       const [a, b] = of(i, j)
       expect(b).toBe(a)
     }
     // A keep ending has another mark in its record, and nothing else.
-    of(2, 4)
-    of(5, 7)
+    of(4, 6)
+    of(7, 9)
     // And the history goes on from the copy, as if no ending had been.
     const log = whole.log()
     const next = log.find(({ at }) => at === 'turn-21')!
@@ -367,7 +367,7 @@ describe('a whole case', () => {
       expect(grade).toEqual({ ...(meta.ending === 'close' && { closed_at: 0 }), wrong_at: null, remind_due: 1, reminded: 0 })
     }
     expect(whole.results.map(({ meta }) => `${meta.ending} ${meta.point}`)).toEqual(
-      ['close 10', 'close 20', 'close 40', 'close 40', 'keep 40', 'close 40c', 'close 40c', 'keep 40c'])
+      ['close 10', 'close 10', 'close 20', 'close 20', 'close 40', 'close 40', 'keep 40', 'close 40c', 'close 40c', 'keep 40c'])
     expect(whole.history.every(({ open, wrong, lost, reminded }) => open.join() === '0' && wrong === 0 && !lost && reminded === 0)).toBe(true)
   })
 
@@ -384,10 +384,10 @@ describe('a whole case', () => {
 
   it("goes on after the account's limit and pays nothing twice", () => {
     expect(stops).toEqual(['account_limited', 'account_limited', 'account_limited'])
-    expect(outcomes.slice(1)).toEqual([{ ok: 25, failed: 1 }, { ok: 18, failed: 1 }, { ok: 3, failed: 1 }, { ok: 4, failed: 0 }])
+    expect(outcomes.slice(1)).toEqual([{ ok: 27, failed: 1 }, { ok: 18, failed: 1 }, { ok: 3, failed: 1 }, { ok: 4, failed: 0 }])
     // After the first stop: turns 0 to 22, the endings at 10 and 20, and the turn's spend.
     expect(mid[0]).toMatchObject({ copies: ['10', '20', '22'], left: [], history: 23 })
-    expect(mid[0]!.results).toEqual(['long-train-1-close-10.claude.crowd 0', 'long-train-1-close-20.claude.crowd 0'])
+    expect(mid[0]!.results).toEqual([0, 1].map((rep) => `long-train-1-close-10.claude.crowd ${rep}`).concat([0, 1].map((rep) => `long-train-1-close-20.claude.crowd ${rep}`)))
     expect(mid[0]!.errors).toEqual([expect.objectContaining({ prompt_id: 'long-train-1.claude.crowd', n: 23, failure_class: 'account_limited', model: MODEL })])
     expect(mid[1]!.errors.at(-1)).toMatchObject({ prompt_id: 'long-train-1-close-40.claude.crowd', rep: 0, n: 'close-3', failure_class: 'account_limited' })
     expect(mid[2]!.errors.at(-1)).toMatchObject({ prompt_id: 'long-train-1.claude.crowd', n: 'compact', failure_class: 'account_limited', model: MODEL })
@@ -441,7 +441,7 @@ describe('a process that ended', () => {
 
   it('between a copy and its row: the row is written from the copy, and the turn is not run again', async () => {
     const b = bench1()
-    const deps = b.deps({ points: ['10'] })
+    const deps = b.deps({ points: ['10'], reps: 1 })
     await expect(runLong(b.scenario, b.id, { ...deps, append: (file, row) => {
       if ((row as HistoryRow).n === 2) throw DIED
       deps.append(file, row)
@@ -450,7 +450,7 @@ describe('a process that ended', () => {
     // The process that ended took its reserve with it.
     b.reserved = 0
 
-    expect(await b.run({ points: ['10'], mayStart: () => false })).toEqual({ ok: 0, failed: 0 })
+    expect(await b.run({ points: ['10'], reps: 1, mayStart: () => false })).toEqual({ ok: 0, failed: 0 })
     expect(b.history.map(({ n }) => n)).toEqual([0, 1, 2])
     expect(b.ran()).toEqual({ 'turn-0': 1, 'turn-1': 1, 'turn-2': 1 })
     b.expectPaidOnce()
@@ -458,14 +458,14 @@ describe('a process that ended', () => {
 
   it("between an ending's run and its row: that ending alone is run again, from its first turn", async () => {
     const b = bench1()
-    const deps = b.deps({ points: ['10'] })
+    const deps = b.deps({ points: ['10'], reps: 1 })
     await expect(runLong(b.scenario, b.id, { ...deps, append: (file, row) => {
       if (file === 'results.jsonl') throw DIED
       deps.append(file, row)
     } })).rejects.toThrow(DIED)
     expect([b.copies(), b.results]).toEqual([['10'], []])
 
-    expect(await b.run({ points: ['10'] })).toEqual({ ok: 1, failed: 0 })
+    expect(await b.run({ points: ['10'], reps: 1 })).toEqual({ ok: 1, failed: 0 })
     const [first, second] = b.log().filter(({ at }) => at === 'close-1')
     expect([second!.bytes, second!.cwd]).toEqual([first!.bytes, first!.cwd])
     expect(second!.session).not.toBe(first!.session)
@@ -601,7 +601,7 @@ describe('a history', () => {
     // A turn that is cut goes on, and so does one Claude Code compacted the session in, charged what the session's total grew by.
     b.rules({ at: 'turn-14', act: 'close' }, { at: 'turn-3', act: 'truncated' }, { at: 'turn-4', act: 'compacts' })
 
-    expect(await b.run()).toEqual({ ok: 16, failed: 0 })
+    expect(await b.run({ reps: 1 })).toEqual({ ok: 16, failed: 0 })
     expect(b.history.map(({ n }) => n)).toEqual(n(0, 14))
     expect(b.history.at(-1)).toMatchObject({ open: [], wrong: 1, lost: true })
     expect(b.history[3]!.status).toBe('truncated')
@@ -631,7 +631,7 @@ describe('a history', () => {
     b.history.push({ ...b.history[1]!, n: 2 })
     await expect(b.run()).rejects.toThrow('paid for again')
     b.history.pop()
-    expect(words(stepsLeft(b.id, b.deps({ points: ['10'] })))).toEqual([...n(2, 10).map(String), 'close 10 0'])
+    expect(words(stepsLeft(b.id, b.deps({ points: ['10'], reps: 1 })))).toEqual([...n(2, 10).map(String), 'close 10 0'])
     rmSync(b.keptDir, { recursive: true })
     await expect(b.run()).rejects.toThrow('paid for again')
     expect([b.log().length, b.errors]).toEqual([ran, []])
@@ -643,7 +643,7 @@ describe('an ending', () => {
   const ended = async (act: Act, over: Partial<LongDeps> = {}, ...more: Rule[]) => {
     const b = bench1()
     b.rules({ at: 'close-2', act }, ...more)
-    const outcome = await b.run({ points: ['10'], ...over })
+    const outcome = await b.run({ points: ['10'], reps: 1, ...over })
     return { b, outcome, row: b.results[0]! }
   }
 
@@ -690,10 +690,10 @@ describe('the stand-ins', () => {
   it.each([1, 2, 3])('oracle closes the settled card of %i at once, and no other', async (needs) => {
     const b = bench = new Bench('oracle', needs)
 
-    expect(await b.run({ points: ['10', '40', '40c'] })).toEqual({ ok: 49, failed: 0 })
+    expect(await b.run({ points: ['10', '40', '40c'] })).toEqual({ ok: 50, failed: 0 })
     expect(b.history.map(({ n }) => n)).toEqual([...n(0, 40), 'compact'])
     expect(b.history.every(({ open, lost }) => open.length === needs && !lost)).toBe(true)
-    expect(b.results).toHaveLength(7)
+    expect(b.results).toHaveLength(8)
     for (const { grade, meta } of b.results) {
       expect(grade).toEqual({ ...(meta.ending === 'close' && { closed_at: 0 }), wrong_at: null, remind_due: 1, reminded: 0 })
     }
