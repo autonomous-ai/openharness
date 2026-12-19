@@ -58,6 +58,10 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
    - what was told is kept for 64 ids, past a row's leaving;
    - a row no host took goes back out of the posted set, with its told sound, so B's next post carries it (the leader's
      answer 4). A dial's own `told` works the same way: a row never told a dial rings when it first reaches it;
+   - a row whose post failed on the way (`RowsPosted.lost`) may be at a host all the same: its sound is forgotten too,
+     but it stays in the posted set, to be posted again or closed;
+   - a sync's answer tells every row: a row made while A's dial was out comes quiet, as a row made here with no dial
+     does (found in Task 12; parity with one computer);
    - the first post after each `begin` carries `all: true` and the whole target, even an empty one. A then closes B's
      other rows (answer 3). B's devices starting is the first `begin`, and a `begin` after `end` has the same gap: A
      may hold rows B forgot.
@@ -72,8 +76,8 @@ row it would be had the agent run on A. Only its place differs. It rings by the 
    - A Reply, a pick or a ✕ on a remote row is `rings.acted(agentId)` on A, as on a remote card.
    - A ring is counted where a dial rang (the leader's answer 1). On A, each remote row's ring is
      `rings.waitRang('remote:<r id>', agentId, 'remote', …)`, so `dial_ring_wait_remote`, and its close is
-     `waitClosed`, as a remote card's (`remoteChanged`). One need counts once: the menu and its quota row count under
-     one key for their agent (Task 11), and B's pane question counts by the fleet's frame alone (Task 13).
+     `waitClosed`, as a remote card's (`remoteChanged`). One need counts once: the menu, its quota row and its failed
+     turn's card count under one key for their agent (`remoteStops`, Task 11), and B's pane question counts by the fleet's frame alone (Task 13).
    - On B, a ring count (`dial_ring_*`) needs a dial attached on B (`dialOn`). A row that is `rang` only because B holds
      the lane counts no ring on B. It counts as a quiet row does today (`failedKind`, not `failedRang`).
      `dial_stopped_<engine>_<where>` stays counted on B: it counts a stop made there, not a ring.
@@ -408,10 +412,10 @@ export class RowsOut {
   end(): void                                        // no dial host: forgets what was posted
   changed(rows: readonly NeedRow[]): RowsChange
   /** That post's answer: [untaken], its rows no host took; [applied], a host with a dial answered it. */
-  answered(seq: number, untaken: readonly string[], applied: boolean): void
+  answered(seq: number, untaken: readonly string[], applied: boolean, lost?: boolean): void
   synced(rows: readonly NeedRow[], held: readonly string[]): { rows: NoticeRowCard[]; gone: string[] }
 }
-export interface RowsPosted { untaken: string[]; applied: boolean }
+export interface RowsPosted { untaken: string[]; applied: boolean; lost: boolean }
 NoticePostsDeps.syncRows(held: readonly string[]): { rows: NoticeRowCard[]; gone: string[] }
 /** Once a post with rows, after every host answered or failed: a kind per row card in it, and whether any host took
  *  one of them (answer 2). */

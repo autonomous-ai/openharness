@@ -21,7 +21,9 @@ the turn's last words as a bubble, with no Needs you row.
     returns. Its agents can't be reached meanwhile.
   - A computer that holds no key for another (#5597's `not linked` line) can't seal a row for it, and `notify` there
     says why.
-- **One gap, kept as a non-goal for the leader to confirm:** dials older than `needs` (round dial firmware before
+- **A window's tab on A** covers B's outside waits as it covers A's own: they show, and ring once, as the tab goes. A
+  window on B covers none of them on A.
+- **One gap, a non-goal:** dials older than `needs` (round dial firmware before
   #4711). There, B's rows show no equivalent on A, though B's own older dial would show some of them as a question frame
   or a turn error.
 
@@ -103,7 +105,8 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    send-only lane. The look has no process list of its own: it reads the open scan's, and takes its candidates from
    herdr's source. So while B holds the lane, B also runs the open scan (`scanOpen`, every `OPEN_SCAN_MS`) and herdr's
    source, for full parity (leader, 2026-12-18, option 2). Each keeps its existing bounds, back-off and caps. All three
-   stop when the lane closes, and the look's rows go then, as they go with the last dial today. The PR measures B's
+   stop when the lane closes, and the look's rows go then, as they go with the last dial today. The lane is let go once
+   the closes of those rows are answered, 15 s at most. The PR measures B's
    idle cost (CPU and memory of the devices process) with and without a lane, and the open scan's and herdr's watch's
    cost apart. If herdr's watch costs more than the scan, the leader is told with the numbers before anything
    changes. Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.
@@ -127,7 +130,10 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    With more than 40 rows open, B posts the newest 40 (builder's call).
 4. **Closes.** A row that goes on B (answered, its agent's next turn, deleted, left, ✕ on B or on A) is closed at
    every host by `notice_close`, as a card is.
-5. **Syncs.** A host's sync answer carries B's open rows, restored and never rung, beside its cards. A sync that fails
+5. **Syncs.** A host's sync answer carries B's open rows, restored and never rung, beside its cards. A host syncs as a
+   dial comes to it, so each row in the answer counts as told: one made while A's dial was out comes quiet and never rings
+   later, as a row made here with no dial does. A post that failed on the way may still have arrived, so its rows
+   stay in B's posted set, to be posted again or closed. A sync that fails
    on the way is resent by #5680's owed path.
 6. **Answers from A** (`notice_answer`), each routed to what that press does on a dial here:
    - a Reply on a quota row goes where a Reply on that row goes now (`needs.quotaPin`, then the voice send);
@@ -155,7 +161,9 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    the act B named, with `where` as `<place> · <B's name>` cut to the dial's width.
 2. **One need, once.** A pane question of B's is both the fleet's question frame and B's posted row. On A they are one
    need, as a local pane question and its frame are: the row does not ring over a frame that rang, and closing one
-   closes the other. The parity test checks this against the local pair.
+   closes the other. The parity test checks this against the local pair. A ✕ on the row leaves the frame open, as it does
+   here. A quota stop's row and its failed turn's card are one need too, whichever comes first: the row stands for the
+   card on a dial that says `needs`, with one ring.
 3. **Presses on A:**
    - Reply, pick and ✕ go back to B as `notice_answer`;
    - B's outcome is shown as a remote card's is today;
