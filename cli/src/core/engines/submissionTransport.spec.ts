@@ -16,7 +16,7 @@ describe('submission transport', () => {
       return await requests[method]({ ...payload, requestId: `core-route-${call.mock.calls.length}` }, { owner: true, local: true })
     })
     transport = createSubmissionTransport({ call })
-    expect(await transport.read('claude', capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending' })
+    expect(await transport.read('claude', capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
     expect(await transport.echo('claude', recorded)).toEqual({ start: 25, end: 30 })
     expect(call.mock.calls.map(c => c[1])).toEqual([SUBMISSION_CAPABILITIES, SUBMISSION_READ, SUBMISSION_ECHO])
     transport.disconnected('engine-claude'); transport.connected('engine-claude')
@@ -35,13 +35,14 @@ describe('submission transport', () => {
   })
 
   it('takes no reading a worker could not have made: a span outside the text, malformed facts, an oversized reply', async () => {
-    const capability = { version: 1, submission: 1, engine: 'codex' }
+    const capability = { version: 2, submission: 2, engine: 'codex' }
     for (const [method, answer] of [
       ['echo', { start: 0, end: 6 }], ['echo', { start: 3, end: 2 }], ['echo', { start: -1, end: 2 }], ['echo', { start: 0, end: 1.5 }],
-      ['echo', { start: 0, end: 1, more: true }], ['read', { draft: true, composer: true }], ['read', { draft: 'yes', composer: true, nativeDraft: 'clear' }],
-      ['read', { draft: true, composer: true, nativeDraft: 'gone' }], ['read', { draft: true, composer: true, nativeDraft: 'clear', note: 'x'.repeat(SUBMISSION_REPLY_BYTES) }],
+      ['echo', { start: 0, end: 1, more: true }], ['read', { draft: true, composer: true }], ['read', { draft: 'yes', composer: true, nativeDraft: 'clear', box: 'empty' }],
+      ['read', { draft: true, composer: true, nativeDraft: 'gone', box: 'empty' }],
+      ['read', { draft: true, composer: true, nativeDraft: 'clear' }], ['read', { draft: true, composer: true, nativeDraft: 'clear', box: 'full' }], ['read', { draft: true, composer: true, nativeDraft: 'clear', box: 'empty', note: 'x'.repeat(SUBMISSION_REPLY_BYTES) }],
     ] as const) {
-      const transport = createSubmissionTransport({ call: async (_s, name) => name === SUBMISSION_CAPABILITIES ? capability : { version: 1, answer } })
+      const transport = createSubmissionTransport({ call: async (_s, name) => name === SUBMISSION_CAPABILITIES ? capability : { version: 2, answer } })
       transport.connected('engine-codex')
       await expect(method === 'echo' ? transport.echo('codex', 'hello') : transport.read('codex', capture, 'hello')).rejects.toThrow('ENGINE_INVALID_REPLY')
     }

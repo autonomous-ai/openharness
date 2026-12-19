@@ -99,7 +99,7 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   delivery_dialog: 'a dialog is open in its pane',
   delivery_pane_unavailable: 'its pane is unavailable',
   delivery_write_waiting: 'waiting to be written',
-  delivery_withheld: 'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it',
+  delivery_withheld: 'typed into its input box but not sent yet; press Enter in its pane to send it now',
   delivery_unconfirmed: 'unconfirmed: inspect its pane',
   // The core's words, lib/terminalTypes.ts TERMINAL_LEASE_REFUSED, for a pane whose control lease it could not hold.
   delivery_lease: 'terminal control lease is unavailable or changed',

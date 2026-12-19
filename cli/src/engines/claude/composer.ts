@@ -10,8 +10,8 @@ import { claudeCappedRule, claudePopupOpen, claudeTallDraftBottom, claudeWindows
  */
 export const CLAUDE_RULE = /^─{3,}(?:.*─)?$/
 
-export function composerState(capture: string): ComposerState {
-  const { lines } = screenLines(capture)
+/** The prompt box as drawn: its rows, its `❯` off the first, and the index of its bottom rule; null with no box on screen. */
+function composerBox(lines: string[]): { draft: string[]; bottom: number } | null {
   // On Windows its marker can be `>` (kit/pane.ts `claudeWindowsComposer`): a resent message was refused as
   // `prompt_hidden` there (DESKTOP-0TFH0OJ, 2026-10-23).
   const prompt = Math.max(lines.findLastIndex((line) => /^❯(?:\s|$)/.test(line)), claudeWindowsComposer(lines))
@@ -28,7 +28,7 @@ export function composerState(capture: string): ComposerState {
     if (top >= 0) {
       bottom = lines.findIndex((line, index) => index > top && CLAUDE_RULE.test(line.trim()))
       draft = lines.slice(top + 1, bottom)
-      if (bottom < 1 || !draft.every((line) => !line || line.startsWith('  '))) return 'absent'
+      if (bottom < 1 || !draft.every((line) => !line || line.startsWith('  '))) return null
     } else {
       // With no such rule, a draft taller than the pane, as before 2.1.339 (2.1.289 passed `maxVisibleLines` only in its
       // fullscreen renderer), and every row above the bottom rule is one of its. A question taller than the pane in
@@ -37,13 +37,23 @@ export function composerState(capture: string): ComposerState {
       // (blank, its footer, a popup), which such a dialog never leaves; kit/pane.ts finds the box its dialogs are read
       // under the same way.
       bottom = claudeTallDraftBottom(lines)
-      if (bottom < 0) return 'absent'
+      if (bottom < 0) return null
       draft = lines.slice(0, bottom)
     }
   }
-  const below = lines.slice(bottom + 1)
   // Nothing ruled under the box: a dialog of Claude Code's own is drawn ruled, in its place.
-  if (below.some((line) => CLAUDE_RULE.test(line.trim()))) return 'absent'
-  return claudePopupOpen(draft, below) ? 'popup' : 'ready'
+  return lines.slice(bottom + 1).some((line) => CLAUDE_RULE.test(line.trim())) ? null : { draft, bottom }
+}
+
+export function composerState(capture: string): ComposerState {
+  const { lines } = screenLines(capture)
+  const box = composerBox(lines)
+  if (!box) return 'absent'
+  return claudePopupOpen(box.draft, lines.slice(box.bottom + 1)) ? 'popup' : 'ready'
+}
+
+/** The rows of the prompt box, as many as it shows; null with no box on screen. */
+export function composerRows(capture: string): string[] | null {
+  return composerBox(screenLines(capture).lines)?.draft ?? null
 }
 

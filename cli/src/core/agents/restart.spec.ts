@@ -390,7 +390,7 @@ describe('restarting an agent', () => {
     })
     expect(await run.restart('a1')).toMatchObject({ ok: true })
     expect(commandAvailableInInteractiveShell).not.toHaveBeenCalled()
-    expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.any(Object), expect.any(Object), expect.any(Function), launch)
+    expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.any(Object), expect.any(Object), expect.any(Function), launch, 'a1', { learnsMode: true })
     expect(run.deps.downgradedPermission).toHaveBeenCalledWith(expect.any(Object), true, 'restart', launch)
   })
 
@@ -520,7 +520,7 @@ describe('restarting an agent', () => {
       vi.mocked(publish).mockImplementation(async (...args) => { order.push('save'); return implementation(...args) })
       vi.mocked(restartAgent).mockImplementationOnce(async () => { order.push('restart'); return { ok: true, resumed: true, processIdentity: newProcess } })
       expect(await run.restart('a1', WORDS)).toMatchObject({ ok: true })
-      expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentId: 'a1', launchArgs: WORDS }), expect.any(Function), undefined)
+      expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ agentId: 'a1', launchArgs: WORDS }), expect.any(Function), undefined, 'a1', { learnsMode: true })
       expect(order).toEqual(['build', 'restart', 'save'])
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ launchArgs: WORDS }), expect.anything())
       // Asked as its own variant of a restart, so another ask with other words is not answered by this launch.
@@ -530,7 +530,7 @@ describe('restarting an agent', () => {
     it('clears them with an empty list: built without, and removed from the record once the engine is back', async () => {
       const run = setup(agent({ launchArgs: ['--old'] } as Partial<RegisteredSession>))
       expect(await run.restart('a1', [])).toMatchObject({ ok: true })
-      expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ launchArgs: [] }), expect.any(Function), undefined)
+      expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ launchArgs: [] }), expect.any(Function), undefined, 'a1', { learnsMode: true })
       expect(run.deps.registry.confirmLaunch).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ launchArgs: [] }), expect.anything())
     })
 
@@ -538,7 +538,7 @@ describe('restarting an agent', () => {
       const row = agent({ launchArgs: ['--saved'] } as Partial<RegisteredSession>)
       const run = setup(row)
       expect(await run.restart('a1')).toMatchObject({ ok: true })
-      expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.objectContaining({ agentId: row.agentId }), expect.objectContaining({ launchArgs: ['--saved'] }), expect.any(Function), undefined)
+      expect(run.deps.relaunchOverrides).toHaveBeenCalledWith(expect.objectContaining({ agentId: row.agentId }), expect.objectContaining({ launchArgs: ['--saved'] }), expect.any(Function), undefined, row.agentId, { learnsMode: true })
       expect(vi.mocked(run.deps.registry.confirmLaunch).mock.calls[0]![1].launchArgs).toBeUndefined()
       expect(run.deps.registry.byAgent('a1')?.launchArgs).toEqual(['--saved'])
       expect(run.deps.restartJobs.run).toHaveBeenCalledWith('a1', expect.any(Function), 'restart', undefined)
@@ -864,6 +864,13 @@ describe('restarting an agent', () => {
   })
 
   describe('an engine', () => {
+    it('comes back in the mode read off its process while the restart was being prepared (#5716)', async () => {
+      const learned = agent({ permissionMode: 'bypassPermissions', bypassPermission: true } as Partial<RegisteredSession>)
+      const { deps, restart } = setup(agent(), {}, learned)
+      expect(await restart('a1')).toMatchObject({ ok: true })
+      expect(deps.downgradedPermission).toHaveBeenCalledWith(expect.objectContaining({ permissionMode: 'bypassPermissions' }), expect.anything(), 'restart', undefined)
+    })
+
     it('comes back in the same pane with its launch, its permission and its conversation', async () => {
       const run = setup()
       expect(await run.restart('a1')).toEqual({ ok: true, session: expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: newProcess }), resumed: true })

@@ -179,7 +179,7 @@ builder or teammate does not see it. Only a builder's phase-line pings go `--fyi
 
   Start the watcher again after each end, and whenever the set it watches changes (stop the old one first); stop it once
   no one is left to watch.
-- **A held message** (a ping to a builder that failed with "something opened over it first; press Enter in its
+- **A held message** (a ping to a builder that failed with "not sent yet; press Enter in its
   pane"): read it with `harness show <builder>` first. No dialog shows: `harness keys <builder> Enter`. A dialog
   shows: the watcher's dialog rules apply.
 - **A silent builder** (or a tester on a job): nothing posted for 45 minutes and not waiting on an answer. Read it with

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { isMessageHold, messageHold, messageHoldText, messageWithheldText, passingHold, type MessageHold } from './messageHold.js'
+import { isMessageHold, messageHold, messageHoldText, messageBehindText, messageChangedText, messageStillWaitsText, messageWaitsText, messageWithheldText, passingHold, type MessageHold } from './messageHold.js'
 import {
   CLAUDE_PROMPT, CLAUDE_REWIND_CONFIRM, CLAUDE_REWIND_LIST, CODEX_BROWSING_FULLSCREEN, CODEX_BROWSING_SCROLLBACK, CODEX_PROMPT,
 } from './__fixtures__/rewindPickers.js'
@@ -407,6 +407,18 @@ describe('what the person is told', () => {
 describe('what the person is told when their message was typed and its Enter withheld', () => {
   it('says what opened, that the message waits unsent in the prompt, and what sends or clears it', () => {
     expect(messageWithheldText('codex', 'question_open')).toBe('Codex asked you a question just as your message was typed, so it was not sent; it waits in Codex\'s prompt. Answer the question in the app or in its terminal, then press Enter in its terminal to send the message, or clear it there.')
-    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Claude Code opened another screen just as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Finish what\'s on its screen in its terminal, then press Enter in its terminal to send the message, or clear it there.')
+    expect(messageWithheldText('claude', 'prompt_hidden')).toBe('Claude Code\'s screen could not be read as your message was typed, so it was not sent; it waits in Claude Code\'s prompt. Press Enter in its terminal to send the message, or clear it there.')
+    expect(messageWithheldText('gemini', 'menu_open')).toContain('opened another screen just as your message was typed, so it was not sent')
+  })
+
+  it('says what a message Harness will send itself waits for, and never that a screen opened when none was read (#5716)', () => {
+    expect(messageWaitsText('codex', 'screen_unreadable')).toBe('Codex\'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.')
+    expect(messageWaitsText('claude', 'prompt_hidden')).toBe('Claude Code\'s screen could not be read, so your message waits in its prompt. Press Enter in its terminal to send it, or clear it there.')
+    expect(messageWaitsText('claude', 'permission_open')).toBe('Claude Code asked for permission just as your message was typed. Answer it, and your message is sent.')
+    expect(messageWaitsText('claude', 'question_open')).toBe('Claude Code asked you a question just as your message was typed. Answer it, and your message is sent.')
+    expect(messageWaitsText('codex', 'transcript_open')).toBe('Codex opened another screen just as your message was typed. Finish it in its terminal, and your message is sent.')
+    expect(messageStillWaitsText('codex')).toBe('Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.')
+    expect(messageBehindText('codex')).toBe('Your message waits: Codex\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.')
+    expect(messageChangedText('claude')).toBe('Your message was changed in Claude Code\'s prompt, so it was not sent. Press Enter in its terminal to send it.')
   })
 })

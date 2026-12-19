@@ -874,7 +874,7 @@ describe('SessionInputController', () => {
       expect(sendKey).not.toHaveBeenCalled()
       pane = readyPane('Say hello')
       await vi.advanceTimersByTimeAsync(5_000)
-      expect(sendKey.mock.calls).toEqual([['h1', 'Enter']])
+      expect(sendKey.mock.calls).toEqual([['h1', 'Enter', expect.any(Function)]])
       pane = readyPane()
       await vi.advanceTimersByTimeAsync(5_000)
       controller.onTurnStarted('s1', 'Say hello')
@@ -901,7 +901,7 @@ describe('SessionInputController', () => {
 
       controller.submit('s1', message)
       await vi.advanceTimersByTimeAsync(10_000)
-      expect(sendKey.mock.calls).toEqual([['h1', 'Enter']])
+      expect(sendKey.mock.calls).toEqual([['h1', 'Enter', expect.any(Function)]])
       controller.onTurnStarted('s1', message)
       await vi.advanceTimersByTimeAsync(60_000)
       expect(sendKey).toHaveBeenCalledTimes(1)
@@ -1037,7 +1037,7 @@ describe('SessionInputController', () => {
         controller.expectFirstTask('s1')
         controller.submitFirstTask('s1', 'Say hello')
         await vi.advanceTimersByTimeAsync(10_000)
-        expect(sendKey.mock.calls).toEqual([['h1', 'Enter']])
+        expect(sendKey.mock.calls).toEqual([['h1', 'Enter', expect.any(Function)]])
         pane = readyPane()
         await vi.advanceTimersByTimeAsync(5 * 60_000)
         expect(sendKey).toHaveBeenCalledTimes(1)
@@ -1084,13 +1084,26 @@ describe('SessionInputController', () => {
 
       controller.submit('s1', 'Say hello')
       await vi.waitFor(() => expect(controller.awaitingConfirmation('s1')).toBe(true))
-      expect(await controller.typeCommand('s1', command)).toBe(false)
+      expect(await controller.typeCommand('s1', command)).toBe('refused')
       controller.onTurnStarted('s1', 'Say hello')
-      expect(await controller.typeCommand('s1', command)).toBe(false)
+      expect(await controller.typeCommand('s1', command)).toBe('refused')
       controller.onTurnEnded('s1')
-      expect(await controller.typeCommand('s1', command)).toBe(true)
+      expect(await controller.typeCommand('s1', command)).toBe('typed')
       expect(inject.mock.calls).toEqual([['h1', 'Say hello']])
       expect(injectCommand.mock.calls).toEqual([['h1', command]])
+      controller.forget('s1')
+    })
+
+    it.each([
+      ['refused', 'nothing was written', () => Promise.resolve({ state: 'failed', dispatch: 'not_started', reason: 'lease' })],
+      ['unsure', 'the pane may have taken some', () => Promise.resolve({ state: 'unknown', dispatch: 'possibly_executed', reason: 'timeout' })],
+      ['unsure', 'the terminal does not say', () => Promise.resolve(false)],
+      ['unsure', 'the write failed', () => Promise.reject(new Error('pane gone'))],
+    ] as const)('answers %s for a command when %s', async (answer, _, write) => {
+      const { controller, injectCommand } = paneController(() => readyPane())
+      injectCommand.mockImplementationOnce(write as never)
+      expect(await controller.typeCommand('s1', '/session agent:main:plain')).toBe(answer)
+      expect(controller.controlHeld('s1')).toBe(false)
       controller.forget('s1')
     })
 
@@ -1099,7 +1112,7 @@ describe('SessionInputController', () => {
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: inlineSubmission,
         getSession: () => session('openclaw'), validateRuntime: async () => true, inject, sendKey: async () => true, onError: vi.fn() })
 
-      expect(await controller.typeCommand('s1', '/session agent:main:plain')).toBe(false)
+      expect(await controller.typeCommand('s1', '/session agent:main:plain')).toBe('refused')
       expect(inject).not.toHaveBeenCalled()
       expect(controller.controlHeld('s1')).toBe(false)
     })
@@ -1341,7 +1354,7 @@ describe('SessionInputController', () => {
         await vi.advanceTimersByTimeAsync(5_000)
         expect(inject).toHaveBeenCalledTimes(tries)
         finishCommand()
-        expect(await typing).toBe(true)
+        expect(await typing).toBe('typed')
         canSend()
         await vi.advanceTimersByTimeAsync(1_000)
         expect(typed).toEqual([command, 'Say hello'])
@@ -1451,7 +1464,7 @@ describe('SessionInputController', () => {
         expect(fake.box()).toBe('')
         expect(fake.controller.awaitingConfirmation('s1')).toBe(false)
         expect(fake.controller.waitsForPane('s1')).toBe(true)
-        expect(await fake.session()).toBe(true)
+        expect(await fake.session()).toBe('typed')
         await vi.advanceTimersByTimeAsync(1_000)
         expect(fake.sent).toEqual(['Say hello'])
         fake.controller.onTurnStarted('s1', 'Say hello')
@@ -1644,7 +1657,7 @@ describe('SessionInputController', () => {
         fake.controller.submit('s1', 'And then this')
         await vi.advanceTimersByTimeAsync(10_000)
         expect(fake.keys).toEqual(['C-u'])
-        expect(await fake.session()).toBe(true)
+        expect(await fake.session()).toBe('typed')
         await vi.advanceTimersByTimeAsync(1_000)
         fake.controller.onTurnStarted('s1', 'Say hello')
         fake.controller.onTurnEnded('s1')
@@ -1687,7 +1700,7 @@ describe('SessionInputController', () => {
           expect(fake.box()).toBe('')
           expect(fake.controller.awaitingConfirmation('s1')).toBe(false)
           expect(fake.controller.firstTaskWaiting('s1')).toBe(true)
-          expect(await fake.session()).toBe(true)
+          expect(await fake.session()).toBe('typed')
           await vi.advanceTimersByTimeAsync(5 * 60_000)
           expect(fake.typed).toEqual(['Say hello'])
           expect(fake.onError).not.toHaveBeenCalled()
@@ -1869,7 +1882,7 @@ describe('SessionInputController', () => {
           expect(fake.box()).toBe('')
           fake.controller.submit('s1', 'And this last')
           await vi.advanceTimersByTimeAsync(2_000)
-          expect(await fake.session()).toBe(true)
+          expect(await fake.session()).toBe('typed')
           await vi.advanceTimersByTimeAsync(5_000)
           expect(fake.sent).toEqual([])
           fake.controller.expectFirstTask('s1')
@@ -2185,7 +2198,7 @@ describe('SessionInputController', () => {
           expect(fake.controller.adoptTypedFirstTask('s1', 'Say hello')).toBe(true)
           await vi.advanceTimersByTimeAsync(10_000)
           expect(fake.keys).toEqual(['C-u'])
-          expect(await fake.session()).toBe(true)
+          expect(await fake.session()).toBe('typed')
           await vi.advanceTimersByTimeAsync(5_000)
           expect(fake.sent).toEqual([])
           fake.controller.expectFirstTask('s1')
@@ -2280,7 +2293,7 @@ describe('SessionInputController', () => {
         await vi.advanceTimersByTimeAsync(10_000)
         expect(fake.keys).toEqual(['C-u'])
         expect(fake.box()).toBe('')
-        expect(await fake.session()).toBe(true)
+        expect(await fake.session()).toBe('typed')
         await vi.advanceTimersByTimeAsync(5_000)
         expect(fake.sent).toEqual([])
         fake.controller.expectFirstTask('s1')
@@ -2339,7 +2352,7 @@ describe('SessionInputController', () => {
       const typing = controller.typeCommand('s1', '/session agent:main:plain')
       expect(controller.ownsBox('s1', '/session agent:main', whole)).toBe(true)
       command(true)
-      expect(await typing).toBe(true)
+      expect(await typing).toBe('typed')
       expect(controller.ownsBox('s1', '/session agent:main', whole)).toBe(false)
       controller.forget('s1')
     })
@@ -2385,7 +2398,7 @@ describe('SessionInputController', () => {
     it('a reading that comes back after the turn started decides nothing', async () => {
       vi.useFakeTimers()
       const sendKey = vi.fn(async () => true), onError = vi.fn()
-      const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending' } | null>()
+      const reading = held<{ draft: boolean; composer: boolean; nativeDraft: 'pending'; box: 'own' } | null>()
       const read = vi.fn(() => reading.promise)
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: { ...inlineSubmission, read },
         getSession: () => session('claude'), validateRuntime: async () => true, inject: async () => true, sendKey,
@@ -2394,7 +2407,7 @@ describe('SessionInputController', () => {
       await vi.advanceTimersByTimeAsync(3_100)
       expect(read).toHaveBeenCalledOnce()
       controller.onTurnStarted('s1', 'hello')
-      reading.resolve({ draft: true, composer: true, nativeDraft: 'pending' })
+      reading.resolve({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
       await vi.advanceTimersByTimeAsync(30_000)
       expect(sendKey).not.toHaveBeenCalled()
       expect(onError).not.toHaveBeenCalled()
@@ -2452,13 +2465,13 @@ describe('SessionInputController', () => {
       vi.useFakeTimers()
       const sendKey = vi.fn(async () => true)
       // The pane holds no draft as the core would read it; the engine says its composer still holds the prompt.
-      const read = vi.fn(async () => ({ draft: true, composer: true, nativeDraft: 'pending' as const }))
+      const read = vi.fn(async () => ({ draft: true, composer: true, nativeDraft: 'pending' as const, box: 'own' as const }))
       const controller = new SessionInputController({ readScreen: readInlineScreen, submission: { ...inlineSubmission, read },
         getSession: () => session('codex'), validateRuntime: async () => true, inject: async () => true, sendKey,
         capture: async () => codexComposer(''), onError: vi.fn() })
       controller.submit('s1', 'hello')
       await vi.advanceTimersByTimeAsync(1_600)
-      expect(sendKey).toHaveBeenCalledWith('h1', 'Enter')
+      expect(sendKey).toHaveBeenCalledWith('h1', 'Enter', expect.any(Function))
       controller.forget('s1')
     })
 

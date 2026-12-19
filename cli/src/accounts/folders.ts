@@ -20,10 +20,10 @@ import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { startEngine } from '../lib/engineProcess.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
-import { answered } from './answered.js'
+import { answered, isNoAnswer } from './answered.js'
 import type { CoreDoor } from './coreDoor.js'
 import { prepareSetup } from './setup.js'
-import { see, type AccountStore } from './store.js'
+import { isOne, see, type AccountStore } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface FoldersDeps {
@@ -33,6 +33,8 @@ export interface FoldersDeps {
   dataDir: string
   /** What a session launches with: System default is the folder it names. */
   env(): Promise<NodeJS.ProcessEnv>
+  /** Whether the login shell said its part of that. */
+  shellAnswers(): Promise<boolean>
   /** Injected, as the three below, so that a spec is in no real home, sees what starts and waits for no 25 s. */
   home?: string
   start?: StartEngine
@@ -45,7 +47,7 @@ export interface Folders {
    *  was asked with before, it answers the same account, and finishes what was not. */
   make(engine: AccountEngine, creationId: string): Promise<{ account: Account } | { error: 'TOO_MANY' | 'FAILED' }>
   /** Rejects when the core can't be asked, or the store can't be written. */
-  link(engine: AccountEngine, path: string): Promise<{ account: Account } | { error: 'INVALID_PATH' | 'NOT_FOUND' | 'TOO_MANY' }>
+  link(engine: AccountEngine, path: string): Promise<{ account: Account } | { error: 'INVALID_PATH' | 'NOT_FOUND' | 'NOT_ANSWERING' | 'TOO_MANY' }>
   /** [rows]: every agent of this computer, the stopped ones too. `agents`: the ids of those that use it. Rejects when the
    *  store can't be written. */
   remove(id: string, rows: readonly AgentView[]):
@@ -69,7 +71,7 @@ type Made = Awaited<ReturnType<Folders['make']>>
 type Removed = Awaited<ReturnType<Folders['remove']>>
 
 export function createFolders({
-  store, door, identities, dataDir, env, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
+  store, door, identities, dataDir, env, shellAnswers, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
   signOutMs = SIGN_OUT_MS,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
@@ -135,11 +137,14 @@ export function createFolders({
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
       await door.endSignIn(id)
+      // Before [env]: this may read the shell again, and what it says then is part of that.
+      if (!await shellAnswers()) throw Object.assign(new Error('shell not read'), { code: 'SHELL_NOT_READ' })
       const launch = await env()
       // Looked at again, as that took its time: what the path leads to now is what would be signed out.
       await store.look()
       const account = find(id)
-      if (!account?.made || await isSame(account.home, defaultFolder(engine, launch))) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
+      const [there, standard] = await Promise.all([account ? see(account.home) : null, see(defaultFolder(engine, launch))])
+      if (!account?.made || !there || standard && isOne(standard, there)) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
       const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
       const answer = await run(LOGOUT[engine], logoutMs)
       // What the logout says is not taken. But with a key set, in the shell or in the folder's settings, an engine is never
@@ -191,11 +196,16 @@ export function createFolders({
     link: (engine, path) => inTurn(async () => {
       // The core says so too, but a path of another computer's, or of WSL's, is not to be looked at before.
       if (!homeIsAbsolute(path)) return { error: 'INVALID_PATH' }
-      // Nor one on a volume that doesn't answer: the core waits for the disk, and all in its process with it.
-      if (!await see(path)) return { error: 'NOT_FOUND' }
-      if (await isFull(engine) && !(await Promise.all(added(engine).map((account) => isSame(account.home, path)))).includes(true)) return { error: 'TOO_MANY' }
-      const linked = await door.link(engine, path)
-      return 'error' in linked ? linked : { account: await store.add(engine, linked.path) }
+      try {
+        // Nor one on a volume that doesn't answer: the core waits for the disk, and all in its process with it.
+        if (!await see(path)) return { error: 'NOT_FOUND' }
+        if (await isFull(engine) && !(await Promise.all(added(engine).map((account) => isSame(account.home, path)))).includes(true)) return { error: 'TOO_MANY' }
+        const linked = await door.link(engine, path)
+        return 'error' in linked ? linked : { account: await store.add(engine, linked.path) }
+      } catch (error) {
+        if (isNoAnswer(error)) return { error: 'NOT_ANSWERING' }
+        throw error
+      }
     }),
     remove: (id, rows) => once(removing, id, () => removeOne(id, rows)),
   }

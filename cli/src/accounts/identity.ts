@@ -115,7 +115,7 @@ export function createIdentities({
     last[account.engine] = asked
     return folder.running = asked.then((identity) => {
       folder.running = undefined
-      // Neither is an answer to keep: the next ask may have one, and a folder that didn't answer is missing too.
+      // Neither is an answer to keep: the next ask may have one, and a folder that was gone is back at once.
       folder.kept = identity.state === 'unknown' || identity.state === 'missing' ? undefined : { identity, at: now() }
       return identity
     })

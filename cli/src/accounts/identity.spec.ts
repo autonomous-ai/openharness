@@ -343,15 +343,15 @@ describe('when the engine is asked', () => {
   })
 
   // Those after it wait for it, so without an end it would leave every account of its engine unknown.
-  it('a folder that does not answer is missing after its time, holds no other, and is not asked again until it has', async () => {
+  it('a folder that does not answer is unknown after its time, never missing, holds no other, and is not asked again until it has', async () => {
     const home = silentDisk.path = folder('silent'), { read, runs } = signedIn()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     let said: unknown
     void Promise.all([read(added('claude', home)), read(added('claude', folder('work')))]).then((both) => { said = both })
     await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
     await vi.advanceTimersByTimeAsync(LOOK_MS)
-    await vi.waitFor(() => expect(said).toEqual([{ state: 'missing' }, CLAUDE_IN]))
-    expect(await read(added('claude', home), true)).toEqual({ state: 'missing' })
+    await vi.waitFor(() => expect(said).toEqual([{ state: 'unknown' }, CLAUDE_IN]))
+    expect(await read(added('claude', home), true)).toEqual({ state: 'unknown' })
     expect([silentDisk.asked.length, runs.length]).toEqual([1, 1])
     answers()
     await vi.waitFor(async () => expect(await read(added('claude', home))).toEqual(CLAUDE_IN))

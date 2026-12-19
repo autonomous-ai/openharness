@@ -47,7 +47,7 @@ const UNREPAIRED: Record<Unrepaired, string> = {
 
 export interface LaunchHelperDeps {
   /** Capture dispatch authority before a service can yield to Stop or a replacement binding. */
-  authority: (agentId: string) => () => boolean
+  authority: (agentId: string, opts?: { learnsMode?: boolean }) => () => boolean
   /** Writes the saved APIs' tool instructions into the agent's folder before it launches. */
   prepareApiTools: (cwd: string | null | undefined, engine: string) => void
   launchOverridesDeps: LaunchOverridesDeps
@@ -63,8 +63,8 @@ export function createLaunchHelpers({ authority, prepareApiTools, launchOverride
   // An agent on a saved API's model relaunches with that API's endpoint and key as saved now, so a key
   // pasted since takes effect, and a removed API is refused rather than kept on its old key: the models
   // service reads them as it builds the launch (`buildLaunchOverrides`, `refresh`).
-  const relaunchOverrides = async (session: RegisteredSession, source: LaunchSource = session, operationCurrent: () => boolean = () => true, native?: NativeLaunch, configKey = session.agentId): Promise<LaunchOverridesResult> => {
-    const dispatchCurrent = authority(session.agentId)
+  const relaunchOverrides = async (session: RegisteredSession, source: LaunchSource = session, operationCurrent: () => boolean = () => true, native?: NativeLaunch, configKey = session.agentId, opts?: { learnsMode?: boolean }): Promise<LaunchOverridesResult> => {
+    const dispatchCurrent = authority(session.agentId, opts)
     const current = () => operationCurrent() && dispatchCurrent()
     session = structuredClone(session)
     const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during launch preparation.' } as const

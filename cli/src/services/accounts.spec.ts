@@ -82,7 +82,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = ''): Service {
   const requests: ServiceRequests = startAccounts(
     fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId } }),
     {
-      home, now: () => now, env: async () => ({ PATH: '' }),
+      home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true,
       identities: { read: async (account, fresh = false) => {
         asked.push([nameOf(account), fresh])
         return people[nameOf(account)] ?? { state: 'out' }

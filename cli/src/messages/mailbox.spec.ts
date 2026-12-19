@@ -194,6 +194,25 @@ describe('Agent Messages\' mailbox', () => {
     expect(MAX_BACKOFF_MS).toBe(30_000)
   })
 
+  it('leaves one typed and waiting for its Enter to the core, however long, never giving it to the hook as well (#5716)', () => {
+    const t = setup()
+    const held = t.accept()
+    t.event(held.attempt!.id, 'queued')
+    t.event(held.attempt!.id, 'queued', 'enter_withheld')
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'queued', reason: WITHHELD })
+    for (const ms of [PARK_MS, ATTEMPT_MS, PARKED_MAX_MS]) { t.tick(ms); t.mailbox.pump() }
+    expect(t.inbox.waiting('%3', held.key)).toBe(false)
+    expect(held).toMatchObject({ state: 'queued', attempt: { typed: true } })
+    t.event(held.attempt!.id, 'delivered')
+    expect(held.state).toBe('delivered')
+    // A core that stopped meanwhile left it in the box: failed, as the hook giving it too would have it read twice.
+    const left = t.accept(message('m0000002'))
+    t.event(left.attempt!.id, 'queued', 'enter_withheld')
+    t.mailbox.takeBackAttempts()
+    expect(left).toMatchObject({ state: 'failed', reason: WITHHELD })
+    expect(t.inbox.waiting('%3', left.key)).toBe(false)
+  })
+
   it('ends a delivery a refusal may have typed, never giving it to the hook as well', () => {
     const t = setup()
     const withheld = t.accept()
