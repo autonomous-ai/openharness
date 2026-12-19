@@ -95,6 +95,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      # Reuse dependency builds on later revisions of a PR. Release payloads keep their clean builds.
+      # rust-cache also keys on rustc and Cargo inputs; each native target keeps its own cache.
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: ${{ !inputs.release }}
+        with:
+          workspaces: |
+            pty
+            serial
+          key: ${{ matrix.target }}
+          cache-bin: false
       - uses: actions/setup-node@v7
         with:
           # The runtime pin, the root .node-version.
