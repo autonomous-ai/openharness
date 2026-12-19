@@ -2492,7 +2492,7 @@ describe('a reason this computer writes on a status it sends back, by its code (
     await deliver(t, handed('m00000a3'))
     t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'rejected', reason: 'enter_withheld' })
     await roundTrip(t, await told(t, 'm00000a3'), 'failed', 'ENTER_WITHHELD',
-      'typed into its input box but not sent: something opened over it first; press Enter in its pane to send it')
+      'typed into its input box but not sent yet; press Enter in its pane to send it now')
     await deliver(t, handed('m00000a4'))
     t.deliveryEvent({ deliveryId: attempt(), sessionId: 'api', state: 'unknown' })
     await roundTrip(t, await told(t, 'm00000a4'), 'delivered', 'PANE_UNCONFIRMED', 'unconfirmed: inspect its pane')

@@ -29,7 +29,7 @@ describe('core submission evidence', () => {
     expect(t.transport.echo).toHaveBeenCalledWith('claude', 'hello')
     expect(t.inline).not.toHaveBeenCalled()
     t.handles.mockReturnValue(false)
-    expect(await t.submissions.read(t.row, capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending' })
+    expect(await t.submissions.read(t.row, capture, 'hello')).toEqual({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' })
     const recorded = '<pasted_content id="ab">\nhello\n</pasted_content id="ab">'
     expect(await t.submissions.echo(t.row, recorded)).toEqual({ start: 25, end: 30 })
     expect(t.inline).toHaveBeenCalledWith('claude')

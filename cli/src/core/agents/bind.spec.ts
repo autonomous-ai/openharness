@@ -105,7 +105,7 @@ function setup(over: Partial<BindDeps> = {}) {
     announceSession: vi.fn(),
     stoppedAgents: { save: vi.fn(), finishResume: vi.fn(), get: vi.fn(() => null) },
     syncRecapPool: vi.fn(),
-    input: { forget: vi.fn(), awaitingConfirmation: vi.fn(() => false), waitsForPane: vi.fn(() => false), firstTaskWaiting: vi.fn(() => false), typeCommand: vi.fn(async () => true), expectFirstTask: vi.fn(), ownsBox: vi.fn(() => false), adoptTypedFirstTask: vi.fn(() => false), firstTaskConfirmed: vi.fn() },
+    input: { forget: vi.fn(), awaitingConfirmation: vi.fn(() => false), waitsForPane: vi.fn(() => false), firstTaskWaiting: vi.fn(() => false), typeCommand: vi.fn(async (): Promise<'typed' | 'refused' | 'unsure'> => 'typed'), expectFirstTask: vi.fn(), ownsBox: vi.fn(() => false), adoptTypedFirstTask: vi.fn(() => false), firstTaskConfirmed: vi.fn() },
     submitFirstTask: vi.fn(),
     deviceInput: { forget: vi.fn() },
     homes: { copilot: '/copilot', grok: '/grok', agy: '/agy' },
@@ -2954,7 +2954,7 @@ describe('binding an OpenClaw pane, read from its screen', () => {
 
     // The discovery pass is serial: a pane slow to take the line held every other agent's pass behind it.
     it('a /session is counted as it is typed and not waited for: a pass meanwhile types no second one', async () => {
-      let done = (_typed: boolean) => {}
+      let done = (_typed: 'typed') => {}
       vi.mocked(run.deps.input.typeCommand).mockImplementationOnce(() => new Promise((resolve) => { done = resolve }))
       const passed = vi.fn()
       void pass(0).then(passed)
@@ -2962,11 +2962,11 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       expect(logged()).toEqual(tries(1))
       await pass(5)
       expect(typed()).toEqual([SESSION])
-      done(true)
+      done('typed')
     })
 
     it.each([
-      ['refuses', () => Promise.resolve(false)],
+      ['may hold', () => Promise.resolve('unsure' as const)],
       ['fails', () => Promise.reject(new Error('pane gone'))],
     ])('a /session the pane %s is counted all the same, and said without its key', async (_, outcome) => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -2976,6 +2976,33 @@ describe('binding an OpenClaw pane, read from its screen', () => {
       expect(logged()).toEqual(tries(1))
       await pass(5)
       expect(typed()).toHaveLength(1)
+    })
+
+    // A waiting message reads its pane each second: a pass landing in that read was refused, and waited 35 s for the next (#5716).
+    it('a /session refused with nothing written costs no try: the next pass asks again, and all 5 are still there', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      vi.mocked(run.deps.input.typeCommand).mockResolvedValueOnce('refused').mockResolvedValueOnce('refused')
+      for (const second of [0, 5]) {
+        await pass(second)
+        await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(second / 5 + 1))
+      }
+      for (const [loads, second] of [10, 30, 50, 70, 90, 110, 130].entries()) await pass(second, failedTimes(loads + 1))
+      expect(typed()).toHaveLength(2 + 5)
+      expect(logged()).toEqual(tries(1, 1, 1, 2, 3, 4, 5))
+    })
+
+    it('a /session refused after its pane was read otherwise leaves the new count alone', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      let refuse = (_answer: 'refused') => {}
+      vi.mocked(run.deps.input.typeCommand).mockImplementationOnce(() => new Promise((resolve) => { refuse = resolve }))
+      await pass(0)
+      await pass(5, screen('screen-plain'))
+      await pass(6)
+      expect(typed()).toHaveLength(2)
+      refuse('refused')
+      await vi.waitFor(() => expect(warn).toHaveBeenCalled())
+      await pass(11)
+      expect(typed()).toHaveLength(2)
     })
 
     it('remembers 256 panes at most: one more starts them over', async () => {

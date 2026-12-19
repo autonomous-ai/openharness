@@ -137,11 +137,12 @@ export function createFolders({
     try {
       // One that waits at its page goes on for 15 minutes, and its browser would sign the folder in again.
       await door.endSignIn(id)
+      // Before [env]: this may read the shell again, and what it says then is part of that.
+      if (!await shellAnswers()) throw Object.assign(new Error('shell not read'), { code: 'SHELL_NOT_READ' })
       const launch = await env()
       // Looked at again, as that took its time: what the path leads to now is what would be signed out.
       await store.look()
       const account = find(id)
-      if (!await shellAnswers()) throw Object.assign(new Error('shell not read'), { code: 'SHELL_NOT_READ' })
       const [there, standard] = await Promise.all([account ? see(account.home) : null, see(defaultFolder(engine, launch))])
       if (!account?.made || !there || standard && isOne(standard, there)) throw Object.assign(new Error('another folder'), { code: 'FOLDER_CHANGED' })
       const run = engineRunner({ engine, bin: engineBin(engine), env: under(account, launch), cwd: home, maxBytes: OUTPUT_MAX, dataDir, log }, { start })
