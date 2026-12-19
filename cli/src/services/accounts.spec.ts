@@ -598,6 +598,17 @@ describe('an agent that stops at its limit', () => {
     await soon(async () => expect(await choices(service)).toEqual([]))
   })
 
+  it('closed and opened again at once, it is offered the same again', async () => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
+    service.tell({ kind: 'ended', agentId: 'one' })
+    expect(await choices(service)).toEqual([])
+    service.tell({ kind: 'running', session: row() })
+    await soon(async () => expect(await choices(service)).toHaveLength(1))
+    expect(service.published.at(-1)).toEqual(['one', { accountState: offered() }])
+  })
+
   it('a row whose choice is gone is cleared', async () => {
     const service = up()
     stop(service)
