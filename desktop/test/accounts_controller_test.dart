@@ -184,6 +184,62 @@ void main() {
     },
   );
 
+  test(
+    'a start that is told a folder is gone says so of the account',
+    () async {
+      final f = _Fixture();
+      await f.has('studio', [_default, _work, _lab]);
+      List<(String, AccountState, bool)> shown() => [
+        for (final each in f.claude().accounts)
+          (each.id, each.state, each.inUse),
+      ];
+      final before = shown();
+      Map<String, dynamic> gone(String id) => {
+        'engines': [
+          {'engine': 'claude', 'newAgents': id, 'missing': true},
+        ],
+      };
+
+      // A list on its way looked before, and the account was picked on another computer.
+      final controller = f.controller;
+      unawaited(controller.refresh('studio'));
+      unawaited(controller.startOfNewAgent('studio', 'claude'));
+      await f.answer(2, gone('work'));
+      final after = [
+        ('default', AccountState.signedIn, false),
+        ('work', AccountState.missing, true),
+        ('lab', AccountState.signedIn, false),
+      ];
+      expect(shown(), after);
+      expect(f.claude().newAgents, 'work');
+      await f.answer(1, _list([_default, _work, _lab]));
+      expect(shown(), after);
+      await f.answer(3, _list([_default, _work, _lab]));
+      expect(shown(), before);
+
+      // One that has not come to the list yet changes none of it.
+      unawaited(controller.startOfNewAgent('studio', 'claude'));
+      await f.answer(4, gone('new'));
+      expect(shown(), before);
+      await f.answer(5, _list([_default, _work, _lab]));
+
+      // Nor does a start asked before another was picked.
+      unawaited(controller.startOfNewAgent('studio', 'claude'));
+      unawaited(controller.use('studio', f.account('lab')));
+      await f.answer(
+        7,
+        _list([
+          {..._default, 'inUse': false},
+          _work,
+          {..._lab, 'inUse': true},
+        ]),
+      );
+      await f.answer(6, gone('work'));
+      expect(f.account('work').state, AccountState.signedIn);
+      expect(f.account('lab').inUse, isTrue);
+    },
+  );
+
   group('an answer', () {
     test('is read whole', () {
       final engines = EngineAccounts.listFrom({

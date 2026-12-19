@@ -91,6 +91,9 @@ class _Computer extends WsConn {
   /// Holds its word on where a new agent starts, when set.
   Completer<void>? thinking;
 
+  /// Holds its whole list, when set: that one waits for the engines.
+  Completer<void>? reading;
+
   /// Every page its logins answered, and what one was handed.
   final pages = <Uri>[];
   String? handed;
@@ -211,6 +214,7 @@ class _Computer extends WsConn {
         };
     }
     if (!type.startsWith('accounts_')) return const {};
+    if (type == 'accounts_list') await reading?.future;
     return {
       'engines': [
         for (final MapEntry(key: engine, value: id) in inUse.entries)
@@ -330,7 +334,21 @@ class _Window {
   final opened = <Uri>[];
   late final AppNotifier app;
 
-  Future<void> show() async {
+  /// What the status bar that AppKit draws was last told of the subscriptions.
+  String? nativeUsage;
+
+  /// [native]: in the window as it is on a Mac, where AppKit draws the tabs and the status bar.
+  Future<void> show({bool native = false}) async {
+    const channel = MethodChannel('harness/swarm_tabs');
+    final messenger = tester.binding.defaultBinaryMessenger
+      ..setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'update') {
+          final usage = (call.arguments as Map)['subscriptionUsage'];
+          nativeUsage = usage is Map ? '${usage['detail']}' : null;
+        }
+        return null;
+      });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(1280, 900);
@@ -340,7 +358,7 @@ class _Window {
     await tester.pumpWidget(
       MaterialApp(
         theme: grid.buildAppTheme(brightness: Brightness.dark),
-        home: SwarmScreen(notifier: app, nativeTabs: false, modelsMenu: rows),
+        home: SwarmScreen(notifier: app, nativeTabs: native, modelsMenu: rows),
       ),
     );
     await settle();
@@ -747,6 +765,42 @@ void main() {
       expect(window.onStrip('73%'), findsOneWidget);
     },
   );
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'a start that is held for a gone folder has the ${native ? 'Mac\'s ' : ''}status bar and the page say so, before the list is read',
+      (tester) async {
+        final studio = _Computer(
+          'studio',
+          claude: [
+            _account('default', used: 73),
+            _account('work', number: 1, name: 'Work', used: 61),
+          ],
+        )..inUse['claude'] = 'work';
+        final window = _Window(tester, [studio]);
+        await window.show(native: native);
+        void barSays(String figure, String detail) => native
+            ? expect(window.nativeUsage, startsWith('Claude Code\n$detail'))
+            : expect(window.onStrip(figure), findsOneWidget);
+        barSays('61%', 'Work\n61% used');
+
+        studio
+          ..change('work', {'state': 'missing'})
+          ..reading = Completer();
+        await window.newAgent('First');
+        expect(find.text(startGoneLine('Work', 1)), findsOneWidget);
+        barSays('—', folderGoneLine('Work', 1));
+        await window.openAccounts();
+        expect(window.inRow('work', 'Missing'), findsOneWidget);
+
+        studio.reading!.complete();
+        await window.settle();
+        expect(window.inRow('work', 'Missing'), findsOneWidget);
+        await window.leaveSettings();
+        barSays('—', folderGoneLine('Work', 1));
+      },
+    );
+  }
 
   for (final spoken in [false, true]) {
     final how = spoken ? 'spoken into a dial' : 'typed at ⌘B';
