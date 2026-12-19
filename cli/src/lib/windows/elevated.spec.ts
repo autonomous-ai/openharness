@@ -96,6 +96,8 @@ describe('windowsAdminRunner', () => {
       message: 'Windows did not say how the administrator step ended.' })
     // The runner says so itself: a lost exit code is never `exit $null`, which PowerShell ends with 0.
     expect(f.seen.wrapper).toContain(`if ($null -eq $p.ExitCode) { exit ${NOT_CONFIRMED} }`)
+    // And the prompt's own step, which waits on the elevated runner the same way (Builder07's review).
+    expect(decoded(callOf(f, isPowershell)[1])).toContain(`if ($null -eq $p.ExitCode) { exit ${NOT_CONFIRMED} }\n  exit $p.ExitCode`)
   })
 
   it('runs nothing when the staging folder cannot be made private', async () => {
