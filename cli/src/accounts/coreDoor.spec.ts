@@ -22,6 +22,28 @@ function door(reply: Record<string, unknown> | Error) {
 
 afterEach(() => { vi.useRealTimers() })
 
+describe('a line to the core that does not open', () => {
+  // As on Windows, where the core can wait for a list of the computer's processes that never ends.
+  it.each<[string, (core: ReturnType<typeof createCoreDoor>) => Promise<unknown>]>([
+    ['a link', (core) => core.link('claude', '/fixture/work')], ['a look', (core) => core.look(ROW)],
+    ['a look that waits', (core) => core.settled(ROW, new AbortController().signal)],
+    ['a restart', (core) => core.restart({ row: ROW, sessionId: 's1', home: null, bytes: 1, commandsMayEnd: false, creationId: 'c1' })],
+    ['whether it can move one', (core) => core.moves()],
+  ])('is given up after 20 s, and closed should it open later: %s', async (_, asks) => {
+    vi.useFakeTimers()
+    let opens!: (line: Daemon) => void
+    const close = vi.fn(), request = vi.fn()
+    const asked = asks(createCoreDoor(() => new Promise((resolve) => { opens = resolve }))).then(() => 'answered', (error: AgentClientError) => error.code)
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(await Promise.race([asked, 'waits'])).toBe('waits')
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await Promise.race([asked, 'waits'])).toBe('TIMEOUT')
+    opens({ machineId: 'machine-1', request, close })
+    await vi.advanceTimersByTimeAsync(0)
+    expect([request.mock.calls.length, close.mock.calls.length, vi.getTimerCount()]).toEqual([0, 1, 0])
+  })
+})
+
 describe('a folder linked through the core', () => {
   it.each(['claude', 'codex'] as const)('%s: answers the path it is linked by', async (engine) => {
     const { core, request, close } = door({ profile: { id: 'x', path: '/fixture/work', label: 'work' } })
