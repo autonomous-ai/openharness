@@ -29,7 +29,9 @@ const FOLDERS = [SESSIONS, sessionStore.sessions.archived!]
 const PACKED = PLAIN + sessionStore.compression!.suffix
 const FIRST = sessionStore.first!
 const NAME = /^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-([^_]+)(?:_([^_]+))?$/
-const PARENTS_MOST = 32
+/** Each prompt that was edited adds one, the newest too, so 32 were soon passed. A circle ends by itself: this only bounds the
+ *  work. 1,000 took 14 to 18 s to copy on a busy Mac, and half a second once they were there (2026-12-19). */
+const PARENTS_MOST = 1_000
 const SUBAGENTS_MOST = 256
 /** Names looked at in an account's folder. The core's walk ends at 5,000, where a parent can be older than that. */
 const NAMES_MOST = 100_000
