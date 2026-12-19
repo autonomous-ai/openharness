@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
+import type { Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { copyNow, holdPaste, holdStart, refuseResumes, type HomeEngine } from './harness/movedHomes.js'
 
@@ -81,12 +82,31 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([0, 1, 1])
   })
 
+  it('at a limit with no other account: told alone and never switched, until it is dismissed, and offered one that is added meanwhile', async () => {
+    const a = await on!.systemDefault(engine), agent = await AccountAgent.begin(on!, a), before = await agent.row()
+    const alone = { show: 'choice', stop: expect.any(String), from: a.id, resetsAt: expect.any(Number) }
+    const first = await agent.limit('five_hour')
+    expect(first).toEqual(alone)
+    expect(await agent.choice()).toEqual({ agentId: agent.id, state: first, from: 'System default', to: null, codex: false })
+    expect((await agent.tap({ stop: first.stop, action: 'switch', to: a.id })).answer).toEqual({ error: 'STALE_OFFER' })
+    expect((await agent.tap({ stop: first.stop, action: 'dismiss' })).answer).toEqual({ ok: true })
+    expect(await agent.choice()).toBeUndefined()
+    // The weekly one, where Claude Code has its menu open.
+    const second = await agent.limit('weekly'), { mark } = agent
+    expect(second).toEqual(alone)
+    expect(second.stop).not.toBe(first.stop)
+    const b = await on!.account(engine)
+    await until('the other account in the choice', () => agent.shown(mark).some((state) => state?.to === b.id && state.stop === second.stop), 60_000, 20)
+    expect(await agent.switched(second.stop)).toMatchObject({ show: 'moved', to: b.id })
+    await runsOn(agent, b, before)
+  })
+
   it('with unsent text in the box: nothing is closed, the text stays, and it goes once the box is empty', async () => {
     const { a, b, agent } = await pair(engine), before = await agent.row(), running = agent.engines(), { d } = on!
     const { stop } = await agent.limit('five_hour')
     await d.tmux.run('send-keys', '-t', agent.pane, '-l', 'not sent yet')
     await until('the text in the box', async () => (await agent.screen()).includes('not sent yet'), 10_000, 20)
-    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'draft', stop, from: a.id })
+    expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'draft', stop, from: a.id, to: b.id })
     expect(await agent.choice()).toMatchObject({ state: { show: 'refused', why: 'draft', stop } })
     await untouched(agent, b, running)
     expect(await agent.screen()).toContain('not sent yet')
@@ -104,7 +124,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     const before = await second.row(), running = second.engines()
     expect(running).toHaveLength(2)
     const { stop } = await second.limit('five_hour')
-    expect(await second.switched(stop)).toEqual({ show: 'refused', why: 'two_panes', stop, from: a.id })
+    expect(await second.switched(stop)).toEqual({ show: 'refused', why: 'two_panes', stop, from: a.id, to: b.id })
     await untouched(second, b, running)
     const closed = await on!.client.request('agent_delete', { agentId: agent.id }, 60_000)
     expect(closed.error).toBeUndefined()
@@ -119,7 +139,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     try {
       agent.send('written before the tap')
       await paste.waiting()
-      expect((await agent.tap({ stop, action: 'switch' })).answer).toEqual({ ok: true })
+      expect((await agent.tap({ stop, action: 'switch', to: b.id })).answer).toEqual({ ok: true })
     } finally { await paste.release() }
     expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toMatchObject({ show: 'moved', to: b.id })
     await runsOn(agent, b, before)
@@ -134,7 +154,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     try {
       agent.send('!limit weekly')
       await paste.waiting()
-      expect((await agent.tap({ stop, action: 'switch' })).answer).toEqual({ ok: true })
+      expect((await agent.tap({ stop, action: 'switch', to: b.id })).answer).toEqual({ ok: true })
     } finally { await paste.release() }
     expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toMatchObject({ show: 'moved', to: b.id })
     await runsOn(agent, b, before)
@@ -145,7 +165,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
   it('a message sent while the old engine has ended and the new one has not started: the new one gets it, and no other, however late its turn starts', async () => {
     const { a, b, agent } = await pair(engine), before = await agent.row(), { d } = on!
     const { stop } = await agent.limit(), start = holdStart(d, agent.pane), sent = '!latestart sent while it moved', begin = join(d.root, 'submitted-prompts.release')
-    const { answer, mark } = await agent.tap({ stop, action: 'switch' })
+    const { answer, mark } = await agent.tap({ stop, action: 'switch', to: b.id })
     expect(answer).toEqual({ ok: true })
     await start.waiting()
     expect(agent.engines()).toEqual([])
@@ -167,7 +187,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
   it('a turn begun after the copy: nothing is closed until it ends, it is copied again, and comes along whole', async () => {
     const { a, b, agent } = await pair(engine), before = await agent.row(), running = agent.engines(), { d } = on!
     const { stop } = await agent.limit('five_hour'), from = d.log().length
-    const { mark } = await agent.tap({ stop, action: 'switch' })
+    const { mark } = await agent.tap({ stop, action: 'switch', to: b.id })
     await copied(agent, b)
     agent.send('!until turn')
     await until('the turn on the old account', () => agent.said(a, '!until turn') === 1, 30_000, 20)
@@ -188,7 +208,7 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     agent.send('in the new conversation')
     agent.sessionId = (await until('the new conversation', async () => { const row = await agent.row(); return row.sessionId !== first && row }, 30_000, 50)).sessionId
     await agent.turn('once more there')
-    const { stop } = await agent.limit('five_hour'), { mark } = await agent.tap({ stop, action: 'switch' })
+    const { stop } = await agent.limit('five_hour'), { mark } = await agent.tap({ stop, action: 'switch', to: b.id })
     await agent.shows('moving', mark)
     await copied(agent, b)
     agent.send(`!resume ${first}`)
@@ -273,15 +293,24 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect(agent.transcript(b)).toBeUndefined()
   })
 
-  it('a key set there between the choice and the tap: that account is skipped', async () => {
-    const { b, agent } = await pair(engine), c = await on!.account(engine), before = await agent.row()
-    const choice = await agent.limit()
-    expect(choice.to).toBe(b.id)
-    await on!.runsOnKey(b)
-    expect(await agent.switched(choice.stop)).toMatchObject({ show: 'moved', to: c.id })
+  it.each<[string, (b: TestAccount, c: TestAccount) => unknown]>([
+    ['the order changed', (b, c) => on!.client.request('accounts_update', { engine, action: 'order', ids: [c.id, b.id] })],
+    ['a key set there', (b) => on!.runsOnKey(b)],
+  ])('%s between the choice and the tap: the tap goes nowhere, and its line offers the new one, which the next tap takes', async (_, happens) => {
+    const { b, agent } = await pair(engine), c = await on!.account(engine), before = await agent.row(), running = agent.engines()
+    const { stop, to } = await agent.limit()
+    expect(to).toBe(b.id)
+    await happens(b, c)
+    const { answer, mark } = await agent.tap({ stop, action: 'switch', to })
+    // The service may know it already, or finds it as it looks again.
+    expect([{ ok: true }, { error: 'STALE_OFFER' }]).toContainEqual(answer)
+    await until('the new one in its line', async () => (await agent.choice())?.state.to === c.id, 60_000, 20)
+    for (const other of [b, c]) await untouched(agent, other, running)
+    expect(agent.shown(mark).some((state) => state && ['moved', 'refused'].includes(state.show))).toBe(false)
+    expect(agent.said(agent.a, GO_ON)).toBe(0)
+    expect(await agent.switched(stop)).toEqual({ show: 'moved', stop, from: agent.a.id, to: c.id })
     await runsOn(agent, c, before)
-    expect(agent.transcript(b)).toBeUndefined()
-    expect(agent.said(c, GO_ON)).toBe(1)
+    expect([agent.transcript(b), agent.said(c, GO_ON)]).toEqual([undefined, 1])
   })
 
   it('the other account at its limit since the choice: nothing of the conversation goes there, and the agent stays', async () => {
@@ -295,7 +324,10 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
       other.send('!limit weekly')
       await other.shows('none', mark)
     }
-    expect(await agent.switched(choice.stop)).toMatchObject({ show: 'none', stop: choice.stop, from: a.id })
+    const { answer } = await agent.tap({ stop: choice.stop, action: 'switch', to: b.id })
+    expect([{ ok: true }, { error: 'STALE_OFFER' }]).toContainEqual(answer)
+    const { state } = await until('its line to say so', async () => { const its = await agent.choice(); return its?.state.show === 'none' && its }, 60_000, 20)
+    expect(state).toMatchObject({ stop: choice.stop, from: a.id })
     await untouched(agent, b, running)
     expect((await agent.row())[engine === 'claude' ? 'claudeHome' : 'codexHome']).toBe(a.home)
     await agent.turn('after it')
@@ -392,6 +424,63 @@ describe('claude: an agent goes on under another account', () => {
     expect(agent.said(b, GO_ON)).toBe(1)
   })
 
+  it("with a question of its own in that menu's words: nothing is pressed, and it moves once the person has answered", async () => {
+    const { a, b, agent } = await pair('claude'), before = await agent.row(), { d } = on!
+    const keys = join(d.root, 'question-keys-claude'), pressed = () => existsSync(keys) ? readFileSync(keys, 'utf8') : ''
+    rmSync(keys, { force: true })
+    agent.send('!askmenu')
+    await on!.client.waitFor((frame) => frame.type === 'commander_question' && frame.agentId === agent.id, 30_000, 'its question')
+    const { answer, mark } = await agent.tap({ to: b.id })
+    expect(answer.error).toBeUndefined()
+    await agent.shows('waiting', mark)
+    expect([pressed(), agent.transcript(b)]).toEqual(['', undefined])
+    await d.tmux.run('send-keys', '-t', agent.pane, '2')
+    expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toEqual({ show: 'moved', from: a.id, to: b.id })
+    expect(pressed()).toBe('2\n')
+    await runsOn(agent, b, before)
+    expect(readFileSync(agent.transcript(b)!, 'utf8')).toContain('you chose Go on')
+  })
+
+  it('with the limit menu open, a wait waits there too: by its own second row, once, and never into anything else', async () => {
+    const { agent } = await pair('claude'), running = agent.engines(), { d } = on!
+    const keys = join(d.root, 'question-keys-claude'), pressed = () => existsSync(keys) ? readFileSync(keys, 'utf8') : ''
+    const waits = 'set to continue automatically at', isOpen = async () => (await agent.screen()).includes('Stop and wait for limit to reset')
+    const isAsked = (frame: Frame): boolean => frame.type === 'commander_question' && frame.agentId === agent.id
+    /** Its rows, as the window was told them last. */
+    const menu = (): string[] => on!.client.frames.findLast(isAsked)!.payload!.questions[0].options
+    const { stop } = await agent.limit('weekly')
+    await on!.client.waitFor(isAsked, 15_000, 'the limit menu')
+    rmSync(keys, { force: true })
+    const taps = await Promise.all([1, 2].map(() => agent.tap({ stop, action: 'wait', menu: menu() })))
+    expect(taps.map(({ answer }) => answer)).toEqual([{ ok: true }, { error: 'STALE_STOP' }])
+    await until('the engine to wait', async () => (await agent.screen()).includes(waits), 15_000, 20)
+    expect([pressed(), await isOpen(), await agent.choice(), agent.engines()]).toEqual(['2\n', false, undefined, running])
+    // Dismissed, the next stop's menu stays as it is.
+    const next = await agent.limit('weekly')
+    await until('the limit menu again', isOpen, 15_000, 20)
+    rmSync(keys, { force: true })
+    expect((await agent.tap({ stop: next.stop, action: 'dismiss' })).answer).toEqual({ ok: true })
+    const close = async (): Promise<void> => {
+      await d.tmux.run('send-keys', '-t', agent.pane, 'Escape')
+      await until('the menu to be gone', async () => !await isOpen(), 10_000, 20)
+    }
+    await close()
+    expect([pressed(), await agent.choice()]).toEqual(['Escape\n', undefined])
+    // Closed by hand as the person says to wait, with a message begun: the line goes, and the text stays alone.
+    const last = await agent.limit('weekly')
+    await until('the third limit menu', isOpen, 15_000, 20)
+    await close()
+    await d.tmux.run('send-keys', '-t', agent.pane, '-l', 'not sent yet')
+    await until('the text in the box', async () => (await agent.screen()).includes('not sent yet'), 10_000, 20)
+    rmSync(keys, { force: true })
+    const from = d.log().length
+    expect((await agent.tap({ stop: last.stop, action: 'wait', menu: menu() })).answer).toEqual({ ok: true })
+    await until('the open question to be looked at', () => d.log().slice(from).includes('limit menu not answered · not open'), 30_000, 20)
+    expect([pressed(), await agent.choice()]).toEqual(['', undefined])
+    expect(await agent.screen()).toContain('not sent yet')
+    expect(agent.said(agent.a, 'not sent yet')).toBe(0)
+  })
+
   it('with a background command running: its line asks first, and those it counted end once that may be', async () => {
     const { a, b, agent } = await pair('claude'), before = await agent.row(), running = agent.engines(), release = join(on!.d.root, `${agent.id}.release`)
     const command = (name: string): string => `!background echo $$ > "${release}.${name}"; while [ ! -e "${release}" ]; do sleep 0.2; done`
@@ -399,9 +488,9 @@ describe('claude: an agent goes on under another account', () => {
     try {
       await agent.turn(command('first'))
       const first = await pidOf('first')
-      const choice = await agent.limit('five_hour'), { stop } = choice
-      expect(choice).toMatchObject({ show: 'choice', commands: 1 })
-      expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'commands', commands: 1, stop, from: a.id })
+      const choice = await agent.limit('five_hour'), { stop, resetsAt } = choice
+      expect(choice).toMatchObject({ show: 'choice', commands: 1, resetsAt: expect.any(Number) })
+      expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'commands', commands: 1, stop, from: a.id, to: b.id, resetsAt })
       await untouched(agent, b, running)
       expect(IsolatedDaemon.alive(first)).toBe(true)
       expect(await agent.switched(stop, { mayEnd: 1 })).toMatchObject({ show: 'moved', to: b.id })
@@ -452,7 +541,7 @@ describe('codex: an agent goes on under another account', () => {
   it('its server refuses the conversation at the first turn: the row says so, nothing is tried again, and one tap goes back', async () => {
     const { a, b, agent } = await pair('codex'), before = await agent.row()
     refuses(b, 'history')
-    const { stop } = await agent.limit(), { answer, mark } = await agent.tap({ stop, action: 'switch' })
+    const { stop } = await agent.limit(), { answer, mark } = await agent.tap({ stop, action: 'switch', to: b.id })
     expect(answer).toEqual({ ok: true })
     expect(await agent.shows('refused', mark)).toEqual({ show: 'refused', why: 'lab_refused', stop, from: a.id, to: b.id })
     await runsOn(agent, b, before)

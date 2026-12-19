@@ -54,15 +54,19 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
 
   | Where | Line |
   |---|---|
-  | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
-  | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
+  | `<leave>`, below: the button that leaves the limit as it is, on every line with a stop | `Wait`, only while Claude Code's own limit menu is open in the pane: it answers that menu's `Wait here, then continue…`, so the agent goes on by itself at the reset. `Not now` anywhere else, and always for Codex: the line goes, and nothing more; so it does with no stop, and for `unsure`. On a dial, where no line stands beside it: `Wait till 3:45 PM` in place of `Wait` |
+  | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `<leave>` |
+  | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `<leave>`; `Codex hit its limit (resets 3:45 pm)` · `Not now` |
+  | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
+  | `none` | `Every account hit its limit · <A> resets 3:45 pm` · `Use Codex` · `<leave>`; where nobody can name it, `first reset 3:45 pm` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
-  | `moved`, at a limit; not at one | `Switched from <A> (limit) to <B> · same conversation`; `Switched from <A> to <B> · same conversation` |
-  | `no_room` | `<B> is at its limit (resets 3:45 pm)` |
-  | `draft`; `commands` | `Send or clear your text first`; `2 background commands will stop` |
-  | `other_copy` | `<B> already has another copy of this conversation` |
-  | `two_panes` | `Open in another pane. Close that one first.` |
-  | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
+  | `moved` | `Switched from <A> to <B> · same conversation` |
+  | `no_room` | `<B> hit its limit (resets 3:45 pm)` |
+  | `draft` | `Send or clear your text first` |
+  | `commands`, at a limit; not at one | `<A> hit its limit (resets 3:45 pm) · 2 background commands will stop`; `2 background commands will stop` |
+  | `other_copy` | `<B> already has another copy of this conversation`, with `<leave>` alone: a switch would be refused again |
+  | `two_panes` | `This conversation is open somewhere else. Close it first.` |
+  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `The agent is still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
@@ -675,7 +679,7 @@ export function dropParts(files: SessionFiles): Promise<void>
 ### Task 2.12: The door to the core
 
 - **Files:** `src/accounts/coreDoor.ts`, `coreDoor.spec.ts`; `src/agentClient/daemon.ts` (`Daemon.features: readonly
-  string[]`, from the `connected` frame), `daemon.spec.ts`; `src/cable/limitMenu.ts` (`LIMIT_MENU_STOP`),
+  string[]`, from the `connected` frame), `daemon.spec.ts`; `src/cable/limitMenu.ts` (`limitMenuAnswer`),
   `limitMenu.spec.ts`.
 - **Produces:**
 
@@ -699,10 +703,12 @@ export function createCoreDoor(open?: typeof openDaemon): CoreDoor
 ```
 
 - **Code:** a line is `openDaemon(whereFor(undefined))`, as the home bridge opens one from the edge host.
-  `closeLimitMenu` sends `question_response` with `answers: { 'What do you want to do?': 'Stop and wait for' }`
-  (`LIMIT_MENU_STOP`) and no request id: the core types it only into a dialog with that very question, and a tool is
-  never sent a question's words. `settled` watches that one agent with `agents_watch` (8 at most at once) and looks
-  again at each change. `restart` waits 120 s, then asks `agent_create_status` with the same `creationId`.
+  `closeLimitMenu` reads the rows of the question that is open from what the daemon tells each line as it opens, and
+  answers only when all of them are the menu's: `question_response` with its first row, every row it read
+  (`limitMenuAnswer`) and no request id, so the core types it only where the pane still shows those very rows. An agent's
+  own question in the same words is never answered. A menu the core hasn't read yet is waited for, 10 s at most.
+  `settled` watches that one agent with `agents_watch` (8 at most at once) and looks again at each change. `restart` waits
+  120 s, then asks `agent_create_status` with the same `creationId`.
 - **Red**, over a fake daemon: no feature named: `{ refused: 'unsupported' }` and no `agent_restart` sent · each refusal
   and end of N3 and N4 · a lost answer found by its `creationId` and no second restart · `input_ack` `unknown` and
   `timeout` are `unsure` · every line opened is closed, also on a throw.
@@ -740,6 +746,10 @@ export function createSwitcher(deps: SwitchDeps): {
   message leaves. `stop: null` is a silent move: no message.
   - **Picked by name** (`named`: 4.18's pick, and part 6): `to` or nothing. Where a choice goes to the next account, a
     named one ends as `refused`, with its `why`.
+  - **A tap on a choice** (`by: 'tap'`, not `named`): `to` is the account its button named, and it goes there or nowhere.
+    Where another is next once its agent is at rest, or none is, nothing is copied, the choice is made again
+    (`SwitchDeps.offers`), and the row has that choice in place of the switch. Only where that still names `to`, as when
+    it just didn't answer, it is `refused` with `busy`. An automatic one takes the next one.
   - **Its agent works, or asks the person:** a named one waits for the turn's end and holds no place in the queue
     meanwhile. `turnEnded` wakes it, with one timer for the first that runs out: no polling. It ends after 30 minutes
     (`busy`), with the agent stopped or deleted, at `cancel`, or at a later ask of a `by` that goes first. One tap
@@ -748,11 +758,13 @@ export function createSwitcher(deps: SwitchDeps): {
   - order: `closeLimitMenu`, `settled`, identity and usage asked fresh, setup, copy, restart with that copy's `bytes`,
     then `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
   - `draft` and `commands` (more than `mayEnd`): nothing copied, nothing restarted, the choice stays with its `why`;
-  - the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before answers the
-    account `ask` then takes, in each of these cases, and leaves no record;
+  - automatic, the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before
+    answers the account `ask` then takes, in each of these cases, and leaves no record;
+  - a tap, with the order changed, `to` spent by its fresh reading, signed out or being taken off: nothing copied, nothing
+    restarted, no state of the switch's own; a tap on the new one then goes there;
   - **the destination at its limit by its fresh usage reading** (five-hour, weekly, or the week of the agent's model),
-    its last reading having shown room: nothing is copied there, it cools down to that reading's reset, and the next one
-    is taken; none left: `no_account`, the second line, nothing closed · another model's week does not stop it · no
+    its last reading having shown room: nothing is copied there, it cools down to that reading's reset, and an automatic
+    switch takes the next one; none left: `no_account`, the second line, nothing closed · another model's week does not stop it · no
     answer in 5 s: the last reading decides;
   - `changed` three times: three copies, then `busy`, nothing closed; `changed` once: one switch; the row names another
     session by then (a resume inside the engine): no second copy, the switch and its choice end, nothing closed;
@@ -963,14 +975,18 @@ export function createChoices(deps: ChoiceDeps): {
   choices · the account is the one in the row's home, not the one in use · a spent reading makes a cooldown, a later one
   with room ends it and the end goes to the exchange as the limit did, and an open choice takes the account that has
   room now · all limited: `show: 'none'` with the first reset, and `codex: true` only with Codex signed in here with
-  room · background commands are counted in `commands` · `wait`, the person's next message and the reset each clear it;
-  `wait` asks the engine nothing · a clock that jumped past the reset in a sleep clears it at the first call after · the
-  same stop read again after `wait`, or after a restart, makes none; one not answered is made again from the transcript
+  room · background commands are counted in `commands` · the person's `wait` or `dismiss`, their next message and the
+  reset each clear it · a clock that jumped past the reset in a sleep clears it at the first call after · the
+  same stop read again after either, or after a restart, makes none; one not answered is made again from the transcript
   (2.6).
 - **As built:** readings become limits, and end them, in the exchange alone (2.14); 2.16 calls `again()` once that is
-  done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. No
-  choice while another account's sign-in is unknown and no other is left: "every account" could be false. With no
-  account to go to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
+  done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. With no
+  other account anywhere the stop is told alone, as a `choice` with neither `to` nor `why`: the engine's end of a refused
+  turn says no Finished any more (#5766), and an agent that stops at its limit always calls its person once. The same
+  while a sign-in can't be told and no other account is left: "every account" could be false. The Desktop tells a turn
+  that the same limit refuses again, by its account and its reset, with no second alert until one has ended well and the
+  next has begun (4.6): a refused turn ends as a good one does, and its stop is told a moment later.
+  With an account that nobody is signed in to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
   (`elsewhere`, its key). `pickFor`, `onlyAgents` of the store: an agent's own pick, and the agents that are no more.
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
 
@@ -990,11 +1006,12 @@ export function createChoices(deps: ChoiceDeps): {
 |---|---|---|
 | `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, key, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
 | `accounts_list`, for an app about to start an agent | `{ newAgents: true }` | `{ engines: [{ engine, newAgents: id, newAgentsHome: path \| null }] }`, null for System default, from the store alone; a picked folder that is gone: `{ engine, newAgents: id, missing: true, name, number }` |
+| `accounts_list`, for an app that marks the account an agent is on | `{ agentId }`, without `labels` | `{ agentId, account: id \| null }`, null for none of those listed and for an engine that has none; `NOT_FOUND`: no such agent; `NOT_KNOWN_YET`: a new agent, with neither a folder nor a conversation on its row; `NOT_ANSWERING`: it can't be told now |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
 | `accounts_choices` | none | `{ choices: [{ agentId, state: AccountState, from: name, to: name, codex: boolean }] }` |
-| `accounts_switch`, a choice | `{ agentId, stop, action: 'switch' \| 'wait' \| 'back', mayEnd? }` | `{ ok }` at once, or `STALE_STOP`, `UNSUPPORTED` |
+| `accounts_switch`, a choice | `{ agentId, stop, action: 'switch', to: id, mayEnd? }`, `to` the account its button named; `{ agentId, stop, action: 'wait' \| 'dismiss' \| 'back', menu? }` | `{ ok }` at once, or `STALE_STOP`, `STALE_OFFER`, `UNSUPPORTED` |
 | `accounts_switch`, picked by name | `{ agentId, to: id, mayEnd? }` (4.18); `{ agentId, action: 'cancel' }`; by label, 6.2 | `{ state: 'waiting' \| 'moving' }` at once, or `{ error: 'REFUSED', why, resetsAt?, commands? }`, `ALREADY_ON`, `NO_ACCOUNTS`, `NOT_YOURS`, `ALREADY`, `UNSUPPORTED` |
 | `accounts_sync` | 2.14 | 2.14 |
 
@@ -1028,8 +1045,14 @@ export function createChoices(deps: ChoiceDeps): {
     `state`, with the choice still there.
   - **A stop** is worked once the core says it can move an agent (`moves`), the other computers were asked (10 minutes) and
     every account here was read. An agent's end drops its choice, but not the end that its own switch makes.
-  - **`accounts_switch`:** `wait` also takes off a refusal that was read. `back` is for `lab_refused` alone. Such a
-    conversation is not offered again. A tap on a choice that is no longer so is `STALE_STOP`; a second one is `ALREADY`.
+  - **`accounts_switch`:** `wait` and `dismiss` both take the line away, also a refusal that was read, and answer at once.
+    `wait` then has Claude Code wait too: `menu` is the rows of its limit menu as the app was told them. The door reads the
+    question that is open now, as it does before it closes the menu: only where that is the menu with those very rows, and
+    takes no free text, is its second row answered, and the core types it only where the pane shows them still
+    (`waitAtLimitMenu`, `accounts/coreDoor.ts`). With no such menu, or another one by then, nothing is typed. `dismiss` never asks the engine
+    anything. `back` is for `lab_refused` alone. Such a conversation is not offered again. A tap on a stop that is over is `STALE_STOP`; a second one is `ALREADY`.
+    `switch` without `to` is `INVALID_REQUEST`. With a `to` that the choice doesn't offer any more it is `STALE_OFFER`: nothing
+    is asked of the agent, a refusal that named the old account goes, and the row has the choice as it is now.
     Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
   - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
     something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
@@ -1195,11 +1218,13 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `Needs.choice(agentId, ask: { stop: string; line: string; opts: { key: 'stop' | 'wait'; label: string }[]; rings():
   boolean }): 'rang' | 'quiet' | 'same'` · `Needs.choiceClosed(agentId, stop?)`.
 - **Code:** the firmware knows the keys `stop`, `wait` and `upgrade` and draws any 1 to 3 labels, so `Switch to <B>`
-  goes as `stop` and `Wait` as `wait`. No firmware change.
+  goes as `stop` and the other as `wait`. No firmware change. That other is `Wait till 3:45 PM` while Claude Code's own
+  menu is open, and is sent to the service as `wait` with the menu's rows; else it is `Not now`, sent as `dismiss`. A pick
+  does what its label said as it was picked.
 - **Red:** each line of Global Constraints from its code; one command reads `1 background command will stop` · one row
   for a stop, in place of the quota row and of Claude's limit menu, whichever came first, with one ring · with no choice
   for that agent, both are as today · a name of 60 bytes is cut to a 41-byte label on a letter · a dial without
-  `needsPick` gets the line, no choices · `none` has `Wait` alone, never `Use Codex`: the handoff runs in an app · the
+  `needsPick` gets the line, no choices · `none` has that other alone, never `Use Codex`: the handoff runs in an app · the
   choice gone: the menu's row does not come back for an answered menu.
 - **Depends on:** 2.23. **Effort:** high.
 
@@ -1210,7 +1235,8 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `accounts.spec.ts`.
 - **Code:** a frame part is not told to other services (`core/agentLife.ts` `view`), so the service posts to the
   devices' own listener. The devices read the names from `accounts_choices`, also as they start, through `openDaemon`,
-  and send a pick as `accounts_switch`, with `mayEnd`, the count of background commands the row's line says will stop.
+  and send a pick as `accounts_switch`, with `to`, the account the row named, and `mayEnd`, the count of background
+  commands its line says will stop.
   `codexQuota` and the plugin's report for a session in a pane go. `limitMenuAsked` stays: it is how the menu's row
   gives way, and a menu with no failed turn behind it keeps today's card. The dials of the person's other computers are
   3.8's. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
@@ -1235,7 +1261,7 @@ question, and no row in Needs you. So the plain row, with no choice, has the sam
 
 ```ts
 // On NoticePostCard: the card stands for a usage limit. `choice`: only when there is one.
-limit?: { choice?: { stop: string; mayEnd?: number; opts: { key: 'stop' | 'wait'; label: string }[] } }
+limit?: { choice?: { stop: string; to?: string; mayEnd?: number; opts: { key: 'stop' | 'wait'; label: string }[] } }
 // NoticePosts: a row made or changed. Nobody waits for its answers.
 row(card: NoticePostCard, restored: boolean): void
 ```
@@ -1248,8 +1274,10 @@ row(card: NoticePostCard, restored: boolean): void
   - **Changed** (another account to go to, its `why`): sent again, restored, so the same row has the new words. **Gone**
     (picked, waited, a message of the person's, the reset, ✕, the agent deleted): one `notice_close`, as for any card.
   - **The pick** is the request 3.4 sends here, asked of the agent's computer: `openDaemon(where, machineId)`,
-    `accounts_switch { agentId, stop, action, mayEnd? }`. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
-    take the row off here, and its home closes it everywhere. Any other answer, or none in 15 s, leaves it, with `Not
+    `accounts_switch { agentId, stop, action, to?, mayEnd?, menu? }`. `to`, with `switch`, is the account the row named as it
+    was picked, never a newer one: it goes there or nowhere. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
+    take the row off here, and its home closes it everywhere. `STALE_OFFER` leaves it, with no line of its own: its home
+    sends the same row with the new words. Any other answer, or none in 15 s, leaves it, with `Not
     sent: <computer> did not answer.`
   - **Reply and ✕** on it go back as a card's do, `notice_answer`, and `answerNotice` looks among the limit rows too:
     Reply by `quotaPin`, its words as they are; ✕ takes the row from every dial, and the apps keep the choice.
@@ -1271,7 +1299,8 @@ row(card: NoticePostCard, restored: boolean): void
   pick asks the agent's computer once and this one never; two hosts pick: one switch, counted once, as `tap`, on the
   agent's computer, and both rows go; the second gets `ALREADY` or `STALE_STOP` and says nothing · waited, answered on
   the phone, the person's message, the reset: gone on every dial · the account to go to changes: the same row, new
-  label, no ring · the computer doesn't answer: the row stays with its line, and picks again · the menu first, then the
+  label, no ring · it changes just before the pick: the old `to` is sent, nothing is switched, and the row stays with the
+  new label · the computer doesn't answer: the row stays with its line, and picks again · the menu first, then the
   row, and the other way; the failed turn first, then the row, and the other way: one entry, one ring · a dial plugged
   in an hour later shows it without a ring · 12 agents stop in one second: 12 rows · no listener and a dial elsewhere:
   woken once, then told; no dial anywhere: not woken · a `limit` with a label of 42 bytes, three choices or a `stop`
@@ -1463,9 +1492,10 @@ class AccountSignIn extends ChangeNotifier {
 
 - **Files:** `desktop/lib/accounts/account_note.dart`, `desktop/lib/widgets/terminal_panel.dart` (one call beside
   `_namedStateNote`), `desktop/lib/state/notification_inbox.dart`; `desktop/test/account_note_test.dart`.
-- **Red:** `choice` shows the line with `Switch to <B>` and `Wait`; `none` with `Wait` and, with `codex: true`, `Use
-  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends that count as `mayEnd`
-  · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
+- **Red:** `choice` shows the line with `Switch to <B>` and `Not now`; `none` with `Not now` and, with `codex: true`, `Use
+  Codex`, which opens today's change-agent handoff · `Not now` is `Wait` while the pane's question is Claude Code's own
+  limit menu, told by all three of its rows, and a press does what the button said, whatever opened or closed since ·
+  background commands add their line and the tap sends that count as `mayEnd` · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
   stop is one entry in Needs you and one alert, gone on every window once answered · someone else's shared pane shows
   `Switched accounts` and no buttons · an agent on another computer: the same line and buttons, and the tap asks that
   computer · VoiceOver reads it.
@@ -1499,6 +1529,8 @@ class AccountSignIn extends ChangeNotifier {
   `mobile/lib/accounts/accounts_controller.dart`, `account_lines.dart`; `mobile/test/accounts_controller_test.dart`,
   `account_lines_test.dart`.
 - **Red:** as 4.1, 4.2 and 4.7, on the phone.
+- **Its alert part (with 4.10) comes right after part 4's Desktop:** #5769, which takes the wrong Finished off a turn
+  refused at its limit, merges only once the phone has its true alert too, one account alone included.
 - **Depends on:** 2.16, 2.17, 3.3. **Effort:** high.
 
 ### Task 4.10: The choice on the phone
@@ -1507,7 +1539,7 @@ class AccountSignIn extends ChangeNotifier {
   `phone_search_results.dart`, `mobile/lib/notify/system_notices.dart`; `mobile/test/account_choice_test.dart`.
 - **Red:** the agent's row says the line, Needs you lists it, the terminal page has the two buttons, one tap sends one
   switch, and it closes when another device answered · a `waiting` one, asked elsewhere, has its line and `Cancel` · a
-  notice names the agent and no account.
+  notice names the agent and no account, comes once for each limit, and before #5769 merges (4.9).
 - **Depends on:** 4.9. **Effort:** high.
 
 ### Task 4.11: The phone's Accounts page
@@ -1546,16 +1578,26 @@ over all machines, titled by the lab and the email.
 | From the chip, the pane on a local, shared or API model | The pane goes back to its own login | The same, on its own account's row. Other accounts say `Back to <A> first` |
 | From ⌘K alone | As from the chip, on the focused pane | The account for new agents. No pane changes |
 | From the status bar (`_openSubscription`) | Opens this list at that row | Gone: 4.5's menu picks, by the same call as ⌘K |
-| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone: the chip keeps the conversation. Another engine's accounts stay there |
+| `&` ▸ the same engine's other account | A **new** conversation, told about the old one | Gone where the chip switches the agent (`AccountEngine.switchesAgents`), which keeps the conversation: so not yet for Codex. Another engine's accounts stay there |
 
 - **Code:**
   - **Who asked:** `_openPaneModels` passes its pane on, and the picker keeps it until it closes. ⌘:, ⌘K and the menu
     pass none. Local, shared and API rows do as today from each.
   - **Rows:** from the chip, the accounts of the pane's machine; alone, this computer's, under `New agents · <machine>`.
-    The name is the Accounts screen's, the owner's own screen. `●` is the pane's account from the chip, and the account
+    The name is the one the pane and its buttons say (`System default`); the Accounts screen's in full heads the preview
+    and is found by a search. `●` is the pane's account from the chip, and the account
     in use alone; a pane on another model has its `●` there. The status is never `Use` in place of the figures.
-  - **From the chip:** accounts of the other engine say `Codex only` (`Claude only`), as today. One at its limit says
-    `Limited`, one signed out `Not signed in`: no button. Alone, one at its limit can be picked, as in the status bar.
+  - **Which account a pane is on:** its computer says (`accounts_list { agentId }` → `{ agentId, account }`), asked as
+    the chip opens the list and when the agent's home or conversation changes while it is open; the mark moves then,
+    and the selection with it where the person has chosen no row. Until it is known no switch is offered.
+    `NOT_KNOWN_YET`: it has neither yet, and could be one started by hand in any account's folder. The agent's row
+    alone doesn't tell it: the id is of the place a folder leads to, and Codex's own folder is written out. `null` is
+    no account. Not told: matched by the row's folder, and with none on the row it is not taken for System default's.
+    Where none fits, no row has `●`, and a pane on another model goes back by a row of its own, `Its own account`.
+  - **From the chip:** the accounts of the pane's engine alone. One at its limit says
+    `Limited`, one signed out `Not signed in`: no button. None either on one with an API key, on the pane's own account
+    in a second folder, or where the pane's own has an API key: its computer refuses each. Alone, one at its limit can be
+    picked, as in the status bar.
   - **The model** (Opus, Sonnet) is not picked here: the switched agent keeps its own, and `/model` stays in the engine.
   - **Answers.** Idle: the picker closes and the pane says `Switching to <B>…`. Working: it closes and the pane says
     `Switches to <B> when this turn ends` with `Cancel`. Unsent text: it stays open with `Send or clear your text
@@ -1574,10 +1616,12 @@ over all machines, titled by the lab and the email.
   - a pane on a local model: its own account's row brings it back by today's `clearGrid`, another's is off with its
     reason · Codex the same · a local model picked from each entry: as today, test by test;
   - the focused pane changes, closes or gets another agent while the list is open: the pick changes nothing;
-  - working, unsent text, background commands, each refusal: as under "Answers" · picked twice fast: one request;
+  - working, unsent text, background commands, each refusal: as under "Answers" · picked twice fast: one request, and
+    another one picked before the answer: the last counts, also right after `Not now` or `Cancel`;
   - the pane on another computer: asked there, its accounts listed · a shared pane: no account row · an older CLI:
     today's rows and pick;
-  - `&` on a Claude Code agent: one Claude Code row, `Current agent`; its Codex accounts as today.
+  - `&` on a Claude Code agent: one Claude Code row, `Current agent`; its Codex accounts as today · on a Codex agent:
+    all as today, its own other accounts too, each a new conversation.
 - **Depends on:** 4.1, 4.5, 4.6, 4.7 (all edit `swarm_search.dart` or draw its line). **Effort:** high.
 
 **The phone's twin,** for the record, not changed: Find's `:` lists the agent's own subscription as one row (lab,
@@ -1709,7 +1753,7 @@ agent's ask is one more `by`.
   | Background commands | `2 background commands would stop. End them first.` | `COMMANDS`, 5 |
   | Moved by an agent just now | `An agent switched <name> 4 minutes ago. Wait 6 minutes, or ask the person.` | `TOO_SOON`, 5 |
   | The person's own switch is under way | `<name> is being switched already.` | `ALREADY`, 5 |
-  | Open in two panes | `<name> is open in another pane. Close that one first.` | `TWO_PANES`, 5 |
+  | Open in another pane or terminal | `<name> is open somewhere else. Close it first.` | `TWO_PANES`, 5 |
   | Another engine, an API key, a local or API model | `<name> does not run on an account Harness can switch.` | `NO_ACCOUNTS`, 5 |
   | A guest's harness | `<name> is not yours to switch.` | `NOT_YOURS`, 5 |
   | The caller, outside a pane | `You are not in a Harness pane. Name an agent: harness switch <name> --account <label>` | `NOT_IN_PANE`, 2 |
@@ -1893,7 +1937,8 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
   table's, from the answer's code; `--json` is `{ agent, result, from, account, code?, detail? }`, `result` one of
   `switched`, `already_there`, `went_back`, `refused`, and `waiting` or `switching` when it isn't over: then `next` is
   `harness wait <name>`. Of itself it is always `waiting`: how it ended reaches it as its next message (6.2). An `@` in
-  `--account` is refused before anything is sent, and no line repeats what was typed.
+  `--account` is refused before anything is sent, and no line repeats what was typed. A tap's rule is this one's already:
+  it goes to the account that was named, or nowhere.
 - **Red** (`switchCommand is not a function`): each line of the table from its code, with its exit and its `result` · a
   part 2 machine, whatever it answers to a label: `UNSUPPORTED` · no name in a pane: `self` and `by: 'agent'`; the
   caller's own name: the same · no name in a plain terminal, for an agent outside Harness and for a pane whose agent is
@@ -2054,7 +2099,7 @@ export interface AccountEvent {
   - **An event is saved** in `accounts-state.json`, in the same write that keeps the stop or ends the switch, with the
     accounts' ids; the labels are put in as it is answered. 64 at most, none over a day. `seq` is saved too, so a
     restarted host goes on from it. An `after` higher than it has (the file was lost) is answered with all there is.
-  - **`limit` is not the choice** (2.23), which a `Wait` or the reset clears. `watch.ts` keeps each row's last
+  - **`limit` is not the choice** (2.23), which a `Wait`, a `Not now` or the reset clears. `watch.ts` keeps each row's last
     `FoundStop` with the account it was on. For agents named by id, it first reads what their transcripts have gained:
     an agent seen idle a moment after its turn is never answered without its limit.
   - A stop and what follows it are one step: the answer that first shows a `limit` already has `switching`, when the

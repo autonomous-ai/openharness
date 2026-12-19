@@ -755,6 +755,11 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         catalog.refresh(force: true),
         catalog.manager.apis.refresh(),
         catalog.subscriptions.refresh(),
+        if (model?.account case final account?)
+          app.accounts.refresh(
+            catalog.accountsMachineId!,
+            id: model!.isPanesOwn ? null : account.id,
+          ),
       ]);
       return model?.controller?.error ??
           catalog.manager.error ??
@@ -900,11 +905,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               widget.search.canExpandApi(row))
         '$enter ${managing
             ? 'select'
-            : widget.search.canSelectModel(row)
-            ? 'Use'
-            : widget.search.canGetModel(row)
-            ? 'Get'
-            : widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
+            : widget.search.canSelectModel(row) || widget.search.canGetModel(row) || widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
             ? widget.search.actionLabel(row)
             : _isManagement
             ? _machineSetup
@@ -1115,8 +1116,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
           ),
         ];
       }
-      if (model?.subscription != null) {
+      if (model?.subscription != null || model?.account != null) {
         return [
+          if (search.accountPick(selected) case final pick?)
+            _ResourceAction(pick, _open, command: 'picker.accept'),
           _ResourceAction(
             'Refresh',
             busy ? null : _refreshModels,
@@ -1557,7 +1560,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       ),
       children: [
         Text(
-          entry.name,
+          entry.title,
           style: desktop
               ? DesktopChrome.text(size: 15, medium: true)
               : terminalContentStyle(color: theme.foreground)
@@ -1565,14 +1568,23 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         ),
         SizedBox(height: cell.height),
         Text(
-          inUse ? '$statusWord · this harness is on it' : statusWord,
+          [
+            if (statusWord.isNotEmpty) statusWord,
+            if (inUse)
+              entry.account != null && widget.search.modelsPane == null
+                  ? 'new agents start on it'
+                  : 'this harness is on it',
+          ].join(' · '),
           style: desktop
               ? DesktopChrome.text(size: 12, color: DesktopChrome.muted)
               : terminalContentStyle(color: theme.foreground),
         ),
         if (widget.search.modelUseErrorId == entry.id &&
             widget.search.modelUseError != null)
-          errorLine(widget.search.modelUseError!),
+          Semantics(
+            liveRegion: true,
+            child: errorLine(widget.search.modelUseError!),
+          ),
         SizedBox(height: cell.height),
         if (local != null) ...[
           // A model another app downloaded starts in that app, joined to the grid from there.
@@ -1661,6 +1673,9 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               entry.node ??
                   (entry.source == 'Local' ? machineTitle : entry.source),
             ),
+          if (entry.account case final account?)
+            for (final limit in catalog.limitsOf(account))
+              labelValue('Detail', limit),
           if (entry.subscription case final subscription?) ...[
             ...((subscription['details'] as List?) ?? const [])
                 .map((d) => '$d')

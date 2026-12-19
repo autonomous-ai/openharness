@@ -326,9 +326,9 @@ export class AccountAgent {
     const { mark } = this, { requestId: _, ...answer } = await this.on.client.request('accounts_switch', { agentId: this.id, ...payload }, 60_000)
     return { answer, mark }
   }
-  /** `Switch`, and what the window is told of its end. */
+  /** `Switch`, to the account its line names unless [more] does, and what the window is told of its end. */
   async switched(stop: string, more: Json = {}): Promise<Json> {
-    const { answer, mark } = await this.tap({ stop, action: 'switch', ...more })
+    const { answer, mark } = await this.tap({ stop, action: 'switch', to: (await this.choice())?.state.to, ...more })
     if (!answer.ok) throw new Error(`accounts_switch: ${JSON.stringify(answer)}`)
     return this.shows(/moved|refused|none/, mark, 120_000)
   }

@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter/foundation.dart' show immutable, listEquals;
 
+import '../accounts/accounts_models.dart' show AgentAccountState;
 import 'agent_activity.dart';
 import 'runtime_model_name.dart';
 import 'agent_git_context.dart';
@@ -579,6 +580,10 @@ class Agent {
   /// and from an older daemon.
   final String? namedState;
 
+  /// What the accounts service of its computer says of its account (`accountState`): a switch that is offered at a usage
+  /// limit, one under way, or how one ended. Null when there is nothing to say, and from an older daemon.
+  final AgentAccountState? accountState;
+
   /// The grid model this agent is CURRENTLY running on, or null for its own vendor login.
   ///
   /// Read by the daemon off the live process on every discovery, never bookkept — so it is the
@@ -727,6 +732,7 @@ class Agent {
     this.modelId,
     this.workspace,
     this.namedState,
+    this.accountState,
     this.gridModel,
     this.gridWebSearch,
     this.gridBaseUrl,
@@ -902,6 +908,7 @@ class Agent {
       modelId: model?.id,
       workspace: _safeDetail(j['workspace']),
       namedState: _safeDetail(j['namedState']),
+      accountState: AgentAccountState.read(j['accountState']),
       gridModel: _safeLabel(grid?['model']),
       gridWebSearch: GridWebSearch.fromWire(grid?['webSearch']),
       gridBaseUrl: _safeUrl(grid?['baseUrl']),
@@ -995,6 +1002,7 @@ class Agent {
     modelId: modelId,
     workspace: workspace,
     namedState: namedState,
+    accountState: accountState,
     gridModel: gridModel,
     gridWebSearch: gridWebSearch,
     gridBaseUrl: gridBaseUrl,

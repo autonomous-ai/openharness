@@ -343,13 +343,14 @@ class DesktopSearchPanel extends StatelessWidget {
                         runSpacing: 8,
                         children: [
                           _hint(context, 'picker.next', 'Browse'),
-                          _hint(
-                            context,
-                            'picker.accept',
-                            search.selected == null
-                                ? 'Open'
-                                : search.actionLabel(search.selected!),
-                          ),
+                          if (!search.awaitsAccounts(search.selected))
+                            _hint(
+                              context,
+                              'picker.accept',
+                              search.selected == null
+                                  ? 'Open'
+                                  : search.actionLabel(search.selected!),
+                            ),
                           _hint(context, 'picker.cancel', 'Close'),
                         ],
                       ),

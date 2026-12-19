@@ -368,6 +368,7 @@ void main() {
       adding: true,
     )..setQuery(':');
     try {
+      await app.accounts.refresh('m');
       await app.modelManager.refresh();
       // A Codex harness on this computer: its own OpenAI account is one it can switch to.
       search.setModelSelection(
@@ -529,44 +530,48 @@ void main() {
     expect(catalog.entries.values.single.source, 'Shared · home');
   });
 
-  test('Use keeps accounts with the same email scoped to the pane host', () {
-    final usage = _MachineSubscriptions();
-    final accounts = ModelSearchCatalog(
-      app.modelManager,
-      usage,
-      pollHosts: false,
-    );
-    final search = SwarmSearchController(app, const [], models: accounts)
-      ..setQuery(':OpenAI')
-      ..setModelSelection('codex', app.inventory, machineId: 'm');
-    try {
-      final local = search.rows.firstWhere(
-        (row) =>
-            accounts.entries[row.modelId]?.subscription?['accountKey'] ==
-            'local-account',
+  test(
+    'Use keeps accounts with the same email scoped to the pane host',
+    () async {
+      await app.accounts.refresh('m');
+      final usage = _MachineSubscriptions();
+      final accounts = ModelSearchCatalog(
+        app.modelManager,
+        usage,
+        pollHosts: false,
       );
-      final remote = search.rows.firstWhere(
-        (row) =>
-            accounts.entries[row.modelId]?.subscription?['accountKey'] ==
-            'remote-account',
-      );
-      expect(search.modelRowAction(local), 'Use');
-      expect(search.modelRowAction(remote), isNull);
-      search.setModelSelection('codex', app.inventory, machineId: 'other');
-      expect(search.modelRowAction(local), isNull);
-      expect(search.modelRowAction(remote), 'Use');
-      search.setModelSelection('claude', app.inventory, machineId: 'm');
-      expect(search.rows.any(search.canSelectModel), isFalse);
-      search.setModelSelection('codex', app.inventory, machineId: 'm');
-      usage.signedOut = true;
-      expect(search.canSelectModel(local), isFalse);
-      expect(app.actions, isEmpty);
-    } finally {
-      search.dispose();
-      accounts.dispose();
-      usage.dispose();
-    }
-  });
+      final search = SwarmSearchController(app, const [], models: accounts)
+        ..setQuery(':OpenAI')
+        ..setModelSelection('codex', app.inventory, machineId: 'm');
+      try {
+        final local = search.rows.firstWhere(
+          (row) =>
+              accounts.entries[row.modelId]?.subscription?['accountKey'] ==
+              'local-account',
+        );
+        final remote = search.rows.firstWhere(
+          (row) =>
+              accounts.entries[row.modelId]?.subscription?['accountKey'] ==
+              'remote-account',
+        );
+        expect(search.modelRowAction(local), 'Use');
+        expect(search.modelRowAction(remote), isNull);
+        search.setModelSelection('codex', app.inventory, machineId: 'other');
+        expect(search.modelRowAction(local), isNull);
+        expect(search.modelRowAction(remote), 'Use');
+        search.setModelSelection('claude', app.inventory, machineId: 'm');
+        expect(search.rows.any(search.canSelectModel), isFalse);
+        search.setModelSelection('codex', app.inventory, machineId: 'm');
+        usage.signedOut = true;
+        expect(search.canSelectModel(local), isFalse);
+        expect(app.actions, isEmpty);
+      } finally {
+        search.dispose();
+        accounts.dispose();
+        usage.dispose();
+      }
+    },
+  );
 
   test(
     'matching model names never hide hosts or grant local controls',

@@ -1,5 +1,6 @@
 /// The strip under a pane's header while something stops its agent: the model not answering
-/// ([PaneModelNote]) or a named state the daemon says only the person can fix (`Agent.namedState`).
+/// ([PaneModelNote]), a named state the daemon says only the person can fix (`Agent.namedState`), or
+/// its account's limit and the switch to another (`AccountNote`).
 library;
 
 import 'package:flutter/material.dart';
@@ -19,22 +20,50 @@ class PaneNote extends StatelessWidget {
     required this.icon,
     required this.text,
     String? tooltip,
-    this.action,
+    this.actions = const [],
+    this.wraps = false,
   }) : tooltip = tooltip ?? text;
 
   final IconData icon;
   final String text, tooltip;
-  final Widget? action;
+  final List<Widget> actions;
+
+  /// Takes the lines it needs, with its actions beneath where they don't fit beside it: for one that
+  /// names accounts, which a narrow pane would cut.
+  final bool wraps;
 
   @override
   Widget build(BuildContext context) {
     grid.AppTheme.watch(context);
+    final line = Row(
+      mainAxisSize: wraps ? MainAxisSize.min : MainAxisSize.max,
+      children: [
+        Icon(icon, size: 14, color: AppColors.warning),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Tooltip(
+            message: tooltip,
+            // Read out once.
+            excludeFromSemantics: tooltip == text,
+            child: Text(
+              text,
+              maxLines: wraps ? 6 : 1,
+              overflow: TextOverflow.ellipsis,
+              style: grid.AppType.body(color: AppColors.textSoft),
+            ),
+          ),
+        ),
+        if (!wraps) ...actions,
+      ],
+    );
     return Semantics(
       container: true,
       liveRegion: true,
       child: Container(
-        height: kPaneNoteHeight,
-        padding: const EdgeInsets.only(left: 14, right: 8),
+        height: wraps ? null : kPaneNoteHeight,
+        constraints: const BoxConstraints(minHeight: kPaneNoteHeight),
+        alignment: Alignment.centerLeft,
+        padding: EdgeInsets.fromLTRB(14, wraps ? 2 : 0, 8, wraps ? 2 : 0),
         decoration: BoxDecoration(
           color: Color.alphaBlend(
             AppColors.warning.withValues(alpha: 0.10),
@@ -42,25 +71,43 @@ class PaneNote extends StatelessWidget {
           ),
           border: Border(bottom: BorderSide(color: AppColors.border)),
         ),
-        child: Row(
-          children: [
-            Icon(icon, size: 14, color: AppColors.warning),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Tooltip(
-                message: tooltip,
-                child: Text(
-                  text,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: grid.AppType.body(color: AppColors.textSoft),
-                ),
-              ),
-            ),
-            ?action,
-          ],
-        ),
+        child: wraps
+            ? Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [line, ...actions],
+              )
+            : line,
       ),
+    );
+  }
+}
+
+/// A button in a [PaneNote].
+class PaneNoteAction extends StatelessWidget {
+  const PaneNoteAction({
+    super.key,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    grid.AppTheme.watch(context);
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        minimumSize: Size.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        foregroundColor: AppColors.accent,
+        textStyle: grid.AppType.label(),
+      ),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
   }
 }

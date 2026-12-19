@@ -312,7 +312,8 @@ and dark, each section against its own images,
 `test/goldens/elements/<section>-{light,dark}.png`, so a pull request that
 changes one element changes only its section's images: `about`, `browser-setup`,
 `browser-settings`, `browser-pane`, `desk-sync`, `device-app`, `device-max`, `harness-eye`, `pane-area`, `pane-list`, `pane-marks`, `share`,
-`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children` and `accounts`.
+`agent-messages`, `copied-chip`, `share-button`, `notification-inbox`, `connections-card`, `clone-pane`, `close-children`, `accounts`, `account-note` and
+`models-accounts`.
 Words are left out of the comparison, since macOS and Linux smooth their edges differently; outside them
 at most 38 pixels of a section's image may differ, so a lost element fails. A
 section draws only what every host draws: the images are compared on macOS,
@@ -708,7 +709,11 @@ row stays live over it and a click there leaves Settings, then acts. Only a
 real modal dialog holds the titlebar. The bell's empty inbox is its heading
 and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
-`notification-inbox`). The inbox opens from View → Notifications… on every
+`notification-inbox`). An entry says where its agent is, `Mac Studio  harness
+main`. One of an agent at its account's limit says that first, `Personal hit its
+limit · Mac Studio`, or `Every account hit its limit · Mac Studio`,
+until the limit is answered. The line is cut at its end; the tooltip and VoiceOver
+have all of it. The inbox opens from View → Notifications… on every
 system, in the Mac's menu bar and in the in-window menu on Windows and Linux
 (Windows' ☰ has no Window menu): Harness has no menu-bar or tray icon of its
 own; the Harness Device app's is the one (#5341).
@@ -1163,7 +1168,7 @@ dragging, zoomed, in a phone's single-pane view, or unable to add a pane. Hover
 does not focus, resize or rebuild the terminal. Split opens New Harness directly,
 inheriting the clicked pane's agent, machine,
 and project; the pane is created only after submission. Clicking the model focuses that
-pane and opens the same Models picker as Cmd-:. The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
+pane and opens the Models picker for it (Models' accounts, below). The agent name opens the shared Agents picker (`&` in Cmd-P). Selection stays bound to that
 harness; a closed or replaced pane cannot receive a stale selection. Long model
 names truncate and retain their full-name tooltip. Keep effort in the terminal,
 and keep the icon targets clear at narrow widths. Tab-strip close behavior is
@@ -1171,12 +1176,48 @@ separate and remains hover-revealed.
 
 **Pane notes** (`PaneNote`) — one 30-point line under the header, in flow so it
 covers none of the terminal, on a 10% warning tint with a 14-point warning-ink
-mark and one body line that truncates with its full text on hover. Two say why
+mark and one body line that truncates with its full text on hover; its buttons are
+accent labels in the same face. Two say why
 an agent cannot work: its model not answering (`PaneModelNote`, with Pick
 another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it
 is, such as `OpenClaw Gateway is not running. Start it with openclaw gateway.`).
 A note is gone the moment the daemon stops sending it.
+
+**Account note** (`AccountNote`; gallery `account-note`) — the pane note of an
+agent's account, for Claude Code and Codex. It wraps, to 6 lines, with its buttons
+beneath where they don't fit beside it, as a narrow pane would cut the names; one
+line is as tall as any pane note. Buttons are accent text with 8 points between
+them. At a limit, with the triangle mark: `Personal hit its limit (resets 3:45
+pm)`, `Switch to Work` and `Not now`, with ` · 2 background commands will stop` when
+the switch ends them, or ` · Sign in to Work on Mac Studio`, the agent's computer,
+with `Sign in` (opens that computer's Accounts page at once, and begins there for
+an account that only another computer has: once, as soon as the page's list has
+it, and no more after the person did something else there) and `Not now`; where there is no
+other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
+engine's name, as nobody with one account knows that one's; or `Every account hit
+its limit · Work resets 3:45 pm` (`first reset 3:45 pm` where nobody can name it) with,
+where Codex has room, `Use Codex` first, and `Not now`. `Not now` takes the line away and does nothing more. While Claude Code's own
+limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
+so the agent goes on by itself at the reset. It is one button whose word follows the
+menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
+`Switching to Work…`, `Switched from Personal to Work · same
+conversation`. A switch that was not made says why, such as `Send or clear your
+text first`, with `Switch to Work` and `Not now`. Where more background commands run
+than the line had said, it asks again in the first one's words, limit and all. `Work
+already has another copy of this conversation` has `Not now` alone, as a switch would
+be refused again; `Claude Code can't continue this conversation on Work` has `Go back to
+Personal`. A Codex agent is offered no switch yet
+(`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
+computer says of a switch asked elsewhere still shows, with `Go back to Personal`
+where Codex refused it: the way out of that one, not an offer. `Switch to Work`
+comes once the account's name was read, not before. A tap dims the buttons until the
+agent's next frame, and one that was not taken says why in the line's place. An
+account is named as on the Accounts page, never by an email. On someone else's
+computer it says `Switched accounts` alone. The same limit is one row in Needs you
+and one alert, gone with the line or once a switch begins. The next turn that this
+limit refuses has both again and no second alert, until one has ended well
+and the next has begun.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its
@@ -1297,7 +1338,7 @@ the window's reset, when the figure is `—`. Percentages use neutral ink below
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain
 provider artwork. Omit an engine nobody is signed in to. Compact widths preserve whole account controls
-and expose overflow through `+N`. ⌘K ▸ Models still says what is left.
+and expose overflow through `+N`.
 
 **Accounts menu** (`WorkspaceAccountsMenu`; gallery `accounts`) — a click on a subscription opens its
 engine's accounts on this computer, `+N` every engine's. It behaves as a titlebar dropdown, 320
@@ -1307,6 +1348,33 @@ still open. Under each is its account row's line. One that is signed out, but fo
 whose folder is gone only says so. A pick that was not kept says why under its engine, or on the workspace's line once the menu
 has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no list of accounts, the menu
 says what each reported account has used.
+
+**Models' accounts** (`SwarmSearchResults`; gallery `models-accounts`) — the Models picker lists one
+computer's accounts, each named as its pane and its buttons name it (`System default`, never an email):
+the name, the lab muted beside it, and the Accounts page's line flush right, `4% used · resets in 3h
+11m`. A long name is cut before its lab and figures are. The one in use has an accent `●` in a column of
+its own, and VoiceOver hears `In use`. The button is in the preview, as any model's is, with `Refresh`,
+under the Accounts page's name in full (`System default · Personal`), which a search finds too; a click
+on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
+
+- **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
+  pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,
+  uses an API key, or is the same one in a second folder; none does where the pane's own uses an API key.
+  Where background commands would end, the preview says so and the button turns to `Switch anyway`. A
+  switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
+  the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to
+  Personal first`. Where its computer doesn't say which account that is, as for a new agent before its
+  conversation is found, and its folder is no account's, no row has `●` and no switch is offered; the way
+  back is a row of its own, `Its own account`. Once it is said, the buttons are there and that row is
+  selected, if the person has chosen none. The other engine's accounts are not
+  listed, and a Codex pane's have no button until `AccountEngine.switchesAgents` allows it. A pane on someone else's computer
+  lists no accounts.
+- **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
+  start on, and `Use` picks another, with the picker still open.
+
+The list opens on the account in use. Where it was open before its computer had told its accounts, that one
+is selected as they come, and a press within a double click of it does nothing: it was for what was there
+before. Where the computer's Harness has no accounts, the subscriptions read as before, `12% remaining`.
 
 Count labels use neutral readable ink. Preserve focused context actions and the selected status face,
 fields, colors and shell/Powerline treatment. Companion and sharing controls follow the count;

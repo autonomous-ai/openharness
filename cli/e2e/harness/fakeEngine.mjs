@@ -41,7 +41,8 @@
 // before answering (the transcripts that crashed the daemon on 2026-10-03), `!hold` leaves the turn
 // open until the next prompt, `!holdtool <command>` leaves it open with that tool still running (an
 // interrupt then writes the tool's aborted output before the turn's end, as the CLIs do), `!ask` asks the person which drink they would like in the engine's own
-// dialog and answers with their choice (Claude Code's "Type something." row takes a typed answer too;
+// dialog and answers with their choice (Claude Code's "Type something." row takes a typed answer too; `!askmenu`, Claude
+// Code: the same in the words of its limit menu;
 // `!askmany`, Claude Code: which toppings, a multiSelect question of six; `!askcut`, Claude Code: which region, four
 // options, its dialog drawn with its top cut off as in a pane too short for it, and `!askcutother` the same drawing whose
 // hook is told another question), `!permit <command>` asks permission to run a command the way
@@ -1404,11 +1405,13 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // choice; Codex moves its cursor on a digit and takes Enter; Esc cancels either.
   // What a person pasted as notes on the option Codex then submitted, for the answer to say.
   let notes = ''
-  const QUESTION = 'Which drink would you like?'
+  const DRINK = ['Which drink would you like?', [['Tea', 'Lighter, steeped leaves.'], ['Coffee', 'Stronger, roasted beans.']]]
+  // `!askmenu` (Claude Code): the same dialog in the words of its own limit menu.
+  const LIKE_MENU = ['What do you want to do?', [['Stop and wait for the build', 'Nothing else until it is green.'], ['Go on', 'It is built beside it.']]]
+  let [QUESTION, CHOICES] = DRINK
   // `!queued` (Codex): the questions and options of the stub the 0.175.0 captures were taken on, in its call's shape
   // (engines/codex/__fixtures__/async-question-hook-post-two-in-one-call-0.175.0.json); `!queued` asks the first.
   const QUEUED = [{ title: 'Which database should I use?', options: ['Postgres', 'SQLite', 'MySQL'] }, { title: 'Ship it today?', options: ['Yes', 'No'] }]
-  const CHOICES = [['Tea', 'Lighter, steeped leaves.'], ['Coffee', 'Stronger, roasted beans.']]
   // `!askcut` (Claude Code): a question of four, drawn as Claude Code's fullscreen renderer draws a dialog taller than
   // its pane (engines/claude/__fixtures__/question-4opt-2.1.337-60x20.txt): its tab bar, question and rows 1-2 are gone
   // off the top, which it keeps no history of. Its PreToolUse hook gets the whole question, as Claude Code's does.
@@ -2426,7 +2429,8 @@ export async function run(engine, config = {}, { native = false } = {}) {
       await permitted(command, row)
       return
     }
-    if (directive?.[1] === 'ask' || directive?.[1] === 'askscrollback') {
+    if (directive?.[1] === 'ask' || directive?.[1] === 'askscrollback' || engine === 'claude' && directive?.[1] === 'askmenu') {
+      [QUESTION, CHOICES] = directive[1] === 'askmenu' ? LIKE_MENU : DRINK
       // A real engine thinks before it asks; a dialog already on screen when its turn began reads to the
       // daemon as the previous turn's (askQuestion.ts `noteTurnStart`).
       await new Promise((resolve) => setTimeout(resolve, 2_000))

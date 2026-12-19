@@ -94,6 +94,11 @@ async function signIn(name: string, key: string | null): Promise<void> {
   people[name] = key === null ? { state: 'out' } : signedIn(key)
   if (key !== null) await store.setKey(idOf(name), key)
 }
+/** Signed in on another computer, which says so, and added there. */
+async function elsewhere(key: string, place: number, named = true): Promise<void> {
+  await store.heard({ machineId: 'studio', at: now, accounts: [...store.elsewhere().flatMap(({ accounts }) => accounts), { engine: 'claude', key, windows: [] }] })
+  if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 } }], now)
+}
 const five = (usedPercent: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: NOW + 3 * HOUR, at: now, ...over })
 const cooling = (key: string, over: Partial<Cooldown> = {}): Cooldown => ({ engine: 'claude', key, window: 'five_hour', until: NOW + 2 * HOUR, hitAt: now, ...over })
 
@@ -329,13 +334,11 @@ describe('whose account it is', () => {
     expect(choices.all().map((each) => each.state.from)).toEqual([idOf('a'), idOf('default')])
   })
 
-  it('that can\'t be told: no choice until something new comes, and no timer asks', async () => {
+  it('who is signed in there can\'t be told: that it stopped, and no limit or offer until something new comes', async () => {
     people.a = { state: 'unknown' }
-    const timers = vi.spyOn(globalThis, 'setTimeout')
     await stopped('one')
-    nothing()
-    expect(changed).toEqual([])
-    expect(timers.mock.results.filter(({ value }) => (value as NodeJS.Timeout).hasRef?.() === false)).toEqual([])
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR })
+    expect(store.held(now)).toEqual([])
     people.a = signedIn(A)
     await again()
     expect(state('one')).toMatchObject({ show: 'choice', from: idOf('a') })
@@ -433,12 +436,81 @@ describe('a later reading', () => {
 })
 
 describe('a person with one account', () => {
-  it.each<[AccountEngine, string]>([['claude', 'default'], ['codex', 'codex default']])('of %s is shown nothing: the agent rings as it always did', async (engine, name) => {
+  it.each<[AccountEngine, string]>([['claude', 'default'], ['codex', 'codex default']])('of %s is told of the limit and its reset, and offered nothing', async (engine, name) => {
     await signIn(name, A)
-    await stopped('one', { engine }, { engine, claudeHome: null, codexHome: null, transcriptPath: join(home, `.${engine}`, engine === 'codex' ? 'sessions' : 'projects', 'one.jsonl') })
-    expect([choices.all(), allLimited, changed]).toEqual([[], [], []])
-    // Their other computers are told of the limit all the same.
+    const where = { engine, claudeHome: null, codexHome: null, transcriptPath: join(home, `.${engine}`, engine === 'codex' ? 'sessions' : 'projects', 'one.jsonl') }
+    await stopped('one', { engine }, where)
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf(name), resetsAt: NOW + 3 * HOUR })
+    expect([choices.at('one')!.codex, allLimited, changed]).toEqual([false, [], ['one']])
     expect(cooled).toEqual([[cooling(A, { engine, until: NOW + 3 * HOUR })]])
+    // With no reset known, none is named.
+    now += MINUTE
+    await stopped('one', { engine, resetsAt: null }, where)
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf(name) })
+  })
+
+  it('and a folder that nobody has ever signed in to is told the same', async () => {
+    await signIn('a', A); await signIn('b', null)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR })
+    expect(allLimited).toEqual([])
+  })
+
+  it('is told until the limit resets, the person writes or taps Wait', async () => {
+    await signIn('a', A)
+    await stopped('one')
+    expect(choices.wait('one', state('one')!.stop!)).toBe(true)
+    now += MINUTE
+    await stopped('one')
+    choices.asked('one')
+    now += MINUTE
+    await stopped('one')
+    expect(changed).toEqual(['one', 'one', 'one', 'one', 'one'])
+    now = NOW + 3 * HOUR
+    expect(choices.all()).toEqual([])
+  })
+
+  it('who signs in to another one is offered it at that same stop, and it is told alone again once that one is gone', async () => {
+    await signIn('a', A); await signIn('b', null)
+    await stopped('one')
+    const alone = state('one')
+    await signIn('b', B)
+    await again()
+    expect(state('one')).toEqual({ ...alone, to: idOf('b') })
+    await store.remove(idOf('b'))
+    await again()
+    expect(state('one')).toEqual(alone)
+  })
+
+  // Another computer's own System default is an account of nobody's list: that it is there is no second account to wait for.
+  it('whose other computer is on one never added anywhere is told the same, at a second limit too', async () => {
+    await signIn('a', A)
+    await elsewhere(B, 100, false)
+    await stopped('one')
+    const alone = { show: 'choice', from: idOf('a'), resetsAt: NOW + 3 * HOUR }
+    expect(state('one')).toEqual({ ...alone, stop: `one-${now}` })
+    now += MINUTE
+    await stopped('one', { window: 'seven_day' })
+    expect(state('one')).toEqual({ ...alone, stop: `one-${now}` })
+    expect(allLimited).toEqual([])
+  })
+
+  it('whose other computer is on an added one that is known to be at its limit: none is left', async () => {
+    await signIn('a', A)
+    await elsewhere(B, 100)
+    await store.cool([cooling(B)], now)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+    expect(allLimited).toEqual(['claude'])
+  })
+
+  it('who removed another one here while its limit stands is told the same', async () => {
+    await signIn('a', A); await signIn('b', B)
+    await store.cool([cooling(B)], now)
+    await store.remove(idOf('b'))
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR })
+    expect(allLimited).toEqual([])
   })
 })
 
@@ -504,10 +576,11 @@ describe('no account is left', () => {
     expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
   })
 
-  it('who is signed in to one can\'t be told: not that all are at their limit, and the agent rings as it does today', async () => {
+  it('who is signed in to one can\'t be told: not that all are at their limit, only that it stopped at its own', async () => {
     people.default = new Error('no answer')
     await stopped('one')
-    expect(choices.all()).toEqual([])
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), resetsAt: NOW + 3 * HOUR })
+    expect(allLimited).toEqual([])
     expect(cooldowns()).toEqual([[A, 'five_hour']])
     people.default = signedIn(D)
     await again()
@@ -528,14 +601,10 @@ describe('no account is left', () => {
 
 describe('an account that is not signed in here', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A); await store.cool([cooling(D)], now) })
-  /** Signed in on another computer, which says so, and named there. */
-  const elsewhere = async (key: string, place: number, named = true): Promise<void> => {
-    await store.heard({ machineId: 'studio', at: now, accounts: [...store.elsewhere().flatMap(({ accounts }) => accounts), { engine: 'claude', key, windows: [] }] })
-    if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 } }], now)
-  }
 
   it('in a folder here: its sign-in, and the switch once the person has signed in', async () => {
-    await signIn('b', null)
+    await signIn('b', B)
+    people.b = { state: 'out' }
     await stopped('one')
     expect(choices.at('one')).toMatchObject({ state: { show: 'choice', why: 'signed_out', from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR } })
     expect(allLimited).toEqual([])
@@ -550,6 +619,17 @@ describe('an account that is not signed in here', () => {
     expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { show: 'choice', why: 'signed_out', from: idOf('a') } })
     expect(state('one')).not.toHaveProperty('to')
     expect(JSON.stringify(state('one'))).not.toContain(B)
+  })
+
+  it('a folder that nobody has ever signed in to, as a cancelled sign-in leaves one, is as if it weren\'t there', async () => {
+    await signIn('b', null)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none', to: idOf('default') })
+    expect(allLimited).toEqual(['claude'])
+    await elsewhere(C, 100)
+    await again()
+    expect(choices.at('one')).toMatchObject({ elsewhere: C, state: { show: 'choice', why: 'signed_out', from: idOf('a') } })
+    expect(state('one')).not.toHaveProperty('to')
   })
 
   it('known to be at its limit, wherever: none', async () => {

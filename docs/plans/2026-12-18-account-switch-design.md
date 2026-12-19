@@ -208,11 +208,15 @@ same key:
 
 Shown on the pane, phone and dials, and in Needs you:
 
-- `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Wait`.
-- No account left: `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` with `Wait` and `Use Codex`.
+- `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Not now`.
+- No account left: `Every account hit its limit · <A> resets 3:45 pm` with `Use Codex` and `Not now`.
   `Use Codex` is today's change-agent handoff, shown only when Codex is signed in here and has room.
-- `Wait` closes the row and leaves the engine's own choice alone. The row also goes when the person sends that agent a
-  message, or the limit resets.
+- No other account anywhere: `Claude Code hit its limit (resets 3:45 pm)` with `Not now`.
+- A turn that the same limit refuses again has its line and its row in Needs you, and no second alert.
+- `Not now` closes the row and does nothing more. While Claude Code's own limit menu is open in the pane it is `Wait`
+  instead, which also answers that menu's `Wait here, then continue…`: the agent goes on by itself at the reset. On a
+  dial that one says `Wait till 3:45 PM`. The row also goes when the person sends that agent a message, or the limit
+  resets.
 - On the Pro dial it is a Needs you row with two labelled choices, which firmware from #5587 on draws. It takes the
   place of the quota row and of Claude Code's own limit menu for that agent, so one stop is one row. A label is at most
   41 bytes, so a long name is cut. A dial on another of the person's computers shows the same row, also a limit's with
@@ -220,7 +224,7 @@ Shown on the pane, phone and dials, and in Needs you:
   or computer.
 - Outside a pane: today's ring, with `<B> has room` added.
 
-A choice names the stop it answers. One that arrives twice, or after the stop is gone, does nothing more.
+A choice names the stop it answers, and `Switch to <B>` the account too. One that arrives twice, or after the stop is gone, does nothing more.
 
 ### The switch
 
@@ -231,9 +235,12 @@ One at a time on a machine. For an agent:
 2. **Wait until it is idle:** not working, not waiting on the person, no unsent text. Unsent text is never thrown away:
    the row says `Send or clear your text first`. An automatic switch also leaves an agent with background commands
    alone, since a restart ends them: it shows the choice, with `2 background commands will stop`.
-3. **Check the destination again:** still signed in, still the next account, and its usage read afresh shows room. If
-   not, choose again, before anything is copied or closed. With no answer to that reading in 5 s, its last one decides.
-   An account picked by name is never replaced: the switch ends there and says why.
+3. **Check the destination again:** still signed in, still the next account, and its usage read afresh shows room. With
+   no answer to that reading in 5 s, its last one decides. If it is not, before anything is copied or closed:
+   - **the person's tap** goes to the account its button named or nowhere, as a conversation can't be taken back from an
+     account it reached. The line then offers the new one, or says what is true by then, with no second alert;
+   - **an automatic switch** chooses again;
+   - **an account picked by name** is never replaced: the switch ends there and says why.
 4. **Copy the session's files** into the new folder, each written beside its place and renamed into it. The old process
    only reads by then, so nothing is closed yet.
    - Claude Code: the transcript, its `subagents` and `tool-results`, `tasks/<id>` and `file-history/<id>`;
@@ -256,7 +263,7 @@ One at a time on a machine. For an agent:
    limit, when the core says it is ready and its session id is the same. If the person's own message is already on its way
    to it, also one whose turn hasn't started, that message carries the work on and this one is not sent: either way the engine sends the prompt the limit
    cut off with it. If it is not known whether it was taken, it is not sent again, and the row says so.
-7. The pane shows `Switched from <A> (limit) to <B> · same conversation`, without `(limit)` when there was none.
+7. The pane shows `Switched from <A> to <B> · same conversation`.
 
 A daemon that restarts midway reads the switch's saved step: before step 5 it is dropped, after it the agent's own row
 says which home it is on, and the message is sent only if it was never handed to the core.
@@ -605,11 +612,12 @@ Each is a test that fails first, in the part that owns it.
 | Signed out, cooling down, or the same account in two folders | Skipped |
 | Room against no reading | Room first |
 | A spent reading, old, its reset ahead | Skipped |
-| The destination reached its limit since the choice was shown | Skipped before the copy; the next account, or the second line |
+| The destination reached its limit since the choice was shown | Skipped before the copy: a tap goes nowhere and the line offers the next account, or is the second line; an automatic switch takes the next one |
 | The 5-hour limit, the weekly limit | Each read from the stop and from the usage reading, each with its own reset |
 | Both spent | The account cools down until the later reset; the 5-hour reset alone does not bring it back |
 | A model's weekly limit | Blocks only agents on that model |
 | Every account at its limit | The second line, first reset named |
+| No other account anywhere | The limit's line names the engine, with `Not now` alone, or `Wait` with Claude Code's menu open |
 | The limit quoted in an answer, or in old scrollback | Nothing |
 | No reset time | 5 hours |
 | Two agents on one account stop together | One cooldown, two choices; automatic moves both, one after another |

@@ -6,6 +6,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_note.dart';
 import 'package:harness/accounts/account_sign_in.dart';
 import 'package:harness/accounts/redirect_catcher.dart';
 import 'package:harness/agent_messages/agent_messages.dart';
@@ -20,6 +21,7 @@ import 'package:harness/browser/browser_stream.dart';
 import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
@@ -43,20 +45,25 @@ import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
+import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
+import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/clone_pane_view.dart';
 import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/widgets/workspace_accounts_menu.dart';
 import 'package:harness/widgets/workspace_share_button.dart';
@@ -285,8 +292,23 @@ Future<Future<void> Function()> _show(
   ];
   // A failed result and a finished one, unread: the inbox's header offers
   // Mark read before its ×.
-  final inboxApp = createApp(connected: true);
+  final inboxApp = createApp(
+    connected: true,
+    connectionForTest: _AccountsDaemon.new,
+  );
   addTearDown(inboxApp.dispose);
+  await inboxApp.handleEventForTest('m', {
+    'type': 'agent_synced',
+    'payload': {
+      'agent': {
+        'id': 'a2',
+        'name': 'Agent 2',
+        'engine': 'claude',
+        'terminal': {'available': true},
+        'accountState': _accountStates['choice'],
+      },
+    },
+  });
   inboxApp.agentUnread.mark('m', 'a0', AlertKind.failed);
   inboxApp.agentUnread.mark('m', 'a1', AlertKind.done);
   final paneApp = createApp();
@@ -388,11 +410,53 @@ Future<Future<void> Function()> _show(
   closeApp.stateOf('m')!.localOnly = true;
   final accountsApp = _accountsApp();
   addTearDown(accountsApp.dispose);
+  for (final MapEntry(key: agent, value: state) in _accountStates.entries) {
+    await accountsApp.handleEventForTest('m', {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': agent,
+          'name': agent,
+          'engine': 'claude',
+          'terminal': {'available': true},
+          'accountState': state,
+        },
+      },
+    });
+  }
+  await accountsApp.handleEventForTest('m', {
+    'type': 'commander_question',
+    'agentId': _atMenu,
+    'payload': {
+      'requestId': 'menu',
+      'questions': [
+        {
+          'q': 'What do you want to do?',
+          'options': [
+            'Stop and wait for limit to reset',
+            'Wait here, then continue automatically at 3:45pm',
+            'Upgrade your plan',
+          ],
+        },
+      ],
+    },
+  });
+  await accountsApp.handleEventForTest('m', {
+    'type': 'agent_synced',
+    'payload': {
+      'agent': {
+        'id': 'builder',
+        'name': 'Builder12',
+        'engine': 'claude',
+        'terminal': {'available': true},
+      },
+    },
+  });
   final signIns = _signIns();
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 13600);
+  tester.view.physicalSize = const Size(760, 16400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1264,7 +1328,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'notification-inbox',
-            'Notifications: two unread, and Mark read before the ×',
+            'Notifications: an account at its limit and two unread, and Mark '
+                'read before the ×',
             [
               NotificationInbox(
                 app: inboxApp,
@@ -1444,10 +1509,194 @@ class _Gallery extends StatelessWidget {
               ),
             ],
           ),
+          section(
+            'models-accounts',
+            'Models\' accounts: from a pane\'s chip, and alone, for new agents',
+            [
+              for (final pane in const [
+                (machineId: 'm', agentId: 'builder'),
+                null,
+              ])
+                _ModelsAccounts(app: accountsApp, pane: pane),
+            ],
+          ),
+          section(
+            'account-note',
+            'An agent\'s account under its pane\'s header: every state, and on '
+                'someone else\'s computer; then 300 wide, and there at twice '
+                'the text size',
+            [
+              for (final agent in _accountStates.keys)
+                _accountNote(accountsApp, agent),
+              _accountNote(accountsApp, 'moved', shared: true),
+              for (final scale in const [1.0, 2.0])
+                for (final agent in const [
+                  'commands',
+                  'sign-in',
+                  'none',
+                  'moved',
+                ])
+                  _accountNote(accountsApp, agent, width: 300, scale: scale),
+            ],
+          ),
         ],
       ),
     );
   }
+}
+
+/// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
+/// no other account, also with Claude Code's own menu open ([_atMenu]), with every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
+/// reason for none.
+const _atMenu = 'at-menu';
+final _accountStates = () {
+  // Within a day, and the same words whenever it runs.
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day, 15, 45);
+  final resetsAt =
+      (today.isAfter(now)
+              ? today
+              : DateTime(now.year, now.month, now.day + 1, 15, 45))
+          .millisecondsSinceEpoch;
+  Map<String, Object?> state(
+    String show, {
+    String? why,
+    String? stop = 'stop',
+    String? to = 'work',
+    int? commands,
+  }) => {
+    'show': show,
+    'why': ?why,
+    'stop': ?stop,
+    'from': _ownAccount,
+    'to': ?to,
+    'resetsAt': resetsAt,
+    'commands': ?commands,
+  };
+  return {
+    'choice': state('choice'),
+    'commands': state('choice', commands: 2),
+    'sign-in': state('choice', why: 'signed_out', to: 'lab'),
+    'alone': state('choice', to: null),
+    _atMenu: state('choice', to: null),
+    'none': state('none', to: 'full'),
+    'waiting': state('waiting', stop: null),
+    'moving': state('moving'),
+    'moved': state('moved'),
+    'moved-at-no-limit': state('moved', stop: null),
+    'moved-in-doubt': state('moved', why: 'unsure'),
+    for (final why in const [
+      'draft',
+      'other_copy',
+      'two_panes',
+      'busy',
+      'disk',
+      'went_back',
+      'lab_refused',
+      'no_room',
+      'unsure',
+    ])
+      why: state('refused', why: why),
+    'refused-commands': state('refused', why: 'commands', commands: 1),
+    'refused-at-no-limit': state(
+      'refused',
+      why: 'commands',
+      stop: null,
+      commands: 1,
+    ),
+  };
+}();
+
+Widget _accountNote(
+  AppNotifier app,
+  String agentId, {
+  bool shared = false,
+  double width = 720,
+  double scale = 1,
+}) {
+  final machine = app.stateOf('m')!;
+  return Padding(
+    padding: const EdgeInsets.only(bottom: 4),
+    child: MediaQuery.withClampedTextScaling(
+      minScaleFactor: scale,
+      maxScaleFactor: scale,
+      child: SizedBox(
+        width: width,
+        child: AccountNote(
+          notifier: app,
+          machine: shared
+              ? MachineState(
+                  const Machine(
+                    machineId: 'm',
+                    authMode: MachineAuthMode.remote,
+                    isShared: true,
+                  ),
+                )
+              : machine,
+          agent: machine.agents.firstWhere((each) => each.id == agentId),
+          onResized: () {},
+        ),
+      ),
+    ),
+  );
+}
+
+/// The Models list as [pane]'s model chip opens it, or with none as Models does.
+class _ModelsAccounts extends StatefulWidget {
+  const _ModelsAccounts({required this.app, required this.pane});
+  final AppNotifier app;
+  final ({String machineId, String agentId})? pane;
+
+  @override
+  State<_ModelsAccounts> createState() => _ModelsAccountsState();
+}
+
+class _ModelsAccountsState extends State<_ModelsAccounts> {
+  final _readings = ModelsMenuController();
+  late final _catalog = ModelSearchCatalog(
+    widget.app.modelManager,
+    _readings,
+    pollHosts: false,
+  );
+  late final _search = SwarmSearchController(
+    widget.app,
+    const [],
+    models: _catalog,
+    adding: true,
+    activityFirst: true,
+    modelsPane: widget.pane,
+  )..setQuery(':');
+
+  @override
+  void initState() {
+    super.initState();
+    _catalog.setVisible(true);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _catalog.dispose();
+    _readings.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 680,
+    height: 340,
+    child: DesktopChrome(
+      child: ListenableBuilder(
+        listenable: _search,
+        builder: (context, _) => SwarmSearchResults(
+          search: _search,
+          onChoose: (_) {},
+          onRefocus: () {},
+          showPreview: false,
+        ),
+      ),
+    ),
+  );
 }
 
 /// Settings ▸ Accounts, its sign-in panel and the status bar's way to them.
@@ -1549,8 +1798,13 @@ AppNotifier _accountsApp() {
       ..localOnly = id == 'm'
       ..connectionStatus = ConnectionStatus.connected;
   }
-  return app;
+  return app
+    ..openAccounts = (_, {signInTo}) {}
+    ..openAgentPicker = (_, _) {};
 }
+
+/// This computer's System default for Claude Code, by the id an agent with no folder of its own has too.
+final _ownAccount = swarmProfileId('m', 'claude', 'default');
 
 /// A computer as its accounts service answers: made-up people, nobody's login.
 class _AccountsDaemon extends WsConn {
@@ -1577,14 +1831,24 @@ class _AccountsDaemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => {
+    if (payload.containsKey('agentId')) 'account': _ownAccount,
+    // Codex has room, for the one agent with no account of its own left.
+    if (type == 'accounts_choices')
+      'choices': [
+        {
+          'agentId': 'none',
+          'state': {'stop': 'stop'},
+          'codex': true,
+        },
+      ],
     'engines': [
       if (type.startsWith('accounts_') && machineId == 'm') ...[
         {
           'engine': 'claude',
-          'newAgents': 'default',
+          'newAgents': _ownAccount,
           'sameAsDefault': 'same',
           'accounts': [
-            _account('default', name: 'Personal', email: 'ada', used: 4),
+            _account(_ownAccount, name: 'Personal', email: 'ada', used: 4),
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),
             _account('lab', number: 2, name: 'Lab', state: 'out'),
             _account(
@@ -1594,7 +1858,7 @@ class _AccountsDaemon extends WsConn {
               used: 100,
               limited: true,
             ),
-            _account('same', number: 4, email: 'ada', sameAs: 'default'),
+            _account('same', number: 4, email: 'ada', sameAs: _ownAccount),
           ],
           'notHere': [
             {
@@ -1646,7 +1910,7 @@ class _AccountsDaemon extends WsConn {
       'organization': email == null ? null : 'Example Org',
       'plan': email == null ? null : 'max',
       'state': state,
-      'inUse': id == 'default',
+      'inUse': id == 'default' || id == _ownAccount,
       'limitedUntil': limited ? resets : null,
       'sameAs': sameAs,
       'usage': [

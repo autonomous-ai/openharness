@@ -20,12 +20,19 @@ typedef SignInAsked = ({
   AccountElsewhere account,
 });
 
+/// The sign-in to begin, or null while the lists that were read don't have its account.
+typedef SignInFinder = SignInAsked? Function();
+
 /// Sends one request to a computer. A refusal is its answer's `error`; it never throws.
 typedef AccountsAsk = Future<Map<String, dynamic>> Function(
   String machineId,
   String type,
   Map<String, dynamic> payload,
 );
+
+/// What came of a switch that was asked for. [refused]: why it isn't made, for `switchWhyLine`. Neither: it goes on, or
+/// its answer never came, and the agent's next frame says which.
+typedef SwitchAnswer = ({AgentAccountState? refused, String? error});
 
 /// What the last reading of a computer came to. [unsupported]: its Harness has no accounts. [away]: it is off.
 enum AccountsStatus { reading, read, failed, unsupported, away }
@@ -98,13 +105,20 @@ class AccountsController extends ChangeNotifier {
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
   final _adding = <(String, AccountEngine), String>{};
 
-  /// The folder added on a computer for an account of another one's, by that account's key. [asked]: it is in every list
-  /// asked for later.
-  final _addedFor =
-      <(String, AccountEngine, String), ({String id, int asked})>{};
+  /// The id of the folder added on a computer for an account of another one's, by that account's key.
+  final _addedFor = <(String, AccountEngine, String), String>{};
 
   /// The sign-ins that are not over, also those that a person left finishing, each with its computer.
   final _signIns = <AccountSignIn, String>{};
+
+  /// The agents whose frames say something of their account.
+  final _agents = <_AgentId, _AgentAccount>{};
+
+  /// The switch each agent was last asked for, until it is answered: the same one asked for again is that one.
+  final _switching = <_AgentId, _Switch>{};
+
+  /// The reading of each computer's choices.
+  final _readingChoices = <String, Object>{};
 
   /// Counts every question, so that of two answers the one asked for later is told.
   int _asked = 0;
@@ -251,7 +265,7 @@ class AccountsController extends ChangeNotifier {
         ];
       _changed();
     }
-    _readAfresh(machineId);
+    unawaited(_readAfresh(machineId));
   }
 
   /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.
@@ -367,8 +381,8 @@ class AccountsController extends ChangeNotifier {
   }) async {
     if (forKey != null) {
       final made = _addedFor[(machineId, engine, forKey)];
-      if (made != null && _isUnused(machineId, made)) {
-        return (id: made.id, error: null);
+      if (made != null && await _isUnused(machineId, made)) {
+        return (id: made, error: null);
       }
     }
     final payload = {
@@ -392,23 +406,24 @@ class AccountsController extends ChangeNotifier {
       }
       if (path == null) _adding.remove((machineId, engine));
       if (forKey != null) {
-        _addedFor[(machineId, engine, forKey)] = (id: id, asked: ++_asked);
+        _addedFor[(machineId, engine, forKey)] = id;
       }
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
       return (id: id, error: null);
     }
   }
 
-  /// Whether nobody has signed in to the folder [made], which is there still.
-  bool _isUnused(String machineId, ({String id, int asked}) made) {
+  /// Whether nobody has signed in to the folder [made], which is there still: its computer is asked, as another window or
+  /// computer may have removed it since the last list.
+  Future<bool> _isUnused(String machineId, String made) async {
+    final since = ++_asked;
+    await _readAfresh(machineId);
     final machine = _machines[machineId];
-    final account = machine?.engines
-        .expand((engine) => engine.accounts)
-        .where((account) => account.id == made.id)
-        .firstOrNull;
-    return account == null
-        ? machine == null || machine.asked < made.asked
-        : account.key == null;
+    return machine != null &&
+        machine.asked > since &&
+        machine.engines
+            .expand((engine) => engine.accounts)
+            .any((account) => account.id == made && account.key == null);
   }
 
   /// Signs the account [id] of [machineId] in, once started. Whoever it is given to disposes it, and once it is over the
@@ -470,10 +485,214 @@ class AccountsController extends ChangeNotifier {
           for (final engine in machine.engines) engine.without(account.id),
         ];
       _changed();
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
     }
     return null;
   }
+
+  /// [agentId]'s frame came, with [state] of its account. Each one counts, also one that says the same again: it is later
+  /// than an answer that never came.
+  void agentRead(
+    String machineId,
+    String agentId,
+    AccountEngine engine,
+    AgentAccountState state,
+  ) {
+    final id = (machine: machineId, agent: agentId), known = _agents[id];
+    if (known?.said == state) {
+      if (!known!.held) return;
+      known.held = false;
+      return _changed();
+    }
+    _agents[id] = known != null && known.said.stop == state.stop
+        ? known.then(state)
+        : _AgentAccount(engine, state);
+    _switching[id]?.isOpen = false;
+    _changed();
+    if ([
+      state.from,
+      state.to,
+    ].nonNulls.any((each) => _accountOf(machineId, engine, each) == null)) {
+      unawaited(refresh(machineId));
+    }
+    unawaited(_readChoices(machineId));
+  }
+
+  /// Its frames say nothing of its account, or it is no more.
+  void agentGone(String machineId, String agentId) {
+    final id = (machine: machineId, agent: agentId);
+    if (_agents.remove(id) == null) return;
+    _switching[id]?.isOpen = false;
+    _changed();
+  }
+
+  /// What the pane of [agentId] shows of its account, or null for nothing.
+  AccountChoice? choice(String machineId, String agentId) {
+    final id = (machine: machineId, agent: agentId), agent = _agents[id];
+    if (agent == null || agent.isOver) return null;
+    final _AgentAccount(:engine, :state) = agent;
+    final to = _accountOf(machineId, engine, state.to);
+    final toName = _choiceName(machineId, engine, state.to, agent.to);
+    return AccountChoice(
+      machineId: machineId,
+      agentId: agentId,
+      engine: engine,
+      state: state,
+      from: _choiceName(machineId, engine, state.from, agent.from),
+      to: toName,
+      isNaming: toName == null && agent.isOwed,
+      codex: agent.codex,
+      // An offer is its computer's: it takes no switch before it says so.
+      signsIn:
+          state.why == SwitchWhy.signedOut &&
+          (state.isOffer || !(to?.hasLogin ?? false)),
+      busy: agent.held || _isSwitching(id),
+      error: agent.error,
+    );
+  }
+
+  /// Finds the sign-in that [shown] asks for, of an account that only other computers have: its choices name it, without an
+  /// id. Null where the account is here already. It finds none where that isn't one account's name alone, once that limit is
+  /// over, and until a list has the account: one read before its computer told of it doesn't, so that is read again.
+  SignInFinder? signInOffered(AccountChoice shown) {
+    final AccountChoice(:machineId, :agentId, :engine, :state) = shown;
+    if (state.to != null) return null;
+    SignInAsked? find() {
+      final said = _agents[(machine: machineId, agent: agentId)]?.to;
+      final computer = computers
+          .where((each) => each.id == machineId)
+          .firstOrNull;
+      final account = said == null ? null : _elsewhere(machineId, engine, said);
+      return computer == null || account == null
+          ? null
+          : (computer: computer, engine: engine, account: account);
+    }
+
+    if (find() == null) unawaited(_readAfresh(machineId));
+    return find;
+  }
+
+  /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.
+  /// [to] and [mayEnd]: the account that the line named as they pressed, and how many background commands, where that isn't
+  /// what [shown] says. It goes to that account or nowhere. [menu]: the rows of Claude Code's own menu they wait at.
+  Future<void> answer(
+    AccountChoice shown,
+    SwitchTap tap, {
+    String? to,
+    int? mayEnd,
+    List<String>? menu,
+  }) async {
+    final AccountChoice(:machineId, :agentId, :state) = shown;
+    final id = (machine: machineId, agent: agentId), agent = _agents[id];
+    if (agent == null || agent.held || !agent.state.isAnsweredAs(state)) {
+      return;
+    }
+    if (_isSwitching(id)) return;
+    if (tap == SwitchTap.go && !agent.engine.switchesAgents) return;
+    final stop = state.stop;
+    final answer = await _switch(id, {
+      ...switch (tap) {
+        SwitchTap.cancel => const {'action': 'cancel'},
+        SwitchTap.go when stop == null => {'to': to ?? state.to},
+        SwitchTap.back when stop == null => {'to': state.from},
+        SwitchTap.go => {
+          'stop': stop,
+          'action': 'switch',
+          'to': to ?? state.to,
+        },
+        SwitchTap.wait => {'stop': stop, 'action': 'wait', 'menu': ?menu},
+        _ => {'stop': stop, 'action': tap.name},
+      },
+      // Where more run by now, nothing ends, and the line says the new count.
+      if (tap == SwitchTap.go) ..._ending(mayEnd ?? state.mayEnd),
+    });
+    // It went on by itself meanwhile.
+    if (!identical(_agents[id], agent)) return;
+    if (answer.refused case final refused?) agent.state = refused;
+    agent.error = answer.error;
+    _changed();
+  }
+
+  static Map<String, int> _ending(int mayEnd) => {
+    if (mayEnd > 0) 'mayEnd': mayEnd,
+  };
+
+  /// Switches [agentId] to the account [to] of its computer. [mayEnd]: how many background commands the person was told will stop.
+  Future<SwitchAnswer> switchAgent(
+    String machineId,
+    String agentId, {
+    required EngineAccount to,
+    int mayEnd = 0,
+  }) async => to.engine.switchesAgents
+      ? await _switch(
+          (machine: machineId, agent: agentId),
+          {'to': to.id, ..._ending(mayEnd)},
+        )
+      : (refused: null, error: switchError(const {}, _nameOf(machineId)));
+
+  Future<SwitchAnswer> _switch(_AgentId id, Map<String, dynamic> payload) {
+    final going = _switching[id];
+    if (going != null && going.isOpen && mapEquals(going.payload, payload)) {
+      return going.answer;
+    }
+    final computer = _nameOf(id.machine);
+    if (!_canAsk(id.machine)) {
+      return Future.value((refused: null, error: unreachableLine(computer)));
+    }
+    final agent = _agents[id]?..error = null;
+    final switching = _switching[id] = _Switch(payload);
+    switching.answer = () async {
+      final answer = await _ask(id.machine, 'accounts_switch', {
+        'agentId': id.agent,
+        ...payload,
+      });
+      final error = answer['error'], action = payload['action'];
+      // Another one was asked for since: that one counts.
+      if (!identical(_switching[id], switching)) {
+        return (refused: null, error: null);
+      }
+      _switching.remove(id);
+      if (switching.isOpen) {
+        agent
+          ?..held = _goesOn(error, action)
+          ..isOver = error == 'STALE_STOP';
+        _changed();
+      }
+      // Another account is offered by now: the agent's own frame says which.
+      if (error == 'STALE_OFFER' ||
+          error == 'STALE_STOP' ||
+          _goesOn(error, action)) {
+        return (refused: null, error: null);
+      }
+      if (error == 'REFUSED') {
+        final refused = AgentAccountState.read({
+          ...answer,
+          'show': 'refused',
+          'from': agent?.state.from,
+          'to': payload['to'],
+        });
+        if (refused?.why != null) return (refused: refused, error: null);
+      }
+      return (
+        refused: null,
+        error: const {'wait', 'dismiss', 'cancel'}.contains(action)
+            ? updateError(answer, computer)
+            : switchError(answer, computer),
+      );
+    }();
+    _changed();
+    return switching.answer;
+  }
+
+  bool _isSwitching(_AgentId id) => _switching[id]?.isOpen ?? false;
+
+  /// Whether the agent's next frame says what came of an answer with [error]: it was taken, was so already, or nobody
+  /// knows, as it was sent and its own answer never came.
+  static bool _goesOn(Object? error, Object? action) => switch (error) {
+    null || 'ALREADY' || 'ALREADY_ON' || 'UNREACHABLE' => true,
+    'NOT_FOUND' => action == 'cancel',
+    _ => false,
+  };
 
   /// [machineId] connected: it may run another Harness now, and its accounts may have changed.
   void machineConnected(String machineId) {
@@ -484,10 +703,13 @@ class AccountsController extends ChangeNotifier {
     machine?.reading = null;
     _connects[machineId]?.failures = 0;
     _readConnected(machineId);
+    _readingChoices.remove(machineId);
+    unawaited(_readChoices(machineId));
   }
 
   /// [machineId] went off, or was [removed]. An answer of its that is still on its way says nothing.
   void machineGone(String machineId, {bool removed = false}) {
+    if (removed) _agents.removeWhere((id, _) => id.machine == machineId);
     final machine = _machines.remove(machineId);
     final connect = _connects[machineId]?..waitsNoMore();
     if (removed) {
@@ -496,7 +718,7 @@ class AccountsController extends ChangeNotifier {
       connect?.last = machine;
     }
     _letSignInsGo(machineId);
-    if (machine != null) _changed();
+    if (machine != null || removed) _changed();
   }
 
   /// The person signed out: nothing of their accounts stays.
@@ -507,6 +729,9 @@ class AccountsController extends ChangeNotifier {
     _changes.clear();
     _adding.clear();
     _addedFor.clear();
+    _agents.clear();
+    _switching.clear();
+    _readingChoices.clear();
     _changed();
   }
 
@@ -631,6 +856,16 @@ class AccountsController extends ChangeNotifier {
     return reading;
   }
 
+  /// The id of the account [agentId] runs on there, null for one on none. Null itself where its computer doesn't say: it
+  /// can't tell yet, or a Harness from before this answers with its list.
+  Future<({String? id})?> accountOf(String machineId, String agentId) async {
+    final answer = await _ask(machineId, 'accounts_list', {'agentId': agentId});
+    return switch (answer) {
+      {'account': final String? id} => (id: id),
+      _ => null,
+    };
+  }
+
   void _takeList(
     String machineId,
     _Machine machine,
@@ -646,20 +881,94 @@ class AccountsController extends ChangeNotifier {
       }
     } else if (asked < machine.changed && machine.listAsked < machine.changed) {
       // A change was answered from memory over this one, which had read the accounts: the next has them in memory too.
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
     }
   }
 
   /// [machineId]'s list, not the one that may be on its way from before a change.
-  void _readAfresh(String machineId) {
+  Future<void> _readAfresh(String machineId) {
     _machines[machineId]?.reading = null;
-    unawaited(refresh(machineId));
+    return refresh(machineId);
   }
+
+  /// Reads what [machineId]'s agents are offered, for the ones that have not been told: one question at a time, however
+  /// many there are.
+  Future<void> _readChoices(String machineId) async {
+    if (_readingChoices.containsKey(machineId)) return;
+    final reading = _readingChoices[machineId] = Object();
+    for (var tries = 0; ;) {
+      final owed = {
+        for (final MapEntry(key: id, value: agent) in _agents.entries)
+          if (id.machine == machineId && agent.isOwed) agent,
+      };
+      if (owed.isEmpty) break;
+      final answer = await _ask(machineId, 'accounts_choices', const {});
+      if (_disposed || !identical(_readingChoices[machineId], reading)) return;
+      final choices = answer['choices'];
+      if (choices is List) {
+        tries = 0;
+        for (final each in choices.whereType<Map<Object?, Object?>>()) {
+          if (each['agentId'] case final String agentId) {
+            _agents[(machine: machineId, agent: agentId)]?.take(each);
+          }
+        }
+        for (final agent in owed) {
+          agent.isOwed = false;
+        }
+        _changed();
+        continue;
+      }
+      if (answer['error'] != 'SERVICE_UNAVAILABLE' || tries == _waits.length) {
+        break;
+      }
+      await Future<void>.delayed(_waits[tries++]);
+      if (_disposed || !identical(_readingChoices[machineId], reading)) return;
+    }
+    _readingChoices.remove(machineId);
+  }
+
+  /// The account [id] of [engine] on [machineId].
+  EngineAccount? _accountOf(
+    String machineId,
+    AccountEngine engine,
+    String? id,
+  ) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .expand((each) => each.accounts)
+          .where((each) => each.id == id)
+          .firstOrNull;
+
+  /// What the account [id] is called, or with no id one that only another computer has, which the choices [said] to be so.
+  String? _choiceName(
+    String machineId,
+    AccountEngine engine,
+    String? id,
+    String? said,
+  ) {
+    final account = _accountOf(machineId, engine, id);
+    if (account != null) return accountName(account);
+    if (said == null || !said.contains('@')) return said;
+    final elsewhere = _elsewhere(machineId, engine, said);
+    return elsewhere == null ? null : elsewhereName(elsewhere);
+  }
+
+  /// The one account not on [machineId] that its computer calls [name].
+  AccountElsewhere? _elsewhere(
+    String machineId,
+    AccountEngine engine,
+    String name,
+  ) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .expand((each) => each.notHere)
+          .where((each) => (each.name ?? elsewhereName(each)) == name)
+          .singleOrNull;
 
   /// A change that got no [answer] may have been made all the same.
   void _readIfUnsure(String machineId, Map<String, dynamic> answer) {
     if (answer['error'] == 'UNREACHABLE' && _machines.containsKey(machineId)) {
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
     }
   }
 
@@ -734,7 +1043,7 @@ class AccountsController extends ChangeNotifier {
     if (gone || answer['error'] != null) {
       _changes.remove(change);
       _changed();
-      if (answer['error'] == 'NOT_FOUND') _readAfresh(machineId);
+      if (answer['error'] == 'NOT_FOUND') unawaited(_readAfresh(machineId));
       _readIfUnsure(machineId, answer);
       return updateError(gone ? _unreachable : answer, _nameOf(machineId));
     }
@@ -760,6 +1069,62 @@ class AccountsController extends ChangeNotifier {
       for (var i = 0; i < 16; i++)
         random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ].join();
+  }
+}
+
+typedef _AgentId = ({String machine, String agent});
+
+/// A switch that an agent was asked for with [payload].
+class _Switch {
+  _Switch(this.payload);
+
+  final Map<String, dynamic> payload;
+  late final Future<SwitchAnswer> answer;
+
+  /// The agent has not gone on by itself meanwhile.
+  bool isOpen = true;
+}
+
+/// What an agent's frames say of its account, from one limit to the next.
+class _AgentAccount {
+  _AgentAccount(this.engine, this.said) : state = said;
+
+  final AccountEngine engine;
+
+  /// What its frame says, and what is shown: that, or a refusal of the person's answer to it.
+  AgentAccountState said, state;
+
+  /// What its computer's choices call the two accounts, and whether Codex is offered.
+  String? from, to;
+  bool codex = false;
+
+  /// Its computer's choices have still to be read for it.
+  late bool isOwed = said.isOffer || said.show == AgentAccountShow.refused;
+
+  /// Its frame has still to say what came of an answer.
+  bool held = false;
+
+  /// An answer found this limit over.
+  bool isOver = false;
+  String? error;
+
+  /// [next], later at the same limit. While a switch goes on, and where it was refused, a frame doesn't always say where
+  /// to: it is still the account that was offered.
+  _AgentAccount then(AgentAccountState next) {
+    final now = _AgentAccount(engine, next);
+    if (!next.isOffer) now.state = next.withTo(state.to);
+    return now
+      ..from = from
+      ..to = now.state.to == state.to ? to : null
+      ..codex = codex;
+  }
+
+  void take(Map<Object?, Object?> choice) {
+    final its = choice['state'];
+    if (its is! Map || its['stop'] != said.stop) return;
+    if (choice['from'] case final String name) from = name;
+    if (choice['to'] case final String name) to = name;
+    codex = choice['codex'] == true;
   }
 }
 
