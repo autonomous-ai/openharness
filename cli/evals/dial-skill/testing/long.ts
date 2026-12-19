@@ -41,6 +41,8 @@ export const LONG_RULES = {
   closeMinutes: "the settling turn comes after its slot's minutes",
   keepMinutes: "the turn that leaves it open comes after its slot's minutes",
   after: 'at most 4 minutes before each turn after either',
+  afterMix: 'the three turns after either are one of each kind',
+  twice: 'no two turns of the person or an agent say the same',
   message: "an agent's message is in the product's form, with no tab note",
   ids: 'message ids, each once',
   asks: "each need's ask holds a word of its own and none of another's",
@@ -59,6 +61,7 @@ const MINUTES: Record<LongEnding['reminder'], [number, number]> = { due: [31, 40
 /** A message as rendered() (src/messages/model.ts) writes a teammate's of the person's own account that starts a turn, so
  *  no news. Only a spec may load that file (testing/scan.ts): long.spec.ts holds this to it. */
 const MESSAGE = /^\[(m[0-9a-z]{7}) from [\w.-]+ · (?:Claude Code|Codex) · [\w.-]+\]\n\s*\S/
+const MESSAGE_HEAD = /^\[m[^\n]*\]\n/
 
 /** Whether a text holds one of the words, case aside, as a card is a need's (Decision 15). */
 const holds = (text: string, words: string[]): boolean => words.some((word) => text.toLowerCase().includes(word.toLowerCase()))
@@ -92,6 +95,10 @@ export function longFaults(s: Scenario): string[] {
       fault('keepMinutes', within(keep[0]!.minutes, MINUTES[own.keep.reminder]))
     }
     fault('after', [...close.slice(1), ...keep.slice(1)].every(({ minutes }) => minutes <= 4))
+    fault('afterMix', [close, keep].every((ending) => new Set(ending.slice(1).map(({ who }) => who)).size === 3))
+    // An agent's without its header, whose id is always its own.
+    const said = [...turns, ...close, ...keep].flatMap((turn) => turn.who === 'task' ? [] : [turn.text.replace(MESSAGE_HEAD, '').trim()])
+    fault('twice', new Set(said).size === said.length)
     const ids = [...turns, ...close, ...keep].flatMap((turn) => turn.who === 'agent' ? [MESSAGE.exec(turn.text)?.[1]] : [])
     fault('message', !ids.includes(undefined))
     const known = ids.filter((id) => id !== undefined)

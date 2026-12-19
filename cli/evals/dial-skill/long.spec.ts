@@ -143,7 +143,7 @@ describe('longFaults', () => {
       ["a tab's note first", agent2(`${note([{ name: 'guide', named: true }], [WREN]).split('\n')[0]}\n\n${message(1, 'The guide is on main.')}`), ['message']],
       // News starts no turn of an idle agent, so it is never what a turn begins with.
       ['news', agent2(message(1, 'The guide is on main.', { fyi: true })), ['message']],
-      ['a message id used twice', { long: { keep: [ONE.keep[0]!, ...after(50)] } }, ['ids']],
+      ['a message id used twice', { long: { keep: at(ONE.keep, 3, { text: message(50, 'The index is on main.') }) } }, ['ids']],
       ['an ask with no word of its own', { long: { needs: [{ ask, words: ['mongo'] }] } }, ['asks']],
       ["an ask with another need's word", { id: 'long-train-7', long: { needs: [QUEUE, { ...COVER, words: ['cover photo', 'QUEUE'] }] } }, ['asks']],
       ["an ask past the dial's line", { json: { ask: `${ask} ${'So '.repeat(40)}` }, long: { needs: [{ ...QUEUE, ask: `${ask} ${'So '.repeat(40)}` }] } }, ['line']],
