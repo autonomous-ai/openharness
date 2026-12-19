@@ -249,6 +249,7 @@ export async function listProcesses(
     return { pid: row.pid, ppid: row.parentPid, executable: row.executable, args: row.args,
       ...(row.commandPath !== undefined ? { commandPath: row.commandPath } : {}),
       ...(row.tty !== undefined ? { tty: row.tty } : {}),
+      ...(row.other ? { other: true as const } : {}),
       ...(started !== undefined ? { started } : {}),
       ...(windowsStartTime(row.startMarker) !== null ? { startMarker: row.startMarker } : {}),
       ...(row.nativeArgv ? { nativeArgv: row.nativeArgv } : {}),

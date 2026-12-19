@@ -37,6 +37,8 @@ export interface ProcessRow extends ProcessIdentity {
   /** The terminal it runs on as `ps` names it (`ttys004`), null for none: only where the read gives it
    *  (macProcessRows.ts). */
   tty?: string | null
+  /** Another account's process, whose command line was not read: only where the read says it (macProcessRows.ts). */
+  other?: true
   /** Kernel argv boundaries, when available. Native control must not parse prompt text as flags. */
   nativeArgv?: readonly string[]
   /** Ephemeral evidence only; never persisted or sent to another machine. */

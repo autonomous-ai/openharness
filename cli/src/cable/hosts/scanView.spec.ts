@@ -36,6 +36,12 @@ describe('a look of the open scan', () => {
     expect(r.asked).toHaveLength(3)
   })
 
+  it('takes no word of an engine from another account\'s process, whose files it could not list', async () => {
+    const r = rig([[row({ pid: 5 }), row({ pid: 7, executable: 'codex', args: 'codex', other: true })]])
+    expect(await r.view().openFilesOf(['codex'])).toEqual(new Map())
+    expect(r.asked).toEqual([])
+  })
+
   it('asks for the open files when the list could not be read', async () => {
     const r = rig([[]])
     expect(await r.view().openFilesOf(['codex'])).toEqual(new Map([[7, ['/r']]]))

@@ -59,7 +59,7 @@ function setup(over: Partial<ObservedDeps> = {}) {
   // The machine's processes: every pid below 1000 runs, as `g<pid>`, but one `gens` says is gone (null) or another.
   const procs = vi.fn(async (): Promise<PlaceRow[]> => Array.from({ length: 1000 }, (_, pid) => pid)
     .filter((pid) => gens.get(pid) !== null).map((pid) => proc(pid, gens.get(pid) ?? `g${pid}`)))
-  const alive = vi.fn((_pid: number) => true)
+  const alive = vi.fn((pid: number) => gens.get(pid) !== null)
   const open = new Map<string, 'terminal' | 'app' | 'harness' | 'maybe'>()
   // An owner's record path is its session id unless one is given, and it runs on no terminal unless one is given.
   const owners = new Map<string, { pid: number; engine: string; record?: string; tty?: string | null }>()
@@ -390,12 +390,37 @@ describe('ObservedSource removal', () => {
     expect(src.list()).toHaveLength(0)
   })
 
+  it('reads the process table once a minute while every process it lists runs, and at once when one is gone', async () => {
+    const { src, clock, gens, procs, ev } = setup()
+    src.ingest(ev('session-start'))
+    src.ingest(ev('session-start', { sessionId: 's2', callerPid: 200 }))
+    for (const reads of [1, 1, 2, 2, 3]) {
+      await src.tick()
+      expect(procs).toHaveBeenCalledTimes(reads)
+      clock.t += 30_000
+    }
+    await src.tick()
+    // Heard of since: its process's generation is not known yet.
+    src.ingest(ev('session-start', { sessionId: 's3', callerPid: 300 }))
+    await src.tick()
+    expect(procs).toHaveBeenCalledTimes(4)
+    gens.set(200, null)
+    await src.tick()
+    expect(procs).toHaveBeenCalledTimes(5)
+    expect(src.list().map((agent) => agent.sessionId)).toEqual(['s1', 's3'])
+  })
+
   it('removes a session whose pid generation changed', async () => {
-    const { src, gens, ev } = setup()
+    const { src, clock, gens, ev } = setup()
     src.ingest(ev('session-start'))
     // The first look notes its process's generation.
     await src.tick()
     gens.set(100, 'reused')
+    // A process runs by that pid, so only a look that reads the table sees it is another: one a minute does.
+    clock.t += 30_000
+    await src.tick()
+    expect(src.list()).toHaveLength(1)
+    clock.t += 30_000
     await src.tick()
     expect(src.list()).toHaveLength(0)
   })
@@ -435,7 +460,7 @@ describe('ObservedSource removal', () => {
     await src.tick()
     src.ingest(ev('session-start', { callerPid: 200 }))
     await src.tick()
-    gens.set(200, 'reused')
+    gens.set(200, null)
     await src.tick()
     expect(src.list()).toHaveLength(0)
   })
@@ -578,7 +603,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     const turnOpen = vi.fn(async (_engine: 'claude' | 'codex', _path: string): Promise<boolean | TurnUnread> => true)
     const stopped = vi.fn((_agent: HostAgent) => {})
     const stopClosed = vi.fn((_agentId: string, _why: 'place' | 'kept') => {})
-    const t = setup({ processes, turnOpen, stopped, stopClosed, ...deps })
+    const t = setup({ processes, turnOpen, stopped, stopClosed, alive: (pid) => rows.has(pid), ...deps })
     const hook = (event: ObservedHookEvent['event'], more: Partial<ObservedHookEvent> = {}): void => {
       t.src.ingest(t.ev(event, { engine, ...(transcript ? { transcriptPath: TRANSCRIPT } : {}), ...more }))
     }

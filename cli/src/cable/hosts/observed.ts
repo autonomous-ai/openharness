@@ -41,6 +41,9 @@ export { detectHost, hostDisplayName } from './hostDetect.js'
 
 const NAMESPACE = '6f1d0c3e-5b7a-4c92-8e41-3a9d7b2f60c8'
 const MAX_SESSIONS = 50
+/** How long a look's process table stands for the next while every process judged runs: just under a minute, as looks come
+ *  every 30 s and with each open scan, once a minute. */
+const TABLE_FRESH_MS = 59_000
 const END_DELAY_MS = 10_000
 const NO_GENERATION_TTL_MS = 12 * 60 * 60 * 1000
 /** The dial's card is small; keep what it can show. */
@@ -549,6 +552,8 @@ interface Stop {
 export class ObservedSource implements HostSource {
   readonly id = 'observed'
   private readonly entries = new Map<string, Entry>()
+  /** When `tick` last read the machine's processes. */
+  private tableAt = -Infinity
   /** The agents that died mid-turn, unlisted, by agent id, oldest first: kept until their place closes or a session
    *  starts under it, at most STOPS_KEPT (#5545). */
   private readonly stops = new Map<string, Stop>()
@@ -2893,7 +2898,7 @@ export class ObservedSource implements HostSource {
    *  herdr leaves its app once either the TUI or the multiplexer's client exited: a detach, or a re-attach in another
    *  app, is seen, not left on the app's page with a dead tty. A Claude Code or Codex whose process died mid-turn while the
    *  place it ran in lives is told as stopped and kept unlisted (#5545), and each stop kept is watched for its place's
-   *  end. Called every 30 s by the owner. */
+   *  end. Called every 30 s by the owner, and as each open scan begins, whose process list it shares. */
   async tick(): Promise<void> {
     for (const [id, stop] of this.stops) if (stop.forgotten) this.stops.delete(id)
     if (!this.entries.size && !this.stops.size) return
@@ -2902,6 +2907,12 @@ export class ObservedSource implements HostSource {
     // did not see.
     const judged = [...this.entries].map(([id, e]) =>
       [id, e, e.pid, e.outer, [...(e.outer?.pid !== undefined ? [{ pid: e.outer.pid }] : []), ...(e.servedClients ?? [])]] as const)
+    // At idle every process judged still runs, and all a table would add is that one of them is another by now, its pid
+    // reused: every other look reads it for that, and any look that misses a process (45 ms a `ps`, #5683).
+    const settled = !this.stops.size && judged.every(([, e, pid, , clients]) => e.generation !== undefined && e.endAt === undefined
+      && this.deps.alive(pid) && clients.every((client) => this.deps.alive(client.pid)))
+    if (settled && this.deps.now() - this.tableAt < TABLE_FRESH_MS) return
+    this.tableAt = this.deps.now()
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
     const table = new Map((await this.deps.processes()).map((p) => [p.pid, p]))

@@ -10,7 +10,7 @@ export interface ScanViewDeps {
 }
 
 const names = (row: RunningProcess, command: string): boolean =>
-  [row.executable, row.commandPath, row.args].some((text) => text?.toLowerCase().includes(command))
+  !row.other && [row.executable, row.commandPath, row.args].some((text) => text?.toLowerCase().includes(command))
 
 /** Each look's view and its terminals, for one `OpenSessions`. [listed] is told each process list a look reads: the dialog
  *  look takes its candidates from it, so it runs no `ps` listing of its own (#5624). */

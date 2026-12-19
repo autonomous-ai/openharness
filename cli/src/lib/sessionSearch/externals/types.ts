@@ -81,6 +81,8 @@ export interface RunningProcess {
   args: string
   /** Its terminal as `ps` names it (`ttys004`), null for none: only where the list's read gives it (lib/macProcessRows.ts). */
   tty?: string | null
+  /** Another account's, where the list's read says so: its name alone is known, and its files are not this account's to list. */
+  other?: true
   /**
    * When it started, epoch ms, when known: to the second from `ps` lstart, to the millisecond from a Windows FILETIME.
    * A record or lock older than the process named in it was left by another process that once had the same pid.

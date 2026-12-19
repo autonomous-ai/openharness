@@ -4757,6 +4757,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // An engine that runs again in the shell a stop left (#5545) is told by no card, only by the view, which is read for
       // the lists of a dial here: its row posted elsewhere would stay (#5683).
       if (posting && needs.stoppedKeys().length > 0) void refresh()
+      // Asked at one time, the two share one process list.
+      void partEnd('observed', () => observed.tick())
       return scanOpen(observed)
     })
     // With what it waits for already: the lane may have asked herdr a moment before the dial came.

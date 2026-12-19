@@ -115,7 +115,10 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    core's. So a look reads this computer once:
    - on macOS the process list gives each terminal too, so none is asked one by one, and reads command lines and whole
      paths of this account's processes alone (`lib/macProcessRows.ts`, `cable/hosts/scanView.ts`, `dialogLook.ts`);
-   - `lsof` runs only while a process names the engine whose files it lists;
+   - `lsof` runs only while a process of this account names the engine whose files it lists;
+   - the half-minute look at the listed agents reads the process list once a minute, with the scan, while each one's
+     process runs, and at once when one is gone. An agent whose pid went to another process may so stay listed for up to
+     a minute, where it was half of one;
    - every engine's reader shares one read of PATH, off the loop (`ownershipOf`, `externals/support.ts`).
    Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.
 3. **Posting.** At each change of its rows (`needsChanged`), B posts each dial host its own rows which that host has

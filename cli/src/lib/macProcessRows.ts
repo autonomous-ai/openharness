@@ -131,7 +131,7 @@ export function macProcessRows(deps: MacProcessRowsDeps = system): () => Promise
       if (path) next.set(row.pid, { startMarker: row.startMarker, executable: row.executable, args: row.args, path })
       const tty = await terminal(devices.get(row.pid)!)
       const named = above.has(row) && path?.startMarker === row.startMarker ? { ...row, executable: path.comm, args: path.comm } : withCommandPath(row, path)
-      return { ...named, ...(tty !== undefined ? { tty } : {}) }
+      return { ...named, ...(mine.has(row.pid) ? {} : { other: true as const }), ...(tty !== undefined ? { tty } : {}) }
     }))
     known = next
     return whole

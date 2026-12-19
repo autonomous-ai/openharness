@@ -48,7 +48,7 @@ describe('the process table the devices read on macOS', () => {
     expect(rows).toEqual([
       { pid: 10, parentPid: 9, executable: 'claude', startMarker: START, args: 'claude --resume x', tty: 'ttys004' },
       { pid: 11, parentPid: 1, executable: '/opt/homebrew/Ce', commandPath: node, startMarker: START, args: `${node} server.js`, tty: 'ttys123' },
-      { pid: 12, parentPid: 1, executable: 'syslogd', startMarker: START, args: 'syslogd', tty: null },
+      { pid: 12, parentPid: 1, executable: 'syslogd', startMarker: START, args: 'syslogd', other: true, tty: null },
     ])
     expect(await read()).toEqual(rows)
     expect(asked).toEqual([...TABLE, ...TABLE])
@@ -135,7 +135,7 @@ describe('the process table the devices read on macOS', () => {
     const theirs = new Map(daemons.map((row) => [row.pid, row]))
     const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker)
     expect(both.length).toBeGreaterThan(20)
-    for (const { tty: _tty, ...row } of both) {
+    for (const { tty: _tty, other: _other, ...row } of both) {
       const said = theirs.get(row.pid)!
       // A title may change between the two reads.
       if (own.has(row.pid) && row.args === said.args) expect(row).toEqual(said)
