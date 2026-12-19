@@ -243,6 +243,20 @@ describe('the file of the Needs you rows\' first times (#5735)', () => {
     expect(needsFile.opened('u:a2', 'Run it?', T)).toBe(T)
   })
 
+  // A clock set back, or a file from another computer: a time to come would never age past the 7 days, and would be kept
+  // for good.
+  it('an entry of a time still to come is dropped at the start, one of now is kept', () => {
+    const file = aFile()
+    writeFileSync(file, fileOf([entry('u:a1', 'Run it?', T), entry('u:a2', 'Run it?', T + 1)]))
+    const { needsFile, logs, write } = start(file)
+    expect(logs).toEqual([])
+    needsFile.opened('u:a3', 'Run it?', T)
+    write()
+    expect(rowsIn(file)).toEqual([entry('u:a1', 'Run it?', T), entry('u:a3', 'Run it?', T)])
+    expect(needsFile.opened('u:a1', 'Run it?', T)).toBe(T)
+    expect(needsFile.opened('u:a2', 'Run it?', T)).toBe(T)
+  })
+
   // Not after the process's start: a slow start must not lose good times. Before a dial's attach read this computer's
   // agents, nothing could have come back.
   it('an entry whose row is not back 2 minutes after the agents are known goes; until they are known, it waits', () => {
