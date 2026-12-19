@@ -472,11 +472,13 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   time. The row's next look compares the size, so a lost event costs one look. Never `agents_watch`: it takes 8 agents a
   connection and 64 a computer, shared with `harness wait`, and makes the core read each pane every 1.5 s.
 - **Red:** a stop appended calls `onStop` once, with two events · an old stop already in the file at the start is told
-  only if its reset is ahead · a row whose `transcriptPath` changed is watched at the new path and no more at the old ·
-  a grid or API-connection row (`gridLaunchRecord`), another engine and a cloud agent are never opened; a guest's row is
-  told with `stop: null` · a compacted, replaced or shrunk file is read from its end · 200 rows that do not change read
+  only if its reset is ahead; old is from before the path was first followed, so a new agent refused on its first prompt
+  is told · a row whose `transcriptPath` changed is watched at the new path and no more at the old ·
+  a grid, API-connection or OpenRouter row (`row.grid`, `row.gateway`), another engine and a cloud agent are never opened;
+  a guest's row is told with `stop: null` · a compacted, replaced or shrunk file is read from its end · 200 rows that do not change read
   no file · a watch that errors (its folder deleted, no more watches to be had) is closed with one log line, and the
-  row's looks go on · `close` leaves no watch and no timer.
+  row's looks go on · a disk that doesn't answer is given up, and the next agent has its turn · `close` leaves no watch
+  and no timer.
 - **Depends on:** 2.5. **Effort:** xhigh (concurrency).
 
 ### Task 2.7: Cooldowns and the next account (pure)
