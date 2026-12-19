@@ -216,18 +216,9 @@ class AccountsController extends ChangeNotifier {
         ),
       );
     }
-    if (said.containsKey('newAgentsHome')) {
-      final home = said['newAgentsHome'];
-      if (home is! String?) return null;
-      return (folder: home, held: null);
-    }
-    // One that can't say the folder answers its whole list, System default first.
-    final accounts = said['accounts'];
-    if (accounts is! List || accounts.isEmpty) return null;
-    final standard = accounts.first;
-    return standard is Map && standard['id'] == id
-        ? (folder: null, held: null)
-        : (folder: null, held: updateLine(_nameOf(machineId)));
+    if (!said.containsKey('newAgentsHome')) return null;
+    final home = said['newAgentsHome'];
+    return home is String? ? (folder: home, held: null) : null;
   }
 
   /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.

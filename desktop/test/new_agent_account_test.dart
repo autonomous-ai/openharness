@@ -55,9 +55,6 @@ class _Daemon extends WsConn {
   /// The accounts whose folder is gone.
   final gone = <String>{};
 
-  /// A Harness that has accounts, and was made before a start asked for its folder: the question is a plain list to it.
-  bool older = false;
-
   /// What its profile lists have. The first is the default.
   final profiles = <String, List<_Json>>{
     'claude': [
@@ -124,7 +121,7 @@ class _Daemon extends WsConn {
     asked.add((type, {...payload}));
     if (answers[type] case final answer?) return answer();
     switch (type) {
-      case 'accounts_list' when payload['newAgents'] == true && !older:
+      case 'accounts_list' when payload['newAgents'] == true:
         return {
           'engines': [
             for (final MapEntry(key: engine, value: id) in inUse.entries)
@@ -429,10 +426,10 @@ void main() {
         },
       ),
       (
-        'has an empty list',
+        'says no folder',
         () async => {
           'engines': [
-            {'engine': 'claude', 'newAgents': 'work', 'accounts': <Object?>[]},
+            {'engine': 'claude', 'newAgents': 'work'},
           ],
         },
       ),
@@ -496,17 +493,6 @@ void main() {
         },
       );
     }
-
-    test("on a Harness that can't say a folder starts on System default, and is held for another", () async {
-      f.daemon.older = true;
-      expect(await f.create('claude'), 'Update Harness on Studio.');
-      f.startedNothing();
-      f.daemon.inUse['claude'] = 'default';
-      f.daemon.asked.clear();
-      expect(await f.create('claude'), isNull);
-      expect(f.daemon.asks, ['accounts_list', 'agent_create']);
-      expect(f.daemon.created.keys, isNot(contains('claudeHome')));
-    });
 
     test(
       'whose new project takes another name keeps the folder of its first try',

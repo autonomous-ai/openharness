@@ -72,7 +72,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `Remove…`: `IN_USE`; `SIGN_OUT_FAILED` | `<A> is in use by <agent> and 2 more.`; `<A> is still signed in, so it stays. Try again.` |
   | `Use a folder…`: `NOT_FOUND`; `INVALID_PATH`; `NOT_ANSWERING` | `That isn't a folder.`; `Harness can't use that folder.`; `Couldn't reach that folder. Try again.` |
   | `TOO_MANY` | `Claude Code has 32 accounts already.` |
-  | A new agent is held: the folder is gone; no answer; an older Harness there | `<A>'s folder is gone. Choose another account.`; `Couldn't read the accounts on Mac Studio. Try again.`; `Update Harness on Mac Studio.` |
+  | A new agent is held: the folder is gone; no answer | `<A>'s folder is gone. Choose another account.`; `Couldn't read the accounts on Mac Studio. Try again.` |
   | The phone's Accounts page | `Add, sign in or remove on a computer.` |
   | The sign-in panel, beyond the spec's sketch | `Opening the sign-in page…`; `Finishing…`; `Could not open the browser. Copy the link.`; for `Sign in again`, the title `Sign in to <A> · Mac Studio` |
   | It failed, with `Try again` · `Close` | What the engine's refusal says today (`detail`); `Claude Code isn't installed on Mac Studio.`; `Harness can't start Claude Code on Mac Studio.`; `Couldn't reach <A>'s folder. Try again.`; `Couldn't read your shell's setup. Try again.`, with `on Mac Studio` for another computer; `The sign-in ended on Mac Studio.`; `Too many sign-ins. Wait a minute.`; `Mac Studio isn't reachable.`; `Update Harness on Mac Studio.` |
