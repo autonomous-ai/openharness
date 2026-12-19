@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -214,6 +214,85 @@ describe('a file beside the transcript', () => {
       expect(tree(into)).toEqual({ 'one.jsonl': 'talk 1\n', subagent: ours })
     })
   })
+})
+
+// A large one takes seconds to copy, and an engine there can write meanwhile.
+describe('a file that changed since it was checked', () => {
+  const [ours, beginning] = ['talk 1\ntalk 2\n', 'talk 1\nmode a\n']
+  const old = new Date(2026, 11, 19)
+  /** [change] comes to [path] there once the half file [at] is begun. */
+  const meanwhile = (change: (path: string) => void, path: string, at = basename(path)): void => {
+    parts.first = (name) => { if (name === at) change(join(into, path)) }
+  }
+  beforeEach(() => {
+    put(home, TRANSCRIPT, ours)
+    put(home, 'results/1.txt', 'a result')
+    put(into, TRANSCRIPT, beginning)
+    utimesSync(join(into, TRANSCRIPT), old, old)
+  })
+
+  it.each<[string, string, (path: string) => void, string]>([
+    ['a turn came', 'one.jsonl', (path) => appendFileSync(path, 'talk other\n'), `${beginning}talk other\n`],
+    ['a turn came as the files beside it were copied', '1.txt', (path) => appendFileSync(path, 'talk other\n'), `${beginning}talk other\n`],
+    // Some disks keep the time to two seconds.
+    ['a turn came at the time of the last', 'one.jsonl', (path) => {
+      appendFileSync(path, 'talk other\n')
+      utimesSync(path, old, old)
+    }, `${beginning}talk other\n`],
+    ['it was written anew, as long as before', 'one.jsonl', (path) => writeFileSync(path, 'talk 1\ntalk b\n'), 'talk 1\ntalk b\n'],
+    ['another took its place, as long and as old', 'one.jsonl', (path) => {
+      writeFileSync(`${path}.new`, 'talk 1\ntalk c\n')
+      utimesSync(`${path}.new`, old, old)
+      renameSync(`${path}.new`, path)
+    }, 'talk 1\ntalk c\n'],
+  ])('is not replaced when it is the transcript: %s', async (_, at, change, there) => {
+    meanwhile(change, TRANSCRIPT, at)
+    expect(await copySession(session(file('results/1.txt')))).toEqual({ ok: false, why: 'other_copy' })
+    expect(tree(into)).toEqual({ 'one.jsonl': there, '1.txt': 'a result' })
+    expect(logged).toEqual([expect.stringMatching(/^\[accounts\] session not copied \(OTHER_COPY\) · \d+ ms$/)])
+  })
+
+  it('is not replaced when it is a transcript that was not there, and the next copy judges it anew', async () => {
+    rmSync(join(into, TRANSCRIPT))
+    meanwhile((path) => writeFileSync(path, beginning), TRANSCRIPT)
+    expect(await copySession(session())).toEqual({ ok: false, why: 'other_copy' })
+    expect(tree(into)).toEqual({ 'one.jsonl': beginning })
+    parts.first = () => undefined
+    expect(await copySession(session())).toMatchObject({ ok: true })
+    expect(tree(into)).toEqual({ 'one.jsonl': ours })
+  })
+
+  it.skipIf(!canLinkFiles)('is not replaced when it is where a link there leads', async () => {
+    renameSync(join(into, TRANSCRIPT), join(root, 'elsewhere.jsonl'))
+    symlinkSync(join(root, 'elsewhere.jsonl'), join(into, TRANSCRIPT))
+    meanwhile((path) => appendFileSync(path, 'talk other\n'), TRANSCRIPT)
+    expect(await copySession(session())).toEqual({ ok: false, why: 'other_copy' })
+    expect(readFileSync(join(into, TRANSCRIPT), 'utf8')).toBe(`${beginning}talk other\n`)
+  })
+
+  it.each<[string, Partial<SessionFile>]>([['a fork\'s parent', { upTo: 14 }], ['a subagent\'s', { kept: true }], ['one it begins in', { upTo: 14, after: true }]])(
+    'is not replaced when it is %s', async (_, over) => {
+      put(home, 'parent', ours)
+      put(into, 'parent', 'talk 1\n')
+      meanwhile((path) => appendFileSync(path, 'talk other\n'), 'parent')
+      expect(await copySession(session(file('parent', over)))).toEqual({ ok: false, why: 'other_copy' })
+      expect(tree(into).parent).toBe('talk 1\ntalk other\n')
+    })
+
+  it('is replaced when it is another file beside the transcript, whatever it holds', async () => {
+    meanwhile((path) => writeFileSync(path, 'theirs'), 'results/1.txt')
+    mkdirSync(join(into, 'results'))
+    expect(await copySession(session(file('results/1.txt')))).toMatchObject({ ok: true })
+    expect(tree(into)).toEqual({ 'one.jsonl': ours, '1.txt': 'a result' })
+  })
+
+  it.each([['to nothing', TRANSCRIPT, 0], ['to a part of it', TRANSCRIPT, 7], ['to a part of it, beside the transcript', 'results/1.txt', 3]])(
+    'is not copied when ours was cut %s', async (_, path, left) => {
+      put(into, 'results/1.txt', 'old')
+      parts.first = (name) => { if (name === basename(path)) truncateSync(join(home, path), left) }
+      expect(await copySession(session(file('results/1.txt')))).toEqual({ ok: false, why: 'failed' })
+      expect(tree(into)).toEqual({ 'one.jsonl': beginning, '1.txt': path === TRANSCRIPT ? 'a result' : 'old' })
+    })
 })
 
 // Claude Code removes the file of a task that is done: one that came back would be done again.
