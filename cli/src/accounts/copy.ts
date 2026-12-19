@@ -1,6 +1,6 @@
 /**
  * A session's files, copied into the folder of the account it goes on under (docs/plans/2026-12-18-account-switch-design.md,
- * "The switch"). Which files those are is each engine's own part's to say: claudeFiles.ts.
+ * "The switch"). Which files those are is each engine's own part's to say: claudeFiles.ts, codexFiles.ts.
  *
  * Nothing is written before everything that is there already was checked, and the transcript comes last. So a copy that ends
  * in the middle, or a process that does, leaves the transcript that was there, or none, with some of the files beside it
@@ -15,8 +15,9 @@ import { answeredAt, leadsTo } from './answered.js'
 import { COPIES_AT_ONCE, copyFile, linesFrom, removePart, sameFor } from './files.js'
 
 /** `from`, `to`: with no link on their way (`leadsTo`, answered.ts). `upTo`: one already there stays when its first [upTo]
- *  bytes are ours, as a fork's parent is read no further. */
-export interface SessionFile { from: string; to: string; upTo?: number }
+ *  bytes are ours, as a fork's parent is read no further. `kept`: one already there stays when it has all of ours, or a line of
+ *  talk that ours has not, as a subagent's, which another conversation there can have gone on with. */
+export interface SessionFile { from: string; to: string; upTo?: number; kept?: true }
 
 /** `isTalk`: whether a line of a transcript is of the conversation, not what the engine keeps beside it. */
 export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; isTalk(line: string): boolean }
@@ -48,7 +49,7 @@ export async function copySession({ transcript, others, isTalk }: SessionFiles):
   try {
     const ours = await look(transcript, isTalk)
     const beside: (SessionFile & Looked)[] = []
-    for (const file of others) beside.push({ ...file, ...await look(file, file.upTo === undefined ? undefined : isTalk) })
+    for (const file of others) beside.push({ ...file, ...await look(file, file.upTo === undefined && !file.kept ? undefined : isTalk) })
     const files = beside.filter(({ stays }) => !stays)
     const folders = new Set([...ours.stays ? [] : [transcript], ...files].map(({ to }) => dirname(to)))
     for (const folder of folders) await answeredAt(folder, () => mkdir(folder, { recursive: true, mode: 0o700 }))
@@ -78,7 +79,7 @@ interface Looked { size: number; stays: boolean }
 
 /** Whether [file] is to be copied. Rejects when it can't be, and when the one there has a line that [isTalk], given for a
  *  transcript, and ours has not. */
-async function look({ from, to, upTo = Infinity }: SessionFile, isTalk?: SessionFiles['isTalk']): Promise<Looked> {
+async function look({ from, to, upTo = Infinity, kept }: SessionFile, isTalk?: SessionFiles['isTalk']): Promise<Looked> {
   const source = await answeredAt(from, () => lstat(from))
   // A link's target can be anything, a login too.
   if (!source.isFile()) throw failure('NOT_A_FILE')
@@ -90,9 +91,13 @@ async function look({ from, to, upTo = Infinity }: SessionFile, isTalk?: Session
   // The same file, where the person has both accounts' conversations in one folder: the engine still writes in it.
   if (await realOf(from) === await realOf(at)) return { size, stays: true }
   const same = await sameFor(from, at)
-  if (same >= upTo || same === size && same === there.size) return { size, stays: true }
+  if (same >= upTo || same === size && (kept || same === there.size)) return { size, stays: true }
   // A line too long to read counts as talk.
-  if (isTalk) for await (const line of linesFrom(at, same)) if (line === null || isTalk(line)) throw failure(OTHER_COPY)
+  if (isTalk) for await (const line of linesFrom(at, same)) {
+    if (line !== null && !isTalk(line)) continue
+    if (kept) return { size, stays: true }
+    throw failure(OTHER_COPY)
+  }
   return { size, stays: false }
 }
 
