@@ -34,6 +34,7 @@ void main() {
       SettingsSection.shortcuts,
       // What agents may do is the account's, under Experimental (owner, 2026-10-12).
       if (!kIsWeb) SettingsSection.connectors,
+      if (!kIsWeb) SettingsSection.accounts,
       // Usage carries no gate of its own: it reads only this machine's own
       // files, and it reads nothing at all until a provider is switched on, so
       // there is nothing here for a shipped build to hide.
@@ -61,7 +62,11 @@ void main() {
         if (kIsWeb) SettingsSection.privacy,
         SettingsSection.shortcuts,
       ],
-      [if (!kIsWeb) SettingsSection.connectors, SettingsSection.usage],
+      [
+        if (!kIsWeb) SettingsSection.connectors,
+        if (!kIsWeb) SettingsSection.accounts,
+        SettingsSection.usage,
+      ],
       [SettingsSection.tabInvites, SettingsSection.experimental],
       [SettingsSection.about, SettingsSection.debug],
     ]);
@@ -85,6 +90,14 @@ void main() {
     // A row with no keywords is found by its label alone.
     expect(SettingsSection.notifications.matches('notif'), isTrue);
     expect(SettingsSection.notifications.matches('customize'), isFalse);
+  });
+
+  test('Accounts is found by its engines and by what it shows', () {
+    for (final query in ['account', 'claude', 'codex', 'limit', 'sign in']) {
+      expect(SettingsSection.accounts.matches(query), isTrue, reason: query);
+    }
+    // Usage is a section of its own, and typing its name opens that one.
+    expect(SettingsSection.accounts.matches('usage'), isFalse);
   });
 
   test('nothing in Settings is a thing that lives elsewhere', () {
