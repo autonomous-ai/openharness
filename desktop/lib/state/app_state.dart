@@ -363,6 +363,9 @@ class AgentCreationAttempt {
   final Duration? holdWait;
   String _id;
   String? _machineId, _targetId;
+
+  /// The name of the tab of its own that it still has to get, once its account is known: one that is held leaves none.
+  String? _ownTab;
   Map<String, dynamic>? _choices;
   PaneSplitRequest? _split;
   HarnessPlacement? _placement;
@@ -15517,7 +15520,7 @@ class AppNotifier extends ChangeNotifier {
     if (creation._finished) return Future.value(creation._outcome);
     if (creation._inFlight case final inFlight?) return inFlight;
     if (creation._choices == null) {
-      var targetId = split?.swarmId ?? swarmId ?? activeSwarmId;
+      final targetId = split?.swarmId ?? swarmId ?? activeSwarmId;
       // A harness gets a tab of its own, named after it: its viewer is the
       // product and needs the width, and the two tiles read as one workspace
       // rather than two more tiles in whatever tab was open. A New Tab
@@ -15529,13 +15532,7 @@ class AppNotifier extends ChangeNotifier {
           placement == null &&
           split == null &&
           (swarmId == null || swarmId == activeSwarmId)) {
-        final label = engineIdentity(dsh).label;
-        if (activeSwarm.isEmptyStarter) {
-          renameSwarm(activeSwarmId, label);
-        } else {
-          newSwarm(name: label);
-        }
-        targetId = activeSwarmId;
+        creation._ownTab = engineIdentity(dsh).label;
       }
       creation._choices = choices;
       creation._projectFolder = projectFolder;
@@ -15797,7 +15794,7 @@ class AppNotifier extends ChangeNotifier {
     // A status check must remain possible even if the destination closed or a
     // capability probe changed while the first create was already in flight.
     if (!creation.awaitingConfirmation) {
-      final placementError = creation.background
+      final placementError = creation.background || creation._ownTab != null
           ? null
           : _creationPlacementError(targetId, split, placement: placement);
       if (placementError != null) return placementError;
@@ -15849,7 +15846,7 @@ class AppNotifier extends ChangeNotifier {
     if (!creation.awaitingConfirmation && creation._onAccountInUse) {
       final engine = choices['engine'] as String;
       final held = await _askAccountInUse(creation, machineId, engine);
-      final moved = creation.background
+      final moved = creation.background || creation._ownTab != null
           ? null
           : _creationPlacementError(targetId, split, placement: placement);
       if (moved != null) return creation._complete(moved);
@@ -15862,6 +15859,16 @@ class AppNotifier extends ChangeNotifier {
       if (creation._accountInUse?.folder case final folder?) {
         launchChoices = {...choices, '${engine}Home': folder};
       }
+    }
+    if (creation._ownTab case final label?) {
+      final starter = swarms.where((tab) => tab.id == targetId).firstOrNull;
+      if (starter != null && starter.isEmptyStarter) {
+        renameSwarm(targetId, label);
+      } else {
+        newSwarm(name: label);
+        targetId = creation._targetId = activeSwarmId;
+      }
+      creation._ownTab = null;
     }
     // A repository is cloned by the machine's own daemon, this computer's
     // included, while its tile shows the clone (#5664).

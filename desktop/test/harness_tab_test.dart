@@ -72,9 +72,9 @@ void main() {
         folder: '/w',
         dsh: 'autonomous/autonomous-circuit',
       );
+      await pumpEventQueue();
       expect(app.swarms, hasLength(1), reason: 'the start page is reused');
       expect(app.activeSwarm.name, 'Autonomous Circuit');
-      await pumpEventQueue();
       expect(connection.calls.single.type, 'agent_create');
       expect(
         connection.calls.single.payload['dsh'],
@@ -104,10 +104,10 @@ void main() {
       // What the dialog passes when no tab was chosen: the current one.
       swarmId: app.activeSwarmId,
     );
+    await pumpEventQueue();
     expect(app.swarms, hasLength(2));
     expect(app.activeSwarm, isNot(same(busy)));
     expect(app.activeSwarm.name, 'Autonomous Workshop');
-    await pumpEventQueue();
     connection.calls.single.created('w1');
     expect(await create, isNull);
     expect(app.activeSwarm.panes.single.agentId, 'w1');
