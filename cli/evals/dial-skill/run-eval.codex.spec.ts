@@ -1149,6 +1149,7 @@ describe.concurrent('the caps', () => {
     judge(b, { limited: "You've hit your weekly limit · resets Dec 22 at 6pm (Asia/Saigon)" })
     const { code, err } = await b.run(onLogin(b, cases('board-unplugged', 'rate-limit-unknown')))
     expect([code, err]).toEqual([3, expect.stringContaining('account limit reached')])
+    expect(err).toContain('the Claude account limit is reached (resets Dec 22 at 6pm (Asia/Saigon))')
     expect([ranCases(b), b.rows('errors.jsonl')]).toEqual([['board-unplugged'], [expect.objectContaining({ failure_class: 'account_limited', model: MODEL })]])
   }))
 
