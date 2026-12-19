@@ -459,6 +459,21 @@ describe('RemoteNotices rows', () => {
     expect(again()).toBe(1)
   })
 
+  // Sent before its need ended and late on its way: that computer's close, or its post of every row, comes after it.
+  it('rings a row a sync\'s answer said is gone no second time at a late copy of its post, until that machine closed it', () => {
+    const { remote, rowChanges } = desk()
+    const again = () => {
+      remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+      return rowChanges.at(-1)!.rang.length
+    }
+    expect(again()).toBe(1)
+    remote.synced(M1, { post: rowPost(M1, [], { restored: true }), gone: [], goneRows: ['s00000001'] }, 1)
+    expect(remote.remoteRows()).toEqual([])
+    expect(again()).toBe(0)
+    remote.post(M1, rowPost(M1, [], { all: true }))
+    expect(again()).toBe(1)
+  })
+
   // Its computer sounds it once its quota row went with no answer to say that one rang.
   it('never rings a menu in the place of a quota row that rang, held still or closed', () => {
     const menu = rowCard('q00000001', { kind: 'menu', line: 'Usage limit', act: 'm', opts: OPTS, pick: true, replaces: 'u00000001' })
