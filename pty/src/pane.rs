@@ -524,13 +524,16 @@ impl Pane {
         started
     }
 
-    /// The start of the next child takes too long: the pane is again its last child's.
+    /// The start of the next child failed, or takes too long (`why`): the pane is again its last
+    /// child's, and `start` ends the next one should it come. One that came as the wait for it ended is
+    /// the pane's already, and has started.
     pub fn give_up(&self, last: Last, why: io::Error) -> io::Result<()> {
         let mut current = lock(&self.attachment);
-        // Not once it has started after all.
-        if current.generation == last.0.generation && current.pid.is_none() {
-            *current = last.0;
+        // `start` put it there, under this lock: a next child that is not started yet has no pid.
+        if current.pid.is_some() && !Arc::ptr_eq(&current.life, &last.0.life) {
+            return Ok(());
         }
+        *current = last.0;
         Err(why)
     }
 
@@ -1924,9 +1927,8 @@ mod tests {
         let last = prepared.last();
         assert!(pane.give_up(last, late()).is_err());
         assert_eq!(pane.exit_status(), ended);
-        let mut nothing = sh("");
-        nothing.command = vec!["/nowhere/at/all".into()];
-        let prepared = pane.prepare(nothing).unwrap();
+        // An argument no process can be given.
+        let prepared = pane.prepare(sh("a\0b")).unwrap();
         let last = prepared.last();
         assert!(pane.start(prepared).is_err());
         assert!(pane.give_up(last, late()).is_err());

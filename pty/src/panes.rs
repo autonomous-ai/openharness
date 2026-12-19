@@ -62,7 +62,8 @@ const RESPAWN_GRACE: Duration = Duration::from_secs(2);
 /// cold start of seconds (cli/src/lib/ptyHost/client.ts `COLD_START_MS`); one past this never comes.
 const START_LIMIT: Duration = Duration::from_secs(30);
 
-/// How long `respawn` waits for what follows the pane's last child to have started.
+/// How long `respawn` waits for what follows the pane's last child to have started. The daemon gives
+/// the whole respawn 15 s (cli/src/lib/ptyHost/client.ts `PANE_START_TIMEOUT_MS`), then reads no reply.
 const START_WAIT: Duration = Duration::from_secs(10);
 
 /// What a native launch's start command carries (cli/src/lib/nativePaneHold.ts
@@ -473,7 +474,7 @@ impl Panes {
                 let _ = done.send(f());
             })?;
         result.recv_timeout(self.start_limit).unwrap_or_else(|_| {
-            log::error!("pane {id}: its process did not start");
+            log::error!("pane {id}: its process did not start in time");
             Err(std::io::Error::other("the process did not start in time"))
         })
     }
