@@ -75,6 +75,8 @@ let restarts: Parameters<SwitchDeps['door']['restart']>[0][]
 let said: { agentId: string; text: string; inputId: string }[]
 /** What the core does in place of the restart that was asked, and of the message, the first time, the second time… */
 let instead: ((ask: Parameters<SwitchDeps['door']['restart']>[0], as: () => Promise<Restarted>) => Promise<Restarted>)[]
+/** Whether a message of the person's waits for the new engine. */
+let held: boolean | Error
 let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
 
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
@@ -125,6 +127,21 @@ function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW
   } as unknown as AgentView
   agents.set(agentId, { row, doing: IDLE })
   return row
+}
+/** A Codex agent at its limit, with an account `b` beside System default. Where its conversation is below each. */
+async function codex(): Promise<string> {
+  await start()
+  mkdirSync(folder('b'))
+  linkCodexProfile(folder('b'))
+  await open()
+  for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
+  const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`, transcriptPath = join(folder('default', 'codex'), path)
+  mkdirSync(dirname(transcriptPath), { recursive: true })
+  writeFileSync(transcriptPath, codexTurn(NOW - MINUTE, 'usage_limit_exceeded'))
+  agents.set('agent-1', { doing: IDLE, row: {
+    agentId: 'agent-1', engine: 'codex', sessionId: CODEX_ID, transcriptPath, claudeHome: null, codexHome: null, model: 'gpt-5.5', registeredAt: 1, active: true,
+  } as unknown as AgentView })
+  return path
 }
 const rowOf = (agentId = 'agent-1'): AgentView => agents.get(agentId)!.row
 /** What an agent does from now on, as its screen shows it. */
@@ -195,7 +212,11 @@ const door: SwitchDeps['door'] = {
     if (answer === 'taken') write(asked(text, now), agentId)
     return answer
   },
-  queued: async () => { did.calls.push('queued'); return false },
+  queued: async () => {
+    did.calls.push('queued')
+    if (held instanceof Error) throw held
+    return held
+  },
   usage: async (engine, accountId) => {
     const account = store.list(engine).find((each) => each.id === accountId)!
     did.calls.push(`usage ${nameOf(account)}`)
@@ -229,6 +250,10 @@ async function open(): Promise<void> {
       if (fails) throw fails
       saved.push(record)
       return real.saveSwitch(record)
+    }, handle: async (stop) => {
+      const fails = unsaved.get('handle')
+      if (fails) throw fails
+      return real.handle(stop)
     } },
     door,
     identities: { read: async (account, fresh) => {
@@ -280,7 +305,7 @@ beforeEach(() => {
   now = NOW
   Object.assign(did, { calls: [], copying: () => undefined, preparing: () => undefined })
   signedIn = new Map(); usage = new Map(); readings = new Map(); told = []; changed = []; ends = []; saved = []; unsaved = new Map()
-  agents = new Map(); heard = new Set(); restarts = []; said = []; instead = []; saying = []; logged = []
+  agents = new Map(); heard = new Set(); watching = 0; restarts = []; said = []; instead = []; saying = []; logged = []; held = false
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   // The disk keeps its own time: no test waits for the clock.
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -806,20 +831,175 @@ describe('the copy and the restart', () => {
   })
 
   it('moves a Codex agent the same way', async () => {
-    await start()
-    mkdirSync(folder('b')); linkCodexProfile(folder('b'))
-    await open()
-    for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
-    const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
-    mkdirSync(dirname(join(folder('default', 'codex'), path)), { recursive: true })
-    writeFileSync(join(folder('default', 'codex'), path), codexTurn(NOW - MINUTE, 'usage_limit_exceeded'))
-    agents.set('agent-1', { doing: IDLE, row: {
-      agentId: 'agent-1', engine: 'codex', sessionId: CODEX_ID, transcriptPath: join(folder('default', 'codex'), path), claudeHome: null, codexHome: null,
-      model: 'gpt-5.5', registeredAt: 1, active: true,
-    } as unknown as AgentView })
+    const path = await codex()
     expect(await switched({ stop: { ...stopOf(), engine: 'codex' } })).toBe('done')
     expect(rowOf()).toMatchObject({ codexHome: folder('b'), transcriptPath: join(folder('b'), path) })
     expect(said).toHaveLength(1)
     expect(ends).toEqual([['codex', 'tap', 'done']])
+  })
+})
+
+describe('the message', () => {
+  const SCREEN: Look = { state: 'asks', dialog: 'account', commands: 0 }
+  /** The core's restart, and what is so once the new engine is there. */
+  const then = (happens: () => void): typeof instead[0] => async (_, as) => { const ran = await as(); happens(); return ran }
+
+  it.each<[string, () => void]>([
+    ['is at work, on what was held meanwhile', () => { instead = [then(() => { does(WORKING) })] }],
+    ['has one of the person\'s waiting', () => { held = true }],
+    ['was written to since the stop', () => { instead = [then(() => { write(asked('do this instead', NOW + 1)) })] }],
+  ])('is not sent to an agent that %s', async (_, happens) => {
+    await start('b')
+    agent()
+    happens()
+    expect(await switched()).toBe('done')
+    expect(said).toEqual([])
+    expect(switcher.state('agent-1')).toEqual({ show: 'moved', stop: 'stop-agent-1', from: id('default'), to: id('b') })
+    expect([store.handled('stop-agent-1'), store.pickedAt('claude', 'agent-1')]).toEqual([true, NOW])
+  })
+
+  it.each<[string, () => Promise<'rejected' | 'unsure'>]>([
+    ['not known to be taken', async () => 'unsure'], ['refused', async () => 'rejected'], ['not sent, as no line opened', async () => { throw failure('ECONNREFUSED') }],
+  ])('%s is never sent again, and the row says so', async (_, answer) => {
+    await start('b')
+    agent()
+    saying = [answer]
+    expect(await switched()).toBe('done')
+    expect(said).toHaveLength(1)
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', why: 'unsure', to: id('b') })
+    expect([saved.at(-1), store.switches(now)]).toMatchObject([{ said: true }, []])
+  })
+
+  it.each<[string, () => void]>([
+    ['it can\'t be known whether one waits', () => { held = failure('DISCONNECTED') }],
+    ['its record can\'t be saved', () => { unsaved.set('said', failure('ENOSPC')) }],
+    ['the step before it can\'t be saved', () => { unsaved.set('saying', failure('ENOSPC')) }],
+    ['the stop can\'t be marked', () => { unsaved.set('handle', failure('ENOSPC')) }],
+  ])('does not leave when %s: the agent has moved all the same', async (_, happens) => {
+    await start('b')
+    agent()
+    happens()
+    expect(await switched()).toBe('done')
+    expect(said).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', why: 'unsure', to: id('b') })
+    expect(logged.filter((text) => /failed/.test(text))).toHaveLength(1)
+  })
+
+  it('is followed for 5 s of work at most', async () => {
+    await start('b')
+    agent()
+    saying = [async () => { does(WORKING); return 'taken' }]
+    const ended = switched()
+    await until(() => said.length === 1 && watching === 1)
+    await vi.advanceTimersByTimeAsync(5 * SECOND)
+    expect(await ended).toBe('done')
+    expect(switcher.state('agent-1')).not.toHaveProperty('why')
+  })
+
+  it('is followed by nothing for Codex, which has no such screen', async () => {
+    await codex()
+    saying = [async () => { does(WORKING); return 'taken' }]
+    expect(await switched({ stop: { ...stopOf(), engine: 'codex' } })).toBe('done')
+    expect(did.calls.at(-1)).toBe('say')
+  })
+
+  it('Claude Code\'s account screen right after the restart: back to the old account, and none is sent', async () => {
+    await start('b')
+    const before = agent()
+    instead = [then(() => { does(SCREEN) }), async ({ row }, as) => { does(IDLE); expect(row.transcriptPath).toContain(folder('b')); return as() }]
+    expect(await switched()).toBe('server_refused')
+    expect(said).toEqual([])
+    expect(rowOf()).toMatchObject({ transcriptPath: before.transcriptPath, sessionId: before.sessionId })
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: 'stop-agent-1', from: id('default'), to: id('b') })
+    expect([store.handled('stop-agent-1'), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+    expect(ends).toEqual([['claude', 'tap', 'server_refused']])
+  })
+
+  it('Claude Code\'s account screen at the message: back to the old account with all that was said, and none is sent again', async () => {
+    await start('b')
+    const before = agent()
+    saying = [async () => { does(SCREEN); return 'taken' }]
+    instead = [(_, as) => as(), async (_, as) => { does(IDLE); return as() }]
+    expect(await switched()).toBe('server_refused')
+    expect(said).toHaveLength(1)
+    expect(rowOf().transcriptPath).toBe(before.transcriptPath)
+    expect(readFileSync(before.transcriptPath!, 'utf8')).toContain(MESSAGE)
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'lab_refused' })
+  })
+
+  it('an account screen the core won\'t restart behind: one try, the same words on the row, and nothing more sent', async () => {
+    await start('b')
+    agent()
+    instead = [then(() => { does(SCREEN) })]
+    expect(await switched()).toBe('server_refused')
+    expect([restarts.length, said]).toEqual([2, []])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'lab_refused' })
+    expect(store.switches(now)).toEqual([])
+  })
+
+  it('an account screen, and then no engine: the agent is stopped', async () => {
+    await start('b')
+    agent()
+    instead = [then(() => { does(SCREEN) }), async () => { agents.delete('agent-1'); return { ran: 'none' } }]
+    expect(await switched()).toBe('went_back')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'stopped' })
+  })
+})
+
+describe('the first turn after a switch', () => {
+  const stop = { ...stopOf(), engine: 'codex' as const }
+  /** The turn the message began ends [with] that error, or none. */
+  const turn = (with_?: string): void => {
+    write(codexTurn(now + 1, with_))
+    switcher.turnEnded(rowOf(), with_ !== undefined)
+  }
+
+  it('that Codex\'s server refuses is named on the row: no restart, no message, and it counts', async () => {
+    await codex()
+    expect(await switched({ stop })).toBe('done')
+    changed = []
+    turn('bad_request')
+    await until(() => ends.length === 2)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: stop.id, from: id('default', 'codex'), to: id('b', 'codex') })
+    expect([restarts.length, said.length, changed]).toEqual([1, 1, ['agent-1']])
+    expect(ends).toEqual([['codex', 'tap', 'done'], ['codex', 'tap', 'server_refused']])
+    // It stays until a turn goes well.
+    turn('bad_request')
+    expect(switcher.state('agent-1')).toMatchObject({ why: 'lab_refused' })
+    turn()
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
+  it.each([['a limit', 'usage_limit_exceeded'], ['an overload', 'server_overloaded'], ['no error', undefined]])('that ends with %s is none of that: the line goes', async (_, error) => {
+    await codex()
+    await switched({ stop })
+    turn(error)
+    await until(() => switcher.state('agent-1') === null)
+    expect(ends).toHaveLength(1)
+  })
+
+  it('whose conversation can\'t be read says nothing', async () => {
+    await codex()
+    await switched({ stop })
+    rmSync(rowOf().transcriptPath!)
+    switcher.turnEnded(rowOf(), true)
+    await until(() => logged.some((text) => text.includes('ENOENT')))
+    expect([switcher.state('agent-1')?.show, ends.length]).toEqual(['moved', 1])
+  })
+
+  it('of Claude Code ends the line, whatever it came to', async () => {
+    await start('b')
+    agent()
+    await switched()
+    switcher.turnEnded(rowOf(), true)
+    expect(switcher.state('agent-1')).toBeNull()
+  })
+
+  it('of an agent that was never switched is nothing', async () => {
+    await start('b')
+    agent()
+    switcher.turnEnded(rowOf(), true)
+    expect([switcher.state('agent-1'), changed]).toEqual([null, []])
   })
 })
