@@ -1256,8 +1256,9 @@ set up Grid, download models or create harnesses. CPU/RAM/GPU/storage remain in 
 Each engine has its authentic provider icon and the percentage used of the account in use on this
 computer. Until this computer has told its accounts, and where its Harness has none, each distinct
 account the computers report has one instead. The account's name, what is used and each window with its
-reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on the bar says the age
-too, `61% · 2h`, until the window's reset, when the figure is `—`. Percentages use neutral ink below
+reset stay in the tooltip, with the reading's age from 2 minutes. From an hour on each window's line says
+its own, `Session — 61% used · 2h ago · resets in 1h 5m`, and the bar says the age too, `61% · 2h`, until
+the window's reset, when the figure is `—`. Percentages use neutral ink below
 80%, `usageLow` amber at 80–94%, and `usageCritical` red at 95% or more and at a limit. Say a fraction
 as `<1%`, and 99% until it is all used; zero is `0%`, unknown `—`. Once the folder of the account in use
 is gone the figure is `—`, and the tooltip says `Work's folder is gone.` Color only the value; retain

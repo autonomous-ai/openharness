@@ -115,12 +115,16 @@ String? readAgeLine(DateTime at, DateTime now) {
   return age < 2 ? null : 'Read ${oldAge(at, now) ?? '$age min'} ago';
 }
 
-/// One limit as a line of a tooltip.
-String windowUsedLine(UsageWindow window, DateTime now) => withReset(
-  '${window.label} — ${percentUsed(window.usedPercent)} used',
-  window.resetsAt,
-  now,
-);
+/// One limit as a line of a tooltip, with its [oldAge] where it is known to be read [at].
+String windowUsedLine(UsageWindow window, DateTime now, {DateTime? at}) {
+  final used = '${window.label} — ${percentUsed(window.usedPercent)} used';
+  final age = at == null ? null : oldAge(at, now);
+  return withReset(
+    age == null ? used : '$used · $age ago',
+    window.resetsAt,
+    now,
+  );
+}
 
 /// One account's reading: every window it reports, or why there is none.
 class ProviderUsage {

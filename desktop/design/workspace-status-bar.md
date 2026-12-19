@@ -265,7 +265,8 @@ computers report, by the limiting window Models uses. Round whole percentages, b
 `<1%` and 99% until it is all used; show unknown as `—`. Below 80% is neutral, 80–94% uses `usageLow`,
 and 95% or more, or an account at its limit, uses `usageCritical`. Only percentages change color;
 provider icons retain their real artwork. Each tooltip names its account and says what is used, when
-each window resets and, from 2 minutes, how old the reading is (`Read 12 min ago`). The last figure
+each window resets and, from 2 minutes, how old the reading is (`Read 12 min ago`); from an hour on each
+window's line says its own age (`Session — 61% used · 2h ago · resets in 1h 5m`). The last figure
 stands until its window's reset, from an hour on with its age, `61% · 2h`; then it is `—`, as one with
 no reset named is after an hour. Once the folder of the account in use is gone, the value is `—` and the
 tooltip says `Work's folder is gone.` in place of its name and usage: no new agent starts until another

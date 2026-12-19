@@ -44,7 +44,7 @@ class WorkspaceSubscriptionAccount {
   /// What else there is to say of it, or why its usage is not known.
   final String? note;
 
-  /// Each limit with its reset.
+  /// Each limit with its age, once it is an old figure, and its reset.
   final List<String> limits;
 
   String get said => [?used, ?note].join(' · ');
@@ -168,11 +168,10 @@ class WorkspaceSubscriptionUsage {
               ? folderGoneLine(account.name, account.number)
               : usageLine(account, usage, now) ?? kUsageUnavailable,
           limits: [
-            // An old figure's line says it itself.
-            if (shown != null && (limited || age == null))
-              ?readAgeLine(shown.at, now),
+            // An old one's line says it itself.
+            if (shown != null && age == null) ?readAgeLine(shown.at, now),
             for (final window in usage?.current(now) ?? const <AccountWindow>[])
-              windowUsedLine(window, now),
+              windowUsedLine(window, now, at: window.at),
           ],
         ),
       );
