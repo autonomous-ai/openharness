@@ -417,10 +417,24 @@ describe('RemoteNotices rows', () => {
     ])
     expect(remote.remoteRows()).toEqual([fresh])
 
-    // One first shown restored (a sync's answer) is held: its own post after it does not ring it either.
-    remote.post(M2, rowPost(M2, [rowCard('s00000001')], { restored: true }))
-    remote.post(M2, rowPost(M2, [rowCard('s00000001')]))
-    expect(rowChanges.slice(-2).map(({ rang }) => rang)).toEqual([[], []])
+  })
+
+  // Its computer posts with its sound only a row it made while it knew of a dial here, and a sync's answer takes another way
+  // here: the one that overtook that post must not silence it (the review, 2026-12-19).
+  it('rings a row a sync\'s answer showed first at its own post with a sound, once', () => {
+    const { remote, rowChanges } = desk()
+    remote.synced(M1, { post: rowPost(M1, [rowCard('u00000001', { kind: 'quota' })], { restored: true }), gone: [], goneRows: [] })
+    expect(rowChanges.at(-1)).toMatchObject({ added: [{ id: 'u00000001' }], rang: [] })
+    vi.advanceTimersByTime(50)
+    // A quiet post of it says nothing new, and it rings on the row it has here.
+    remote.post(M1, rowPost(M1, [rowCard('u00000001', { kind: 'quota', sound: false })]))
+    expect(rowChanges.at(-1)!.rang).toEqual([])
+    remote.post(M1, rowPost(M1, [rowCard('u00000001', { kind: 'quota' })]))
+    // Made now for all this host knows: its turn's card is this stop's (devices.ts endNew).
+    const rung = held({ row: 'ra0000000', id: 'u00000001', made: 50 })
+    expect(rowChanges.at(-1)).toEqual({ added: [], rang: [rung], changed: [rung], closed: [] })
+    remote.post(M1, rowPost(M1, [rowCard('u00000001', { kind: 'quota' })]))
+    expect(rowChanges.at(-1)!.rang).toEqual([])
   })
 
   it('rings a row closed, then posted again with its sound, again on a new row id', () => {

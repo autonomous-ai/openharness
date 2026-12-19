@@ -35336,6 +35336,27 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
+  // Its post and the answer to A's sync go by two lanes: B back online on A's list is asked for its rows though no dial came.
+  it('a row a sync\'s answer brings while its own post is on its way rings once as that post lands', async () => {
+    const p = await pair()
+    // One sync a minute for a computer that comes and goes (noticeSyncs.ts).
+    await vi.advanceTimersByTimeAsync(60_000)
+    let land = (): void => {}
+    const landing = new Promise<void>((resolve) => { land = resolve })
+    p.b.way = async (_ask, go) => { await landing; return go() }
+    stopTurn(p.b)
+    await settle()
+    for (const online of [false, true]) p.a.fleet.deps.machines.applyLive([{ machineId: B, online }])
+    await settle()
+    for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 0])
+    land()
+    await settle()
+    for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 1])
+    expect(said(p.a, '[device] notice · take')).toEqual(['[device] notice · take · stopped · quiet', '[device] notice · take · stopped · rang'])
+    expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ dial_remote_row_stopped_shown: 1, dial_remote_row_stopped_rang: 1 })
+    expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+  })
+
   it('a linked computer lost on the lane has its rows closed a minute on, with no ring', async () => {
     const p = await pair()
     stopTurn(p.b)
