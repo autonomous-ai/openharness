@@ -33644,6 +33644,46 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(remote).toEqual(local)
   })
 
+  // One computer shows one need: the question, the dialog or the wait, and rings the card once that closes.
+  describe('a card of an agent that waits on the person', () => {
+    const TAB = { active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] }
+    const ready: Step = () => vi.advanceTimersByTimeAsync(5_000)
+    const cardOf = (sessionId: (on: Side) => string): Step => (_p, on) => on.listener.notice({ text: 'Pick a colour', engine: 'claude', sessionId: sessionId(on) })
+    const paneCard = cardOf((on) => `s-${on.machineId}-1`)
+    const dialog: Step = (_p, on) => on.card({ type: 'commander_question', agentId: agentOf(on, 1), payload: { requestId: 'd_1', questions: [], dialog: 'resume' } })
+    const question: Step = (_p, on) => asks(on)
+    const closed = (requestId?: string): Step => (_p, on) => closesIt(on, requestId)
+    const hook = { engine: 'claude', sessionId: 'sess-1', cwd: '/work/api' } as const
+    const turn = (on: Side, event: 'turn-start' | 'turn-stop') =>
+      on.started.port.observed({ ...hook, event, callerPid: 4242, transcriptPath: '/t/sess-1.jsonl', hostHints: {} })
+    const outside = cardOf(() => 'sess-1')
+    const starts: Step = (_p, on) => turn(on, 'turn-start')
+    const waits: Step = (_p, on) => on.started.port.observed({ ...hook, event: 'asked', tool: 'Bash', summary: 'npm test' })
+    const ends: Step = (_p, on) => {
+      turn(on, 'turn-stop')
+      return vi.advanceTimersByTimeAsync(2_000)
+    }
+    const windowOnA = (open: boolean): Step => (p) => p.a.started.port.swarms(open ? TAB : null)
+    const CARD = 'Pick a colour'
+    const RESUME = 'Resume this conversation?'
+    it.each<[string, readonly Step[], ReadonlyArray<readonly [string[], number]>]>([
+      ['told before its question', [paneCard, question, closed()], [[[CARD], 1], [[FIRST.q], 1], [[CARD], 0]]],
+      ['told under its question', [question, paneCard, closed()], [[[FIRST.q], 1], [[FIRST.q], 0], [[CARD], 1]]],
+      ['told before its dialog', [paneCard, dialog, closed('d_1')], [[[CARD], 1], [[RESUME], 1], [[CARD], 0]]],
+      ['told under its dialog', [dialog, paneCard, closed('d_1')], [[[RESUME], 1], [[RESUME], 0], [[CARD], 1]]],
+      ['told before its wait', [starts, outside, waits, ends], [[[], 0], [[CARD], 1], [['npm test'], 1], [[CARD], 0]]],
+      ['told under its wait', [starts, waits, outside, ends], [[[], 0], [['npm test'], 1], [['npm test'], 0], [[CARD], 1]]],
+      // A window's tab on A covers the wait and not the card.
+      ['told under its wait, which a window\'s tab on A covers', [starts, waits, outside, windowOnA(true), windowOnA(false), ends],
+        [[[], 0], [['npm test'], 1], [['npm test'], 0], [[CARD], 1], [['npm test'], 0], [[CARD], 0]]],
+    ])('waits for it, %s, as if its agent ran on A', async (_, steps, told) => {
+      const { local, remote } = await parity([ready, ...steps])
+      const look = (seen: readonly Seen[]) => seen.slice(1).map(({ pro, round }) => [pro, round].map(({ rows, rings }) => [rows.map(({ text }) => text), rings]))
+      expect(look(local)).toEqual(told.map((each) => [each, each]))
+      expect(look(remote)).toEqual(look(local))
+    })
+  })
+
   describe('opened on the round dial', () => {
     const asked: Step = (_p, on) => asks(on)
     const quota: Step = (_p, on) => on.listener.quota({ engine: 'claude', sessionId: `s-${on.machineId}-1`, kind: 'weekly' })
