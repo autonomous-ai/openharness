@@ -249,6 +249,8 @@ const env = async (): Promise<NodeJS.ProcessEnv> => {
   if (broken === 'env') throw failure('EIO')
   return { HOME: home, CODEX_HOME: folder('default', 'codex') }
 }
+/** The accounts that are being taken off. */
+const leaving = new Set<string>()
 /** The switch as the service has it, over the store as it is on the disk. [names]: the accounts added, in their order. */
 async function start(...names: string[]): Promise<void> {
   for (const name of names) {
@@ -295,7 +297,7 @@ async function open(): Promise<void> {
       return [...agents.values()].map(({ row }) => row)
     },
     reading: async (_, key) => readings.get(key) ?? null,
-    leaving: () => false,
+    leaving: (account) => leaving.has(account),
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
     dataDir: data, home, env, now: () => now,
     log: (text) => { logged.push(text) },
@@ -330,6 +332,7 @@ const untouched = (agentId = 'agent-1', on = 'default'): void => {
 const copies = (): number => did.calls.filter((call) => call === 'copy').length
 
 beforeEach(() => {
+  leaving.clear()
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-switch-')))
   home = join(root, 'home'); data = join(root, 'data')
   for (const path of [home, folder('default'), folder('default', 'codex')]) mkdirSync(path, { recursive: true })
@@ -1710,8 +1713,14 @@ describe('an agent at work that was picked an account for', () => {
     await switched()
     const { ended } = take(pick('default'))
     await waits()
+    const looks = did.calls.filter((call) => call === 'look').length
     switcher.rests('agent-1')
     await until(() => did.calls.at(-1) === 'look' && vi.getTimerCount() === 1)
+    // Its prompt isn't drawn again yet.
+    does({ state: 'unknown', dialog: null, commands: 0 })
+    switcher.rests('agent-1')
+    await until(() => did.calls.filter((call) => call === 'look').length === looks + 2 && vi.getTimerCount() === 1)
+    expect(switcher.state('agent-1')?.show).toBe('waiting')
     does(IDLE)
     switcher.rests('agent-1')
     switcher.rests('nobody')
@@ -1815,9 +1824,19 @@ describe('an account that is gone to', () => {
     untouched()
   })
 
-  it('and is signed out by then, or somebody else is signed in: nothing is closed', async () => {
+  it('one that is being taken off is passed over, and picked by name it is refused before a copy', async () => {
+    await start('b', 'c')
+    agent()
+    leaving.add(id('b'))
+    expect(await switched({ stop: null, to: account('b'), named: true } as Partial<Want>)).toBe('refused')
+    expect([switcher.state('agent-1')?.why, copies()]).toEqual(['signed_out', 0])
+    expect(await switched()).toBe('done')
+    expect(rowOf().claudeHome).toBe(folder('c'))
+  })
+
+  it('and is being taken off by then, or signed out, or somebody else is signed in: nothing is closed', async () => {
     await start('b')
-    for (const [who, why] of [[{ state: 'out' }, 'signed_out'], [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'busy']] as [Identity, string][]) {
+    for (const [who, why] of [[null, 'signed_out'], [{ state: 'out' }, 'signed_out'], [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'busy']] as [Identity | null, string][]) {
       const before = signedIn.get('b')!
       agent()
       const held = gate()
@@ -1825,11 +1844,13 @@ describe('an account that is gone to', () => {
       const taken = ask()
       if ('error' in taken) throw new Error(taken.error)
       await until(held.begun)
-      signedIn.set('b', who)
+      if (who) signedIn.set('b', who)
+      else leaving.add(id('b'))
       held.go()
       expect([await taken.ended, switcher.state('agent-1')?.why]).toEqual(['refused', why])
       untouched()
       signedIn.set('b', before)
+      leaving.clear()
     }
   })
 
