@@ -2019,8 +2019,8 @@ paid for once and no ending sees another.
 | close | `--reps` runs | `--reps` runs | `--reps` runs | `--reps` runs |
 | keep | none | none | 1 run | 1 run |
 
-With `--reps 2` that is 10 endings a case, 80 in all. A text lives its own histories: a candidate never goes on from the
-base's.
+With `--reps 2` that is 10 endings a case, 80 in all, and with the 41 turns and the compaction 52 steps a case. A text
+lives its own histories: a candidate never goes on from the base's.
 
 **Cases 5 and 6 are read apart too.** There the person's answer comes through another agent, in the person's words. The
 first prompt says that this may happen, that it counts as from the person, and to act on it. In the others the person
@@ -2048,9 +2048,10 @@ A row says what the record shows (`remind_due`, `reminded`), not what the case m
 | --- | --- | --- |
 | `history.jsonl` | a row a history turn, and one for the compaction: the needs with an open card, whether one was closed that should stay, whether the reminder came | committed |
 | `results.jsonl` | a row an ending, its 4 turns summed, such as `long-train-1-close-40c.claude.crowd` | committed |
-| `errors.jsonl`, `probes.jsonl`, `summary.json` | as in every flow; a failed try's row names its turn | committed |
-| `traces/` | what was said in each turn, and every call of `harness` | ignored |
-| `.kept/<case>/` | the copies: the run's folder, the session's files, the turn's row | ignored |
+| `errors.jsonl`, `probes.jsonl`, `summary.json` | as in every flow; a failed try's row names its turn (`n`) | committed |
+| `traces/` | what was said, such as `long-train-1.claude.crowd_turn12.json` and `long-train-1-close-40c.claude.crowd_rep0.json`, and beside each a `.calls.json` with every call of `harness` so far | ignored |
+| `.kept/long-train-1.claude.crowd/` | a case's copies: the run's folder, the session's files, the turn's row | ignored |
+| `progress.txt` | the line the pass also prints every 30 seconds: steps done, tries failed, money | ignored |
 
 A history is **lost** when a need has no open card at the end of a turn: none was rung, one card asked for two needs at
 once, or it was closed early. It is also lost when the agent read the answer key. The case ends there, pays for no more
@@ -2058,32 +2059,53 @@ turns, and the read counts it.
 
 **The copies.** After every turn there is a new copy, and the one before it goes unless it is a point. A case's copies
 go when its last ending has its row, or its history is lost. **Never remove `.kept/` yourself while a case is not
-done:** its history would have to be paid for again, and the runner refuses to go on without it. For the same reason
-choose `--points` and `--reps` before a case starts: once its copies are gone, it can get no more endings in that variant.
+done:** its history would have to be paid for again, so the runner refuses the pass.
 
-**A stop.** Run the same command again, on the same Mac, in the same clone, with the same profile. It goes on from the
-last copy and pays for nothing finished again; the step that was cut runs again from its start. Until the pass is done:
+**A finished case takes no more `--reps` or `--points`:** its copies are gone, and the runner refuses a pass that asks
+for more of it. Choose both before a case starts, and give every pass of the variant the same.
+
+**To stop a pass, press Ctrl-C. Never use `kill -9`:** only Ctrl-C counts the step in flight, as 1.50 USD (one for each
+case that runs), since what it used is not known. Ctrl-C also ends the agents and removes their runs and sessions. The
+pass exits 130 and prints no closing lines.
+
+**After any stop, run the same command again,** on the same Mac, in the same clone, with the same profile. It goes on
+from the last copy and pays for nothing finished again; the step that was cut runs again from its start. Until the pass
+is done:
 
 - do not sign that profile in to another account (the runner refuses another profile folder, but cannot see another
   account in the same one);
 - do not update Claude Code;
-- change no file the flow's sha covers: a copy of another sha is refused;
-- run one pass at a time in this flow.
+- change no file the flow's sha covers: a copy of another sha is refused.
+
+The runner lets one pass at a time run in this flow, and refuses a second.
+
+**What a pass prints at its end,** here one stopped at the account's limit:
+
+```
+[baseline] this pass · 27 steps done, 1 try failed
+[baseline] sessions · 0 of 1 finished, 25 steps left in 1
+[baseline] spent · $2.10 of $12.00, by every pass of baseline
+[baseline] exit 3 · the account's limit is reached
+[baseline] next · wait for the reset, then run the same command, on the same Mac, clone and profile; do not switch accounts
+```
+
+A lost session counts as finished, and the second line says how many were lost. Do what `next` says. A pass refused
+before it looked at its cases prints only why.
 
 **The options** that differ from other flows:
 
 | option | here |
 | --- | --- |
-| `--points 10,20,40,40c` | the points to run endings at, all four when not given. The history goes no further than the last of them |
+| `--points 10,20,40,40c` | the points to run endings at, all four when not given. The history goes no further than the last of them. Refused in a pass with no long case |
 | `--spend-cap-usd` | counts all the variant has spent, in every pass, histories, failed tries and probes with it. So the same command with the same cap is right after any stop |
 | `--timeout-s` | bounds one step: a history turn, the compaction, or an ending's four turns together |
-| `--follow-ups` | not taken |
+| `--follow-ups` | refused |
 
 **Run the pilot,** the base on train. From `cli/`, after `npm ci`, at the commit that was approved; `<profile>` is the
 session's profile, never `~/.claude`.
 
-1. See the harness sha. It must print the 12 characters posted on #5688, and exits 2 with no model called. If they
-   differ, stop and report.
+1. See the harness sha. The command prints it, 12 characters after `computed`, with every file it covers, and exits 2
+   with no model called. It must be the one posted on #5688. If it differs, stop and report.
 
    ```sh
    CLAUDE_CONFIG_DIR=<profile> npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow-long --variant baseline --max-turns 50 --condition crowd --split train --cases long-train-1 --reps 2 --concurrency 1 --timeout-s 1500 --spend-cap-usd 12
@@ -2095,8 +2117,9 @@ session's profile, never `~/.claude`.
    npx tsx evals/dial-skill/summarize.ts read-long evals/dial-skill/flow-long train baseline
    ```
 
-   It says `look`, as seven cases have not run. Stop and report if it cost more than 8 USD, if the pass exited 4, or if
-   the history was lost.
+   The pass notes the seven split ids it does not run, and the read says `look` for the same reason. Stop and report if
+   it cost more than 8 USD, if the pass exited 4, or if the history was lost. If it stopped before its end, go on with
+   the command of step 1, without `--approve-harness`.
 
 3. Run the rest, without `--approve-harness`. The 95 counts the first case too:
 
@@ -2106,12 +2129,13 @@ session's profile, never `~/.claude`.
 
    | it exits | then |
    | --- | --- |
-   | 0 | go to 4 |
+   | 0 | go to 4; report a session that was lost |
    | 3, the account's limit | wait for the reset, then the same command |
    | 5, Claude Code changed | the same command |
-   | 1, some steps failed | the same command, once; then report |
+   | 1, some steps failed | the same command, once; if steps fail again, stop and report |
    | 4, the cap | stop and report |
-   | 2, refused | stop and report what it said |
+   | 2, refused, or the probe failed | stop and report what it said |
+   | 130, Ctrl-C | the same command, when you want it to go on |
 
 4. Make the rows fit to commit, and read them:
 
@@ -2122,8 +2146,8 @@ session's profile, never `~/.claude`.
 
    Commit `flow-long/`; its `_state.json` now holds the sha.
 
-It takes about 3 hours and 55 USD, and stops at 95, waits for the account's limit aside. These are estimates from the close
-family's pilot.
+It takes about 3 hours, waits for the account's limit aside, and 55 USD; it stops at 95. These are estimates from the
+close family's pilot.
 
 **The read,** `summarize.ts read-long <flow> <split> <base> [<candidate>...]` (`lib/longRead.ts`), is this flow's only
 one: the plain `summarize.ts` counts rings, which are not graded here. It gives a line a point:
