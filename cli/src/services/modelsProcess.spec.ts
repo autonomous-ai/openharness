@@ -259,6 +259,7 @@ describe('the core API models runs on in its own process', () => {
     expect(await Promise.all([api.turns.recent('a1', 1), api.turns.asks('a1')])).toEqual([[], []])
     api.questions.answer('a1', 'r', {})
     expect(await api.questions.answerReviewed({} as never)).toBe(false)
+    expect(await api.questions.open('a1')).toBeNull()
     expect(api.transcripts.databaseHistory({} as never)).toBeUndefined()
     expect(await api.transcripts.lastTurn('s1')).toBeNull()
     api.clients.viewerChanged('a1')
