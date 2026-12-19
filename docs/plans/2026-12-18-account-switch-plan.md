@@ -1016,6 +1016,18 @@ export function createChoices(deps: ChoiceDeps): {
   computer are sent on like one asked here · a list with the other machines asked 2 minutes ago has the name one of them
   changed since; with one that doesn't answer, it comes after 1 s · a store, door, identity or exchange that rejects is
   one log line by kind each, and no promise is left to end the host · with `accounts` down, `agent_create` works.
+- **As built, the switch's half:**
+  - **The row** has one `accountState`: how the switch goes or ended, before the choice it was for. A later stop's choice
+    takes its place. `accounts_choices` leaves out an agent whose switch is under way, and has a refusal's `why` in
+    `state`, with the choice still there.
+  - **A stop** is worked once the core says it can move an agent (`moves`), the other computers were asked (10 minutes) and
+    every account here was read. An agent's end drops its choice, but not the end that its own switch makes.
+  - **`accounts_switch`:** `wait` also takes off a refusal that was read. `back` is for `lab_refused` alone. Such a
+    conversation is not offered again. A tap on a choice that is no longer so is `STALE_STOP`; a second one is `ALREADY`.
+    Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
+  - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
+    something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
+  - **The service starts again, or the core does:** `switcher.resume`, with the agents there are then.
 - **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
 
 ### Task 2.17: The relay's seal
