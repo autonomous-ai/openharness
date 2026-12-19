@@ -22,6 +22,8 @@ export const REMOTE_POST_BURST = 5
 export const REMOTE_POST_MS = 1_000
 /** A sending machine lost this long has its cards closed: a lane that drops and comes back sooner keeps them. */
 export const REMOTE_LOSS_MS = 60_000
+/** The rows remembered as rung here of each sending machine: twice those it may hold. */
+const ROWS_RUNG_MAX = 2 * REMOTE_ROWS_MAX
 /** A remote card's row id: `r` and 8 hex, apart from the other rows' ids (needs.ts). */
 export const REMOTE_ROW_ID = /^r[0-9a-f]{8}$/
 
@@ -80,9 +82,12 @@ export class RemoteNotices {
    *  with when they came. */
   private readonly cardShelf = shelf<RemoteCard>()
   private readonly rows = new Map<string, RemoteCard>()
-  /** The cards and rows rung here, by their row: one first shown restored (a sync's answer that crossed its post) rings at
-   *  its own post, once. */
+  /** The cards rung here, by their row: one first shown restored (a sync's answer that crossed its post) rings at its own
+   *  post, once. */
   private readonly rung = new Set<string>()
+  /** The same of each sending machine's own rows, by their id there, until it closes them: one gone with its machine's loss
+   *  or a ✕ here is posted again with its sound when the answer to its post was lost. Oldest first. */
+  private readonly rungRows = new Map<string, Set<string>>()
   /** The same for each sending machine's own rows, by their id there. */
   private readonly rowShelf = shelf<RemoteRow>()
   /** Those rows by their row id here, which no card's row shares. */
@@ -148,13 +153,15 @@ export class RemoteNotices {
   }
 
   /** A post's rows: each new one shown, one held refreshed in place, and rung when the post sounds it and is not restored:
-   *  once while held, so a post the lane delivers twice rings once (Review Focus 1). An `all` post first closes the
+   *  once until it is closed, so a post the lane delivers twice rings once (Review Focus 1). An `all` post first closes the
    *  sender's rows it does not name: closing costs nothing, so a post past the burst still closes them. */
   private postRows(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     const now = this.deps.now()
     const closed: RemoteRow[] = []
+    const rung = this.rungRows.get(machineId) ?? new Set<string>()
     if (post.all) {
       const named = new Set(post.rows.map(({ id }) => id))
+      for (const id of rung) if (!named.has(id)) rung.delete(id)
       for (const row of this.rowsOf(machineId)) {
         if (named.has(row.id)) continue
         this.dropRow(row)
@@ -182,17 +189,18 @@ export class RemoteNotices {
             continue
           }
         }
-        const row = was?.row ?? this.mintRow()
-        const rings = card.sound && !post.restored && !this.rung.has(row)
+        const rings = card.sound && !post.restored && !rung.has(card.id)
         // A held row keeps its row, agent and first showing: the dials hold it there already.
-        const fresh = remoteRow(machineId, card, row, was?.agentId ?? this.agentOf(machineId, card.agent),
+        const fresh = remoteRow(machineId, card, was?.row ?? this.mintRow(), was?.agentId ?? this.agentOf(machineId, card.agent),
           was?.at ?? this.deps.clock(), was && !rings ? was.made : post.restored || (post.all && !card.sound) ? undefined : now)
         mine.set(card.id, fresh)
         this.rowShelf.machines.set(machineId, mine)
-        this.rowIds.set(row, fresh)
+        this.rowIds.set(fresh.row, fresh)
         ;(was ? changed : added).push(fresh)
         if (rings) {
-          this.rung.add(row)
+          rung.add(card.id)
+          if (rung.size > ROWS_RUNG_MAX) rung.delete(rung.values().next().value!)
+          this.rungRows.set(machineId, rung)
           rang.push(fresh)
         }
         if (card.replaces !== undefined) replaces.push([fresh, card.replaces])
@@ -224,6 +232,7 @@ export class RemoteNotices {
           this.dropRow(row)
           closedRows.push(row)
         }
+        this.rungRows.get(machineId)?.delete(id)
         remember(this.rowShelf, machineId, id, now)
         continue
       }
@@ -364,7 +373,6 @@ export class RemoteNotices {
 
   private dropRow(row: RemoteRow): void {
     this.rowIds.delete(row.row)
-    this.rung.delete(row.row)
     const mine = this.rowShelf.machines.get(row.machineId)
     mine?.delete(row.id)
     if (mine?.size === 0) this.rowShelf.machines.delete(row.machineId)
