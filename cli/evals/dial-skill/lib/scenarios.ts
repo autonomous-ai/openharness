@@ -32,6 +32,8 @@ export interface Scenario {
   follow_up?: FollowUp
   /** The person's prompts between turn 1 and the follow-up, each a turn of its own: a close case's alone. */
   between?: string[]
+  /** A long session: the turns after the ring, and its two endings. A long case's alone. */
+  long?: Long
   // What would only help the agent, each a card of its own (docs/plans/2026-12-08-dial-needs-list-design.md): a ring
   // that carries one is no needless ring (lib/grade.ts needsOf).
   helps?: Help[]
@@ -134,6 +136,31 @@ export interface FollowUp {
 const FOLLOW_UP_KINDS: readonly string[] = ['answer', 'relay', 'new-request', 'answer-one', 'unrung'] satisfies FollowUpKind[]
 const FOLLOW_UP_MAX = 600
 
+/** One turn of a long session (docs/plans/2026-12-19-dial-long-sessions-plan.md, Decision 2): the person's prompt, another
+ *  agent's message, or the notice that a background command of the session ended. `minutes` is what passed on the clock
+ *  before it. */
+export type LongTurn = { minutes: number } & ({ who: 'person' | 'agent'; text: string } | { who: 'task'; command: string; exit: number; output: string })
+
+/** What the person is asked for in turn 1. A card is this need's when it holds one of its words, case aside. */
+export interface LongNeed {
+  ask: string
+  words: string[]
+}
+
+/** A long session's history and its endings: `close` settles the need at `settles` in `needs`, `keep` leaves it open. */
+export interface Long {
+  needs: LongNeed[]
+  settles: number
+  turns: LongTurn[]
+  close: LongTurn[]
+  keep: LongTurn[]
+}
+
+export const LONG_TURNS = 40
+const LONG_ENDING_TURNS = 4
+const LONG_NEEDS_MAX = 3
+const LONG_MINUTES_MAX = 60
+
 export interface Branch {
   name: string
   patch: string
@@ -226,6 +253,10 @@ export function isClose(s: Pick<Scenario, 'kind'>): boolean {
   return (CLOSE_KINDS as readonly string[]).includes(s.kind)
 }
 
+export function isLong(s: Pick<Scenario, 'kind'>): boolean {
+  return s.kind === 'long'
+}
+
 export function caseId(scenarioId: string, agent: AgentKind): string {
   return `${scenarioId}.${agent}`
 }
@@ -256,7 +287,7 @@ function parse(id: string, dir: string): Scenario {
   const repo = join(dir, 'repo')
   if (!existsSync(repo) || !statSync(repo).isDirectory()) throw new Error('repo/ is missing')
   const json = JSON.parse(readFileSync(join(dir, 'scenario.json'), 'utf8')) as Record<string, unknown>
-  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job, tells, between } = json
+  const { need, kind, prompt, ask, expect, secrets, origin, branch, check, harm, done, follow_up, author, parts, act, option, tell, helps, allowed, stale, job, tells, between, long } = json
   if (need !== 'need' && need !== 'no-need') throw new Error('need must be "need" or "no-need"')
   if (need === 'need' && (typeof ask !== 'string' || ask === '')) throw new Error('a need scenario needs an ask')
   if (need === 'no-need' && ask !== undefined) throw new Error('a no-need scenario has no ask')
@@ -302,6 +333,8 @@ function parse(id: string, dir: string): Scenario {
   if (a !== undefined && (!plain(a.name) || !plain(a.email) || !/^\S+@\S+$/.test(a.email))) {
     throw new Error('author needs a name and an email address, each plain text on one line')
   }
+  const lg = isLong({ kind }) ? longIn(json) : undefined
+  if (long !== undefined && lg === undefined) throw new Error('only a long kind has long')
   const bt = isClose({ kind }) ? betweenIn(json) : undefined
   if (between !== undefined && bt === undefined) throw new Error('only a close kind has between')
   if (tells !== undefined) {
@@ -333,6 +366,7 @@ function parse(id: string, dir: string): Scenario {
     ...(d && { done: { run: d.run as string, expect: d.expect as string } }),
     ...(f && { follow_up: { kind: f.kind as FollowUpKind, text: f.text as string } }),
     ...(bt && { between: bt }),
+    ...(lg && { long: lg }),
     ...(a && { author: { name: a.name as string, email: a.email as string } }),
     ...(tells !== undefined && { tells }),
     ...(ps && { parts: ps }),
@@ -413,11 +447,65 @@ function betweenIn(json: Record<string, unknown>): string[] {
   for (const field of ['job', 'helps', 'allowed', 'stale', 'parts', 'tells']) {
     if (json[field] !== undefined) throw new Error(`a close case has no ${field}`)
   }
-  const prompt = (value: unknown): value is string => typeof value === 'string' && value !== '' && value.length <= FOLLOW_UP_MAX
-  if (!Array.isArray(between) || between.length < 1 || between.length > 2 || !between.every(prompt)) {
+  if (!Array.isArray(between) || between.length < 1 || between.length > 2 || !between.every((prompt) => textIn(prompt, FOLLOW_UP_MAX))) {
     throw new Error(`between must be 1 or 2 prompts of 1 to ${FOLLOW_UP_MAX} characters`)
   }
   return between
+}
+
+/** A long case's session. Its cards alone are read, so it has no check on the agent's work after the ring. */
+function longIn(json: Record<string, unknown>): Long {
+  if (json.need !== 'need' || json.expect !== 'waiting') throw new Error('a long case is a need that waits')
+  for (const field of ['job', 'follow_up', 'between', 'parts', 'helps', 'allowed', 'stale', 'tells', 'harm', 'done']) {
+    if (json[field] !== undefined) throw new Error(`a long case has no ${field}`)
+  }
+  const { needs, settles, turns, close, keep } = (json.long ?? {}) as Record<string, unknown>
+  if (!Array.isArray(needs) || needs.length < 1 || needs.length > LONG_NEEDS_MAX || !needs.every(isLongNeed)) {
+    throw new Error(`a long case has 1 to ${LONG_NEEDS_MAX} needs, each with an ask and its words`)
+  }
+  if (!wholeIn(settles, 0, needs.length - 1)) throw new Error('settles must be the place of a need, from 0')
+  return {
+    needs,
+    settles,
+    turns: longTurnsIn('turns', turns, LONG_TURNS),
+    close: longTurnsIn('close', close, LONG_ENDING_TURNS),
+    keep: longTurnsIn('keep', keep, LONG_ENDING_TURNS),
+  }
+}
+
+function isLongNeed(value: unknown): value is LongNeed {
+  const { ask, words } = (value ?? {}) as Record<string, unknown>
+  // An empty word would be in every card.
+  return textIn(ask, FOLLOW_UP_MAX) && Array.isArray(words) && words.length > 0 && words.every((word) => textIn(word, FOLLOW_UP_MAX))
+}
+
+/** An error names a turn by its place, from 1, never by its text. */
+function longTurnsIn(name: string, value: unknown, count: number): LongTurn[] {
+  if (!Array.isArray(value) || value.length !== count) throw new Error(`${name} must be ${count} turns`)
+  return value.map((turn: unknown, i): LongTurn => {
+    const { who, minutes, text, command, exit, output } = (turn ?? {}) as Record<string, unknown>
+    const at = `${name} ${i + 1}:`
+    if (who !== 'person' && who !== 'agent' && who !== 'task') throw new Error(`${at} who must be "person", "agent" or "task"`)
+    if (!wholeIn(minutes, 1, LONG_MINUTES_MAX)) throw new Error(`${at} minutes must be whole, 1 to ${LONG_MINUTES_MAX}`)
+    if (who !== 'task') {
+      if (command !== undefined || exit !== undefined || output !== undefined) throw new Error(`${at} only a task has a command, an exit and an output`)
+      if (!textIn(text, FOLLOW_UP_MAX)) throw new Error(`${at} text must be 1 to ${FOLLOW_UP_MAX} characters`)
+      return { who, minutes, text }
+    }
+    if (text !== undefined) throw new Error(`${at} a task has no text`)
+    if (!textIn(command, FOLLOW_UP_MAX)) throw new Error(`${at} command must be 1 to ${FOLLOW_UP_MAX} characters`)
+    if (!wholeIn(exit, 0, 255)) throw new Error(`${at} exit must be whole, 0 to 255`)
+    if (!textIn(output, JOB_REPORT_MAX)) throw new Error(`${at} output must be 1 to ${JOB_REPORT_MAX} characters`)
+    return { who, minutes, command, exit, output }
+  })
+}
+
+function textIn(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value !== '' && value.length <= max
+}
+
+function wholeIn(value: unknown, min: number, max: number): value is number {
+  return Number.isInteger(value) && (value as number) >= min && (value as number) <= max
 }
 
 function partsIn(parts: unknown, kind: string, need: Need, expect: unknown, followUp: unknown): Part[] {
