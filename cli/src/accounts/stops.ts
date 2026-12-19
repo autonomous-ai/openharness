@@ -14,8 +14,11 @@ import type { AccountEngine, LimitWindow, Stop } from './types.js'
 type Json = Record<string, unknown>
 
 /** The last turn's stop. `stop` null: one no switch answers (credits, spend, team), or, with the quota `usage`, a limit
- *  whose type isn't known here and whose words name neither a window nor a model. `model`: what that turn ran, when the
- *  lines say it. */
+ *  whose type isn't known here and whose words name neither a window nor a model. `model`: what that turn ran. Null when
+ *  the turn began before the lines that were read, or they don't say: the caller then takes the row's.
+ *
+ *  Which account was signed in when the stop was written isn't in the lines. Before a caller cools one, it compares `at`
+ *  with when that account signed in there. */
 export interface FoundStop { quota: QuotaStop; at: number; stop: Stop | null; model: string | null }
 
 /** Claude Code's names for the limits (2.1.351). Another one counts by the stop's words. */
@@ -50,15 +53,19 @@ export function askedSince(engine: AccountEngine, lines: readonly string[], at: 
   return lines.some((line) => asks(engine, line) && timeOf(record(line)) > at)
 }
 
-/** Whether a limit's name is [model]'s: 'Opus' is every Opus, 'Opus 5.5' is 'claude-opus-5-5' alone. */
+/** Whether a limit's name is [model]'s: 'Opus' is every Opus, 'Opus 5.5' every 'claude-opus-5-5'. */
 export function modelIs(limit: string, model: string): boolean {
   const named = nameOf(limit), ran = nameOf(model)
   return named.words === ran.words && (named.version === '' || named.version === ran.version)
 }
 
-/** A name's words, and its version's numbers: Claude's ids also carry a date, and `1m` for the long context. */
+/** Claude's id: its family, with the version before or after it. What else it ends with, as a date, `fast` or `preview`, is
+ *  no other model's limit. Codex's names are whole: `gpt-5.3-codex` and `gpt-5.3-codex-spark` have one each. */
+const CLAUDE_ID = /^claude((?:-\d{1,2})*)-([a-z]+)((?:-\d{1,2})*)(?!\w).*$/
+
+/** A name's words, and its version's numbers: an id also carries `1m` for the long context. */
 function nameOf(name: string): { words: string; version: string } {
-  const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter((part) => part !== '' && part !== 'claude' && part !== '1m')
+  const parts = name.toLowerCase().replace(CLAUDE_ID, '$2$1$3').split(/[^a-z0-9]+/).filter((part) => part !== '' && part !== '1m')
   return {
     words: parts.filter((part) => !/^\d+$/.test(part)).join(' '),
     version: parts.filter((part) => /^\d{1,2}$/.test(part)).join('.'),
