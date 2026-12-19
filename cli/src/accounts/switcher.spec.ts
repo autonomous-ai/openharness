@@ -2676,6 +2676,8 @@ describe('an agent that an agent had switched', () => {
     expect([await held(), await held('agent-2')]).toEqual([NOW + 10 * MINUTE, null])
     now = NOW + 10 * MINUTE
     expect(await held()).toBeNull()
+    expect(await move('b', { row: rowOf('agent-2') })).toBe('done')
+    expect([await held(), await held('agent-2')]).toEqual([null, NOW + 20 * MINUTE])
   })
 
   it('is held when it went back too, but not when nothing was closed', async () => {

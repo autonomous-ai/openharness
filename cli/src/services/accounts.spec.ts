@@ -91,7 +91,7 @@ const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimi
 let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
 
 interface Service {
-  ask(type: string, payload?: Json, asker?: Asker): Promise<Json>
+  ask(type: string, payload?: Json, asker?: Asker, closed?: AbortSignal): Promise<Json>
   /** What the core tells of its agents. */
   tell(event: AgentLife): void
   /** What each agent's frame was given, in order. */
@@ -141,7 +141,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
       })) as unknown as ExchangeDeps['open'],
       ...over,
     })
-  return { ask: async (type, payload = {}, asker = HERE) => await requests[type]!(payload, asker) as Json, tell: (event) => tell(event), published }
+  return { ask: async (type, payload = {}, asker = HERE, closed) => await requests[type]!(payload, asker, closed) as Json, tell: (event) => tell(event), published }
 }
 const idOf = (name: string, machineId = ''): string => name.endsWith(' default')
   ? profileId(machineId, name.split(' ')[0] as AccountEngine, 'default') : profileId(machineId, 'claude', join(home, name))
@@ -1304,6 +1304,285 @@ describe('an agent that stops at its limit', () => {
       service.tell({ kind: 'running', session: agent })
       await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf('spare') }))
       expect([restarts, said]).toEqual([[], []])
+    })
+
+    describe('to an account by its label, as a tool asks for it', () => {
+      const WORKING: Look = { ...IDLE, state: 'working' }, both = { account: 'Work', from: 'Personal' }
+      /** The service's clock, beside the computer's. */
+      let ahead: number
+      beforeEach(() => { ahead = 0; writeFileSync(path, '') })
+      const ask = (payload: Json = {}, asker?: Asker, closed?: AbortSignal): Promise<Json> =>
+        service.ask('accounts_switch', { agentId: 'one', label: 'Work', by: 'agent', ...payload }, asker, closed)
+      /** The agent runs on `Personal`, beside `Work`. */
+      const named = async (over: Partial<AccountsDeps> = {}): Promise<void> => {
+        begin({ now: () => Date.now() + ahead, ...over })
+        for (const [name, label] of [['work', 'Personal'], ['spare', 'Work']]) {
+          await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf(name), name: label })
+        }
+        service.tell({ kind: 'running', session: agent })
+      }
+      const isOver = () => soon(() => expect(['moved', 'refused']).toContain(last()?.show))
+
+      it('an idle one with room moves as by a tap, with the same steps in the same order, and by an agent', async () => {
+        const steps: string[][] = []
+        for (const how of ['tap', 'agent']) {
+          const did: string[] = []
+          agent = row()
+          const its = Object.entries(door({
+            look: async () => IDLE, settled: async () => IDLE,
+            restart: async ({ home: to, sessionId }) => { moves(to); return { ran: 'new', sessionId } },
+          })).map(([name, call]) => [name, (...args: never[]) => { did.push(name); return (call as (...args: never[]) => unknown)(...args) }])
+          rmSync(join(home, 'spare', 'projects'), { recursive: true, force: true })
+          await named({ door: Object.fromEntries(its) as AccountsDeps['door'] })
+          did.length = 0
+          if (how === 'tap') {
+            expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
+            await isOver()
+          } else expect(await ask()).toEqual({ state: 'done', ...both })
+          expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare') })
+          // Whether it is at work is looked at once more.
+          steps.push(how === 'tap' ? did : did.filter((_, i) => did.indexOf('look') + 2 !== i))
+        }
+        expect(steps[1]).toEqual(steps[0])
+        expect(said).toEqual([])
+        await soon(() => expect(logged).toContain('[accounts] claude switch · agent · done'))
+        expect(await ask()).toEqual({ state: 'already', account: 'Work' })
+      })
+
+      it.each([' work ', 'WORK'])('%j finds it, and System default its own', async (label) => {
+        folder('.claude')
+        people['claude default'] = signedIn(W)
+        await named()
+        doing = WORKING
+        expect(await ask({ label })).toEqual({ state: 'waiting', ...both })
+        expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+        expect(await ask({ label: 'system default' })).toEqual({ state: 'waiting', account: 'System default', from: 'Personal' })
+      })
+
+      it('one at its limit is told once to go on', async () => {
+        writeFileSync(path, refused(at))
+        await named()
+        expect(await ask()).toEqual({ state: 'done', ...both })
+        expect(said).toEqual([said1])
+      })
+
+      it.each<[string, () => string, string[]]>([
+        ['ends', () => '', []], ['ends on its limit', () => refused(Date.now()), [said1]],
+      ])('one at work waits, with nothing copied, and moves once its turn %s', async (_, lines, told) => {
+        doing = WORKING
+        await named()
+        expect(await ask()).toEqual({ state: 'waiting', ...both })
+        await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+        expect(restarts).toEqual([])
+        appendFileSync(path, lines())
+        doing = IDLE
+        turns.end('one')
+        await isOver()
+        expect([last().show, restarts.length, said]).toEqual(['moved', 1, told])
+      })
+
+      it('one that asks for itself waits, and is told to go on once it moved', async () => {
+        doing = WORKING
+        await named()
+        expect(await ask({ self: true })).toEqual({ state: 'waiting', ...both })
+        expect(await ask({ self: true })).toEqual({ state: 'waiting', ...both })
+        await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+        doing = IDLE
+        turns.end('one')
+        await isOver()
+        expect([last().show, restarts.length, said]).toEqual(['moved', 1, [said1]])
+      })
+
+      it('one that asks for itself is told that it stays, once, when the account is at its limit by then', async () => {
+        doing = WORKING
+        let spent = false
+        await named({ door: door({
+          look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
+          usage: async (_engine, id) => id === idOf('spare') && spent ? { key: Y, windows: [room(100)] } : null,
+        }) })
+        expect(await ask({ self: true })).toEqual({ state: 'waiting', ...both })
+        await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+        spent = true
+        doing = IDLE
+        turns.end('one')
+        await isOver()
+        expect(last()).toMatchObject({ show: 'refused', why: 'no_room', resetsAt: resets() })
+        expect([said, restarts]).toEqual([['Still on Personal: Work is at its limit. Go on.'], []])
+      })
+
+      const asks = async (its: () => Look): Promise<void> => named({ door: door({ look: async () => its() }) })
+      it.each<[string, Json, () => Promise<void>, Json]>([
+        ['no such label', { label: 'Nobody' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['its number, where it has a name', { label: 'Account 2' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['an empty one', { label: '  ' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['one over 64 characters', { label: 'planted'.repeat(10) }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['a control character', { label: 'Work\u001b' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['a new line behind it', { label: 'Work\n' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['an email', { label: 'planted@example.invalid' }, named, { error: 'UNKNOWN_ACCOUNT' }],
+        ['two with that label', {}, async () => { await named(); await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('work'), name: 'WORK' }) }, { error: 'SAME_LABEL' }],
+        ['signed out', {}, async () => { people.spare = { state: 'out' }; await named() }, { error: 'SIGNED_OUT', ...both }],
+        ['its folder is gone', {}, async () => { people.spare = { state: 'missing' }; await named() }, { error: 'SIGNED_OUT', ...both }],
+        ['on an API key', {}, async () => { people.spare = { state: 'apiKey' }; await named() }, { error: 'SIGNED_OUT', ...both }],
+        ['nobody can say who is signed in', {}, async () => { people.spare = { state: 'unknown' }; await named() }, { error: 'BUSY', ...both }],
+        ['at its limit', {}, () => named({ door: door({ usage: async () => ({ key: Y, windows: [room(100)] }) }) }), { error: 'NO_ROOM', ...both, resetsAt: expect.any(Number) }],
+        ['unsent text', {}, () => asks(() => ({ ...IDLE, state: 'draft' })), { error: 'DRAFT', ...both }],
+        ['background commands', {}, () => asks(() => ({ ...IDLE, commands: 2 })), { error: 'COMMANDS', ...both, commands: 2 }],
+        ['an agent that can\'t be read', {}, () => asks(() => ({ ...IDLE, state: 'unreadable' })), { error: 'BUSY', ...both }],
+        ['its conversation in two panes', {}, () => named({ rows: async () => [agent, row({ agentId: 'two' })] }), { error: 'TWO_PANES', ...both }],
+        ['another engine\'s', {}, async () => { agent = row({ engine: 'hermes' }); await named() }, { error: 'NO_ACCOUNTS' }],
+        ['one on a local model', {}, async () => { agent = row({ grid: { model: 'qwen' } as never }); await named() }, { error: 'NO_ACCOUNTS' }],
+        ['one on another provider', {}, async () => { agent = row({ gateway: 'ori' as never }); await named() }, { error: 'NO_ACCOUNTS' }],
+        ['one on an API key itself', {}, async () => { people.work = { state: 'apiKey' }; await named() }, { error: 'NO_ACCOUNTS' }],
+        ['a guest\'s harness here', {}, async () => { agent = row({ guest: 'planted@example.invalid' }); await named() }, { error: 'NOT_YOURS' }],
+        ['an agent that is not there', { agentId: 'planted' }, named, { error: 'NOT_FOUND' }],
+        ['one that doesn\'t run', {}, async () => { agent = row({ active: false }); await named() }, { error: 'NOT_FOUND' }],
+        ['a core that can\'t', {}, () => named({ door: door({ moves: async () => false }) }), { error: 'UNSUPPORTED', ...both }],
+      ])('is refused, with nothing queued, counted or said: %s', async (_, payload, given, answer) => {
+        await given()
+        logged = []
+        expect(await ask(payload)).toEqual(answer)
+        expect([restarts, said, last(), logged.join('\n')]).toEqual([[], [], undefined, ''])
+      })
+
+      it.each<Json>([
+        { agentId: undefined }, { agentId: '' }, { agentId: 7 }, { label: null }, { label: 7 }, { by: undefined }, { by: 'auto' }, { by: 'tap', self: true },
+        { self: 'yes' }, { to: 'planted' }, { stop: 's' }, { action: 'cancel' }, { mayEnd: true },
+      ])('%j is no request', async (payload) => {
+        await named()
+        expect(await ask(payload)).toEqual({ error: 'INVALID_REQUEST' })
+        expect(last()).toBeUndefined()
+      })
+
+      it('from a guest is refused', async () => {
+        await named()
+        expect(await ask({}, { local: false, owner: false, guest: 'kim@example.invalid' })).toEqual({ error: 'OWNER_REQUIRED' })
+        expect(last()).toBeUndefined()
+      })
+
+      it('from another account on a verified machine share is refused', async () => {
+        await named()
+        expect(await ask({}, { local: false, owner: true })).toEqual({ error: 'OWNER_REQUIRED' })
+        expect(last()).toBeUndefined()
+      })
+
+      it('back within 10 minutes is too soon for an agent, not for a person, and then for nobody', async () => {
+        await named()
+        expect(await ask()).toEqual({ state: 'done', ...both })
+        ahead = 4 * MINUTE
+        expect(await ask({ label: 'Personal' })).toEqual({ error: 'TOO_SOON', account: 'Personal', from: 'Work', minutes: 6 })
+        expect(restarts).toHaveLength(1)
+        expect(await ask({ label: 'Personal', by: 'tap' })).toEqual({ state: 'done', account: 'Personal', from: 'Work' })
+        // A person's is none that counts.
+        expect(await ask()).toMatchObject({ error: 'TOO_SOON', minutes: 6 })
+        ahead = 11 * MINUTE
+        expect(await ask()).toEqual({ state: 'done', ...both })
+      })
+
+      it('on from an account at its limit is never too soon, but not to one that cools down', async () => {
+        link('third')
+        people.third = signedIn(W)
+        writeFileSync(path, refused(at))
+        await named()
+        service.tell({ kind: 'running', session: agent })
+        await soon(() => expect(last()).toMatchObject({ show: 'choice' }))
+        expect(await ask()).toEqual({ state: 'done', ...both })
+        appendFileSync(agent.transcriptPath!, refused(Date.now() + 1_000))
+        expect(await ask({ label: 'Personal' })).toMatchObject({ error: 'NO_ROOM', account: 'Personal' })
+        expect(await ask({ label: 'Account 3' })).toEqual({ state: 'done', account: 'Account 3', from: 'Work' })
+        expect(said).toEqual([said1, said1])
+      })
+
+      it('two agents that switch each other go one after another, and then it is too soon for both', async () => {
+        const at2 = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}2.jsonl`)
+        writeFileSync(at2, '')
+        let two = row({ agentId: 'two', sessionId: `${SESSION.slice(0, -1)}2`, transcriptPath: at2 }), under = 0, most = 0
+        await named({ rows: async () => [agent, two], door: door({
+          look: async () => IDLE, settled: async () => IDLE, restart: async ({ row: { agentId }, home: to, sessionId }) => {
+            most = Math.max(most, ++under)
+            await settled()
+            const moved = { claudeHome: to, transcriptPath: join(to!, 'projects', 'p', `${sessionId}.jsonl`) }
+            if (agentId === 'one') agent = { ...agent, ...moved }
+            else two = { ...two, ...moved }
+            under--
+            return { ran: 'new', sessionId }
+          },
+        }) })
+        service.tell({ kind: 'running', session: two })
+        expect(await Promise.all([ask(), ask({ agentId: 'two' })])).toEqual([{ state: 'done', ...both }, { state: 'done', ...both }])
+        expect(most).toBe(1)
+        for (const agentId of ['one', 'two']) expect(await ask({ agentId, label: 'Personal' })).toMatchObject({ error: 'TOO_SOON' })
+      })
+
+      it('the same twice at once is one switch, done for both', async () => {
+        await named()
+        expect(await Promise.all([ask(), ask()])).toEqual([{ state: 'done', ...both }, { state: 'done', ...both }])
+        expect(restarts).toHaveLength(1)
+      })
+
+      it('another account while one waits is ALREADY; the person\'s tap or pick takes its place, and is none to replace', async () => {
+        link('third')
+        people.third = signedIn(W)
+        doing = WORKING
+        await named()
+        expect(await ask({ self: true })).toEqual({ state: 'waiting', ...both })
+        expect(await ask({ self: true, label: 'Account 3' })).toEqual({ error: 'ALREADY', account: 'Account 3', from: 'Personal' })
+        expect(await ask({ by: 'tap', label: 'Account 3' })).toEqual({ state: 'waiting', account: 'Account 3', from: 'Personal' })
+        expect(await ask()).toEqual({ error: 'ALREADY', ...both })
+        expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
+        await soon(() => expect(last()).toMatchObject({ show: 'waiting', to: idOf('spare') }))
+        doing = IDLE
+        turns.end('one')
+        await isOver()
+        expect(restarts.map(({ home: to }) => to)).toEqual([join(home, 'spare')])
+      })
+
+      it('one whose asker is gone is answered, and goes on', async () => {
+        let go!: () => void
+        const open = new Promise<void>((resolve) => { go = resolve }), closed = new AbortController()
+        await named()
+        instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+        const asked = ask({}, HERE, closed.signal)
+        await soon(() => expect(restarts).toHaveLength(1))
+        closed.abort()
+        expect(await asked).toEqual({ state: 'moving', ...both })
+        go()
+        await isOver()
+        expect(last()).toMatchObject({ show: 'moved' })
+      })
+
+      it.each<[string, () => Promise<Awaited<ReturnType<AccountsDeps['door']['restart']>>>, string]>([
+        ['it did not start there', async () => ({ ran: 'old', sessionId: SESSION }), 'WENT_BACK'],
+        ['no engine came back', async () => { agent = { ...agent, active: false }; return { ran: 'none' } }, 'STOPPED'],
+        ['nobody knows where it is', async () => {
+          agent = row({ launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } as never })
+          throw Object.assign(new Error('x'), { code: 'RESTART_UNCONFIRMED' })
+        }, 'UNSURE'],
+        ['its lab refuses the conversation there', async () => {
+          moves(join(home, 'spare'))
+          doing = { state: 'asks', dialog: 'account', commands: 0 }
+          return { ran: 'new', sessionId: SESSION }
+        }, 'LAB_REFUSED'],
+      ])('says why it ended: %s', async (_, ends, error) => {
+        await named()
+        instead = [ends]
+        expect(await ask()).toEqual({ error, ...both })
+      })
+
+      it('holds no email, organization, plan, id, key, folder or typed text in an answer or a line', async () => {
+        for (const name of ['work', 'spare']) people[name] = signedIn(name === 'work' ? X : Y, { email: `planted.${name}@example.invalid`, organization: 'planted Org', plan: 'planted' })
+        link('third')
+        people.third = { state: 'out' }
+        await named()
+        await list(service)
+        await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('third'), name: 'planted@example.invalid' })
+        const answers = [await ask({ label: 'planted text' }), await ask({ agentId: 'planted' }), await ask({ label: 'planted@example.invalid' }), await ask({ label: 'Account 3' })]
+        instead = [async () => { throw Object.assign(new Error('planted'), { code: 'RESTART_UNCONFIRMED' }) }]
+        answers.push(await ask(), await ask({ label: 'Personal' }), await ask())
+        expect(answers.map(({ error, state }) => error ?? state)).toEqual(['UNKNOWN_ACCOUNT', 'NOT_FOUND', 'UNKNOWN_ACCOUNT', 'SIGNED_OUT', 'WENT_BACK', 'already', 'TOO_SOON'])
+        const text = JSON.stringify(answers) + logged.join('\n')
+        expect(text).not.toMatch(/planted|@|example|accounts-service-/i)
+        for (const secret of [X, Y, ...['work', 'spare', 'third'].map((name) => idOf(name))]) expect(text).not.toContain(secret)
+      })
     })
   })
 
