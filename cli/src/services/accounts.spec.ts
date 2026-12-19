@@ -85,8 +85,8 @@ const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say'> = {
-  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false,
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'waitAtLimitMenu' | 'restart' | 'say'> = {
+  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false, waitAtLimitMenu: async () => false,
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
 }
 /** Whom the service follows for the end of a turn, and that end. */
@@ -977,17 +977,17 @@ describe('an agent that stops at its limit', () => {
       people.spare = { state: 'out' }
       const id = await offeredOne()
       for (const action of ['switch', 'back']) expect(await pick({ stop: id, action })).toEqual({ error: 'STALE_STOP' })
-      for (const action of ['switch', 'wait', 'back']) expect(await pick({ stop: 'x', action })).toEqual({ error: 'STALE_STOP' })
+      for (const action of ['switch', 'wait', 'dismiss', 'back']) expect(await pick({ stop: 'x', action })).toEqual({ error: 'STALE_STOP' })
       expect(restarts).toEqual([])
     })
 
-    it('nor for one that has no other account: its row says the limit alone, and Wait ends it', async () => {
+    it('nor for one that has no other account: its row says the limit alone, until it is dismissed', async () => {
       people.spare = { state: 'out' }
       const id = await offeredOne(), { to: _, ...alone } = offered()
       expect(last()).toEqual(alone)
       expect(await choices(service)).toEqual([{ agentId: 'one', state: alone, from: 'Account 1', to: null, codex: false }])
       expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'STALE_STOP' })
-      expect(await pick({ stop: id, action: 'wait' })).toEqual({ ok: true })
+      expect(await pick({ stop: id, action: 'dismiss' })).toEqual({ ok: true })
       expect([service.published.at(-1), restarts]).toEqual([['one', {}], []])
     })
 
@@ -1063,14 +1063,74 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
     })
 
-    it('Wait takes the choice off the row, once', async () => {
+    it.each(['wait', 'dismiss'])('%s takes the choice off the row, once', async (action) => {
       const id = await offeredOne()
-      expect(await pick({ stop: id, action: 'wait' })).toEqual({ ok: true })
+      expect(await pick({ stop: id, action })).toEqual({ ok: true })
       expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
-      expect(await pick({ stop: id, action: 'wait' })).toEqual({ error: 'STALE_STOP' })
+      expect(await pick({ stop: id, action })).toEqual({ error: 'STALE_STOP' })
     })
 
-    it('one that is refused says why, with the choice still there; then it goes through, or Wait takes both off', async () => {
+    describe("and a wait also waits at Claude Code's own menu", () => {
+      const ROWS = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at 4:55am', 'Upgrade your plan']
+      const menu = vi.fn<AccountsDeps['door']['waitAtLimitMenu']>()
+      beforeEach(() => { menu.mockReset().mockResolvedValue(true) })
+      /** With its line on its row, every account read before. */
+      const beginAt = async (): Promise<string> => {
+        begin({ door: door({ look: async () => doing, settled: async () => doing, usage: async (_engine, id) => usage[id === idOf('spare') ? 'spare' : 'work'], waitAtLimitMenu: menu }) })
+        await list(service)
+        stop(service)
+        await soon(() => expect(service.published).toHaveLength(1))
+        return last().stop
+      }
+
+      it.each<[string, () => void, Json]>([
+        ['a choice', () => {}, { show: 'choice', to: expect.any(String) }],
+        ['a sign-in', () => { rmSync(LINKED_FILE); link('work'); other.answer = holds([there(Y)], record(Y, 'Elsewhere')) }, { why: 'signed_out' }],
+        ['every account at its limit', () => { usage.spare = { key: Y, windows: [room(100)] } }, { show: 'none' }],
+        ['no other account', () => { rmSync(LINKED_FILE); link('work') }, { show: 'choice' }],
+      ])('at %s: by the rows that the window saw, once, and the app is answered before the pane is', async (_, given, shows) => {
+        given()
+        menu.mockReturnValue(new Promise(() => {}))
+        const id = await beginAt()
+        expect(last()).toMatchObject(shows)
+        const wait = () => pick({ stop: id, action: 'wait', menu: ROWS })
+        expect(await Promise.all([wait(), wait()])).toEqual([{ ok: true }, { error: 'STALE_STOP' }])
+        expect(await wait()).toEqual({ error: 'STALE_STOP' })
+        await settled()
+        expect([menu.mock.calls, service.published.at(-1), await choices(service)]).toEqual([[['one', ROWS]], ['one', {}], []])
+      })
+
+      it('at a switch that was refused', async () => {
+        const id = await beginAt()
+        doing = { ...IDLE, state: 'draft' }
+        await pick({ stop: id, action: 'switch' })
+        await soon(() => expect(last()).toMatchObject({ why: 'draft' }))
+        expect(menu).not.toHaveBeenCalled()
+        expect(await pick({ stop: id, action: 'wait', menu: ROWS })).toEqual({ ok: true })
+        expect(menu.mock.calls).toEqual([['one', ROWS]])
+      })
+
+      it('and what fails there brings nothing back, but one line by its kind', async () => {
+        menu.mockRejectedValue(Object.assign(new Error('What do you want to do?'), { code: 'EMADEUP' }))
+        const id = await beginAt()
+        expect(await pick({ stop: id, action: 'wait', menu: ROWS })).toEqual({ ok: true })
+        await settled()
+        expect(logged.filter((line) => line.includes('menu'))).toEqual(['[accounts] limit menu not answered · EMADEUP'])
+        expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+      })
+
+      it('not where it is dismissed, for an agent of another computer, at another stop, or with no menu that the window saw', async () => {
+        const id = await beginAt()
+        expect(await pick({ agentId: 'elsewhere', stop: id, action: 'wait', menu: ROWS })).toEqual({ error: 'STALE_STOP' })
+        expect(await pick({ stop: 'x', action: 'wait', menu: ROWS })).toEqual({ error: 'STALE_STOP' })
+        for (const what of ['2', [2], ['a', 3]]) expect(await pick({ stop: id, action: 'wait', menu: what })).toEqual({ error: 'INVALID_REQUEST' })
+        expect(await pick({ stop: id, action: 'dismiss', menu: ROWS })).toEqual({ ok: true })
+        await settled()
+        expect(menu).not.toHaveBeenCalled()
+      })
+    })
+
+    it('one that is refused says why, with the choice still there; then it goes through', async () => {
       const id = await offeredOne()
       doing = { ...IDLE, commands: 2 }
       await pick({ stop: id, action: 'switch' })
@@ -1082,12 +1142,12 @@ describe('an agent that stops at its limit', () => {
       expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([true])
     })
 
-    it('a refusal that was read goes with Wait', async () => {
+    it('a refusal that was read goes as it is dismissed', async () => {
       const id = await offeredOne()
       doing = { ...IDLE, state: 'draft' }
       await pick({ stop: id, action: 'switch' })
       await soon(() => expect(last()).toMatchObject({ why: 'draft' }))
-      expect(await pick({ stop: id, action: 'wait' })).toEqual({ ok: true })
+      expect(await pick({ stop: id, action: 'dismiss' })).toEqual({ ok: true })
       expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
     })
 

@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
+import type { Frame } from './harness/client.js'
 import { IsolatedDaemon, until } from './harness/daemon.js'
 import { copyNow, holdPaste, holdStart, refuseResumes, type HomeEngine } from './harness/movedHomes.js'
 
@@ -81,14 +82,14 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([0, 1, 1])
   })
 
-  it('at a limit with no other account: told alone and never switched, until Wait, and offered one that is added meanwhile', async () => {
+  it('at a limit with no other account: told alone and never switched, until it is dismissed, and offered one that is added meanwhile', async () => {
     const a = await on!.systemDefault(engine), agent = await AccountAgent.begin(on!, a), before = await agent.row()
     const alone = { show: 'choice', stop: expect.any(String), from: a.id, resetsAt: expect.any(Number) }
     const first = await agent.limit('five_hour')
     expect(first).toEqual(alone)
     expect(await agent.choice()).toEqual({ agentId: agent.id, state: first, from: 'System default', to: null, codex: false })
     expect((await agent.tap({ stop: first.stop, action: 'switch' })).answer).toEqual({ error: 'STALE_STOP' })
-    expect((await agent.tap({ stop: first.stop, action: 'wait' })).answer).toEqual({ ok: true })
+    expect((await agent.tap({ stop: first.stop, action: 'dismiss' })).answer).toEqual({ ok: true })
     expect(await agent.choice()).toBeUndefined()
     // The weekly one, where Claude Code has its menu open.
     const second = await agent.limit('weekly'), { mark } = agent
@@ -409,6 +410,46 @@ describe('claude: an agent goes on under another account', () => {
     expect(readFileSync(keys, 'utf8')).toMatch(/^(?:1|Enter)\n/)
     await runsOn(agent, b, before)
     expect(agent.said(b, GO_ON)).toBe(1)
+  })
+
+  it('with the limit menu open, a wait waits there too: by its own second row, once, and never into anything else', async () => {
+    const { agent } = await pair('claude'), running = agent.engines(), { d } = on!
+    const keys = join(d.root, 'question-keys-claude'), pressed = () => existsSync(keys) ? readFileSync(keys, 'utf8') : ''
+    const waits = 'set to continue automatically at', isOpen = async () => (await agent.screen()).includes('Stop and wait for limit to reset')
+    const isAsked = (frame: Frame): boolean => frame.type === 'commander_question' && frame.agentId === agent.id
+    /** Its rows, as the window was told them last. */
+    const menu = (): string[] => on!.client.frames.findLast(isAsked)!.payload!.questions[0].options
+    const { stop } = await agent.limit('weekly')
+    await on!.client.waitFor(isAsked, 15_000, 'the limit menu')
+    rmSync(keys, { force: true })
+    const taps = await Promise.all([1, 2].map(() => agent.tap({ stop, action: 'wait', menu: menu() })))
+    expect(taps.map(({ answer }) => answer)).toEqual([{ ok: true }, { error: 'STALE_STOP' }])
+    await until('the engine to wait', async () => (await agent.screen()).includes(waits), 15_000, 20)
+    expect([pressed(), await isOpen(), await agent.choice(), agent.engines()]).toEqual(['2\n', false, undefined, running])
+    // Dismissed, the next stop's menu stays as it is.
+    const next = await agent.limit('weekly')
+    await until('the limit menu again', isOpen, 15_000, 20)
+    rmSync(keys, { force: true })
+    expect((await agent.tap({ stop: next.stop, action: 'dismiss' })).answer).toEqual({ ok: true })
+    const close = async (): Promise<void> => {
+      await d.tmux.run('send-keys', '-t', agent.pane, 'Escape')
+      await until('the menu to be gone', async () => !await isOpen(), 10_000, 20)
+    }
+    await close()
+    expect([pressed(), await agent.choice()]).toEqual(['Escape\n', undefined])
+    // Closed by hand as the person says to wait, with a message begun: the line goes, and the text stays alone.
+    const last = await agent.limit('weekly')
+    await until('the third limit menu', isOpen, 15_000, 20)
+    await close()
+    await d.tmux.run('send-keys', '-t', agent.pane, '-l', 'not sent yet')
+    await until('the text in the box', async () => (await agent.screen()).includes('not sent yet'), 10_000, 20)
+    rmSync(keys, { force: true })
+    const from = d.log().length
+    expect((await agent.tap({ stop: last.stop, action: 'wait', menu: menu() })).answer).toEqual({ ok: true })
+    await until('the core to have looked', () => d.log().slice(from).includes('nothing typed'), 10_000, 20)
+    expect([pressed(), await agent.choice()]).toEqual(['', undefined])
+    expect(await agent.screen()).toContain('not sent yet')
+    expect(agent.said(agent.a, 'not sent yet')).toBe(0)
   })
 
   it('with a background command running: its line asks first, and those it counted end once that may be', async () => {

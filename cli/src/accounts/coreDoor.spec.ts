@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentClientError, openDaemon, type ClientSocket, type Daemon } from '../agentClient/daemon.js'
-import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
+import { LIMIT_MENU_STOP, limitMenuWait } from '../cable/limitMenu.js'
 import type { AgentView } from '../core/api.js'
 import { AskQuestionController, type PaneView } from '../lib/questionController.js'
 import { AGAIN_MS, createCoreDoor, RESTART_MS, WATCHES } from './coreDoor.js'
@@ -435,6 +435,71 @@ describe("Claude Code's limit menu, closed", () => {
     expect(applied).toEqual(typed === null ? [] : [typed])
     expect(request.mock.calls[0][1]).toMatchObject({ requestId: '' })
     expect(close).toHaveBeenCalledTimes(typed === null ? 1 : 2)
+  })
+})
+
+describe("Claude Code's limit menu, waited at", () => {
+  const Q = 'What do you want to do?'
+  const MENU = ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 17 at 3:50pm', 'Upgrade your plan']
+
+  it.each<[string, Record<string, unknown> | Error, boolean | string]>([
+    ['taken', { ok: true }, true], ['no longer that menu', { error: 'STALE_QUESTION', detail: 'x' }, false],
+    ['not taken', { error: 'ANSWER_FAILED', detail: 'x' }, 'ANSWER_FAILED'], ['an answer it does not know', {}, 'INVALID_REPLY'],
+    ['cut off', new AgentClientError('DISCONNECTED', 'gone'), 'DISCONNECTED'],
+  ])('%s', async (_, reply, comes) => {
+    const { core, request, close } = door(reply)
+    expect(await core.waitAtLimitMenu(AGENT, MENU).catch((error: AgentClientError) => error.code)).toBe(comes)
+    expect(request.mock.calls).toEqual([['question_response', { agentId: AGENT, requestId: '', ...limitMenuWait(MENU) }]])
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks nothing about the rows of another dialog', async () => {
+    const { core, open } = door({ ok: true })
+    expect(await core.waitAtLimitMenu(AGENT, ['Run the tests', 'Wait here, then continue', 'Stop here'])).toBe(false)
+    expect(open).not.toHaveBeenCalled()
+  })
+
+  /** The core's own answering of a pane that shows [views] one after another, the last one again and again; what was pressed or typed there. */
+  function pane(...views: ([question: string, rows: string[], typed?: string] | null)[]) {
+    const did: string[] = []
+    const rowsOf = (labels: string[]) => labels.map((label, at) => ({ number: String(at + 1), label, checked: false }))
+    const answers = new AskQuestionController({
+      getSession: () => ROW as never, capture: async () => '', wait: async () => {},
+      readQuestion: async (): Promise<PaneView> => {
+        const view = did.length ? null : views.length > 1 ? views.shift()! : views[0]
+        return view && { kind: 'question', question: view[0], multi: false, rows: rowsOf(view[1]), typeRow: view[2] ? { number: '9', label: view[2], checked: false } : null }
+      },
+      sendKey: async (_id, key) => { did.push(key); return true }, sendText: async (_id, text) => { did.push(text); return true }, acquireControl: () => () => {},
+      questionControlFor: () => ({ apply: async (step) => { did.push(step.kind === 'select' ? step.row.number : JSON.stringify(step)); return true } }),
+    })
+    const core = createCoreDoor(async () => ({ machineId: 'm1', close: () => {},
+      request: async (_type, payload) => { const result = await answers.answer(payload!); return result.ok ? { ok: true } : { error: result.error } } }))
+    return { core, did }
+  }
+
+  it('presses its second row alone', async () => {
+    const { core, did } = pane([Q, MENU])
+    expect([await core.waitAtLimitMenu(AGENT, MENU), did]).toEqual([true, ['2']])
+  })
+
+  it.each<[string, Parameters<typeof pane>]>([
+    ['no dialog, whatever is written in the box', [null]],
+    ['the menu of another reset', [[Q, MENU.with(1, 'Wait here, then continue automatically at 4pm')]]],
+    ['a menu with no such row', [[Q, [MENU[0], MENU[2]]]]],
+    ['a menu with one row more', [[Q, [...MENU, 'Something else']]]],
+    ["an agent's own question of the same words, which takes any text", [[Q, ['Run the tests', 'Stop here'], 'Type something.']]],
+    ['one with a row that begins as its does', [[Q, ['Stop', 'Wait', 'Upgrade'], 'Type something.']]],
+    ['another question', [['Which cache should the session store use?', MENU]]],
+  ])('presses and types nothing into %s', async (_, views) => {
+    const { core, did } = pane(...views)
+    expect([await core.waitAtLimitMenu(AGENT, MENU), did]).toEqual([false, []])
+  })
+
+  it('two at once press it once', async () => {
+    const { core, did } = pane([Q, MENU])
+    const ends = await Promise.all([1, 2].map(() => core.waitAtLimitMenu(AGENT, MENU).catch((error: AgentClientError) => error.code)))
+    expect([ends.sort(), did]).toEqual([['ANSWER_BUSY', true], ['2']])
+    expect([await core.waitAtLimitMenu(AGENT, MENU), did]).toEqual([false, ['2']])
   })
 })
 
