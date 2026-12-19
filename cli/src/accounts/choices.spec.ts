@@ -440,6 +440,12 @@ describe('a person with one account', () => {
     // Their other computers are told of the limit all the same.
     expect(cooled).toEqual([[cooling(A, { engine, until: NOW + 3 * HOUR })]])
   })
+
+  it('and a folder that nobody has ever signed in to is shown nothing too', async () => {
+    await signIn('a', A); await signIn('b', null)
+    await stopped('one')
+    expect([choices.all(), allLimited, changed]).toEqual([[], [], []])
+  })
 })
 
 describe('no account is left', () => {
@@ -535,7 +541,8 @@ describe('an account that is not signed in here', () => {
   }
 
   it('in a folder here: its sign-in, and the switch once the person has signed in', async () => {
-    await signIn('b', null)
+    await signIn('b', B)
+    people.b = { state: 'out' }
     await stopped('one')
     expect(choices.at('one')).toMatchObject({ state: { show: 'choice', why: 'signed_out', from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR } })
     expect(allLimited).toEqual([])
@@ -550,6 +557,17 @@ describe('an account that is not signed in here', () => {
     expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { show: 'choice', why: 'signed_out', from: idOf('a') } })
     expect(state('one')).not.toHaveProperty('to')
     expect(JSON.stringify(state('one'))).not.toContain(B)
+  })
+
+  it('a folder that nobody has ever signed in to, as a cancelled sign-in leaves one, is as if it weren\'t there', async () => {
+    await signIn('b', null)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none', to: idOf('default') })
+    expect(allLimited).toEqual(['claude'])
+    await elsewhere(C, 100)
+    await again()
+    expect(choices.at('one')).toMatchObject({ elsewhere: C, state: { show: 'choice', why: 'signed_out', from: idOf('a') } })
+    expect(state('one')).not.toHaveProperty('to')
   })
 
   it('known to be at its limit, wherever: none', async () => {
