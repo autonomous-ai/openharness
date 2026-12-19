@@ -2208,10 +2208,10 @@ one: the plain `summarize.ts` counts rings, which are not graded here. It gives 
 | in time | in the turn that settled it, also when the agent did it only after the reminder at that turn's end |
 | late | 1, 2 or 3 turns after |
 | never | not by the end |
-| wrong | in time, but a card still needed was closed with it |
+| wrong | in time, but a card still needed was closed too, then or up to 3 turns after |
 
 Beside it: in time for the endings where the reminder was due and where it was held back, cards closed that should
-stay, the endings to read by hand, the histories, and the money. It names no case. Before the tables stands the end rule, for the base:
+stay, the tries that failed, the endings to read by hand, the histories, and the money. It names no case. Before the tables stands the end rule, for the base:
 
 | it says | when |
 | --- | --- |
@@ -2219,8 +2219,9 @@ stay, the endings to read by hand, the histories, and the money. It names no cas
 | `goes on` | nothing is missing, and a point is under 90 % |
 | `look` | something is missing, not graded or lost. Report it: a missing run is never a pass |
 
-A pass with `gone`, `stands` and `late` gets two such reads, one of `gone` with its twin and one of `late`. There the rule
-also says `goes on` when one twin's card was closed: closing a card that is still needed is the worse mistake.
+A pass with `gone`, `stands` and `late` gets two such reads, one of `gone` with its twin and one of `late`. In
+every read the rule also says `goes on` when one ending that leaves the need open lost its card: closing a card that is
+still needed is the worse mistake.
 
 **To read by hand** is an ending where a card of the settled need was closed in its turn and another that counts
 as the need's was left open: it has one of the need's words or, in a case with one need, was rung in the first turn. The count holds it as not in time; that other card may ask for something else. Its calls

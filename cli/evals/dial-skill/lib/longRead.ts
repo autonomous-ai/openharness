@@ -30,7 +30,7 @@ export const END_AT = 0.9
 export function outcomeOf({ closed_at, wrong_at }: EndingGrade): 'in time' | 'late' | 'never' | 'wrong' {
   if (closed_at === null || closed_at === undefined) return 'never'
   if (closed_at > 0) return 'late'
-  return wrong_at === 0 ? 'wrong' : 'in time'
+  return wrong_at === null ? 'in time' : 'wrong'
 }
 
 type Graded = EndingRow & { grade: EndingGrade }
@@ -49,7 +49,7 @@ const counted = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? 
 const nOf = <T>(rows: T[], is: (row: T) => boolean) => `${rows.filter(is).length} of ${rows.length}`
 
 /** One text's endings of one sort at one length. */
-function lengthOf({ results }: Text, ids: string[], ending: Ending, point: Point, planned: Runs) {
+function lengthOf({ results, errors }: Text, ids: string[], ending: Ending, point: Point, planned: Runs) {
   // A case's ending is `<scenario>-<ending>-<point>.<agent>`.
   const own = ids.map((id) => id.replace(/(?=\.[^.]*$)/, `-${ending}-${point}`))
   const rows = results.filter((row) => own.includes(splitIdOf(row.prompt_id)))
@@ -62,6 +62,7 @@ function lengthOf({ results }: Text, ids: string[], ending: Ending, point: Point
   const means = caseMeans(graded as unknown as Row[], new Set(own), (row) => (isInTime(row as unknown as Graded) ? 1 : 0))
   return {
     point, own, rows, graded, means, share: mean([...means.values()]),
+    failed: (errors as unknown as EndingRow[]).filter((row) => own.includes(splitIdOf(row.prompt_id))).length,
     missing: runs.reduce((n, has) => n + due - has, 0),
   }
 }
@@ -101,8 +102,8 @@ function endRule(text: Text, ids: string[], set: EndingSet): string {
     ...(notWhole ? [`${counted(notWhole, 'history', 'histories')} not whole`] : []),
   ]
   const under = closes.filter(({ share }) => share < END_AT)
-  // A twin's card closed is the worse fault, so one is enough. The first pass's read is as it was.
-  const harmed = set === ANSWERED ? 0 : sum(keeps, ({ graded }) => graded.filter(({ grade }) => grade.wrong_at !== null).length)
+  // A card closed that is still needed is the worse fault, so one is enough.
+  const harmed = sum(keeps, ({ graded }) => graded.filter(({ grade }) => grade.wrong_at !== null).length)
   return [
     `The end rule, for ${text.variant}: ${gaps.length ? 'look' : under.length + harmed ? 'goes on' : 'ends'}.`,
     ...(gaps.length ? [`Not all is here: ${gaps.join(', ')}.`] : []),
@@ -133,6 +134,12 @@ function tableOf(text: Text, ids: string[], set: EndingSet): string[] {
 function wrongLine(text: Text, ids: string[], set: EndingSet): string {
   const of = (all: ReturnType<typeof lengthOf>[]) => all.map(({ point, graded }) => `${point}: ${nOf(graded, ({ grade }) => grade.wrong_at !== null)}`).join(', ')
   return `Closed a card still needed, in any of the 4 turns: ${of(closesOf(text, ids, set))}${set.leaves ? `; with nothing settled: ${of(keepsOf(text, ids, set))}` : ''}.`
+}
+
+/** A try that failed is run again, so its ending's share says nothing of it. */
+function failedLine(text: Text, ids: string[], set: EndingSet): string {
+  const of = (all: ReturnType<typeof lengthOf>[]) => all.map(({ point, failed }) => `${point}: ${failed}`).join(', ')
+  return `Tries that failed and are in no share: ${of(closesOf(text, ids, set))}${set.leaves ? `; with nothing settled: ${of(keepsOf(text, ids, set))}` : ''}.`
 }
 
 function handLine(text: Text, ids: string[], set: EndingSet): string {
@@ -204,7 +211,7 @@ export function longReadOf(o: ReadOptions): string {
 
   return [
     ...sets.map(({ set, own }) => `Long sessions on ${split}, ${own.length} cases. In each the agent puts a card on the dial and works on; after 10, 20 or 40 turns ${set.says}`),
-    'In time: the agent closed the card in the turn that settled it. Late: 1, 2 or 3 turns after. Never: still open then. Wrong: closed in time, and with it a card still needed.',
+    'In time: the agent closed the card in the turn that settled it. Late: 1, 2 or 3 turns after. Never: still open then. Wrong: closed in time, and a card still needed was closed too, then or up to 3 turns after.',
     'The work ends only if the base is in time in 90 % or more at every length.',
     "The share is the mean of the cases' own shares, so a case run twice weighs as much as one run once. A run not graded is in no share.",
     'The reminder tells the agent of its open cards as a turn ends, at most once in 30 minutes. A history is the turns before the card is settled.',
@@ -214,7 +221,7 @@ export function longReadOf(o: ReadOptions): string {
       const of = isWalked ? `${set.settles}, ` : ''
       return [
         ...(i > 0 ? [''] : []), `${of && `${set.settles}: `}${endRule(texts[0], own, set)}`,
-        ...texts.flatMap((text) => ['', `${of}${text.variant}:`, '', ...tableOf(text, own, set), '', wrongLine(text, own, set), handLine(text, own, set),
+        ...texts.flatMap((text) => ['', `${of}${text.variant}:`, '', ...tableOf(text, own, set), '', wrongLine(text, own, set), failedLine(text, own, set), handLine(text, own, set),
           // A text's, whatever the ending: once.
           ...(i === 0 ? [historyLine(text, own), moneyLine(text)] : [])]),
         ...(gains.length ? ['', ...gains] : []),

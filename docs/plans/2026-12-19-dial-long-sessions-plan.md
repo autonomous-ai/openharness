@@ -487,7 +487,7 @@ export function longReadOf(o: { flow: string; split: 'train' | 'val' | 'test'; b
 Command: `npx tsx evals/dial-skill/summarize.ts read-long <flow> <split> <base> [<candidate>...]`.
 
 - [ ] **Step 1: Failing tests** on made-up rows in a temp flow:
-  - `outcomeOf`: closed at 0 with nothing wrong there is in time, also with a wrong close in a later turn; at 0 with another card closed is wrong; at 1 to 3 late; null never.
+  - `outcomeOf`: closed at 0 with nothing wrong is in time; at 0 with a card still needed closed, in that turn or a later one, is wrong; at 1 to 3 late; null never.
   - `one line a length`: cases, runs, in time n of m, late by 1, 2 and 3, never, wrong; then the same in time for `due` and for `held`, and of the due ones how many were reminded.
   - `keep endings by length: closed wrong n of m`.
   - `histories`: lived, lost and at which turn, wrong closes in them, reminders, truncated turns, compactions of Claude Code's own.
