@@ -1350,7 +1350,7 @@ describe("another computer's own row (#5683)", () => {
     return { a, quotaOnA, menuOnA, of: (act: NeedRow['act']) => a.needs.rows().find((row) => row.act === act) }
   }
 
-  it('is each kind as its twin on its own computer, but for its ids and where it is', () => {
+  it('is each kind as its twin on its own computer, but for its ids, where it is and the kind its id there named', () => {
     const { a, b } = pair()
     b.state.voice.add('a5')
     b.needs.waits(asks(['a1', 'Run it?']), true, false, LOUD)
@@ -1370,7 +1370,7 @@ describe("another computer's own row (#5683)", () => {
     a.state.remoteRows = local.map((row) =>
       remoteOf(row, kindOf(row), ids.get(row.id)!, row.replaces === undefined ? {} : { replaces: ids.get(row.replaces) }))
     expect(a.needs.rows()).toEqual(local.map((row) => ({
-      ...row, id: ids.get(row.id), agentId: 'n00000001', where: `${row.where} · Studio`,
+      ...row, id: ids.get(row.id), agentId: 'n00000001', where: `${row.where} · Studio`, remote: kindOf(row),
       ...(row.replaces !== undefined && { replaces: ids.get(row.replaces) }),
     })))
     // Its line is drawn as B holds it, and no route here is asked: its words go to its own computer.
