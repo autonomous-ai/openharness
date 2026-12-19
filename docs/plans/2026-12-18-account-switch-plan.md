@@ -559,9 +559,12 @@ export function removePart(to: string): Promise<void>
 - **Produces:**
 
 ```ts
-/** `upTo`: one already there stays when its first [upTo] bytes are ours (a fork's parent, 2.9). */
-export interface SessionFile { from: string; to: string; upTo?: number }
-export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; isTalk(line: string): boolean }
+/** `upTo`: one already there stays when its first [upTo] bytes are ours (a fork's parent, 2.9). `kept`: one there that
+ *  went on by itself stays, and stops nothing. `after`: it comes once the transcript is in place. */
+export interface SessionFile { from: string; to: string; upTo?: number; kept?: true; after?: true }
+/** `done`: files only the other account has, of what is done here. They are removed last. */
+export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; done?: string[]
+  isTalk(line: string): boolean }
 export function claudeFiles(home: string, into: string, transcriptPath: string, sessionId: string):
   Promise<SessionFiles>
 /** `bytes`: the transcript's size as copied, which the restart names (N1). */
@@ -579,8 +582,12 @@ export function dropParts(files: SessionFiles): Promise<void>
   `claudeFiles` rejects for a wrong id or place, a disk that doesn't answer and a folder that is gone: for the switch
   that is `failed`. A link in the conversation's own folders is left out and counted, as it could lead to a login or have
   both accounts write one file; one above them is followed.
+  Claude Code removes a finished task's file, so the `<n>.json` that only the other account has go there too.
+  Just before the transcript is put in place, the one there is looked at again: changed meanwhile is `other_copy`, and
+  the next try judges it anew.
 - **The switch (2.13)** takes the transcript's size before it calls `claudeFiles`, and copies again when `bytes` differs:
-  a whole turn can have come in between.
+  a whole turn can have come in between. It runs one copy at a time, and asks `claudeFiles` or `codexFiles` again before
+  each. `other_copy` can come at the end of a copy too, with other files written.
 - **Red:** transcript, `<id>/subagents`, `<id>/tool-results`, `tasks/<id>`, `file-history/<id>` arrive byte for byte,
   and no other session's file does · a destination that is the beginning, with those seven kinds of line after it, is
   replaced · one with a turn of its own is `other_copy`, and every file there is as it was · a side file already there
@@ -608,8 +615,9 @@ export function dropParts(files: SessionFiles): Promise<void>
   conversation was before an edit, it is refused as `other_copy`: Codex there would go on in the old rollout, under the
   same id (seen with 0.178.0).
 - **Red:** the rollout lands at the same `sessions/YYYY/MM/DD` path · a forked thread brings its parent's, and that
-  one's parent's, 32 at most, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
-  as it is; one that differs before it is `other_copy` · a parent in `archived_sessions` · one Codex compressed
+  one's parent's, 1,000 at most as each edited prompt adds one, in a loop too · a parent already there that went on by itself past `end_byte_offset` stays
+  as it is; one that differs before it is `other_copy` · a parent in `archived_sessions`, on either side · the
+  conversation's own earlier rollouts come after it, so that a copy that stopped can be made again · one Codex compressed
   (`.jsonl.zst`) is carried as it is, and with another copy there already is `other_copy` · a parent that is missing is
   `failed`, before anything is copied · the rollouts of its subagents, and theirs, come too, 256 at most, the newest
   first; one that is missing is left out and counted in the log; one already there and longer stays · the agent's card

@@ -241,8 +241,11 @@ One at a time on a machine. For an agent:
 
    The switch keeps how far each file went. A copy already there is replaced only when the conversation in it is the
    beginning of the newer one; the bookkeeping lines an engine adds as it exits don't count. A forked Codex thread's
-   parent already there is kept when it is the same as far as the fork reads it. Otherwise the switch stops here and
-   says `<B> already has another copy of this conversation`.
+   parent already there is kept, archived or not, when it is the same as far as the fork reads it. Otherwise the switch
+   stops here and says `<B> already has another copy of this conversation`. So it does for a copy that changed while the
+   files were copied, and for a Codex conversation that goes back to an account it was on before an earlier prompt was
+   edited: Codex there would go on in the old one, under the same id. A Claude Code task that is finished here is removed
+   there too.
 5. **Restart through the core** into the new home, naming the session and the size of the transcript it copied. The core
    holds the agent's input meanwhile, and starts it again on the old account itself if it does not come back. If it
    starts but cannot go on there, in another conversation or refused, the service sends it back the same way. The row
