@@ -175,31 +175,81 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
-  testWidgets('swiped three pages on, so its page is no longer built: the '
-      'words still reach the agent, once', (tester) async {
+  /// After a swipe to `d`: `a`'s page is not built.
+  void expectAPageGone() => expect(
+    find.byWidgetPredicate(
+      (widget) => widget is TerminalPage && widget.agentId == 'a',
+      skipOffstage: false,
+    ),
+    findsNothing,
+    reason: "a's page is not built",
+  );
+
+  /// `a`'s terminal open here again, held by another pager or opened since — free, or held by
+  /// the Desktop.
+  Future<void> aOpen({required bool free}) async {
+    await live('a');
+    if (!free) {
+      app.paneOfAgent('m', 'a')!.session!
+        ..status = TerminalSessionStatus.takenOver
+        ..notifyListeners();
+    }
+  }
+
+  List<Object?> messagesById() => [
+    for (final (type, payload) in conn.frames)
+      if (type == 'message') (payload['agentId'], payload['content']),
+  ];
+
+  void expectHeld() {
+    expect(sent, isEmpty);
+    expect(messagesById(), isEmpty);
+    expect(voice.transcript, 'gửi cho a');
+    expect(voice.notice, VoiceNotice.notSent);
+  }
+
+  testWidgets('its page no longer built, its terminal open here and free: '
+      'the words reach it, once', (tester) async {
     await retryPendingOnA(tester);
     await swipeTo(tester, 'd');
-    expect(
-      find.byWidgetPredicate(
-        (widget) => widget is TerminalPage && widget.agentId == 'a',
-        skipOffstage: false,
-      ),
-      findsNothing,
-      reason: "a's page is not built",
-    );
+    expectAPageGone();
+    await aOpen(free: true);
 
     batch.pending!.complete('gửi cho a');
     await settle(tester);
 
-    // Its pane went with its page: the words go by the agent's id, through the machine.
-    final byId = [
-      for (final (type, payload) in conn.frames)
-        if (type == 'message') (payload['agentId'], payload['content']),
-    ];
-    expect(byId, [('a', 'gửi cho a')]);
-    expect(sent, isEmpty);
+    expect(sent['a'], ['gửi cho a']);
+    expect(sent.keys, ['a']);
+    expect(messagesById(), isEmpty);
     expect(voice.transcript, isEmpty);
     await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets('its page no longer built, the Desktop holding its terminal: '
+      'held, not sent', (tester) async {
+    await retryPendingOnA(tester);
+    await swipeTo(tester, 'd');
+    await aOpen(free: false);
+
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    expectHeld();
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('its page and its terminal both gone: who holds it cannot be '
+      'known, so held, not sent', (tester) async {
+    await retryPendingOnA(tester);
+    await swipeTo(tester, 'd');
+    expectAPageGone();
+    expect(app.paneOfAgent('m', 'a'), isNull);
+
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    expectHeld();
+    await tester.pump(const Duration(seconds: 6));
   });
 
   testWidgets("that agent's page gone by then: the words are held, as a "

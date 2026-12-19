@@ -5086,24 +5086,6 @@ class AppNotifier extends ChangeNotifier {
   /// instead, it leaves the moment the handshake lands, with the request it was made with. Bounded:
   /// a handshake that does not land in [_openWaitsForHandshake] refuses it as before, and the
   /// usual reattach on connect takes over.
-  /// Words for [agentId] with no pane open on it here: the frame a pane's
-  /// `sendComposerText` sends, through the machine's connection. The daemon types
-  /// them into the agent's own prompt, by its id (#5734: a take's words that come
-  /// back after its page has gone).
-  Future<bool> sendComposerToAgent(
-    String machineId,
-    String agentId,
-    String text,
-  ) {
-    final content = text.trimRight();
-    if (content.trim().isEmpty) return Future.value(false);
-    return _sendTerminalFrame(machineId, 'message', {
-      'content': content,
-      'agentId': agentId,
-      'mode': 'auto',
-    });
-  }
-
   Future<bool> _sendTerminalFrame(
     String machineId,
     String type,

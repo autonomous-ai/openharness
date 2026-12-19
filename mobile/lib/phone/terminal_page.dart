@@ -1762,9 +1762,11 @@ class _TerminalPageState extends State<TerminalPage>
   }
 
   /// This page's words, arriving after the page is gone: the pager keeps only the pages beside the
-  /// one on screen, so a swipe or two away is enough. They go to its agent while the agent is open:
-  /// through its pane's session when one is still open here, else as the same frame, by the agent's
-  /// id. The agent closed, they are held, as a failed send's words are.
+  /// one on screen, so a swipe or two away is enough. They go to its agent only as the page would
+  /// send them: through its terminal's session here, while the agent is open and that terminal
+  /// takes input from this phone. Held by another client (the Desktop), or with no terminal open
+  /// here to say who holds it, they are held, as a failed send's words are: "not sent", and the
+  /// next tap of the mic.
   Future<bool> _deliverWithoutPage(String text) async {
     final notifier = widget.notifier;
     final machineId = widget.machineId;
@@ -1776,10 +1778,9 @@ class _TerminalPageState extends State<TerminalPage>
             .any((agent) => agent.id == agentId) ??
         false;
     if (!open) return false;
-    if (notifier.paneOfAgent(machineId, agentId)?.session case final session?) {
-      return session.sendComposerText(text);
-    }
-    return notifier.sendComposerToAgent(machineId, agentId, text);
+    final session = notifier.paneOfAgent(machineId, agentId)?.session;
+    if (session == null || !session.acceptsInput) return false;
+    return session.sendComposerText(text);
   }
 
   /// The pane's session, able to take input — taken back first when another client took the
