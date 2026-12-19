@@ -1,0 +1,216 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness_mobile/phone/agent_swipe.dart';
+import 'package:harness_mobile/phone/terminal_page.dart';
+import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_input_scope.dart';
+import 'package:harness_mobile/phone/voice_notice.dart';
+import 'package:harness_mobile/state/app_state.dart';
+import 'package:harness_mobile/terminal/terminal_session.dart';
+
+import 'agent_pager_fixture.dart';
+import 'voice_fakes.dart';
+
+class _HandshakenConn extends PagerConn {
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+}
+
+/// A Retry's words go to the agent on screen at the tap, whatever is on screen when they come back
+/// (#5734): swiped to another agent meanwhile, they still go to the first; that one's page gone,
+/// they are held, as a failed send's are.
+void main() {
+  late AppNotifier app;
+  late VoiceInputController voice;
+  late FakeVoiceRecorder recorder;
+  late FakeTranscriber batch;
+  late FakeVoiceStreamBackend backend;
+  late Map<String, List<Object?>> sent;
+
+  final offline = DioException(
+    requestOptions: RequestOptions(path: '/api/voice/stt'),
+    type: DioExceptionType.connectionError,
+  );
+
+  Future<void> live(String agentId) async {
+    final session = TerminalSession(
+      machineId: 'm',
+      agentId: agentId,
+      agentName: agentId,
+      engineId: 'claude',
+      send: (type, payload) async {
+        if (type == 'message') {
+          (sent[agentId] ??= []).add(payload['content']);
+        }
+        return true;
+      },
+      sendBinary: (_) async => true,
+    );
+    app.adoptSessionForTest(session);
+    await goLive(session);
+    session
+      ..status = TerminalSessionStatus.controlling
+      ..streamId = 'stream-$agentId'
+      ..notifyListeners();
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 6; i++) {
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// The pager on `a`, with a take there kept offline and its Retry held open.
+  Future<void> retryPendingOnA(WidgetTester tester) async {
+    sent = {};
+    app = pagerApp(_HandshakenConn());
+    addTearDown(app.dispose);
+    for (final id in pagerAgentIds) {
+      await live(id);
+    }
+    recorder = FakeVoiceRecorder();
+    batch = FakeTranscriber();
+    backend = FakeVoiceStreamBackend();
+    final language = ValueNotifier('vi');
+    addTearDown(language.dispose);
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: VoiceInputScope(
+          create: () => voice = VoiceInputController(
+            transcriber: batch.call,
+            recorder: recorder,
+            language: language,
+            stream: backend.dial,
+          ),
+          child: AgentSwipeHost(
+            notifier: app,
+            machineId: 'm',
+            agentId: 'a',
+            neighbours: pagerList(app),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final mic = find.byKey(const ValueKey('voice-mic')).hitTestable();
+    await tester.tap(mic);
+    await tester.pump();
+    recorder.speak(800);
+    backend.socket.drop();
+    batch.error = offline;
+    await tester.tap(mic);
+    await settle(tester);
+    expect(voice.kept?.why, VoiceKeptWhy.offline);
+
+    batch
+      ..error = null
+      ..pending = Completer<String>();
+    await tester.tap(
+      find.byKey(const ValueKey('voice-captions-Retry')).hitTestable(),
+    );
+    await tester.pump();
+    expect(voice.retrying, isTrue);
+  }
+
+  /// The agent whose page covers the middle of the screen.
+  String onScreen(WidgetTester tester) {
+    const middle = Offset(195, 422);
+    final pages = find.byType(TerminalPage);
+    for (final element in pages.evaluate()) {
+      final page = element.widget as TerminalPage;
+      if (tester.getRect(find.byWidget(page)).contains(middle)) {
+        return page.agentId;
+      }
+    }
+    return '';
+  }
+
+  Future<void> swipeTo(WidgetTester tester, String agentId) async {
+    for (var i = 0; i < 4 && onScreen(tester) != agentId; i++) {
+      await tester.flingFrom(
+        const Offset(370, 300),
+        const Offset(-340, 0),
+        1500,
+      );
+      for (var frame = 0; frame < 12; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+    expect(onScreen(tester), agentId);
+  }
+
+  testWidgets('swiped to another agent while a Retry runs: its words go to '
+      'the agent the Retry was tapped on, once', (tester) async {
+    await retryPendingOnA(tester);
+    await swipeTo(tester, 'b');
+
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    expect(sent['a'], ['gửi cho a']);
+    expect(sent['b'], isNull);
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets("that agent's page gone by then: the words are held, as a "
+      "failed send's are, and go nowhere", (tester) async {
+    sent = {};
+    app = pagerApp(_HandshakenConn());
+    addTearDown(app.dispose);
+    await live('a');
+    recorder = FakeVoiceRecorder();
+    batch = FakeTranscriber();
+    backend = FakeVoiceStreamBackend();
+    final language = ValueNotifier('vi');
+    voice = VoiceInputController(
+      transcriber: batch.call,
+      recorder: recorder,
+      language: language,
+      stream: backend.dial,
+    );
+    addTearDown(() {
+      voice.dispose();
+      language.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalPage(
+          notifier: app,
+          machineId: 'm',
+          agentId: 'a',
+          voice: voice,
+        ),
+      ),
+    );
+    await tester.pump();
+    final mic = find.byKey(const ValueKey('voice-mic'));
+    await tester.tap(mic);
+    await tester.pump();
+    recorder.speak(800);
+    backend.socket.drop();
+    batch.error = offline;
+    await tester.tap(mic);
+    await settle(tester);
+    batch
+      ..error = null
+      ..pending = Completer<String>();
+    await tester.tap(find.byKey(const ValueKey('voice-captions-Retry')));
+    await tester.pump();
+
+    // The agent is closed: its page goes.
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    batch.pending!.complete('gửi cho a');
+    await settle(tester);
+
+    expect(sent, isEmpty);
+    expect(voice.transcript, 'gửi cho a');
+    expect(voice.notice, VoiceNotice.notSent);
+    await tester.pump(const Duration(seconds: 6));
+  });
+}

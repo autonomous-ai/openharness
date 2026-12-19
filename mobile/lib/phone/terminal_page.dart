@@ -1746,6 +1746,10 @@ class _TerminalPageState extends State<TerminalPage>
   /// that question, as its answer or not at all. Nothing is echoed when it lands: the words appear
   /// in the prompt, and a tap is felt. Only what went wrong is said (see [_flash]).
   Future<bool> _deliverVoice(String text) async {
+    // ⚠️ **A take's words go to the page they were sent from, or nowhere** (#5734): a Retry tapped
+    // here and answered after this page went (the agent closed) is held, as a failed send's words
+    // are, never taken over by whatever is on screen by then.
+    if (!mounted) return false;
     final session = await _sessionForInput();
     if (session == null) return false;
     if (_questionWatcher?.view != null) return _answerByVoice(session, text);
