@@ -2,11 +2,12 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
-/** Each file opened, each copy started, what a copy fails with, by the end of its path, and what one waits for first. */
+/** Each file opened, each copy started, what a copy fails with, by the `/`-separated end of its path, and what one waits for first. */
 const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {} }))
 vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
@@ -19,12 +20,12 @@ vi.mock('./files.js', async (real) => {
     copyFile: async (...[from, to, options]: Parameters<typeof actual.copyFile>) => {
       seen.copied.push(to)
       await seen.meanwhile(to)
-      const code = Object.entries(seen.fails).find(([end]) => to.endsWith(end))?.[1]
+      const code = failsAt(to)
       if (code) throw Object.assign(new Error(code), { code })
       return actual.copyFile(from, to, options)
     },
     makeLink: async (...[target, to, folder]: Parameters<typeof actual.makeLink>) => {
-      const code = Object.entries(seen.fails).find(([end]) => to.endsWith(end))?.[1]
+      const code = failsAt(to)
       if (code) throw Object.assign(new Error(code), { code })
       return actual.makeLink(target, to, folder)
     },
@@ -32,6 +33,7 @@ vi.mock('./files.js', async (real) => {
 })
 
 const posix = process.platform !== 'win32'
+const failsAt = (to: string): string | undefined => Object.entries(seen.fails).find(([end]) => to.replaceAll('\\', '/').endsWith(end))?.[1]
 let root = '', person = '', source = '', home = '', dataDir = ''
 let logged: string[] = []
 beforeEach(() => {
@@ -73,6 +75,8 @@ const put = (path: string, text: string, folder = source): void => {
   mkdirSync(dirname(join(folder, path)), { recursive: true })
   writeFileSync(join(folder, path), text)
 }
+/** A link to a folder: on Windows a junction, which anyone there may make. */
+const linkFolder = (to: string, path: string): void => symlinkSync(to, path, 'junction')
 const there = (path: string): string | null => existsSync(join(home, path)) ? readFileSync(join(home, path), 'utf8') : null
 /** What the link at [path] says, or null for none. */
 const links = (path: string): string | null => lstatSync(join(home, path)).isSymbolicLink() ? readlinkSync(join(home, path)) : null
@@ -93,6 +97,7 @@ describe('what the person has in System default', () => {
     expect(there('skills/review/.credentials.json')).toBeNull()
   })
 
+  // Windows keeps no mode: what runs there is known by its name.
   it.skipIf(!posix)('a file that runs there runs here', async () => {
     put('skills/review/run.sh', '#!/bin/sh\n')
     chmodSync(join(source, 'skills/review/run.sh'), 0o755)
@@ -177,12 +182,12 @@ describe('their rules, output styles and key bindings', () => {
     expect(await prepare({ most: { files: 100, bytes: 20 } }, account({ id: 'fedcba9876543210', home: mkdtempSync(join(root, 'second-')) }))).toEqual({ changed: 3, left: 1 })
   })
 
-  it.skipIf(!posix)('come from a linked folder as that link, and from one that leads to the login not at all', async () => {
+  it('come from a linked folder as that link, and from one that leads to the login not at all', async () => {
     put('.credentials.json', 'made-up')
     put('style.md', 'A rule.', join(person, 'dotfiles'))
-    symlinkSync(join(person, 'dotfiles'), join(source, 'rules'))
-    symlinkSync(source, join(source, 'output-styles'))
-    symlinkSync(join(source, '.credentials.json'), join(source, 'keybindings.json'))
+    linkFolder(join(person, 'dotfiles'), join(source, 'rules'))
+    linkFolder(source, join(source, 'output-styles'))
+    if (canLinkFiles) symlinkSync(join(source, '.credentials.json'), join(source, 'keybindings.json'))
     expect(await prepare()).toEqual({ changed: 1, left: 0 })
     expect(readdirSync(home)).toEqual(['rules'])
     expect([links('rules'), there('rules/style.md')]).toEqual([join(person, 'dotfiles'), 'A rule.'])
@@ -216,14 +221,15 @@ describe('a setup of many files', () => {
 })
 
 describe('links in System default', () => {
-  it.skipIf(!posix)('a linked skill arrives as that link, with no file behind it copied; a loop, a dead link and what is no file are skipped', async () => {
+  it('a linked skill arrives as that link, with no file behind it copied; a loop, a dead link and what is no file are skipped', async () => {
     put('review/SKILL.md', 'Review it.', join(person, 'dotfiles'))
     put('token.json', 'made-up', join(person, 'dotfiles/review'))
     put('skills/ship/SKILL.md', 'Ship it.')
-    symlinkSync(join(person, 'dotfiles/review'), join(source, 'skills/review'))
-    symlinkSync('self', join(source, 'skills/self'))
-    symlinkSync(join(person, 'gone'), join(source, 'skills/dead'))
-    notAFile(join(source, 'skills/ship/pipe'))
+    linkFolder(join(person, 'dotfiles/review'), join(source, 'skills/review'))
+    linkFolder('self', join(source, 'skills/self'))
+    linkFolder(join(person, 'gone'), join(source, 'skills/dead'))
+    // No folder of Windows holds a pipe.
+    if (posix) notAFile(join(source, 'skills/ship/pipe'))
     expect(await prepare()).toEqual({ changed: 2, left: 0 })
     expect(readdirSync(join(home, 'skills')).sort()).toEqual(['review', 'ship'])
     expect([links('skills/review'), links('skills/ship')]).toEqual([join(person, 'dotfiles/review'), null])
@@ -248,12 +254,12 @@ describe('links in System default', () => {
   it.skipIf(!posix)('follows System default: to another place, into a file, and into a folder, unless the account changed it', async () => {
     for (const name of ['one', 'two']) put(`${name}/SKILL.md`, name, join(person, 'dotfiles'))
     mkdirSync(join(source, 'skills'))
-    for (const name of ['moved', 'folder', 'own']) symlinkSync(join(person, 'dotfiles/one'), join(source, 'skills', name))
+    for (const name of ['moved', 'folder', 'own']) linkFolder(join(person, 'dotfiles/one'), join(source, 'skills', name))
     symlinkSync(join(person, 'dotfiles/one/SKILL.md'), join(source, 'CLAUDE.md'))
     expect(await prepare()).toEqual({ changed: 4, left: 0 })
     const again = (path: string, over: () => void, folder = source): void => { rmSync(join(folder, path)); over() }
-    again('skills/own', () => symlinkSync(root, join(home, 'skills/own')), home)
-    for (const name of ['moved', 'own']) again(`skills/${name}`, () => symlinkSync(join(person, 'dotfiles/two'), join(source, 'skills', name)))
+    again('skills/own', () => linkFolder(root, join(home, 'skills/own')), home)
+    for (const name of ['moved', 'own']) again(`skills/${name}`, () => linkFolder(join(person, 'dotfiles/two'), join(source, 'skills', name)))
     again('skills/folder', () => put('skills/folder/SKILL.md', 'A folder now.'))
     again('CLAUDE.md', () => put('CLAUDE.md', 'A file now.'))
     expect(await prepare()).toEqual({ changed: 3, left: 0 })
@@ -262,37 +268,37 @@ describe('links in System default', () => {
     expect(readFileSync(join(person, 'dotfiles/one/SKILL.md'), 'utf8')).toBe('one')
   })
 
-  it.skipIf(!posix)('one that can\'t be made is counted as left out, and the rest comes', async () => {
+  it('one that can\'t be made is counted as left out, and the rest comes', async () => {
     put('review/SKILL.md', 'Review it.', join(person, 'dotfiles'))
     put('CLAUDE.md', 'Be short.')
     mkdirSync(join(source, 'skills'))
-    symlinkSync(join(person, 'dotfiles/review'), join(source, 'skills/review'))
+    linkFolder(join(person, 'dotfiles/review'), join(source, 'skills/review'))
     seen.fails['skills/review'] = 'EPERM'
     expect(await prepare()).toEqual({ changed: 1, left: 1 })
     expect([there('CLAUDE.md'), readdirSync(join(home, 'skills'))]).toEqual(['Be short.', []])
     expect(logged).toEqual([expect.stringMatching(/left out 1 \(EPERM 1\)/)])
   })
 
-  it.skipIf(!posix)('a link to the folder itself, or to one it is in, brings nothing: the login is in there', async () => {
+  it('a link to the folder itself, or to one it is in, brings nothing: the login is in there', async () => {
     put('.credentials.json', 'made-up')
     put('settings.json', '{}')
     put('skills/ship/SKILL.md', 'Ship it.')
-    symlinkSync(source, join(source, 'skills/all'))
-    symlinkSync(person, join(source, 'skills/everything'))
-    symlinkSync(join(root, 'accounts'), join(source, 'skills/accounts'))
+    linkFolder(source, join(source, 'skills/all'))
+    linkFolder(person, join(source, 'skills/everything'))
+    linkFolder(join(root, 'accounts'), join(source, 'skills/accounts'))
     put('history.jsonl', 'made-up', home)
     await prepare()
     expect(readdirSync(join(home, 'skills'))).toEqual(['ship'])
   })
 
-  it.skipIf(!posix)('a link to what stays behind there brings it under no other name', async () => {
+  it('a link to what stays behind there brings it under no other name', async () => {
     put('.credentials.json', 'made-up')
     put('projects/-made-up/a.jsonl', 'made-up')
     put('agents/tester.md', 'Test it.')
     mkdirSync(join(source, 'skills'))
-    symlinkSync(join(source, '.credentials.json'), join(source, 'skills/notes.json'))
-    symlinkSync(join(source, 'projects'), join(source, 'skills/projects'))
-    symlinkSync(join(source, 'agents'), join(source, 'skills/agents'))
+    if (canLinkFiles) symlinkSync(join(source, '.credentials.json'), join(source, 'skills/notes.json'))
+    linkFolder(join(source, 'projects'), join(source, 'skills/projects'))
+    linkFolder(join(source, 'agents'), join(source, 'skills/agents'))
     expect(await prepare()).toEqual({ changed: 2, left: 0 })
     expect(readdirSync(join(home, 'skills'))).toEqual(['agents'])
     expect(there('skills/agents/tester.md')).toBe('Test it.')
@@ -350,10 +356,10 @@ describe('what the account has of its own', () => {
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
   })
 
-  it.skipIf(!posix)('a link it made is its own: nothing is written through it', async () => {
+  it.skipIf(!canLinkFiles)('a link it made is its own: nothing is written through it', async () => {
     const elsewhere = join(root, 'elsewhere')
     mkdirSync(elsewhere)
-    symlinkSync(elsewhere, join(home, 'skills'))
+    linkFolder(elsewhere, join(home, 'skills'))
     symlinkSync(join(elsewhere, 'CLAUDE.md'), join(home, 'CLAUDE.md'))
     symlinkSync(join(elsewhere, 'settings.json'), join(home, 'settings.json'))
     put('CLAUDE.md', 'Be short.')
@@ -403,6 +409,7 @@ describe('the record', () => {
     expect(Object.keys(JSON.parse(readFileSync(recordFile(), 'utf8')).files)).toEqual(['commands/c.md'])
   })
 
+  // Windows keeps no mode to take the reading away by.
   it.skipIf(!posix || process.getuid?.() === 0)('that can\'t be read now ends the call with nothing written: read as none, it would be lost for good', async () => {
     put('CLAUDE.md', 'Be short.')
     await prepare()

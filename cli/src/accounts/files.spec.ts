@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
+import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
 import { copyFile, readSettings, removePart, type FileIo } from './files.js'
 
@@ -286,8 +287,10 @@ describe('a copy that fails', () => {
   })
 
   // An open of a named pipe nobody writes to never ends, and every other copy would wait behind it.
-  it.skipIf(!posix)('a source that is no regular file is refused, and nothing waits on it', async () => {
-    notAFile(from)
+  it('a source that is no regular file is refused, and nothing waits on it', async () => {
+    // No folder of Windows holds a pipe: a folder is no file there either.
+    if (posix) notAFile(from)
+    else mkdirSync(from)
     await expect(copyFile(from, to)).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
     expect(existsSync(to)).toBe(false)
   })
@@ -319,7 +322,7 @@ describe('a part a process that died left', () => {
     expect(existsSync(part)).toBe(false)
   })
 
-  it.skipIf(!posix)('is not followed when it is a link', async () => {
+  it.skipIf(!canLinkFiles)('is not followed when it is a link', async () => {
     const content = put(10)
     const elsewhere = join(dir, 'elsewhere')
     writeFileSync(elsewhere, 'untouched')
@@ -339,6 +342,7 @@ describe('a part a process that died left', () => {
   })
 })
 
+// Windows keeps none but read-only, which is not brought (`on Windows`, below).
 describe.skipIf(!posix)('the mode', () => {
   const modeOf = (path: string): number => statSync(path).mode & 0o7777
 
@@ -449,6 +453,7 @@ describe('a settings file', () => {
     await expect(readSettings(from)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  // Windows has no folder that lists a process's open files.
   it.skipIf(!posix)('is closed again, read or refused', async () => {
     const large = join(dir, 'large.json')
     writeFileSync(settings(), '{}')
@@ -459,9 +464,12 @@ describe('a settings file', () => {
     expect(readdirSync('/dev/fd').length - before).toBeLessThan(20)
   })
 
-  it.skipIf(!posix)('that is no regular file is refused, and nothing waits on it', async () => {
-    notAFile(settings())
-    await expect(readSettings(settings())).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+  it('that is no regular file is refused, and nothing waits on it', async () => {
+    // No folder of Windows holds a pipe.
+    if (posix) {
+      notAFile(settings())
+      await expect(readSettings(settings())).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
+    }
     mkdirSync(join(dir, 'folder'))
     await expect(readSettings(join(dir, 'folder'))).rejects.toMatchObject({ code: 'ENGINE_TRANSCRIPT_REFUSED' })
   })

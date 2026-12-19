@@ -10,6 +10,7 @@ import { messagesCommand } from '../engines/kit/messagesHook.js'
 import { isOurs, type HookBlock } from '../engines/kit/notifyHooks.js'
 import { bridgeUrl } from '../lib/connectors/agents.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
+import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { holdsKey } from './claudeSetup.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 
@@ -174,6 +175,7 @@ describe('settings', () => {
     expect(here()).toEqual({ model: 'opus' })
   })
 
+  // Windows keeps no mode.
   it.skipIf(process.platform === 'win32')('are written with the mode the account\'s have', async () => {
     theirs({ model: 'opus' })
     own({})
@@ -338,6 +340,7 @@ describe('MCP servers come whole, also one that holds a key', () => {
     if (posix) expect(modeOf(ownFile())).toBe(0o600)
   })
 
+  // Windows keeps no mode.
   it.skipIf(!posix)('into the account\'s file, which no more may read than before', async () => {
     for (const mode of [0o600, 0o640]) {
       write(ownFile(), { mcpServers: {} })
@@ -362,7 +365,7 @@ describe('MCP servers come whole, also one that holds a key', () => {
     expect([readdirSync(home), readdirSync(dataDir)]).toEqual([['.claude.json'], []])
   })
 
-  it.skipIf(!posix)('nor through a link in a folder Harness made to a .claude.json that is elsewhere', async () => {
+  it.skipIf(!canLinkFiles)('nor through a link in a folder Harness made to a .claude.json that is elsewhere', async () => {
     servers(held)
     const elsewhere = join(root, 'elsewhere.json')
     write(elsewhere, '{"mcpServers":{}}')
@@ -463,11 +466,11 @@ describe('plugins', () => {
     expect(readdirSync(join(home, 'plugins/marketplaces/market/.git'))).toEqual(['HEAD'])
   })
 
-  it.skipIf(process.platform === 'win32')('do so too when System default is a link and its records name the real folder', async () => {
+  it('do so too when System default is a link and its records name the real folder', async () => {
     const dotfiles = join(person, 'dotfiles')
     mkdirSync(dotfiles)
     rmSync(source, { recursive: true })
-    symlinkSync(dotfiles, source)
+    symlinkSync(dotfiles, source, 'junction')
     plugins(realpathSync(dotfiles), ['a'])
     await prepare()
     expect(read(join(home, 'plugins/installed_plugins.json')).plugins['a@market'][0].installPath).toBe(join(home, 'plugins/cache/market/a/1.0.0'))

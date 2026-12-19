@@ -939,6 +939,7 @@ describe('the two files', () => {
     expect(opened().inUse('claude').id).toBe(b)
   })
 
+  // Windows flushes no folder.
   it.runIf(process.platform !== 'win32')('a change is kept when it is in its place and only the folder would not flush', async () => {
     const store = await started('a')
     unflushed.folder = data

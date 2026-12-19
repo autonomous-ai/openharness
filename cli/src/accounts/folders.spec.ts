@@ -31,6 +31,7 @@ const ENGINES = ['claude', 'codex'] as const
 const MACHINE = 'machine-1'
 const EMAIL = 'someone@example.invalid'
 const VARIABLE = { claude: 'CLAUDE_CONFIG_DIR', codex: 'CODEX_HOME' } as const
+const SYSTEM_PATH = process.platform === 'win32' ? [dirname(process.execPath), join(process.env.SystemRoot ?? '', 'System32')] : ['/usr/bin', '/bin']
 const LOGOUT = { claude: ['auth', 'logout'], codex: ['logout'] }
 const WAIT = { timeout: 20_000, interval: 20 }
 /** A fake engine is a process of its own, and a logout two or three of them. */
@@ -52,12 +53,12 @@ beforeEach(() => {
   home = join(root, 'home'); data = join(root, 'data')
   mkdirSync(join(home, '.claude'), { recursive: true }); mkdirSync(data, { mode: 0o700 }); mkdirSync(join(root, 'bin'))
   for (const engine of ENGINES) {
-    writeFileSync(join(root, 'bin', engine), fakeEngineShim(engine, {
+    install(engine, fakeEngineShim(engine, {
       port: 1, dataDir: data, claudeProjectsDir: join(home, '.claude', 'projects'), codexHome: join(home, '.codex'), root,
       hookLog: join(root, 'hooks.log'), accounts: { endsAfterMs: 4_000 },
-    }), { mode: 0o755 })
+    }))
   }
-  launch = { HOME: home, PATH: [join(root, 'bin'), '/usr/bin', '/bin'].join(delimiter), CODEX_HOME: join(home, '.codex') }
+  launch = { HOME: home, PATH: [join(root, 'bin'), ...SYSTEM_PATH].join(delimiter), CODEX_HOME: join(home, '.codex') }
   for (const [name, value] of Object.entries({ ...launch, TMPDIR: root })) vi.stubEnv(name, value)
   store = newStore()
   started = []; ran = []; logins = []; ended = []; logged = []
@@ -77,6 +78,14 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true })
   for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
 })
+
+/** [script] as [engine], on the search path: on Windows behind npm's own shim, which runs it on the node it finds there. */
+function install(engine: AccountEngine, script: string): void {
+  if (process.platform !== 'win32') return writeFileSync(join(root, 'bin', engine), script, { mode: 0o755 })
+  const shim = readFileSync(new URL('../lib/windows/fixtures/npm-codex.cmd', import.meta.url), 'utf8')
+  writeFileSync(join(root, 'bin', `${engine}.js`), script)
+  writeFileSync(join(root, 'bin', `${engine}.cmd`), shim.replace('node_modules\\@openai\\codex\\bin\\codex.js', `${engine}.js`))
+}
 
 const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHINE, now: Date.now, home, environment: {} })
 
