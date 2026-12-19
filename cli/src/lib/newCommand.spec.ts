@@ -1558,6 +1558,15 @@ describe('harness new --account <label> (#5661)', () => {
     }
   })
 
+  it('whose folder is in what the machine says of a start that failed is not named, nor is the one in use', async () => {
+    const detail = (folder: string) => `Command failed: tmux new-session -e CLAUDE_CONFIG_DIR=${folder}`
+    for (const [typed, folder] of [[['--account', 'Work'], PLANTED], [[], '/home/planted/spare']] as const) {
+      for (const create of [{ error: 'SPAWN_FAILED', detail: detail(folder) }, { state: 'failed', failure: { code: 'SPAWN_FAILED', detail: detail(folder) } }]) {
+        expect((await run(['claude', ...typed], machine(WORK, { create }))).err).toEqual([`The agent could not be started. (${detail('…')})`])
+      }
+    }
+  })
+
   it('stays in the command that is to be run instead', async () => {
     const exists = { state: 'failed', failure: { code: 'PROJECT_EXISTS', existingFolder: '/home/me/harnesses/kid' } }
     const argv = ['claude', 'kid', '--account', 'System default'], system = { labels: true, account: 'System default' }
