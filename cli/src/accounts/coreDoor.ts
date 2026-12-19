@@ -32,9 +32,9 @@ export interface CoreDoor {
   waitAtLimitMenu(agentId: string, rows: readonly string[]): Promise<boolean>
   /** Brings the agent back in [home] (null: the machine's default) with the conversation [sessionId], whose transcript was
    *  [bytes] long as it was copied there. It is sent once: with no answer, its end is asked for by its [creationId], a new one
-   *  for each try, as the core answers one it knows with that one's end. Rejects with RESTART_UNCONFIRMED when the end is
-   *  not known either: the agent's row then says where it runs. */
-  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
+   *  for each try, as the core answers one it knows with that one's end. It refuses when more background commands run than
+   *  [commandsMayEnd]. Rejects with RESTART_UNCONFIRMED when the end is not known either: the agent's row then says where it runs. */
+  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: number
     creationId: string }): Promise<Restarted>
   /** Whether this daemon can do that. */
   moves(): Promise<boolean>
@@ -252,7 +252,7 @@ export function createCoreDoor(connect: () => Promise<Daemon> = () => openDaemon
         // An older one takes no notice of `home`: it would restart the agent where it is, and say that it did.
         if (!canMove(line)) return { refused: 'unsupported' }
         answer = await line.request('agent_restart', {
-          agentId, home, sessionId, transcriptBytes: bytes, creationId, ...(commandsMayEnd ? { endBackground: true } : {}),
+          agentId, home, sessionId, transcriptBytes: bytes, creationId, ...(commandsMayEnd ? { endBackground: commandsMayEnd } : {}),
         }, RESTART_MS).catch(() => null)
       } finally { line.close() }
       // INTERNAL can come after the restart ran. Any other code comes before it.

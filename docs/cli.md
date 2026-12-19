@@ -188,7 +188,7 @@ restarts in the same home.
 | `home` | A Claude Code or Codex home as this computer lists it, or `null` for the default one |
 | `sessionId` | With `home`: the conversation that was copied |
 | `transcriptBytes` | With `home`: its transcript's size as it was copied |
-| `endBackground` | `true` when its running background commands may end: what its engine started ends with it, as at a close; left out, they refuse the restart |
+| `endBackground` | How many running background commands may end: with no more than those, what its engine started ends with it, as at a close; left out, none may |
 
 Harness checks everything before it closes anything, holds what is typed or sent meanwhile for at most 85 seconds, and
 never starts a new conversation. Refused, with nothing closed:

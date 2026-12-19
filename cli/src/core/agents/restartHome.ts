@@ -38,8 +38,9 @@ type LaunchHelpers = ReturnType<typeof createLaunchHelpers>
 type Refusal = Extract<RestartAgentReply, { ok: false }>
 
 /** [home]: a home as its engine's list spells it, `null` the machine's default. The conversation is the one that was
- *  copied: its id, and its transcript's size then. [endBackground]: running background commands may end. */
-export interface HomeAsk { home: string | null; sessionId: string; transcriptBytes: number; endBackground?: true }
+ *  copied: its id, and its transcript's size then. [endBackground]: how many running background commands
+ *  may end, as the person was told; left out, none. */
+export interface HomeAsk { home: string | null; sessionId: string; transcriptBytes: number; endBackground?: number }
 
 const MAX_PATH = 4096, MAX_SESSION_ID = 256
 const CONTROL_CHARS = /[\x00-\x1f\x7f]/
@@ -57,7 +58,9 @@ export function parseHomeAsk(payload: Record<string, unknown>):
   if (typeof transcriptBytes !== 'number' || !Number.isSafeInteger(transcriptBytes) || transcriptBytes < 0) {
     return invalid('home needs transcriptBytes, the size of the transcript that was copied')
   }
-  if (endBackground !== undefined && endBackground !== true) return invalid('endBackground must be true')
+  if (endBackground !== undefined && (typeof endBackground !== 'number' || !Number.isSafeInteger(endBackground) || endBackground < 1)) {
+    return invalid('endBackground must be how many background commands may end')
+  }
   return { state: 'ok', ask: { home, sessionId, transcriptBytes, ...(endBackground ? { endBackground } : {}) } }
 }
 
@@ -370,7 +373,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
       const stopConfirmed = new Promise<void>((resolve) => { confirmStop = resolve })
       const mine = () => !over && (stopping ? operation() && ours() : undisturbed())
       const swap = deps.paneSwapDeps(registry.byAgent(agentId) ?? session, place, launch.overrides, launch.permission.permissionMode ?? null,
-        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true }, endTree: ask.endBackground })
+        () => !cut && mine(), { process: session.processIdentity, row: launch.row, stopping: () => { stopping = true; runs = false }, signalled: () => { signalled = true }, endTree: ask.endBackground !== undefined })
       const terminate: typeof swap.terminate = stopping ? async () => 'gone' : async (checkAfterMs) => {
         const outcome = await swap.terminate(checkAfterMs)
         if (KILL_CONFIRMED.has(outcome)) { stopped = true; confirmStop() }
@@ -449,7 +452,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
         const { activity } = await idle.activity(registry.byAgent(agentId)!)
         if (activity !== 'idle') return busy(activity)
         if (!undisturbed()) return refusal
-        return !ask.endBackground && (await idle.backgroundCommands(registry.byAgent(agentId)!) ?? 0) > 0 ? busy('background') : null
+        return (await idle.backgroundCommands(registry.byAgent(agentId)!) ?? 0) > (ask.endBackground ?? 0) ? busy('background') : null
       })
       if (!ours()) return changed()
       if (!looked.done) return busy('unknown')

@@ -185,7 +185,7 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
   if (!it) return { refused: 'other' }
   const { row, doing } = it
   if (doing.state !== 'idle') return { refused: doing.state === 'unknown' || doing.state === 'unreadable' ? 'changed' : doing.state }
-  if (doing.commands && !commandsMayEnd) return { refused: 'commands' }
+  if (doing.commands > commandsMayEnd) return { refused: 'commands' }
   if (row.sessionId !== sessionId || statSync(row.transcriptPath!).size !== bytes) return { refused: 'changed' }
   const { engine } = row, codex = engine === 'codex'
   const was = (codex ? row.codexHome : row.claudeHome) ?? folder('default', engine as AccountEngine), to = into ?? folder('default', engine as AccountEngine)
@@ -394,7 +394,7 @@ describe('an agent at its limit', () => {
     ])
     expect(restarts).toEqual([{
       row: expect.objectContaining({ agentId: 'agent-1' }), sessionId: idOf(1), home: folder('b'), bytes: Buffer.byteLength(before),
-      commandsMayEnd: false, creationId: saved.find(({ step }) => step === 'restarting')!.creationId,
+      commandsMayEnd: 0, creationId: saved.find(({ step }) => step === 'restarting')!.creationId,
     }])
     expect(said).toEqual([{ agentId: 'agent-1', text: MESSAGE, inputId: expect.stringMatching(/^program:[0-9a-f-]{36}$/) }])
     expect(said[0].inputId).toBe(saved.at(-1)!.inputId)
@@ -461,7 +461,20 @@ describe('an agent at its limit', () => {
     agent()
     does({ state: 'idle', dialog: null, commands: 2 })
     expect(await switched({ mayEnd: 2 })).toBe('done')
-    expect(restarts).toMatchObject([{ commandsMayEnd: true }])
+    expect(restarts).toMatchObject([{ commandsMayEnd: 2 }])
+  })
+
+  it('with one more command that began after the last count says the new count too, and ends none', async () => {
+    await start('b')
+    agent()
+    does({ state: 'idle', dialog: null, commands: 2 })
+    instead.push((_, as) => {
+      does({ state: 'idle', dialog: null, commands: 3 })
+      return as()
+    })
+    expect(await switched({ mayEnd: 2 })).toBe('refused')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'commands', commands: 3 })
+    expect([restarts.length, rowOf().claudeHome]).toEqual([1, null])
   })
 
   it('with one more command than the person was told of says the new count, and ends none', async () => {

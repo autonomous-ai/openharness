@@ -1139,7 +1139,7 @@ describe('an agent that stops at its limit', () => {
       expect(await choices(service)).toEqual([expect.objectContaining({ state: refusal, from: 'Account 1', to: 'Account 2' })])
       await pick({ stop: id, action: 'switch', mayEnd: 2 })
       await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
-      expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([true])
+      expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([2])
     })
 
     it('a refusal that was read goes as it is dismissed', async () => {

@@ -691,7 +691,7 @@ export interface CoreDoor {
   look(row: AgentView): Promise<Look>                                   // agent_close mode inspect
   settled(row: AgentView, signal: AbortSignal): Promise<Look>           // the first look that is not 'working'
   closeLimitMenu(row: AgentView): Promise<boolean>
-  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: boolean
+  restart(ask: { row: AgentView; sessionId: string; home: string | null; bytes: number; commandsMayEnd: number
     creationId: string }): Promise<Restarted>
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>   // input_ack
   usage(engine: AccountEngine, id: string): Promise<UsageWindow[] | null>   // usage_read's `windows` (2.4)

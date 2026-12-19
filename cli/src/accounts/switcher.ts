@@ -495,7 +495,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function restart({ row, record: { mayEnd, creationId } }: Job, into: Account, { from, to, launch }: Way, bytes: number):
     Promise<Landed | Extract<Restarted, { refused: string }>> {
     const answer = await door.restart({
-      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd > 0, creationId,
+      row, sessionId: row.sessionId!, home: into.home, bytes, commandsMayEnd: mayEnd, creationId,
     }).catch((error: unknown): Restarted | null => {
       log(`[accounts] ${row.engine} restart · ${errorKind(error)}`)
       // With any other, nothing was sent.
