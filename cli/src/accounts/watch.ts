@@ -36,6 +36,7 @@ const TRIES_MAX = 6
 /** How many stops of an agent are remembered as told: its transcript can be put back to before the last one. */
 const TOLD_MAX = 8
 const MINUTE = 60_000
+const LINE_END = 0x0a
 
 /** One agent's transcript, as long as its row names it. */
 interface Transcript {
@@ -234,16 +235,21 @@ export function createStopWatch({ onStop, log }: {
   }
 }
 
-/** The whole lines of the file from [from] on, TAIL_BYTES of it at most, and where it was read to. The first may be cut. A
- *  file that is shorter by now is read from its end. To its size as it was opened: one that is written meanwhile is never
- *  chased. */
+/** The whole lines of the file from [from] on, where a line begins, TAIL_BYTES of it at most, and where it was read to. The
+ *  first may be cut. A file that is shorter by now, or has no line end before [from] any more, was cut, and is read from its
+ *  end. To its size as it was opened: one that is written meanwhile is never chased. */
 async function tail(path: string, from: number): Promise<{ start: number; size: number; next: number; lines: string[] }> {
   const handle = await openTranscript(path)
   try {
     const { size } = await handle.stat()
-    const start = Math.max(from > size ? 0 : from, size - TAIL_BYTES)
-    const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(size - start), 0, size - start, start)
-    const whole = buffer.subarray(0, bytesRead).lastIndexOf('\n') + 1
-    return { start, size: start + bytesRead, next: start + whole, lines: buffer.toString('utf8', 0, whole).split('\n') }
+    const last = Math.max(0, size - TAIL_BYTES)
+    const readFrom = async (at: number): Promise<Buffer> => {
+      const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(size - at), 0, size - at, at)
+      return buffer.subarray(0, bytesRead)
+    }
+    let start = from > size ? last : Math.max(last, from - 1), read = await readFrom(start)
+    if (start > last && read[0] !== LINE_END) read = await readFrom(start = last)
+    const whole = read.lastIndexOf('\n') + 1
+    return { start, size: start + read.length, next: start + whole, lines: read.toString('utf8', 0, whole).split('\n') }
   } finally { await handle.close() }
 }
