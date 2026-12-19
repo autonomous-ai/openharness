@@ -13,7 +13,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
 import { EngineSignIns, startEngineLogin, type EngineLogin } from '../lib/engineSignIn.js'
-import { answers, silentDisk } from '../testing/silentDisk.js'
+import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
 import { createFolders, type FoldersDeps } from './folders.js'
 import { createIdentities } from './identity.js'
@@ -74,7 +74,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  answers()
+  await answers()
   for (const { child } of logins) child.kill('SIGKILL')
   await Promise.all(ran.map((each) => each.ended))
   vi.restoreAllMocks()
@@ -430,13 +430,21 @@ describe('an account removed', () => {
     expect([signedIn(account.home), added('claude').map(({ id }) => id)]).toEqual([false, [other.id]])
   }, SLOW)
 
+  it('with four others on one volume that does not answer: it is on the list, and that volume holds one file thread', async () => {
+    const account = await made()
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([...['a', 'b', 'c', 'd'].map((name) => join(VOLUME, name)), account.home]), { mode: 0o600 })
+    silentDisk.path = VOLUME
+    await store.look()
+    expect([added('claude').map(({ home }) => home), silentDisk.most]).toEqual([[account.home], 1])
+  }, SLOW)
+
   // Each question holds one of the process's four file threads for as long as it has no answer.
   it('with agents on a disk that does not answer: that disk is asked once, however many they are', async () => {
     const account = await mine(), other = await mine('claude', 'silent')
     silentDisk.path = other.home
     const rows = Array.from({ length: 8 }, (_, i) => row({ agentId: `agent-${i}`, claudeHome: other.home, transcriptPath: join(other.home, 'projects', 'p', `${i}.jsonl`) }))
     expect(await folders().remove(account.id, rows)).toEqual({ ok: true })
-    expect(silentDisk.asked).toEqual([`stat ${other.home}`])
+    expect(silentDisk.asked).toHaveLength(1)
   })
 
   it('whose sign-in nobody can tell after it: the account stays', async () => {

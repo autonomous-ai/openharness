@@ -9,15 +9,14 @@ import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
 import { lstat, mkdir, readdir, readlink, realpath, rename, rm, stat, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
-import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { staysInside, within } from '../lib/pathContainment.js'
 import { atomicWriteFileAsync, atomicWriteJsonAsync, jsonObject, requireState } from '../lib/secureState.js'
-import { answered } from './answered.js'
+import { answered, answeredAt } from './answered.js'
 import { claudeSetup } from './claudeSetup.js'
 import { codexSetup } from './codexSetup.js'
-import { COPIES_AT_ONCE, copyFile, makeLink, readSettings, removePart } from './files.js'
+import { asideOf, COPIES_AT_ONCE, copyFile, hashOf, makeLink, readSettings, removePart } from './files.js'
 import type { Account, AccountEngine } from './types.js'
 
 /** What an engine has to bring. Every path is `/`-separated, from the engine's folder. */
@@ -106,7 +105,7 @@ export function prepareSetup(account: Account, source: string, deps: SetupDeps):
 async function bringSetup(id: string, engine: AccountEngine, home: string, part: EngineSetup, source: string,
   { dataDir, env, most = MOST }: SetupDeps): Promise<SetupResult> {
   const started = performance.now()
-  const [real, realHome] = [await answered(source, () => realFolder(source)), await realFolder(home)]
+  const [real, realHome] = [await answered(source, () => realFolder(source)), await answered(home, () => realFolder(home))]
   if (real === null || realHome === null) return { changed: 0, left: 0 }
   const paths: SetupFolders = { source, real, home }
   const recordFile = join(dataDir, 'accounts-setup', `${id}.json`)
@@ -123,7 +122,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     else leave(errorKind(error))
   }
 
-  const found = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
+  const { found, unseen } = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
   const files: ToCopy[] = found.flatMap((file) => {
     const was = record.files.get(file.path)
     return sameLook(was, file) ? [] : [{ ...file, cut: was?.begun === true }]
@@ -140,9 +139,11 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     } catch (error) { failed(error) }
   }
   const here = new Set(found.map(({ path }) => path))
-  const gone = [...record.files].filter(([path, was]) => was.begun && !here.has(path))
+  /** Whether System default has [path] no more. What didn't answer may still be there. */
+  const isGone = (path: string): boolean => !here.has(path) && !unseen.some((each) => path === each || path.startsWith(`${each}/`))
+  const cutShort = [...record.files].filter(([path, was]) => was.begun && !here.has(path))
 
-  if (files.length || merges.length || gone.length) {
+  if (files.length || merges.length || cutShort.length) {
     // A folder Harness filled that isn't there any more was the account's to delete, so what is new in it stays behind too.
     const filled = new Set([...record.files].flatMap(([path, { hash }]) => hash === undefined ? [] : [posix.dirname(path)]))
     const folders = new Map([['.', Promise.resolve(true)]])
@@ -172,13 +173,16 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     const below = (folder: string): Map<string, string> => new Map([...record.files]
       .flatMap(([path, { hash }]) => hash !== undefined && path.startsWith(`${folder}/`) ? [[path, hash]] : []))
 
-    /** Whether all that is below [folder] is as Harness wrote it, with nothing beside it and nothing gone. */
-    async function isAsWritten(folder: string): Promise<boolean> {
+    /** Whether the folder copied as [folder], which is [at] now, is as Harness wrote it: nothing beside it, no empty folder
+     *  either, and nothing gone. */
+    async function isAsWritten(folder: string, at = join(home, folder)): Promise<boolean> {
       const wrote = below(folder)
-      for (const entry of await readdir(join(home, folder), { recursive: true, withFileTypes: true })) {
-        if (entry.isDirectory()) continue
-        const at = join(entry.parentPath, entry.name), path = relative(home, at).split(sep).join('/')
-        if (await hashThere(at) !== wrote.get(path)) return false
+      if (!wrote.size) return false
+      const entries = await readdir(at, { recursive: true, withFileTypes: true })
+      const filled = new Set(entries.map(({ parentPath }) => parentPath))
+      for (const entry of entries) {
+        const there = join(entry.parentPath, entry.name), path = `${folder}/${relative(at, there).split(sep).join('/')}`
+        if (entry.isDirectory() ? !filled.has(there) : await hashThere(there) !== wrote.get(path)) return false
         wrote.delete(path)
       }
       return wrote.size === 0
@@ -187,14 +191,29 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     /** Puts the link at [path] in the place of the folder that was copied there. The copy is whole beside it until the link
      *  is there, and back at the next call when this one is cut short: a half of it would look like the account's doing. */
     async function replaceFolder(path: string, { target, folder }: NonNullable<Found['link']>): Promise<void> {
-      if (!await isAsWritten(path)) throw Object.assign(new Error('OWN_FOLDER'), { code: 'OWN_FOLDER' })
+      const own = Object.assign(new Error('OWN_FOLDER'), { code: 'OWN_FOLDER' })
+      if (!await isAsWritten(path)) throw own
       const to = join(home, path), aside = asideOf(to)
       await rename(to, aside)
-      try { await makeLink(target, to, folder) } catch (error) {
+      try {
+        // Again, as an agent may have written there meanwhile. It finds nothing by that name any more.
+        if (!await isAsWritten(path, aside)) throw own
+        await makeLink(target, to, folder)
+      } catch (error) {
         await rename(aside, to)
         throw error
       }
       await forgetCopied(path)
+    }
+    /** What a call cut short left aside, a copied folder or a link, is back when nothing is in its place. Once the link is
+     *  there, or an agent made a folder anew, it goes, unless something in it is the account's. */
+    async function bringBack(path: string): Promise<void> {
+      const to = join(home, path), aside = asideOf(to)
+      const kept = await thereOrNot(lstat(aside))
+      if (!kept) return
+      const there = await thereOrNot(lstat(to))
+      if (!there) await rename(aside, to)
+      else if (there.isSymbolicLink() || !kept.isDirectory() || await isAsWritten(path, aside)) await forgetCopied(path)
     }
     async function forgetCopied(path: string): Promise<void> {
       for (const copied of below(path).keys()) record.files.delete(copied)
@@ -206,10 +225,9 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       const to = join(home, path)
       let hash = was ?? OWN
       if (await isOpen(posix.dirname(path))) {
-        if (cut) await removePart(to)
-        if (cut && link && await thereOrNot(lstat(asideOf(to)))) {
-          if (await thereOrNot(lstat(to))) await forgetCopied(path)
-          else await rename(asideOf(to), to)
+        if (cut) {
+          await removePart(to)
+          await bringBack(path)
         }
         const there = await hashThere(to)
         if (link && there === null) {
@@ -275,9 +293,11 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       record.merged.set(file.name, { ...look, begun: true, withKey: 0, hashes: record.merged.get(file.name)?.hashes ?? new Map() })
     }
     // Every plugin's update is a new folder. What is in System default no more is forgotten once it outweighs what is.
-    if (record.files.size > 2 * most.files) for (const path of record.files.keys()) if (!here.has(path)) record.files.delete(path)
+    if (record.files.size > 2 * most.files) for (const path of record.files.keys()) if (isGone(path)) record.files.delete(path)
     await saveRecord(recordFile, record)
-    for (const [path, { hash, size, time }] of gone) {
+    for (const [path, { hash, size, time }] of cutShort) {
+      await bringBack(path).catch(failed)
+      if (!isGone(path)) continue
       await removePart(join(home, path)).catch(failed)
       if (hash === undefined) record.files.delete(path)
       else record.files.set(path, { hash, size, time })
@@ -299,16 +319,16 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
 /**
  * Every file and link of [part]'s in System default, until it is past [most]. A link comes as a link, so it stays up to date
  * and no file behind it is copied: what it leads to can be another tool's folder, its login too. [logins]: the folders that
- * hold one, System default's and the account's.
+ * hold one, System default's and the account's. `unseen`: what could not be looked at, with all that is in it.
  */
 async function filesOf({ part, source, real, home, logins, most, leave, failed }: {
   part: EngineSetup; source: string; real: string; home: string; logins: readonly string[]; most: { files: number; bytes: number }
   leave(why: string): void; failed(error: unknown): void
-}): Promise<Found[]> {
+}): Promise<{ found: Found[]; unseen: string[] }> {
   const merged = new Set(part.merged.map(({ name }) => name))
   const stays = (path: string): boolean => merged.has(path) || part.stays(path)
   const comes = (path: string): boolean => part.copied.includes(path.split('/')[0]) && !stays(path)
-  const found: Found[] = []
+  const found: Found[] = [], unseen: string[] = []
   let [folders, bytes] = [0, 0]
 
   /** Whether a link to [target] leads to a login: to what System default's folder doesn't bring, or to a folder that one of
@@ -323,7 +343,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
    *  to the account's own copy; any other leads where it leads now. A [folder]'s is a junction on Windows, which says a
    *  whole path whatever it is given: it is given that, to be known again. */
   async function targetOf(path: string, folder: boolean): Promise<string> {
-    const text = await readlink(join(source, path))
+    const from = join(real, path), text = await answeredAt(from, () => readlink(from))
     const whole = folder && process.platform === 'win32'
     if (isAbsolute(text)) return whole ? resolve(text) : text
     const inside = posix.join(posix.dirname(path), text.split(sep).join('/'))
@@ -334,11 +354,11 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
   /** False once it is past the files it may look at. */
   async function visit(path: string): Promise<boolean> {
     if (stays(path)) return true
-    const from = join(source, path)
+    const from = join(real, path)
     try {
-      const look = await answered(source, () => lstat(from))
+      const look = await answeredAt(from, () => lstat(from))
       if (look.isSymbolicLink()) {
-        const [there, target] = await answered(from, () => Promise.all([stat(from), realpath(from)]))
+        const [there, target] = await answered(from, async () => [await stat(from), await realpath(from)] as const)
         if (!there.isFile() && !there.isDirectory() || leadsToLogin(target)) return true
         if (found.length === most.files) return past()
         const folder = there.isDirectory()
@@ -352,10 +372,13 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
         }
       } else if (look.isDirectory()) {
         if (++folders > most.files) return past()
-        for (const name of (await answered(source, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
+        for (const name of (await answeredAt(from, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
       }
     } catch (error) {
-      if (!NOTHING_THERE.has(codeOf(error))) failed(error)
+      if (!NOTHING_THERE.has(codeOf(error))) {
+        failed(error)
+        unseen.push(path)
+      }
     }
     return true
   }
@@ -365,7 +388,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
   }
 
   for (const path of part.copied) if (!await visit(path)) break
-  return found
+  return { found, unseen }
 }
 
 function parseRecord(text: string): SetupRecord {
@@ -376,9 +399,6 @@ function parseRecord(text: string): SetupRecord {
   }
 }
 
-/** Where a copied folder waits while the link that takes its place is made. */
-const asideOf = (to: string): string => `${to}.harness-aside`
-
 async function saveRecord(file: string, { files, merged }: SetupRecord): Promise<void> {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   await atomicWriteJsonAsync(file, {
@@ -388,15 +408,6 @@ async function saveRecord(file: string, { files, merged }: SetupRecord): Promise
 }
 
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
-
-async function hashOf(path: string): Promise<string> {
-  const file = await openTranscript(path)
-  try {
-    const hash = createHash('sha256')
-    for await (const piece of file.createReadStream({ autoClose: false })) hash.update(piece as Buffer)
-    return hash.digest('hex')
-  } finally { await file.close() }
-}
 
 const hashOfLink = (target: string): string => sha256(`link:${target}`)
 

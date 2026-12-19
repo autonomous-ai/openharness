@@ -5,17 +5,17 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
-import { answers, silentDisk } from '../testing/silentDisk.js'
+import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { prepareSetup, type SetupDeps } from './setup.js'
 import type { Account } from './types.js'
 
 /** Each file opened, each copy started, what a copy fails with, by the `/`-separated end of its path, what one waits for
- *  first, and what is done as a link is made. */
-const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {}, linking: (): void => {} }))
+ *  first, and what is done as a file is opened and as a link is made. */
+const seen = vi.hoisted(() => ({ opened: [] as string[], copied: [] as string[], fails: {} as Record<string, string>, meanwhile: (_to: string): void | Promise<void> => {}, opening: (_path: string): void => {}, linking: (): void => {} }))
 vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 vi.mock('../engines/kit/transcriptOpen.js', async (real) => {
   const actual = await real<typeof import('../engines/kit/transcriptOpen.js')>()
-  return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); return actual.openTranscript(path) } }
+  return { ...actual, openTranscript: (path: string) => { seen.opened.push(path); seen.opening(path); return actual.openTranscript(path) } }
 })
 vi.mock('./files.js', async (real) => {
   const actual = await real<typeof import('./files.js')>()
@@ -48,12 +48,12 @@ beforeEach(() => {
   home = join(root, 'accounts', '1')
   dataDir = join(root, 'data')
   for (const folder of [source, home, dataDir]) mkdirSync(folder, { recursive: true })
-  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {}, linking: () => {} })
+  Object.assign(seen, { opened: [], copied: [], fails: {}, meanwhile: () => {}, opening: () => {}, linking: () => {} })
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
 afterEach(async () => {
-  answers()
+  await answers()
   // A test that failed as a copy waited leaves its call under way, and the next test's would be answered by it.
   for (const open of held.splice(0)) open()
   await Promise.allSettled(asked.splice(0))
@@ -345,6 +345,7 @@ describe('links in System default', () => {
       ['changed', () => put('skills/a/SKILL.md', 'The account\'s.', home)],
       ['added', () => put('skills/a/scripts/mine.sh', 'mine', home)],
       ['deleted', () => rmSync(join(home, 'skills/a/scripts/run.sh'))],
+      ['added as a folder with nothing in it', () => mkdirSync(join(home, 'skills/a/drafts'))],
       ['put in its place as a link', () => { rmSync(join(home, 'skills/a/SKILL.md')); linkFolder(root, join(home, 'skills/a/SKILL.md')) }],
     ])('leaves it when the account has a file %s there, and says so each time', async (_, changes) => {
       const all = () => ['skills/a', 'skills/a/scripts'].map((folder) => readdirSync(join(home, folder)).sort())
@@ -353,6 +354,28 @@ describe('links in System default', () => {
       moves()
       for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
       expect([links('skills/a'), all(), readdirSync(join(home, 'skills'))]).toEqual([null, before, ['a']])
+    })
+
+    it('loses nothing that is written there while it is looked at', async () => {
+      moves()
+      seen.opening = (path) => {
+        if (!path.startsWith(join(home, 'skills'))) return
+        seen.opening = () => {}
+        put('skills/a/notes.md', 'Written meanwhile.', home)
+      }
+      for (let i = 0; i < 3; i++) {
+        await prepare()
+        expect(there('skills/a/notes.md')).toBe('Written meanwhile.')
+      }
+    })
+
+    it('leaves what a link in the copy leads to as it is', async () => {
+      put('shared/notes.md', 'Mine.', person)
+      linkFolder(join(person, 'shared'), join(source, 'skills/a/shared'))
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      moves()
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), readFileSync(join(person, 'shared/notes.md'), 'utf8')]).toEqual([join(person, 'dotfiles/a'), 'Mine.'])
     })
 
     it('does not come back where the account deleted it', async () => {
@@ -386,6 +409,70 @@ describe('links in System default', () => {
       expect([left(), during.includes('a')]).toEqual([during, false])
       expect(await prepare()).toEqual({ changed: 1, left: 0 })
       expect([links('skills/a'), left()]).toEqual([join(person, 'dotfiles/a'), ['a']])
+    })
+
+    describe('when the process ended with the copy aside', () => {
+      const dotfiles = () => join(person, 'dotfiles/a')
+      beforeEach(() => {
+        moves()
+        renameSync(join(home, 'skills/a'), join(home, 'skills/a.harness-aside'))
+        const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+        kept.files['skills/a'] = { size: 1, time: 1, begun: true }
+        writeFileSync(recordFile(), JSON.stringify(kept))
+      })
+      const isBack = () => expect([links('skills/a'), there('skills/a/SKILL.md'), there('skills/a/scripts/run.sh'), readdirSync(join(home, 'skills'))]).toEqual([null, 'First.', 'run', ['a']])
+
+      it('it is back when what the link leads to is gone', async () => {
+        renameSync(dotfiles(), join(person, 'away'))
+        expect(await prepare()).toEqual({ changed: 0, left: 0 })
+        isBack()
+      })
+
+      it('it is back when System default has a folder there again, and follows that', async () => {
+        rmSync(join(source, 'skills/a'))
+        renameSync(dotfiles(), join(source, 'skills/a'))
+        expect(await prepare()).toEqual({ changed: 0, left: 0 })
+        isBack()
+        put('skills/a/SKILL.md', 'Second, longer.')
+        expect(await prepare()).toEqual({ changed: 1, left: 0 })
+        expect(there('skills/a/SKILL.md')).toBe('Second, longer.')
+      })
+
+      it('it is back while what the link leads to does not answer, and makes way once it has', { timeout: 10_000 }, async () => {
+        silentDisk.path = dotfiles()
+        expect(await prepare()).toEqual(own)
+        isBack()
+        await answers()
+        expect(await prepare()).toEqual({ changed: 1, left: 0 })
+        expect([links('skills/a'), readdirSync(join(home, 'skills'))]).toEqual([dotfiles(), ['a']])
+      })
+
+      it('and a folder is there again since: that is the account\'s, and the copy goes', async () => {
+        put('skills/a/notes.md', 'Mine.', home)
+        for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
+        expect([readdirSync(join(home, 'skills')), readdirSync(join(home, 'skills/a'))]).toEqual([['a'], ['notes.md']])
+      })
+
+      it('and both hold something of the account\'s, both stay', async () => {
+        put('skills/a/notes.md', 'Mine.', home)
+        put('skills/a.harness-aside/more.md', 'Mine too.', home)
+        for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
+        expect([there('skills/a/notes.md'), there('skills/a.harness-aside/more.md')]).toEqual(['Mine.', 'Mine too.'])
+      })
+    })
+
+    it('a link that stood aside for another comes back too', async () => {
+      moves()
+      await prepare()
+      const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+      kept.files['skills/a'].begun = true
+      writeFileSync(recordFile(), JSON.stringify(kept))
+      renameSync(join(home, 'skills/a'), join(home, 'skills/a.harness-aside'))
+      put('b/SKILL.md', 'Elsewhere.', join(person, 'dotfiles'))
+      rmSync(join(source, 'skills/a'))
+      linkFolder(join(person, 'dotfiles/b'), join(source, 'skills/a'))
+      expect(await prepare()).toEqual({ changed: 1, left: 0 })
+      expect([links('skills/a'), readdirSync(join(home, 'skills'))]).toEqual([join(person, 'dotfiles/b'), ['a']])
     })
 
     it('is done with when the process ended once the link was there, and follows System default back into a folder', async () => {
@@ -674,8 +761,9 @@ describe('on a disk that does not answer', () => {
     put('CLAUDE.md', 'Be short.')
     put('settings.json', '{"model":"a-model"}')
     mkdirSync(join(source, 'skills'))
-    linkFolder(root, join(source, 'skills/away'))
-    Object.assign(silentDisk, { path: join(source, 'skills/away'), asks: ['stat', 'realpath'] })
+    put('dotfiles/a/SKILL.md', 'A skill.', person)
+    linkFolder(join(person, 'dotfiles/a'), join(source, 'skills/away'))
+    Object.assign(silentDisk, { path: join(person, 'dotfiles/a'), asks: ['stat', 'realpath'] })
     expect(await prepare()).toEqual({ changed: 2, left: 1 })
     answers()
     put('CLAUDE.md', 'Be very short.')
@@ -684,6 +772,80 @@ describe('on a disk that does not answer', () => {
     rmSync(join(source, 'skills/away'))
     expect(await prepare()).toEqual({ changed: 1, left: 1 })
     expect(there('CLAUDE.md')).toBe('Be very short.')
+  })
+
+  it('what a link says is left out by count', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    mkdirSync(join(source, 'skills'))
+    put('dotfiles/a/SKILL.md', 'A skill.', person)
+    linkFolder(join(person, 'dotfiles/a'), join(source, 'skills/away'))
+    Object.assign(silentDisk, { path: join(source, 'skills/away'), asks: ['readlink'] })
+    expect(await prepare()).toEqual({ changed: 1, left: 1 })
+  })
+
+  it('a file that may have come, as the call before was cut short, is left out by count', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    await prepare()
+    const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+    delete kept.files['CLAUDE.md'].hash
+    kept.files['CLAUDE.md'].begun = true
+    writeFileSync(recordFile(), JSON.stringify(kept))
+    Object.assign(silentDisk, { path: join(source, 'CLAUDE.md'), asks: ['open'] })
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    answers()
+    put('CLAUDE.md', 'Be very short.')
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
+  it('a file that may have come in a call cut short is known again once its disk answers', ends, async () => {
+    put('skills/a/SKILL.md', 'First.')
+    await prepare()
+    const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+    delete kept.files['skills/a/SKILL.md'].hash
+    kept.files['skills/a/SKILL.md'].begun = true
+    writeFileSync(recordFile(), JSON.stringify(kept))
+    silentDisk.path = join(source, 'skills/a')
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    await answers()
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    put('skills/a/SKILL.md', 'Second, longer.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+  })
+
+  it('what it has is not forgotten for it, however much else there is', ends, async () => {
+    for (let i = 0; i < 5; i++) put(`skills/a/${i}.md`, 'First.')
+    await prepare()
+    silentDisk.path = join(source, 'skills/a')
+    put('CLAUDE.md', 'Be short.')
+    const most = { files: 2, bytes: 1000 }
+    expect(await prepare({ most })).toEqual({ changed: 1, left: 1 })
+    await answers()
+    put('skills/a/0.md', 'Second, longer.')
+    expect((await prepare()).changed).toBe(1)
+  })
+
+  it.skipIf(!posix)('five links that lead to one volume hold one file thread, and the rest comes', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    put('skills/z/SKILL.md', 'Last.')
+    for (const name of ['a', 'b', 'c', 'd', 'e']) symlinkSync(join(VOLUME, name), join(source, 'skills', name))
+    silentDisk.path = VOLUME
+    expect(await prepare()).toEqual({ changed: 2, left: 5 })
+    expect([there('skills/z/SKILL.md'), silentDisk.most]).toEqual(['Last.', 1])
+  })
+
+  it('the account\'s own folder ends the call', ends, async () => {
+    put('CLAUDE.md', 'Be short.')
+    silentDisk.path = home
+    await expect(prepare()).rejects.toMatchObject({ code: 'ETIMEDOUT' })
+  })
+
+  it('one skill is left out by count, and the rest comes, at the next call too', ends, async () => {
+    for (const name of ['a', 'b', 'c']) put(`skills/${name}/SKILL.md`, name)
+    silentDisk.path = join(source, 'skills/b')
+    expect(await prepare()).toEqual({ changed: 2, left: 1 })
+    put('skills/c/SKILL.md', 'Changed.')
+    expect(await prepare()).toEqual({ changed: 1, left: 1 })
+    expect([there('skills/a/SKILL.md'), there('skills/c/SKILL.md')]).toEqual(['a', 'Changed.'])
   })
 
   it('System default\'s folder itself ends the call', ends, async () => {

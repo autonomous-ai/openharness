@@ -826,8 +826,9 @@ describe('what linked computers last said of who is signed in there', () => {
     // A model may have no week of its own any more: said no more, that one goes with its reset.
     const opus = reading({ window: 'model', model: 'Opus' }), both = [reading({ usedPercent: 80, at: NOW + 1 }), week]
     expect(await says(opus)).toEqual([...both, opus])
+    // Any other goes with its reset too: a plan may have no such window any more.
     now = NOW + HOUR
-    expect(await says()).toEqual(both)
+    expect(await says()).toEqual([week])
     // From the future since this computer's clock was set back: nothing would ever be newer.
     now = NOW - HOUR
     expect(await says(reading({ window: 'seven_day', at: now }))).toEqual([reading({ window: 'seven_day', at: now })])
@@ -1095,6 +1096,19 @@ describe("an account's folder, read from the files for its sign-in", () => {
       rmSync(CLAUDE_LINKED)
       expect(await read(a)).toBeNull()
     })
+  })
+
+  it("is none while System default's own folder does not answer: it may be the same one", async () => {
+    const a = id(await started('a'), 'a')
+    silent.folder = folder('.claude')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const asked = read(a)
+    await vi.waitFor(() => expect([silent.looks, vi.getTimerCount()]).toEqual([1, 1]))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await asked).toBeNull()
+    silent.folder = ''
+    silent.answer()
+    await vi.waitFor(async () => expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') }))
   })
 
   it('is none while the accounts cannot be read, and leaves their file as it is', async () => {
