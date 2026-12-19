@@ -35178,7 +35178,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
     closePlace(p.b)
     await settle()
-    expect(said(p.b, '[device] row · close')).toEqual(['[device] row · close · TIMEOUT'])
+    expect(said(p.b, '[device] row · close')).toEqual(['[device] row · close · error'])
     expect(rowsOn(p.pro)).toHaveLength(2)
     await p.unplug(p.a, [p.pro, p.round])
     await vi.advanceTimersByTimeAsync(60_000)

@@ -321,12 +321,13 @@ describe('NoticePosts', () => {
     await flush()
     expect(t.logs.slice(2)).toEqual(['[device] notice · post · error', '[device] notice · post · UNSUPPORTED'])
 
+    // Nor is a word it made up, though it looks like a code: the refusals alone are said (noticeSyncs.ts).
     t.posts.closed(ID)
-    t.to(A.machineId, 'notice_close')[0].fail(new Error('E2EE_SESSION_GONE'))
-    t.to(C.machineId, 'notice_close')[0].fail(new Error('E2EE_SESSION_GONE'))
+    t.to(A.machineId, 'notice_close')[0].fail(new Error('NOT_ALLOWED'))
+    t.to(C.machineId, 'notice_close')[0].fail(new Error('DEPLOY_TO_ACME'))
     t.to(D.machineId, 'notice_close')[0].fail(`${D.name} is gone`)
     await flush()
-    expect(t.logs.slice(4)).toEqual(['[device] notice · close · E2EE_SESSION_GONE', '[device] notice · close · error'])
+    expect(t.logs.slice(4)).toEqual(['[device] notice · close · NOT_ALLOWED', '[device] notice · close · error'])
     expect(t.logs.join('\n')).not.toMatch(new RegExp([ID, SELF, A.machineId, A.name, D.name, AGENT].join('|')))
   })
 })
@@ -443,7 +444,7 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     t.to(E.machineId)[2].fail(`${E.name} is gone`)
     await flush()
     expect(t.logs.slice(12)).toEqual([
-      '[device] row · post · all · taken', '[device] row · post · all · no dial', '[device] row · post · all · E2EE_SESSION_GONE',
+      '[device] row · post · all · taken', '[device] row · post · all · no dial', '[device] row · post · all · error',
       '[device] row · post · all · error',
     ])
     expect(t.logs.join('\n')).not.toMatch(new RegExp([S1, S2, U1, SELF, A.machineId, A.name, E.name, AGENT, STOPPED_LINE].join('|')))
