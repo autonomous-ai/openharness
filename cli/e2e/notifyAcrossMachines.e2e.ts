@@ -14,9 +14,10 @@
  *   A's dial syncs B again, both ends logging it (#5597, the real check);
  * - each of B's own Needs you rows reaches A's dial that says `needs` as the row it is for an agent on A, B's name in its
  *   place, rung once, gone once the need ends on B, and logged by its kind alone on both ends (#5683,
- *   docs/plans/2026-12-18-remote-needs-rows-design.md): in B's Harness panes, a turn stopped mid-turn and a dialog;
- *   outside them, a permission prompt, which ✕ on A hides until the next prompt, and a startup dialog in a person's own
- *   tmux, which B looks for while it holds its lane to A, with no dial of its own;
+ *   docs/plans/2026-12-18-remote-needs-rows-design.md): in B's Harness panes, a turn stopped mid-turn, a dialog, and
+ *   a question, one need with its frame on each of A's dials, which ✕ on its row leaves open; outside them, a permission
+ *   prompt, which ✕ on A hides until the next prompt, and a startup dialog in a person's own tmux, which B looks for while
+ *   it holds its lane to A, with no dial of its own;
  * - on the real backend (harness/realBackend.ts, only with HARNESS_E2E_SERVICES_DIR), two computers that trust each other
  *   by the account's own device key log: ✕ on A's dial clears B's card everywhere and B's agent is told nothing, `notify`
  *   on B answers `no dial` once A's is unplugged, and rings it again, once, when it is back, at once inside A's
@@ -521,6 +522,77 @@ describe('a notice on one computer rings the dials of the account\'s other', () 
       const gone = await close({ row })
       expect(rings(needs, since, gone)).toHaveLength(1)
       await crossed(f, 'dialog', takes, [line, ...rows.map(({ id }) => id)], [agentId, sessionId])
+    }, 300_000)
+
+    it('a question in a pane on B is its frame on each of A\'s dials and one row, rung once; ✕ there leaves its frame, which closes once B answers', async () => {
+      const { f, needs } = await linked()
+      const dials = [f.dial!, needs]
+      const { agentId, sessionId, tmuxPane, window } = await agentOnB(f)
+      await placedOnA(f)
+      const QUESTION = 'Which drink would you like?'
+      const now = (): number[] => dials.map(({ messages }) => messages.length)
+      const closes = (since: number[]): unknown[][] =>
+        dials.map(({ messages }, i) => messages.slice(since[i]).filter((m) => m.t === 'question.close' && m.agentId === agentId).map((m) => m.id))
+
+      /** Claude Code's question, asked in a turn: its frame on each dial, and its row on the one that says `needs`. */
+      const ask = async (): Promise<{ since: number[]; frames: DialMessage[]; row: Row }> => {
+        const since = now()
+        window.send('message', { agentId, content: '!ask' })
+        const frames = await Promise.all(dials.map((dial, i) =>
+          dial.next((m) => m.t === 'question' && m.agentId === agentId, 60_000, 'the question from B', since[i])))
+        return { since, frames, row: await needsRow(needs, (each) => each.text === QUESTION, 'the question\'s row from B', since[1]) }
+      }
+      /** Coffee chosen by its number in B's pane, and the turn goes to its end. The frame closes on each dial then, and
+       *  only then; its turn's own answer rings after that, so what rang is read up to the press: where that was. */
+      const answer = async ({ since, frames }: { since: number[]; frames: DialMessage[] }): Promise<number[]> => {
+        const pressed = now()
+        expect(closes(since)).toEqual([[], []])
+        const ended = window.next((frame) => frame.type === 'turn_ended' && frame.agentId === agentId, TURN_MS, 'its turn ended')
+        await f.b.daemon.tmux.run('send-keys', '-t', tmuxPane, '2')
+        await Promise.all(dials.map((dial, i) =>
+          dial.next((m) => m.t === 'question.close' && m.agentId === agentId && m.id === frames[i]!.id, 30_000, 'the question closed on A', pressed[i])))
+        await ended
+        return pressed
+      }
+
+      // As the dialog above: a question B first hears within 5 s of its lane is told, and its row neither rings nor opens.
+      // Each is answered with its row on A: the row goes with it.
+      const takes: Array<'rang' | 'quiet'> = []
+      const rows: Row[] = []
+      const { since, frames, row } = await until('a question past the lane\'s settle', async () => {
+        const each = await ask()
+        rows.push(each.row)
+        takes.push(each.row.ring ? 'rang' : 'quiet')
+        if (each.row.ring) return each
+        await rowGone(needs, each.row.id, (await answer(each))[1]!)
+        return undefined
+      }, 60_000)
+      // Its agent is the frames' agent: one need.
+      expect(row).toMatchObject({ id: expect.stringMatching(ROW), agentId, machine: f.b.name, engine: 'claude', text: QUESTION, kind: 'pane', act: '', where: onB(f), ring: true, take: true })
+
+      // ✕ on the row: it goes, and the question stays open on each dial, which can still read it.
+      const ignored = needs.messages.length
+      needs.send({ t: 'needs.ignore', id: row.id })
+      await rowGone(needs, row.id, ignored)
+      for (const dial of dials) {
+        const from = dial.messages.length
+        dial.send({ t: 'question.read', agentId, requestId: 'read-1' })
+        expect(await dial.next((m) => m.t === 'question.state' && m.requestId === 'read-1', 30_000, 'the question read', from)).toMatchObject({ agentId, ok: true })
+      }
+      const pressed = await answer({ since, frames })
+      expect(closes(since)).toEqual(frames.map(({ id }) => [id]))
+      // One need on each dial: its one frame, and the ring of its row where there is one.
+      expect(rings(dials[0]!, since[0]!, pressed[0])).toEqual([frames[0]])
+      expect(rings(needs, since[1]!, pressed[1])).toEqual([frames[1], row])
+
+      // The next, answered with its row still on A: the row goes with it.
+      const next = await ask()
+      rows.push(next.row)
+      expect(next.row).toMatchObject({ agentId, kind: 'pane', act: '', ring: true })
+      expect(next.row.id).not.toBe(row.id)
+      await rowGone(needs, next.row.id, (await answer(next))[1]!)
+      expect(closes(next.since)).toEqual(next.frames.map(({ id }) => [id]))
+      await crossed(f, 'question', [...takes, 'rang'], [QUESTION, ...rows.map(({ id }) => id)], [agentId, sessionId])
     }, 300_000)
 
     it('a permission prompt outside a pane on B is a wait on A, rung once; ✕ there hides it on B too, until a new prompt brings it back with no ring', async () => {
