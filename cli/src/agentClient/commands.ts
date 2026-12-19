@@ -182,6 +182,9 @@ const TOOL_OF = { ps: 'harness_list', show: 'harness_read', wait: 'harness_wait'
  */
 export function step(env: NodeJS.ProcessEnv, verb: keyof typeof TOOL_OF, name = '', option?: { flag: string; arg: string }): string {
   if (env[VIA_MCP_ENV] !== '1') return ['harness', verb, name, option?.flag].filter(Boolean).join(' ')
+  // A machine named before it (`onAway`) is an argument of its own, quoted for the shell too.
+  const [, word, its] = /^--machine ("(?:\\.|[^"\\])*"|\S+) ?(.*)$/.exec(name) ?? []
+  if (word) return step(env, verb, its, { flag: '', arg: [option?.arg, `machine: ${JSON.stringify(word.replace(/\\(.)|"/g, '$1'))}`].filter(Boolean).join(', ') })
   // A name quoted for the shell (`"code review"`, addressOf) is quoted once, as the tool's argument.
   const bare = name.replace(/^"(.*)"$/, '$1')
   const args = [bare && `${verb === 'wait' ? 'names' : 'name'}: "${bare}"`, option?.arg].filter(Boolean)
