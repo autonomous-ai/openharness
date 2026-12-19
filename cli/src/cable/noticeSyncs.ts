@@ -103,9 +103,8 @@ export class NoticeSyncs {
    *  what is owed, and its answer's cards are newer. */
   private async ask(machineId: string, resend: boolean, sends: readonly number[]): Promise<void> {
     const late = (): boolean => (this.sends.get(machineId) ?? sends) !== sends
-    const payload = {
-      kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId), heldRows: this.deps.heldRows(machineId),
-    }
+    const heldRows = this.deps.heldRows(machineId)
+    const payload = { kind: 'sync', machineId: this.deps.self(), held: this.deps.held(machineId), heldRows }
     let answer: Record<string, unknown>
     try {
       answer = await this.deps.ask(machineId, payload, NOTICE_SYNC_WAIT_MS)
@@ -120,7 +119,8 @@ export class NoticeSyncs {
     const read = parseNoticeSyncAnswer(answer, machineId)
     if (!read) return this.failed('unreadable')
     this.deps.log('[device] notice · sync · ok')
-    this.deps.apply(machineId, read)
+    // Back on a CLI older than rows, that computer posts and closes none: those named to it are gone.
+    this.deps.apply(machineId, { ...read, goneRows: read.goneRows ?? heldRows })
   }
 
   private owe(machineId: string, resend: boolean): void {

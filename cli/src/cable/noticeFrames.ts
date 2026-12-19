@@ -55,6 +55,9 @@ export interface NoticePostAnswer { taken: string[]; limited: string[]; dial: bo
 /** Its post is always restored: a sync's cards and rows show and never ring. Its post names no `all`: [goneRows] closes
  *  the rows the host holds that are gone. */
 export interface NoticeSyncAnswer { post: NoticePost; gone: string[]; goneRows: string[] }
+/** A sync's answer as it was sent: no [goneRows] from a computer older than rows, which holds none of those it posted
+ *  before, and an empty list from one that holds every row the sync named. */
+export type NoticeSyncAnswerRead = Omit<NoticeSyncAnswer, 'goneRows'> & { goneRows?: string[] }
 /** A Reply or ✕ on a card or a row, or a pick of the menu's choice on a row. */
 export type NoticeAnswer = { id: string; reply: string } | { id: string; close: true } | { id: string; pick: MenuKey }
 /** What became of a host's answer to a card of the card's home: its words sent, held for a busy agent, not sent, or the
@@ -232,16 +235,17 @@ export function parseNoticePostAnswer(payload: Record<string, unknown>): NoticeP
 }
 
 /** The answer of [from] to a sync: its open cards and rows as a restored post from it, 0 to 40 of each, and 0 to 40
- *  card ids and 0 to 40 row ids it no longer holds; null for anything else. */
-export function parseNoticeSyncAnswer(payload: Record<string, unknown>, from: string): NoticeSyncAnswer | null {
+ *  card ids and 0 to 40 row ids it no longer holds, none named by a computer older than rows; null for anything else. */
+export function parseNoticeSyncAnswer(payload: Record<string, unknown>, from: string): NoticeSyncAnswerRead | null {
   const { post } = payload
   if (!isObject(post) || post.kind !== 'post' || post.machineId !== from || post.restored !== true) return null
   if (post.all !== undefined) return null
   const cards = listOf(post.cards, 0, cardOf)
   const rows = rowsOf(post.rows)
   const gone = idsOf(payload.gone, 0, NOTICE_CARD_ID)
-  const goneRows = rowIdsOf(payload.goneRows)
-  return cards && rows && gone && goneRows ? { post: { kind: 'post', machineId: from, restored: true, cards, rows }, gone, goneRows } : null
+  const goneRows = payload.goneRows === undefined ? undefined : idsOf(payload.goneRows, 0, ROW_CARD_ID)
+  if (!cards || !rows || !gone || goneRows === null) return null
+  return { post: { kind: 'post', machineId: from, restored: true, cards, rows }, gone, ...(goneRows && { goneRows }) }
 }
 
 /** A host's Reply or ✕ on a card or a row: its words, 1 to 16,384 bytes, or the close; or its pick of one of the menu's
