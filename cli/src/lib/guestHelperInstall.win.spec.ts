@@ -43,12 +43,15 @@ describe('an install Windows did not confirm (#5754)', () => {
   })
 
   it('failed, and may be tried again, when it is not', async () => {
-    const failed = { ok: false, code: 'FAILED', message: 'Windows did not say whether sharing was set up, and it is not. Try again.' }
+    const failed = { ok: false, code: 'FAILED', message: 'Sharing was not set up. Try again.' }
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(await installGuestHelper({ platform: 'win32', owner: 'owner', ownerHome: 'C:\\Users\\owner', runner: whoami, admin: unconfirmed, read: () => null }))
       .toEqual(failed)
     const noTask = async (command: string) => (/schtasks/i.test(command) ? { code: 1, stdout: '', stderr: '' } : whoami())
     expect(await installGuestHelper({ platform: 'win32', owner: 'owner', ownerHome: 'C:\\Users\\owner', runner: noTask, admin: unconfirmed, read: () => current }))
       .toEqual(failed)
+    expect(logged.mock.calls).toEqual(Array(2).fill(['[guests] the administrator step ended with no answer from Windows, and sharing is not set up']))
+    logged.mockRestore()
   })
 })
 

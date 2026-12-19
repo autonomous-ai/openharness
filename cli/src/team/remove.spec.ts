@@ -180,8 +180,11 @@ describe('removing an old Team account', () => {
       gone.deps.target = () => left && target(left)
       gone.deps.windowsAdmin = async () => async () => { left = null; return unconfirmed }
       expect(await removeTeamAccount(gone.deps)).toEqual({ ok: true, removed: true })
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
       expect(await removeTeamAccount(windows(unconfirmed).deps)).toEqual({ ok: false, code: 'FAILED',
-        message: 'Windows did not say whether the Team account was removed, and it is still here. Try again.' })
+        message: 'The Team account was not removed. Try again.' })
+      expect(logged.mock.calls).toEqual([['[team] the administrator step ended with no answer from Windows, and the Team account is still here']])
+      logged.mockRestore()
     })
 
     it('elevates nothing when this account\'s SID cannot be read', async () => {
