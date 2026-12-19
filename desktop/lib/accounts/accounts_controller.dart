@@ -174,9 +174,13 @@ class AccountsController extends ChangeNotifier {
     final since = clock.stopwatch()..start();
     for (final wait in [..._waits, null]) {
       // Also while it reconnects, as the start itself is: the question waits for the line.
-      final answer = await _request(machineId, 'accounts_list', const {
-        'newAgents': true,
-      }).timeout(startWait - since.elapsed, onTimeout: () => _unreachable);
+      Future<Map<String, dynamic>> ask() =>
+          _request(machineId, 'accounts_list', const {
+            'newAgents': true,
+          }).timeout(startWait - since.elapsed, onTimeout: () => _unreachable);
+      var answer = await ask();
+      // Also what a current Harness says when its line changed under the question.
+      if (answer['error'] == 'E2EE_REQUIRED') answer = await ask();
       final start = _startIn(answer, machineId, engine);
       if (start != null) return start;
       if (_disposed || wait == null || since.elapsed + wait >= startWait) break;
