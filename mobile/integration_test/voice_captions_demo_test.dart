@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -66,6 +64,13 @@ void main() {
       return tester.widget<RichText>(text.first).text.toPlainText();
     }
 
+    // ⚠️ **The device's pointer events go to the app**, or a long press kills the mic for the rest of
+    // the run: the menu's route push cancels the finger still down (`NavigatorState`'s
+    // `_cancelActivePointers`), and this binding takes that cancel for a device event and keeps it
+    // from the gesture recognizers, which then wait for that finger forever. On a phone the cancel
+    // reaches them.
+    final live = tester.binding as LiveTestWidgetsFlutterBinding;
+    live.shouldPropagateDevicePointerEvents = true;
     final before = voiceLanguageStore.value;
     await sample.main();
     final harness = find.text('fix-login', findRichText: true);
@@ -78,9 +83,8 @@ void main() {
     await until('the mic', () => mic.evaluate().isNotEmpty);
     await wait(2000);
 
-    // The language, in the menu the mic's long press opens. Opened by its call rather than a
-    // synthetic long press: on a simulator, the mic took no tap after one.
-    unawaited(showVoiceLanguagePicker(tester.element(mic)));
+    // The language, from the mic's long press.
+    await tester.longPress(mic);
     final vietnamese = find.text('Tiếng Việt');
     await until('the language menu', () => vietnamese.evaluate().isNotEmpty);
     await wait(1500);
@@ -131,5 +135,6 @@ void main() {
     print('DEMO_END ${DateTime.now().millisecondsSinceEpoch}');
 
     await voiceLanguageStore.select(before);
+    live.shouldPropagateDevicePointerEvents = false;
   });
 }
