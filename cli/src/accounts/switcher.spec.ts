@@ -295,6 +295,7 @@ async function open(): Promise<void> {
       return [...agents.values()].map(({ row }) => row)
     },
     reading: async (_, key) => readings.get(key) ?? null,
+    leaving: () => false,
     cooled: (entries) => { told.push(...entries.map(({ key, window }) => `${key} ${window}`)) },
     dataDir: data, home, env, now: () => now,
     log: (text) => { logged.push(text) },
@@ -361,7 +362,7 @@ describe('an agent at its limit', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'moving', stop: STOP })
     expect(await (taken as { ended: Promise<string> }).ended).toBe('done')
     expect(did.calls).toEqual([
-      'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'saved restarting', 'restart',
+      'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'identity b', 'saved restarting', 'restart',
       'look', 'saved saying', 'queued', 'saved saying said', 'say', 'settled',
     ])
     expect(restarts).toEqual([{
@@ -945,6 +946,23 @@ describe('the copy and the restart', () => {
     expect(await switched()).toBe('went_back')
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
     expect([store.switches(now), ends]).toMatchObject([[{ step, said: true }], []])
+  })
+
+  it('is not told to go on hours later, as an agent that was closed meanwhile is opened', async () => {
+    await start('b')
+    const row = agent(), to = join(folder('b'), 'projects', '-work-app', basename(row.transcriptPath!))
+    mkdirSync(dirname(to), { recursive: true })
+    writeFileSync(to, readFileSync(row.transcriptPath!))
+    agents.get('agent-1')!.row = { ...row, claudeHome: folder('b'), transcriptPath: to }
+    await store.saveSwitch({
+      agentId: 'agent-1', engine: 'claude', stop: STOP, from: id('default'), to: id('b'), by: 'tap', named: false, self: false, mayEnd: false,
+      step: 'saying', said: false, creationId: 'made-up', inputId: 'program:made-up', at: NOW,
+    })
+    await open()
+    now = NOW + 30 * MINUTE
+    switcher.back(rowOf())
+    await until(() => ends.length === 1)
+    expect([said, switcher.state('agent-1')]).toEqual([[], { show: 'moved', why: 'unsure', stop: STOP, from: id('default'), to: id('b') }])
   })
 
   it('closed by the person as it came back is over, with nothing on its row', async () => {
@@ -1654,6 +1672,53 @@ describe('an agent at work that was picked an account for', () => {
     expect(restarts).toHaveLength(1)
   })
 
+  it('whose agent was closed keeps no account in use, and goes on once that is opened again', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    const { row } = agents.get('agent-1')!
+    does(WORKING)
+    const { ended } = take(pick())
+    await waits()
+    expect(switcher.goingTo(id('b'))).toEqual(['agent-1'])
+    agents.get('agent-1')!.row = { ...row, active: false }
+    switcher.gone('agent-1')
+    expect(switcher.goingTo(id('b'))).toEqual([])
+    agents.get('agent-1')!.row = row
+    does(IDLE)
+    switcher.back(row)
+    expect(await ended).toBe('done')
+  })
+
+  it('whose agent is found again as the wait is written goes on', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    const { row } = agents.get('agent-1')!, held = gate()
+    instead = [async () => { agents.get('agent-1')!.row = { ...row, active: false }; return { refused: 'changed' } }]
+    dying = async (step) => { if (step === 'waiting' && restarts.length === 1) await held.wait() }
+    const { ended } = take(pick())
+    await until(held.begun)
+    agents.get('agent-1')!.row = row
+    switcher.back(row)
+    held.go()
+    expect(await ended).toBe('done')
+  })
+
+  it('at a question goes on once that was answered, though no turn ends', async () => {
+    await start('b')
+    agent()
+    instead = [async (_, as) => { const ran = await as(); does({ state: 'asks', dialog: 'account', commands: 0 }); return ran }]
+    await switched()
+    const { ended } = take(pick('default'))
+    await waits()
+    switcher.rests('agent-1')
+    await until(() => did.calls.at(-1) === 'look' && vi.getTimerCount() === 1)
+    does(IDLE)
+    switcher.rests('agent-1')
+    switcher.rests('nobody')
+    expect(await ended).toBe('done')
+    expect(rowOf().claudeHome).toBeNull()
+  })
+
   it('that is at work again once its turn ended waits for that turn too, and no longer for it', async () => {
     await start('b')
     agent('agent-1', { lines: '' })
@@ -1748,6 +1813,24 @@ describe('an account that is gone to', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'signed_out' })
     expect(switcher.goingTo(b)).toEqual([])
     untouched()
+  })
+
+  it('and is signed out by then, or somebody else is signed in: nothing is closed', async () => {
+    await start('b')
+    for (const [who, why] of [[{ state: 'out' }, 'signed_out'], [{ ...signedIn.get('b') as object, key: keyOf('c') }, 'busy']] as [Identity, string][]) {
+      const before = signedIn.get('b')!
+      agent()
+      const held = gate()
+      did.copying = held.wait
+      const taken = ask()
+      if ('error' in taken) throw new Error(taken.error)
+      await until(held.begun)
+      signedIn.set('b', who)
+      held.go()
+      expect([await taken.ended, switcher.state('agent-1')?.why]).toEqual(['refused', why])
+      untouched()
+      signedIn.set('b', before)
+    }
   })
 
   // Codex's home is kept as it was typed, and the core says the transcript's place in the disk's own letters.

@@ -87,7 +87,7 @@ const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimi
   restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', queued: async () => false,
 }
 /** Whom the service follows for the end of a turn, and that end. */
-let turns: { agentIds: string[]; end(agentId: string): void }
+let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
 
 interface Service {
   ask(type: string, payload?: Json, asker?: Asker): Promise<Json>
@@ -117,7 +117,8 @@ function started(over: Partial<AccountsDeps> = {}, machineId = ''): Service {
         ...CORE,
       },
       local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
-        turns = { agentIds, end: (agentId) => heard(agentId, { type: 'turn_ended', payload: {} }) }
+        const tell = (type: string) => (agentId: string): void => heard(agentId, { type, payload: {} })
+        turns = { agentIds, end: tell('turn_ended'), answered: tell('commander_question_close') }
         return true
       } }),
       machines: async () => [{ machineId: 'studio', name: 'Studio', state: other.answer ? 'ready' : 'offline', authMode: 'self', local: false }],
@@ -800,6 +801,8 @@ describe('an agent that stops at its limit', () => {
       expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
       await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare') }))
       expect(said).toEqual([])
+      // Too late: it has moved.
+      expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
     })
 
     it('picked by name at work: it waits for the turn\'s end, and can be cancelled', async () => {
@@ -834,6 +837,17 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toEqual([])
       agent = { ...agent, active }
       service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('picked by name at a question, it goes once the person answered that', async () => {
+      writeFileSync(path, '')
+      doing = { ...IDLE, state: 'asks' }
+      begin().tell({ kind: 'running', session: agent })
+      await pick({ to: idOf('spare') })
+      await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+      doing = IDLE
+      turns.answered('one')
       await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
     })
 
@@ -872,6 +886,25 @@ describe('an agent that stops at its limit', () => {
       await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
     })
 
+    it('an account is none to go to while it is being taken off', async () => {
+      let begun!: () => void, go!: () => void
+      const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
+      writeFileSync(path, '')
+      begin({ door: door({
+        link: async (_engine, path) => { linkClaudeProfile(path, ''); return { path } }, endSignIn: async () => { begun(); await gone },
+      }) })
+      service.tell({ kind: 'running', session: agent })
+      const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
+      people[basename(account.home)] = signedIn('e'.repeat(64))
+      const removed = service.ask('accounts_remove', { id: account.id })
+      await leaving
+      expect(await pick({ to: account.id })).toEqual({ state: 'moving' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'signed_out' }))
+      expect(restarts).toEqual([])
+      go()
+      await removed
+    })
+
     it('one picked by name that was refused goes by its Wait too', async () => {
       writeFileSync(path, '')
       let first = true
@@ -884,6 +917,33 @@ describe('an agent that stops at its limit', () => {
     })
 
     // The copy has the old account's stop as its last turn, at a place that this process never read.
+    it('one that was being sent back as the service ended, and isn\'t known to be there at first, has its choice again in the end', async () => {
+      writeFileSync(path, refused(at))
+      const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id, there = row()
+      agent = row({ launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } as never })
+      writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
+        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: false,
+        step: 'restarting', said: true, creationId: 'c', inputId: 'program:i', at: Date.now(),
+      }] }), { mode: 0o600 })
+      const later = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}2.jsonl`)
+      writeFileSync(later, refused(at + 1_000))
+      const two = row({ agentId: 'two', sessionId: `${SESSION.slice(0, -1)}2`, transcriptPath: later })
+      const one = () => service.published.findLast(([id]) => id === 'one')?.[1].accountState
+      let look!: () => void, asked = 0
+      const looked = new Promise<void>((resolve) => { look = resolve })
+      // What the switch asks first, once the service looked at them all.
+      begin({ rows: async () => { if (asked++) await looked; return [agent, two] } })
+      for (const session of [agent, two]) service.tell({ kind: 'running', session })
+      // All that the first agent's stop sets off is over by the second's choice.
+      await soon(() => expect(service.published.map(([id, { accountState }]) => [id, accountState.show])).toContainEqual(['two', 'choice']))
+      look()
+      await soon(() => expect(one()).toMatchObject({ show: 'refused', why: 'unsure' }))
+      agent = there
+      service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(one()).toMatchObject({ show: 'refused', why: 'went_back' }))
+      await soon(async () => expect((await choices(service)).map(({ agentId }) => agentId).sort()).toEqual(['one', 'two']))
+    })
+
     it.each<[string, string, object]>([
       ['it is there: the stop is the old account\'s, and cools no other', 'spare', { show: 'moved' }],
       ['it is back: the choice is there again', 'work', { show: 'refused', why: 'went_back' }],

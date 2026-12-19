@@ -4,9 +4,9 @@ import { createTurnWatch } from './turns.js'
 
 type Watch = NonNullable<Daemon['watch']>
 /** The lines that were opened: whom each follows, and what its daemon does. */
-interface Line { ids: string[][]; closed: boolean; tell(agentId: string, type: string): void; cut(): void }
+interface Line { ids: string[][]; closed: boolean; tell(agentId: string, type: string, payload?: Record<string, unknown>): void; cut(): void }
 let lines: Line[], opens: (() => Promise<void>)[], answers: boolean[]
-let ended: string[], back: number, logged: string[]
+let ended: string[], rested: string[], back: number, logged: string[]
 let turns: ReturnType<typeof createTurnWatch>
 
 const open = async (): Promise<Daemon> => {
@@ -14,7 +14,7 @@ const open = async (): Promise<Daemon> => {
   let heard: Parameters<Watch>[1], lost: Parameters<Watch>[2]
   const line: Line = {
     ids: [], closed: false,
-    tell: (agentId, type) => heard(agentId, { type, payload: {} }),
+    tell: (agentId, type, payload = {}) => heard(agentId, { type, payload }),
     cut: () => lost!(new AgentClientError('DISCONNECTED', 'gone')),
   }
   lines.push(line)
@@ -26,8 +26,8 @@ const open = async (): Promise<Daemon> => {
 
 beforeEach(() => {
   vi.useFakeTimers()
-  lines = []; opens = []; answers = []; ended = []; back = 0; logged = []
-  turns = createTurnWatch({ open, ended: (agentId) => { ended.push(agentId) }, caughtUp: () => { back++ }, log: (line) => { logged.push(line) } })
+  lines = []; opens = []; answers = []; ended = []; rested = []; back = 0; logged = []
+  turns = createTurnWatch({ open, ended: (agentId) => { ended.push(agentId) }, rests: (agentId) => { rested.push(agentId) }, caughtUp: () => { back++ }, log: (line) => { logged.push(line) } })
 })
 afterEach(() => { vi.useRealTimers() })
 const settled = () => vi.advanceTimersByTimeAsync(0)
@@ -37,9 +37,14 @@ describe('the ends of turns', () => {
     turns.follow(['a', 'b'])
     await settled()
     expect(lines.map(({ ids }) => ids)).toEqual([[['a', 'b']]])
-    lines[0].tell('a', 'agent_activity')
+    lines[0].tell('a', 'agent_activity', { state: 'working' })
+    lines[0].tell('a', 'commander_question')
     lines[0].tell('b', 'turn_ended')
-    expect(ended).toEqual(['b'])
+    expect([ended, rested]).toEqual([['b'], []])
+    // An answered question starts no turn of its own.
+    lines[0].tell('a', 'commander_question_close')
+    lines[0].tell('b', 'agent_activity', { state: 'idle' })
+    expect([ended, rested]).toEqual([['b'], ['a', 'b']])
     expect(back).toBe(1)
   })
 
@@ -131,7 +136,7 @@ describe('the ends of turns', () => {
 
   it('a line that is cut as its daemon answers is opened again', async () => {
     let cut = true
-    turns = createTurnWatch({
+    turns = createTurnWatch({ rests: vi.fn(),
       open: async () => {
         const daemon = await open()
         return { ...daemon, watch: async (ids, heard, lost) => {
