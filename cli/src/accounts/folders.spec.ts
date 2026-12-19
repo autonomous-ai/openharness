@@ -389,6 +389,17 @@ describe('an account removed', () => {
     ])
   }, SLOW)
 
+  // The core gives a service 30 s to answer: past it the app would hear that the accounts don't answer at all.
+  it('a sign-out that is not over in its time, whatever it waits for: answered as failed, and the account stays', async () => {
+    const account = await made()
+    const waits = { link, endSignIn: () => new Promise<never>(() => {}) }
+    expect(await folders({ door: waits, signOutMs: 50 }).remove(account.id, [])).toEqual({ error: 'SIGN_OUT_FAILED' })
+    expect([added('claude').length, signedIn(account.home), started.length]).toEqual([1, true, 0])
+    expect(logged).toEqual(['[accounts] claude sign-out failed · not over in its time'])
+    // Its turn is free again.
+    expect(await folders().remove(account.id, [])).toEqual({ ok: true })
+  }, SLOW)
+
   it('whose sign-in nobody can tell after it: the account stays', async () => {
     const account = await made()
     // Signed in, with no email to tell whose it is.
