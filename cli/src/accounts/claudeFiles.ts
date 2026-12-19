@@ -8,6 +8,7 @@
  * both accounts would write in one file; brought as what it leads to, it could be anything. The folders those are in may be
  * links: people keep them on another disk.
  */
+import type { Stats } from 'node:fs'
 import { lstat, readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { answered, answeredAt, leadsTo } from './answered.js'
@@ -15,6 +16,7 @@ import { orNothing, type SessionFile, type SessionFiles } from './copy.js'
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const BESIDE = ['subagents', 'tool-results']
+const TASK = /^\d+\.json$/
 /** Looked at in each of a conversation's three folders. */
 const MOST = 10_000
 /** What a copy that was cut short left (files.ts). To bring it would write where the copy of its whole file does. */
@@ -37,7 +39,8 @@ export async function claudeFiles(home: string, into: string, transcriptPath: st
   const left = new Map<string, number>()
   const leave = (why: string, count = 1): void => { left.set(why, (left.get(why) ?? 0) + count) }
   const chats = await inBoth(join('projects', basename(project)))
-  for (const [folder, only] of [[chats, BESIDE], [await inBoth('tasks')], [await inBoth('file-history')]] as const) {
+  const tasks = await inBoth('tasks')
+  for (const [folder, only] of [[chats, BESIDE], [tasks], [await inBoth('file-history')]] as const) {
     const paths = [sessionId]
     // It grows as the folders in it are read.
     for (const [looked, path] of paths.entries()) {
@@ -46,12 +49,12 @@ export async function claudeFiles(home: string, into: string, transcriptPath: st
         break
       }
       const file = inEach(folder, path), { from, to } = file
-      const there = await orNothing(answeredAt(from, () => lstat(from)))
+      const there = await whatIs(from)
       if (there?.isFile()) {
         if (!path.endsWith(HALF)) others.push(file)
       } else if (there?.isDirectory()) {
         // A link there leads out of the conversation's folder too.
-        const place = await orNothing(answeredAt(to, () => lstat(to)))
+        const place = await whatIs(to)
         if (place && !place.isDirectory()) leave('no folder there')
         else {
           // The engine's locks on its tasks are folders that come and go.
@@ -62,9 +65,23 @@ export async function claudeFiles(home: string, into: string, transcriptPath: st
     }
   }
   if (left.size) console.log(`[accounts] claude session · left out ${[...left].map(([why, count]) => `${why} ${count}`).join(', ')}`)
-  return { transcript: inEach(chats, transcript), others, isTalk }
+  return { transcript: inEach(chats, transcript), others, done: await doneTasks(inEach(tasks, sessionId)), isTalk }
 }
 
+/** The tasks that only the other account's folder has. Claude Code removes the file of one that is deleted, and all of them
+ *  soon after the last is done: with those there again, the agent could do them again. */
+async function doneTasks({ from, to }: SessionFile): Promise<string[]> {
+  const [ours, theirs] = [await whatIs(from), await whatIs(to)]
+  // With no folder here, all are done. What a link leads to is not looked at, here or there.
+  if (!theirs?.isDirectory() || ours && !ours.isDirectory()) return []
+  // In one folder of both, a task made between the two looks at it would pass for a done one.
+  if (ours?.ino === theirs.ino && ours.dev === theirs.dev) return []
+  const left = new Set(ours && await orNothing(answeredAt(from, () => readdir(from))))
+  return (await orNothing(answeredAt(to, () => readdir(to, { withFileTypes: true }))) ?? [])
+    .filter((entry) => entry.isFile() && TASK.test(entry.name) && !left.has(entry.name)).map(({ name }) => join(to, name))
+}
+
+const whatIs = (path: string): Promise<Stats | undefined> => orNothing(answeredAt(path, () => lstat(path)))
 const realOf = (path: string): Promise<string> => answered(path, () => realpath(path))
 const notTheSession = (): Error => Object.assign(new Error('NOT_THE_SESSION'), { code: 'NOT_THE_SESSION' })
 

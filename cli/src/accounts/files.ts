@@ -87,7 +87,8 @@ async function onceFree(platform: NodeJS.Platform, work: () => Promise<void>): P
   }
 }
 
-async function drop(part: string, platform: NodeJS.Platform): Promise<void> {
+/** Removes [part], a file or a link itself, which has no link on its way. One that is not there is no failure. */
+export async function drop(part: string, platform: NodeJS.Platform = process.platform): Promise<void> {
   try { await onceFree(platform, () => answeredAt(part, () => unlink(part))) } catch (error) {
     if (codeOf(error) !== 'ENOENT') throw error
   }

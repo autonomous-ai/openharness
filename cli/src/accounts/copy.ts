@@ -12,15 +12,16 @@ import { dirname } from 'node:path'
 import { pooled } from '../lib/github.js'
 import { errorKind } from '../lib/log.js'
 import { answeredAt, leadsTo } from './answered.js'
-import { COPIES_AT_ONCE, copyFile, linesFrom, removePart, sameFor } from './files.js'
+import { COPIES_AT_ONCE, copyFile, drop, linesFrom, removePart, sameFor } from './files.js'
 
 /** `from`, `to`: with no link on their way (`leadsTo`, answered.ts). `upTo`: one already there stays when its first [upTo]
  *  bytes are ours, as a fork's parent is read no further. `kept`: one already there stays when it has all of ours, or a line of
  *  talk that ours has not, as a subagent's, which another conversation there can have gone on with. */
 export interface SessionFile { from: string; to: string; upTo?: number; kept?: true }
 
-/** `isTalk`: whether a line of a transcript is of the conversation, not what the engine keeps beside it. */
-export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; isTalk(line: string): boolean }
+/** `done`: files that only the other account has, of what is done here: they are removed once the transcript is in place.
+ *  `isTalk`: whether a line of a transcript is of the conversation, not what the engine keeps beside it. */
+export interface SessionFiles { transcript: SessionFile; others: SessionFile[]; done?: string[]; isTalk(line: string): boolean }
 
 /** `bytes`: the transcript's size as copied, which the restart names. `total`: all that was written. */
 type SessionCopied =
@@ -42,8 +43,9 @@ export function orNothing<T>(asked: Promise<T>): Promise<T | undefined> {
 }
 
 /** Copies a session. A transcript already there is replaced only when the conversation in it is the beginning of this one,
- *  else nothing is written (`other_copy`). A file beside it is replaced whatever it holds, and one that is only there stays. */
-export async function copySession({ transcript, others, isTalk }: SessionFiles): Promise<SessionCopied> {
+ *  else nothing is written (`other_copy`). A file beside it is replaced whatever it holds, and one that is only there stays,
+ *  but for those that are `done`. */
+export async function copySession({ transcript, others, done = [], isTalk }: SessionFiles): Promise<SessionCopied> {
   const started = performance.now()
   const took = (): number => Math.round(performance.now() - started)
   try {
@@ -66,7 +68,10 @@ export async function copySession({ transcript, others, isTalk }: SessionFiles):
     await pooled(files, COPIES_AT_ONCE, async (file) => { if (!failed) await copy(file).catch((error) => { failed ??= error }) })
     if (failed) throw failed
     const bytes = ours.stays ? ours.size : await copy({ ...transcript, ...ours })
-    console.log(`[accounts] session copied · ${written} files · ${(total / 1024 / 1024).toFixed(1)} MB · ${took()} ms`)
+    let stayed = 0
+    // In one folder of both accounts, what is there is ours. One that can't be removed is no reason to take the copy back.
+    if (!ours.itself) for (const path of done) await drop(path).catch(() => { stayed++ })
+    console.log(`[accounts] session copied · ${written} files · ${(total / 1024 / 1024).toFixed(1)} MB · ${took()} ms${stayed ? ` · ${stayed} not removed` : ''}`)
     return { ok: true, bytes, total, ms: took() }
   } catch (error) {
     console.log(`[accounts] session not copied (${errorKind(error)}) · ${took()} ms`)
@@ -74,8 +79,8 @@ export async function copySession({ transcript, others, isTalk }: SessionFiles):
   }
 }
 
-/** `size`: of the one to copy. `stays`: what is there is as good. */
-interface Looked { size: number; stays: boolean }
+/** `size`: of the one to copy. `stays`: what is there is as good. `itself`: it is the same file. */
+interface Looked { size: number; stays: boolean; itself?: true }
 
 /** Whether [file] is to be copied. Rejects when it can't be, and when the one there has a line that [isTalk], given for a
  *  transcript, and ours has not. */
@@ -89,7 +94,7 @@ async function look({ from, to, upTo = Infinity, kept }: SessionFile, isTalk?: S
   // It can be a link itself.
   const at = await leadsTo(to)
   // The same file, where the person has both accounts' conversations in one folder: the engine still writes in it.
-  if (await realOf(from) === await realOf(at)) return { size, stays: true }
+  if (await realOf(from) === await realOf(at)) return { size, stays: true, itself: true }
   const same = await sameFor(from, at)
   if (same >= upTo || same === size && (kept || same === there.size)) return { size, stays: true }
   // A line too long to read counts as talk.
