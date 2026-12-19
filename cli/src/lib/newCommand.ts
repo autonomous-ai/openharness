@@ -642,6 +642,8 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
   const env = deps.env ?? process.env
   const clock = deps.now ?? Date.now
   const began = clock()
+  /** The folder of the account it starts on, which is in nothing this prints. */
+  let accountFolder: string | undefined
   try {
     if (args.account?.includes('@')) throw new AgentClientError('UNKNOWN_ACCOUNT', neverEmail(env))
     // A program's own harness (#4393): its token read first, so a file that proves nothing starts nothing.
@@ -736,12 +738,13 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           if (error instanceof RequestRefused) return error.answer
           throw error
         }) }, engine, args.account, { machine: local ? machineNameOf(deps.dataDir ?? config.ADAPTER_DATA_DIR) : machineLabel, not: without, now: clock, env })
+      accountFolder = account.claudeHome ?? account.codexHome
       // An agent naming a folder Harness did not make: its engine may stop on a question only the person can answer.
       // Read here, where the engine's settings are; another machine's are not, and the person at a terminal is there
       // to answer it.
       let trustNote: string | null = null
       if (origin && local && cwd !== null) {
-        const asks = await trustAsked(engine, cwd, deps.home, env, account.claudeHome ?? account.codexHome)
+        const asks = await trustAsked(engine, cwd, deps.home, env, accountFolder)
         const project = projectFolderSlug(args.name ?? '') ?? 'review'
         const instead = projectStep(args, project, env)
         // Empty, it holds nothing the new harness needs: a project of its own does the same with no one asked. A store
@@ -849,8 +852,7 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
           : `Harness could not confirm the harness started (${String(result.state)}). Check with \`${psThere}\` before starting another.`)
       }
       const agent = { ...result.agent as Record<string, unknown> | undefined }
-      // An account's folder is in nothing this prints.
-      if (args.account !== undefined || (account.claudeHome ?? account.codexHome)) { delete agent.claudeHome; delete agent.codexHome }
+      if (args.account !== undefined || accountFolder) { delete agent.claudeHome; delete agent.codexHome }
       // Recorded as the program's (agentClient/program.ts), by its id: a restart, a sign-in or a sign-out keeps it.
       if (program && typeof agent.id === 'string' && agent.id) {
         const at = clock()
@@ -908,7 +910,9 @@ export async function newCommand(deps: NewCommandDeps): Promise<number> {
     } finally { session.close() }
   } catch (error) {
     const said = error instanceof Error ? error.message : String(error)
-    const message = args.account === undefined ? said : said.replace(ACCOUNT_REFUSED, NAMED_REFUSED)
+    const words = args.account === undefined ? said : said.replace(ACCOUNT_REFUSED, NAMED_REFUSED)
+    // The machine's own words of a start that failed may have it.
+    const message = accountFolder ? words.replaceAll(accountFolder, '…') : words
     // Refused (a limit, the person's setting, a pane whose harness is gone): not a failure to retry.
     const refused = error instanceof AgentClientError && REFUSED_CODES.has(error.code) ? error : null
     if (args.json) {
