@@ -251,6 +251,15 @@ export class RemoteNotices {
     for (const row of this.rowIds.values()) if (row.agentId === agentId) delete row.made
   }
 
+  /** The fleet asks [agentId]'s question on [machineId], whose row there is [id]: one that came before the fleet placed that
+   *  agent hangs on it from now, as its frame does, for the dials to read the question by its row. Whether it moved. */
+  questionPlaced(machineId: string, id: string, agentId: string): boolean {
+    const row = this.rowShelf.machines.get(machineId)?.get(id)
+    if (row?.kind !== 'question' || row.agent.id !== agentId || row.agentId === agentId) return false
+    row.agentId = agentId
+    return true
+  }
+
   /** The person cleared that row on a dial, as `done` for a card: it goes at once and is given back for its ✕ to reach
    *  its computer, remembered as a close. */
   remoteRowDone(id: string): RemoteRow | undefined {

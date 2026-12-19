@@ -2526,10 +2526,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // place keeps the first's row, as does one told again (Needs.pane).
       const was = farOpen.get(agentId)
       const again = was?.requestId === requestId
+      const row = was && (follows || again) ? was.row : questionRowId(requestId)
       farOpen.delete(agentId)
-      farOpen.set(agentId, { requestId, row: was && (follows || again) ? was.row : questionRowId(requestId) })
+      farOpen.set(agentId, { requestId, row })
       if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
-      if (remoteFaces.delete(agentId)) needsChanged()
+      const placed = remote.questionPlaced(event.machineId, row, agentId)
+      if (remoteFaces.delete(agentId) || placed) needsChanged()
       // One that follows in place is held, never rung, and one its computer tells again as a dial comes here is counted
       // already, as this computer's (toCable). The usage-limit menu is its quota stop's need, as its row is (#5683).
       if (!follows && cable.isConnected) {
