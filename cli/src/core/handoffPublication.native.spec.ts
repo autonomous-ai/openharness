@@ -411,6 +411,12 @@ it('uses a bound fork own history without consulting an absent parent', async ()
   expect((await ctx.prepare()).file).toBeTypeOf('string')
 })
 
+it('inherits the recorded conversation of a source that is a fork itself and has lost it since', async () => {
+  const source = { ...row, agentId: 'source', sessionId: '', transcriptPath: null, forkedFrom: { agentId: 'absent', name: 'First' } }
+  row = { ...row, sessionId: '', transcriptPath: null, forkedFrom: { agentId: source.agentId, name: 'Source', sessionId: ID, transcriptPath: path } }
+  expect((await processPrepare(await setup([row, source]))).file).toBeTypeOf('string')
+})
+
 it('walks a complete intermediate fork chain with no bound session', async () => {
   const parent = { ...row, agentId: 'parent' }, middle = { ...row, agentId: 'middle', sessionId: '', transcriptPath: null,
     forkedFrom: { agentId: parent.agentId, name: 'Parent', sessionId: ID, transcriptPath: path } }
