@@ -178,8 +178,8 @@ readers stay as they are.
 A stop counts only when all of these hold; otherwise it rings as today:
 
 - its window is one that counts (Decisions) and its reset is still ahead;
-- it came after the person last picked an account for that agent (the machine's account in use is for agents that start:
-  a pick there moves none, so a stopped agent keeps its choice, over a restart of Harness too);
+- it came after the person last picked an account for that agent. The account for new agents never answers a stuck
+  agent's choice: only a pick for that agent does, also after a restart;
 - it has not been handled already (by agent and the stop's own time);
 - the account is the one that agent was launched on.
 
