@@ -685,6 +685,8 @@ PR_READS = {
                 # The Desktop's dialog tests read the kinds and lines the daemon sends (#5479, #5694).
                 "cli/src/lib/dialogLines.ts", "cli/src/lib/e2ee/applicationFrames.ts",
                 "cli/src/lib/e2ee/core.ts", "cli/src/lib/engineInstall.ts", "cli/src/lib/engineLaunch.ts",
+                # sign_in_page_test.dart holds Desktop's sign-in pins to the daemon's (#5661).
+                "cli/src/lib/engineSignIn.ts",
                 "cli/src/lib/relayFrames.ts", "cli/src/lib/shellProtocol.ts", "cli/src/lib/viewerFrames.ts",
                 # The Windows pipe's shared proof vectors.
                 "cli/src/lib/windows/__fixtures__/pipe-auth-vectors.json", "cli/src/messages/wire.ts",
