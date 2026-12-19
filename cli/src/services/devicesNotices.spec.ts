@@ -475,7 +475,7 @@ describe('laneAsks', () => {
     const posts = new NoticePosts({
       hosts: () => [{ machineId: B, name: 'Studio' }], noDial: () => {}, ask, open: () => [], self: () => SELF, now: () => 0,
       setTimer: (ms, run) => { const timer = setTimeout(run, ms); return { cancel: () => clearTimeout(timer) } },
-      log: (line) => { logs.push(line) }, syncRows: () => ({ rows: [], gone: [] }), rowsPosted: () => {},
+      log: (line) => { logs.push(line) }, syncRows: () => ({ rows: [], gone: [] }),
     })
     expect(await posts.post(card())).toEqual({ taken: false, limited: false, missed: ['Studio'] })
     const syncs = new NoticeSyncs({

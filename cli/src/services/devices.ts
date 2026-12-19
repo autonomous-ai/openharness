@@ -110,7 +110,7 @@ import { limitMenu, menuCard, type LimitMenu, type MenuKey } from '../cable/limi
 import type { ReviewQuestion } from '../cable/questionInbox.js'
 import { ReplySends } from '../cable/replySends.js'
 import { parseNoticeAnswerOutcome, ROW_CARD_ID, type NoticePostCard, type RowKind } from '../cable/noticeFrames.js'
-import { NOTICE_POST_WAIT_MS, NoticePosts, rowKindOf, RowsOut } from '../cable/noticePosts.js'
+import { NOTICE_POST_WAIT_MS, NoticePosts, rowKindOf, RowsOut, type DialHostsDeps } from '../cable/noticePosts.js'
 import { NoticeSyncs } from '../cable/noticeSyncs.js'
 import { REMOTE_ROW_ID, RemoteNotices, type RemoteCard, type RemoteChange, type RemoteRow, type RemoteRowChange } from '../cable/remoteNotices.js'
 import { NOTIFY_MODE_FILE, NotifyModeStore, type NotifyMode } from '../cable/notifyMode.js'
@@ -2799,7 +2799,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needsSaying = true
     queueMicrotask(() => {
       needsSaying = false
-      part.call('dial', postRows)
+      part.call('dial', () => { if (posting) void rowsOut.changed(needRows(true)) })
       void cable.syncNeeds()
     })
   }
@@ -2919,8 +2919,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const noticeAsk = laneAsks(fleet)
   /** A card open here as a post to the account's dial hosts carries it, named as its agent is here. */
   const asPost = (card: NeedCard, sound: boolean): NoticePostCard => postCard(card, cableHost.describe(card.agentId)?.name, sound)
-  // Built before the desk, which tells it each close from its first card on: one aged out of the file at the start too.
-  const posts = new NoticePosts({
+  /** The way to the account's dial hosts, the cards' and the rows'. */
+  const toHosts: DialHostsDeps = {
     hosts,
     ask: noticeAsk,
     // Its own word, as its sync is, so it is taken at once. The list is read too, if 45 s old: a replug there may have
@@ -2929,51 +2929,37 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       machines.applyLive([{ machineId, online: true, dial: false }])
       fleet?.readList()
     },
-    // A sync's cards are restored, which never ring.
-    open: () => notices.open().map((card) => asPost(card, false)),
     self,
     now: monotonic,
     setTimer: noticeTimer,
     log,
-    syncRows: (held) => rowsOut.synced(needRows(true), held),
-    rowsPosted: (kinds, taken) => count((usage) => {
-      for (const kind of kinds) usage.rowPosted(kind)
-      if (!taken) usage.rowPostFailed()
-    }),
+  }
+  // Built before the desk, which tells it each close from its first card on: one aged out of the file at the start too.
+  const posts = new NoticePosts({
+    ...toHosts,
+    // A sync's cards are restored, which never ring.
+    open: () => notices.open().map((card) => asPost(card, false)),
+    syncRows: ({ machineId, heldRows }) => rowsOut.synced(machineId, needRows(true), heldRows),
   })
   /** The agent of one of this computer's rows, as its row card names it: a Harness pane's, though the core's view may not
    *  list it yet (#5683), unless another source holds it. */
   const rowAgent = ({ agentId, engine }: NeedRow): NoticePostCard['agent'] =>
     postAgent(agentId, cableHost.describe(agentId)?.name, engine,
       !rowEntries.has(agentId) && registry.kept(agentId) === undefined)
-  /** This computer's own rows, as its dial hosts are told them (#5683). */
-  const rowsOut = new RowsOut({ agent: rowAgent, refused: (kind) => log(`[device] row · post · ${kind} · refused`) })
-  /** While this computer has a dial host elsewhere, its rows are posted there, with a dial here too (holdLane). */
+  /** This computer's own rows at its dial hosts, with a dial here too (#5683). */
+  const rowsOut = new RowsOut({
+    ...toHosts,
+    // Stopped devices have none: each is told a last time what went.
+    hosts: () => stopped ? [] : hosts(),
+    agent: rowAgent,
+    refused: (kind) => log(`[device] row · post · ${kind} · refused`),
+    rowsPosted: (kinds, taken) => count((usage) => {
+      for (const kind of kinds) usage.rowPosted(kind)
+      if (!taken) usage.rowPostFailed()
+    }),
+  })
+  /** While this computer has a dial host elsewhere, its rows are told to it at each change of them (holdLane). */
   let posting = false
-  /** The rows as they last went, none once posting starts again: what no host took goes again with the next change of them,
-   *  not at each look, as a host with an older CLI refuses every one. */
-  let lastRows = ''
-  /** A post of every row is on its way. What changes meanwhile waits for its answer: a late copy of it (the lane asks again
-   *  on a new session) would close at the host each row it does not name. */
-  let everyRowAsked = false
-  /** What changed of this computer's rows, to its dial hosts. */
-  const postRows = (): Promise<void> | undefined => {
-    if (!posting || everyRowAsked) return undefined
-    const rows = needRows(true)
-    const now = JSON.stringify(rows.filter((row) => rowKindOf(row) !== undefined).map((row) => [row, rowAgent(row)]))
-    if (now === lastRows) return undefined
-    lastRows = now
-    const { seq, post, close, all } = rowsOut.changed(rows)
-    if (close.length > 0) void posts.rowsClosed(close)
-    if (post.length === 0 && !all) return undefined
-    everyRowAsked = all
-    return posts.postRows(post, all).then(({ untaken, applied, lost }) => {
-      rowsOut.answered(seq, untaken, applied, lost)
-      if (!all) return
-      everyRowAsked = false
-      needsChanged()
-    })
-  }
   /** A dial host's press on one of this computer's rows, as a press here is. */
   const rowPresses: RowPresses = {
     open: (id) => {
@@ -3152,19 +3138,13 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       needs.attached(on)
       readOutside()
     }
-    if (posting && !away) {
-      posting = false
-      // The dialog look's rows went with the lane. It is let go once their closes are answered, as its end would take them.
-      const { close } = rowsOut.changed(needRows(true))
-      rowsOut.end()
-      if (close.length > 0) return void posts.rowsClosed(close).then(() => part.call('dial', holdLane))
-    }
+    const last = posting && !away
+    posting = away
+    // The dialog look's rows went with the lane. It is let go once their closes are answered, as its end would take them.
+    const closing = last ? rowsOut.changed(needRows(true)) : undefined
+    if (closing) return void closing.then(() => part.call('dial', holdLane))
     fleet?.laneForSend(lane)
-    if (posting || !away) return
-    posting = true
-    rowsOut.begin(monotonic())
-    lastRows = ''
-    needsChanged()
+    if (away) needsChanged()
   }
   /** The lane held for the dial hosts, and a sealed session started with each, so a notice pays no handshake. */
   const followHosts = (): void => {

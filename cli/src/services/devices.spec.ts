@@ -35352,7 +35352,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     land()
     await settle()
     for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 1])
-    expect(said(p.a, '[device] notice · take')).toEqual(['[device] notice · take · stopped · quiet', '[device] notice · take · stopped · rang'])
+    // The last is B's post of every row after a sync that crossed its post: whichever landed last, A is right.
+    expect(said(p.a, '[device] notice · take')).toEqual(['quiet', 'rang', 'quiet'].map((how) => `[device] notice · take · stopped · ${how}`))
     expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ dial_remote_row_stopped_shown: 1, dial_remote_row_stopped_rang: 1 })
     expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
   })
@@ -35618,10 +35619,10 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(await p.b.listener.notice({ text: 'Waiting · Deploy?', engine: 'claude', sessionId: 's-machine-b-2' })).toMatchObject({ result: 'shown' })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(rowPosts(p.b)).toHaveLength(1)
-    const { id } = rowPosts(p.b)[0][0]
     closePlace(p.b)
     await settle()
-    expect(closes(p.b)).toContainEqual([id])
+    // All its computer knows is that the host may hold it: every row is named, and that one is not.
+    expect(posts(p.b).at(-1)).toMatchObject({ rows: [], all: true })
     for (const dial of [p.pro, p.round]) expect(rowsOn(dial).filter(({ kind }) => kind === 'pane')).toEqual([])
   })
 

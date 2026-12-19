@@ -56,8 +56,8 @@ export interface NoticePost {
    *  holds none of the rows it posted before, so its first post says so, empty when it holds none. */
   all?: true
 }
-/** [heldRows]: the sender's rows the host holds, none from a computer older than them. */
-export interface NoticeSync { kind: 'sync'; machineId: string; held: string[]; heldRows: string[] }
+/** [heldRows]: this computer's rows the host holds; absent from one older than them, which holds none. */
+export interface NoticeSync { kind: 'sync'; machineId: string; held: string[]; heldRows?: string[] }
 export interface NoticePostAnswer { taken: string[]; limited: string[]; dial: boolean }
 /** Its post is always restored: a sync's cards and rows show and never ring. Its post names no `all`: [goneRows] closes
  *  the rows the host holds that are gone. */
@@ -117,9 +117,6 @@ function idsOf(value: unknown, min: number, ...patterns: RegExp[]): string[] | n
   if (!value.every((id) => typeof id === 'string' && patterns.some((pattern) => pattern.test(id)))) return null
   return new Set(value).size === value.length ? value as string[] : null
 }
-
-/** [value] as 0 to forty row ids: none when a computer older than rows left it out. */
-const rowIdsOf = (value: unknown): string[] | null => value === undefined ? [] : idsOf(value, 0, ROW_CARD_ID)
 
 /** [value] cleaned as Notices cleans a local line, then within [max] bytes; null when it is not text, empty or longer. */
 function textOf(value: unknown, max: number): string | null {
@@ -234,8 +231,8 @@ export function parseNoticePost(payload: Record<string, unknown>, sender: string
   if (machineId !== sender) return MISMATCH
   if (kind === 'sync') {
     const held = idsOf(payload.held, 0, NOTICE_CARD_ID)
-    const heldRows = rowIdsOf(payload.heldRows)
-    return held && heldRows ? { kind, machineId: sender, held, heldRows } : MALFORMED
+    const heldRows = payload.heldRows === undefined ? undefined : idsOf(payload.heldRows, 0, ROW_CARD_ID)
+    return held && heldRows !== null ? { kind, machineId: sender, held, ...(heldRows && { heldRows }) } : MALFORMED
   }
   const read = rowsOf(payload.rows)
   if (read === null || typeof restored !== 'boolean' || (all !== undefined && (all !== true || restored))) return MALFORMED
