@@ -233,7 +233,7 @@ describe('the core API services stand on', () => {
     const replies = await Promise.all(['agents', 'live', 'advertised'].map(query => answerAgentQuery(core, query)))
     replies.push(shownAgents(core))
     const devices = createDevicesLink({ core, notify: () => true, call: async () => ({}), state: () => ({
-      desk: [], foreground: false, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false,
+      desk: [], foreground: false, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false, questions: [],
     }) })
     replies.push(await devices.answer('view', {}))
     const workspaces = createWorkspacesLink(core, frame => { replies.push(frame.payload ?? {}); return true }, async () => ({}))

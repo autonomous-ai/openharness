@@ -5,8 +5,10 @@ import { MAX_TEXT } from '../cable/hosts/orca.js'
 import type { CoreApi, CorePorts, DevicesPort, ServiceRequests } from '../core/api.js'
 import { createDeviceHookCalls } from '../core/deviceHookCalls.js'
 import { createDevicesLink, type DevicesState } from '../core/devicesLink.js'
+import { createServiceLinks } from '../core/serviceLinks.js'
 import { devicesListenerPath } from '../devices/listenerPath.js'
 import type { RegisteredSession } from '../lib/registry.js'
+import { fakeCore } from '../testing/fakeCore.js'
 import type { DevicesDeps } from './devices.js'
 import type { DevicesListenerOptions, ListenerHandler } from './devicesListener.js'
 import { runDevicesService, type DevicesServiceOptions } from './devicesProcess.js'
@@ -43,6 +45,9 @@ function devicesPort() {
   } satisfies DevicesPort
   return { port, calls }
 }
+
+/** What a core with no window and no agent tells the devices. */
+const QUIET: DevicesState = { desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false, questions: [] }
 
 function setup(over: { processEnv?: NodeJS.ProcessEnv; openListener?: DevicesServiceOptions['openListener']; platform?: NodeJS.Platform } = {}) {
   const { port, calls } = devicesPort()
@@ -600,6 +605,40 @@ describe('what the core tells the devices, reaching their port', () => {
     f.event({ kind: 'state', desk: [], swarms: null, unread: 'nonsense' })
     expect(f.calls.map(([name]) => name)).toEqual(['windowFocus', 'engines', 'commanders'])
   })
+
+  // Devices that start, or start again, while an agent asks: what they post to the account's dials names every row they
+  // hold, so a question told late closes there (#5683). The core's first view is the first thing they ask of it.
+  it('is what its agents still ask, on the core\'s own link, before the first view lands', async () => {
+    const f = setup()
+    const asked = { type: 'commander_question', agentId: 'a1', payload: { requestId: 'r1', questions: [{ key: 'go', q: 'Deploy?', options: ['Yes', 'No'] }] } }
+    const dialog = { type: 'commander_question', agentId: 'a2', payload: { requestId: 'd1', questions: [], dialog: 'trust' } }
+    f.deps().onFirstView!(() => { f.calls.push(['first view', []]) })
+    const token = 'a'.repeat(48)
+    const core = fakeCore()
+    const services = createServiceLinks({
+      token, owned: { devices: [] }, log: vi.fn(),
+      answer: (_service, query, payload) => link.answer(query, payload),
+      connected: () => link.connected(),
+    })
+    const link = createDevicesLink({ core, notify: (frame) => services.notify('devices', frame), call: vi.fn(), state: () => ({ ...QUIET, questions: [asked, dialog] }) })
+    // The process's end of the socket, as services/process.ts reads it: each side hears the other in a later turn, in order.
+    const answers = new Map<unknown, (answer: Record<string, unknown>) => void>()
+    const connection: CoreConnection = {
+      query: (query, payload) => new Promise((resolve) => {
+        const requestId = `q${answers.size}`
+        answers.set(requestId, resolve)
+        queueMicrotask(() => door.receive({ type: 'service_query', payload: { ...payload, query, requestId } }))
+      }),
+    }
+    const door = services.accept('devices', token, { sendFrame: ({ type, payload }) => {
+      if (type === 'service_query_result') answers.get(payload!.requestId)!(payload!)
+      else f.event(payload!)
+      return true
+    } }, vi.fn(), () => f.options().onConnected!(connection))!
+    await vi.waitFor(() => expect(f.calls.at(-1)).toEqual(['first view', []]))
+    expect(f.calls.map(([name]) => name)).toEqual(['windowFocus', 'engines', 'commanders', 'card', 'card', 'first view'])
+    expect(f.calls.filter(([name]) => name === 'card')).toEqual([['card', [asked]], ['card', [dialog]]])
+  })
 })
 
 describe('what the core asks of the devices', () => {
@@ -642,7 +681,7 @@ describe('what the core asks of the devices', () => {
       core: {} as CoreApi,
       notify: (frame) => { f.event(frame.payload ?? {}); return true },
       call: async (type, payload) => f.options().requests[type](payload, asker),
-      state: (): DevicesState => ({ desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false }),
+      state: () => QUIET,
     })
     let n = 0
     const calls = createDeviceHookCalls({ ready: () => true, devices: () => link.port, newId: () => `p${++n}` })
@@ -666,7 +705,7 @@ describe('what the core asks of the devices', () => {
       core: {} as CoreApi,
       notify: () => true,
       call: async (type, payload) => f.options().requests[type](payload, asker),
-      state: (): DevicesState => ({ desk: [], foreground: true, swarms: null, unread: [], focus: { voice: null, form: null }, engines: [], commanders: false }),
+      state: () => QUIET,
     })
     const calls = createDeviceHookCalls({ ready: () => true, devices: () => link.port, newId: () => 'p1' })
     const longest = 'x'.repeat(MAX_TEXT)
