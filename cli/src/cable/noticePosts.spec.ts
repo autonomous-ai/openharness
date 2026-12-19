@@ -710,6 +710,18 @@ describe('RowsOut', () => {
     expect(told(out.changed(rows.slice(0, 1)))).toEqual({ post: [], close: [S2], all: false })
   })
 
+  // A host syncs as a dial comes there, which rings no row made before it (NeedsDial.greeted): nor one posted to it again
+  // before that answer lands.
+  it('posts a row a sync told quiet for good, though no host took it before, and one made after it with a sound', () => {
+    const { out } = rowsOut()
+    out.begin(100)
+    const first = out.changed([need(S1, 1, 150)])
+    out.answered(first.seq, [S1], false, true)
+    expect(out.synced([need(S1, 1, 150)], []).rows).toEqual([rowCard(S1, false)])
+    const renamed = need(S1, 1, 150, { where: 'Moved' })
+    expect(out.changed([renamed, need(S2, 2, 160)]).post).toEqual([{ ...rowCard(S1, false), where: 'Moved' }, rowCard(S2, true)])
+  })
+
   it('posts every row again as all after an end and a begin, whatever the posts before them answer', () => {
     const { out } = rowsOut()
     const rows = [need(S1, 1, 150), need(S2, 2, 50)]

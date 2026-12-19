@@ -33274,6 +33274,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   type Payload = Record<string, unknown>
   type Asked = { type: string; payload: Payload }
   type LaneAnswer = { ok: true; answer: unknown } | { ok: false; error: string }
+  /** What the lane says of a request that may have arrived. */
+  const LOST: LaneAnswer = { ok: false, error: 'E2EE_SESSION_GONE' }
   type Item = { id: string; agentId: string; kind: string; act: string; text: string; where: string; opts?: unknown; ring?: true; take?: true }
   type Card = { id: string; kind: string; sound: boolean; agent: { name: string } }
 
@@ -33417,6 +33419,14 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       dataDir = root
       Object.assign(side, { started, listener, host: seen.host, dial: seen.dial, cable: seen.cable, fleet: seen.fleet })
       connected(side, false)
+      // The fleet tells its first dial's coming and its last one's going alone (cableFleet.ts).
+      const { watching } = side.host
+      let watched = false
+      side.host.watching = (on) => {
+        if (on === watched) return undefined
+        watched = on
+        return watching!(on)
+      }
       // What else a dial asks the fleet is answered as the host does with none: this computer's own.
       const { local } = side.dial as unknown as { local: Record<string, (...args: unknown[]) => unknown> }
       for (const ask of ['listMachines', 'listAgentsFlat', 'activityTimes', 'agentTotal', 'describe']) {
@@ -33761,15 +33771,21 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(remote).toEqual(local)
       })
 
-      it('a row a sync brought is no news: a card after it is told as it is, and it leaves one before it', async () => {
+      // A's dial hears B's rows in its sync's answer and in B's post of every row (#5714): either may be lost, and the other
+      // then brings them.
+      it.each<[string, 'a' | 'b', (p: Pair) => void]>([
+        ['its agent on A', 'a', () => {}],
+        ['brought by the sync\'s answer', 'b', (p) => { p.b.way = async (ask, go) => ask.payload.all ? LOST : go() }],
+        ['brought by the post of every row', 'b', (p) => { p.a.way = async (_ask, go) => { await go(); return LOST } }],
+      ])('a row made long before the dial came is no news: a failed turn\'s card after it is told as it is, %s', async (_, which, lose) => {
         const p = await pair({ dials: [] })
-        reported(p.b, 1)
-        await settle()
+        reported(p[which], 1)
+        await vi.advanceTimersByTimeAsync(QUOTA_TURN_MS + 1)
+        lose(p)
         const [pro] = await p.plug(p.a, [PRO])
         await settle()
         expect(onlyRow(pro)).toMatchObject({ text: LIMIT })
-        works(p.b, 1)
-        failed(p.b, 1)
+        failed(p[which], 1)
         await settle()
         expect(errorsOn(pro)).toEqual(['The server is overloaded'])
         expect(cardsOf(pro.heard).filter(({ t }) => t === 'notif.seen')).toEqual([])
@@ -34438,6 +34454,87 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(p.a.asked.at(-1)!.payload).toMatchObject({ kind: 'sync', held: [], heldRows: [expect.any(String), expect.any(String)] })
     expect(rowsOn(again).map(({ id }) => id)).toEqual([kept])
     expect(ringsOn(again)).toBe(0)
+  })
+
+  // A dial back on A is heard by B at once (#5714): B answers A's sync with its rows, and posts every one as its lane starts
+  // again, so A hears each twice, in either order.
+  describe('a dial pulled and plugged in again', () => {
+    /** What lands first at A: the answer to its sync, or the post of every row. The other waits for [land]. */
+    const ORDERS = ['the sync\'s answer', 'the post of every row'] as const
+    type Order = typeof ORDERS[number]
+    const inOrder = (p: Pair, first: Order) => {
+      let land = (): void => {}
+      const landing = new Promise<void>((resolve) => { land = resolve })
+      if (first === 'the sync\'s answer') p.b.way = async (ask, go) => { if (ask.payload.all) await landing; return go() }
+      else p.a.way = async (_ask, go) => { const told = await go(); await landing; return told }
+      return land
+    }
+    /** A's lane says B is out of reach, as it does once no dial holds it, for as long as A keeps B's rows. */
+    const lostAMinute = async (p: Pair) => {
+      const [[, [onLane]]] = p.a.fleet.calls.filter(([name]) => name === 'onLane') as Array<[string, [(event: LaneEvent) => void]]>
+      onLane({ kind: 'gone', machineId: B })
+      await vi.advanceTimersByTimeAsync(61_000)
+    }
+    const lane = (side: Side) => side.fleet.calls.filter(([name]) => name === 'laneForSend').at(-1)![1]
+
+    // On one computer a dial that attaches rings no row made before it, whether a dial was told of it or not (needs.ts
+    // NeedsDial.greeted).
+    it.each(ORDERS.flatMap((first) => [[first, 'at once', false], [first, 'past the minute A keeps them', true]] as const))(
+      '%s first, %s: the row it rang and the one made while it was out are quiet, as if their agents ran on A', async (first, _, past) => {
+        const run = async (which: 'a' | 'b') => {
+          const p = await pair()
+          const on = p[which]
+          stopTurn(on)
+          await settle()
+          const rung = [p.pro, p.round].map((dial) => ringsOn(dial))
+          const { id } = onlyRow(p.pro)
+          await p.unplug(p.a, [p.pro, p.round])
+          stopTurn(on, 2)
+          await settle()
+          if (past) await lostAMinute(p)
+          const told = () => [posts(p.b).filter(({ all }) => all).length, p.a.asked.length]
+          const before = told()
+          const land = inOrder(p, first)
+          const again = await p.plug(p.a, [PRO, ROUND])
+          await settle()
+          // The one that landed brought them, and the other finds them there.
+          const came = again.map((dial) => rowsOn(dial).map(({ id: row }) => row))
+          land()
+          await settle()
+          const after = again.map((dial) => ({ rows: rowsOn(dial).map(twin), rings: ringsOn(dial) }))
+          expect(again.map((dial) => rowsOn(dial).map(({ id: row }) => row))).toEqual(came)
+          expect(came[0].includes(id)).toBe(which === 'a' || !past)
+          // B heard that the dial was out by its second row's post: with none, it never let its lane go.
+          expect(told().map((n, k) => n - before[k])).toEqual([which === 'b' ? 1 : 0, 1])
+          const closed = await countsOf(p.a, 'dial_remote_row_stopped_closed')
+          await p.stop()
+          return { rung, after, closed }
+        }
+        const [local, remote] = [await run('a'), await run('b')]
+        const row = { kind: 'pane', act: '', text: STOPPED_LINE, opts: undefined, ring: undefined, take: undefined }
+        expect(local).toEqual({ rung: [1, 1], after: [{ rows: [row, row], rings: 0 }, { rows: [row, row], rings: 0 }], closed: {} })
+        expect(remote).toEqual({ ...local, closed: past ? { dial_remote_row_stopped_closed: 1 } : {} })
+      })
+
+    // Its own dial was out as it was made, for all its computer knows: the sync that dial sent on coming back holds it.
+    it('a row no dial was told of, its post lost, is quiet at a dial that came after it, though it changes before the sync\'s answer lands', async () => {
+      const p = await pair()
+      p.b.way = async () => LOST
+      stopTurn(p.b)
+      await settle()
+      p.b.way = (_ask, go) => go()
+      await p.unplug(p.a, [p.pro, p.round])
+      const land = inOrder(p, 'the post of every row')
+      const [again] = await p.plug(p.a, [PRO])
+      p.b.fleet.answers.describe = (() => ({ name: 'Renamed', engine: 'terminal', machine: 'Studio' })) as never
+      stopTurn(p.b, 2)
+      await settle()
+      expect(rowPosts(p.b).at(-1)).toHaveLength(2)
+      land()
+      await settle()
+      expect(rowsOn(again)).toHaveLength(2)
+      expect([1, 2].map((n) => ringsOn(again, idOn(again, p.b, n)))).toEqual([0, 1])
+    })
   })
 
   it('a linked computer lost on the lane has its rows closed a minute on, with no ring', async () => {

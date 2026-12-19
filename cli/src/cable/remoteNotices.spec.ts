@@ -390,6 +390,14 @@ describe('RemoteNotices rows', () => {
     expect(remote.remoteRow('ra0000002')).not.toHaveProperty('made')
   })
 
+  // A post of every row brings those made any time before it, as a sync does (#5714): one that sounds is new.
+  it('knows when a row was made only from a post of what changed, or one of every row it sounds in', () => {
+    const { remote } = desk()
+    remote.post(M1, rowPost(M1, [rowCard('u00000001', { kind: 'quota', sound: false }), rowCard('u00000002', { kind: 'quota' })], { all: true }))
+    remote.post(M1, rowPost(M1, [rowCard('u00000003', { kind: 'quota', sound: false })]))
+    expect(remote.remoteRows().map(({ id, made }) => [id, made])).toEqual([['u00000001', undefined], ['u00000002', 0], ['u00000003', 0]])
+  })
+
   // Review Focus 1: the lane asks again after E2EE_SESSION_GONE (fleet.ts laneAsk), so one post can come twice.
   it('refreshes a row posted again in place, and never rings it while held', () => {
     const { remote, rowChanges } = desk()
