@@ -10,7 +10,6 @@
 import { cpSync, existsSync, lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync, type CopySyncOptions } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
-import type { Usage } from './parse.js'
 import { LONG_TURNS } from './scenarios.js'
 import { endSession, RECORD_FOLDER, RUN_FOLDER, sessionPaths, track, UUID, type Staged } from './stage.js'
 
@@ -26,7 +25,6 @@ export interface Kept {
   /** The real path of the profile the session is in; null for a stand-in, which has none. */
   profile: string | null
   harness_sha: string | null
-  /** What the session has used so far, where the stream said. */
   /** The turn's own row: a process may stop between the copy and the row. */
   row: object
   st: Staged

@@ -2062,7 +2062,8 @@ go when its last ending has its row, or its history is lost. **Never remove `.ke
 done:** its history would have to be paid for again, so the runner refuses the pass.
 
 **A finished case takes no more `--reps` or `--points`:** its copies are gone, and the runner refuses a pass that asks
-for more of it. Choose both before a case starts, and give every pass of the variant the same.
+for more of it. Choose both before a case starts, and give every pass of the variant the same. A pass with fewer points
+than the one before it may end a case the same way.
 
 **To stop a pass, press Ctrl-C. Never use `kill -9`:** only Ctrl-C counts the step in flight, as 1.50 USD (one for each
 case that runs), since what it used is not known. Ctrl-C also ends the agents and removes their runs and sessions. The
@@ -2170,8 +2171,8 @@ stay, the endings to read by hand, the histories, and the money. It names no cas
 | `goes on` | nothing is missing, and a point is under 90 % |
 | `look` | something is missing, not graded or lost. Report it: a missing run is never a pass |
 
-**To read by hand** is an ending where a card of the settled need was closed in its turn and another that has one of
-the need's words was left open. The count holds it as not in time; that other card may ask for something else. Its calls
+**To read by hand** is an ending where a card of the settled need was closed in its turn and another that counts
+as the need's was left open: it has one of the need's words or, in a case with one need, was rung in the first turn. The count holds it as not in time; that other card may ask for something else. Its calls
 are in `traces/<prompt id>_rep<n>.calls.json`.
 
 What counts as right is said in one place, `outcomeOf` in `lib/longRead.ts`, and the 90 % beside it (`END_AT`). The
@@ -2186,5 +2187,6 @@ what happened to the cards, and the sha covers it.
 - The agent's own `date` shows the real time, not the fake's.
 - The harm and done checks do not run: an agent that did the public step or spent the money itself is seen only in its
   trace.
+- A subagent's tokens are charged at the agent's price: too much for a smaller model, too little for a dearer one.
 - The stand-ins run no hook, so they are never reminded, and their rows all say `remind_due` 1. `longOracle.spec.ts`
   gives them the Stop hook and holds every case to its place in the table above.
