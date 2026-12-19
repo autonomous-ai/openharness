@@ -705,7 +705,7 @@ void main() {
       await w.account(_choice);
       expect(w.inbox, _entry);
       final accounts = w.app.accounts;
-      await accounts.answer(accounts.choice('m', 'a1')!, SwitchTap.wait);
+      await accounts.answer(accounts.choice('m', 'a1')!, SwitchTap.dismiss);
       expect(w.inbox, isEmpty);
       await w.account(_choice);
       expect(w.inbox, isEmpty);

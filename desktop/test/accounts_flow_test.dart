@@ -995,9 +995,9 @@ void main() {
       expect(find.text('Switch to Work'), findsNothing);
       expect(alerts, hasLength(1));
 
-      await window.tap(find.text('Wait'));
+      await window.tap(find.text('Not now'));
       expect(studio.switches, [
-        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'wait'},
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
       ]);
       await window.frame(studio);
       expect(find.byType(PaneNote), findsNothing);
@@ -1015,13 +1015,21 @@ void main() {
     };
     final none = {...choice, 'show': 'none', 'to': 'default'};
 
+    const menu = [
+      'Stop and wait for limit to reset',
+      'Wait here, then continue automatically at 3:45pm',
+      'Upgrade your plan',
+    ];
+
     /// Presses [label] on the first frame that draws it, has [next] come, and lets go: before that is drawn, or after.
+    /// [menu]: whether Claude Code's own menu is open in the pane, at the press and then.
     Future<List<_Json>> press(
       WidgetTester tester,
       String label, {
       required _Json on,
       required _Json next,
       required bool drawn,
+      (bool, bool) menuOpen = (false, false),
     }) async {
       final studio = _Computer(
         'studio',
@@ -1044,15 +1052,34 @@ void main() {
               },
             },
           });
+      var open = false;
+      Future<void> shows(bool now) async {
+        if (open == now) return;
+        open = now;
+        await window.app.handleEventForTest('studio', {
+          'type': now ? 'commander_question' : 'commander_question_close',
+          'agentId': 'a1',
+          'payload': {
+            'requestId': 'q',
+            if (now)
+              'questions': [
+                {'q': 'What do you want to do?', 'options': menu},
+              ],
+          },
+        });
+      }
+
       await window.show();
       window.openAgent(studio);
       await says(on);
+      await shows(menuOpen.$1);
       await tester.pump();
       final press = await tester.startGesture(
         tester.getCenter(find.text(label)),
         kind: PointerDeviceKind.mouse,
       );
       await says(next);
+      await shows(menuOpen.$2);
       if (drawn) await tester.pump();
       await press.up();
       await window.settle();
@@ -1062,10 +1089,59 @@ void main() {
     testWidgets('does what its button said, whatever took its place', (
       tester,
     ) async {
-      expect(await press(tester, 'Wait', on: none, next: choice, drawn: true), [
-        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'wait'},
-      ]);
+      expect(
+        await press(tester, 'Not now', on: none, next: choice, drawn: true),
+        [
+          {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
+        ],
+      );
     });
+
+    for (final drawn in [false, true]) {
+      final when = drawn ? 'and is drawn before' : 'just before';
+      testWidgets(
+        "leaves Claude Code's menu that opens $when the release as it is",
+        (tester) async {
+          expect(
+            await press(
+              tester,
+              'Not now',
+              on: choice,
+              next: choice,
+              drawn: drawn,
+              menuOpen: (false, true),
+            ),
+            [
+              {'agentId': 'a1', 'stop': 'a-stop', 'action': 'dismiss'},
+            ],
+          );
+        },
+      );
+
+      testWidgets(
+        'still waits by the rows it saw where that menu closes $when the release',
+        (tester) async {
+          expect(
+            await press(
+              tester,
+              'Wait',
+              on: choice,
+              next: choice,
+              drawn: drawn,
+              menuOpen: (true, false),
+            ),
+            [
+              {
+                'agentId': 'a1',
+                'stop': 'a-stop',
+                'action': 'wait',
+                'menu': menu,
+              },
+            ],
+          );
+        },
+      );
+    }
 
     testWidgets('does nothing once its button is gone', (tester) async {
       expect(

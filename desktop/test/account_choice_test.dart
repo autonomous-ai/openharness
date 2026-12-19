@@ -305,7 +305,7 @@ void main() {
       );
       for (final (state, tap, payload) in [
         (_choice, SwitchTap.go, {'stop': 'stop-1', 'action': 'switch'}),
-        (_choice, SwitchTap.wait, {'stop': 'stop-1', 'action': 'wait'}),
+        (_choice, SwitchTap.dismiss, {'stop': 'stop-1', 'action': 'dismiss'}),
         (
           _state(AgentAccountShow.choice, to: 'lab', commands: 2),
           SwitchTap.go,
@@ -375,7 +375,7 @@ void main() {
         await f.tap(SwitchTap.go);
         expect(f.choice()!.busy, isTrue);
         await f.tap(SwitchTap.go);
-        await f.tap(SwitchTap.wait);
+        await f.tap(SwitchTap.dismiss);
         unawaited(f.controller.answer(seen, SwitchTap.go));
         await f.answer('accounts_switch', const {'ok': true});
         await f.tap(SwitchTap.go);
@@ -425,7 +425,7 @@ void main() {
       expect(f.choice()!.error, isNull);
       await f.answer('accounts_switch', const {'error': 'INTERNAL'});
       expect(f.choice()!.error, "Couldn't switch the account. Try again.");
-      await f.tap(SwitchTap.wait);
+      await f.tap(SwitchTap.dismiss);
       await f.answer('accounts_switch', const {'error': 'INTERNAL'});
       expect(f.choice()!.error, "Couldn't save that. Try again.");
       f.frame(_state(AgentAccountShow.moving, to: 'lab'));
@@ -539,7 +539,7 @@ void main() {
     expect(answer.error, "Couldn't switch the account. Try again.");
     expect(f.sent('accounts_switch'), isEmpty);
     for (final (state, tap) in [
-      (_choice, SwitchTap.wait),
+      (_choice, SwitchTap.dismiss),
       (_state(AgentAccountShow.waiting, to: 'lab'), SwitchTap.cancel),
       (
         _state(AgentAccountShow.refused, why: SwitchWhy.labRefused),
@@ -631,11 +631,11 @@ void main() {
     final [own, work, lab] = f.controller.of('studio').single.accounts;
     Future<SwitchAnswer> pick(EngineAccount to) =>
         f.controller.switchAgent('studio', 'a1', to: to);
-    unawaited(f.controller.answer(f.choice()!, SwitchTap.wait));
+    unawaited(f.controller.answer(f.choice()!, SwitchTap.dismiss));
     final picks = [pick(work), pick(lab), pick(own), pick(own)];
     await pumpEventQueue();
     expect(f.sent('accounts_switch'), [
-      {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait'},
+      {'agentId': 'a1', 'stop': 'stop-1', 'action': 'dismiss'},
       {'agentId': 'a1', 'to': 'work'},
       {'agentId': 'a1', 'to': 'lab'},
       {'agentId': 'a1', 'to': 'default'},

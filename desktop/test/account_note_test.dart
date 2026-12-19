@@ -50,6 +50,13 @@ _Json _refused(String why, {String? stop, int? commands}) => {
   'commands': ?commands,
 };
 
+const _menuAsks = 'What do you want to do?';
+const _menu = [
+  'Stop and wait for limit to reset',
+  'Wait here, then continue automatically at 3:45pm',
+  'Upgrade your plan',
+];
+
 class _Computer extends WsConn {
   _Computer(String id)
     : super(
@@ -207,6 +214,30 @@ class _Pane {
     await settle();
   }
 
+  /// The agent's pane shows [rows] under [q].
+  Future<void> asks(List<String> rows, {String q = _menuAsks}) async {
+    await app.handleEventForTest(on, {
+      'type': 'commander_question',
+      'agentId': 'a1',
+      'payload': {
+        'requestId': 'q',
+        'questions': [
+          {'key': q, 'q': q, 'options': rows},
+        ],
+      },
+    });
+    await settle();
+  }
+
+  Future<void> closes() async {
+    await app.handleEventForTest(on, {
+      'type': 'commander_question_close',
+      'agentId': 'a1',
+      'payload': {'requestId': 'q'},
+    });
+    await settle();
+  }
+
   /// Its questions are answered, and the terminal has told the computer its new size.
   Future<void> settle() async {
     for (var i = 0; i < 4; i++) {
@@ -273,19 +304,19 @@ class _Pane {
 void main() {
   setUpAll(loadRealFonts);
 
-  testWidgets('a limit with a switch: its line, Switch and Wait', (
+  testWidgets('a limit with a switch: its line, Switch and Not now', (
     tester,
   ) async {
     final pane = _Pane(tester);
     await pane.open(_choice());
     expect(pane.line, 'System default hit its limit (resets 3:45 pm)');
-    expect(pane.buttons, ['Switch to Work', 'Wait']);
+    expect(pane.buttons, ['Switch to Work', 'Not now']);
     await pane.tap('Switch to Work');
     expect(pane.computer.switches, [
       {'agentId': 'a1', 'stop': 'stop-1', 'action': 'switch'},
     ]);
     // Until the agent says what came of it nothing more can be tapped.
-    await pane.tap('Wait');
+    await pane.tap('Not now');
     expect(pane.computer.switches, hasLength(1));
     await pane.frame({'show': 'moving', 'stop': 'stop-1', 'from': 'default'});
     expect(pane.shown, 'Switching to Work…');
@@ -331,11 +362,11 @@ void main() {
     final reading = pane.computer.reading = Completer();
     await pane.open(_choice());
     expect(pane.line, 'This account hit its limit (resets 3:45 pm)');
-    expect(pane.buttons, ['Wait']);
+    expect(pane.buttons, ['Not now']);
     reading.complete();
     await pane.settle();
     expect(pane.line, 'System default hit its limit (resets 3:45 pm)');
-    expect(pane.buttons, ['Switch to Work', 'Wait']);
+    expect(pane.buttons, ['Switch to Work', 'Not now']);
   });
 
   testWidgets(
@@ -344,21 +375,84 @@ void main() {
       final pane = _Pane(tester);
       pane.computer.name = 'ada@example.invalid';
       await pane.open(_choice(to: 'not-listed'));
-      expect(pane.buttons, ['Switch', 'Wait']);
+      expect(pane.buttons, ['Switch', 'Not now']);
       expect(find.textContaining('@'), findsNothing);
       await pane.tap('Switch');
       expect(pane.computer.switches, hasLength(1));
     },
   );
 
-  testWidgets('Wait is sent, and the line goes with the frame', (tester) async {
+  testWidgets(
+    'Not now leaves the limit as it is, and the line goes with the frame',
+    (tester) async {
+      final pane = _Pane(tester);
+      await pane.open(_choice());
+      await pane.tap('Not now');
+      expect(pane.computer.switches.single['action'], 'dismiss');
+      expect(pane.line, isNotNull);
+      await pane.frame(null);
+      expect(pane.line, isNull);
+    },
+  );
+
+  testWidgets(
+    "with Claude Code's own menu open it is Wait, and its answer names that menu's rows",
+    (tester) async {
+      for (final (state, before) in [
+        (_choice(), ['Switch to Work']),
+        (_choice(to: null), <String>[]),
+        (_choice(why: 'signed_out'), ['Sign in']),
+        ({..._choice(), 'show': 'none'}, <String>[]),
+        (_refused('draft', stop: 'stop-1'), ['Switch to Work']),
+        (_refused('no_room', stop: 'stop-1'), <String>[]),
+      ]) {
+        final pane = _Pane(tester);
+        pane.app.openAccounts = (_, {signInTo}) {};
+        await pane.open(state);
+        expect(pane.buttons, [...before, 'Not now']);
+        final line = tester.getRect(find.text(pane.line!));
+        await pane.asks(_menu);
+        expect(pane.buttons, [...before, 'Wait']);
+        expect(tester.getRect(find.text(pane.line!)).topLeft, line.topLeft);
+        await pane.closes();
+        expect(pane.buttons, [...before, 'Not now']);
+        await pane.asks(_menu);
+        await pane.tap('Wait');
+        expect(pane.computer.switches, [
+          {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait', 'menu': _menu},
+        ]);
+      }
+    },
+  );
+
+  testWidgets('with any other question open it is Not now', (tester) async {
     final pane = _Pane(tester);
     await pane.open(_choice());
-    await pane.tap('Wait');
-    expect(pane.computer.switches.single['action'], 'wait');
-    expect(pane.line, isNotNull);
-    await pane.frame(null);
-    expect(pane.line, isNull);
+    for (final (q, rows) in [
+      (_menuAsks, ['Run the tests', _menu[1], 'Stop here']),
+      (_menuAsks, [_menu[0], 'Buy more', _menu[2]]),
+      (_menuAsks, [_menu[0], _menu[2]]),
+      ('Which one?', _menu),
+    ]) {
+      await pane.asks(rows, q: q);
+      expect(pane.buttons, ['Switch to Work', 'Not now'], reason: '$rows');
+    }
+    // What has no stop to leave is only read.
+    await pane.asks(_menu);
+    for (final state in [
+      _refused('busy'),
+      _refused('unsure', stop: 'stop-1'),
+    ]) {
+      await pane.frame(state);
+      expect(pane.buttons.last, 'Dismiss');
+    }
+  });
+
+  testWidgets('a Codex limit is never waited at in its pane', (tester) async {
+    final pane = _Pane(tester)..computer.engine = 'codex';
+    await pane.open(_choice(to: null));
+    await pane.asks(_menu);
+    expect(pane.buttons, ['Not now']);
   });
 
   for (final (engine, name) in [
@@ -366,7 +460,7 @@ void main() {
     ('codex', 'Codex'),
   ]) {
     testWidgets(
-      'a $name limit with no other account: its line and Wait alone',
+      'a $name limit with no other account: its line and Not now alone',
       (tester) async {
         final pane = _Pane(tester)..computer.engine = engine;
         // What its accounts are called is nothing to wait for.
@@ -374,13 +468,13 @@ void main() {
         pane.app.openAgentPicker = (_, _) {};
         await pane.open(_choice(to: null));
         final line = '$name hit its limit (resets 3:45 pm)';
-        expect(pane.shown, '$line | Wait');
+        expect(pane.shown, '$line | Not now');
         pane.computer.reading!.complete();
         await pane.settle();
-        expect(pane.shown, '$line | Wait');
-        await pane.tap('Wait');
+        expect(pane.shown, '$line | Not now');
+        await pane.tap('Not now');
         expect(pane.computer.switches, [
-          {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait'},
+          {'agentId': 'a1', 'stop': 'stop-1', 'action': 'dismiss'},
         ]);
         await pane.frame(null);
         expect(pane.line, isNull);
@@ -388,30 +482,31 @@ void main() {
     );
   }
 
-  testWidgets('every account at its limit: Wait, and Codex where it has room', (
-    tester,
-  ) async {
-    final pane = _Pane(tester)..computer.codex = true;
-    final changed = <(String, String)>[];
-    pane.app.openAgentPicker = (machine, agent) =>
-        changed.add((machine, agent));
-    await pane.open({..._choice(), 'show': 'none'});
-    expect(
-      pane.line,
-      'Every Claude Code account is at its limit · first reset 3:45 pm (Work)',
-    );
-    expect(pane.buttons, ['Wait', 'Use Codex']);
-    await pane.tap('Use Codex');
-    // Today's change of agent, on this one.
-    expect(changed, [('studio', 'a1')]);
-    expect(pane.computer.switches, isEmpty);
-  });
+  testWidgets(
+    'every account at its limit: Not now, and Codex where it has room',
+    (tester) async {
+      final pane = _Pane(tester)..computer.codex = true;
+      final changed = <(String, String)>[];
+      pane.app.openAgentPicker = (machine, agent) =>
+          changed.add((machine, agent));
+      await pane.open({..._choice(), 'show': 'none'});
+      expect(
+        pane.line,
+        'Every Claude Code account is at its limit · first reset 3:45 pm (Work)',
+      );
+      expect(pane.buttons, ['Not now', 'Use Codex']);
+      await pane.tap('Use Codex');
+      // Today's change of agent, on this one.
+      expect(changed, [('studio', 'a1')]);
+      expect(pane.computer.switches, isEmpty);
+    },
+  );
 
-  testWidgets('with no room on Codex there is Wait alone', (tester) async {
+  testWidgets('with no room on Codex there is Not now alone', (tester) async {
     final pane = _Pane(tester);
     pane.app.openAgentPicker = (_, _) {};
     await pane.open({..._choice(), 'show': 'none'});
-    expect(pane.buttons, ['Wait']);
+    expect(pane.buttons, ['Not now']);
   });
 
   testWidgets('background commands are named before a tap may end them', (
@@ -446,12 +541,12 @@ void main() {
       (
         _refused('draft', stop: 'stop-1'),
         'Send or clear your text first',
-        ['Switch to Work', 'Wait'],
+        ['Switch to Work', 'Not now'],
       ),
       (
         _refused('commands', stop: 'stop-1', commands: 1),
         '1 background command will stop',
-        ['Switch to Work', 'Wait'],
+        ['Switch to Work', 'Not now'],
       ),
       (
         _refused('other_copy'),
@@ -476,9 +571,13 @@ void main() {
       (
         _refused('went_back', stop: 'stop-1'),
         'Work did not start. Still on System default.',
-        ['Switch to Work', 'Wait'],
+        ['Switch to Work', 'Not now'],
       ),
-      (_refused('no_room', stop: 'stop-1'), 'Work is at its limit', ['Wait']),
+      (
+        _refused('no_room', stop: 'stop-1'),
+        'Work is at its limit',
+        ['Not now'],
+      ),
       (_refused('no_room'), 'Work is at its limit', ['Dismiss']),
       (
         _refused('lab_refused', stop: 'stop-1'),
@@ -488,7 +587,7 @@ void main() {
       (
         _refused('signed_out', stop: 'stop-1'),
         'Sign in to Work on Mac Studio',
-        ['Sign in', 'Wait'],
+        ['Sign in', 'Not now'],
       ),
       (
         _refused('unsure'),
@@ -518,7 +617,7 @@ void main() {
       (_refused('busy'), {'agentId': 'a1', 'action': 'cancel'}),
       (
         _refused('unsure', stop: 'stop-1'),
-        {'agentId': 'a1', 'stop': 'stop-1', 'action': 'wait'},
+        {'agentId': 'a1', 'stop': 'stop-1', 'action': 'dismiss'},
       ),
     ]) {
       await pane.frame(state);
@@ -538,7 +637,7 @@ void main() {
         pane.line,
         'System default hit its limit (resets 3:45 pm) · Sign in to Work on Ada’s MacBook',
       );
-      expect(pane.buttons, ['Sign in', 'Wait']);
+      expect(pane.buttons, ['Sign in', 'Not now']);
       await pane.tap('Sign in');
       expect(opened, ['book']);
     },
@@ -552,7 +651,7 @@ void main() {
     pane.computer.answer = const {'error': 'INTERNAL'};
     await pane.tap('Switch to Work');
     expect(pane.line, "Couldn't switch the account. Try again.");
-    expect(pane.buttons, ['Switch to Work', 'Wait']);
+    expect(pane.buttons, ['Switch to Work', 'Not now']);
     pane.computer.answer = const {'ok': true};
     await pane.tap('Switch to Work');
     expect(pane.computer.switches, hasLength(2));
@@ -584,7 +683,7 @@ void main() {
     await pane.settle();
     expect(resized, 0);
     pane.computer.answer = const {'error': 'STALE_STOP'};
-    await pane.tap('Wait');
+    await pane.tap('Not now');
     expect((pane.line, resized), (null, 1));
   });
 
@@ -594,7 +693,7 @@ void main() {
     final pane = _Pane(tester);
     await pane.open(_choice());
     pane.computer.answer = const {'error': 'STALE_STOP'};
-    await pane.tap('Wait');
+    await pane.tap('Not now');
     expect(pane.line, isNull);
   });
 
@@ -608,7 +707,7 @@ void main() {
     expect(pane.computer.switches, hasLength(1));
     pane.app.connectionStatusForTest('book', ConnectionStatus.disconnected);
     await pane.frame({..._choice(), 'stop': 'stop-2'});
-    await pane.tap('Wait');
+    await pane.tap('Not now');
     expect(pane.line, "Ada’s MacBook isn't reachable.");
     expect(pane.computer.switches, hasLength(1));
   });
@@ -623,14 +722,14 @@ void main() {
           pane.app.openAccounts = (_, {signInTo}) {};
           await pane.open(_choice());
           expect(pane.line, limit);
-          expect(pane.buttons, [if (offered) 'Switch to Work', 'Wait']);
+          expect(pane.buttons, [if (offered) 'Switch to Work', 'Not now']);
           if (offered) continue;
           for (final (state, shown) in [
-            (_choice(commands: 2), '$limit | Wait'),
-            (_choice(why: 'signed_out'), '$limit | Wait'),
+            (_choice(commands: 2), '$limit | Not now'),
+            (_choice(why: 'signed_out'), '$limit | Not now'),
             (
               {..._choice(), 'show': 'none'},
-              'Every Codex account is at its limit · first reset 3:45 pm (Work) | Wait',
+              'Every Codex account is at its limit · first reset 3:45 pm (Work) | Not now',
             ),
             (
               {'show': 'waiting', 'from': 'default', 'to': 'work'},
@@ -646,7 +745,7 @@ void main() {
             ),
             (
               _refused('draft', stop: 'stop-1'),
-              'Send or clear your text first | Wait',
+              'Send or clear your text first | Not now',
             ),
             (
               _refused('signed_out'),
@@ -661,8 +760,8 @@ void main() {
             expect(pane.shown, shown);
           }
           await pane.frame(_choice());
-          await pane.tap('Wait');
-          expect(pane.computer.switches.single['action'], 'wait');
+          await pane.tap('Not now');
+          expect(pane.computer.switches.single['action'], 'dismiss');
         }
       }
     },
@@ -725,8 +824,8 @@ void main() {
     }
 
     read(tester.getSemantics(pane.note));
-    expect(said, [line, 'Switch to Work', 'Wait']);
-    for (final label in ['Switch to Work', 'Wait']) {
+    expect(said, [line, 'Switch to Work', 'Not now']);
+    for (final label in ['Switch to Work', 'Not now']) {
       expect(
         tester.getSemantics(find.widgetWithText(TextButton, label)),
         isSemantics(label: label, isButton: true, hasTapAction: true),
@@ -740,7 +839,7 @@ void main() {
     await pane.open(_choice());
     for (final (label, key, action) in [
       ('Switch to Work', LogicalKeyboardKey.enter, 'switch'),
-      ('Wait', LogicalKeyboardKey.space, 'wait'),
+      ('Not now', LogicalKeyboardKey.space, 'dismiss'),
     ]) {
       Focus.of(tester.element(find.text(label))).requestFocus();
       await tester.pump();
@@ -764,7 +863,7 @@ void main() {
         await pane.open(_choice(commands: 2));
         final full = tester.getRect(pane.note);
         expect(full.width, lessThanOrEqualTo(width));
-        for (final label in ['Switch to $long', 'Wait']) {
+        for (final label in ['Switch to $long', 'Not now']) {
           final button = tester.getRect(find.widgetWithText(TextButton, label));
           expect(full.contains(button.topLeft), isTrue, reason: label);
           expect(full.bottom, greaterThanOrEqualTo(button.bottom));
@@ -773,7 +872,7 @@ void main() {
         // Its terminal has what the note leaves, and gets it back.
         final before = pane.rows.last;
         await pane.frame({..._choice(), 'show': 'none'});
-        expect(pane.buttons, ['Wait', 'Use Codex']);
+        expect(pane.buttons, ['Not now', 'Use Codex']);
         await pane.frame(null);
         expect(pane.line, isNull);
         expect(pane.rows.last, greaterThan(before));
