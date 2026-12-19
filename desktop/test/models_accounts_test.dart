@@ -105,6 +105,9 @@ class _Computer extends WsConn {
   Map<String, String?>? runsOn;
   final openedOn = <String, String?>{};
 
+  /// Why it doesn't say it of one that isn't there.
+  String notSaid = 'NOT_KNOWN_YET';
+
   /// Not for a Harness from before, which answers that with its list.
   bool says = true;
 
@@ -165,7 +168,7 @@ class _Computer extends WsConn {
           final runsOn = this.runsOn ?? openedOn;
           final agent = '${payload['agentId']}';
           if (!runsOn.containsKey(agent)) {
-            _refuse(type, {'error': 'NOT_KNOWN_YET'});
+            _refuse(type, {'error': notSaid});
           }
           return {'agentId': agent, 'account': runsOn[agent]};
         }
@@ -1314,7 +1317,6 @@ void main() {
           final studio = _studio()..runsOn = {};
           final (_, window) = await opened(tester, computer: studio);
           expect(find.text('●'), findsNothing);
-          final selected = window.search.selected?.id;
           await window.frame(studio);
           expect(studio.located, ['a1']);
 
@@ -1325,10 +1327,80 @@ void main() {
           expect(studio.located, ['a1', 'a1']);
           expect(window.said(account).first, '●');
           expect(find.text('●'), findsOneWidget);
-          expect(window.search.selected?.id, selected);
+          expect(window.search.selected?.id, window.idOf(account));
           expect(studio.asked, isEmpty);
         },
       );
+    }
+
+    for (final state in [
+      'not answered yet',
+      'NOT_KNOWN_YET',
+      'NOT_ANSWERING',
+      'on none',
+    ]) {
+      for (final chosen in [false, true]) {
+        testWidgets(
+          'no switch is offered while the pane\'s own account isn\'t known ($state), ${chosen ? 'nor taken as it is, of the row chosen' : 'and then its own is selected'}',
+          (tester) async {
+            final studio = _studio()
+              ..notSaid = state
+              ..runsOn = {if (state == 'on none') 'a1': null};
+            if (state == 'not answered yet') studio.locating = Completer();
+            final (_, window) = await opened(tester, computer: studio);
+            Future<void> offersNone() async {
+              expect(window.buttons, ['Refresh']);
+              expect(find.text('Switch this pane'), findsNothing);
+              expect(find.text('Unavailable'), findsNothing);
+              await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+              await window.settle();
+              expect(studio.asked, isEmpty);
+              expect(window.open, isTrue);
+            }
+
+            expect(window.search.selected?.title, 'System default');
+            await offersNone();
+            if (chosen) {
+              await tester.tap(window.row('work'));
+              await tester.pump(const Duration(milliseconds: 100));
+              await tester.tap(window.row('work'));
+              await window.settle();
+              await offersNone();
+            }
+
+            // Of the two, the one that isn't selected.
+            final (own, other) = chosen
+                ? ('default', 'work')
+                : ('work', 'default');
+            studio.runsOn = {'a1': _id(own)};
+            if (state != 'not answered yet') {
+              studio.locating = Completer();
+              await window.frame(studio, session: 'conversation-1');
+              await offersNone();
+            }
+            studio.locating!.complete();
+            await tester.pump(const Duration(milliseconds: 50));
+            await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+            await window.settle();
+            expect(studio.asked, isEmpty);
+            expect(window.said(own).first, '●');
+            expect(
+              window.search.selected?.id,
+              window.idOf(chosen ? other : own),
+            );
+
+            await window.tap(window.row(other));
+            expect(window.buttons, ['Switch this pane', 'Refresh']);
+            await window.tap(window.button('Switch this pane'));
+            expect(studio.asked, [
+              [
+                'accounts_switch',
+                {'agentId': 'a1', 'to': _id(other)},
+              ],
+            ]);
+          },
+        );
+      }
     }
 
     testWidgets('its computer is asked whose the pane is once a home', (
