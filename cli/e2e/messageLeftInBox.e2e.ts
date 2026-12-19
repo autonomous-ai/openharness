@@ -45,4 +45,25 @@ describe('a message whose Enter was held back', () => {
     await until('the second ask submitted', () => submitted().some(p => p.includes('the second ask')) || null, 60_000, 50)
     expect(submitted()).toEqual(['hello', first, 'the second ask'])
   })
+
+  // The new conversation comes while the first message is being typed (#5748).
+  it.each(['claude', 'codex'] as const)('%s: two messages sent right after /clear are each their own turn', async (engine) => {
+    const d = daemon = await IsolatedDaemon.create({ submissionGate: true })
+    onTestFailed(() => console.log(d.log().split('\n').slice(-60).join('\n')))
+    await d.start()
+    const c = client = await LocalClient.connect(d)
+    const cwd = join(d.projectsDir, engine); mkdirSync(cwd, { recursive: true })
+    const created = await c.request('agent_create', { engine, cwd, bypassPermission: true }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agent = await until('bound engine', async () => (await c.request('agents_list', {})).agents.find((row: any) => row.id === created.agent.id && row.sessionId), 60_000, 100)
+    const log = join(d.engineConfig.root, 'submitted-prompts')
+    const submitted = (): string[] => existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
+    const ended = c.next(frame => frame.type === 'turn_ended' && frame.agentId === agent.id, 30_000, 'the first turn')
+    c.send('message', { agentId: agent.id, content: 'hello' }); await ended
+    const first = `the first ask\n${'with many words '.repeat(40)}`.trim()
+    for (const content of ['!clear', first, 'the second ask']) c.send('message', { agentId: agent.id, content })
+    await until('the second ask submitted', () => submitted().some(p => p.includes('the second ask')) || null, 60_000, 50)
+    expect(submitted().filter(p => p !== '!clear')).toEqual(['hello', first, 'the second ask'])
+    expect(d.log()).toMatch(/rebound/)
+  })
 })
