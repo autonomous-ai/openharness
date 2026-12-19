@@ -20,6 +20,9 @@
  * only the audio after them (design §5.4). Held slices inside that are committed, the rest released; whole slices it
  * covers that the stream ended before holding are reserved then, one by one, and the slice it ends in becomes its exact
  * rest. What the day refuses at the end goes unpaid, logged as `unpaidMs`. No transcript reaches a log.
+ *
+ * WHAT IT COUNTS. The paid audio adds to the day's voice totals (lib/voiceUsage.ts) as the dial's, unless the query
+ * says `surface=rest`: the phone's stream (#5723), counted as its posts to /api/voice/stt are.
  */
 import type { IncomingMessage } from 'node:http'
 import type { Duplex } from 'node:stream'
@@ -30,7 +33,7 @@ import { authenticateAccessToken, SsoAuthError } from './ssoAuth.js'
 import { parseAutonomousEnvironment, type AutonomousEnvironment } from './autonomousEnvironment.js'
 import { voiceRateLimiter } from './rateLimit.js'
 import { VoiceQuotaExceededError, voiceQuotaService } from './voiceQuota.js'
-import { voiceIncrements } from './voiceUsage.js'
+import { voiceIncrements, type VoiceSurface } from './voiceUsage.js'
 import { recordVoiceUsage } from './productUsage.js'
 import { pickVoiceLang } from './deepgramWav.js'
 import { clampSampleRate, DEEPGRAM_LIVE_MODEL } from './deepgramListen.js'
@@ -78,10 +81,12 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     if (!apiKey) { refuse(socket, 503); return }
     const token = accessTokenFromProtocol(req)
     if (!token) { refuse(socket, 401); return }
-    let lang: string, sr: number, autonomousEnv: AutonomousEnvironment
+    let lang: string, sr: number, autonomousEnv: AutonomousEnvironment, surface: VoiceSurface
     try {
       const params = new URL(req.url ?? '', 'http://x').searchParams
       lang = pickVoiceLang(params.get('lang'))
+      // Only the one known value: the released daemon sends none, so anything else stays the dial's. Never kept or logged.
+      surface = params.get('surface') === 'rest' ? 'rest' : 'dial'
       sr = clampSampleRate(params.get('sr') ?? undefined)
       autonomousEnv = parseAutonomousEnvironment(params.get('autonomousEnv'))
     } catch { refuse(socket, 400); return }
@@ -108,7 +113,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         refusal = { code: 'VOICE_QUOTA_UNAVAILABLE' }
       }
       if (socket.destroyed) return
-      const ctx = { userId: user.sub, autonomousEnv: user.autonomousEnv, lang, sr }
+      const ctx = { userId: user.sub, autonomousEnv: user.autonomousEnv, lang, sr, surface }
       wss.handleUpgrade(req, socket, head, (ws) => stream(ws, ctx, refusal))
     })().catch((err) => {
       logger.warn('voice-stream upgrade failed', { error: errMsg(err) })
@@ -116,9 +121,9 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
     })
   }
 
-  function stream(ws: WebSocket, ctx: { userId: string; autonomousEnv: string; lang: string; sr: number },
+  function stream(ws: WebSocket, ctx: { userId: string; autonomousEnv: string; lang: string; sr: number; surface: VoiceSurface },
     refusal: Refusal | undefined): void {
-    const { userId, autonomousEnv, lang, sr } = ctx
+    const { userId, autonomousEnv, lang, sr, surface } = ctx
     const streamId = randomUUID()
     const began = performance.now()
     const since = (from: number) => Math.round(performance.now() - from)
@@ -240,7 +245,7 @@ export function createVoiceStreamUpgrade(opts: VoiceStreamOptions): (req: Incomi
         }
         if (await step('commit', () => voiceQuotaService.commit(sliceId(n)))) paidMs += ms
       }
-      if (paidMs > 0) void recordVoiceUsage(userId, new Date(), voiceIncrements('dial', usedMsBefore ?? 0, paidMs, transcribeMs))
+      if (paidMs > 0) void recordVoiceUsage(userId, new Date(), voiceIncrements(surface, usedMsBefore ?? 0, paidMs, transcribeMs))
       return { raced, unpaidMs: Math.round(chargedMs - paidMs) }
     }
 

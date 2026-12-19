@@ -399,6 +399,17 @@ describe('metering', () => {
     expect(streamLines()).toEqual([expect.objectContaining({ outcome: 'done' })])
   })
 
+  // #5723: the phone streams too, and counts as its batch posts do; the released daemon sends no surface.
+  for (const [query, surface] of [['surface=rest', 'rest'], ['', 'dial'], ['surface=bogus', 'dial'], ['surface=dial', 'dial']] as const) {
+    it(`counts a stream ${query ? `with ${query}` : 'with no surface'} as ${surface}`, async () => {
+      const daemon = await ready(`lang=en&sr=16000${query ? `&${query}` : ''}`)
+      await speak(daemon, pcm(64))
+      const done = await finalized(daemon, WORDS)
+      expect(m.record).toHaveBeenCalledTimes(1)
+      expect(m.record).toHaveBeenCalledWith('ken', expect.any(Date), voiceIncrements(surface, 0, 64, done.ms as number))
+    })
+  }
+
   it('charges an empty whole done too, as the clip route does', async () => {
     const daemon = await ready()
     await speak(daemon, pcm(64))
