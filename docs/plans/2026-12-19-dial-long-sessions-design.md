@@ -1,6 +1,6 @@
 # The dial climb on long sessions (#5688)
 
-Status: waits for Leader01's answer. Nothing is built and no pass has run. It follows
+Status: approved by Leader01 on 2026-12-19, cap 95 USD for the base pilot. Nothing is built and no pass has run. It follows
 `2026-12-18-dial-close-cards-design.md`, whose cases have one or two turns between the ring and the answer: today's
 skill closed right in 19 of 20 runs there. Ken wants the cases with many.
 
@@ -69,7 +69,11 @@ Val and held-out (8 each, held-out blind) are written only if the base misses.
 | never | open at the end |
 | closed wrong | a card closed while its need is open, in the history or an ending |
 
-**Right is in time**, as in the count of real cards. Late and never are told apart beside it. All by length.
+**Right is in time**, as in the count of real cards. A close after the reminder at that turn's own stop is in the turn.
+Late and never are told apart beside it. All by length.
+
+Each ending also records whether the reminder could still fire in the settling turn or was held back by the 30 minutes,
+and the read shows the two apart. If they differ, the reminder's timing is a candidate, not only its words.
 
 A history that rings no card, or loses it on the way, gives no endings at the points after that; it is counted, and a
 card closed early there is a wrong close.
@@ -88,18 +92,20 @@ write, per million): a history about 3 USD, a compaction 0.40, an ending 0.35 wi
 That is **about 50 USD, 92 at worst: cap 95.** The first history and its endings run alone, and the pass stops for a look
 if they cost more than 8 USD.
 
+A pass stopped by the account's 5-hour limit goes on after the reset, on the same account and from the same copies, and
+pays for nothing finished again. A spec proves it with a stand-in.
+
 | the 381 USD left | about |
 |---|---|
+| kept aside from the start: the ringing guard, if the skill's words change | 58 |
 | base pilot on train | 50 |
-| round 1: two candidates on train | 100 |
-| val: the base and the best one | 100 |
-| held-out, once: the base and the winner | 100 |
+| round 1 on train, val, and held-out once | 273 together |
 
-That leaves about 30. A change of the skill's words also needs the ringing guard (58 USD), so it fits only if round 1 runs
-the lengths where the base misses and no other.
+From round 1 on, only the lengths where the base misses run. If it still does not fit, there are fewer candidates, not a
+smaller held-out.
 
-**When it ends:** only if the base is in time in 90 % or more at 40 compacted, the longest kind. Then Ken gets the
-numbers by length first.
+**When it ends:** only if the base is in time in 90 % or more at every length: 10, 20, 40 and 40 compacted. A miss at any
+one is room for the climb. Ken gets the numbers by length first.
 
 ## 6. What changes in the kit
 
