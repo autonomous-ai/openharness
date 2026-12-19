@@ -40,7 +40,7 @@ const INVALID = { error: 'INVALID_REQUEST' }
 const ownAccount = (asker: Asker): boolean => asker.owner && (asker.local || asker.accountOwner === true)
 
 export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' | 'open'>, Pick<FoldersDeps, 'env' | 'shellAnswers' | 'identities'> {
-  /** Every agent of this computer, the stopped ones too. */
+  /** Every agent of this computer, the stopped ones too, as the core lists them ([eachOnce]). */
   rows(): Promise<readonly AgentView[]>
   /** Once the daemon takes requests. */
   connected: Promise<void>
@@ -215,7 +215,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
-    const answer = await folders.remove(id, await rows())
+    const answer = await folders.remove(id, eachOnce(await rows()))
     // Added again, it is read again.
     if ('ok' in answer) seen.delete(id)
     return answer
@@ -242,6 +242,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 const log = (line: string): void => console.log(`[accounts] ${line}`)
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+
+/** One row an agent. The core lists the running ones, then every saved record, and from an agent's first conversation it has
+ *  one of a running agent too (core/agents/bind.ts): the running row says where it is now. Not of a pane that is a shell by
+ *  now: there the record alone says which account the conversation is on. */
+function eachOnce(rows: readonly AgentView[]): AgentView[] {
+  const agents = new Map<string, AgentView>()
+  for (const row of rows) {
+    const key = `${row.agentId} ${row.engine}`
+    if (!agents.has(key)) agents.set(key, row)
+  }
+  return [...agents.values()]
+}
 
 /** The one reader of JSON and TOML, with no file as none. */
 const settingsThere = (path: string): Promise<string | null> => readSettings(path).catch((error: NodeJS.ErrnoException) => {
