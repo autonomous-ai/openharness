@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { PaneInbox } from './inbox.js'
-import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
+import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
-import { MessageStore } from './store.js'
+import { MessageStore, type LocalDelivery } from './store.js'
 import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
 
 /** The mailbox's words for news, for a working agent no tool call took it from, and for a message typed but not sent. */
@@ -28,7 +28,7 @@ function setup(over: Partial<MailboxDeps> = {}) {
   let clock = 1_000
   const store = new MessageStore(join(root, 'state'))
   const inbox = new PaneInbox(join(root, 'agent-messages'))
-  let agent: MailboxAgent | null = { pane: '%3', session: 's1', available: true }
+  let agent: MailboxAgent | null = { pane: '%3', session: 's1', available: true, engine: 'claude' }
   const delivered: Array<[string, string, string]> = []
   const statuses: DeliveryStatus[] = []
   let refused: Why | null = null
@@ -240,11 +240,11 @@ describe('Agent Messages\' mailbox', () => {
     expect(delivery).toMatchObject({ state: 'queued', tries: 1 })
     expect(t.inbox.waiting('%3', delivery.key)).toBe(true)
     // While it runs no engine nothing is typed. It comes back in another pane, with the same conversation.
-    t.setAgent({ pane: '%3', session: 's1', available: false })
+    t.setAgent({ pane: '%3', session: 's1', available: false, engine: 'claude' })
     t.tick(MAX_BACKOFF_MS)
     t.mailbox.pump()
     expect(t.delivered).toHaveLength(1)
-    t.setAgent({ pane: '%4', session: 's1', available: true })
+    t.setAgent({ pane: '%4', session: 's1', available: true, engine: 'claude' })
     t.mailbox.pump()
     expect(t.delivered).toHaveLength(2)
     const second = delivery.attempt!.id
@@ -476,28 +476,28 @@ describe('Agent Messages\' mailbox', () => {
     const delivery = t.accept()
     expect(delivery.pane).toBe('')
     expect(t.statuses.at(-1)).toMatchObject({ reason: 'its harness is stopped' })
-    t.setAgent({ pane: '%9', session: 's2', available: true })
+    t.setAgent({ pane: '%9', session: 's2', available: true, engine: 'claude' })
     t.mailbox.pump()
     expect(delivery).toMatchObject({ pane: '%9', session: 's2' })
     t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
     expect(t.inbox.waiting('%9', delivery.key)).toBe(true)
     // Stopped while it waits for the hook: withdrawn, as its pane number may be another's by the time it is back.
-    t.setAgent({ pane: '%9', session: 's2', available: false })
+    t.setAgent({ pane: '%9', session: 's2', available: false, engine: 'claude' })
     t.mailbox.pump()
     expect(t.inbox.waiting('%9', delivery.key)).toBe(false)
     expect(delivery.pane).toBe('')
-    t.setAgent({ pane: '%4', session: 's2', available: true })
+    t.setAgent({ pane: '%4', session: 's2', available: true, engine: 'claude' })
     t.tick(MAX_BACKOFF_MS)
     t.mailbox.pump()
     t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
     expect(t.inbox.waiting('%4', delivery.key)).toBe(true)
     // Another conversation in the same pane (/clear, a resume): put again, naming it.
-    t.setAgent({ pane: '%4', session: 's3', available: true })
+    t.setAgent({ pane: '%4', session: 's3', available: true, engine: 'claude' })
     t.mailbox.pump()
     expect(delivery.session).toBe('s3')
     expect(t.inbox.waiting('%4', delivery.key)).toBe(true)
     // Another pane: the file moves with it.
-    t.setAgent({ pane: '%5', session: 's3', available: true })
+    t.setAgent({ pane: '%5', session: 's3', available: true, engine: 'claude' })
     t.mailbox.pump()
     expect(t.inbox.waiting('%4', delivery.key)).toBe(false)
     expect(t.inbox.waiting('%5', delivery.key)).toBe(true)
@@ -719,5 +719,153 @@ describe('Agent Messages\' mailbox', () => {
     const delivery = t.accept()
     expect(delivery.state).toBe('queued')
     t.mailbox.pump()
+  })
+})
+
+describe('a held delivery is logged on the computer it waits on (#5747)', () => {
+  // Idle targets held plain messages for 10-12 hours on one reporter's computer, and its log said nothing of it.
+  const HELD_DRAFT = '[agent-messages] held · PANE_DRAFT · engine=claude'
+  function logged(over: Partial<MailboxDeps> = {}) {
+    const lines: string[] = []
+    return { lines, t: setup({ log: (line) => { lines.push(line) }, ...over }) }
+  }
+  /** The core refuses the delivery's typed attempt for [reason]: the one in flight, else the next, made once its wait is over. */
+  const refuse = (t: ReturnType<typeof setup>, delivery: LocalDelivery, reason: string) => {
+    if (!delivery.attempt) { t.tick(Math.max(0, delivery.nextTryAt - t.now())); t.mailbox.pump() }
+    t.event(delivery.attempt!.id, 'rejected', reason)
+  }
+  /** Whatever the mailbox awaits now has settled. */
+  const settled = () => new Promise((done) => setImmediate(done))
+
+  it('logs one line as a hold starts, however many refusals with its code follow', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    for (let i = 0; i < 20; i++) refuse(t, delivery, 'team_waiting_draft')
+    expect(delivery.tries).toBe(20)
+    expect(lines).toEqual([HELD_DRAFT])
+  })
+
+  it('logs a change of code at most once a minute, the newest code winning', () => {
+    const { t, lines } = logged()
+    const start = t.now()
+    const at = (ms: number) => t.tick(start + ms - t.now())
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_draft')
+    // A flip within the minute logs nothing more.
+    refuse(t, delivery, 'team_waiting_user')
+    refuse(t, delivery, 'team_waiting_draft')
+    refuse(t, delivery, 'team_waiting_idle')
+    expect(t.now() - start).toBeLessThan(HOLD_LOG_MS)
+    expect(lines).toEqual([HELD_DRAFT])
+    // After it, one line with the newest code, as the pump looks.
+    at(HOLD_LOG_MS)
+    t.mailbox.pump()
+    t.mailbox.pump()
+    expect(lines).toEqual([HELD_DRAFT, '[agent-messages] held · AGENT_WORKING · engine=claude'])
+    // Back to the code last logged within the next minute: nothing, then or after.
+    refuse(t, delivery, 'team_waiting_draft')
+    refuse(t, delivery, 'team_waiting_idle')
+    at(HOLD_LOG_MS * 3)
+    t.mailbox.pump()
+    expect(lines).toHaveLength(2)
+    // A change a minute or more after the last line is logged as it comes.
+    refuse(t, delivery, 'team_waiting_user')
+    expect(lines.at(-1)).toBe('[agent-messages] held · PANE_DIALOG · engine=claude')
+    expect(lines.join('\n')).not.toMatch(/m0000001|api|lead|review/)
+  })
+
+  /** The hold-over lines logged. */
+  const over = (lines: string[]) => lines.filter((line) => line.startsWith('[agent-messages] hold over'))
+
+  it('logs one line as a held delivery is typed, with how long it was held', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_draft')
+    t.tick(42_000)
+    t.mailbox.pump()
+    t.event(delivery.attempt!.id, 'started')
+    expect(over(lines)).toEqual(['[agent-messages] hold over · typed · after 42 s'])
+  })
+
+  it('logs one line as the hook takes a held delivery', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_idle')
+    t.tick((11 * 60 + 42) * 60_000)
+    t.claim('%3', delivery.key)
+    t.mailbox.pump()
+    expect(delivery).toMatchObject({ state: 'delivered', via: 'hook' })
+    expect(over(lines)).toEqual(['[agent-messages] hold over · hook · after 11 h 42 min'])
+  })
+
+  it('logs one line as a held delivery expires', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_draft')
+    t.tick(LIMITS.expiry)
+    t.mailbox.pump()
+    expect(delivery.state).toBe('failed')
+    expect(over(lines)).toEqual([`[agent-messages] hold over · expired · after ${LIMITS.expiry / 3600_000} h`])
+  })
+
+  it('logs one line as a held delivery is stopped', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_user')
+    t.tick(5 * 60_000)
+    t.refuse('Agent Messages were turned off on its computer')
+    t.mailbox.pump()
+    expect(delivery.state).toBe('failed')
+    expect(over(lines)).toEqual(['[agent-messages] hold over · stopped · after 5 min'])
+  })
+
+  it('logs one line as the agent reads a held delivery itself (`harness send` alone)', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_draft')
+    t.tick(1_000)
+    expect(t.mailbox.read('api', ['m0000001'])).toEqual(['m0000001'])
+    expect(over(lines)).toEqual(['[agent-messages] hold over · read · after 1 s'])
+  })
+
+  it('logs nothing for a delivery never held', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'started')
+    const news = t.accept({ ...message('m0000002'), fyi: true })
+    t.mailbox.pump()
+    expect(lines).toEqual([])
+    expect(news.state).toBe('queued')
+  })
+
+  it('says an idle agent\'s pane is not ready only when its turn is known to be closed', async () => {
+    const closed = new Map<string, boolean | Error>()
+    const { t, lines } = logged({ turnClosed: async (agentId) => {
+      const known = closed.get(agentId)
+      if (known instanceof Error) throw known
+      return known ?? false
+    } })
+    const delivery = t.accept()
+    closed.set('api', true)
+    refuse(t, delivery, 'team_waiting_idle')
+    await settled()
+    expect(t.statuses.at(-1)).toMatchObject({ state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' })
+    expect(lines).toEqual(['[agent-messages] held · PANE_NOT_READY · engine=claude'])
+    // Not known closed, or not known at all: today's words.
+    for (const known of [false, new Error('core away')]) {
+      refuse(t, delivery, 'team_waiting_draft')
+      closed.set('api', known)
+      refuse(t, delivery, 'team_waiting_idle')
+      await settled()
+      expect(t.statuses.at(-1)).toMatchObject({ reason: 'working: arrives at its next tool call', code: 'AGENT_WORKING' })
+    }
+    // An answer that comes after the next attempt began says nothing of it.
+    closed.set('api', true)
+    refuse(t, delivery, 'team_waiting_idle')
+    t.tick(delivery.nextTryAt - t.now())
+    t.mailbox.pump()
+    const told = t.statuses.length
+    await settled()
+    expect(t.statuses).toHaveLength(told)
   })
 })

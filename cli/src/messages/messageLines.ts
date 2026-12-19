@@ -65,7 +65,7 @@ const CODE_OF = {
   not_this_machine_add: 'NOT_THIS_MACHINE', machine_away_add: 'MACHINE_AWAY', machine_away_key: 'MACHINE_AWAY',
   is_owner_leave: 'IS_OWNER', too_large_for_tab: 'TOO_LARGE', computer_no_answer: 'UNCONFIRMED',
   computer_not_in_tab: 'NOT_IN_TAB', own_refused: 'REFUSED', delivery_expired: 'EXPIRED',
-  delivery_working: 'AGENT_WORKING', delivery_no_tool_call: 'NO_TOOL_CALL', delivery_news: 'NEWS_WAITS', delivery_draft: 'PANE_DRAFT',
+  delivery_working: 'AGENT_WORKING', delivery_pane_not_ready: 'PANE_NOT_READY', delivery_no_tool_call: 'NO_TOOL_CALL', delivery_news: 'NEWS_WAITS', delivery_draft: 'PANE_DRAFT',
   delivery_dialog: 'PANE_DIALOG', delivery_pane_unavailable: 'PANE_UNAVAILABLE', delivery_write_waiting: 'PANE_WRITE_WAITING',
   delivery_withheld: 'ENTER_WITHHELD', delivery_unconfirmed: 'PANE_UNCONFIRMED', delivery_lease: 'PANE_LEASE', delivery_stopped: 'STOPPED',
   delivery_off_there: 'OFF_THERE', delivery_off_held: 'OFF_HELD', delivery_off_ended: 'OFF_ENDED', delivery_no_tab: 'NO_TAB',
@@ -93,6 +93,9 @@ export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   // the sender tells by that code (`DELIVERY_CODES`, #5463): the mailbox's (messages/mailbox.ts), then the tabs' and the
   // switch's (messages/service.ts). Each is the receiving computer's words as they were before it sent a code.
   delivery_working: 'working: arrives at its next tool call',
+  // Its pane does not read as ready for a typed message while the core says its turn is closed: the next tool call that
+  // working's line promises may never come (#5747).
+  delivery_pane_not_ready: "idle, but its pane isn't ready: arrives when it next runs",
   delivery_no_tool_call: 'working, and no tool call has taken it: it may have started before Agent Messages. It reads its messages with `harness send`; restarting it gives it them at once',
   delivery_news: 'news: arrives at its next tool call, or when it reads its messages; it starts no turn',
   delivery_draft: 'someone is typing in its pane',
@@ -355,8 +358,8 @@ export function kindOfCode(code: string): MessageLineKind {
  *  prompt or "Nothing was sent." among them (#5446). FILE_LOST and NOT_YOURS are out though this computer saved them
  *  too: no receiving computer sends either, and pushed by one they would tell the person a false thing about their own
  *  disk or their own request; only an old status saved before the mark loses its line. */
-export const DELIVERY_CODES = ['EXPIRED', 'FILE_EXPIRED', 'NOT_IN_TAB', 'TOO_LARGE', 'FILE_CORRUPT', 'AGENT_WORKING', 'NO_TOOL_CALL',
-  'NEWS_WAITS', 'PANE_DRAFT', 'PANE_DIALOG', 'PANE_UNAVAILABLE', 'PANE_WRITE_WAITING', 'ENTER_WITHHELD', 'PANE_UNCONFIRMED', 'PANE_LEASE',
+export const DELIVERY_CODES = ['EXPIRED', 'FILE_EXPIRED', 'NOT_IN_TAB', 'TOO_LARGE', 'FILE_CORRUPT', 'AGENT_WORKING', 'PANE_NOT_READY',
+  'NO_TOOL_CALL', 'NEWS_WAITS', 'PANE_DRAFT', 'PANE_DIALOG', 'PANE_UNAVAILABLE', 'PANE_WRITE_WAITING', 'ENTER_WITHHELD', 'PANE_UNCONFIRMED', 'PANE_LEASE',
   'STOPPED', 'OFF_THERE', 'OFF_HELD', 'OFF_ENDED', 'NO_TAB', 'NO_TAB_HELD', 'NO_TAB_ENDED'] as const
 export type DeliveryCode = typeof DELIVERY_CODES[number]
 
@@ -364,7 +367,7 @@ export type DeliveryCode = typeof DELIVERY_CODES[number]
  *  shared-tab invitation's. */
 const DELIVERY_KIND_OF_CODE: Readonly<Record<DeliveryCode, MessageLineKind>> = {
   EXPIRED: 'delivery_expired', FILE_EXPIRED: 'delivery_expired', NOT_IN_TAB: 'NOT_IN_TAB', TOO_LARGE: 'TOO_LARGE',
-  FILE_CORRUPT: 'FILE_CORRUPT', AGENT_WORKING: 'delivery_working', NO_TOOL_CALL: 'delivery_no_tool_call', NEWS_WAITS: 'delivery_news',
+  FILE_CORRUPT: 'FILE_CORRUPT', AGENT_WORKING: 'delivery_working', PANE_NOT_READY: 'delivery_pane_not_ready', NO_TOOL_CALL: 'delivery_no_tool_call', NEWS_WAITS: 'delivery_news',
   PANE_DRAFT: 'delivery_draft', PANE_DIALOG: 'delivery_dialog', PANE_UNAVAILABLE: 'delivery_pane_unavailable',
   PANE_WRITE_WAITING: 'delivery_write_waiting', ENTER_WITHHELD: 'delivery_withheld', PANE_UNCONFIRMED: 'delivery_unconfirmed',
   PANE_LEASE: 'delivery_lease', STOPPED: 'delivery_stopped', OFF_THERE: 'delivery_off_there', OFF_HELD: 'delivery_off_held',
