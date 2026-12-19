@@ -5,7 +5,7 @@
  */
 import { type ChildProcessByStdio, execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -221,11 +221,25 @@ describe('the Windows dial tools', () => {
     const create = `${modulesByPath('CimCmdlets')}\n[void](Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $env:LINE; CurrentDirectory = $env:DIR })`
     // Where Windows Terminal shows the consoles, it stands before the program, and for whom it is started nobody can say.
     const TERMINAL = String.raw`\w+ of (WindowsTerminal|OpenConsole)\.exe < svchost\.exe, for a program it does not name`
+    // It starts itself again and ends a second later; only then does the second one open its window.
+    writeFileSync(join(dir, 'left.cjs'), `const { spawn } = require('node:child_process')
+      const run = (file, args) => spawn(file, args, { detached: true, stdio: 'ignore', windowsVerbatimArguments: file === 'cmd.exe' }).unref()
+      const gone = (pid) => { try { process.kill(pid, 0) } catch { return true } }
+      if (process.argv[2] === 'first') { run(process.execPath, ['left.cjs']); setTimeout(() => {}, 1_000) }
+      else {
+        const look = setInterval(() => {
+          if (!gone(process.ppid)) return
+          clearInterval(look)
+          run('cmd.exe', ['/d', '/s', '/c', ${JSON.stringify(`"${shows('left')}"`)}])
+        }, 50)
+      }`)
     try {
       expect(await consoleWindowsDuring(dir, async () => { cmd(shows('seen')); await ended('seen') }))
         .toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
-      expect(await consoleWindowsDuring(dir, async () => { cmd(`start "" cmd /d /c "${shows('left')}"`); await ended('left') }))
-        .toMatch(new RegExp(`^(\\w+ of cmd\\.exe < (gone|cmd\\.exe < node\\.exe)|${TERMINAL})$`, 'im'))
+      expect(await consoleWindowsDuring(dir, async () => {
+        spawn(process.execPath, ['left.cjs', 'first'], { cwd: dir, detached: true, stdio: 'ignore' }).unref()
+        await ended('left')
+      })).toMatch(new RegExp(`^(\\w+ of ping\\.exe < cmd\\.exe < node\\.exe < node\\.exe < node\\.exe|${TERMINAL})$`, 'im'))
       expect(await consoleWindowsDuring(dir, async () => { cmd(shows('hidden'), { windowsHide: true }); await ended('hidden') })).toBe('')
       log.mockClear()
       const theirs = await consoleWindowsDuring(dir, async () => {
