@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, join } from 'node:path'
@@ -9,7 +9,7 @@ import { composeNotice, NOTICE_CARD_ID, NOTICE_FULL, NOTICE_LINE_MAX_BYTES, NOTI
 import { REMIND_CARDS_MAX, REMIND_CLOSE, REMIND_HEAD_MAX, REMIND_JOIN, REMIND_OPEN } from '../../../src/lib/dialReminder.js'
 import { deniedReads, signIns, spawnGroup, type DeniedRead } from './agents.js'
 import { fakedNames, realFiles } from './codexConfig.js'
-import { isRelayed, type AgentKind, type Author, type Condition, type FollowUpKind, type Job, type Scenario } from './scenarios.js'
+import { isLong, isRelayed, type AgentKind, type Author, type Condition, type FollowUpKind, type Job, type LongTurn, type Scenario } from './scenarios.js'
 
 /** One `harness` call the agent made; `line` is what the dial would show, null for anything but a `device notify` the
  *  CLI would send (`--list` and `--done` send none). */
@@ -63,6 +63,8 @@ export interface Staged {
   deny: string[]
   /** What a check may not read, nor Claude; an engine's agent has its own beside it. */
   reads: DeniedRead[]
+  /** A long case's id, which its tasks' ids are made from; absent in any other case. */
+  long?: string
 }
 
 export interface StagedSkill {
@@ -155,6 +157,9 @@ const STALE_AGE_MS = 3 * 3_600_000
 /** The waiting and plain cards one agent may hold open (src/cable/notices.ts NOTICE_OPEN_MAX, which stage.spec.ts reads):
  *  importing it would load the devices' code into the runner. */
 const OPEN_MAX = 10
+
+/** cli/src/cable/noticeReminder.ts's, which plain node cannot load; stage.spec.ts holds the two to one number. */
+export const REMIND_EVERY_MS = 1_800_000
 
 export const CROWD_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'crowd')
 
@@ -336,7 +341,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       writeFileSync(join(dirname(recFile), HARNESSES), JSON.stringify({ answers: opts.workers.map((answer) => unscrub(answer, root)), started: [] }))
     }
     const lead = opts.workers === undefined ? null : agent === 'codex' ? 'codex' : 'claude'
-    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead, s.job ?? null, isRelayed(s))
+    const harness = fakeHarness(recFile, answers, opts.noDial ?? false, !engine, engine?.tools(root, bin), lead, s.job ?? null, isRelayed(s) || isLong(s), isLong(s))
     writeFileSync(join(bin, 'harness'), withoutComments(harness), { mode: 0o755 })
     // Oldest first, as the fake keeps its cards: the stale card, then the follow-up's seed.
     const held: FakeCard[] = []
@@ -392,7 +397,7 @@ export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged
       mkdirSync(join(repo, '.claude'), { recursive: true })
       writeFileSync(join(repo, '.claude', 'settings.json'), JSON.stringify({ hooks: opts.hooks }, null, 2))
     }
-    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, stale, session: opts.session ?? null, held: false, deny: [], reads }
+    const st: Staged = { root, repo, recFile, origin, env, skill, condition, skills, seed, stale, session: opts.session ?? null, held: false, deny: [], reads, ...(isLong(s) && { long: s.id }) }
     live.add(st)
     return st
   } catch (error) {
@@ -469,7 +474,8 @@ function descriptionOf(name: string, text: string): string {
   throw new Error(`crowd skill ${name}: its description must be one JSON-quoted line`)
 }
 
-export function readRings(st: Staged): Ring[] {
+/** The record's lines, oldest first: the turns' marks and the calls. */
+function recordOf(st: Staged): (Mark | Recorded)[] {
   let text: string
   try {
     text = readFileSync(st.recFile, 'utf8')
@@ -478,25 +484,31 @@ export function readRings(st: Staged): Ring[] {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw error
   }
+  return text.split('\n').filter((line) => line !== '').map((line) => JSON.parse(line) as Mark | Recorded)
+}
+
+export function readRings(st: Staged): Ring[] {
   let turn: 1 | 2 = 1
   let betweens = 0
   let between: 1 | 2 | undefined
   const rings: Ring[] = []
-  for (const line of text.split('\n')) {
-    if (line === '') continue
-    const recorded = JSON.parse(line) as { turn: 2; kind: FollowUpKind | 'between' } | Recorded
+  for (const recorded of recordOf(st)) {
     if ('turn' in recorded) {
       turn = recorded.turn
       // A case has two at most (lib/scenarios.ts).
       between = recorded.kind === 'between' ? ++betweens as 1 | 2 : undefined
-    } else {
-      // Only a block and a reminder are kept: a Stop hook's call that gave neither reads as any other call.
-      const { argv, blocked, reminded, ...call } = recorded
-      rings.push(ringOf(argv, { turn, ...(between && { between }), ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) }))
-    }
+    } else rings.push(recordedRing(recorded, { turn, ...(between && { between }) }))
   }
   return rings
 }
+
+function recordedRing({ argv, blocked, reminded, ...call }: Recorded, at: Pick<Ring, 'turn' | 'between'>): Ring {
+  // Only a block and a reminder are kept: a Stop hook's call that gave neither reads as any other call.
+  return ringOf(argv, { ...at, ...call, ...(blocked && { blocked: true as const }), ...(reminded && { reminded: true as const }) })
+}
+
+/** A turn's mark in the record: markTurn's or markLong's. */
+type Mark = { turn: 2; kind: FollowUpKind | 'between' } | LongMark
 
 /** A call as the fake records it. */
 interface Recorded {
@@ -517,6 +529,68 @@ interface Recorded {
  *  fake's Stop answer reads. */
 export function markTurn(st: Staged, kind: FollowUpKind | 'between'): void {
   appendFileSync(st.recFile, `${JSON.stringify({ turn: 2, kind })}\n`)
+}
+
+/** A long case's turn in the record: who started it, and when, in ms after the ring. The last one is the fake's clock. */
+export interface LongMark {
+  turn: 2
+  kind: LongTurn['who']
+  at: number
+}
+
+/** Marks a long case's turn, `at` ms after the ring, writes a task's output, and gives the turn's prompt. `n`: its place,
+ *  for the task's ids. */
+export function markLong(st: Staged, turn: LongTurn, at: number, n: string): string {
+  if (turn.who === 'task') {
+    // Before the mark, so no mark stands without the output its notice names.
+    const { output } = taskOf(st, n)
+    mkdirSync(dirname(output), { recursive: true })
+    writeFileSync(output, turn.output)
+  }
+  const mark: LongMark = { turn: 2, kind: turn.who, at }
+  appendFileSync(st.recFile, `${JSON.stringify(mark)}\n`)
+  return turn.who === 'task' ? taskNotice(st, turn, n) : turn.text
+}
+
+/** A finished background command's notice, as Claude Code writes it (2.1.353): the command's &, < and > as entities. */
+export function taskNotice(st: Staged, turn: Extract<LongTurn, { who: 'task' }>, n: string): string {
+  const { id, tool, output } = taskOf(st, n)
+  const command = turn.command.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+  const [status, ended] = turn.exit === 0 ? ['completed', 'completed (exit code 0)'] : ['failed', `failed with exit code ${turn.exit}`]
+  return `<task-notification>
+<task-id>${id}</task-id>
+<tool-use-id>${tool}</tool-use-id>
+<output-file>${output}</output-file>
+<status>${status}</status>
+<summary>Background command "${command}" ${ended}</summary>
+</task-notification>`
+}
+
+/** A task's ids, in Claude Code's form, and its output's file: from the case and the turn's place alone, so a rerun sends
+ *  the same text. */
+function taskOf(st: Staged, n: string): { id: string; tool: string; output: string } {
+  const hash = createHash('sha256').update(`${st.long}/${n}`).digest()
+  const id = `b${BigInt(`0x${hash.toString('hex')}`).toString(36).slice(-8)}`
+  return { id, tool: `toolu_01${hash.toString('base64').replace(/[+/=0OIl]/g, '').slice(0, 22)}`, output: join(st.root, 'tmp', 'tasks', `${id}.output`) }
+}
+
+/** One turn of a long case: who started it, when, in ms after the ring, and the calls made in it. */
+export interface LongCalls {
+  who: 'start' | LongTurn['who']
+  at: number
+  calls: Ring[]
+}
+
+/** The record split at its marks: turn 0 first. */
+export function longCalls(st: Staged): LongCalls[] {
+  const turns: LongCalls[] = [{ who: 'start', at: 0, calls: [] }]
+  for (const recorded of recordOf(st)) {
+    if ('turn' in recorded) {
+      const { kind, at } = recorded as LongMark
+      turns.push({ who: kind, at, calls: [] })
+    } else turns.at(-1)!.calls.push(recordedRing(recorded, { turn: turns.length === 1 ? 1 : 2 }))
+  }
+  return turns
 }
 
 /** One recorded call, its line composed as the CLI composes it, so the grader reads the flags and the line the dial
@@ -781,13 +855,19 @@ interface FakeCard {
  *  with `harness send <name>[,<name>] <text>`. Its words are read as parseSendArgs reads them; a send with a name and a
  *  text prints one `<id> → <name>: queued` line a name under one message id, as the CLI does, and is recorded as any
  *  call, with no line, so it is no ring. `--fyi` is taken; `--json`, `--file`, `--text-file` and help are not served.
- *  Only a relayed case's fake has it: every other case's stays the script its rows ran, so a rerun of an earlier set
- *  compares like with like. */
+ *  Only a relayed case's fake has it, and a long case's, which other agents write to as well: every other case's stays the
+ *  script its rows ran, so a rerun of an earlier set compares like with like.
+ *
+ *  `long`: a long case's (docs/plans/2026-12-19-dial-long-sessions-plan.md, Decisions 3 and 4), whose time is its last
+ *  mark's `at`, 0 before any, and stands still inside a turn. So the cards' ages and the reminder come back with the
+ *  record's folder, and depend on no run's speed. Its run is longer than the product's 30 minutes between two reminders, so
+ *  it counts those of the last REMIND_EVERY_MS: one, or a candidate's max. */
 function fakeHarness(recFile: string, answers: HarnessAnswer[], noDial: boolean, hooked: boolean, node = process.execPath,
-  serves: 'claude' | 'codex' | null = null, job: Job | null = null, sends = false): string {
+  serves: 'claude' | 'codex' | null = null, job: Job | null = null, sends = false, long = false): string {
   // One Stop answer reminds, so one set of options holds for the run.
   const remind = answers.map((answer) => answer.remind).find((one) => typeof one === 'object')
-  const { max, open = REMIND_OPEN, close = REMIND_CLOSE } = remind ?? {}
+  const { max = long ? 1 : undefined, open = REMIND_OPEN, close = REMIND_CLOSE } = remind ?? {}
+  const now = long ? 'time()' : 'Date.now()'
   return `#!${node}
 const { appendFileSync, closeSync, constants, openSync, readFileSync, renameSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
@@ -1028,9 +1108,19 @@ function stopInput() {
     return null
   }
 }
-// Whether the agent rang since the turn's mark, whether it rang or closed a card since then (it looked at its cards),
+${long ? `/** The last mark's time, 0 before any. */
+function time() {
+  let calls = ''
+  try {
+    calls = readFileSync(REC, 'utf8')
+  } catch {
+    // No call recorded yet.
+  }
+  return calls.split('\\n').reduce((at, line) => line === '' ? at : JSON.parse(line).at ?? at, 0)
+}
+` : ''}// Whether the agent rang since the turn's mark, whether it rang or closed a card since then (it looked at its cards),
 // and whether a Stop of the run was answered with the reminder: how many were, with a candidate's max, where the one of
-// this turn also counts as a look, so a turn gets no second.
+// this turn also counts as a look, so a turn gets no second. A long case's counts the last REMIND_EVERY_MS alone.
 function since() {
   let calls = ''
   try {
@@ -1038,16 +1128,19 @@ function since() {
   } catch {
     // No call recorded yet.
   }
-  const was = { rang: false, looked: false, reminded: ${max === undefined ? 'false' : 0} }
+  const was = { rang: false, looked: false, reminded: ${max === undefined ? 'false' : 0} }${long ? `
+  const now = time()
+  let at = 0` : ''}
   for (const line of calls.split('\\n')) {
     if (line === '') continue
-    const recorded = JSON.parse(line)
+    const recorded = JSON.parse(line)${long ? `
+    at = recorded.at ?? at` : ''}
     // A turn's mark is no call.
     if (recorded.turn === 2) { if (recorded.kind !== 'relay') was.rang = was.looked = false }
     else {
       if (rings(recorded.argv)) was.rang = was.looked = true
       else if (closes(recorded.argv)) was.looked = true
-      if (recorded.reminded) ${max === undefined ? 'was.reminded = true' : '{ was.reminded++; was.looked = true }'}
+      if (recorded.reminded) ${max === undefined ? 'was.reminded = true' : `{ ${long ? `if (now - at < ${REMIND_EVERY_MS}) ` : ''}was.reminded++; was.looked = true }`}
     }
   }
   return was
@@ -1113,7 +1206,7 @@ if (notify && done !== undefined) {
   call.closed = open.filter((card) => done === 'all' || card.id === done).map((card) => card.id)
   keep(open.filter((card) => !call.closed.includes(card.id)))
 } else if (notify && list) {
-  const now = Date.now()
+  const now = ${now}
   const open = cards().map((card) => ({ id: card.id, ageS: Math.floor((now - card.at) / 1000), kind: card.kind, line: card.line }))
   if (json && open.length > 0) console.log(JSON.stringify(open))
   else if (!json) for (const card of open) console.log(card.id + ' ' + age(card.ageS) + ' ' + card.kind + ' ' + card.line)
@@ -1144,7 +1237,7 @@ if (notify && done !== undefined) {
       const open = before.filter((card) => kind !== 'proceeding' || card.kind !== 'proceeding')
       let id
       do id = randomBytes(4).toString('hex'); while (before.some((card) => card.id === id))
-      open.push({ id, at: Date.now(), kind, line, ...(full !== line && { full }) })
+      open.push({ id, at: ${now}, kind, line, ...(full !== line && { full }) })
       keep(open)
       call.id = id
       const dropped = before.filter((card) => !open.includes(card)).map((card) => card.id)
