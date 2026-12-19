@@ -105,6 +105,17 @@ const Set<String> encryptedDownTypes = {
   'cloud_agents',
   // The trust-group roster swap (`viewer/group_sync.dart`): the keys every member trusts.
   'group_sync',
+  // A computer's Claude Code and Codex accounts (CLI services/accounts.ts): names, emails and folders.
+  // `MACHINE_REQUESTS` types in the CLI.
+  'accounts_list',
+  'accounts_update',
+  'accounts_add',
+  'accounts_remove',
+  'claude_profiles_list',
+  'claude_profile_link',
+  // Claude Code or Codex signed in on a computer (CLI services/engineProbe.ts): its page, its redirect
+  // and its code.
+  'engine_sign_in',
   'codex_profiles_list',
   'codex_profile_link',
   // Asks the machine to read its OWN agent accounts' usage (cli/src/lib/accountUsage.ts). Missing

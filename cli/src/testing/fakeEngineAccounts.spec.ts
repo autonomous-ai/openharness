@@ -1,8 +1,16 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { createServer, type Server } from 'node:net'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
+import { readCodexRateLimits } from '../lib/codexRateLimits.js'
+import { engineExecutable, EngineSignIns, loopbackRedirectOf, printedPage, printedPageIn, signInPage, startEngineLogin, type EngineLogin, type SignInEngine } from '../lib/engineSignIn.js'
+
+// A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
+vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
 
 // The end-to-end harness is outside tsconfig's rootDir (src), so it is loaded untyped, as fakeEngineUntil.spec.ts
 // loads it.
@@ -38,6 +46,7 @@ function home(name: string, account?: string): string {
 }
 
 interface Started {
+  pid: number
   output(): string
   type(keys: string): void
   /** Until it is up: the id of its conversation. */
@@ -48,15 +57,20 @@ interface Started {
   ended(): Promise<number | null>
 }
 
-/** The fake engine run directly in [dir] as its home, with nothing else of this machine's. */
-function start(name: 'claude' | 'codex', dir: string, args: string[] = [], env: Record<string, string> = {}): Started {
+/** The fake engine's executable, its wrapper's config with [config] added. */
+function install(name: 'claude' | 'codex', config: Record<string, unknown> = {}): string {
   const bin = join(root, 'bin', name)
   mkdirSync(dirname(bin), { recursive: true })
   writeFileSync(bin, fakeEngineShim(name, {
     port: 1, dataDir: join(root, 'data'), claudeProjectsDir: join(root, '.claude', 'projects'), codexHome: join(root, '.codex'), root,
-    hookLog: join(root, 'hooks.log'),
+    hookLog: join(root, 'hooks.log'), ...config,
   }), { mode: 0o755 })
-  const engine = spawn(bin, args, {
+  return bin
+}
+
+/** The fake engine run directly in [dir] as its home, with nothing else of this machine's. */
+function start(name: 'claude' | 'codex', dir: string, args: string[] = [], env: Record<string, string> = {}, config: Record<string, unknown> = {}): Started {
+  const engine = spawn(install(name, config), args, {
     cwd: root, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
     env: { PATH: process.env.PATH, HOME: root, [name === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME']: dir, ...env },
   })
@@ -67,6 +81,7 @@ function start(name: 'claude' | 'codex', dir: string, args: string[] = [], env: 
   engine.stderr!.on('data', (chunk: Buffer) => { output += chunk.toString() })
   engine.on('close', (exit) => { code = exit })
   return {
+    pid: engine.pid!,
     output: () => output,
     type: (keys) => { engine.stdin!.write(keys) },
     session: () => vi.waitFor(() => {
@@ -244,4 +259,361 @@ describe.each(['claude', 'codex'] as const)('the fake %s in a home with neither 
     expect(resumed.output()).not.toContain(SCREEN)
     if (name === 'claude') expect(readFileSync(transcript(dir, id), 'utf8')).toBe('')
   }, 30_000)
+})
+
+/** Who is signed in to a home, its `fake-account.json`; null when nobody is. */
+const signedIn = (dir: string): unknown => {
+  try { return JSON.parse(readFileSync(join(dir, 'fake-account.json'), 'utf8')) } catch { return null }
+}
+/** Who the next sign-in in a home signs in. */
+const nextIs = (dir: string, email: string): void => writeFileSync(join(dir, 'fake-next-account.json'), JSON.stringify({ email }))
+
+// `accounts` in the wrapper's config: a home with no `fake-account.json` is signed out, and the logins and logouts work.
+describe('the fake engines\' sign-ins, with `accounts` in their config', () => {
+  const ACCOUNTS = { accounts: {} }
+  /** An account's command, run in [dir]. */
+  const run = (name: 'claude' | 'codex', dir: string, args: string[], accounts: Record<string, unknown> = {}, env: Record<string, string> = {}): Started =>
+    start(name, dir, args, env, { accounts })
+  const STATUS = { claude: ['auth', 'status', '--json'], codex: ['login', 'status'] }
+  const LOGOUT = { claude: ['auth', 'logout'], codex: ['logout'] }
+  /** What the engine itself says of [dir]: its exit code, and its words. */
+  const status = async (name: 'claude' | 'codex', dir: string): Promise<[number | null, string]> => {
+    const asked = run(name, dir, STATUS[name])
+    return [await asked.ended(), asked.output()]
+  }
+  /** A port of 127.0.0.1 that is held, until its server closes. */
+  const held = async (port = 0): Promise<Server | null> => {
+    const server = createServer()
+    return new Promise((resolve) => { server.once('error', () => resolve(null)).listen(port, '127.0.0.1', () => resolve(server)) })
+  }
+  const portOf = (server: Server): number => (server.address() as { port: number }).port
+  const get = async (url: string): Promise<{ status: number; location: string | null }> => {
+    // As the product hands a redirect over: to 127.0.0.1, whatever the page calls it.
+    const at = new URL(url)
+    at.hostname = '127.0.0.1'
+    const response = await fetch(at, { redirect: 'manual' })
+    return { status: response.status, location: response.headers.get('location') }
+  }
+  /** The redirect a browser makes once the person signed in on [page]. */
+  const redirectOf = (page: string, code = 'fake-code', state = new URL(page).searchParams.get('state')!): string =>
+    `${loopbackRedirectOf(page)!.href}?code=${code}&state=${state}`
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    // None is a launch: the tests that read launch-argv see agents only, and no hook runs.
+    expect([existsSync(join(root, 'launch-argv')), existsSync(join(root, 'hooks.log'))]).toEqual([false, false])
+  })
+
+  describe('who is signed in', () => {
+    it('Claude Code says the account, its organization twice and its plan, in its own names', async () => {
+      const dir = home('a')
+      writeFileSync(join(dir, 'fake-account.json'), JSON.stringify({ email: FIRST, orgId: 'org-1', orgName: 'Org 1', subscriptionType: 'max' }))
+      const [code, said] = await status('claude', dir)
+      expect(code).toBe(0)
+      expect(JSON.parse(said)).toEqual({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty',
+        email: FIRST, orgId: 'org-1', orgName: 'Org 1', subscriptionType: 'max', storedLoginOrganizationUuid: 'org-1' })
+    }, 30_000)
+
+    it('Claude Code says what the file says in place of what it would: another login, another stored organization', async () => {
+      const dir = home('a')
+      writeFileSync(join(dir, 'fake-account.json'), JSON.stringify({ email: FIRST, orgId: 'org-1', storedLoginOrganizationUuid: 'org-2', authMethod: 'api_key' }))
+      expect(JSON.parse((await status('claude', dir))[1])).toEqual({ loggedIn: true, authMethod: 'api_key', apiProvider: 'firstParty',
+        email: FIRST, orgId: 'org-1', storedLoginOrganizationUuid: 'org-2' })
+    }, 30_000)
+
+    it('a home with no account is signed out', async () => {
+      const [code, said] = await status('claude', home('a'))
+      expect([code, JSON.parse(said)]).toEqual([1, { loggedIn: false, authMethod: 'none', apiProvider: 'firstParty' }])
+      expect(await status('codex', home('b'))).toEqual([1, 'Not logged in\n'])
+      expect(await status('codex', home('c', FIRST))).toEqual([0, 'Logged in using ChatGPT\n'])
+    }, 30_000)
+
+    it('Codex\'s app-server gives the account and its limits, and asks for a login where there is none', async () => {
+      const dir = home('a'), bare = home('b', FIRST), out = home('c')
+      const primary = { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_762_500_000 }
+      const secondary = { usedPercent: 7, windowDurationMins: 10_080, resetsAt: 1_763_000_000 }
+      writeFileSync(join(dir, 'fake-account.json'), JSON.stringify({ email: FIRST, accountId: 'acct-1', rateLimits: { primary, secondary } }))
+      // Read as the product reads it, the home the only one of this process's it is given.
+      vi.stubEnv('HOME', root)
+      const read = (codexHome: string) => readCodexRateLimits({ codexHome, codexPath: install('codex', ACCOUNTS) })
+      expect(await read(dir)).toEqual({ ok: true, at: expect.any(Number), account: `${FIRST}:acct-1`, primary, secondary })
+      expect(await read(bare)).toEqual({ ok: true, at: expect.any(Number), account: null, primary: null, secondary: null })
+      expect(await read(out)).toEqual({ ok: false, reason: 'signedOut' })
+    }, 30_000)
+  })
+
+  describe.each(['claude', 'codex'] as const)('%s\'s logout', (name) => {
+    it('signs the home out, and no other', async () => {
+      const dir = home('a', FIRST), other = home('b', SECOND)
+      expect(await run(name, dir, LOGOUT[name]).ended()).toBe(0)
+      expect([signedIn(dir), signedIn(other)]).toEqual([null, { email: SECOND }])
+      expect((await status(name, dir))[0]).toBe(1)
+      // Signed out already, it has nothing to do.
+      expect(await run(name, dir, LOGOUT[name]).ended()).toBe(0)
+    }, 40_000)
+
+    it.each([
+      ['fail', 1, { email: FIRST }], ['kept', 0, { email: FIRST }], ['removed', 1, null],
+    ])('as `fake-logout` says, %s: exit %i', async (how, code, left) => {
+      const dir = home('a', FIRST)
+      writeFileSync(join(dir, 'fake-logout'), `${how}\n`)
+      expect(await run(name, dir, LOGOUT[name]).ended()).toBe(code)
+      expect(signedIn(dir)).toEqual(left)
+    }, 30_000)
+
+    it('hangs, still signed in, and ends by itself', async () => {
+      const dir = home('a', FIRST)
+      writeFileSync(join(dir, 'fake-logout'), 'hang')
+      const asked = performance.now()
+      expect(await run(name, dir, LOGOUT[name], { endsAfterMs: 1_500 }).ended()).toBe(1)
+      expect(performance.now() - asked).toBeGreaterThan(1_500)
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+    }, 30_000)
+
+    // Signed out by a wrapper that does not say so, the home would read as signed in again.
+    it('without `accounts`, is refused where there is an account', async () => {
+      const dir = home('a', FIRST)
+      const refused = start(name, dir, LOGOUT[name])
+      expect(await refused.ended()).not.toBe(0)
+      expect(refused.output()).toContain('no `accounts`')
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+    }, 30_000)
+  })
+
+  describe('`claude auth login --claudeai`', () => {
+    const LOGIN = ['auth', 'login', '--claudeai']
+    /** One under way in [dir]: the page it handed BROWSER, and the one it printed. */
+    const login = async (dir: string, accounts: Record<string, unknown> = {}) => {
+      const handed = join(root, 'handed'), browser = join(root, 'browser')
+      rmSync(handed, { force: true })
+      writeFileSync(browser, `#!/bin/sh\nprintf '%s' "$1" > '${handed}.tmp' && mv '${handed}.tmp' '${handed}'\n`, { mode: 0o755 })
+      const engine = run('claude', dir, LOGIN, accounts, { BROWSER: browser })
+      const page = await vi.waitFor(() => readFileSync(handed, 'utf8'), WAIT)
+      const printed = await vi.waitFor(() => {
+        const found = printedPageIn('claude', engine.output())
+        if (!found) throw new Error(`no page yet: ${engine.output()}`)
+        return found
+      }, WAIT)
+      return { engine, page, printed }
+    }
+
+    it('prints the opaque page, hands BROWSER the `localhost` one, and takes its redirect', async () => {
+      const dir = home('a', FIRST)
+      nextIs(dir, SECOND)
+      const { engine, page, printed } = await login(dir)
+      expect(printedPage('claude', printed)).toEqual({ page: printed, opaque: true })
+      expect(signInPage('claude', page, 'browser')).toEqual({ page })
+      // The login there is is kept until the new one is taken.
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+      expect((await get(redirectOf(page))).status).toBe(200)
+      expect(await engine.ended()).toBe(0)
+      expect(signedIn(dir)).toEqual({ email: SECOND })
+      expect((await status('claude', dir))[0]).toBe(0)
+    }, 30_000)
+
+    it('takes the code on its input', async () => {
+      const dir = home('a')
+      nextIs(dir, FIRST)
+      const { engine, page } = await login(dir)
+      engine.type(`fake-code#${new URL(page).searchParams.get('state')}\n`)
+      expect(await engine.ended()).toBe(0)
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+    }, 30_000)
+
+    it.each(['another code', 'another login\'s code', 'a redirect with another state', 'a redirect with another code'])('%s ends it with 1, the home as it was', async (what) => {
+      const dir = home('a', FIRST)
+      nextIs(dir, SECOND)
+      const { engine, page } = await login(dir)
+      if (what === 'another code') engine.type(`other#${new URL(page).searchParams.get('state')}\n`)
+      else if (what === 'another login\'s code') engine.type('fake-code#other\n')
+      else expect((await get(what.endsWith('state') ? redirectOf(page, 'fake-code', 'other') : redirectOf(page, 'other'))).status).toBe(400)
+      expect(await engine.ended()).toBe(1)
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+    }, 30_000)
+
+    it('answers another page without ending', async () => {
+      const dir = home('a')
+      nextIs(dir, FIRST)
+      const { engine, page } = await login(dir)
+      expect((await get(new URL('/favicon.ico', loopbackRedirectOf(page)!).href)).status).toBe(404)
+      expect((await get(redirectOf(page))).status).toBe(200)
+      expect(await engine.ended()).toBe(0)
+    }, 30_000)
+
+    it('ends by itself, with 1', async () => {
+      const dir = home('a')
+      const { engine } = await login(dir, { endsAfterMs: 1_500 })
+      expect(await engine.ended()).toBe(1)
+      expect(signedIn(dir)).toBeNull()
+    }, 30_000)
+
+    it('with no `fake-next-account.json`, says so and signs nobody in', async () => {
+      const dir = home('a')
+      const { engine, page } = await login(dir)
+      engine.type(`fake-code#${new URL(page).searchParams.get('state')}\n`)
+      expect(await engine.ended()).not.toBe(0)
+      expect(engine.output()).toContain('no fake-next-account.json')
+      expect(signedIn(dir)).toBeNull()
+    }, 30_000)
+  })
+
+  describe('`codex login`', () => {
+    /** One under way in [dir], on any free port, and its page. */
+    const login = async (dir: string, accounts: Record<string, unknown> = { ports: [0] }) => {
+      const engine = run('codex', dir, ['login'], accounts)
+      const page = await vi.waitFor(() => {
+        const found = printedPageIn('codex', engine.output())
+        if (!found) throw new Error(`no page yet: ${engine.output()}`)
+        return found
+      }, WAIT)
+      return { engine, page, port: Number(loopbackRedirectOf(page)!.port) }
+    }
+
+    it('signs the home out before its page, takes the redirect, and ends once its own page is opened', async () => {
+      const dir = home('a', FIRST)
+      nextIs(dir, SECOND)
+      const { engine, page, port } = await login(dir)
+      expect(signInPage('codex', page, 'printed', [port])).toEqual({ page })
+      expect(signedIn(dir)).toBeNull()
+      expect((await status('codex', dir))[0]).toBe(1)
+      const taken = await get(redirectOf(page))
+      expect([taken.status, taken.location]).toEqual([302, `http://localhost:${port}/success`])
+      expect((await get(taken.location!)).status).toBe(200)
+      expect(await engine.ended()).toBe(0)
+      expect(engine.output()).toContain('Successfully logged in')
+      expect(signedIn(dir)).toEqual({ email: SECOND })
+    }, 30_000)
+
+    it('refuses a redirect with another state and waits on, and ends with 1 on another code', async () => {
+      const dir = home('a', FIRST)
+      nextIs(dir, SECOND)
+      const { engine, page } = await login(dir)
+      expect((await get(redirectOf(page, 'fake-code', 'other'))).status).toBe(400)
+      expect((await get(redirectOf(page, 'other'))).status).toBe(400)
+      expect(await engine.ended()).toBe(1)
+      // Signed out as it started, and so it stays.
+      expect(signedIn(dir)).toBeNull()
+    }, 30_000)
+
+    it('goes to its second port when the first is taken, and ends with 1 when both are', async () => {
+      const dir = home('a', FIRST)
+      const first = (await held())!, second = (await held())!
+      try {
+        const { port } = await login(dir, { ports: [portOf(first), 0] })
+        expect(port).not.toBe(portOf(first))
+        const refused = run('codex', dir, ['login'], { ports: [portOf(first), portOf(second)] })
+        expect(await refused.ended()).toBe(1)
+        expect(refused.output()).toContain('is already in use')
+      } finally {
+        first.close()
+        second.close()
+      }
+    }, 30_000)
+
+    it('ends by itself, with 1', async () => {
+      const { engine } = await login(home('a'), { ports: [0], endsAfterMs: 1_500 })
+      expect(await engine.ended()).toBe(1)
+    }, 30_000)
+
+    // npm's wrapper alone is ended, by the product as by a test: its child would hold the port for the next one.
+    it('lets its port go once its wrapper is ended', async () => {
+      const { engine, port } = await login(home('a'))
+      process.kill(engine.pid, 'SIGKILL')
+      await vi.waitFor(async () => {
+        const free = await held(port)
+        expect(free).not.toBeNull()
+        free!.close()
+      }, WAIT)
+    }, 30_000)
+  })
+
+  describe('`codex login --device-auth`', () => {
+    const DEVICE = ['login', '--device-auth']
+    /** What it printed, read as #5661's one-time code is: its colour codes out, each leaving a line break. */
+    const shown = (output: string): { page?: string; code?: string } => {
+      const text = stripVTControlCharacters(output.replace(/\x1b/g, '\n$&'))
+      return { page: /Open this link[^\n]*\s+(\S+)/.exec(text)?.[1], code: /one-time code[\s\S]*?\n\s*([A-Z0-9]{4}-[A-Z0-9]{5})\s*\n/.exec(text)?.[1] }
+    }
+
+    it('signs the home out, prints the page and a code in colour, and ends once it is approved', async () => {
+      const dir = home('a', FIRST)
+      nextIs(dir, SECOND)
+      const engine = run('codex', dir, DEVICE)
+      await vi.waitFor(() => { expect(shown(engine.output()).code).toBeDefined() }, WAIT)
+      const { page, code } = shown(engine.output())
+      expect(page).toBe('https://auth.openai.com/codex/device')
+      expect(engine.output()).toContain(`\x1b[94m${page}\x1b[0m`)
+      expect(engine.output()).toContain(`\x1b[94m${code}\x1b[0m`)
+      expect(signedIn(dir)).toBeNull()
+      writeFileSync(join(dir, 'fake-approved'), '')
+      expect(await engine.ended()).toBe(0)
+      expect(signedIn(dir)).toEqual({ email: SECOND })
+      // One approval is for one code.
+      expect(existsSync(join(dir, 'fake-approved'))).toBe(false)
+    }, 30_000)
+
+    it('ends by itself, with 1, the home signed out', async () => {
+      const dir = home('a', FIRST)
+      expect(await run('codex', dir, DEVICE, { endsAfterMs: 1_500 }).ended()).toBe(1)
+      expect(signedIn(dir)).toBeNull()
+    }, 30_000)
+  })
+
+  // The whole way of `engine_sign_in`: the login started as the product starts it, its pages through the product's checks.
+  describe('as the product signs in', () => {
+    let logins: EngineLogin[] = []
+    const signIns = (): EngineSignIns => new EngineSignIns((engine) => {
+      const login = startEngineLogin(engine)
+      logins.push(login)
+      return login
+    }, undefined, undefined, () => {}, () => {}, () => {})
+    const prepared = (engine: SignInEngine): string => {
+      const dir = home('a')
+      nextIs(dir, FIRST)
+      install(engine, ACCOUNTS)
+      vi.stubEnv('HOME', root)
+      vi.stubEnv('TMPDIR', root)
+      vi.stubEnv('PATH', join(root, 'bin'))
+      vi.stubEnv(engine === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME', dir)
+      // Before any start: what would be started is the fake.
+      expect(homedir()).toBe(root)
+      expect(resolveBinaryOnPath(engineExecutable(engine))).toBe(join(root, 'bin', engine))
+      return dir
+    }
+    const until = (state: string, ask: () => Promise<Record<string, unknown>>) => vi.waitFor(async () => {
+      const answer = await ask()
+      expect(answer).toMatchObject({ state })
+      return answer
+    }, WAIT)
+
+    afterEach(() => {
+      for (const { child, done } of logins) { child.kill('SIGKILL'); done() }
+      logins = []
+    })
+
+    it.each(['callback', 'code'] as const)('Claude Code, by its %s', async (by) => {
+      const dir = prepared('claude'), running = signIns()
+      const ask = (sent: Record<string, unknown> = {}) => running.read({ operationId: 'op1', engine: 'claude', ...sent })
+      const { url } = await until('page', ask)
+      const redirect = redirectOf(String(url))
+      const state = new URL(redirect).searchParams.get('state')
+      await ask(by === 'callback' ? { callback: redirect } : { code: `fake-code#${state}` })
+      await until('done', ask)
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+    }, 40_000)
+
+    // Codex's own two ports, the only ones the product takes. A login on this computer may hold both: then there is
+    // nothing this can show.
+    it('Codex, by its callback, on one of its own ports', async (context) => {
+      const free = [await held(1455), await held(1457)].filter((server) => server !== null)
+      for (const server of free) await new Promise((closed) => { server.close(closed) })
+      if (!free.length) return context.skip('1455 and 1457 are both taken on this computer')
+      const dir = prepared('codex'), running = signIns()
+      const ask = (sent: Record<string, unknown> = {}) => running.read({ operationId: 'op1', engine: 'codex', ...sent })
+      const { url } = await until('page', ask)
+      await ask({ callback: redirectOf(String(url)) })
+      await until('done', ask)
+      expect(signedIn(dir)).toEqual({ email: FIRST })
+    }, 40_000)
+  })
 })

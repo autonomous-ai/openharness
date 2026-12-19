@@ -86,6 +86,7 @@ class ClonePane {
     this.placement,
     this.attempt = 1,
     this.startedHere = false,
+    this.onAccountInUse = false,
     this.onDesk = CloneOnDesk.notYet,
     this.form,
   });
@@ -96,6 +97,10 @@ class ClonePane {
   /// restart: it has the engine and the repository alone, and Retry asks.
   final bool startedHere;
 
+  /// It starts on the account in use on its computer, which a Retry asks for
+  /// again: not one the person picked for it.
+  final bool onAccountInUse;
+
   final String machineId;
 
   /// The start this tile follows; Retry makes a new one.
@@ -105,7 +110,7 @@ class ClonePane {
   /// alias the person pasted.
   final String repository;
   final String repositoryUrl;
-  final Map<String, dynamic> choices;
+  Map<String, dynamic> choices;
   final PaneSplitRequest? split;
   final HarnessPlacement? placement;
   int attempt;
@@ -141,6 +146,13 @@ class ClonePane {
   }
 
   String get engine => '${choices['engine'] ?? ''}';
+
+  /// The account in use now is in [folder], or is the default one.
+  void startIn(String? folder) {
+    final home = '${engine}Home';
+    choices = {...choices}..remove(home);
+    if (folder != null) choices[home] = folder;
+  }
 }
 
 /// One `project_clone_watch` answer: the clone's phase and numbers.

@@ -38,13 +38,13 @@
 import { isTerminalEngine, type AgentEngine } from '../engines/types.js'
 import { launchedGrid, type GridAssignment } from './gridAssignmentWire.js'
 import type { LaunchOverrides } from './launchOverrides.js'
-import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, settledAs, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
+import { guardHeld, heldFirstLaunch, matchesLaunchReceipt, pendingHome, RegistryOwnershipChanged, type AgentLaunch, type LaunchPublication, type ProcessIdentity, type RegisteredSession, type RegistryAuthority, type registry } from './registry.js'
 import { IdentityReadUnavailable } from '../engines/kit/identityScan.js'
 import type { TerminalDispatchControl, TerminalRuntimeRef } from './terminalTypes.js'
 import type { WindowsPaneLaunch } from './windows/engineStart.js'
 import { processAmong, sameProcessIdentity, sameTerminalPlacement, terminalInstanceId, terminalRouteKey } from './terminalRuntime.js'
 import { resumesConversation } from './resumeCapability.js'
-import { holdsResumedConversation } from './resumeStoppedAgent.js'
+import { holdsLaunch } from './resumeStoppedAgent.js'
 import { codeOrLength, errorKind, sid } from './log.js'
 import { publishEngine } from './paneEngineProcess.js'
 import { STARTING_AGAIN, supportsNativeFork } from './engineLaunch.js'
@@ -1099,13 +1099,7 @@ async function watchRestoredPane(
         // its engine moving it onto another conversation (a `/clear`, Codex's first prompt naming a new thread): the
         // receipt is followed there, its conversation and the evidence of it being all that moved. Either hook also
         // settles a home the launch left pending.
-        current = () => {
-          const row = deps.registry.byAgent(agentId), receipt = settledAs(ready, row)
-          return lifecycle() && (matchesLaunchReceipt(row, receipt) || !!row && row.sessionId !== receipt.sessionId
-            && holdsResumedConversation(row, receipt.sessionId, receipt.processIdentity)
-            && matchesLaunchReceipt({ ...row, sessionId: receipt.sessionId, transcriptPath: receipt.transcriptPath,
-              evidenceRevision: receipt.evidenceRevision }, receipt))
-        }
+        current = () => lifecycle() && holdsLaunch(deps.registry.byAgent(agentId), ready)
         // A resume the engine rejects does not fail to start — it starts, prints why, and exits a
         // few seconds later. Keep the pane (and the fallback) for a settling window before handing
         // it over; a pane let go at first sight of the process vanished with the engine and took

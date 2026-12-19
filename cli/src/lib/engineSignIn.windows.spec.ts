@@ -113,8 +113,8 @@ beforeEach(() => {
   // The home as Node reads it on this host and on Windows.
   for (const name of ['HOME', 'USERPROFILE']) vi.stubEnv(name, HOME)
   vi.stubEnv('PATH', 'C:\\harness')
-  // The temporary folder, on Windows: what a login writes there is the fake's.
-  vi.stubEnv('TMPDIR', 'C:\\Temp')
+  // The temporary folder, as this host names it and as Windows does: what a login writes there is the fake's.
+  for (const name of ['TMPDIR', 'TEMP', 'TMP']) vi.stubEnv(name, 'C:\\Temp')
   put(NODE)
 })
 afterEach(() => {

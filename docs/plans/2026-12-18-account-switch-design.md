@@ -135,7 +135,8 @@ message after it. It needs no entry in the core's list of turn deliverers.
   - Claude Code: `claude auth status --json` gives the email, organization and plan. The account key is a hash of the
     email and the stored login's organization, made as `accountKey` makes Codex's. When the two organizations it prints
     differ, the identity is unknown.
-  - Codex: the account its app-server already names.
+  - Codex: its app-server. The id it names is the ChatGPT workspace's, and each user of one has limits of their own, so
+    the key is a hash of the user's email, which it answers too, and that id. With no email the identity is unknown.
 - The key is the same on every machine. The name shown is the person's own (Rename), else what the CLI says. A name, a
   place in the order and the number in `Account 2` belong to the account, so they go to the person's other linked
   machines, as a cooldown does: by its key, each with the time it was changed, and nothing else. System default is a
@@ -154,9 +155,9 @@ message after it. It needs no entry in the core's list of turn deliverers.
 ### The account new agents use
 
 The service keeps each engine's account in use on this machine. Clients read it and pass its folder in `agent_create`,
-as the Desktop's account picker does today. With the service down, or none picked, a new agent uses System default. With
-the automatic setting on, a new agent skips an account that is cooling down and takes the next; the pick itself does not
-change.
+as the Desktop's account picker does today. With none picked, a new agent uses System default. With the service down, or
+the picked folder gone, the Desktop holds the start with a line, never on System default by itself. With the automatic
+setting on, a new agent skips an account that is cooling down and takes the next; the pick itself does not change.
 
 ### Seeing the limit
 
@@ -425,16 +426,24 @@ account folder would bring the agent back without them, and its subagents on oth
 
 - **A folder Harness made** (by `Add account`) takes them from System default: when it is made, and again before a
   switch into it, if they changed.
-  - `skills`, `agents`, `commands` and `CLAUDE.md` are copied file by file. A file that account changed or deleted
-    itself is left as it is. `plugins` is copied too, with the paths inside its records pointed at the new folder.
+  - `skills`, `agents`, `commands`, `rules`, `output-styles`, `CLAUDE.md` and `keybindings.json` are copied file by
+    file. A file that account changed or deleted itself is left as it is. `plugins` is copied too, with the paths inside
+    its records pointed at the new folder.
+  - A link among them comes as a link to the same place, never as the files behind it: it stays up to date, and another
+    tool's folder, its login too, is not copied. One that leads to a login of these accounts doesn't come. Where a link
+    can't be made (a file's, on Windows without the right), it is left out and counted.
   - Settings are merged by key, and what that account changed itself is kept. Keys, tokens, sign-in helpers, and
     Harness's own hooks and permission rules, which it installs per folder, are left out.
   - MCP servers: those of Harness's connections, as a create adds them today. The person's own, from `.claude.json`, are
-    merged by name; nothing else of that file is kept, logged or used.
+    merged by name, whole, also one that holds a key: it is the same person on the same computer, and without its servers
+    an agent would lose its tools at a switch. They go only into a folder Harness made, whose `.claude.json` is the
+    person's alone to read (0600). No value of a server's `env` or headers is in a log line, an error or an answer to
+    an app. Nothing else of that file is kept, logged or used.
 - **A folder the person made** is used as it is. If Claude Code asks a question of its own there as it starts, such as
   about a project's MCP server approved only in the old account, the start runs out of time and the harness goes back.
   Harness answers no such question for the person, and never writes to the project.
-- Codex: the same for `config.toml`, `AGENTS.md`, `skills` and `prompts`.
+- Codex: the same for `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `rules`, `skills` and `prompts`. Another model
+  provider never comes: it would take the account off its subscription.
 
 ### The accounts screen
 
@@ -444,10 +453,11 @@ Settings ▸ Agents ▸ Accounts, in our words and design system:
   order and carry on.` and the warning `The labs may treat this as avoiding their limits and lock the account.`
 - **Per engine:** the System default row, then search with a count, then the added accounts in order, dragged to change
   it, and `Add account` with its menu (`Sign in`, `Use a folder…`).
-- **An added account's row:** name, `This device`, `Active`, organization and plan, the usage bar with percent used and
+- **An added account's row:** name, `This machine`, `Active`, organization and plan, the usage bar with percent used and
   `resets in 3h 11m`, refresh, and ⋯. Signed out: `Sign in to see usage`. At its limit: `Limited`.
 - An account with no name of the person's also says `Account 2`, which is what agents call it.
-- **⋯:** `Rename`, `Sign in again`, and `Remove…` in red, with a confirm.
+- **⋯:** `Use` while another account is in use, `Rename`, `Sign in again`, and `Remove…` in red, with a confirm. System
+  default's is `Use` alone, also while it is signed out.
 - **Remove** takes the account out of Harness. For a folder Harness made, it first signs out with the engine's own
   logout. Conversations stay on disk. It is refused while an agent runs on the account.
 - **Other machines ›** shows another machine's accounts, with the same rows and menus. Only `Use a folder…` differs: it
@@ -480,7 +490,7 @@ crosses. When B is this computer, the redirect reaches the login by itself and A
 ```
 Add Claude Code account · Mac Studio            Add Codex account · Mac Studio
 ┌──────────────────────────────────────┐        ┌──────────────────────────────────────┐
-│ Sign in in your browser              │        │ Open the page and enter this code    │
+│ Sign in with your browser            │        │ Open the page and enter this code    │
 │ Use the account you want to add.     │        │                                      │
 │                                      │        │   ABCD-12345   [Copy]                │
 │ [Open again]  [Copy link]            │        │                                      │

@@ -37,6 +37,7 @@ void main() {
           'bin': HarnessRootKind.data,
           'dsh': HarnessRootKind.data,
           'claude-profiles': HarnessRootKind.data,
+          'codex-profiles': HarnessRootKind.data,
           'desktop-app-v2': HarnessRootKind.data,
           'viewer-app-v2': HarnessRootKind.data,
           'tui': HarnessRootKind.data,
@@ -57,7 +58,7 @@ void main() {
           'monitor': HarnessRootKind.state,
         },
       );
-      expect(HarnessEntry.values, hasLength(26));
+      expect(HarnessEntry.values, hasLength(27));
     });
 
     test(

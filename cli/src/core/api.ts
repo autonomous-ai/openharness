@@ -707,6 +707,8 @@ export const ENGINE_PROBE_REQUESTS = ['engines_probe', 'engine_sign_in'] as cons
 /** Change agent's handoff file, prepared in the edge host (services/handoff.ts), and the conversation itself moved
  *  between Claude Code and Codex there (services/sessionMigrate.ts). */
 export const HANDOFF_REQUESTS = ['agent_handoff_prepare', 'agent_handoff_complete', 'agent_session_migrate'] as const
+/** The person's Claude Code and Codex accounts, in the edge host (services/accounts.ts). */
+export const ACCOUNTS_REQUESTS = ['accounts_list', 'accounts_update', 'accounts_add', 'accounts_remove', 'accounts_sync'] as const
 /** Connected services for every local agent, and their MCP bridge, in the edge host (services/connectors.ts). */
 export const CONNECTORS_REQUESTS = ['connectors'] as const
 /** Sharing this machine with other accounts, and adding machines shared with this one, in the edge host

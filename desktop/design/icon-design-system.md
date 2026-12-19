@@ -69,8 +69,8 @@ to compensate for excess container padding.
 - Keep a selected state legible without color: checkmarks, labels and shape
   changes carry meaning. Zoom becomes Restore; loading can animate only while
   work is actually pending, respecting Reduce Motion.
-- Subscription allowance values use `usageLow` at 6–20% remaining and
-  `usageCritical` at 5% or less; healthy and unknown figures stay neutral.
+- Subscription allowance values use `usageLow` at 80–94% used and
+  `usageCritical` at 95% or more and at a limit; healthy and unknown figures stay neutral.
   Provider artwork retains its identity colors. Values and tooltip status text
   carry the meaning alongside color. Flutter and AppKit share contrast-adjusted
   ink with at least 4.5:1 text contrast on the selected workspace surface.

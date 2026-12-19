@@ -18,6 +18,7 @@ import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordi
 import type { TerminalRuntimeRef } from '../../lib/terminalTypes.js'
 import { resolvePaneEngineProcess } from '../../lib/paneEngineProcess.js'
 import { guardHold } from '../../lib/restoreAgents.js'
+import { holdsLaunch } from '../../lib/resumeStoppedAgent.js'
 import { sameProcessIdentity, terminalRouteKey, terminalRuntimeLabel } from '../../lib/terminalRuntime.js'
 
 export interface PaneWatcherDeps {
@@ -136,11 +137,11 @@ export function createPaneWatcher({ registry, announceSession, triggerHint, capt
           }
           const ready = publication.state === 'confirmed' ? publication.entry : null
           const committed = () => lifecycle() && !!ready && terminals.backendFor(spawned.runtime) === backend
-            && matchesLaunchReceipt(registry.byAgent(pending.agentId), ready)
+            && holdsLaunch(registry.byAgent(pending.agentId), ready)
           if (!committed()) return
           await backend.releaseHold(spawned.runtime, committed)
           if (!committed() || !ready) return
-          announceSession(ready)
+          announceSession(structuredClone(registry.byAgent(pending.agentId)!))
           // Before the hint: the pass it asks for is the one that must see this pane again.
           releaseRoute()
           void triggerHint(spawned.runtime, engine).catch((error) => {

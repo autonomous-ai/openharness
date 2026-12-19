@@ -22,7 +22,9 @@ import { VERSION } from '../version.js'
 /** One window as Codex reports it (`RateLimitWindow`): `resetsAt` in unix seconds. */
 export interface CodexWindow { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null }
 export type CodexRateLimits =
-  | { ok: true; accountId: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
+  /** `at`: when Codex answered, in ms (Date.now()). An answer is kept a minute. `account`: the user's email and the
+   *  workspace's id, as Codex's own id is the workspace's and the limits are each user's. Only ever hashed (`accountKey`). */
+  | { ok: true; at: number; account: string | null; primary: CodexWindow | null; secondary: CodexWindow | null }
   | { ok: false; reason: 'missing' | 'signedOut' | 'failed' }
   /** `since`: when the oldest reader in the way started, in ms (Date.now()). */
   | { ok: false; reason: 'busy'; since: number }
@@ -34,9 +36,12 @@ export interface CodexRateLimitsOptions {
   codexHome?: string
   start?: typeof startEngine
   codexPath?: string
+  /** After a sign-in: neither the answer kept for this home nor a read that began before it, which may be the old
+   *  account's. */
+  fresh?: boolean
 }
 
-const INITIALIZE = 1, READ = 2
+const INITIALIZE = 1, READ = 2, WHO = 3
 /** Codex answering that the read needs a login, in the words its errors use. */
 const SIGNED_OUT = /auth|log ?in|sign(ed)? ?in|unauthori[sz]ed/i
 
@@ -47,6 +52,8 @@ const OVERDUE_MS = 10_000
 /** Not answered by then, a read has failed, and its input is closed. Awake time: a plain timer set before a sleep would close
  *  it at the wake, on a Codex that has not had its 3 minutes. */
 const UNANSWERED_MS = 3 * 60_000
+/** How long the limits wait for who is signed in: Codex may ask its server for that, and has the limits already. */
+const WHO_WAIT_MS = 2_000
 /** How long an answer serves its home: longer than the 5 s Codex lives past the end of its input. */
 const ANSWER_FRESH_MS = 60_000
 /** Still running so long after its input was closed, a reader is left. */
@@ -68,7 +75,8 @@ interface Reader {
 interface Moment { date: number; steady: number }
 const moment = (): Moment => ({ date: Date.now(), steady: performance.now() })
 const age = (at: Moment): number => Math.max(Date.now() - at.date, performance.now() - at.steady)
-interface Home { readers: Set<Reader>; answer?: { result: CodexRateLimits; at: Moment } }
+/** `order`: its reader's, by their starts. */
+interface Home { readers: Set<Reader>; started: number; answer?: { result: CodexRateLimits; at: Moment; order: number } }
 
 const homes = new Map<string, Home>()
 /** The readers left, of every home. */
@@ -76,12 +84,12 @@ const left = new Set<Reader>()
 
 export function readCodexRateLimits(options: CodexRateLimitsOptions = {}): Promise<CodexRateLimits> {
   const key = options.codexHome ?? ''
-  const home = homes.get(key) ?? { readers: new Set() }
+  const home = homes.get(key) ?? { readers: new Set(), started: 0 }
   homes.set(key, home)
-  if (home.answer && age(home.answer.at) < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
+  if (!options.fresh && home.answer && age(home.answer.at) < ANSWER_FRESH_MS) return Promise.resolve(home.answer.result)
   const readers = [...home.readers]
   const asked = readers.find(({ state }) => state === 'asked')
-  if (asked) return asked.reply
+  if (asked && !options.fresh) return asked.reply
   if (readers.length >= MAX_IN_HOME || readers.some(({ state }) => state === 'unanswered')) return busy(readers)
   if (left.size >= MAX_LEFT) return busy([...left])
   return startReader(home, options)
@@ -115,6 +123,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     state: 'asked',
   }
   home.readers.add(reader)
+  const order = ++home.started
   const lines = createInterface({ input: stdout })
   // Whatever it still writes is read and dropped: a full pipe would hold its end.
   const drop = () => {
@@ -134,14 +143,18 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   const finish = (state: 'answered' | 'unanswered', result: CodexRateLimits) => {
     if (reader.state !== 'asked') return
     reader.state = state
-    if (state === 'answered') home.answer = { result, at: moment() }
+    // One that answers after a later one is the older word.
+    if (state === 'answered' && !(home.answer && home.answer.order > order)) home.answer = { result, at: moment(), order }
     unanswered.cancel()
+    clearTimeout(waiting)
     stdin.end()
     drop()
     if (running) leaving = setTimeout(leave, LEFT_MS).unref()
     else home.readers.delete(reader)
     settle(result)
   }
+  let who: string | null | undefined, limits: unknown, waiting: NodeJS.Timeout | undefined
+  const answer = () => finish('answered', rateLimitsOf(limits, who ?? null))
   const leave = () => {
     left.add(reader)
     console.log(`[usage] codex read left running 60 s after its input closed · pid ${pid}`)
@@ -154,7 +167,7 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     if (reader.state !== 'asked') home.readers.delete(reader)
   })
   // Only once its output is read, so an answer written just before it exits still counts.
-  child.once('close', () => finish('unanswered', FAILED))
+  child.once('close', () => limits === undefined ? finish('unanswered', FAILED) : answer())
   // A server gone before the request is written, or an output that breaks: its close or the 3 minutes say so. The lines
   // give the output's error again while they are read, and unheard it would end this process.
   for (const pipe of [stdin, stdout, lines]) pipe.on('error', () => {})
@@ -165,13 +178,19 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
     let message: { id?: unknown; method?: unknown; result?: unknown; error?: { message?: unknown } }
     try { message = JSON.parse(line) ?? {} } catch { return }
     // With a method it is a request or a notification of Codex's own, whose ids are not this read's.
-    if (message.method !== undefined || (message.id !== INITIALIZE && message.id !== READ)) return
-    if (message.error) {
+    if (message.method !== undefined || (message.id !== INITIALIZE && message.id !== READ && message.id !== WHO)) return
+    if (message.id === WHO) {
+      who = message.error ? null : userOf(message.result)
+      if (limits !== undefined) answer()
+    } else if (message.error) {
       finish('answered', { ok: false, reason: message.id === READ && SIGNED_OUT.test(String(message.error.message ?? '')) ? 'signedOut' : 'failed' })
     } else if (message.id === READ) {
-      finish('answered', rateLimitsOf(message.result))
+      limits = message.result ?? null
+      if (who !== undefined) answer()
+      else waiting = setTimeout(answer, WHO_WAIT_MS)
     } else if (running) {
       send({ method: 'initialized' })
+      send({ id: WHO, method: 'account/read', params: {} })
       send({ id: READ, method: 'account/rateLimits/read', params: { excludeResetCreditDetails: true } })
     }
   })
@@ -179,10 +198,17 @@ function startReader(home: Home, { codexHome, start = startEngine, codexPath = e
   return reader.reply
 }
 
-function rateLimitsOf(result: unknown): CodexRateLimits {
+/** In one letter case, as an account's key is the same on every computer. */
+function userOf(result: unknown): string | null {
+  const email = record(record(result)?.account)?.email
+  return typeof email === 'string' && email ? email.toLowerCase() : null
+}
+
+function rateLimitsOf(result: unknown, who: string | null): CodexRateLimits {
   const value = record(result), limits = record(value?.rateLimits)
   if (!limits) return { ok: false, reason: 'failed' }
-  return { ok: true, accountId: typeof value!.accountId === 'string' ? value!.accountId : null, primary: windowOf(limits.primary), secondary: windowOf(limits.secondary) }
+  const workspace = value!.accountId
+  return { ok: true, at: Date.now(), account: who && typeof workspace === 'string' ? `${who}:${workspace}` : null, primary: windowOf(limits.primary), secondary: windowOf(limits.secondary) }
 }
 
 function windowOf(raw: unknown): CodexWindow | null {

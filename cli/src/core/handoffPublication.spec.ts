@@ -553,6 +553,13 @@ it('holds an unserializable inline preparation without filesystem effects', asyn
   expect(fs.readdirSync(data)).toEqual([])
 })
 
+// OpenCode's history comes from its database, so no file it was read from is named here.
+it('publishes a bound fork\'s own conversation, read from no file', async () => {
+  row.forkedFrom = { agentId: 'source', name: 'Source', sessionId: 'ses-source' }
+  const ctx = await setup()
+  await expect(ctx.publish(ctx.prepared, ctx.permit)).resolves.toEqual(ctx.prepared.result)
+})
+
 it('rechecks request lifetime after reading current authority', async () => {
   const ctx = await setup()
   let current = true

@@ -309,6 +309,7 @@ lib/agentSettings.ts
 lib/agentUsageWire.ts
 lib/apiConnectionMetadata.ts
 lib/apiInstructions.ts
+lib/askShell.ts
 lib/attachTracker.ts
 lib/attachTranscript.ts
 lib/authSession.ts
