@@ -9,6 +9,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
+import { codexTaskBoundary } from '../engines/codex/normalizer.js'
 import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
 import { within } from '../lib/pathContainment.js'
@@ -20,7 +21,7 @@ import type { CoreDoor } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
 import { prepareSetup } from './setup.js'
-import { stopIn, type FoundStop } from './stops.js'
+import { askedSince, stopIn, type FoundStop } from './stops.js'
 import { isOne, see, type AccountStore } from './store.js'
 import type {
   Account, AccountEngine, AccountState, Cooldown, Identity, Stop, SwitchBy, SwitchEnd, SwitchRecord, SwitchWhy, UsageWindow,
@@ -70,6 +71,8 @@ const SETTLE_MS = 30_000
 const USAGE_MS = 5_000
 /** How long Claude Code has to show its account screen once it was sent a message. */
 const SCREEN_MS = 5_000
+/** That screen, as a look names it. */
+const ACCOUNT_SCREEN = 'account'
 /** How often a conversation is copied in one switch: a turn may begin after each copy. */
 const COPIES_MAX = 3
 /** The core's refusals after which the agent is looked at again, and its conversation copied again. */
@@ -78,7 +81,8 @@ const AGAIN = new Set(['working', 'asks', 'draft', 'commands', 'changed'])
 const codeOf = (error: unknown): string => String((error as NodeJS.ErrnoException).code)
 const WHY = new Map<string, SwitchWhy>([['ENOSPC', 'disk'], ['EDQUOT', 'disk'], ['OTHER_COPY', 'other_copy']])
 /** How a switch that ended for [why] counts: with these its agent was restarted, or the reason has no name. */
-const endFor = (why: SwitchWhy): SwitchEnd => ['went_back', 'stopped', 'unsure'].includes(why) ? 'went_back' : 'refused'
+const endFor = (why: SwitchWhy): SwitchEnd =>
+  ['went_back', 'stopped', 'unsure'].includes(why) ? 'went_back' : why === 'lab_refused' ? 'server_refused' : 'refused'
 
 /** How a switch ended, and what the agent's row says then. Thrown, as it can end at each step. `open`: it isn't known where
  *  the agent runs, so the record stays for the next start. */
@@ -94,6 +98,8 @@ interface Job {
   copies: number
   /** The core was asked to restart it, or is about to be: from here on only its end says where the agent runs. */
   closing?: boolean
+  /** It runs on the account it goes to, in its conversation. */
+  moved?: true
   finish(end: SwitchEnd): void
 }
 
@@ -140,6 +146,12 @@ async function tailOf(path: string): Promise<string[]> {
   return lines
 }
 
+/** What Codex calls the error that its last turn ended in. */
+function codexError(lines: readonly string[]): unknown {
+  const end = lines.findLast((line) => codexTaskBoundary(line) === 'ends')
+  return end && (JSON.parse(end) as { payload: { error?: { codex_error_info?: unknown } } }).payload.error?.codex_error_info
+}
+
 /** Whose account an agent is on, and what its last turn ran. */
 type Whose = Parameters<typeof nextAccount>[0]
 
@@ -151,15 +163,17 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The account a switch from [from] would take now, by the very choice `ask` makes. It queues and keeps nothing. Rejects
    *  when the accounts can't be read. */
   next(engine: AccountEngine, from: Whose): Promise<ReturnType<typeof nextAccount>>
+  /** A turn of that agent ended, in an [error] or not. The first one after a switch says whether the lab took the conversation. */
+  turnEnded(row: AgentView, error: boolean): void
   state(agentId: string): AccountState | null
 } {
   const { store, door, identities, now, log } = deps
   const queue: Job[] = []
-  const states = new Map<string, AccountState>()
+  const states = new Map<string, { state: AccountState; by: SwitchBy }>()
   let running = false
 
-  function show(agentId: string, state: AccountState | null): void {
-    if (state) states.set(agentId, state)
+  function show({ agentId, by }: Pick<SwitchRecord, 'agentId' | 'by'>, state: AccountState | null): void {
+    if (state) states.set(agentId, { state, by })
     else states.delete(agentId)
     deps.changed(agentId)
   }
@@ -179,7 +193,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function run(job: Job): Promise<void> {
     const { agentId, engine, by } = job.record
     const { end, state, open } = await move(job).catch((error: unknown) => error instanceof Over ? error : failed(job, error))
-    show(agentId, state)
+    show(job.record, state)
     log(`[accounts] ${engine} switch · ${by} · ${end}${state?.why ? ` · ${state.why}` : ''}`)
     if (!open) {
       await store.endSwitch(agentId).catch((error: unknown) => { log(`[accounts] switch not ended · ${errorKind(error)}`) })
@@ -190,6 +204,7 @@ export function createSwitcher(deps: SwitchDeps): {
 
   function failed(job: Job, error: unknown): Over {
     log(`[accounts] ${job.record.engine} switch failed at ${job.record.step} · ${errorKind(error)}`)
+    if (job.moved) return new Over('done', shown(job, 'moved', isTold(job) ? { why: 'unsure' } : {}))
     return job.closing ? unknown(job) : refused(job, WHY.get(codeOf(error)) ?? 'went_back')
   }
   const unknown = (job: Job): Over => new Over('went_back', shown(job, 'refused', { why: 'unsure' }), true)
@@ -212,7 +227,7 @@ export function createSwitcher(deps: SwitchDeps): {
     await isIdle(job)
     const to = await destination(job, from, await lastTurn(job.row))
     if (to.home !== null) await prepareSetup(to, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
-    show(agentId, { ...shown(job, 'moving'), to: to.id })
+    show(job.record, { ...shown(job, 'moving'), to: to.id })
     const way = { from, to, launch }
     let why: SwitchWhy = 'busy'
     while (job.copies < COPIES_MAX) {
@@ -275,11 +290,49 @@ export function createSwitcher(deps: SwitchDeps): {
       throw refused(job, back.on === way.from ? 'went_back' : back.on ? 'unsure' : 'stopped')
     }
     job.row = row
-    await door.look(row)
+    const look = await door.look(row)
+    if (look.dialog === ACCOUNT_SCREEN) return labRefused(job, way, path)
+    job.moved = true
     await save(job, 'saying')
     if (job.stop) await store.handle(job.stop)
     if (by === 'tap') await store.pickFor(agentId, now())
-    return tell(job, row)
+    return tell(job, look, () => labRefused(job, way, path))
+  }
+
+  /** Only one that stood at its limit, or that asked for itself, is told to go on. */
+  const isTold = ({ record: { stop, self } }: Job): boolean => stop !== null || self
+
+  /** The agent is there: what the limit cut off goes on, once. The person's own message carries it on as well. */
+  async function tell(job: Job, look: Look, screen: () => Promise<Over>): Promise<Over> {
+    const { record: { agentId, engine, inputId, at }, row } = job, moved = new Over('done', shown(job, 'moved'))
+    if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
+    if (askedSince(engine, await tailOf(row.transcriptPath!), job.stop?.at ?? at)) return moved
+    await save(job, 'saying', { said: true })
+    const said = await door.say(agentId, MESSAGE, inputId)
+    if (engine === 'claude') {
+      const after = await inTime(SCREEN_MS, (signal) => door.settled(row, signal)).catch((error: unknown) => {
+        log(`[accounts] agent not looked at · ${errorKind(error)}`)
+        return null
+      })
+      if (after?.dialog === ACCOUNT_SCREEN) return screen()
+    }
+    return said === 'taken' ? moved : new Over('done', shown(job, 'moved', { why: 'unsure' }))
+  }
+
+  /** The lab doesn't take the conversation from this account. Where the agent can't be sent back, the row says the same. */
+  async function labRefused(job: Job, way: Way, path: string): Promise<Over> {
+    const { on, gone } = await sendBack(job, job.row, way, path)
+    return refused(job, on ? 'lab_refused' : gone ? 'stopped' : 'unsure')
+  }
+
+  /** Of a Codex agent that was switched, its first turn ended in an error, as it [was] shown then. One that is neither a limit
+   *  nor an overload is its server's: it refuses a conversation that another account began. */
+  async function firstTurn({ agentId, transcriptPath }: AgentView, was: { state: AccountState; by: SwitchBy }): Promise<void> {
+    const lines = await tailOf(transcriptPath!), { state, by } = was
+    if (states.get(agentId) !== was) return
+    if (stopIn('codex', agentId, lines) || codexError(lines) === 'server_overloaded') return show({ agentId, by }, null)
+    show({ agentId, by }, { ...state, show: 'refused', why: 'lab_refused' })
+    deps.ended('codex', by, 'server_refused')
   }
 
   /** The engine started and can't go on: sends the agent back to the account it came from, once, with its conversation as the
@@ -410,17 +463,6 @@ export function createSwitcher(deps: SwitchDeps): {
     return { account, identity, windows: read?.key === identity.key ? newest([last ?? [], read.windows]) : last }
   }
 
-  /** The agent is there. What the limit cut off goes on, once. */
-  async function tell(job: Job, row: AgentView): Promise<Over> {
-    const { agentId, inputId, stop, self } = job.record
-    if (stop === null && !self) return new Over('done', shown(job, 'moved'))
-    await door.queued(agentId)
-    await save(job, 'saying', { said: true })
-    await door.say(agentId, MESSAGE, inputId)
-    await inTime(SCREEN_MS, (signal) => door.settled(row, signal))
-    return new Over('done', shown(job, 'moved'))
-  }
-
   return {
     async check(row, to, mayEnd) {
       try {
@@ -450,10 +492,18 @@ export function createSwitcher(deps: SwitchDeps): {
           creationId: randomUUID(), inputId: `program:${randomUUID()}`, at: now(),
         } })
       })
-      show(agentId, shown(queue.at(-1)!, 'moving'))
+      show(queue.at(-1)!.record, shown(queue.at(-1)!, 'moving'))
       void pump()
       return { state: 'moving', ended }
     },
-    state: (agentId) => states.get(agentId) ?? null,
+    turnEnded(row, error) {
+      const was = states.get(row.agentId)
+      if (!was) return
+      const moved = was.state.show === 'moved'
+      if (moved && error && row.engine === 'codex') {
+        void firstTurn(row, was).catch((failed: unknown) => { log(`[accounts] codex turn not read · ${errorKind(failed)}`) })
+      } else if (moved || !error) show({ agentId: row.agentId, by: was.by }, null)
+    },
+    state: (agentId) => states.get(agentId)?.state ?? null,
   }
 }

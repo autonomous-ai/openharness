@@ -113,7 +113,7 @@ const codexTurn = (at: number, error?: string): string => [
   { type: 'session_meta', payload: { id: CODEX_ID, cwd: '/work/app' } },
   { type: 'event_msg', payload: { type: 'task_started', turn_id: 't' } },
   { type: 'event_msg', payload: { type: 'user_message', message: 'go on' } },
-  { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', ...(error ? { error: { message: "You've hit your usage limit.", codex_error_info: error } } : {}) } },
+  { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', ...(error ? { error: { message: error === 'usage_limit_exceeded' ? "You've hit your usage limit." : 'It went wrong.', codex_error_info: error } } : {}) } },
 ].map((each) => `${JSON.stringify({ timestamp: new Date(at).toISOString(), ...each })}\n`).join('')
 
 /** An agent under the account of [on], at its limit since a minute ago unless [lines] says what its conversation is. */
@@ -654,7 +654,7 @@ describe('the copy and the restart', () => {
   it('is made again for what was written while it ran, after another look', async () => {
     await start('b')
     agent()
-    during(1, () => { write(asked('one more', NOW)) })
+    during(1, () => { write(line('system', 'one more', NOW)) })
     expect(await switched()).toBe('done')
     expect(did.calls.filter((call) => /^(settled|copy|restart)$/.test(call))).toEqual(['settled', 'copy', 'settled', 'copy', 'restart', 'settled'])
     expect(restarts).toHaveLength(1)
