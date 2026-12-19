@@ -45,6 +45,16 @@ describe('a folder linked through the core', () => {
   })
 })
 
+describe('whether an agent can be brought back on another account', () => {
+  it.each<[string, readonly string[] | undefined, boolean]>([
+    ['one that says so', ['dial-watch', 'restart-home'], true], ['an older one', ['dial-watch'], false], ['one that names nothing', undefined, false],
+  ])('%s', async (_, features, can) => {
+    const close = vi.fn(), request = vi.fn()
+    expect(await createCoreDoor(async () => ({ machineId: 'machine-1', request, close, ...(features ? { features } : {}) })).moves()).toBe(can)
+    expect([request.mock.calls.length, close.mock.calls.length]).toEqual([0, 1])
+  })
+})
+
 describe("an account's usage, as usage_read says it", () => {
   it('is its windows, and whose they are', async () => {
     const { core, request, close } = door({ providers: [{ provider: 'claude', account: KEY, outcome: 'unreachable', windows: [WINDOW] }] })
