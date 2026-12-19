@@ -1,5 +1,6 @@
 import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -10,6 +11,7 @@ import { Ledger, ledgerPath } from './ledger.js'
 import { ProgramRecords } from './program.js'
 import { signedOutForTest } from '../testing/agentSettings.js'
 import type { Frame } from './model.js'
+import { newCommand, type NewSocket } from '../lib/newCommand.js'
 
 const NOW = Date.parse('2026-11-17T12:00:00Z')
 const TOKEN = 't'.repeat(40)
@@ -589,3 +591,60 @@ describe('openclawProgram', () => {
   })
 })
 
+
+describe('harness ensure: the account in use (#5661)', () => {
+  const WORK = '/home/ada/.harness/claude-profiles/1'
+  /** An ensure whose new harness `harness new` itself starts, on a machine that says [row] of Claude Code's account in use. */
+  function starting(d: FakeDaemon, row: Record<string, unknown>) {
+    const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+    const connect = () => {
+      const socket = new EventEmitter()
+      queueMicrotask(() => socket.emit('open'))
+      const answers: Record<string, Record<string, unknown>> = {
+        accounts_list: { engines: [{ engine: 'claude', newAgents: 'c1', ...row }] },
+        agent_create: { state: 'created', agent: { id: 'new1', name: 'lamp', engine: 'claude', claudeHome: WORK } },
+      }
+      return Object.assign(socket, { close: () => {}, send: (data: string) => {
+        const frame = JSON.parse(data)
+        sent.push(frame)
+        const payload = frame.type === 'machine_select' ? { features: ['restart-home'] } : { ...answers[frame.type], requestId: frame.payload.requestId }
+        queueMicrotask(() => socket.emit('message', JSON.stringify({ type: frame.type === 'machine_select' ? 'connected' : frame.type, payload })))
+      } }) as NewSocket
+    }
+    const create = async (argv: string[]) => {
+      const lines: string[] = []
+      const say = (line: string) => { lines.push(line) }
+      const code = await newCommand({ argv, cwd: '/work', home: '/home/ada', port: 1, localMachineId: 'computer-1', daemonRunning: () => true,
+        listMachines: async () => [], connect, output: say, error: say, desk: () => { throw new Error('no tab was asked for') }, env: {}, dataDir: dir })
+      return { code, lines }
+    }
+    return { ...harness(d, { create }), sent }
+  }
+
+  it('starts a new one on it, and says nothing of its folder', async () => {
+    const h = starting(new FakeDaemon(), { newAgentsHome: WORK })
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.ok)
+    expect(h.sent.map((each) => each.type)).toEqual(['machine_select', 'accounts_list', 'agent_create'])
+    expect(h.sent[2]!.payload).toMatchObject({ engine: 'claude', claudeHome: WORK })
+    expect(h.json()).toMatchObject({ result: 'new', id: 'new1' })
+    expect([...h.out, ...h.err].join('\n')).not.toContain(WORK)
+  })
+
+  it('starts nothing when its folder is gone, and says why', async () => {
+    const h = starting(new FakeDaemon(), { missing: true, name: null, number: 1 })
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.failed)
+    expect(h.sent.map((each) => each.type)).toEqual(['machine_select', 'accounts_list'])
+    expect([...h.out, ...h.err].join('\n')).toContain("Account 1's folder is gone. Choose another account.")
+  })
+
+  it('asks nothing and starts nothing for one that runs', async () => {
+    const d = new FakeDaemon()
+    d.frames = [frame('a1', { engine: 'claude' })]
+    own('a1', 'lamp', 'claude')
+    const h = starting(d, { newAgentsHome: WORK })
+    expect(await ensureCommand(args([], 'claude'), h.deps)).toBe(EXIT.ok)
+    expect(h.json()).toMatchObject({ result: 'live', id: 'a1' })
+    expect(h.sent).toEqual([])
+    expect(d.types()).not.toContain('accounts_list')
+  })
+})
