@@ -490,6 +490,42 @@ describe('no other file can be reached', () => {
   })
 })
 
+// Codex makes its dated folders itself, and looks for a rollout through no link in them.
+describe('a link, or a file, at a dated folder\'s place in the other account', () => {
+  const own = lines(meta(ID, { from: [PARENT, ''] }), answered(OTHER))
+  const places: [string, string, (path: string) => void][] = ['2026', '2026/12', '2026/12/19'].flatMap((day) => [
+    [day, 'a link', (path) => { linkFolder(join(root, 'elsewhere'), path) }],
+    [day, 'a link that leads nowhere', (path) => { linkFolder(join(root, 'gone'), path) }],
+    [day, 'a file', (path) => { put(relative(into, path), 'theirs', into) }],
+  ])
+  beforeEach(() => {
+    put('1.txt', 'theirs', join(root, 'elsewhere'))
+    put(at(ID), own)
+    put(at(PARENT, 'sessions/2025/01/30'), lines(meta(PARENT)))
+    put(at(OTHER, 'sessions/2027/01/01'), lines(subagent(OTHER, ID)))
+  })
+
+  it.each(places)('on the conversation\'s way, %s %s: nothing is written', async (day, _, make) => {
+    make(join(into, 'sessions', day))
+    const before = tree(into)
+    await expect(files()).rejects.toMatchObject({ code: 'NO_FOLDER_THERE' })
+    expect([tree(into), tree(join(root, 'elsewhere')), existsSync(join(root, 'gone'))]).toEqual([before, { '1.txt': 'theirs' }, false])
+  })
+
+  it('on the way of one that it begins in: nothing is written, as Codex can\'t go on without it', async () => {
+    linkFolder(join(root, 'elsewhere'), join(into, 'sessions/2025/01'))
+    await expect(files()).rejects.toMatchObject({ code: 'NO_FOLDER_THERE' })
+  })
+
+  it('on a subagent\'s way: that one is left out and counted', async () => {
+    linkFolder(join(root, 'elsewhere'), join(into, 'sessions/2027'))
+    expect(await copied()).toMatchObject({ ok: true })
+    expect(tree(join(root, 'elsewhere'))).toEqual({ '1.txt': 'theirs' })
+    expect(Object.keys(tree(into)).sort()).toEqual([at(PARENT, 'sessions/2025/01/30'), at(ID)])
+    expect(logged[0]).toBe('[accounts] codex session · subagents left out: no folder there 1')
+  })
+})
+
 // As people keep them on another disk, or in a folder with their dotfiles.
 it('folders reached by another path are the accounts\': each a link, or where it keeps its rollouts', async () => {
   put(at(ID), lines(meta(ID, { from: [PARENT, ''] })))
