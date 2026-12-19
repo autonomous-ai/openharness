@@ -259,7 +259,7 @@ describe('the fake engines\' `!limit`', () => {
     const engine = start(name, dir, args), id = await engine.session(), since = Date.now()
     engine.type(`${`!limit ${limit}`.trim()}\r`)
     const found = await vi.waitFor((): FoundStop => {
-      const stop = stopIn(name, 'agent-1', linesOf(name, dir, id))
+      const stop = stopIn(name, 'agent-1', linesOf(name, dir, id), null)
       if (!stop) throw new Error(`no stop yet: ${engine.output()}`)
       return stop
     }, WAIT)
@@ -325,7 +325,7 @@ describe('the fake engines\' `!limit`', () => {
     const { engine, id, found } = await limited(name, dir, 'five_hour')
     engine.type('go on\r')
     await vi.waitFor(() => { expect(engine.output()).toContain('answer 2: go on') }, WAIT)
-    await vi.waitFor(() => { expect(stopIn(name, 'agent-1', linesOf(name, dir, id))).toBeNull() }, WAIT)
+    await vi.waitFor(() => { expect(stopIn(name, 'agent-1', linesOf(name, dir, id), null)).toBeNull() }, WAIT)
     expect(askedSince(name, linesOf(name, dir, id), found.at)).toBe(true)
   }, 30_000)
 
@@ -380,7 +380,7 @@ describe('the fake engines\' `!limit`', () => {
       engine.type(key)
       await vi.waitFor(() => { expect(engine.output().slice(open)).toContain(COMPOSER) }, WAIT)
       // It leaves the stop standing.
-      expect(stopIn('claude', 'agent-1', linesOf('claude', dir, id))?.stop).toMatchObject({ window: 'seven_day' })
+      expect(stopIn('claude', 'agent-1', linesOf('claude', dir, id), null)?.stop).toMatchObject({ window: 'seven_day' })
       expect(engine.output().slice(open)).not.toContain('continue automatically')
       engine.type('go on\r')
       await vi.waitFor(() => { expect(engine.output()).toContain('answer 2: go on') }, WAIT)
@@ -392,7 +392,7 @@ describe('the fake engines\' `!limit`', () => {
       await menuOf(engine)
       engine.type('\x1b[B\r')
       await vi.waitFor(() => { expect(engine.output()).toContain('Usage limit reached · set to continue automatically at ') }, WAIT)
-      expect(stopIn('claude', 'agent-1', linesOf('claude', dir, id))?.stop).toMatchObject({ window: 'seven_day' })
+      expect(stopIn('claude', 'agent-1', linesOf('claude', dir, id), null)?.stop).toMatchObject({ window: 'seven_day' })
     }, 30_000)
 
     it('a five-hour one waits by itself under a ready prompt, and draws it for `/rate-limit-options`', async () => {
@@ -464,7 +464,7 @@ describe('the fake engines\' refusals of another account\'s conversation', () =>
         return name === 'claude' ? last.message.content[0].text : last.payload.error.message
       }, WAIT)
       expect(said).toContain(words)
-      expect(stopIn(name, 'agent-1', linesOf(name, b, id))).toBeNull()
+      expect(stopIn(name, 'agent-1', linesOf(name, b, id), null)).toBeNull()
     }
     expect(resumed.output()).not.toMatch(/answer \d: (?:go on|again)/)
     // A conversation of its own goes on there, and the first account's where it was.

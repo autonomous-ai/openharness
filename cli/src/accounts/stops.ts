@@ -34,9 +34,10 @@ const CODEX_WINDOWS = new Map<unknown, LimitWindow>([[300, 'five_hour'], [10_080
 const CODEX_OWN = /^(?:codex|gpt-reserve)?$/i
 const FIVE_HOURS_MS = 5 * 60 * 60_000
 
-/** The last turn's stop in [lines], oldest first. The first may be cut: a line that cannot be read is skipped. */
-export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[]): FoundStop | null {
-  const read = engine === 'claude' ? claudeStop(lines) : codexStop(lines)
+/** The last turn's stop in [lines], oldest first. The first may be cut: a line that cannot be read is skipped. [rowModel]:
+ *  what the agent's row says it runs. A Codex limit's name is compared with it when the lines don't say the turn's. */
+export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[], rowModel: string | null): FoundStop | null {
+  const read = engine === 'claude' ? claudeStop(lines) : codexStop(lines, rowModel)
   if (!read) return null
   const { quota, at, model } = read, window = windowOf(quota, read.usage)
   return {
@@ -124,7 +125,7 @@ function claudeModel(lines: readonly string[]): string | null {
 }
 
 /** Codex ends a refused turn with the error on its `task_complete`; the windows are in the `token_count` before it. */
-function codexStop(lines: readonly string[]): Read | null {
+function codexStop(lines: readonly string[], rowModel: string | null): Read | null {
   const end = lines.findLastIndex((line) => asks('codex', line) || codexTaskBoundary(line) !== null)
   const row = record(lines[end]), ended = object(row?.payload), error = object(ended?.error)
   if (!error) return null
@@ -136,14 +137,14 @@ function codexStop(lines: readonly string[]): Read | null {
   if (!limit) return null
   const turn = lines.slice(lines.slice(0, end).findLastIndex((line) => codexTaskBoundary(line) !== null) + 1, end).map(record)
   const ran = object(turn.findLast((each) => each?.type === 'turn_context')?.payload)?.model
-  const model = typeof ran === 'string' ? ran : null
+  const model = typeof ran === 'string' ? ran : null, its = model ?? rowModel
   // Credits and spend are no window's, so a window's reset is not theirs.
   if (limit.kind !== 'usage' && limit.kind !== 'model') return { quota: limit, at, model, usage: null }
   const limits = object(turn.map((each) => object(each?.payload)).findLast((each) => each?.type === 'token_count')?.rate_limits)
   // Windows with room left aren't this stop's, nor is the name beside them.
   const spent = spentOf(limits), name = limit.limit ?? modelNamed(spent ? limits : null, words)
   // A name that isn't the model's which the turn ran may be the account's own, under a word not known here.
-  const named = name && !(model && modelIs(name, model)) ? null : name
+  const named = name && !(its && modelIs(name, its)) ? null : name
   const quota = until(named && QUOTA_LIMIT.test(named) ? { kind: 'model', limit: named } : { kind: 'usage' }, spent?.resets ?? limit.resets)
   if (named !== undefined) return { quota, at, model, usage: named === null ? null : 'model', named }
   return { quota, at, model, usage: spent?.window ?? (spent || said ? byReset(quota, at) : null) }

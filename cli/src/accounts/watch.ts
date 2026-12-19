@@ -146,6 +146,10 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
     const file = `${there.dev}:${there.ino}:${there.birthtimeNs}`, same = file === transcript.file
     const starts = !same || again && !transcript.watcher
     if (!same) {
+      // By the old watch, which the new one's start takes the place of.
+      rested(transcript)
+      // Once for that watch, also where none can take its place.
+      transcript.well = false
       // A watch follows the file it was given, not the one that took its name.
       unwatch(transcript)
       transcript.file = file
@@ -157,11 +161,11 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
     if (starts || Number(there.size) !== transcript.size) {
       let read = await answeredAt(path, () => tail(path, transcript.next))
       // What the turn wrote before its stop names its model and, for Codex, its window.
-      if (read.start > 0 && stopIn(engine, agentId, read.lines)) read = await answeredAt(path, () => tail(path, 0))
+      if (read.start > 0 && stopIn(engine, agentId, read.lines, agent.row.model)) read = await answeredAt(path, () => tail(path, 0))
       if (agent.transcript !== transcript) return
       transcript.size = read.size
       transcript.next = read.next
-      const found = stopIn(engine, agentId, read.lines)
+      const found = stopIn(engine, agentId, read.lines, agent.row.model)
       if (found) tell(agent, transcript, found)
       else if (agent.stoppedAt !== undefined && askedSince(engine, read.lines, agent.stoppedAt)) onAsked(agentId)
     }
@@ -171,12 +175,13 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
   }
 
   function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
-    const { at, quota, stop } = found, which = whichStop(engine, at), { forkedFrom, registeredAt } = agent.row
+    const { at, quota, stop } = found, which = whichStop(engine, at), { forkedFrom, registeredAt, boundAt } = agent.row
     if (agent.told.includes(which)) return
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
-    // A new agent's first prompt can be refused before the core says which file is its own.
-    const grace = registeredAt > since - MINUTE ? MINUTE : 0
+    // A new conversation's first prompt can be refused before the core says which file is its own, also in an agent opened
+    // long ago. One that comes back has its old conversation, with no time until its engine has started.
+    const grace = (boundAt ?? registeredAt) > since - MINUTE ? MINUTE : 0
     if (at < since - grace && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [which, ...agent.told].slice(0, TOLD_MAX)
     agent.stoppedAt = at
@@ -220,16 +225,19 @@ export function createStopWatch({ onStop, onAsked, log: write }: {
   }
 
   function trouble(agent: Followed, transcript: Transcript, line: string): void {
-    // Its tries are given back here, not as a look finds a watch that stands: one that ends after each event would be
-    // started for ever.
-    if (transcript.well && Date.now() - transcript.started >= MINUTE) {
-      transcript.tries = 0
-      transcript.said = undefined
-    }
+    rested(transcript)
     transcript.well = false
     if (line !== transcript.said) log(line)
     transcript.said = line
     later(agent, transcript)
+  }
+
+  /** Gives its tries back once its watch stood for a minute and all was well. Asked as that ends, not as a look finds a
+   *  watch that stands: one that ends after each event would be started for ever. */
+  function rested(transcript: Transcript): void {
+    if (!transcript.well || Date.now() - transcript.started < MINUTE) return
+    transcript.tries = 0
+    transcript.said = undefined
   }
 
   function drop(agent: Followed): void {

@@ -429,7 +429,9 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 /** The last turn's stop in [lines], oldest first. `stop` null: one no switch answers (credits, spend, team). `model`:
  *  what that turn ran. */
 export interface FoundStop { quota: QuotaStop; at: number; stop: Stop | null; model: string | null }
-export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[]): FoundStop | null
+/** `rowModel`: what a limit's name is compared with when the lines don't say the turn's model. */
+export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[], rowModel: string | null):
+  FoundStop | null
 /** Whether the person has written since [at]: their message carries the work on. */
 export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean
 export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' and 'claude-opus-5-5'
@@ -461,8 +463,8 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   A stop doesn't say which account was signed in: its time is compared with the sign-in's before an account is cooled.
   Codex's time is the turn's `completed_at`, as a fork writes its history again with the time of the copy. A limit that
   names a model is never the account's window: Codex's `limit_name` gives the model, and only beside a spent window and
-  when it is the model the turn ran (or the turn's isn't known); any other name makes `stop` null. `modelIs` goes by the
-  family, and by the version when the limit names one; `opusplan` is no Opus agent. A Codex stop's id goes by its whole
+  when it is the model the turn ran, or the row's when the lines don't say the turn's; any other name makes `stop` null.
+  `modelIs` goes by the family, and by the version when the limit names one; `opusplan` is no Opus agent. A Codex stop's id goes by its whole
   second (`whichStop`), as a copy keeps no more of it.
 - **Depends on:** 2.1. **Effort:** high.
 
@@ -486,10 +488,11 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   and no timer.
 - **As built:** a look that failed, or a watch that ended, is tried again by itself, six times in 27 minutes, and rows
   put no try off; then a row or a change brings the next look, and each row's look starts an ended watch once. The six
-  come back once the watch has stood for a minute and a look was fine. A file is read whenever its watch is started.
+  come back once the watch has stood for a minute and a look was fine, also when another file takes its place. A file is read whenever its watch is started.
   `onStop` may answer a promise: it isn't waited for, a failure is logged by kind, and the
-  stop is not told again. Old is from before the path was first followed, or over a minute before for an agent
-  registered within that minute. A fork isn't told a stop from
+  stop is not told again. Old is from before the path was first followed, or over a minute before for a
+  conversation bound within that minute (`boundAt`, else `registeredAt`): also after `/new` in an agent opened long ago. So a credits refusal rings
+  once more when its conversation is opened again within a minute; it switches nothing. A fork isn't told a stop from
   before its `registeredAt`. One first seen after its reset is told, and the caller asks `counts`. `limit type not known`
   is logged for Codex too.
 - **The caller (2.23)** looks whether a stop was `handled`, by its id, before it cools an account: the copy of a
@@ -582,12 +585,12 @@ export function dropParts(files: SessionFiles): Promise<void>
   over 1 MiB counts as talk. Claude: a talk line has a `uuid`. After the last answer it writes one
   `system`/`turn_duration` line with one, at the turn's end and so before any copy, then only lines without:
   `last-prompt`, `mode`, `permission-mode`, `session-owner`, `atis-latch`, `api-request-route`, `cost-state`.
-  `claudeFiles` rejects for a wrong id or place, a disk that doesn't answer and a folder that is gone: for the switch
-  that is `failed`. A link in the conversation's own folders is left out and counted, as it could lead to a login or have
+  `claudeFiles` rejects for a wrong id or place, a disk that doesn't answer, a folder that is gone, and a `tasks` that is a
+  link which leads nowhere: for the switch that is `failed`. A link in the conversation's own folders is left out and counted, as it could lead to a login or have
   both accounts write one file; one above them is followed.
   Claude Code removes a finished task's file and keeps the highest number it removed (`tasks/<id>/.highwatermark`,
   2.1.353). So an `<n>.json` that only the other account has goes there too, up to that number. Without our folder or
-  that number none goes: the folder can be on a disk that isn't there. Nor does one where both share the transcript.
+  that number none goes: the folder can be gone, or the empty mount point of a disk that isn't there. Nor does one where both share the transcript.
   Just before the transcript is put in place, the one there is looked at again: changed meanwhile is `other_copy`, and
   the next try judges it anew.
 - **The switch (2.13)** takes the transcript's size before it calls `claudeFiles`, and copies again when `bytes` differs:

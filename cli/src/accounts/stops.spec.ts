@@ -49,13 +49,14 @@ const typed = (type: string, text: string): string[] => edited(CLAUDE, refusal, 
   row.apiErrorParams.rate_limit_info.rateLimitType = type
   row.message.content[0].text = text
 })
-const claude = (lines: string[]): FoundStop | null => stopIn('claude', 'agent-1', lines)
+const claude = (lines: string[]): FoundStop | null => stopIn('claude', 'agent-1', lines, null)
 
 const CODEX = fixture('codex-five-hour')
 const CODEX_AT = Date.parse('2026-12-18T03:51:27.111Z')
 const ends = (row: Json): boolean => row.payload.type === 'task_complete'
 const counts = (row: Json): boolean => row.payload.type === 'token_count'
-const codex = (lines: string[]): FoundStop | null => stopIn('codex', 'agent-1', lines)
+/** [rowModel]: what the agent's row says it runs. */
+const codex = (lines: string[], rowModel: string | null = null): FoundStop | null => stopIn('codex', 'agent-1', lines, rowModel)
 /** The captured stop, saying [message], with [limits] in the token_count before it, and typed unless [info] is null. */
 const codexStop = (message: string, limits: Json | null, info: string | null = 'usage_limit_exceeded'): string[] =>
   edited(edited(CODEX, counts, (row) => { row.payload.rate_limits = limits }), ends, (row) => {
@@ -337,6 +338,17 @@ describe('Codex\'s stop', () => {
       }
     })
 
+    // A long turn says its model before the lines that are read.
+    it('the row\'s model is what its name is compared with when the lines don\'t say one', () => {
+      const name = 'GPT-5.3-Codex-Spark', refused = codexStop(named(name), limits(name))
+      const cut = refused.filter((line) => !line.includes('"turn_context"'))
+      expect(codex(cut, 'gpt-5.3-codex-spark')).toMatchObject({
+        quota: { kind: 'model', limit: name, resets: resetsAt }, model: null, stop: { window: 'model', model: name, resetsAt },
+      })
+      expect(codex(cut, 'gpt-6-sol')).toMatchObject({ quota: { kind: 'usage' }, model: null, stop: null })
+      expect(codex(ranOn('gpt-6-sol', refused), 'gpt-5.3-codex-spark')).toMatchObject({ model: 'gpt-6-sol', stop: null })
+    })
+
     it('nor is the account\'s a model\'s, where the windows beside it are another model\'s with room left', () => {
       const other = { limit_name: 'GPT-5.3-Codex-Spark', primary: { ...room(300), used_percent: 3 }, secondary: room(10_080) }
       for (const model of ['gpt-6-sol', 'gpt-5.3-codex-spark']) {
@@ -395,10 +407,10 @@ describe('a file\'s last lines', () => {
   it('a cut first line, a broken one and one that is no record are skipped', () => {
     const broken = ['t":"cut"}', '{"type":"assis', '', 'null', '7', '[]', '{}']
     for (const [engine, lines] of [['claude', CLAUDE], ['codex', CODEX]] as const) {
-      expect(stopIn(engine, 'agent-1', [...broken, ...lines, ...broken])).toEqual(stopIn(engine, 'agent-1', lines))
+      expect(stopIn(engine, 'agent-1', [...broken, ...lines, ...broken], null)).toEqual(stopIn(engine, 'agent-1', lines, null))
       expect(askedSince(engine, broken, 0)).toBe(false)
-      expect(stopIn(engine, 'agent-1', broken)).toBeNull()
-      expect(stopIn(engine, 'agent-1', [])).toBeNull()
+      expect(stopIn(engine, 'agent-1', broken, null)).toBeNull()
+      expect(stopIn(engine, 'agent-1', [], null)).toBeNull()
     }
   })
 
@@ -411,7 +423,7 @@ describe('a file\'s last lines', () => {
     const id = claude(CLAUDE)!.stop!.id
     expect(claude([...CLAUDE, '{"type":"cost-state"}'])!.stop!.id).toBe(id)
     expect(id).not.toContain('agent-1')
-    expect(stopIn('claude', 'agent-2', CLAUDE)!.stop!.id).not.toBe(id)
+    expect(stopIn('claude', 'agent-2', CLAUDE, null)!.stop!.id).not.toBe(id)
     expect(claude(edited(CLAUDE, refusal, (row) => { row.timestamp = iso(CLAUDE_AT + 1) }))!.stop!.id).not.toBe(id)
   })
 })
