@@ -317,7 +317,12 @@ export function buildWindowsRemoveScript(input: RemoveScriptInput): string {
     '}',
     '',
     ...windowsRemoveHelperLines(),
-    `try { Load-Helper } catch { die "could not prepare the safe delete ($($_.Exception.Message)); nothing was removed" 1 }`,
+    // Add-Type writes the helper's source and its compiled file to the temporary folder, then loads it: a folder of this
+    // run's own, SYSTEM's and Administrators', as every other file of this step.
+    "$build = Join-Path $env:SystemRoot ('Temp\\harness-team-build-' + [guid]::NewGuid().ToString('N'))",
+    `Set-Folder $build ${PRIVATE_SDDL}`,
+    '$tempWas = $env:TEMP, $env:TMP; $env:TEMP = $build; $env:TMP = $build',
+    `try { Load-Helper } catch { die "could not prepare the safe delete ($($_.Exception.Message)); nothing was removed" 1 } finally { $env:TEMP, $env:TMP = $tempWas; Remove-Tree $build }`,
     '',
     '# 1. The team daemon\'s task stops and is disabled, so it starts nothing while the account goes.',
     '$task = Get-ScheduledTask -TaskPath $TASK_PATH -TaskName $TASK_NAME -ErrorAction SilentlyContinue',
