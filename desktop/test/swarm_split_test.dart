@@ -19,6 +19,7 @@ import 'package:harness/widgets/agent_drag.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:xterm/xterm.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_resize_test.dart' show mountWide;
 import 'swarm_screen_test.dart' show mount, terminal;
@@ -44,6 +45,7 @@ class _Creation extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     calls.add(type);
     if (type == 'engines_probe') {
       return Future.value({
@@ -570,6 +572,7 @@ void main() {
           folder: '/work',
           split: split,
         );
+        await tester.pump();
         expect(connection.calls, ['agent_create']);
         if (change == 'layout') app.setPreset(2, PanePreset.rows);
         if (change == 'window') {

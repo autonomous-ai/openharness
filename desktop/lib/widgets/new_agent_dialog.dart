@@ -831,7 +831,8 @@ class _NewAgentDialogState extends State<_NewAgentDialog> {
       return null;
     }
 
-    final creation = _creation!;
+    final creation = _creation!
+      ..accountPicked = engine == 'codex' && _codexProfileChosen;
     final form = creation.form = NewHarnessStart(
       draft: _draft.forAnotherStart,
       attachments: _attachments?.copy(),

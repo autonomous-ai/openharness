@@ -50,7 +50,7 @@ const INVALID = { error: 'INVALID_REQUEST' }
 const ownAccount = (asker: Asker): boolean => asker.owner && (asker.local || asker.accountOwner === true)
 
 export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' | 'open'>, Pick<FoldersDeps, 'env' | 'shellAnswers' | 'identities'> {
-  /** Every agent of this computer, the stopped ones too. */
+  /** Every agent of this computer, the stopped ones too, as the core lists them ([eachOnce]). */
   rows(): Promise<readonly AgentView[]>
   /** Once the daemon takes requests. */
   connected: Promise<void>
@@ -93,7 +93,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const choices = createChoices({
     store, home, env, now,
     keys: () => readAccountKeys(core.dataDir),
-    identity: (account) => identityOf(account), reading,
+    identity: (account) => readNow(account), reading,
     commands: async (row) => (await door.look(row)).commands,
     changed: mark,
     cooled,
@@ -101,7 +101,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   })
   const switcher = createSwitcher({
     store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
-    identities: { read: identityOf },
+    identities: { read: readNow },
     log: (line) => { console.log(line) },
     changed: (agentId) => {
       const state = switcher.state(agentId)
@@ -136,11 +136,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   })
   const watch = createStopWatch({ onStop: stopped, onAsked: choices.asked, log })
 
+  /** Who is signed in to the account [id]. What its engine said stands for a minute (accounts/identity.ts), and its folder
+   *  can go in that time: then the look says so, here as for a new agent's start ([newAgents]). */
+  const identityOf = (id: string): Identity =>
+    store.isThere(id) ? seen.get(id)?.identity ?? { state: 'unknown' } : { state: 'missing' }
+
   /** Whose [account]'s folder is now. One not read yet, or that can't be, is whose it was. Null: nobody's. */
   function whose({ id, key }: Account): string | null {
-    const identity = seen.get(id)?.identity
-    if (identity?.state === 'in') return identity.key
-    return !identity || identity.state === 'unknown' ? key : null
+    const identity = identityOf(id)
+    if (identity.state === 'in') return identity.key
+    return identity.state === 'unknown' ? key : null
   }
 
   /** The accounts signed in here, each once, with its last reading. */
@@ -173,12 +178,12 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** The same for a choice or a switch, which need no more than that. */
-  async function identityOf(account: Account, fresh = false): Promise<Identity> {
+  async function readNow(account: Account, fresh = false): Promise<Identity> {
     const failures = createFailures()
     const { identity, changed } = await whoIs(account, fresh, failures)
     failures.log()
     exchange.send({ shared: changed })
-    return identity
+    return store.isThere(account.id) ? identity : { state: 'missing' }
   }
 
   /** The newest reading of an account, wherever it was taken. Null: none. */
@@ -323,6 +328,17 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return shown(failures)
   }
 
+  /** Where new agents start, for an app about to start one: the store's word alone, so that it comes at once. A picked
+   *  account whose folder is gone is said to be, and the look throws while the accounts can't be read: System default is
+   *  answered only where it is the one in use. */
+  async function newAgents(): Promise<Record<string, unknown>> {
+    await store.look()
+    return { engines: ENGINES.map((engine) => {
+      const { account: { id, home: folder, name, number }, there } = store.picked(engine)
+      return { engine, newAgents: id, ...(there ? { newAgentsHome: folder } : { missing: true, name, number }) }
+    }) }
+  }
+
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
     const offered = await Promise.all(ENGINES.map((engine) => failures.of('folders to offer not found',
       env().then((environment) => offeredFolders(engine, store.list(engine), { home, environment })))))
@@ -331,7 +347,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   function engineShown(engine: AccountEngine, offered: Offered[]): Record<string, unknown> {
-    const accounts = store.list(engine), keys = accounts.map(whose), inUse = store.inUse(engine).id
+    const accounts = store.list(engine), keys = accounts.map(whose), inUse = store.picked(engine).account.id
     const heard = elsewhere(engine), read = [...signedIn(engine), ...heard]
     // One model's week leaves the account its others, so it is in `usage` alone.
     const limits = store.limits(now()).filter((limit) => limit.engine === engine && limit.window !== 'model')
@@ -340,7 +356,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       engine,
       accounts: accounts.map(({ id, key: kept, number, name }, i) => {
         const key = keys[i], first = keys.indexOf(key)
-        const identity = seen.get(id)?.identity ?? { state: 'unknown' as const }
+        const identity = identityOf(id)
         const { email, organization, plan } = identity.state === 'in' ? identity : { email: null, organization: null, plan: null }
         return {
           id, key: key ?? kept, number, name, email, organization, plan, state: identity.state, inUse: id === inUse,
@@ -397,7 +413,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
-    const all = await rows()
+    const all = eachOnce(await rows())
     // One on its way there isn't on it yet. From here to the removal nothing is waited for: a switch sees the one or the other.
     const agents = switcher.goingTo(id)
     if (agents.length) return { error: 'IN_USE', agents }
@@ -455,7 +471,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (!account) return { error: 'NOT_FOUND' }
     const from = await accountOf(row, accounts, { home, env })
     if (from?.id === to) return { error: 'ALREADY_ON' }
-    if (from && (await identityOf(from)).state === 'apiKey') return { error: 'NO_ACCOUNTS' }
+    if (from && (await readNow(from)).state === 'apiKey') return { error: 'NO_ACCOUNTS' }
     if (!await canMove()) return { error: 'UNSUPPORTED' }
     const no = await switcher.check(row, account, mayEnd)
     if (no) return { error: 'REFUSED', why: no.why, ...(no.until === undefined ? {} : { resetsAt: no.until }), ...(no.commands ? { commands: no.commands } : {}) }
@@ -482,7 +498,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     [type]: internalOnThrow(type, (payload, asker, closed) => ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' }),
   })
   return {
-    ...own('accounts_list', ({ refresh }) => list(refresh)),
+    ...own('accounts_list', ({ newAgents: only, refresh }) => only === true ? newAgents() : list(refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),
@@ -500,6 +516,18 @@ const log = (line: string): void => console.log(`[accounts] ${line}`)
 const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || show === 'waiting'
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
+
+/** One row an agent. The core lists the running ones, then every saved record, and from an agent's first conversation it has
+ *  one of a running agent too (core/agents/bind.ts): the running row says where it is now. Not of a pane that is a shell by
+ *  now: there the record alone says which account the conversation is on. */
+function eachOnce(rows: readonly AgentView[]): AgentView[] {
+  const agents = new Map<string, AgentView>()
+  for (const row of rows) {
+    const key = `${row.agentId} ${row.engine}`
+    if (!agents.has(key)) agents.set(key, row)
+  }
+  return [...agents.values()]
+}
 
 /** The one reader of JSON and TOML, with no file as none. */
 const settingsThere = (path: string): Promise<string | null> => readSettings(path).catch((error: NodeJS.ErrnoException) => {

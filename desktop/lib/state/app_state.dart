@@ -1,3 +1,5 @@
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../browser/browser_availability.dart';
 import '../browser/browser_settings.dart';
 import '../browser/browser_stream.dart';
@@ -361,6 +363,9 @@ class AgentCreationAttempt {
   final Duration? holdWait;
   String _id;
   String? _machineId, _targetId;
+
+  /// The name of the tab of its own that it still has to get, once its account is known: one that is held leaves none.
+  String? _ownTab;
   Map<String, dynamic>? _choices;
   PaneSplitRequest? _split;
   HarnessPlacement? _placement;
@@ -399,6 +404,14 @@ class AgentCreationAttempt {
   /// New Harness runs, is not needed to prove it.
   bool _codexHomeTrusted = false;
 
+  /// Its account was picked for it, also when that is the default one, which has no folder. Else a Claude or Codex agent
+  /// on its own models starts on the account in use on its machine.
+  bool accountPicked = false;
+
+  /// The folder of the account in use, or none, once its machine has said. The same for every try of one attempt.
+  ({String? folder})? _accountInUse;
+  bool _onAccountInUse = false;
+
   bool get awaitingConfirmation => _awaitingConfirmation;
 
   /// What the machine answered a create, for a test's fake `createAgent`: the harness it made, or that the
@@ -412,6 +425,9 @@ class AgentCreationAttempt {
   bool get canCancelPending => _awaitingConfirmation && _holdReason != null;
   bool get canFollowPending =>
       _awaitingConfirmation && (_starting || _holdReason != null);
+
+  /// [refusal] of a start that is held for its account ([AppNotifier._askAccountInUse]).
+  static const accountHeld = 'ACCOUNT_HELD';
 
   /// The machine's code for a request it refused before launching anything,
   /// such as `SESSION_BUSY_IN_TERMINAL`: what a caller can offer next.
@@ -4728,11 +4744,6 @@ class AppNotifier extends ChangeNotifier {
   /// The first workspace on a computer new to Harness opens with agents already in it.
   final FirstArrival firstArrival;
 
-  /// How this app finds Harness's folders: this computer's look, or a test's,
-  /// so a folder a test pins does not depend on the computer running it.
-  @visibleForTesting
-  HomeLook? homeLook;
-
   /// Whether this computer had the Harness CLI before this launch's setup: `~/.harness/cli`
   /// exists. Tests answer no, as on a fresh computer.
   @visibleForTesting
@@ -5230,7 +5241,7 @@ class AppNotifier extends ChangeNotifier {
     }
     _startAgentSyncTimer(machineId);
     // Its figure may have moved while it was away.
-    _modelsMenu?.machineConnected(machineId);
+    _usageMachineConnected(machineId);
   }
 
   @visibleForTesting
@@ -7606,6 +7617,7 @@ class AppNotifier extends ChangeNotifier {
     gridPictures.clear();
     // Pickers keep listening to this menu; only the old account's rows go.
     _modelsMenu?.reset();
+    _accounts?.reset();
     _stopWakeFollowers();
     expandedMachines.clear();
     selectedMachineId = null;
@@ -9373,7 +9385,7 @@ class AppNotifier extends ChangeNotifier {
       // it, and its figure ages out at `maxAge` as any figure does.
       if (nextStatus == ConnectionStatus.disconnected ||
           _connectionOf(machineId)?.isParked == true) {
-        _modelsMenu?.forgetMachine(machineId);
+        _usageMachineGone(machineId);
       }
       // The daemon ends their execs with this connection; a new one opens a new stream.
       for (final stream in [...?_browserStreams[machineId]]) {
@@ -9900,7 +9912,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(entry.key);
         _stopLinkRetry(entry.key);
         _stopAgentSyncTimer(entry.key);
-        _modelsMenu?.forgetMachine(entry.key);
+        _usageMachineGone(entry.key, removed: true);
         // The socket goes too, as on mobile: left in the pool it kept selecting a machine the
         // backend refuses (roadmap Phase 1.1, 2026-10-28), and nothing here looked at it again.
         unawaited(_pool?.closeMachine(entry.key));
@@ -12241,6 +12253,73 @@ class AppNotifier extends ChangeNotifier {
     seen: inSight,
   );
 
+  AccountsController? _accounts;
+
+  /// The Claude Code and Codex accounts of the person's computers, for the Settings screen and the status bar.
+  AccountsController get accounts => _accounts ??= AccountsController(
+    computers: () => _accountsComputers,
+    ask: _askAccounts,
+    foreground: foreground,
+    inSight: inSight,
+    agentName: (machineId, agentId) =>
+        stateOf(machineId)?.agents
+            .where((agent) => agent.id == agentId)
+            .firstOrNull
+            ?.displayName,
+  );
+
+  List<AccountsComputer> get _accountsComputers {
+    // Before sign-in finishes there is no connection to ask any of them on.
+    final online = {
+      if (_pool != null || connectionForTest != null) ...usageMachineIds,
+    };
+    final own = [
+      for (final machine in machineStates.values)
+        if (!machine.needsLink &&
+            !machine.belongsToOtherAccount &&
+            !machine.machine.isTeamAccount)
+          (
+            id: machine.machine.machineId,
+            name: machine.machine.displayName,
+            here: machine.isLocalMachine,
+            online: online.contains(machine.machine.machineId),
+          ),
+    ];
+    return [
+      ...own.where((each) => each.here),
+      ...own.where((each) => !each.here),
+    ];
+  }
+
+  Future<Map<String, dynamic>> _askAccounts(
+    String machineId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      return await _conn(machineId).request(
+        type,
+        payload: payload,
+        // The daemon answers for a service that is late after 30 seconds.
+        timeout: const Duration(seconds: 40),
+      );
+    } on WsRequestFailure catch (failure) {
+      return {...failure.payload, 'error': failure.code};
+    } catch (_) {
+      return const {'error': 'UNREACHABLE'};
+    }
+  }
+
+  void _usageMachineConnected(String machineId) {
+    _modelsMenu?.machineConnected(machineId);
+    _accounts?.machineConnected(machineId);
+  }
+
+  void _usageMachineGone(String machineId, {bool removed = false}) {
+    _modelsMenu?.forgetMachine(machineId);
+    _accounts?.machineGone(machineId, removed: removed);
+  }
+
   /// This machine's local models. [setup] makes it Grid's first use there too: `grid` installed,
   /// signed in with this Harness account (its token, no second browser) and the account's grid
   /// made, before the list answers — minutes, on a machine with no `grid` yet. Grid is an add-on:
@@ -14549,12 +14628,20 @@ class AppNotifier extends ChangeNotifier {
   /// opens a vendor credential or usage endpoint. A CLI that predates
   /// `usage_read` goes silent rather than refusing, hence the timeout; any
   /// failure is [MachineUsageRead.failed], never this computer's problem.
+  ///
+  /// The accounts take the same answer. After a turn, an added account in use is read too: the plain answer has only
+  /// the default ones'.
   Future<MachineUsageRead> readMachineUsage(String machineId) async {
     final machine = machineStates[machineId];
     if (machine == null) return const MachineUsageRead.failed();
     try {
       final reply = await _conn(machineId)
           .request('usage_read', timeout: const Duration(seconds: 10));
+      _accounts?.usageRead(machineId, reply);
+      for (final account
+          in _accounts?.takeSpent(machineId) ?? const <EngineAccount>[]) {
+        unawaited(_readAccountUsage(machineId, account));
+      }
       return machineUsageReadFrom(
         reply,
         machineName: machine.machine.displayName,
@@ -14562,6 +14649,24 @@ class AppNotifier extends ChangeNotifier {
       );
     } catch (_) {
       return const MachineUsageRead.failed();
+    }
+  }
+
+  Future<void> _readAccountUsage(
+    String machineId,
+    EngineAccount account,
+  ) async {
+    try {
+      final reply = await _conn(machineId).request(
+        'usage_read',
+        payload: {
+          'profile': {'engine': account.engine.name, 'id': account.id},
+        },
+        timeout: const Duration(seconds: 10),
+      );
+      _accounts?.usageRead(machineId, reply);
+    } catch (_) {
+      // Its last reading stands, with its own time.
     }
   }
 
@@ -15053,8 +15158,6 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  final _addingClaude = <String>{};
-
   /// What `usage_read` last said per account, kept so opening the picker again does not call the vendors again.
   final _usageCache = <(String, String, String), ({DateTime at, int? left})>{};
   static const _usageFresh = Duration(minutes: 5);
@@ -15166,55 +15269,6 @@ class AppNotifier extends ChangeNotifier {
     ]);
   }
 
-  /// Opens a Claude that is signed out in a new account folder beside the others on [machineId]:
-  /// the picker lists it once the person has run /login there. A pane cannot be given an
-  /// environment, so Claude is started with `claudeHome` instead of `CLAUDE_CONFIG_DIR`.
-  Future<String?> addClaudeAccount(String machineId, String agentId) async {
-    if (stateOf(machineId)?.isLocalMachine != true) {
-      return 'A Claude account can be added on this computer only.';
-    }
-    final source = stateOf(machineId)?.agents
-        .where((a) => a.id == agentId)
-        .firstOrNull;
-    final folder =
-        source?.project?.cwd ??
-        (source == null ? null : stateOf(machineId)?.projectOf(source)?.cwd);
-    if (folder == null) {
-      return 'This harness has no project folder to open Claude in.';
-    }
-    // One add at a time per machine: a second click would pick the same folder.
-    if (!_addingClaude.add(machineId)) {
-      return 'A Claude account is already being added.';
-    }
-    try {
-      final listed = await listClaudeProfiles(machineId);
-      final rows =
-          (listed['profiles'] as List?)?.whereType<Map>().toList() ?? [];
-      final home = rows.isEmpty ? null : rows.first['path'] as String?;
-      if (home == null) return 'Could not reach this machine.';
-      // A folder is free when the machine does not list it and no agent here runs in it.
-      final taken = {
-        for (final r in rows) r['path'],
-        for (final a in stateOf(machineId)?.agents ?? const <Agent>[])
-          a.claudeHome,
-      };
-      final path = newClaudeAccountFolder(home, taken, look: homeLook);
-      // The folder only exists once Claude has signed in there; the machine finds it by itself then.
-      final error = await createAgent(
-        machineId,
-        engine: 'claude',
-        folder: folder,
-        claudeHome: path,
-      );
-      if (error == null) {
-        agentChangeNotice?.call('Run /login, then pick it again');
-      }
-      return error;
-    } finally {
-      _addingClaude.remove(machineId);
-    }
-  }
-
   /// Starts an agent, or recovers this form's earlier request after a lost reply.
   /// Returns null on success, or an inline message; [attempt] tells the form
   /// whether to offer Check status instead of inviting another creation.
@@ -15259,6 +15313,12 @@ class AppNotifier extends ChangeNotifier {
     HarnessPlacement? placement,
   }) async {
     final creation = attempt ?? AgentCreationAttempt();
+    creation._onAccountInUse =
+        !creation.accountPicked &&
+        codexHome == null &&
+        claudeHome == null &&
+        model == null &&
+        (engine == 'claude' || engine == 'codex');
     final choices = <String, dynamic>{
       'engine': engine,
       if (projectFolder == null && folder != null) 'cwd': folder,
@@ -15463,7 +15523,7 @@ class AppNotifier extends ChangeNotifier {
     if (creation._finished) return Future.value(creation._outcome);
     if (creation._inFlight case final inFlight?) return inFlight;
     if (creation._choices == null) {
-      var targetId = split?.swarmId ?? swarmId ?? activeSwarmId;
+      final targetId = split?.swarmId ?? swarmId ?? activeSwarmId;
       // A harness gets a tab of its own, named after it: its viewer is the
       // product and needs the width, and the two tiles read as one workspace
       // rather than two more tiles in whatever tab was open. A New Tab
@@ -15475,13 +15535,7 @@ class AppNotifier extends ChangeNotifier {
           placement == null &&
           split == null &&
           (swarmId == null || swarmId == activeSwarmId)) {
-        final label = engineIdentity(dsh).label;
-        if (activeSwarm.isEmptyStarter) {
-          renameSwarm(activeSwarmId, label);
-        } else {
-          newSwarm(name: label);
-        }
-        targetId = activeSwarmId;
+        creation._ownTab = engineIdentity(dsh).label;
       }
       creation._choices = choices;
       creation._projectFolder = projectFolder;
@@ -15710,6 +15764,23 @@ class AppNotifier extends ChangeNotifier {
   Future<bool> discardLocalWorktree(String folder, {bool keepBranch = false}) =>
       discardPreparedWorktree(folder, keepBranch: keepBranch);
 
+  /// Learns the folder [creation] starts in, that of the account in use at [machineId]. The line to show when it is held
+  /// instead: the same attempt asks again.
+  Future<String?> _askAccountInUse(
+    AgentCreationAttempt creation,
+    String machineId,
+    String engine,
+  ) async {
+    if (creation._accountInUse != null) return null;
+    final start = await accounts.startOfNewAgent(machineId, engine);
+    if (start.held case final held?) {
+      creation._refusal = AgentCreationAttempt.accountHeld;
+      return held;
+    }
+    creation._accountInUse = (folder: start.folder);
+    return null;
+  }
+
   Future<String?> _createAgentWithReceipt(AgentCreationAttempt creation) async {
     // Only this answer says whether it is starting; one that never reaches
     // the machine (it went offline) must not be followed as if it were.
@@ -15726,7 +15797,7 @@ class AppNotifier extends ChangeNotifier {
     // A status check must remain possible even if the destination closed or a
     // capability probe changed while the first create was already in flight.
     if (!creation.awaitingConfirmation) {
-      final placementError = creation.background
+      final placementError = creation.background || creation._ownTab != null
           ? null
           : _creationPlacementError(targetId, split, placement: placement);
       if (placementError != null) return placementError;
@@ -15774,6 +15845,34 @@ class AppNotifier extends ChangeNotifier {
       }
     }
     var launchChoices = choices;
+    // Before anything is made for it, as a start that is held makes nothing.
+    if (!creation.awaitingConfirmation && creation._onAccountInUse) {
+      final engine = choices['engine'] as String;
+      final held = await _askAccountInUse(creation, machineId, engine);
+      final moved = creation.background || creation._ownTab != null
+          ? null
+          : _creationPlacementError(targetId, split, placement: placement);
+      if (moved != null) return creation._complete(moved);
+      if (_disposed || machineStates[machineId] != machine) {
+        return creation._complete(
+          'The selected machine changed. Choose the machine again.',
+        );
+      }
+      if (held != null) return held;
+      if (creation._accountInUse?.folder case final folder?) {
+        launchChoices = {...choices, '${engine}Home': folder};
+      }
+    }
+    if (creation._ownTab case final label?) {
+      final starter = swarms.where((tab) => tab.id == targetId).firstOrNull;
+      if (starter != null && starter.isEmptyStarter) {
+        renameSwarm(targetId, label);
+      } else {
+        newSwarm(name: label);
+        targetId = creation._targetId = activeSwarmId;
+      }
+      creation._ownTab = null;
+    }
     // A repository is cloned by the machine's own daemon, this computer's
     // included, while its tile shows the clone (#5664).
     final repositoryUrl = choices['repositoryUrl'];
@@ -15836,7 +15935,7 @@ class AppNotifier extends ChangeNotifier {
           'The selected machine changed. Choose the machine again.',
         );
       }
-      launchChoices = Map.of(choices)
+      launchChoices = Map.of(launchChoices)
         ..remove('projectSource')
         ..remove('repositoryUrl')
         ..remove('projectName')
@@ -15845,7 +15944,10 @@ class AppNotifier extends ChangeNotifier {
         ..['cwd'] = creation._preparedFolder;
     }
     if (!machine.isLocalMachine && creation._remoteProjectName != null) {
-      launchChoices = {...choices, 'projectName': creation._remoteProjectName};
+      launchChoices = {
+        ...launchChoices,
+        'projectName': creation._remoteProjectName,
+      };
     }
     final canAdvanceProject =
         !machine.isLocalMachine &&
@@ -15941,6 +16043,7 @@ class AppNotifier extends ChangeNotifier {
         'INVALID_GRID',
         'GRID_UNAVAILABLE',
         'INVALID_CODEX_HOME',
+        'INVALID_CLAUDE_HOME',
         'INVALID_DSH',
         'PROMPT_UNSUPPORTED',
         'PROMPT_TOO_LONG',
@@ -16198,6 +16301,7 @@ class AppNotifier extends ChangeNotifier {
         split: split,
         placement: placement,
         startedHere: true,
+        onAccountInUse: creation._onAccountInUse,
         form: creation.form,
       ),
     );
@@ -16226,7 +16330,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Retry on a failed clone tile this window started: a new start with the
-  /// same choices, in the same tile.
+  /// same choices, in the same tile, on the account in use by now.
   void retryClonePane(int paneId) {
     final follow = _cloneFollows[paneId];
     if (follow == null) return;
@@ -16336,6 +16440,9 @@ class AppNotifier extends ChangeNotifier {
       request: (type, payload, timeout) =>
           _conn(pane.machineId)
               .request(type, payload: payload, timeout: timeout),
+      askAccount: clone.onAccountInUse
+          ? () => accounts.startOfNewAgent(pane.machineId, clone.engine)
+          : null,
       // The desk takes the tile now: an add, or a Retry's change of start.
       onHeld: _persistLayout,
       onCreated: (answer) {
@@ -16580,7 +16687,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
         _stopAgentSyncTimer(machineId);
-        _modelsMenu?.forgetMachine(machineId);
+        _usageMachineGone(machineId, removed: true);
         machineStates.remove(machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
@@ -17662,7 +17769,10 @@ class AppNotifier extends ChangeNotifier {
       folder: cwd,
       dsh: source.dsh,
       codexHome: source.codexHome,
-      attempt: AgentCreationAttempt().._codexHomeTrusted = true,
+      claudeHome: source.claudeHome,
+      attempt: AgentCreationAttempt()
+        ..accountPicked = true
+        .._codexHomeTrusted = true,
       agent: source.namedAgent,
       permissionMode: source.permissionMode,
       // Unrecorded is not "off": an older daemon's agent clones the way a new
@@ -17981,6 +18091,22 @@ class AppNotifier extends ChangeNotifier {
     if (folder == null) {
       return 'This harness has no project folder to open with another agent.';
     }
+    // Before the source is stopped, and afresh until its replacement was asked for.
+    if (source.dsh != 'autonomous/pair' &&
+        change.profile == null &&
+        (change.engine == 'claude' || change.engine == 'codex') &&
+        change.creation._choices == null) {
+      change.creation._accountInUse = null;
+      final held = await _askAccountInUse(
+        change.creation,
+        machineId,
+        change.engine,
+      );
+      if (!_machineWorkCurrent(machine, change.revision)) {
+        return 'This switch is no longer active.';
+      }
+      if (held != null) return held;
+    }
     if (source.dsh != 'autonomous/pair' &&
         takesHandoff(change.engine) &&
         !change.contextLoaded) {
@@ -18057,7 +18183,7 @@ class AppNotifier extends ChangeNotifier {
         permissionMode: mode,
         bypassPermission: mode == 'auto' || mode == 'full',
         prompt: change.handoff,
-        attempt: change.creation,
+        attempt: change.creation..accountPicked = change.profile != null,
       );
       if (error != null) return error;
       nextId = change.creation.agentId;
@@ -18627,7 +18753,7 @@ class AppNotifier extends ChangeNotifier {
     _startAgentSyncTimer(machine.machine.machineId);
     _rereadDevicesAfterDaemonReconnect(machine.machine.machineId);
     // Its going offline forgot its usage row ([_applyNodeStatus]).
-    if (wasOffline) _modelsMenu?.machineConnected(machine.machine.machineId);
+    if (wasOffline) _usageMachineConnected(machine.machine.machineId);
     _logLocalMachine(
       machine,
       'restored ($why${restoredEndpoint != null ? ', endpoint' : ''})',
@@ -18689,7 +18815,7 @@ class AppNotifier extends ChangeNotifier {
       // The machine is off (`node_status`, the list, a read that timed out): its usage row goes.
       // A socket only reconnecting says nothing of the machine and keeps it ([_onConnectionStatus]).
       if (machine.connectionStatus != ConnectionStatus.reconnecting) {
-        _modelsMenu?.forgetMachine(machineId);
+        _usageMachineGone(machineId);
       }
       _markSessionsUnreachable(
         machine,
@@ -18706,7 +18832,7 @@ class AppNotifier extends ChangeNotifier {
           machine,
           'Harness reconnected; restoring terminal…',
         );
-        if (readUsage) _modelsMenu?.machineConnected(machineId);
+        if (readUsage) _usageMachineConnected(machineId);
       }
       final pending = machine.pendingOfflineAgentId;
       if (pending != null) {
@@ -23359,6 +23485,7 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'turn_ended':
         // The turn spent some of the machine's allowance.
+        _accounts?.turnEnded(machineId);
         _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {
@@ -23563,6 +23690,7 @@ class AppNotifier extends ChangeNotifier {
       controller.dispose();
     }
     _modelsMenu?.dispose();
+    _accounts?.dispose();
     agentMessagesRemote.dispose();
     agentMessages.dispose();
     sharedTabs.dispose();
@@ -23658,26 +23786,6 @@ String machineSelectErrorText(String code, String machine) => switch (code) {
 String startupLogLine(Map<String, int> timings) => timings.entries
     .map((step) => '${step.key} after ${step.value} ms')
     .join(', ');
-
-/// The first folder among [home]'s Claude profiles that is not [taken]: where
-/// "Add Claude account" opens a new Claude. [home] is only ever this
-/// computer's, so this computer's look finds the root; [look] is for tests.
-String newClaudeAccountFolder(
-  String home,
-  Set<Object?> taken, {
-  HomeLook? look,
-}) {
-  final profiles = HarnessHome.of(
-    home,
-    join: separatorJoin('/'),
-    look: look,
-  ).path(HarnessEntry.claudeProfiles);
-  var n = 1;
-  while (taken.contains('$profiles/$n')) {
-    n++;
-  }
-  return '$profiles/$n';
-}
 
 /// A background re-read that counts from its last read, run only while the window is in sight
 /// (#5298). Paused, its last read is kept; resumed, it reads at once if [interval] has passed since

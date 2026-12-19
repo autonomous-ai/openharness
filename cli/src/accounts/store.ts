@@ -74,8 +74,10 @@ export interface AccountStore {
   requireRead(): void
   /** System default first, then linked folders in order, without the removed. One that is gone still lists. */
   list(engine: AccountEngine): Account[]
-  /** System default when none is picked, or the one that is has gone. */
-  inUse(engine: AccountEngine): Account
+  /** The one in use: the one picked, also once its folder has gone, or System default. */
+  picked(engine: AccountEngine): { account: Account; there: boolean }
+  /** Whether the last look found the folder of the account [id]. System default has none to lose. */
+  isThere(id: string): boolean
   /** Also sets the limits that account is at aside, here alone, each until it ends. False: no such account, or its folder
    *  is gone. */
   use(engine: AccountEngine, id: string): Promise<boolean>
@@ -185,6 +187,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     const number = home === null ? null : numbersOf(records(accounts.kept(), engine)).get(row!.key)!
     return { id, engine, home, name: row?.name?.value ?? null, made, key, number }
   }
+  /** The linked paths that lead to System default's own folder, as last looked at. */
+  const defaults: Record<AccountEngine, Set<string>> = { claude: new Set(), codex: new Set() }
   const held = (now: number) => state.kept().cooldowns.filter((each) => each.until > now)
   const limits = (now: number) => held(now).filter((each) => each.ended === undefined)
 
@@ -211,7 +215,9 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       return found
     }
     const seen = linked.filter((each) => each !== null)
-    const reals = [...new Set(seen.filter((each) => !standards.some((own) => own && isOne(own, each))).map((each) => each.real))]
+    const isDefault = (each: Seen): boolean => standards.some((own) => own && isOne(own, each))
+    defaults[engine] = new Set(seen.filter(isDefault).map((each) => each.home))
+    const reals = [...new Set(seen.filter((each) => !isDefault(each)).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
     reals.forEach((real, i) => {
@@ -246,11 +252,13 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
         .map((folder) => ({ folder, row: rowOf(from, folder)! })).sort((a, b) => byPlace(a.row, b.row))
       return [standard(from, engine), ...added.map(({ folder }) => folder)].map(shown)
     },
-    inUse: (engine) => {
+    picked: (engine) => {
       const from = accounts.kept()
-      return shown(from.folders.find((folder) => folder.engine === engine && folder.inUse && folder.linked && folder.there)
-        ?? standard(from, engine))
+      const folder = from.folders.find((each) => each.engine === engine && each.inUse && !defaults[engine].has(each.home!))
+        ?? standard(from, engine)
+      return { account: shown(folder), there: folder.home === null || folder.linked && folder.there }
     },
+    isThere: (id) => accounts.kept().folders.every((folder) => folder.id !== id || folder.home === null || folder.there),
     use: (engine, id) => change(accounts, (draft) => {
       const ofEngine = draft.folders.filter((folder) => folder.engine === engine)
       const picked = ofEngine.find((folder) => folder.id === id && folder.linked && folder.there && !folder.removed)

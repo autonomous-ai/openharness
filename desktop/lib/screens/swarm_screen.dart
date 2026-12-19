@@ -15,6 +15,7 @@ import 'package:xterm/xterm.dart' show TerminalTheme;
 
 import '../core/web_build_version.dart' show webPageVersion;
 import '../ws/ws_conn.dart' show declaredAppVersion;
+import '../accounts/accounts_controller.dart';
 import '../agent_messages/agent_messages_view.dart';
 import '../agent_messages/shared_tab_dialogs.dart';
 import '../agent_messages/shared_tab_placement.dart' show plainSharedText;
@@ -111,6 +112,9 @@ import '../widgets/workspace_share_button.dart';
 import '../widgets/workspace_account_button.dart';
 import '../widgets/grid_model_picker.dart';
 import '../widgets/workspace_subscription_usage.dart';
+import '../widgets/workspace_accounts_menu.dart';
+import '../widgets/pane_list.dart' show paneListClock;
+import '../widgets/pane_menu.dart';
 import '../store/store_mark.dart';
 import '../store/store_screen.dart';
 import '../devices/devices_screen.dart';
@@ -491,6 +495,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// titlebar action of its button, and its closer. That button closes it.
   (String, void Function())? _titlebarDropdown;
   final _accountButtonKey = GlobalKey();
+  final _subscriptionsKey = GlobalKey();
   final _notificationsButtonKey = GlobalKey();
   bool _footerPreviewCurrent = false;
   String? _linkDialogMachineId;
@@ -834,6 +839,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     // The app's shared controller, so this menu and every pane's model picker show one reading.
     _modelsMenu = widget.modelsMenu ?? app.modelsMenu;
     _modelsMenu!.addListener(_subscriptionUsageChanged);
+    app.accounts.addListener(_subscriptionUsageChanged);
+    paneListClock.addListener(_usageAged);
     _pickerModels = ModelSearchCatalog(
       app.modelManager,
       _modelsMenu!,
@@ -842,7 +849,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.modelManager.addListener(_modelManagerChanged);
     _modelsRequests = app.modelsRequests.listen((_) {
       if (mounted && !_modelsVisible) {
-        _toggleModels(initialTab: ModelsTab.local);
+        _toggleModels(ModelSearchSection.local);
       }
     });
     if (!kUnderTest) {
@@ -852,6 +859,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         _pickerModels!.watchInstalled();
         // Subscription usage is read ahead, so opening a menu shows it without waiting.
         _modelsMenu!.start();
+        unawaited(app.accounts.refreshAll());
         _harnessMonitor.start();
         // Agent Messages between harnesses on other machines, which their
         // daemons tell only their own computer's windows.
@@ -996,6 +1004,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (widget.onboarding == null) _onboarding.dispose();
     app.modelManager.removeListener(_modelManagerChanged);
     _modelsMenu?.removeListener(_subscriptionUsageChanged);
+    app.accounts.removeListener(_subscriptionUsageChanged);
+    paneListClock.removeListener(_usageAged);
     app.modelManager.setPanelVisible(false);
     _modelsRequests?.cancel();
     _keymap.removeListener(_keymapChanged);
@@ -1673,7 +1683,22 @@ class _SwarmScreenState extends State<SwarmScreen> {
   }
 
   WorkspaceSubscriptionUsage get _subscriptionUsage =>
-      WorkspaceSubscriptionUsage.fromRows(_modelsMenu?.rows ?? const []);
+      WorkspaceSubscriptionUsage.of(
+        app.accounts,
+        _modelsMenu?.rows ?? const [],
+        paneListClock.now(),
+      );
+
+  /// What the bar said of the subscriptions at the last minute.
+  String? _usageSaid;
+
+  /// Its ages move, and a figure goes at its reset, with nothing read.
+  void _usageAged() {
+    final said = _subscriptionUsage.text;
+    if (said == _usageSaid) return;
+    _usageSaid = said;
+    _subscriptionUsageChanged();
+  }
 
   List<MachineState> get _footerMachines => app.machineStates.values
       .where(
@@ -2446,7 +2471,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       }
     }
     if (call.method == 'subscriptions') {
-      if (_shortcutsEnabled) _openSubscription(args['id'] as String?);
+      if (_shortcutsEnabled) {
+        unawaited(_openSubscriptions(args['id'] as String?));
+      }
       return;
     }
     if (call.method == 'focusedContext') {
@@ -2680,7 +2707,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           app.toggleComposer(app.focusedPaneId!);
         }
       case 'runLocalModel':
-        _toggleModels(initialTab: ModelsTab.local);
+        _toggleModels(ModelSearchSection.local);
       case 'splitRight':
         unawaited(_splitAgent(PaneResizeAxis.x));
       case 'splitDown':
@@ -3449,11 +3476,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  Future<void> _settings([SettingsSection? section]) => _dialog(
+  Future<void> _settings([
+    SettingsSection? section,
+    String? accountsOn,
+    SignInAsked? signInTo,
+  ]) => _dialog(
     () => showSettingsScreen(
       context,
       app,
       initialSection: section,
+      accountsOn: accountsOn,
+      signInTo: signInTo,
       experimentalFeatures: _experimentalFeatures,
       onCustomize: _showCustomizePane,
       source: 'swarm',
@@ -3629,6 +3662,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// A way in from outside the workspace (a device band, a review line under a password prompt)
   /// asked for Machines ([AppNotifier.requestMachines]): opened once nothing else holds the window.
   void _maybeOpenMachinesRequest() {
+    _openHeldTaskLater();
     if (app.newHarnessRequested != null &&
         mounted &&
         !_dialogOpen &&
@@ -4329,6 +4363,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       }
     }
     unawaited(_ensureEmptyEntry());
+    _openHeldTaskLater();
   }
 
   /// ⌘⇧N — another agent of the focused pane's kind, fresh conversation.
@@ -6030,32 +6065,66 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  void _toggleModels({ModelsTab initialTab = ModelsTab.all}) {
+  void _toggleModels([ModelSearchSection? section]) {
     _modelSelectionTarget = null;
     _search?.setModelSelection(null, null);
     _onboarding.acknowledge(OnboardingStep.models);
     _openResourcePicker(':');
     // A tab opens on its section with nothing typed: a `:local` filter was
     // text the person had to delete before searching every model.
-    final section = switch (initialTab) {
-      ModelsTab.local => ModelSearchSection.local,
-      ModelsTab.shared => ModelSearchSection.shared,
-      ModelsTab.apis => ModelSearchSection.apis,
-      ModelsTab.subscriptions => ModelSearchSection.subscriptions,
-      ModelsTab.all => null,
-    };
     if (section != null && _search?.isModelMode == true) {
       _search!.openModelSection(section);
     }
   }
 
-  void _openSubscription(String? searchId) {
-    _toggleModels(initialTab: ModelsTab.subscriptions);
-    final search = _search;
-    if (search == null || !search.isModelMode || searchId == null) return;
-    final index = search.rows.indexWhere((row) => row.id == searchId);
-    if (index >= 0) search.move(index - search.cursor);
-    if (!search.previewVisible) search.togglePreview();
+  /// The accounts of the engine whose control [id] is, or with none of every engine: what is used of each, and which one
+  /// new agents use. [control] is unknown for the native bar's, which says only that it was clicked.
+  Future<void> _openSubscriptions(String? id, [BuildContext? control]) async {
+    if (_closeTitlebarDropdown('subscriptions')) return;
+    final engine = _subscriptionUsage.accounts
+        .where((each) => each.id == id)
+        .firstOrNull
+        ?.engine;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final box = control?.findRenderObject() as RenderBox?;
+    final at = box == null
+        ? Offset(0, overlay.size.height - _statusBarHeight)
+        : box.localToGlobal(Offset.zero, ancestor: overlay);
+    // What the list says may be from before a sign-in made outside Harness.
+    if (app.accounts.thisComputer case final computer?) {
+      unawaited(app.accounts.refresh(computer.id));
+    }
+    // With no list it shows what the subscriptions have used.
+    if (app.accounts.here.isEmpty) unawaited(_modelsMenu!.refresh());
+    final opens = await _titlebarDropdownFor<({SignInAsked? signInTo})>(
+      'subscriptions',
+      (onOpen) => showPaneMenu<({SignInAsked? signInTo})>(
+        context: context,
+        position: RelativeRect.fromLTRB(
+          at.dx,
+          0,
+          overlay.size.width - at.dx - WorkspaceAccountsMenu.width,
+          overlay.size.height - at.dy + 4,
+        ),
+        above: true,
+        focusFirst: false,
+        minWidth: WorkspaceAccountsMenu.width,
+        maxWidth: WorkspaceAccountsMenu.width,
+        onOpen: (_, close) => onOpen(close),
+        ownsPointer: (position) => _owns(_subscriptionsKey, position),
+        body: (close) => WorkspaceAccountsMenu(
+          accounts: app.accounts,
+          subscriptions: _modelsMenu!,
+          engine: engine,
+          onManage: () => close((signInTo: null)),
+          onSignIn: (asked) => close((signInTo: asked)),
+          onRefused: _showPaneActionHint,
+        ),
+      ),
+    );
+    if (opens == null || !mounted) return;
+    await _settings(SettingsSection.accounts, null, opens.signInTo);
   }
 
   void _togglePaneModels() => _toggleModels();
@@ -6624,6 +6693,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       });
       return;
     }
+    if (choice.destination.addsClaudeAccount) {
+      final machineId = _search!.agentSelectionMachineId;
+      _closeSearch(restoreFocus: false);
+      await _settings(SettingsSection.accounts, machineId);
+      return;
+    }
     if (choice.destination.agentEngine case final engine?) {
       final search = _search!;
       final machineId = search.agentSelectionMachineId,
@@ -6633,13 +6708,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       // A switch that goes on stops the old run, and with it what that run
       // started; one that does nothing or is refused stops nothing.
       var notKept = const <String>[];
-      if (!choice.destination.addsClaudeAccount &&
-          app.changeAgentStops(
-            machineId,
-            agentId,
-            engine,
-            profile: choice.destination.agentProfile,
-          )) {
+      if (app.changeAgentStops(
+        machineId,
+        agentId,
+        engine,
+        profile: choice.destination.agentProfile,
+      )) {
         final agent = app
             .stateOf(machineId)
             ?.agents
@@ -6652,14 +6726,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
         }
         if (!mounted) return;
       }
-      final error = choice.destination.addsClaudeAccount
-          ? await app.addClaudeAccount(machineId, agentId)
-          : await app.changeAgent(
-              machineId,
-              agentId,
-              engine,
-              profile: choice.destination.agentProfile,
-            );
+      final error = await app.changeAgent(
+        machineId,
+        agentId,
+        engine,
+        profile: choice.destination.agentProfile,
+      );
       // The computers that did not keep its harnesses are said once it
       // switched, where a refusal is said.
       final said = error ?? (notKept.isEmpty ? null : notKept.join(' '));
@@ -7015,7 +7087,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// pane the person is in, as ⌘N then Return would — its permission mode
   /// too. With no folder to start in, or one that could not be read, New
   /// Harness opens on the task instead. A spoken task hears which harness took
-  /// it, or that none did.
+  /// it, or that none did. One that is held for its account opens New Harness
+  /// too ([_openHeldTask]).
   Future<void> _createFromTask(
     NewHarnessFromTask plan, {
     SpokenTask? spoken,
@@ -7056,6 +7129,20 @@ class _SwarmScreenState extends State<SwarmScreen> {
       placement: HarnessPlacement.currentTab,
       attempt: attempt,
     );
+    if (failure != null &&
+        attempt.refusal == AgentCreationAttempt.accountHeld) {
+      spoken?.cancelled();
+      _heldTasks.add((
+        machineId: machineId,
+        engine: engine,
+        folder: start.folder,
+        task: plan.prompt,
+        why: failure,
+      ));
+      _openHeldTask();
+      if (_heldTasks.isNotEmpty) _showPaneActionHint(failure);
+      return;
+    }
     final agentId = failure == null ? attempt.agentId : null;
     if (agentId != null) {
       // A follow-up said next is about this work.
@@ -7074,6 +7161,51 @@ class _SwarmScreenState extends State<SwarmScreen> {
       failure ??
           'New harness · ${engineIdentity(engine).label} · ${start.folder.split('/').where((part) => part.isNotEmpty).lastOrNull ?? start.folder}',
     );
+  }
+
+  /// The tasks whose start was held for its account, until New Harness opens on them: what was said is gone from the
+  /// palette.
+  final _heldTasks =
+      <
+        ({
+          String machineId,
+          String engine,
+          String folder,
+          String task,
+          String why,
+        })
+      >[];
+
+  /// Opens New Harness on the next of [_heldTasks], with why it was held. Not over a dialog, nor in place of a New Harness
+  /// that the person opened or typed in: asked again when that closes.
+  void _openHeldTask() {
+    final box = _newHarness;
+    if (!mounted ||
+        _heldTasks.isEmpty ||
+        _dialogOpen ||
+        _spokenPaletteOpen ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        box != null &&
+            (!_newHarnessEmbedded ||
+                box.locked ||
+                box.task.trim().isNotEmpty)) {
+      return;
+    }
+    final held = _heldTasks.removeAt(0);
+    unawaited(
+      _newAgent(
+        machineId: held.machineId,
+        engine: held.engine,
+        folder: held.folder,
+        task: held.task,
+        placement: HarnessPlacement.currentTab,
+      ).then((_) => _newHarness?.warn(held.why)),
+    );
+  }
+
+  void _openHeldTaskLater() {
+    if (_heldTasks.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openHeldTask());
   }
 
   void _maybeLink() {
@@ -8303,7 +8435,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
           title: _footerModelLabel,
           detail: _footerModelDetail,
           onPressed: _shortcutsEnabled
-              ? () => _toggleModels(initialTab: ModelsTab.local)
+              ? () => _toggleModels(ModelSearchSection.local)
               : null,
         ),
         if (subscriptions) ...[
@@ -8312,14 +8444,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
               title: '${account.name} ${account.figure}',
               detail: account.detail,
               onPressed: _shortcutsEnabled
-                  ? () => _openSubscription(account.searchId)
+                  ? () => unawaited(_openSubscriptions(account.id))
                   : null,
             ),
           WorkspaceFooterItem(
             title: 'Subscriptions',
             detail: _subscriptionUsage.text,
             onPressed: _shortcutsEnabled
-                ? () => _toggleModels(initialTab: ModelsTab.subscriptions)
+                ? () => unawaited(_openSubscriptions(null))
                 : null,
           ),
         ],
@@ -8530,18 +8662,22 @@ class _SwarmScreenState extends State<SwarmScreen> {
                   'workspace-models',
                   _footerModelLabel,
                   _footerModelDetail,
-                  () => _toggleModels(initialTab: ModelsTab.local),
+                  () => _toggleModels(ModelSearchSection.local),
                   countWidths[2] * countScale,
                 ),
                 if (usage.accounts.isNotEmpty && usageWidth > 0)
                   SizedBox(
+                    key: _subscriptionsKey,
                     width: usageWidth,
                     child: WorkspaceSubscriptionStrip(
                       key: const ValueKey('workspace-subscription-usage'),
                       usage: usage,
                       foreground: theme.foreground,
                       surface: grid.AppTheme.palette.value.workspace,
-                      onOpen: _shortcutsEnabled ? _openSubscription : null,
+                      onOpen: _shortcutsEnabled
+                          ? (id, control) =>
+                                unawaited(_openSubscriptions(id, control))
+                          : null,
                     ),
                   ),
                 if (hasFooterDaemon) ...[

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:harness/ws/ws_conn.dart';
 
+import 'no_accounts.dart';
+
 /// A machine whose clone of a large repository takes as long as the test
 /// says: its `agent_create` for a repository is answered only when the test
 /// completes it. Every other create or read answers at once.
@@ -44,6 +46,7 @@ class SlowCloneMachine extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     asked.add((type, Map.of(payload)));
     if (type == 'agent_create' && payload['projectSource'] == 'remote') {
       final clone = Completer<Map<String, dynamic>>();

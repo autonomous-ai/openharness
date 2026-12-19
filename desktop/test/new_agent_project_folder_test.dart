@@ -11,6 +11,8 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/widgets/new_agent_dialog.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
+
 class _Connection extends WsConn {
   _Connection()
     : super(
@@ -30,6 +32,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     final result = Completer<Map<String, dynamic>>();
     // New Harness asks the machine for its harnesses on every open; that read is not what these
     // tests are about, so it answers at once with none and is not recorded.

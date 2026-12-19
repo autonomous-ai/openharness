@@ -243,6 +243,71 @@ describe('the list', () => {
   })
 })
 
+describe('where new agents start', () => {
+  const start = (service: Service): Promise<Json> => service.ask('accounts_list', { newAgents: true })
+
+  it("is each engine's account in use with its folder, with no sign-in, usage or other computer asked", async () => {
+    link('work')
+    other.answer = holds([there(X)])
+    const service = started()
+    await isUp(service)
+    other.sent = []; asked = []; now += 2 * MINUTE
+    expect(await start(service)).toEqual({ engines: [
+      { engine: 'claude', newAgents: idOf('claude default'), newAgentsHome: null }, { engine: 'codex', newAgents: idOf('codex default'), newAgentsHome: null },
+    ] })
+    // One picked just before is in it.
+    const picked = service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('work'), newAgentsHome: join(home, 'work') })
+    expect(asked).toEqual([])
+    await picked
+    expect(other.sent).toEqual([])
+  })
+
+  it('says a picked one whose folder is gone, in place of System default, until it is back or another is picked', async () => {
+    link('work')
+    const service = started()
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('work'), name: 'Work' })
+    const id = idOf('work')
+    renameSync(join(home, 'work'), join(home, 'elsewhere'))
+    expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: id, missing: true, name: 'Work', number: 1 })
+    // The list too: nothing says that agents start on System default.
+    const answer = await list(service)
+    expect([answer.newAgents, ...rows(answer, 'inUse')]).toEqual([id, [false], [true]])
+    renameSync(join(home, 'elsewhere'), join(home, 'work'))
+    expect(claude(await start(service))).toMatchObject({ newAgents: id, newAgentsHome: join(home, 'work') })
+    rmSync(join(home, 'work'), { recursive: true })
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('claude default') })
+    expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('claude default'), newAgentsHome: null })
+  })
+
+  it('and the list say the same of a picked one whose folder is gone, while what its engine said of it stands for its minute', async () => {
+    link('work')
+    people = { work: signedIn(X) }; usage = { work: { key: X, windows: [read(61)] } }
+    const service = started(), shown = ['state', 'email', 'usage', 'inUse']
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    const before = rows(await list(service), ...shown)[1]
+    expect(before).toEqual(['in', 'ada@example.invalid', [read(61)], true])
+    renameSync(join(home, 'work'), join(home, 'elsewhere'))
+    expect(claude(await start(service))).toMatchObject({ missing: true })
+    const gone = ['missing', null, [], true]
+    // A change is answered from memory, so also before anything was read again.
+    expect(rows(claude(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('work'), name: 'Work' })), ...shown)[1]).toEqual(gone)
+    expect(rows(await list(service), ...shown)[1]).toEqual(gone)
+    renameSync(join(home, 'elsewhere'), join(home, 'work'))
+    expect(rows(await list(service), ...shown)[1]).toEqual(before)
+  })
+
+  it('is an error while the accounts cannot be read, never System default', async () => {
+    const file = join(root, 'data', 'accounts.json')
+    mkdirSync(file)
+    const service = started()
+    expect(await start(service)).toEqual({ error: 'INTERNAL' })
+    rmSync(file, { recursive: true })
+    expect(claude(await start(service))).toMatchObject({ newAgentsHome: null })
+  })
+})
+
 describe('what the other computers hold', () => {
   it('an account signed in there alone is a row of its own, over a restart with that computer off, until it says otherwise', async () => {
     other.answer = holds([there(X), there(Y)], record(X, 'Work'), record(Y, null, { number: { value: 3, at: 200 } }))
@@ -448,6 +513,26 @@ describe('an account', () => {
     expect(await service.ask('accounts_remove', { id: 'x' })).toEqual({ error: 'NOT_FOUND' })
   })
 
+  // The core lists a running agent twice: as it is now, then as it was saved to resume from (core/agents/bind.ts).
+  it('that a running agent uses is held by it once', async () => {
+    link('work')
+    const there = { claudeHome: join(home, 'work') }
+    const service = started({ rows: async () => [agent('a1', there), agent('a2', there), agent('a1', { ...there, active: false }), agent('a3', { ...there, active: false })] })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a1', 'a2', 'a3'] })
+  })
+
+  it('that a running agent has moved off is not held by what was saved of it before', async () => {
+    link('work')
+    const service = started({ rows: async () => [agent('a1', { claudeHome: folder('other') }), agent('a1', { claudeHome: join(home, 'work'), active: false })] })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ ok: true })
+  })
+
+  it('that a conversation uses whose engine has ended is held by it, also while its pane is a shell under the same id', async () => {
+    link('work')
+    const service = started({ rows: async () => [agent('a1', { engine: 'terminal' }), agent('a1', { claudeHome: join(home, 'work'), active: false })] })
+    expect(await service.ask('accounts_remove', { id: idOf('work') })).toEqual({ error: 'IN_USE', agents: ['a1'] })
+  })
+
   it("is in use by what the core lists, in the core's own process", async () => {
     link('work')
     const core = fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' }, agents: { all: () => [agent('a3', { claudeHome: join(home, 'work') })] } })
@@ -472,6 +557,7 @@ describe("the account's own people alone", () => {
     other.answer = holds([])
     const service = started()
     expect(await service.ask(type, { engine: 'claude', action: 'dismiss', path: folder('x'), id: idOf('work') }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(await service.ask(type, { newAgents: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(asked).toEqual([])
   })
 })
@@ -596,6 +682,15 @@ describe('an agent that stops at its limit', () => {
     await soon(() => expect(service.published).toHaveLength(1))
     happens(service)
     await soon(async () => expect(await choices(service)).toEqual([]))
+  })
+
+  it('is offered no account whose folder is gone, whatever its engine said a minute ago', async () => {
+    const service = up()
+    await list(service)
+    rmSync(join(home, 'spare'), { recursive: true })
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    expect(service.published[0][1].accountState).toMatchObject({ show: 'none', from: idOf('work') })
   })
 
   it('closed and opened again at once, it is offered the same again', async () => {

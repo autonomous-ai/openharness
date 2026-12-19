@@ -3,7 +3,7 @@
  * Windows: System default and an added account of each engine, each signed in as somebody made up, and the same list once
  * the daemon was restarted. The engines are the fakes: nobody signs in to anything.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFailed } from 'vitest'
 import { claudeReportPath } from '../src/lib/quotaReports.js'
@@ -86,7 +86,36 @@ describe('the accounts', () => {
       return engines
     }, 60_000)
     expect(after.map((each) => each.accounts.map((row: Json) => [row.id, row.key]))).toEqual(before.map((each) => each.accounts.map((row: Json) => [row.id, row.key])))
+
+    // The folder of the one in use is deleted: the list says so as soon as a start does.
+    expect((await client.request('accounts_update', { engine: 'claude', action: 'use', id: ids.claude }, 60_000)).error).toBeUndefined()
+    rmSync(added.claude, { recursive: true })
+    const [start] = (await client.request('accounts_list', { newAgents: true }, 60_000)).engines
+    expect(start).toEqual({ engine: 'claude', newAgents: ids.claude, missing: true, name: null, number: 1 })
+    expect(shown(await list(client))[0][1]).toEqual([null, null, null, 'missing', 1, true, []])
     client.close()
     expect(d.log()).not.toMatch(/example\.invalid|Organization of|org-(?:ada|grace)|account-(?:ada|grace)|added-(?:claude|codex)-folder/)
+  })
+
+  it('one that a running agent is on is not removed, and the agent is named once', async () => {
+    const d = daemon = await IsolatedDaemon.create()
+    onTestFailed(() => { console.log(`---- daemon log\n${d.log().split('\n').slice(-80).join('\n')}`) })
+    writeFileSync(join(d.binDir, 'claude'), fakeEngineShim('claude', { ...d.engineConfig, accounts: {} }), { mode: 0o755 })
+    const path = join(d.env.HOME!, FOLDERS.claude), cwd = join(d.projectsDir, 'account')
+    for (const folder of [path, cwd]) mkdirSync(folder, { recursive: true })
+    writeFileSync(join(path, 'fake-account.json'), JSON.stringify({ email: 'grace@example.invalid', orgId: 'org-grace', subscriptionType: 'pro' }))
+    await d.start()
+    const client = await LocalClient.connect(d)
+    const { id } = await until('the account added', async () =>
+      (await client.request('accounts_add', { engine: 'claude', path }, 60_000)).account, 60_000)
+
+    const created = await client.request('agent_create', { engine: 'claude', cwd, bypassPermission: true, claudeHome: path }, 90_000)
+    expect(created.error, JSON.stringify(created)).toBeUndefined()
+    const agentId: string = created.agent.id
+    // From here on the core has a record of it to resume from, beside its running row.
+    await until('the agent on its conversation', async () =>
+      (await client.request<{ agents: Json[] }>('agents_list', {}, 30_000)).agents.some((agent) => agent.id === agentId && agent.sessionId), 60_000)
+    expect(await client.request('accounts_remove', { id }, 60_000)).toMatchObject({ error: 'IN_USE', agents: [agentId] })
+    client.close()
   })
 })

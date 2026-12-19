@@ -15,22 +15,24 @@ import 'scenario.dart';
 
 /// The account's subscriptions as its computers answered, without asking any.
 class _Subscriptions extends ModelsMenuController {
-  static Map<String, Object?> _row(String engine, num left, String resets) => {
+  static Map<String, Object?> _row(String engine, num used, String resets) => {
     'title': engine == 'claude' ? 'Claude' : 'Codex',
     'account': webUxEmail,
     'accountKey': 'fixture-$engine',
     'local': false,
     'machines': ['Studio Mac'],
-    'status': '$left% remaining',
-    'remainingPercent': left,
+    'status': '${100 - used}% remaining',
+    'remainingPercent': 100 - used,
     'details': [resets],
+    'usedPercent': used,
+    'usedDetails': [resets],
     'engine': engine,
   };
 
   @override
   List<Map<String, Object?>> get rows => [
-    _row('claude', 62, 'Resets in 3 hours'),
-    _row('codex', 14, 'Resets in 2 days'),
+    _row('claude', 38, 'Resets in 3 hours'),
+    _row('codex', 86, 'Resets in 2 days'),
   ];
 
   @override

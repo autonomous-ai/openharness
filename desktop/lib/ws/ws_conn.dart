@@ -1008,6 +1008,8 @@ class WsConn {
       // owner capabilities. Never copy them into a second log retention path.
       type != 'pair' &&
       type != 'pair_result' &&
+      // An account's sign-in: its page, what the page returned, and its codes.
+      !type.startsWith('engine_sign_in') &&
       !type.startsWith('observer_');
 
   /// Refusals that are the daemon working as designed, logged at DEBUG: Agent
