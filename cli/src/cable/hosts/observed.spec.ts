@@ -400,13 +400,18 @@ describe('ObservedSource removal', () => {
       clock.t += 30_000
     }
     await src.tick()
+    // As an open scan begins it always reads, the list being shared: the look half a minute on then reads none.
+    await src.tick(true)
+    clock.t += 30_000
+    await src.tick()
+    expect(procs).toHaveBeenCalledTimes(4)
     // Heard of since: its process's generation is not known yet.
     src.ingest(ev('session-start', { sessionId: 's3', callerPid: 300 }))
     await src.tick()
-    expect(procs).toHaveBeenCalledTimes(4)
+    expect(procs).toHaveBeenCalledTimes(5)
     gens.set(200, null)
     await src.tick()
-    expect(procs).toHaveBeenCalledTimes(5)
+    expect(procs).toHaveBeenCalledTimes(6)
     expect(src.list().map((agent) => agent.sessionId)).toEqual(['s1', 's3'])
   })
 

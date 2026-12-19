@@ -115,7 +115,9 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    core's. So a look reads this computer once:
    - on macOS the process list gives each terminal too, so none is asked one by one, and reads command lines and whole
      paths of this account's processes alone (`lib/macProcessRows.ts`, `cable/hosts/scanView.ts`, `dialogLook.ts`);
-   - `lsof` runs only while a process of this account names the engine whose files it lists;
+   - `lsof` runs only while a process of this account names the engine whose files it lists, and again only as one of
+     those starts or ends, a conversation starts, its read failed, or five minutes went. A Codex with no hook that goes
+     back to an older conversation is so listed under it within five minutes, where it was one;
    - the half-minute look at the listed agents reads the process list once a minute, with the scan, while each one's
      process runs, and at once when one is gone. An agent whose pid went to another process may so stay listed for up to
      a minute, where it was half of one;

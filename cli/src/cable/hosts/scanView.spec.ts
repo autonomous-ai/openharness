@@ -1,12 +1,14 @@
 // What one look of the open scan asks this computer (scanView.ts): one process list for every question it can answer.
 import { describe, expect, it } from 'vitest'
+import { externalReadFailed } from '../../lib/sessionSearch/evidence.js'
 import type { ProcessView, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
-import { scanViews } from './scanView.js'
+import { FILES_LOOKS, scanViews } from './scanView.js'
 
 const row = (over: Partial<RunningProcess>): RunningProcess => ({ pid: 1, ppid: 0, executable: 'zsh', args: 'zsh', ...over })
 
 function rig(lists: RunningProcess[][]) {
   const asked: string[] = []
+  const conversations = { started: 'none' }
   const told: Array<Promise<readonly RunningProcess[]>> = []
   const view = (): ProcessView => {
     const list = Promise.resolve(lists.shift() ?? [])
@@ -15,9 +17,10 @@ function rig(lists: RunningProcess[][]) {
       openFilesOf: async (commands) => { asked.push(`files ${commands}`); return new Map([[7, ['/r']]]) },
     }
   }
-  const scan = scanViews({ view, ttys: async (pids) => { asked.push(`ttys ${pids}`); return new Map(pids.map((pid) => [pid, `/dev/asked${pid}`])) } },
+  const scan = scanViews({ view, ttys: async (pids) => { asked.push(`ttys ${pids}`); return new Map(pids.map((pid) => [pid, `/dev/asked${pid}`])) },
+    started: async () => conversations.started },
     (list) => told.push(list))
-  return { ...scan, asked, told }
+  return { ...scan, asked, told, conversations }
 }
 
 describe('a look of the open scan', () => {
@@ -29,11 +32,36 @@ describe('a look of the open scan', () => {
   })
 
   it('asks for the open files of an engine only while a process names it', async () => {
-    const r = rig([[row({ pid: 5 })], [row({ pid: 7, executable: 'Codex' })], [row({ pid: 7, args: 'node /opt/codex/cli.js' })], [row({ pid: 7, commandPath: '/Apps/Codex.app/x' })]])
+    const r = rig([[row({ pid: 5 })], [row({ pid: 7, executable: 'Codex' })], [row({ pid: 8, args: 'node /opt/codex/cli.js' })], [row({ pid: 9, commandPath: '/Apps/Codex.app/x' })]])
     expect(await r.view().openFilesOf(['codex', 'Codex'])).toEqual(new Map())
     expect(r.asked).toEqual([])
     for (let i = 0; i < 3; i++) expect(await r.view().openFilesOf(['codex', 'Codex'])).toEqual(new Map([[7, ['/r']]]))
     expect(r.asked).toHaveLength(3)
+  })
+
+  it('asks again for the open files as a process or a conversation starts, and every fifth look', async () => {
+    const codex = (pid: number, generation: string) => [row({ pid, executable: 'codex', generation })]
+    const r = rig([...Array.from({ length: FILES_LOOKS + 2 }, () => codex(7, 'a')), codex(7, 'b'), codex(7, 'b')])
+    const look = async () => { expect(await r.view().openFilesOf(['codex'])).toEqual(new Map([[7, ['/r']]])); return r.asked.length }
+    for (let n = 0; n < FILES_LOOKS; n++) expect(await look()).toBe(1)
+    expect([await look(), await look()]).toEqual([2, 2])
+    // Another process by that pid.
+    expect(await look()).toBe(3)
+    r.conversations.started = 'one'
+    expect(await look()).toBe(4)
+  })
+
+  it('asks again at the next look after a read that failed, with what it did give', async () => {
+    let reads = 0
+    const list = async () => [row({ pid: 7, executable: 'codex' })]
+    const { view } = scanViews({
+      view: () => ({ list, openFilesOf: async () => { if (++reads === 1) externalReadFailed(new Error('late'), 'process files'); return new Map([[7, ['/r']]]) } }) as unknown as ProcessView,
+      ttys: async () => new Map(), started: async () => '',
+    }, () => {})
+    for (const expected of [1, 2, 2]) {
+      expect(await view().openFilesOf(['codex'])).toEqual(new Map([[7, ['/r']]]))
+      expect(reads).toBe(expected)
+    }
   })
 
   it('takes no word of an engine from another account\'s process, whose files it could not list', async () => {
@@ -59,7 +87,7 @@ describe('a look of the open scan', () => {
   it('asks for every terminal before a list was read, and when its read failed', async () => {
     const r = rig([])
     expect(await r.ttys([5])).toEqual(new Map([[5, '/dev/asked5']]))
-    const failing = scanViews({ view: () => ({ list: () => Promise.reject(new Error('no ps')) }) as unknown as ProcessView, ttys: async () => new Map([[5, null]]) }, () => {})
+    const failing = scanViews({ view: () => ({ list: () => Promise.reject(new Error('no ps')) }) as unknown as ProcessView, ttys: async () => new Map([[5, null]]), started: async () => '' }, () => {})
     await failing.view().list().catch(() => {})
     expect(await failing.ttys([5])).toEqual(new Map([[5, null]]))
   })

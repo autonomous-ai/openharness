@@ -446,7 +446,16 @@ function openScan(
     orca: () => orcaHomes.get(),
   })
   const providers = externalProviders(undefined, places)
-  const looks = scanViews({ view: () => processView(undefined, processAlive, listProcesses), ttys: processTtys }, listed)
+  const looks = scanViews({
+    view: () => processView(undefined, processAlive, listProcesses), ttys: processTtys,
+    // A new Codex conversation is a new file in today's folder of its home (`sessions/YYYY/MM/DD`).
+    started: async () => {
+      const now = new Date()
+      const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0'))
+      const folders = places.codex.roots().map((home) => join(home, 'sessions', ...day))
+      return (await Promise.all(folders.map(async (folder) => `${folder} ${(await fileStamp(folder))?.mtime ?? ''}`))).join('\n')
+    },
+  }, listed)
   return { places, providers, open: new OpenSessions({ providers, log, ...looks }) }
 }
 
@@ -4758,7 +4767,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // the lists of a dial here: its row posted elsewhere would stay (#5683).
       if (posting && needs.stoppedKeys().length > 0) void refresh()
       // Asked at one time, the two share one process list.
-      void partEnd('observed', () => observed.tick())
+      void partEnd('observed', () => observed.tick(true))
       return scanOpen(observed)
     })
     // With what it waits for already: the lane may have asked herdr a moment before the dial came.

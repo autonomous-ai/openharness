@@ -1,5 +1,6 @@
 // What the open scan asks this computer with: the process view of every other look (externals/support.ts), which here
 // answers from its one process list whatever that list says, so a look at idle runs as few commands as it can (#5683).
+import { externalEvidence } from '../../lib/sessionSearch/evidence.js'
 import type { ProcessView, RunningProcess } from '../../lib/sessionSearch/externals/types.js'
 
 export interface ScanViewDeps {
@@ -7,7 +8,13 @@ export interface ScanViewDeps {
   view(): ProcessView
   /** Each process's terminal, asked of the system (externals/support.ts processTtys). */
   ttys(pids: readonly number[]): Promise<Map<number, string | null>>
+  /** Changes as a conversation starts in the files `openFilesOf` is asked for. */
+  started(): Promise<string>
 }
+
+/** Looks one answer of `openFilesOf` stands for while nothing says another: a process that went back to an older
+ *  conversation, which starts no file, is seen within these minutes, or at its next hook. */
+export const FILES_LOOKS = 5
 
 const names = (row: RunningProcess, command: string): boolean =>
   !row.other && [row.executable, row.commandPath, row.args].some((text) => text?.toLowerCase().includes(command))
@@ -19,6 +26,8 @@ export function scanViews(deps: ScanViewDeps, listed: (list: Promise<readonly Ru
   ttys(pids: readonly number[]): Promise<Map<number, string | null>>
 } {
   let last: Promise<readonly RunningProcess[]> = Promise.resolve([])
+  /** The last `openFilesOf` answer, for the processes and conversations [of], and the looks it stands for yet. */
+  let held: { of: string; files: Map<number, string[]>; looks: number } | null = null
   return {
     view: () => {
       const seen = deps.view()
@@ -30,12 +39,25 @@ export function scanViews(deps: ScanViewDeps, listed: (list: Promise<readonly Ru
       return {
         ...seen,
         list,
-        // With no process that names the engine, none holds its files: `lsof` costs 30 ms to say so on a Mac. A list that
-        // was not read says nothing of that.
+        // `lsof` costs 30 ms of CPU to say anything on a Mac. With no process that names the engine, none holds its
+        // files; while the same ones run and no conversation started, they hold what they held. A list that was not read
+        // says nothing of either.
         openFilesOf: async (commands) => {
           const rows = await list()
+          if (!rows.length) return seen.openFilesOf(commands)
           const wanted = commands.map((command) => command.toLowerCase())
-          return rows.length && !rows.some((row) => wanted.some((command) => names(row, command))) ? new Map() : seen.openFilesOf(commands)
+          const holders = rows.filter((row) => wanted.some((command) => names(row, command)))
+          if (!holders.length) return new Map()
+          const of = [...holders.map((row) => `${row.pid} ${row.generation}`), await deps.started()].join('\n')
+          if (held?.of === of && held.looks > 0) {
+            held.looks--
+            return held.files
+          }
+          let files = new Map<number, string[]>()
+          const read = await externalEvidence(async () => { files = await seen.openFilesOf(commands) })
+          // A read that failed, or in part, stands for no other look.
+          held = read.ok ? { of, files, looks: FILES_LOOKS - 1 } : null
+          return files
         },
       }
     },

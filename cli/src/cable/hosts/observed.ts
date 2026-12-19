@@ -2898,8 +2898,8 @@ export class ObservedSource implements HostSource {
    *  herdr leaves its app once either the TUI or the multiplexer's client exited: a detach, or a re-attach in another
    *  app, is seen, not left on the app's page with a dead tty. A Claude Code or Codex whose process died mid-turn while the
    *  place it ran in lives is told as stopped and kept unlisted (#5545), and each stop kept is watched for its place's
-   *  end. Called every 30 s by the owner, and as each open scan begins, whose process list it shares. */
-  async tick(): Promise<void> {
+   *  end. Called every 30 s by the owner, and as each open scan begins ([withScan]), whose process list it shares. */
+  async tick(withScan = false): Promise<void> {
     for (const [id, stop] of this.stops) if (stop.forgotten) this.stops.delete(id)
     if (!this.entries.size && !this.stops.size) return
     // Only the sessions known as the read begins, each in the process it ran in then, and at the client it had then: one
@@ -2911,7 +2911,7 @@ export class ObservedSource implements HostSource {
     // reused: every other look reads it for that, and any look that misses a process (45 ms a `ps`, #5683).
     const settled = !this.stops.size && judged.every(([, e, pid, , clients]) => e.generation !== undefined && e.endAt === undefined
       && this.deps.alive(pid) && clients.every((client) => this.deps.alive(client.pid)))
-    if (settled && this.deps.now() - this.tableAt < TABLE_FRESH_MS) return
+    if (!withScan && settled && this.deps.now() - this.tableAt < TABLE_FRESH_MS) return
     this.tableAt = this.deps.now()
     // One read of the machine's processes for every session: a `ps` each blocked the loop for seconds with 50 of them.
     // A table that cannot be read is empty: it always holds the process reading it.
