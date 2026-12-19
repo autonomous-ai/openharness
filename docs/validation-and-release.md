@@ -301,7 +301,6 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | Test | Job | Failed | Run |
 | --- | --- | --- | --- |
 | `hosts_started_together_serve_once` (`pty/tests/control.rs`): one of eight hosts started together exited with status 1 (`tests/control.rs:383`), on a PR that changed nothing under `pty/`; not seen in the 25 failed CI runs before it | `pty-checks` | 2026-11-24 | [45326642430](https://github.com/autonomous-ai/openharness/actions/runs/45326642430) |
-| `backend/integration/atlasSnapshot.test.ts`: `MongoBulkWriteError: operation was interrupted` in its setup; on #5733, whose one backend file names the dial's counts; green on a rerun ordered before this record, which this rule does not allow; its fix is #5755 | `backend-integration (3)` | 2026-12-19 | [50498229803](https://github.com/autonomous-ai/openharness/actions/runs/50498229803/attempts/1) |
 
 ### Suite details
 
