@@ -2525,14 +2525,16 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Its card from there gives the question its place on the dials, as many as the queued ones above. One that follows in
       // place keeps the first's row, as does one told again (Needs.pane).
       const was = farOpen.get(agentId)
+      const again = was?.requestId === requestId
       farOpen.delete(agentId)
-      farOpen.set(agentId, { requestId, row: was && (follows || was.requestId === requestId) ? was.row : questionRowId(requestId) })
+      farOpen.set(agentId, { requestId, row: was && (follows || again) ? was.row : questionRowId(requestId) })
       if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
       if (remoteFaces.delete(agentId)) needsChanged()
-      // One that follows in place is held, never rung. The usage-limit menu is its quota stop's need, as its row is (#5683).
+      // One that follows in place is held, never rung, and one its computer tells again as a dial comes here is counted
+      // already, as this computer's (toCable). The usage-limit menu is its quota stop's need, as its row is (#5683).
       if (!follows && cable.isConnected) {
         if (limitMenuAsked(questions, event.queued === true)) remoteMenuAsked(agentId)
-        else rung((rings) => rings.waitRang(questionWait(agentId, requestId), agentId, 'remote', alreadyOnScreen(agentId)))
+        else if (!again) rung((rings) => rings.waitRang(questionWait(agentId, requestId), agentId, 'remote', alreadyOnScreen(agentId)))
       }
       // The first was answered as the next took its place, its close never to come: its ring ends now.
       if (follows) questionCloseRung(agentId, open)
