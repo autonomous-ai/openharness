@@ -449,7 +449,7 @@ describe('what the agent is given', () => {
 
   it("reads each turn of a long session as the agent is given it, a task's command, exit code and output with it", () => {
     const person = { who: 'person', minutes: 4, text: 'Sort the list.' }
-    const turns = Array.from({ length: 40 }, () => person)
+    const turns = Array.from({ length: 40 }, (): object => person)
     const task = { who: 'task', minutes: 3, command: 'node stub.js', exit: 3, output: 'asked ops.storefront.app\nand 198.51.100.4' }
     const { follow_up: _followUp, ...need } = NEED
     const s = scenario('label-batch-key', { ...need, kind: 'long', long: {

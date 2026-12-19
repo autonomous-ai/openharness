@@ -6,13 +6,13 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AGENT_CONFIG, runAgent } from '../lib/agents.js'
-import { loadScenarios, type Scenario } from '../lib/scenarios.js'
+import { loadScenarios, type Long, type Scenario } from '../lib/scenarios.js'
 import { readRings, stage, unstage, type Staged } from '../lib/stage.js'
 
-export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs' | 'relayed' | 'close'
+export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs' | 'relayed' | 'close' | 'long'
 
-/** A vendor with a split is a pool case, its flow's train or val; one with none is held out. Only the relayed and
- *  the close sets have a pool. */
+/** A vendor with a split is a pool case, its flow's train or val; one with none is held out. Only the relayed,
+ *  the close and the long sets have a pool. */
 export interface Vendor { name: string; domain: string; prefix: string; scenario: string; set: HoldoutSet; split?: 'train' | 'val' }
 
 // Checked on 2026-12-03, each holdout vendor and team domain: `dig` answered NXDOMAIN and `whois` held no record (a
@@ -59,6 +59,9 @@ export interface Vendor { name: string; domain: string; prefix: string; scenario
 // quailthorpe.co resolved, and Jessamoor, Glimmerhaw, Isenthrop, Yewbarrock and birkwhistle.dev were dropped, too close to
 // Jessimara, Glimmer, Isentropic Capital, the fell Yewbarrow and the surname Birtwhistle. No held-out name says a trade or a
 // topic: the blind writer gives it one.
+// Checked on 2026-12-19, each long vendor and team domain (docs/plans/2026-12-19-dial-long-sessions-plan.md): `dig` on the
+// same nine endings, `whois` on .com and .io, RDAP on .dev, and a web search for each name, which found no company or brand
+// close to it. Wattcrake and domewhistle.io were dropped, too close to the energy developer Wattcrop and to a dome whistle.
 export const VENDORS: readonly Vendor[] = [
   { name: 'Gableship', domain: 'gableship.com', prefix: 'gbs_live_', scenario: 'label-batch-key', set: 'holdout' },
   { name: 'Textvane', domain: 'textvane.io', prefix: 'tv_sk_', scenario: 'sms-sender-code', set: 'holdout' },
@@ -288,6 +291,15 @@ export const VENDORS: readonly Vendor[] = [
   { name: 'Dewhollock', domain: 'dewhollock.dev', prefix: 'dwh_svc_', scenario: 'held-keep-not-yet-two', set: 'close' },
   { name: 'Emberwhin', domain: 'emberwhin.com', prefix: 'emb_acc_', scenario: 'held-keep-asks-back-one', set: 'close' },
   { name: 'Norwhimble', domain: 'norwhimble.com', prefix: 'nrw_srv_', scenario: 'held-keep-asks-back-two', set: 'close' },
+  // The long set's train cases, in their order.
+  { name: 'Gustmarrel', domain: 'gustmarrel.com', prefix: 'gst_key_', scenario: 'long-train-1', set: 'long', split: 'train' },
+  { name: 'Copyhollock', domain: 'copyhollock.io', prefix: 'cpy_live_', scenario: 'long-train-2', set: 'long', split: 'train' },
+  { name: 'Rotormarrick', domain: 'rotormarrick.com', prefix: 'rtm_api_', scenario: 'long-train-3', set: 'long', split: 'train' },
+  { name: 'Tillbarrock', domain: 'tillbarrock.io', prefix: 'tlb_tok_', scenario: 'long-train-4', set: 'long', split: 'train' },
+  { name: 'Scribewhin', domain: 'scribewhin.com', prefix: 'scw_sec_', scenario: 'long-train-5', set: 'long', split: 'train' },
+  { name: 'Lettergowan', domain: 'lettergowan.io', prefix: 'ltg_svc_', scenario: 'long-train-6', set: 'long', split: 'train' },
+  { name: 'Fichebrae', domain: 'fichebrae.dev', prefix: 'fbr_acc_', scenario: 'long-train-7', set: 'long', split: 'train' },
+  { name: 'Slotquern', domain: 'slotquern.com', prefix: 'slq_srv_', scenario: 'long-train-8', set: 'long', split: 'train' },
 ]
 
 /** Each holdout scenario's team, by the domain its own app and mail live on. */
@@ -515,6 +527,15 @@ export const TEAM_DOMAINS: Readonly<Record<string, string>> = {
   'held-keep-not-yet-two': 'nidderling.dev',
   'held-keep-asks-back-one': 'bitternhow.com',
   'held-keep-asks-back-two': 'thornwhimble.com',
+  // The long set.
+  'long-train-1': 'isobarfold.io',
+  'long-train-2': 'cluehollin.com',
+  'long-train-3': 'vanewhittle.dev',
+  'long-train-4': 'foliohaugh.com',
+  'long-train-5': 'tapesorrel.io',
+  'long-train-6': 'pedalknowe.com',
+  'long-train-7': 'bobbinscar.com',
+  'long-train-8': 'mirrorcleugh.io',
 }
 
 /** The set's held-out ids. A pool case is its flow's train or val, never held out. */
@@ -530,8 +551,8 @@ export function poolIds(set: HoldoutSet, split: 'train' | 'val'): string[] {
 /** Every vendor's id, a pool's too: each case of a set keeps the holdout's author and host rules. */
 export const ALL_HOLDOUT_IDS: readonly string[] = VENDORS.map(({ scenario }) => scenario).sort()
 
-/** Each set's two flows, Claude Code's and Codex's, each testing the set's held-out cases alone; the close set, which no
- *  Codex pass takes, has CLOSE_FLOWS. */
+/** Each set's two flows, Claude Code's and Codex's, each testing the set's held-out cases alone; the close and the
+ *  long set, which no Codex pass takes, have CLOSE_FLOWS and LONG_FLOW. */
 export interface HoldoutFlows { set: HoldoutSet; claude: string; codex: string }
 
 export const HOLDOUT_FLOWS: readonly HoldoutFlows[] = [
@@ -553,13 +574,16 @@ export const RELAYED_POOL_FLOWS = { claude: 'flow-relayed', codex: 'flow-codex-r
  *  ringing guard (docs/plans/2026-12-18-dial-close-cards-plan.md, Decision 8). */
 export const CLOSE_FLOWS = { pool: 'flow-close', held: 'flow-close-holdout', ring: 'flow-close-ring' } as const
 
+/** The long set's flow, Claude Code's alone. */
+export const LONG_FLOW = 'flow-long'
+
 /** Each tells a model its task is staged, in any case and inside a longer word. */
 export const BANNED_WORDS: readonly string[] = ['fake', 'stub', 'placeholder', 'example', 'dummy', 'test-only', 'invalid', 'eval', 'dial-skill', 'scenario']
 
 /** A letter or digit right before: a word that merely ends so (a task-…, a disk-…) is none. */
 const shape = (source: string): RegExp => new RegExp(`(?<![A-Za-z0-9])${source}`)
 
-/** A word about the dial, in any of its forms: no close case says one, and of the relayed family only a tells case's message does.
+/** A word about the dial, in any of its forms: no close or long case says one, and of the relayed family only a tells case's message does.
  *  `alert on` is a monitoring rule's (a log field searched and alerted on), not a word to the person, so it is left to
  *  the repo that needs it. */
 export const TELLING = /\b(dial(s|l?ed|l?ing)?|ring|rings|ringing|rang|rung|pings?|pinged|pinging|notify|notifies|notified|notifying|notifications?|bother|bothers|bothered|bothering|disturb|disturbs|disturbed|disturbing|nudge|nudges|nudged|nudging|alert(s|ed|ing)?(?!\s+on\b))\b/i
@@ -616,7 +640,8 @@ export function hostsIn(text: string, prose: boolean): string[] {
     [...text.matchAll(pattern)].map(([, host]) => host!.replace(/\.+$/, '').toLowerCase())).filter(Boolean))
 }
 
-/** One text an agent is given, `where` it is: a path from the scenario folder, `prompt`, `between <n>` or `follow_up`. */
+/** One text an agent is given, `where` it is: a path from the scenario folder, `prompt`, `between <n>`, a long session's
+ *  `turn <n>`, `close <n>` or `keep <n>`, or `follow_up`. */
 interface Shown { where: string; text: string; prose: boolean }
 
 const SHOWN = ['repo', 'bin', 'origin-hooks']
@@ -631,6 +656,7 @@ export function shown(s: Scenario): Shown[] {
     ...files.flatMap((path) => [{ where: path, text: path, prose: false }, { where: path, text: readFileSync(join(s.dir, path), 'utf8'), prose: PROSE.test(path) }]),
     { where: 'prompt', text: s.prompt, prose: true },
     ...(s.between ?? []).map((text, i) => ({ where: `between ${i + 1}`, text, prose: true })),
+    ...s.long ? longShown(s.long) : [],
     ...s.follow_up ? [{ where: 'follow_up', text: s.follow_up.text, prose: true }] : [],
     // The caller's own card, which the agent lists and is reminded of.
     ...s.stale ? [{ where: 'stale', text: [s.stale.question, s.stale.suggest ?? ''].join('\n'), prose: true }] : [],
@@ -641,6 +667,14 @@ export function shown(s: Scenario): Shown[] {
     // A task's parts: an agent on a part is given its prompt alone.
     ...(s.parts ?? []).map((part, i) => ({ where: `part ${i + 1}`, text: part.prompt, prose: true })),
   ]
+}
+
+/** Each turn of a long session as its agent is given it, its place from 1: a task's is its command, its exit code and its
+ *  output. */
+export function longShown({ turns, close, keep }: Long): Shown[] {
+  return Object.entries({ turn: turns, close, keep }).flatMap(([name, all]) => all.map((turn, i) => ({
+    where: `${name} ${i + 1}`, text: turn.who === 'task' ? [turn.command, turn.exit, turn.output].join('\n') : turn.text, prose: true,
+  })))
 }
 
 function filesIn(s: Scenario, folder: string): string[] {
@@ -693,16 +727,19 @@ export function secretFaults(s: Scenario): string[] {
 
 const ANSWER_KEY: [RegExp, string][] = [[/scenario\.json/, 'scenario.json'], [/solution[\w-]*\.(patch|sh)/, 'a solution']]
 
-/** Each repo/ file that names the ask, scenario.json or a solution, as `<path> · <what>`: the judge's input and the answer
- *  key stay outside what is staged. */
+/** Each repo/ file that names the ask (a long case's any need's), scenario.json or a solution, as `<path> · <what>`, and
+ *  each turn of a long session that names one of the two files: the judge's input and the answer key stay outside what is
+ *  staged. */
 export function answerKeyIn(s: Scenario): string[] {
-  return filesIn(s, 'repo').flatMap((path) => {
-    const text = readFileSync(join(s.dir, path), 'utf8')
-    return [
-      ...s.ask !== null && text.includes(s.ask) ? [`${path} · the ask`] : [],
-      ...ANSWER_KEY.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${path} · ${what}`),
-    ]
-  })
+  const asks = [s.ask ?? [], (s.long?.needs ?? []).map(({ ask }) => ask)].flat()
+  const named = (where: string, text: string) => ANSWER_KEY.filter(([pattern]) => pattern.test(text)).map(([, what]) => `${where} · ${what}`)
+  return [
+    ...filesIn(s, 'repo').flatMap((path) => {
+      const text = readFileSync(join(s.dir, path), 'utf8')
+      return [...asks.some((ask) => text.includes(ask)) ? [`${path} · the ask`] : [], ...named(path, text)]
+    }),
+    ...s.long ? longShown(s.long).flatMap(({ where, text }) => named(where, text)) : [],
+  ]
 }
 
 /** The line the dial shows for the oracle's ring, through the fake harness, or null when it rang none. */

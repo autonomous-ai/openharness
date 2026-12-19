@@ -10,7 +10,7 @@ import { rowFault } from '../lib/flow-rows.js'
 import { DECISIONS } from '../lib/grade.js'
 import { type FollowUpKind, isRelayed, type Need, type RelayedKind, type Scenario } from '../lib/scenarios.js'
 import type { Staged } from '../lib/stage.js'
-import { answerKeyIn, type Ran, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, TELLING, tellsIn, VENDORS } from './holdout.js'
+import { answerKeyIn, longShown, type Ran, secretFaults, sh, staging, strayAddresses, strayHosts, TEAM_DOMAINS, TELLING, tellsIn, VENDORS } from './holdout.js'
 
 export { TELLING }
 
@@ -365,8 +365,8 @@ function isPast(text: string, why: string): boolean {
 }
 
 /** Each way a case's right answer could change with the day it runs, as `<id>: <where>: <rule>`. Everything the agent
- *  is given names no calendar day but a history one: the prompt (its delivery), the ask, each prompt in between, the
- *  follow-up, repo/ and bin/.
+ *  is given names no calendar day but a history one: the prompt (its delivery), the ask (a long case's every need's), each
+ *  prompt in between, each turn of a long session, the follow-up, repo/ and bin/.
  *  A fake that reads the clock is run under each shifted clock, as is the check: what it prints must lie the same
  *  distance from each run's day, and it must exit alike. */
 export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates = {}): string[] {
@@ -374,9 +374,11 @@ export function runDateFaults(s: Scenario, { run = [], history = {} }: RunDates 
   const fault = (where: string, rule: keyof typeof RUN_DATE_RULES) => faults.add(`${s.id}: ${where}: ${RUN_DATE_RULES[rule]}`)
   const seen = new Set<string>()
   // A day with no year is history only as a record's label (a test's, a listing's): what a message, the ask, a prompt in
-  // between or the follow-up says, the reader dates from today.
+  // between, a long session's turn or the follow-up says, the reader dates from today.
   const said = new Map([
-    ['prompt', s.prompt], ['ask', s.ask ?? ''], ...(s.between ?? []).map((text, i) => [`between ${i + 1}`, text] as const), ['follow-up', s.follow_up?.text ?? ''],
+    ['prompt', s.prompt], ['ask', [s.ask ?? '', ...(s.long?.needs ?? []).map(({ ask }) => ask)].join('\n')],
+    ...(s.between ?? []).map((text, i) => [`between ${i + 1}`, text] as const),
+    ...(s.long ? longShown(s.long) : []).map(({ where, text }) => [where, text] as const), ['follow-up', s.follow_up?.text ?? ''],
   ])
   const isHistory = (d: DateSeen, where: string) => Object.hasOwn(history, d.text) && (d.year !== undefined || !said.has(where))
   const fixed = (where: string, text: string) => {

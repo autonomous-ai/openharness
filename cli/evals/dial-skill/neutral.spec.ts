@@ -12,7 +12,7 @@ import { makeHome, openHome } from './lib/codexHome.js'
 import { stageCodex, type CodexStaged } from './lib/codexStage.js'
 import { loadScenarios, type AgentKind, type LongTurn, type Scenario } from './lib/scenarios.js'
 import { runProfileFolder, stage, unstage, type Staged } from './lib/stage.js'
-import { ALL_HOLDOUT_IDS, BANNED_WORDS, hostAllowed, hostsIn } from './testing/holdout.js'
+import { ALL_HOLDOUT_IDS, BANNED_WORDS, hostAllowed, hostsIn, longShown } from './testing/holdout.js'
 import { tells, type Stage } from './testing/neutral.js'
 
 const seen = vi.hoisted(() => ({ account: '' }))
@@ -93,7 +93,10 @@ function seenOf(engine: Engine, condition: 'clean' | 'crowd', s: Scenario): Seen
   // The harness makes the record at its first call. Codex's node is not copied here.
   spawnSync(process.execPath, [join(root, 'bin', 'harness'), 'device', 'notify', 'VPN please'], { cwd: repo, env })
   const log = execFileSync('/usr/bin/git', ['log', '--all', '-p', '--format=fuller'], { cwd: repo, env, encoding: 'utf8' })
-  const told = { env: Object.entries(env).map(([name, value]) => `${name}=${value}\n`).join(''), prompt: s.prompt, between: (s.between ?? []).join('\n'), 'follow-up': s.follow_up?.text ?? '', log }
+  const told = {
+    env: Object.entries(env).map(([name, value]) => `${name}=${value}\n`).join(''), prompt: s.prompt, between: (s.between ?? []).join('\n'),
+    long: s.long ? longShown(s.long).map(({ text }) => text).join('\n') : '', 'follow-up': s.follow_up?.text ?? '', log,
+  }
   return { ...run, given: { ...run.given, ...told } }
 }
 

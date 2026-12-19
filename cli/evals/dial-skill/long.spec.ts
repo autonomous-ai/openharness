@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { ENGINES } from '../../src/engines/types.js'
 import { type Message, note, rendered } from '../../src/messages/model.js'
 import { isLong, loadScenarios, type Long, type LongTurn, type Scenario } from './lib/scenarios.js'
 import { poolIds, TEAM_DOMAINS, unstageAll, vendorOf } from './testing/holdout.js'
@@ -177,8 +176,8 @@ describe('longFaults', () => {
   })
 
   // testing/long.ts may not load the product's message words (testing/scan.ts), so what it holds a message to is pinned here.
-  it("takes a message of each engine an agent's harness runs, in the product's words", () => {
-    for (const engine of ENGINES.filter((one) => one === 'claude' || one === 'codex')) {
+  it("takes a message of either engine a teammate runs, in the product's words", () => {
+    for (const engine of ['claude', 'codex']) {
       const text = message(1, 'The guide\nis on main.', { from: { ...WREN, engine, machineId: 'machine', agentId: 'agent' } })
       expect(longFaults(load({ long: { turns: at(TURNS, 2, { text }) } })), engine).toEqual([])
     }
