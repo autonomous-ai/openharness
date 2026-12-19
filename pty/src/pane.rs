@@ -788,6 +788,8 @@ fn attach(
         env_remove: spec.clear_env.clone(),
     };
 
+    #[cfg(test)]
+    held_start::wait(&spec.env);
     let mut pty = tty::new(&options, window_size(cols, rows), 0)?;
     #[cfg(unix)]
     let pid = Some(pty.child().id());
@@ -843,6 +845,28 @@ fn attach(
         #[cfg(windows)]
         job,
     })
+}
+
+/// A start a test holds, as Windows holds one while it looks at a new program: the child's environment names a
+/// folder, the start says there that it has come (`at`), and goes on once the test does (`go`).
+#[cfg(test)]
+pub(crate) mod held_start {
+    use std::collections::HashMap;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    pub const ENV: &str = "HARNESS_TEST_HELD_START";
+
+    pub(super) fn wait(env: &HashMap<String, String>) {
+        let Some(dir) = env.get(ENV).map(Path::new) else {
+            return;
+        };
+        std::fs::write(dir.join("at"), b"").unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while !dir.join("go").exists() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 #[cfg(windows)]

@@ -1679,6 +1679,209 @@ mod tests {
             .unwrap();
     }
 
+    // A process start takes 50 to 400 ms on Windows. It holds its own pane, and no other (#5765).
+
+    /// A table whose dispatcher says each event it has been through with, and another pane that echoes its keys.
+    fn beside() -> (
+        Arc<Panes>,
+        Receiver<(String, PaneEvent)>,
+        String,
+        tempfile::TempDir,
+    ) {
+        let (panes, events) = Panes::new(1000, "p9");
+        let panes = Arc::new(panes);
+        let (tx, seen) = mpsc::channel();
+        let p = panes.clone();
+        std::thread::spawn(move || {
+            for (id, event) in events {
+                p.event(&id, &event);
+                let _ = tx.send((id, event));
+            }
+        });
+        let other = create(&panes, "cat", false);
+        (panes, seen, other, tempfile::tempdir().unwrap())
+    }
+
+    /// The environment of a child whose start waits for `go`.
+    fn held(dir: &tempfile::TempDir) -> Value {
+        json!({crate::pane::held_start::ENV: dir.path()})
+    }
+
+    fn at(dir: &tempfile::TempDir) {
+        until("the start has come", || dir.path().join("at").exists());
+    }
+
+    fn go(dir: &tempfile::TempDir) {
+        std::fs::write(dir.path().join("go"), b"").unwrap();
+    }
+
+    /// `f`'s answer, which must not wait for a start that is held.
+    fn at_once<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("{what} waited for another pane's start"))
+    }
+
+    fn type_into(panes: &Arc<Panes>, pane: &str, text: &str) -> Result<Reply, OpError> {
+        let data = base64::engine::general_purpose::STANDARD.encode(text);
+        let (panes, pane) = (panes.clone(), pane.to_owned());
+        at_once("a key", move || {
+            panes.handle(op(json!({"op": "write", "pane": pane, "data": data})))
+        })
+    }
+
+    /// A key typed in `other` is taken and its echo is out, and the panes can be listed, while a start is held.
+    fn goes_on(panes: &Arc<Panes>, seen: &Receiver<(String, PaneEvent)>, other: &str) {
+        type_into(panes, other, "k").unwrap();
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let (id, event) = seen
+                .recv_timeout(left)
+                .expect("another pane's output waited for the start");
+            if let PaneEvent::Output { bytes, .. } = &event
+                && id == other
+                && bytes.contains(&b'k')
+            {
+                break;
+            }
+        }
+        let p = panes.clone();
+        let listed = at_once("the list", move || p.handle(Op::Inventory).unwrap());
+        assert!(
+            listed["panes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|pane| pane["rootPid"].is_u64()),
+            "{listed:?}"
+        );
+    }
+
+    #[test]
+    fn what_follows_an_engine_starts_while_the_other_panes_go_on() {
+        let (panes, seen, other, dir) = beside();
+        let pane = create_handing_off(
+            &panes,
+            "echo last; exit 3",
+            json!({"command": ["/bin/sh", "-c", "echo first; cat"], "env": held(&dir)}),
+            false,
+        );
+        at(&dir);
+        goes_on(&panes, &seen, &other);
+        // A key typed in the pane meanwhile is the shell's.
+        type_into(&panes, &pane, "typed\n").unwrap();
+        go(&dir);
+        until("the shell has the key", || {
+            capture(&panes, &pane).unwrap().matches("typed").count() >= 2
+        });
+        let drawn = capture(&panes, &pane).unwrap();
+        let order = ["last", "first", "typed"].map(|word| drawn.find(word).unwrap());
+        assert!(order[0] < order[1], "{drawn}");
+        assert_eq!(state(&panes, &pane)["engineExit"], json!(3));
+    }
+
+    #[test]
+    fn a_new_pane_starts_while_the_other_panes_go_on() {
+        let (panes, seen, other, dir) = beside();
+        let (p, env) = (panes.clone(), held(&dir));
+        let made = std::thread::spawn(move || {
+            p.handle(op(
+                json!({"op": "create", "command": ["/bin/sh", "-c", "echo up; cat"], "env": env,
+                "cols": 40, "rows": 10, "owner": "o", "hold": false}),
+            ))
+        });
+        at(&dir);
+        goes_on(&panes, &seen, &other);
+        // The host does not go while a pane is being made.
+        let p = panes.clone();
+        let refused = at_once("a shutdown", move || p.handle(Op::Shutdown)).unwrap_err();
+        assert!(
+            refused.reason.contains("host still has panes"),
+            "{}",
+            refused.reason
+        );
+        go(&dir);
+        let made = made.join().unwrap().unwrap();
+        let pane = made["pane"].as_str().unwrap();
+        until("it is up", || capture(&panes, pane).unwrap().contains("up"));
+    }
+
+    #[test]
+    fn a_pane_starts_again_while_the_other_panes_go_on() {
+        let (panes, seen, other, dir) = beside();
+        let pane = create(&panes, "cat", false);
+        let (p, id, env) = (panes.clone(), pane.clone(), held(&dir));
+        let again = std::thread::spawn(move || {
+            p.handle(op(json!({"op": "respawn", "pane": id, "command": ["/bin/sh", "-c", "echo again; cat"], "env": env})))
+        });
+        at(&dir);
+        goes_on(&panes, &seen, &other);
+        // One at a time, as ever.
+        let (p, id) = (panes.clone(), pane.clone());
+        let second = at_once("a second respawn", move || respawn_sh(&p, &id, "cat")).unwrap_err();
+        assert_eq!(second.code, "bad_request");
+        go(&dir);
+        again.join().unwrap().unwrap();
+        until("it runs again", || {
+            capture(&panes, &pane).unwrap().contains("again")
+        });
+    }
+
+    #[test]
+    fn a_pane_killed_as_it_starts_is_told_once_and_leaves_nothing_running() {
+        let (panes, seen, _other, dir) = beside();
+        let pane = create_handing_off(
+            &panes,
+            "exit 3",
+            json!({"command": ["/bin/sh", "-c", "echo $$ > \"$HARNESS_TEST_HELD_START/pid\"; exec sleep 30"], "env": held(&dir)}),
+            false,
+        );
+        at(&dir);
+        let (p, id) = (panes.clone(), pane.clone());
+        at_once("a kill", move || {
+            p.handle(op(json!({"op": "kill", "pane": id, "graceMs": 0})))
+        })
+        .unwrap();
+        assert_eq!(state(&panes, &pane), json!("gone"));
+        go(&dir);
+        let exits = |within: Duration| {
+            let end = Instant::now() + within;
+            let mut exits = 0;
+            while let Ok((id, event)) =
+                seen.recv_timeout(end.saturating_duration_since(Instant::now()))
+            {
+                exits += usize::from(
+                    id == pane && matches!(event, PaneEvent::Exited { generation: 2, .. }),
+                );
+                if exits == 1 {
+                    break;
+                }
+            }
+            exits
+        };
+        assert_eq!(exits(Duration::from_secs(5)), 1);
+        if let Ok(pid) = std::fs::read_to_string(dir.path().join("pid")) {
+            let pid: libc::pid_t = pid.trim().parse().unwrap();
+            until("its process is gone", || unsafe { libc::kill(pid, 0) } != 0);
+        }
+    }
+
+    #[test]
+    fn a_new_pane_that_ends_at_once_is_told_and_goes() {
+        let (panes, notices) = table();
+        for _ in 0..20 {
+            let pane = create(&panes, "exit 7", false);
+            assert_eq!(exit_notice(&notices, &pane), Some(7));
+            until("it left the table", || {
+                state(&panes, &pane) == json!("gone")
+            });
+        }
+    }
+
     #[test]
     fn kill_holds_the_grace_to_a_minute() {
         assert_eq!(kill_grace(500), Duration::from_millis(500));
