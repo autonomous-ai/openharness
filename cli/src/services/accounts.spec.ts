@@ -363,6 +363,21 @@ describe('the account an agent is on', () => {
     expect(await account(before)).toEqual({ agentId: 'a1', account: idOf('spare') })
   })
 
+  // One started by hand in an added account has the same empty row: System default would be a guess.
+  it.each<[AccountEngine, string, string]>([
+    ['claude', 'work', 'work'], ['codex', '.codex', 'codex default'],
+  ])('is not known yet of a new %s agent with neither a folder nor a conversation on its row, and is once it has the conversation', async (engine, its, name) => {
+    link('work'); folder(its)
+    let row = agent({ engine, transcriptPath: null })
+    const service = started({ rows: async () => [row] })
+    await isUp(service)
+    logged = []
+    expect(await on(service)).toEqual({ error: 'NOT_KNOWN_YET' })
+    expect(logged).toEqual([])
+    row = agent({ engine, transcriptPath: join(home, its, 'one.jsonl') })
+    expect(await on(service)).toEqual({ agentId: 'a1', account: idOf(name) })
+  })
+
   it('is null in the folder of none of them, and for an engine that has no accounts', async () => {
     link('work'); folder('.claude')
     for (const claudeHome of [folder('stranger'), join(home, 'gone')]) expect(await account(agent({ claudeHome }))).toEqual({ agentId: 'a1', account: null })
