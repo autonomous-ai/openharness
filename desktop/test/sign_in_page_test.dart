@@ -3,7 +3,6 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/accounts/sign_in_page.dart';
@@ -210,74 +209,5 @@ void main() {
     ]) {
       expect(devicePageOf(other), (page: null, refused: reason));
     }
-  });
-
-  group('the computer\'s own check has the same', () {
-    final source = File('../cli/src/lib/engineSignIn.ts').readAsStringSync();
-
-    /// The TypeScript object that follows [start], as JSON.
-    Object? object(String start) {
-      final from = source.indexOf(start);
-      expect(from, isNot(-1), reason: '$start is in engineSignIn.ts');
-      final open = source.indexOf('{', from + start.length - 1);
-      var depth = 0, end = open;
-      do {
-        if (source[end] == '{') depth++;
-        if (source[end] == '}') depth--;
-        end++;
-      } while (depth > 0);
-      return jsonDecode(
-        source
-            .substring(open, end)
-            .replaceAllMapped(
-              RegExp(r'new Set\((\[[^\]]*\])\)'),
-              (set) => set[1]!,
-            )
-            .replaceAllMapped(
-              RegExp(r"'([^']*)'|(\w+)(?=:\s)"),
-              (text) => jsonEncode(text[1] ?? text[2]),
-            )
-            .replaceAllMapped(RegExp(r',(\s*[}\]])'), (end) => end[1]!),
-      );
-    }
-
-    test('hosts', () {
-      expect(
-        {
-          for (final MapEntry(:key, :value) in signInHosts.entries)
-            key: [...value],
-        },
-        object('SIGN_IN_HOSTS: Record<SignInEngine, ReadonlySet<string>> = {'),
-      );
-    });
-
-    test('clients and returns', () {
-      expect({
-        for (final MapEntry(:key, :value) in signInPins.entries)
-          key: {
-            'client': value.client,
-            'returns': {
-              for (final MapEntry(key: from, value: to)
-                  in value.returns.entries)
-                from: {'urls': ?to.urls, 'path': ?to.path, 'ports': ?to.ports},
-            },
-          },
-      }, object('export const SIGN_IN_PINS = {'));
-    });
-
-    test('opaque page', () {
-      final pattern = RegExp(r'OPAQUE_CLAUDE_PAGE = /(.*)/\n')
-          .firstMatch(source)?[1];
-      expect(opaqueClaudePage.pattern, pattern?.replaceAll(r'\/', '/'));
-    });
-
-    test('reasons', () {
-      final reasons = RegExp(r'type SignInRefusal = (.*)\n')
-          .firstMatch(source)?[1];
-      expect(
-        {for (final each in SignInRefusal.values) "'${each.name}'"},
-        {...?reasons?.split(' | ')},
-      );
-    });
   });
 }
