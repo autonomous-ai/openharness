@@ -234,7 +234,7 @@ async function runClaude(prompt: string, st: Staged, cfg: AgentConfig, session?:
   // A failed run was billed for what it did: its error carries what the stream reported to the errors sidecar, the
   // usage of the messages it printed when it was cut before its result event (lib/parse.ts), and that it was cut. A
   // compaction's own usage is always zero, so what a failed one was billed shows only in its session's.
-  const spent = (error: Error): Error => Object.assign(error, { model: run.model, usage: run.usage, session_usage: run.session_usage, cut: run.cut })
+  const spent = (error: Error): Error => Object.assign(error, { model: run.model, usage: run.usage, session_usage: run.session_usage, compacted: run.compacted, cut: run.cut })
   // Whole seconds: an attempt's bound is what is left of the agent's share of its case, rarely a whole number.
   if (exit.timedOut) throw spent(failure(`claude ran past ${Math.round(cfg.timeoutMs / 1000)} s`, 'timeout'))
   // Worded without "rate limit": the runner retries those, and an account limit lasts hours.

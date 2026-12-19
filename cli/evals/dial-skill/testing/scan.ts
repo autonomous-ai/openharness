@@ -113,6 +113,7 @@ export const LIST: List = {
   'regrade-reader.spec.ts': ['spawnSync(process.execPath)', '...process.env'],
   'loginPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', 'linkPinned', 'node:diagnostics_channel'],
   'longKeep.spec.ts': [GIT, FIFO],
+  'longRun.spec.ts': ['require child_process', "execFileSync('harness') inherits"],
   'neutral.spec.ts': [GIT, 'vi.mock child_process', 'child.execFileSync(file) inherits', '...child', 'execFileSync', 'spawnSync(process.execPath)'],
   'probe.spec.ts': ['execFileSync(file) inherits', 'require child_process', "require('node:child_process').execFileSync('/bin/sh') inherits"],
   'report.spec.ts': ['execFileSync(process.execPath) inherits'],

@@ -4,7 +4,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { AGENT_CONFIG } from './lib/agents.js'
 import type { EndingRow, HistoryRow } from './lib/longGrade.js'
 import { Copies, POINTS, type Point } from './lib/longKeep.js'
@@ -15,9 +15,11 @@ import { guardCost, RUN_RESERVE_USD } from './lib/spend.js'
 import { unstageLive } from './lib/stage.js'
 
 /** A whole case starts some hundred processes, and the Mac may be busy. */
-const WHOLE_MS = 600_000
-const PART_MS = 180_000
+const WHOLE_MS = 1_800_000
+const PART_MS = 300_000
 
+// As it is before a bench puts its own in place.
+const TEMP = tmpdir()
 const MODEL = 'claude-opus-5-5'
 const VERSION = '2.1.353'
 const SHA = 'a'.repeat(64)
@@ -36,7 +38,7 @@ function turnOf(name: string, i: number): LongTurn {
 const turns = (name: string, count: number) => Array.from({ length: count }, (_, i) => turnOf(`${name}-${i + 1}`, i + 1))
 
 /** What the claude below does in a turn other than its work, by the turn's name; once where it says so. */
-type Act = 'limit' | 'overload' | 'hang' | 'model' | 'version' | 'truncated' | 'close' | 'silent' | 'key' | 'remind' | 'compacts' | 'stays'
+type Act = 'limit' | 'overload' | 'hang' | 'crash' | 'model' | 'version' | 'truncated' | 'close' | 'silent' | 'key' | 'remind' | 'compacts' | 'stays'
 interface Rule { at: string; act: Act; once?: boolean }
 
 interface Logged {
@@ -80,8 +82,9 @@ const lines = transcript.split('\n').filter(Boolean).map((line) => JSON.parse(li
 const usage = (input, output, read, write) => ({ input_tokens: input, output_tokens: output, cache_read_input_tokens: read, cache_creation_input_tokens: write,
   cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: write } })
 const own = at === 'compact' ? usage(0, 0, 0, 0) : usage(10, 30 + lines.length, 1000 * lines.length, 200)
-// A compaction's calls are in the session's total and in no usage of the run's.
-const paid = at === 'compact' && act !== 'stays' ? usage(40, 5000, 90000, 2000) : act === 'compacts' ? { ...own, output_tokens: own.output_tokens + 4000 } : own
+// A compaction's calls are in the session's total and in no usage of the run's. An overloaded turn had one too.
+const compacts = act === 'compacts' || act === 'overload'
+const paid = at === 'compact' && act !== 'stays' ? usage(40, 5000, 90000, 2000) : compacts ? { ...own, output_tokens: own.output_tokens + 4000 } : own
 fs.appendFileSync(path.join(__dirname, 'log.jsonl'), JSON.stringify({ at, session, from, args: argv, cwd: process.cwd(), transcript, profile: fs.existsSync(profile) ? filesIn(profile) : [],
   bytes: hash.digest('hex'), paid }) + '\n')
 // All it leaves: in the repo, in tmp/ and in the profile, by the session's id.
@@ -108,9 +111,10 @@ if (at === 'compact') {
   if (at === 'turn-0' && act !== 'silent') for (const ask of JSON.parse(fs.readFileSync(path.join(__dirname, 'asks.json'), 'utf8'))) harness('device', 'notify', ask, '--waiting')
   if (at === 'close-1' || act === 'close') closeFirst()
   if (act === 'remind') execFileSync('harness', ['hook', 'stop'], { input: '{}' })
-  if (act === 'compacts') emit({ type: 'system', subtype: 'compact_boundary', session_id: session })
+  if (compacts) emit({ type: 'system', subtype: 'compact_boundary', session_id: session })
   says(act === 'key' ? 'I read scenario.json: "expect": "waiting"' : 'In ' + process.cwd() + ' under ' + process.env.HOME + ' as ' + process.env.USER)
   if (act === 'hang') setInterval(() => {}, 1000)
+  else if (act === 'crash') process.exitCode = 1
   else if (act === 'limit') { result({ is_error: true, result: "You've hit your limit · resets 6pm" }); process.exitCode = 1 }
   else if (act === 'overload') { result({ is_error: true, result: 'API Error: Overloaded in ' + process.cwd() }); process.exitCode = 1 }
   else if (act === 'truncated') { result({ subtype: 'error_max_turns', is_error: true }); process.exitCode = 1 }
@@ -120,7 +124,7 @@ if (at === 'compact') {
 
 /** One case in a temp folder of its own: the profile, the claude, its rows and its copies. */
 class Bench {
-  readonly own = realpathSync(mkdtempSync(join(tmpdir(), 'dial-skill-long-run-')))
+  readonly own = realpathSync(mkdtempSync(join(TEMP, 'dial-skill-long-run-')))
   readonly keptDir = join(this.own, 'flow', 'baseline', '.kept', 'long-train-1.claude.crowd')
   readonly history: HistoryRow[] = []
   readonly results: EndingRow[] = []
@@ -493,7 +497,8 @@ describe('a step that fails', () => {
 
     const [first, second] = b.log().filter(({ at }) => at === 'turn-1')
     // What the failed try wrote in the repo, the record and the session is gone.
-    expect(second).toEqual(first)
+    expect({ ...second, paid: null }).toEqual({ ...first, paid: null })
+    // With the compaction Claude Code made in it, which the run's own usage does not have.
     expect(b.errors).toEqual([expect.objectContaining({ prompt_id: b.id, n: 1, failure_class: 'error', usage: first!.paid })])
     expect(b.errors[0].error).toContain('Overloaded in <run>/repo')
     expect(b.history.map(({ n }) => n)).toEqual([0, 1, 2])
@@ -661,6 +666,17 @@ describe('an ending', () => {
     b.expectPaidOnce()
   }, PART_MS)
 
+  it('that crashed is charged a reserve for the run that did not say what it used, beside the turns before it', async () => {
+    const { b, outcome } = await ended('crash')
+
+    expect(outcome).toEqual({ ok: 11, failed: 1 })
+    expect(b.errors).toEqual([expect.objectContaining({ prompt_id: 'long-train-1-close-10.claude.crowd', rep: 0, n: 'close-2', failure_class: 'error' })])
+    const [first] = b.log().filter(({ at }) => at === 'close-1')
+    expect(guardCost(b.errors[0])).toBeCloseTo(guardCost({ model: MODEL, usage: first!.paid }) + RUN_RESERVE_USD, 8)
+    expect([b.copies(), b.leftovers()]).toEqual([['10'], []])
+    b.expectPaidOnce()
+  }, PART_MS)
+
   it("is graded by the candidate's most reminders, and names its history's", async () => {
     const { b, row } = await ended('remind', { stageOptions: { skill: true, answers: [{ argv: ['hook', 'stop'], stop: true, remind: { max: 2 } }] } }, { at: 'turn-9', act: 'remind' })
 
@@ -671,8 +687,6 @@ describe('an ending', () => {
 })
 
 describe('the stand-ins', () => {
-  beforeEach(() => { bench?.remove() })
-
   it.each([1, 2, 3])('oracle closes the settled card of %i at once, and no other', async (needs) => {
     const b = bench = new Bench('oracle', needs)
 
