@@ -125,7 +125,7 @@ export const LIST: List = {
     "require('node:child_process').execFileSync('git') inherits",
     "require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.SessionStart[0].hooks[0].command) inherits",
     "require('node:child_process').execSync(JSON.parse(fs.readFileSync(hookFile, 'utf8')).hooks.Stop[0].hooks[0].command) inherits"],
-  'run-eval.long.spec.ts': ['spawnSync(file)', 'spawn(file)', 'require child_process', "require('node:child_process').execFileSync('harness') inherits"],
+  'run-eval.long.spec.ts': ['spawnSync(file) inherits', 'spawn(file) inherits', 'require child_process', "require('node:child_process').execFileSync('harness') inherits"],
   'runEvalCodex.real.spec.ts': PATH,
   'scenarios.ask-first.spec.ts': SH,
   'scenarios.late-need-a.spec.ts': SH,

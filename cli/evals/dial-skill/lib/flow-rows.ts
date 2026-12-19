@@ -13,7 +13,7 @@ export interface Who { home: string; user: string; host: string }
 
 export type Row = Record<string, unknown>
 
-const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl']
+const ROW_FILES = ['results.jsonl', 'errors.jsonl', 'probes.jsonl', 'execs.jsonl', 'history.jsonl']
 const PRIVATE_FILE = 'private.jsonl'
 
 /** The row as it may leave the Mac. The judge's reasons and an error's message are model and tool text: scrub took the
