@@ -13,6 +13,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
 import { EngineSignIns, startEngineLogin, type EngineLogin } from '../lib/engineSignIn.js'
+import { answers, silentDisk } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
 import { createFolders, type FoldersDeps } from './folders.js'
 import { createIdentities } from './identity.js'
@@ -21,6 +22,8 @@ import type { Account, AccountEngine } from './types.js'
 
 // A person's own engine is named by neither, and no file of Harness's environment fills them as a module loads it.
 vi.hoisted(() => { process.env.HARNESS_ENV_FILE = process.env.DOTENV_CONFIG_PATH = process.env.CLAUDE_PATH = process.env.CODEX_PATH = '' })
+
+vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
 // The end-to-end harness is outside tsconfig's rootDir (src), so it is loaded untyped, as fakeEngineAccounts.spec.ts does.
 const { fakeEngineShim } = await import('../../e2e/harness/daemon.js' as string) as {
@@ -71,6 +74,7 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  answers()
   for (const { child } of logins) child.kill('SIGKILL')
   await Promise.all(ran.map((each) => each.ended))
   vi.restoreAllMocks()
@@ -407,6 +411,15 @@ describe('an account removed', () => {
     expect(logged).toEqual(['[accounts] claude sign-out failed · not over in its time'])
     // Its turn is free again.
     expect(await folders().remove(account.id, [])).toEqual({ ok: true })
+  }, SLOW)
+
+  it('while another account is on a disk that does not answer: it is signed out and goes all the same', async () => {
+    const account = await made(), other = await mine()
+    silentDisk.path = other.home
+    const all = identities()
+    void all.read(other)
+    expect(await folders({ identities: all, signOutMs: 10_000 }).remove(account.id, [])).toEqual({ ok: true })
+    expect([signedIn(account.home), added('claude').map(({ id }) => id)]).toEqual([false, [other.id]])
   }, SLOW)
 
   it('whose sign-in nobody can tell after it: the account stays', async () => {

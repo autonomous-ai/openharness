@@ -7,8 +7,12 @@ import type { CodexRateLimits } from '../lib/codexRateLimits.js'
 import type { EngineStatusRun } from '../lib/engineAccount.js'
 import { accountKey } from '../lib/quotaReports.js'
 import { settingsText } from '../lib/settingsText.js'
+import { answers, silentDisk } from '../testing/silentDisk.js'
 import { createIdentities } from './identity.js'
+import { LOOK_MS } from './store.js'
 import type { Account, AccountEngine } from './types.js'
+
+vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
 /** What `claude auth status --json` prints for a subscription. */
 const SIGNED_IN = {
@@ -31,6 +35,8 @@ beforeEach(() => {
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
 afterEach(() => {
+  answers()
+  vi.useRealTimers()
   vi.restoreAllMocks()
   rmSync(root, { recursive: true, force: true })
 })
@@ -334,6 +340,21 @@ describe('when the engine is asked', () => {
     await started(3)
     ends[2]!()
     expect(await asked[1]).toEqual(CLAUDE_IN)
+  })
+
+  // Those after it wait for it, so without an end it would leave every account of its engine unknown.
+  it('a folder that does not answer is missing after its time, holds no other, and is not asked again until it has', async () => {
+    const home = silentDisk.path = folder('silent'), { read, runs } = signedIn()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let said: unknown
+    void Promise.all([read(added('claude', home)), read(added('claude', folder('work')))]).then((both) => { said = both })
+    await vi.waitFor(() => expect(silentDisk.asked).toHaveLength(1))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await vi.waitFor(() => expect(said).toEqual([{ state: 'missing' }, CLAUDE_IN]))
+    expect(await read(added('claude', home), true)).toEqual({ state: 'missing' })
+    expect([silentDisk.asked.length, runs.length]).toEqual([1, 1])
+    answers()
+    await vi.waitFor(async () => expect(await read(added('claude', home), true)).toEqual(CLAUDE_IN))
   })
 
   it('an ask that fails is unknown, and the next one is asked', async () => {
