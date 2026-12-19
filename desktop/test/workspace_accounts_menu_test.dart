@@ -319,7 +319,23 @@ void main() {
       'Claude Code',
       'Account 1',
       '96% used · 2h ago',
-      'Session — 96% used · resets in 2h 0m',
+      'Session — 96% used · 2h ago · resets in 2h 0m',
+    ]);
+    // Each limit has its own.
+    final mixed = AccountUsage([
+      ...read(20, ago: hours).windows,
+      AccountWindow(
+        limit: AccountLimit.weekly,
+        label: 'Weekly',
+        usedPercent: 60,
+        at: now.subtract(const Duration(minutes: 1)),
+        resetsAt: now.add(const Duration(hours: 5)),
+      ),
+    ]);
+    expect(of(claude, mixed).detail.split('\n').skip(2), [
+      '60% used · resets in 5h 0m',
+      'Session — 20% used · 2h ago · resets in 2h 0m',
+      'Weekly — 60% used · resets in 5h 0m',
     ]);
     // At its reset it is none.
     final over = of(claude, read(96, ago: hours, resets: now)).accounts.single;
@@ -343,7 +359,7 @@ void main() {
       (
         hours,
         '100% · 2h',
-        ['Read 2h ago', 'Session — 100% used · resets in 2h 0m'],
+        ['Session — 100% used · 2h ago · resets in 2h 0m'],
       ),
     ]) {
       final shown = of(untilNine, read(100, ago: ago)).accounts.single;
