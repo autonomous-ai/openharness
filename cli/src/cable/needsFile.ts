@@ -134,8 +134,9 @@ export class NeedsFile {
   }
 
   /** A row of [key] was made, its words or its request's id [what]: its first time, the file's for that key while its
-   *  digest is the same, else [now]. The known miss: a new wait with the very same words, raised while the daemon was
-   *  down, shows the older time. */
+   *  digest is the same, else [now]. The known misses, each raised while the daemon was down and shown with the older
+   *  time: a Harness pane's question asked again with the same content (its id is its session and content), a later
+   *  dialog of the same kind in that session (its id is its session and kind), and a quota stop with the same line. */
   opened(key: string, what: string, now: number): number {
     const digest = digestOf(what)
     const kept = this.loaded.get(key)

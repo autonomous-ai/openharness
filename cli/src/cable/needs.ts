@@ -223,9 +223,11 @@ export class Needs {
     const quota = menu && this.quotas.get(agentId)
     if (quota) quota.menu = true
     const newAt = quota ? quota.newAt : this.attachedAt !== undefined && now - this.attachedAt >= PANE_SETTLE_MS ? now : undefined
-    // Known after a restart by its request's id, which the core makes of the session and what the pane asks
-    // (lib/questionController.ts questionRequestId, dialogRequestId), not by its text: a dialog's line is fixed, so two
-    // dialogs of one agent read the same.
+    // Known after a restart by its request's id, not by its text: a dialog's line is fixed, so two dialogs of one agent
+    // read the same. A Harness pane's id the core makes of the session and what the pane asks (lib/questionController.ts
+    // questionRequestId, dialogRequestId). A startup dialog outside a pane (#5624) is `<agent>:<kind>:<n>`, n a count
+    // of that run (hosts/dialogLook.ts seen) that starts again with the process: only the first dialog of a run keeps
+    // its id across a restart, and a later one still open reads as new.
     const at = this.deps.times.opened(`q:${agentId}`, requestId, this.deps.clock())
     this.panes.set(agentId, { request: requestId, id, text, at, newAt, ...(menu && { menu }), ...(quota && { replaces: quota.id }) })
     if (quota) return 'same'
