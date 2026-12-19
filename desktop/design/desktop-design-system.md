@@ -1141,7 +1141,8 @@ separate and remains hover-revealed.
 
 **Pane notes** (`PaneNote`) — one 30-point line under the header, in flow so it
 covers none of the terminal, on a 10% warning tint with a 14-point warning-ink
-mark and one body line that truncates with its full text on hover. Two say why
+mark and one body line that truncates with its full text on hover; its buttons are
+accent labels in the same face. Two say why
 an agent cannot work: its model not answering (`PaneModelNote`, with Pick
 another where the pane has a picker) and a named state the daemon says only the
 person can fix (`Agent.namedState`, triangle mark, the daemon's sentence as it

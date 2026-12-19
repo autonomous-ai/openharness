@@ -105,7 +105,7 @@ class PaneNoteAction extends StatelessWidget {
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
         foregroundColor: AppColors.accent,
-        textStyle: grid.AppType.monoLabel(),
+        textStyle: grid.AppType.label(),
       ),
       child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
     );
