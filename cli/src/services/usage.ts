@@ -13,7 +13,7 @@ import type { CorePorts } from '../core/api.js'
  */
 import type { CoreApi, ServiceRequests } from '../core/api.js'
 import { readCodexRateLimits, type CodexRateLimits, type CodexWindow } from '../lib/codexRateLimits.js'
-import { readAccountKeys } from '../accounts/store.js'
+import { isAccount, readAccountFolder, readAccountKeys } from '../accounts/store.js'
 import type { UsageWindow } from '../accounts/types.js'
 import { accountKey, readClaudeReport, type ClaudeReport, type UsageProviderId } from '../lib/quotaReports.js'
 import { profileId } from '../lib/claudeHomes.js'
@@ -85,9 +85,15 @@ type Wanted = { engine?: UsageProviderId; home?: string }
 
 /** One profile the machine knows (by the shared id rule, lib/claudeProfiles.ts profileHome): its engine, and its folder
  *  unless it is the default account. Null for none. Awaited: a Codex id is looked for by discovery, which reads shell
- *  files and once blocked the daemon's thread for as long as one read stalled (#5388). */
-async function readerOf(core: CoreApi, engine: unknown, id: unknown, profiles: UsageDeps['profiles']): Promise<Wanted | null> {
+ *  files and once blocked the daemon's thread for as long as one read stalled (#5388). An added account's folder is in the
+ *  accounts' own file, and is looked at alone: a list looks at every linked folder on this thread, and one that led to a
+ *  share whose computer was off held it for 18 s. */
+async function readerOf(core: CoreApi, engine: unknown, id: unknown, { profiles, env }: UsageDeps): Promise<Wanted | null> {
   if (typeof id !== 'string' || (engine !== 'claude' && engine !== 'codex')) return null
+  if (isAccount(core.dataDir, id)) {
+    const account = await readAccountFolder(core.dataDir, id, { home: profiles.home, env })
+    return account?.engine === engine ? account : null
+  }
   const home = await profileHome(engine, id, core.daemon.machineId(), profiles)
   if (home === null) return null
   return home === 'default' ? { engine } : { engine, home }
@@ -124,7 +130,7 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
       let only: Wanted = {}
       if (wanted) {
         if (!asker.owner) return { error: 'OWNER_REQUIRED' }
-        const found = await readerOf(core, wanted.engine, wanted.id, deps.profiles)
+        const found = await readerOf(core, wanted.engine, wanted.id, deps)
         if (!found) return { error: 'PROFILE_UNKNOWN' }
         only = found
       }

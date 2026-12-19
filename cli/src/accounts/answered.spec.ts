@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { answered } from './answered.js'
 
@@ -54,10 +55,10 @@ describe('one volume that does not answer', () => {
     expect((await answered(healthy, () => stat(healthy))).isDirectory()).toBe(true)
   }, 10_000)
 
-  it.skipIf(!posix)('is the same one by every link that leads there, also in the middle of a path', async () => {
+  it.skipIf(!canLinkFiles)('is the same one by every link that leads there, also in the middle of a path', async () => {
     silentDisk.path = VOLUME
-    for (const name of ['a', 'b']) symlinkSync(join(VOLUME, name), join(dir, name))
-    symlinkSync('a', join(dir, 'to-a'))
+    for (const name of ['a', 'b']) symlinkSync(join(VOLUME, name), join(dir, name), 'dir')
+    symlinkSync('a', join(dir, 'to-a'), 'dir')
     const paths = [join(dir, 'a'), join(dir, 'b', 'settings.json'), join(dir, 'to-a')], healthy = folder('healthy')
     const asked = Promise.allSettled(paths.map((path) => answered(path, () => stat(path))))
     expect((await answered(healthy, () => stat(healthy))).isDirectory()).toBe(true)

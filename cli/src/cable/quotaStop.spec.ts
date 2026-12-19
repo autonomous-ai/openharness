@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ADDED_ROWS, AT_A, AT_C, ISSUE_ROWS, NOT_A_STOP, QUOTA_CASES } from './__fixtures__/quotaStops.js'
+import { ADDED_ROWS, AT_A, AT_C, AT_E, ISSUE_ROWS, NOT_A_STOP, QUOTA_CASES } from './__fixtures__/quotaStops.js'
 import { isQuotaStop, QUOTA_TEXT_MAX, quotaLine, quotaStop } from './quotaStop.js'
 
 const at7 = (): number => 420
@@ -53,12 +53,47 @@ describe('quotaStop', () => {
       .toEqual({ kind: 'weekly', resets: AT_A + 8 * 3_600_000 })
   })
 
-  // Claude Code names a weekly reset by its month and day, with no year: one stopped in the year's last week resets in
-  // the next year.
-  it("a month and day this year's has passed is next year's", () => {
+  // A text that names no year, stopped in the year's last week, resets in the next year.
+  it("a month and day with no year, which this year's has passed, is next year's", () => {
     // 2026-12-28T08:00Z, Mon 15:00 at UTC+7: Jan 2 at 3pm there is 2027-01-02T08:00Z.
     expect(quotaStop("You've hit your weekly limit · resets Jan 2 at 3pm", Date.UTC(2026, 11, 28, 8, 0), at7))
       .toEqual({ kind: 'weekly', resets: Date.UTC(2027, 0, 2, 8, 0) })
+  })
+
+  // Claude Code 2.1.351 writes the year when the reset falls in the next one.
+  it.each([
+    ['weekly', 'at', 'Jan 2, 2027 at 2:55am (UTC)', { kind: 'weekly' }],
+    ['weekly', 'a comma', 'Jan 2, 2027, 2:55am (UTC)', { kind: 'weekly' }],
+    ['Opus', 'at', 'Jan 2, 2027 at 2:55am (UTC)', { kind: 'model', limit: 'Opus' }],
+    ['Opus', 'a comma', 'Jan 2, 2027, 2:55am (UTC)', { kind: 'model', limit: 'Opus' }],
+  ])('a %s reset with its year, then %s (#5661)', (name, _, when, stop) => {
+    expect(quotaStop(`You've hit your ${name} limit · resets ${when}`, Date.UTC(2026, 11, 28), at7))
+      .toEqual({ ...stop, resets: Date.UTC(2027, 0, 2, 2, 55) })
+  })
+
+  it('a date with a comma and no year takes the next year and a named zone as one with `at` does (#5661)', () => {
+    expect(quotaStop("You've hit your weekly limit · resets Jan 2, 3pm", Date.UTC(2026, 11, 28, 8, 0), at7))
+      .toEqual({ kind: 'weekly', resets: Date.UTC(2027, 0, 2, 8, 0) })
+    expect(quotaStop("You've hit your weekly limit · resets Dec 23, 2:55am (America/New_York)", AT_E, at7))
+      .toEqual({ kind: 'weekly', resets: Date.UTC(2026, 11, 23, 7, 55) })
+  })
+
+  // Each is near enough to its now that only the fault it names takes its time away.
+  it.each<[string, string, number]>([
+    ['a date that does not exist', 'Feb 30, 2:55am (UTC)', Date.UTC(2027, 1, 20)],
+    ['an hour past 12', 'Dec 23, 13pm (UTC)', AT_E],
+    ['a month in full', 'December 23, 2:55am (UTC)', AT_E],
+    ['the day before the month', '23 Dec, 2:55am (UTC)', AT_E],
+    ['a date more than 31 days ahead', 'Jan 23, 2:55am (UTC)', AT_E],
+    ['a year too late', 'Jan 2, 2028 at 2:55am (UTC)', Date.UTC(2026, 11, 28)],
+    ['a year gone', 'Jan 2, 2026 at 2:55am (UTC)', Date.UTC(2026, 11, 28)],
+    ['an unknown zone', 'Dec 23, 2:55am (Mars/Base)', AT_E],
+    ['words after the time', 'Dec 23, 2:55am (UTC) or later', AT_E],
+    ['a sentence after the time it does not know', 'Dec 23, 2:55am (UTC). This may change.', AT_E],
+    ['a sentence that only starts as the one it knows', 'Dec 23, 2:55am (UTC). Switch to another modelled date.', AT_E],
+    ['brackets after the time it does not know', 'Dec 23, 2:55am (UTC) (estimated)', AT_E],
+  ])('no reset from %s (#5661)', (_, when, now) => {
+    expect(quotaStop(`You've hit your weekly limit · resets ${when}`, now, at7)).toEqual({ kind: 'weekly' })
   })
 
   it('a zone with daylight saving lands on its own offset', () => {

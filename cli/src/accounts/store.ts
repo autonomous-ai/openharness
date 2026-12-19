@@ -339,17 +339,26 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, { key:
     typeof id === 'string' && isKey(key) ? [[id, { key, ...(isTime(since, ANY_TIME) ? { since } : {}) }]] : []))
 }
 
-/** The added account [id] stands for, for its sign-in: its folder by the very text it was linked by. The file keeps it, and
+/** Whether [id] is an added account's, whatever its folder is now. No folder is looked at. */
+export const isAccount = (dataDir: string, id: string): boolean => addedFolder(dataDir, id) !== null
+
+function addedFolder(dataDir: string, id: string): Folder & { home: string } | null {
+  const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
+  const kept = read.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
+  const folder = kept.find((each) => each.id === id)
+  if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
+  return { ...folder, home: folder.home }
+}
+
+/** The added account [id] stands for, for its sign-in and its usage: its folder by the very text it was linked by. The file keeps it, and
  *  its place is looked at afresh: a login saved there signs out whoever was signed in. Null: System default, also when the
  *  folder has become its own, or may have, as its own doesn't answer; one removed or linked no more; one whose folder is gone,
  *  or is another now; or no such id. */
 export async function readAccountFolder(
   dataDir: string, id: string, deps: DefaultsDeps = {},
 ): Promise<{ engine: AccountEngine; home: string } | null> {
-  const read = probeState(join(dataDir, ACCOUNTS_FILE), jsonObject)
-  const kept = read.state === 'ok' ? items(read.value.folders).flatMap((entry) => folderFrom(entry) ?? []) : []
-  const folder = kept.find((each) => each.id === id)
-  if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
+  const folder = addedFolder(dataDir, id)
+  if (!folder) return null
   const { engine, home, real } = folder
   const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps, ask).catch(() => null)])
   return there?.real === real && standards && !standards.some((each) => each?.real === real) ? { engine, home } : null
