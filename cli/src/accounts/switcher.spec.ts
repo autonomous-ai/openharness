@@ -631,7 +631,7 @@ describe('the copy and the restart', () => {
     agent()
     during(1, () => { write(asked('one more', NOW)) })
     expect(await switched()).toBe('done')
-    expect(did.calls.filter((call) => /settled|copy|restart$/.test(call))).toEqual(['settled', 'copy', 'settled', 'copy', 'restart', 'settled'])
+    expect(did.calls.filter((call) => /^(settled|copy|restart)$/.test(call))).toEqual(['settled', 'copy', 'settled', 'copy', 'restart', 'settled'])
     expect(restarts).toHaveLength(1)
     expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('one more')
   })
