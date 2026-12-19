@@ -417,6 +417,21 @@ describe('what another computer puts here', () => {
     for (const nothing of [undefined, null, 5, {}, { requestId: 'r' }]) expect(await studio.exchange.take(nothing)).toEqual(answer)
   })
 
+  // On Windows this runs in the core's own process, and a frame can hold a hundred thousand of them.
+  it('looks at no more of a list than 256, however long it is', async () => {
+    const studio = computer('studio')
+    let last = -1
+    const long = (entry: unknown): unknown[] => new Proxy(Array.from({ length: 5_000 }, () => entry), {
+      get: (list, name) => {
+        if (typeof name === 'string' && /^\d+$/.test(name)) last = Math.max(last, Number(name))
+        return Reflect.get(list, name) as unknown
+      },
+    })
+    for (const said of [{ shared: long(null) }, { cooldowns: long(null) }, { shared: [], accounts: long(null) },
+      { cooldowns: [], accounts: [{ ...account(X, reading(40, NOW)), windows: long(null) }] }]) await studio.exchange.take({ at: now, ...said })
+    expect(last).toBeLessThan(256)
+  })
+
   it('a limit set aside here stays aside', async () => {
     const studio = computer('studio'), macbook = computer('macbook')
     const [{ id }] = studio.store.list('claude')

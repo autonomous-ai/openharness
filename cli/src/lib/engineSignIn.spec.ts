@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
+import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computerSleeps } from '../testing/computerSleep.js'
 import { writeExecutable } from '../testing/executableFixture.js'
@@ -1786,6 +1787,23 @@ describe('Codex signed in by its one-time code', () => {
     expect(firstRuns).toEqual(['codex'])
     expect(start).toHaveBeenCalledTimes(1)
     expect(logged).toEqual([])
+  })
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['is done', async () => logins[0]!.close(0)],
+    ['failed', async () => logins[0]!.close(1)],
+    ['was cancelled', () => asks({ cancel: true })],
+  ])('keeps nothing of what was printed once it %s: the code is in there', async (_, over) => {
+    await asks(DEVICE)
+    await prints(DEVICE_OUTPUT)
+    const held = (): string => inspect([...(signIns as unknown as { unclosed: Set<unknown> }).unclosed, (signIns as unknown as { job: unknown }).job], { depth: 1, maxStringLength: null })
+    expect(held()).toContain(USER_CODE)
+    const kept = over()
+    await tick()
+    await prints(DEVICE_OUTPUT)
+    expect(held()).not.toContain(USER_CODE)
+    logins[0]!.close(1)
+    await kept
   })
 
   it('takes no redirect: it waits for none', async () => {
