@@ -13,6 +13,7 @@
  *   turn_ended (no device)  → local recap + desktop notification when notifyWithoutDevice is on
  *   turn_ended (empty text) → {kind:'done'}                          (clear busy)
  *   turn_ended (quiet)      → {kind:'done'}, and the apps a silent tier alone (no recap, no notification)
+ *   turn_ended (limit)      → the device's cards as any end's, and the apps a silent tier with no notification
  *
  * Every frame carries top-level `agentId` + `dbSessionId` (= the tmux session id). The recap
  * writer (`summarize`) is injected so it's unit-testable with a stub; the daemon's is an excerpt. Mirrors the hosted runtime's
@@ -153,6 +154,9 @@ interface SessionState {
   /** The turn's end was said quiet (`ingest`'s `quiet`): set at that end, so a held end keeps it until it is
    *  let go; cleared by the next turn_started, so it never reaches the turn after. */
   quiet: boolean
+  /** The turn was refused at its account's usage limit (`turn_ended`'s `limit`): it did not finish, so the apps are told
+   *  no Finished. The dial's card stays as any end's: its limit row is made from it (services/devices.ts). */
+  limit: boolean
   /** The person's questions as they were before this turn's own was recorded: what a quiet end puts back. */
   asksBefore: string[] | undefined
 }
@@ -380,7 +384,7 @@ export class CommanderMirror {
   private stateFor(sessionId: string): SessionState {
     let st = this.states.get(sessionId)
     if (!st) {
-      st = { lastAssistantText: '', playerUpdate: '', playerUpdateCut: false, playerTextContinues: false, replyRead: null, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, asksBefore: undefined }
+      st = { lastAssistantText: '', playerUpdate: '', playerUpdateCut: false, playerTextContinues: false, replyRead: null, lastUserMessage: '', turnOpen: false, everOpened: false, summarizing: false, lastTool: null, lastTodos: null, commands: new Map(), startedAt: null, agents: [], endPending: false, abandoned: false, endSettle: null, endDeadline: null, abort: null, quiet: false, limit: false, asksBefore: undefined }
       this.states.set(sessionId, st)
     }
     return st
@@ -469,6 +473,7 @@ export class CommanderMirror {
           this.rememberAsk(sessionId, e.payload.userMessage || '')
           this.stored(sessionId)
           st.quiet = false
+          st.limit = false
           st.turnOpen = true
           st.everOpened = true
           st.abandoned = false
@@ -573,6 +578,7 @@ export class CommanderMirror {
           // A held end is stamped when the hold lets it go: that is when the person's answer is in.
           else if (!e.payload.aborted && !st.agents.some(holdsTurn)) this.notifications.ended(sessionId)
           if (options?.quiet) st.quiet = true
+          if (e.payload.limit) st.limit = true
           // A killed turn takes the cancel path, not the recap path: clear the tile and stay silent. There
           // is nothing to summarize, and a beep for output the user just threw away is worse than nothing.
           if (e.payload.aborted) {
@@ -801,6 +807,11 @@ export class CommanderMirror {
     this.stored(sessionId)
     this.trace(sessionId, `${sessionId.slice(0, 8)} turn-end · quiet → done, no recap`)
     this.emit(sessionId, { kind: 'done', text: 'done' })
+    this.tellSilent(sessionId)
+  }
+
+  /** The apps' word that an end with no recap is no news: a phone told no tier tells the end by its own rule. */
+  private tellSilent(sessionId: string): void {
     this.opts.sendWeb({ type: 'turn_summary', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId,
       dbSessionId: sessionId, payload: { sessionId, tier: 'silent' } })
   }
@@ -871,6 +882,7 @@ export class CommanderMirror {
       this.opts.changed?.(sessionId)
       this.trace(sessionId, `${sid} turn-end · empty assistant text → done · source=${source} · askLen=${userMessage.length}`)
       this.emit(sessionId, { kind: 'done', text: 'done' })
+      if (st.limit) this.tellSilent(sessionId)
       return
     }
 
@@ -916,6 +928,7 @@ export class CommanderMirror {
           // The recap waits with its notification out the quiet window. A next turn opening inside it tells null at
           // once (lib/agentNotifications.ts), so the recap still lands, silent, before that turn's first card.
           const silent = (this.opts.isSubagent?.(sessionId) ?? false) || st.abandoned
+          const { limit } = st
           this.notifications.decide(sessionId, body || recap, silent, (notification, notNews) => {
             // One decision feeds both clients. A silent recap still updates the
             // device's tile; only real completed results create inbox entries.
@@ -925,7 +938,7 @@ export class CommanderMirror {
                 this.emit(sessionId, { kind: 'summary', text: body || recap, recap,
                   notification, ...(!notification ? { subagent: true, notNews } : {}), ...(tier ? { tier } : {}) })
                 this.opts.sendWeb({ type: 'turn_summary', agentId: this.opts.agentIdFor?.(sessionId) ?? sessionId,
-                  dbSessionId: sessionId, payload: { summary, sessionId, notification, ...(tier ? { tier } : {}) } })
+                  dbSessionId: sessionId, payload: { summary, sessionId, ...(limit ? { notification: null, tier: 'silent' } : { notification, ...(tier ? { tier } : {}) }) } })
               } catch (err) {
                 this.trace(sessionId, `${sid} recap not sent: ${errorKind(err)}`, true)
               }

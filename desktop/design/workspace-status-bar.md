@@ -379,7 +379,8 @@ notification attached to `turn_summary`; raw turn endings, errors, tools and
 commentary do not create inbox entries. The same decision controls whether the
 device's recap rings or updates silently. Questions stay until the matching
 request is answered. Replays, cancelled turns, subagents, empty results and
-duplicate completions stay silent. Without a device, the daemon derives the
+duplicate completions stay silent. So does a turn refused at its account's usage
+limit, which did not finish; the device keeps its own row and ring for it. Without a device, the daemon derives the
 result locally and does not start a paid summary call. Existing device live
 cards and streaming are unchanged. Completion alerts require the updated daemon;
 older daemons still supply questions but lack the verified completion marker.

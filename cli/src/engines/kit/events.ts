@@ -21,7 +21,7 @@ export type SessionEvent =
 export type LiveEvent =
   | SessionEvent
   | { type: 'turn_started'; payload: { userMessage: string } }
-  | { type: 'turn_ended'; payload: { aborted?: true } }   // aborted = killed by an interrupt, no recap
+  | { type: 'turn_ended'; payload: { aborted?: true; limit?: true } }   // aborted = killed by an interrupt, no recap; limit = refused at the account's usage limit, not finished
   // An ASYNC sub-agent actually finished. `id` is the spawning tool_use id, so it pairs with the
   // `tool_start`/`tool_end` of the same sub-agent (see taskNotificationEvent).
   | { type: 'subagent_finished'; payload: { id: string; status: string; summary?: string } }
