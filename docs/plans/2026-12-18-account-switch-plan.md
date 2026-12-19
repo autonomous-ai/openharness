@@ -541,9 +541,9 @@ export function removePart(to: string): Promise<void>
 
 ### Task 2.8: The copy, and Claude Code's files
 
-- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, `compare.ts`, and a spec for each.
-- **Consumes:** `files.ts`. Its `sameFor` and `linesFrom` (2.24) did not land with 2A, which calls neither: they are in
-  `compare.ts`, with their cases.
+- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, and a spec for each; `files.ts`, `files.compare.spec.ts`.
+- **Consumes:** `files.ts`. Its `sameFor` and `linesFrom` (2.24) did not land with 2A, which calls neither: they land
+  here, with their cases. `from` and `to` have no link on their way (`leadsTo`).
 - **Produces:**
 
 ```ts
@@ -564,6 +564,11 @@ export function dropParts(files: SessionFiles): Promise<void>
   over 1 MiB counts as talk. Claude: a talk line has a `uuid`. After the last answer it writes one
   `system`/`turn_duration` line with one, at the turn's end and so before any copy, then only lines without:
   `last-prompt`, `mode`, `permission-mode`, `session-owner`, `atis-latch`, `api-request-route`, `cost-state`.
+  `claudeFiles` rejects for a wrong id or place, a disk that doesn't answer and a folder that is gone: for the switch
+  that is `failed`. A link in the conversation's own folders is left out and counted, as it could lead to a login or have
+  both accounts write one file; one above them is followed.
+- **The switch (2.13)** takes the transcript's size before it calls `claudeFiles`, and copies again when `bytes` differs:
+  a whole turn can have come in between.
 - **Red:** transcript, `<id>/subagents`, `<id>/tool-results`, `tasks/<id>`, `file-history/<id>` arrive byte for byte,
   and no other session's file does · a destination that is the beginning, with those seven kinds of line after it, is
   replaced · one with a turn of its own is `other_copy`, and every file there is as it was · a side file already there
