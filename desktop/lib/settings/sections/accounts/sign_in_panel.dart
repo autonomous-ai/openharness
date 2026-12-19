@@ -92,6 +92,13 @@ class _SignInPanelState extends State<SignInPanel> {
 
   String _failureLine(String failure) => switch (failure) {
     _removed => kAccountRemoved,
+    'NOT_ANSWERING' => switch (widget.accountName) {
+      final name? => notAnsweringLine(name),
+      null => kNotAnswering,
+    },
+    'SHELL_NOT_READ' => shellUnreadLine(
+      _signIn.here ? null : widget.machineName,
+    ),
     'ENGINE_UNAVAILABLE' =>
       '$_engine isn\'t installed on ${widget.machineName}.',
     'ENGINE_LAUNCH_REFUSED' =>

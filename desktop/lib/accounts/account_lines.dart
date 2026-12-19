@@ -146,6 +146,21 @@ String startUnreadLine(String computer) => '${unreadLine(computer)} Try again.';
 
 String updateLine(String computer) => 'Update Harness on $computer.';
 
+/// The folder of the account [name] is on a disk that doesn't answer, and may the next time.
+String notAnsweringLine(String name) =>
+    "Couldn't reach $name's folder. Try again.";
+
+/// The same of a folder that is no named account's yet.
+const kNotAnswering = "Couldn't reach that folder. Try again.";
+
+/// Why nobody could sign in: the person's own login may be in that folder, by what the shell sets. [computer]: another
+/// one.
+String shellUnreadLine(String? computer) => [
+  "Couldn't read your shell's setup",
+  if (computer != null) ' on $computer',
+  '. Try again.',
+].join();
+
 /// Why an account was not added. [answer]: the refusal.
 String addError(
   Map<String, dynamic> answer,
@@ -154,6 +169,7 @@ String addError(
 ) => switch (answer['error']) {
   'NOT_FOUND' => "That isn't a folder.",
   'INVALID_PATH' => "Harness can't use that folder.",
+  'NOT_ANSWERING' => kNotAnswering,
   'TOO_MANY' => '${engine.label} has 32 accounts already.',
   _ =>
     _computerError(answer, computer) ?? "Couldn't add the account. Try again.",
