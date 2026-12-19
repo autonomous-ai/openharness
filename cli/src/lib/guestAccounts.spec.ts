@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
@@ -167,7 +167,7 @@ describe('a guest\'s account, through the helper', () => {
         new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 3000 ms')), 3_000) }),
       ])
       expect(result).toEqual({ code: 3, stdout: '', stderr: '' })
-      expect(warn.mock.calls).toEqual([[`[probe] ${basename(process.execPath)}: output held open by another process`]])
+      expect(warn.mock.calls).toEqual([['[probe] node: output held open by another process']])
     } finally {
       clearTimeout(bound)
       warn.mockRestore()

@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { failedNode, nodeMigration, nodePin } from './nodeMigration.js'
 import { tmpdir } from 'os'
-import { basename, dirname, join } from 'path'
+import { dirname, join } from 'path'
 import { createHash } from 'crypto'
 import { createServer, type AddressInfo } from 'net'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -881,7 +881,7 @@ writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); console.log
       expect(await Promise.race([runCanary(holding, tempDir(), '9.9.9', 1_000),
         new Promise<never>((_, reject) => { bound = setTimeout(() => reject(new Error('still waiting after 4000 ms')), 4_000) })]))
         .toEqual({ ok: false, problem: 'failed', ended: 'no answer within 1 s' })
-      expect(warn.mock.calls).toEqual([[`[probe] ${basename(managedNodePath())}: output held open by another process`]])
+      expect(warn.mock.calls).toEqual([['[probe] node: output held open by another process']])
     } finally {
       clearTimeout(bound)
       warn.mockRestore()

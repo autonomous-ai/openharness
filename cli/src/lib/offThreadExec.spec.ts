@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -58,7 +58,7 @@ describe('probes spawned from a worker thread', () => {
         execFileOffThread(process.execPath, ['-e', script, pidFile], { timeout: 1_000 }, (...given) => { clearTimeout(bound); resolve(given) })
       })
       expect(reply).toEqual([expect.objectContaining({ code: 'ETIMEDOUT', killed: true }), '', '', { timedOut: true, outputHeld: true }])
-      expect(warn.mock.calls).toEqual([[`[probe] ${basename(process.execPath)}: output held open by another process`]])
+      expect(warn.mock.calls).toEqual([['[probe] node: output held open by another process']])
     } finally {
       let pid = 0
       try { pid = Number.parseInt(readFileSync(pidFile, 'utf8'), 10) } catch {}

@@ -2,10 +2,10 @@ import { execFile, spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HELD_MS, MAX_WINDOWS, endHeldOutput, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
+import { HELD_MS, MAX_WINDOWS, endHeldOutput, knownCommand, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
 import { enableOffThreadExec, resetOffThreadExec } from './offThreadExec.js'
 
 const hold = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
@@ -42,7 +42,7 @@ const within = <T>(ms: number, answered: Promise<T>): Promise<T> => {
   return Promise.race([answered, waiting]).finally(() => clearTimeout(timer))
 }
 // Fails the call as a timeout with nothing read, since what the child printed may not all have arrived, and logs one line
-// of a fixed kind: the command's name, nothing it was given or printed.
+// of a fixed kind: the command's name in fixed words, nothing it was given or printed.
 const endsHeld = async (run: ReturnType<typeof patientExec>, then: 'exits' | 'hangs'): Promise<void> => {
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const { answered, endHolder } = heldPipe(run, then)
@@ -50,7 +50,7 @@ const endsHeld = async (run: ReturnType<typeof patientExec>, then: 'exits' | 'ha
     expect(await within(3_000, answered)).toEqual({
       error: expect.objectContaining({ code: 'ETIMEDOUT', killed: true, signal: 'SIGTERM', outputHeld: true }), stdout: '', stderr: '',
     })
-    expect(warn.mock.calls).toEqual([[`[probe] ${basename(process.execPath)}: output held open by another process`]])
+    expect(warn.mock.calls).toEqual([['[probe] node: output held open by another process']])
   } finally {
     endHolder()
     warn.mockRestore()
@@ -137,7 +137,7 @@ describe('execFile whose timeout a held event loop cannot fool', () => {
 
 // The step every wait on a short child takes past its deadline, whether it reads the child's output or acts (#5749).
 describe('the end of a wait whose output another process holds', () => {
-  const said = `[probe] ${basename(process.execPath)}: output held open by another process`
+  const said = '[probe] node: output held open by another process'
   const spawned = (then: 'exits' | 'hangs', code = 0) => {
     const { args, endHolder } = holder(then, code)
     const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
@@ -195,6 +195,16 @@ describe('the end of a wait whose output another process holds', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+// A daemon log line names no path, nor a path's last part, which can name the person's files (architecture.failureLogs.spec.ts).
+describe('the command a held output is logged under', () => {
+  it('is a program the core runs, by its name, and any other is "a command"', () => {
+    expect(knownCommand('C:\\Program Files\\Harness\\harness-pty.exe')).toBe('harness-pty')
+    expect(knownCommand('/usr/bin/git')).toBe('git')
+    expect(knownCommand('ps')).toBe('ps')
+    expect(knownCommand('/Users/ada/bin/ada-taxes-2026')).toBe('a command')
   })
 })
 

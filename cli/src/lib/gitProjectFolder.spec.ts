@@ -467,7 +467,7 @@ describe('the project clone of a large repository', () => {
       const failure = await within(3_000, probeWayIn('https://github.com/owner/repo.git', { git, deadlineMs: 500, graceMs: 20_000 })
         .catch((error: unknown) => error))
       expect(failure).toMatchObject({ code: 'CLONE_UNREACHABLE' })
-      expect(warn.mock.calls).toEqual([['[probe] fake-git-ls-remote: output held open by another process']])
+      expect(warn.mock.calls).toEqual([['[probe] a command: output held open by another process']])
     } finally {
       warn.mockRestore()
     }
@@ -480,7 +480,7 @@ describe('the project clone of a large repository', () => {
       const git = await heldGit('clone', 0)
       await expect(within(3_000, cloneRepository('https://github.com/owner/repo', join(root, 'checkout'), process.env,
         { git, stallMs: 500, graceMs: 20_000 }))).resolves.toBeUndefined()
-      expect(warn.mock.calls).toEqual([['[probe] fake-git-clone: output held open by another process']])
+      expect(warn.mock.calls).toEqual([['[probe] a command: output held open by another process']])
     } finally {
       warn.mockRestore()
     }
