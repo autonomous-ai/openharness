@@ -1141,8 +1141,9 @@ static void next_ms(void)
     rows(2, 2, 0);   // asked at 1000: "now" until 61000
     for (uint32_t now = 5000; now < 5600; now += 97)
         CHECK(ph_need_next_ms(&N, &M, now) == 61000 - now && pod_view_next_ms(&N, &M, now) == 61000 - now);
-    // Each turnover a second away, drawn as it turns, then at most a minute.
-    const struct { uint32_t age_s; const char *before, *after; } turn[] = {{59, "now", "1m"}, {3599, "59m", "1h"}, {86399, "23h", "1d"}};
+    // Each turnover a second away, drawn as it turns, then the next: a minute, an hour, a day on (no 60 s beat).
+    const struct { uint32_t age_s; const char *before, *after; uint32_t next; } turn[] = {
+        {59, "now", "1m", 60000}, {3599, "59m", "1h", 3600000}, {86399, "23h", "1d", 86400000}};
     for (int i = 0; i < 3; i++) {
         R[0].age_s = turn[i].age_s;
         pod_model_reset(&M);   // the clock back to rows()' 1000
@@ -1154,17 +1155,21 @@ static void next_ms(void)
         CHECK(age_under_letter(turn[i].before) && ph_need_next_ms(&N, &M, 1999) == 1);
         pod_model_clock(&M, 2000);
         draw_page();
-        CHECK(age_under_letter(turn[i].after) && ph_need_next_ms(&N, &M, 2000) == 60000);
+        CHECK(age_under_letter(turn[i].after) && ph_need_next_ms(&N, &M, 2000) == turn[i].next);
     }
     // Past a day from the daemon (needsAge): 25 and 50 days.
     R[0].age_s = 25 * 86400;
     rows(2, 2, 0);
     draw_page();
-    CHECK(age_under_letter("25d") && ph_need_next_ms(&N, &M, 1000) == 60000);
+    CHECK(age_under_letter("25d") && ph_need_next_ms(&N, &M, 1000) == 86400000);
     R[0].age_s = 50 * 86400;
     rows(2, 2, 0);
     draw_page();
-    CHECK(age_under_letter("50d"));
+    CHECK(age_under_letter("50d") && ph_need_next_ms(&N, &M, 4000) == 86400000 - 3000);
+    R[0].age_s = HT_NEEDS_AGE_MAX_S;   // 99d, the most it says: it never turns
+    rows(2, 2, 0);
+    draw_page();
+    CHECK(age_under_letter("99d") && ph_need_next_ms(&N, &M, 1000) == UINT32_MAX);
     R[0].age_s = 0;
     rows(2, 2, 0);
     N.card.replying = true;
@@ -1202,7 +1207,7 @@ static void next_ms(void)
     CHECK(age_under_letter("26d") && ph_need_next_ms(&N, &M, later) == 1500);
     pod_model_clock(&M, later + 1500);
     draw_page();
-    CHECK(age_under_letter("27d") && ph_need_next_ms(&N, &M, later + 1500) == 60000);
+    CHECK(age_under_letter("27d") && ph_need_next_ms(&N, &M, later + 1500) == 86400000);
 }
 
 int main(void)

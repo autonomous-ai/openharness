@@ -1565,6 +1565,9 @@ int main(void) {
             pod_model_unread_add(&M, "f", "api-retry", "Picked the blue hero image.", 40, now - 3500000u);   // 58m20s: "59m" in 40 s
             CHECK(ph_inbox_next_ms(&N, &M, now) == 40000u);
             pod_model_unread_clear(&M);
+            pod_model_unread_add(&M, "f", "api-retry", "Picked the blue hero image.", 40, now - 7800000u);   // 2h10m: "3h" in 50 min
+            CHECK(ph_inbox_next_ms(&N, &M, now) == 3000000u && pod_view_next_ms(&N, &M, now) == 3000000u);
+            pod_model_unread_clear(&M);
             CHECK(ph_inbox_next_ms(&N, &M, now) == 60000u);   // nothing aged on screen: the model's own changes redraw it
             pod_model_question(&M, "q", "Delete 14 old files?");
             CHECK(ph_inbox_next_ms(&N, &M, now) == 60000u);   // an asking row says "asks": no clock
