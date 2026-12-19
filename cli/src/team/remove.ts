@@ -130,7 +130,9 @@ async function runOnWindows(deps: TeamRemovalDeps, target: TeamRemovalTarget): P
     // Windows kept no exit status of the removal (#5754). The script removes the config near its end, so an account
     // still named here was not removed, or not all of it: removing again finishes it.
     if (deps.target() === null) return { ok: true, stdout: '' }
-    return { ok: false, cancelled: false, message: 'Windows did not say whether the Team account was removed, and it is still here. Try again.', status: null }
+    // The person is told what is so; that Windows gave no answer is for the log alone. On stderr: stdout is the answer.
+    console.error('[team] the administrator step ended with no answer from Windows, and the Team account is still here')
+    return { ok: false, cancelled: false, message: 'The Team account was not removed. Try again.', status: null }
   }
   return { ok: false, cancelled: false, message: result.message, status: result.status ?? null }
 }

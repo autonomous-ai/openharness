@@ -43,8 +43,10 @@ export async function installWindowsGuestHelper(options: GuestHelperInstallOptio
   if (result.code === 'UNCONFIRMED') {
     // Windows kept no exit status of the install (#5754): what it was to set up says whether it did.
     const { state } = await windowsGuestHelperStatus({ runner }, options.read ?? readFileOrNull)
-    return state === 'ready' ? { ok: true }
-      : { ok: false, code: 'FAILED', message: 'Windows did not say whether sharing was set up, and it is not. Try again.' }
+    if (state === 'ready') return { ok: true }
+    // The person is told what is so; that Windows gave no answer is for the log alone.
+    console.error('[guests] the administrator step ended with no answer from Windows, and sharing is not set up')
+    return { ok: false, code: 'FAILED', message: 'Sharing was not set up. Try again.' }
   }
   return { ok: false, code: result.code, message: result.message }
 }
