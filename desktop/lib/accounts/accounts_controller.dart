@@ -105,10 +105,8 @@ class AccountsController extends ChangeNotifier {
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
   final _adding = <(String, AccountEngine), String>{};
 
-  /// The folder added on a computer for an account of another one's, by that account's key. [asked]: it is in every list
-  /// asked for later.
-  final _addedFor =
-      <(String, AccountEngine, String), ({String id, int asked})>{};
+  /// The id of the folder added on a computer for an account of another one's, by that account's key.
+  final _addedFor = <(String, AccountEngine, String), String>{};
 
   /// The sign-ins that are not over, also those that a person left finishing, each with its computer.
   final _signIns = <AccountSignIn, String>{};
@@ -267,7 +265,7 @@ class AccountsController extends ChangeNotifier {
         ];
       _changed();
     }
-    _readAfresh(machineId);
+    unawaited(_readAfresh(machineId));
   }
 
   /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.
@@ -383,8 +381,8 @@ class AccountsController extends ChangeNotifier {
   }) async {
     if (forKey != null) {
       final made = _addedFor[(machineId, engine, forKey)];
-      if (made != null && _isUnused(machineId, made)) {
-        return (id: made.id, error: null);
+      if (made != null && await _isUnused(machineId, made)) {
+        return (id: made, error: null);
       }
     }
     final payload = {
@@ -408,23 +406,24 @@ class AccountsController extends ChangeNotifier {
       }
       if (path == null) _adding.remove((machineId, engine));
       if (forKey != null) {
-        _addedFor[(machineId, engine, forKey)] = (id: id, asked: ++_asked);
+        _addedFor[(machineId, engine, forKey)] = id;
       }
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
       return (id: id, error: null);
     }
   }
 
-  /// Whether nobody has signed in to the folder [made], which is there still.
-  bool _isUnused(String machineId, ({String id, int asked}) made) {
+  /// Whether nobody has signed in to the folder [made], which is there still: its computer is asked, as another window or
+  /// computer may have removed it since the last list.
+  Future<bool> _isUnused(String machineId, String made) async {
+    final since = ++_asked;
+    await _readAfresh(machineId);
     final machine = _machines[machineId];
-    final account = machine?.engines
-        .expand((engine) => engine.accounts)
-        .where((account) => account.id == made.id)
-        .firstOrNull;
-    return account == null
-        ? machine == null || machine.asked < made.asked
-        : account.key == null;
+    return machine != null &&
+        machine.asked > since &&
+        machine.engines
+            .expand((engine) => engine.accounts)
+            .any((account) => account.id == made && account.key == null);
   }
 
   /// Signs the account [id] of [machineId] in, once started. Whoever it is given to disposes it, and once it is over the
@@ -486,7 +485,7 @@ class AccountsController extends ChangeNotifier {
           for (final engine in machine.engines) engine.without(account.id),
         ];
       _changed();
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
     }
     return null;
   }
@@ -569,7 +568,7 @@ class AccountsController extends ChangeNotifier {
           : (computer: computer, engine: engine, account: account);
     }
 
-    if (find() == null) _readAfresh(machineId);
+    if (find() == null) unawaited(_readAfresh(machineId));
     return find;
   }
 
@@ -859,14 +858,14 @@ class AccountsController extends ChangeNotifier {
       }
     } else if (asked < machine.changed && machine.listAsked < machine.changed) {
       // A change was answered from memory over this one, which had read the accounts: the next has them in memory too.
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
     }
   }
 
   /// [machineId]'s list, not the one that may be on its way from before a change.
-  void _readAfresh(String machineId) {
+  Future<void> _readAfresh(String machineId) {
     _machines[machineId]?.reading = null;
-    unawaited(refresh(machineId));
+    return refresh(machineId);
   }
 
   /// Reads what [machineId]'s agents are offered, for the ones that have not been told: one question at a time, however
@@ -946,7 +945,7 @@ class AccountsController extends ChangeNotifier {
   /// A change that got no [answer] may have been made all the same.
   void _readIfUnsure(String machineId, Map<String, dynamic> answer) {
     if (answer['error'] == 'UNREACHABLE' && _machines.containsKey(machineId)) {
-      _readAfresh(machineId);
+      unawaited(_readAfresh(machineId));
     }
   }
 
@@ -1021,7 +1020,7 @@ class AccountsController extends ChangeNotifier {
     if (gone || answer['error'] != null) {
       _changes.remove(change);
       _changed();
-      if (answer['error'] == 'NOT_FOUND') _readAfresh(machineId);
+      if (answer['error'] == 'NOT_FOUND') unawaited(_readAfresh(machineId));
       _readIfUnsure(machineId, answer);
       return updateError(gone ? _unreachable : answer, _nameOf(machineId));
     }
