@@ -1,9 +1,9 @@
 /**
- * The files the accounts service copies and reads, one at a time, whoever asks. It shares its process's heap and event loop
- * with fifteen other services, and a file here can be 100 MB, so a copy goes in pieces of 1 MiB through one buffer, and
- * every call is asynchronous (files.guard.spec.ts). Small files, of which a person's setup has hundreds, go four at once,
- * each through its own quarter of that buffer: nearly all of such a copy is the wait for the disk, 34 ms a file on a busy
- * Mac (2026-12-19), and four wait together.
+ * The files the accounts service copies, compares and reads, one at a time, whoever asks. It shares its process's heap and
+ * event loop with fifteen other services, and a file here can be 100 MB, so each goes in pieces of 1 MiB through one buffer,
+ * and every call is asynchronous (files.guard.spec.ts). Small files, of which a person's setup has hundreds, are copied four
+ * at once, each through its own quarter of that buffer: nearly all of such a copy is the wait for the disk, 34 ms a file on a
+ * busy Mac (2026-12-19), and four wait together.
  */
 import { createHash } from 'node:crypto'
 import type { Stats } from 'node:fs'
@@ -18,6 +18,7 @@ const PIECE_BYTES = 1024 * 1024
 export const COPIES_AT_ONCE = 4
 const SMALL_BYTES = PIECE_BYTES / COPIES_AT_ONCE
 const SETTINGS_BYTES = 8 * 1024 * 1024
+const BREAK = 0x0a
 // Windows refuses to replace or remove a file another process holds open (a scanner, a reader), for a moment.
 const HELD = new Set(['EPERM', 'EACCES', 'EBUSY'])
 
@@ -106,57 +107,111 @@ const createNew = (part: string): Promise<FileHandle> => open(part, 'wx', 0o600)
 
 async function writePart(from: string, part: string, piece: Buffer, mode: number | undefined,
   { openFrom = openTranscript, createPart = createNew, platform = process.platform }: FileIo): Promise<{ bytes: number; sha256: string }> {
-  return reading(from, openFrom, async (there, each) => {
+  return reading(from, openFrom, async (there, read) => {
     await drop(part, platform)
     const target = await createPart(part)
-    let read: { bytes: number; sha256: string }
+    let copied: { bytes: number; sha256: string }
     try {
-      read = await each(piece, async (length) => {
+      copied = await wholeOf(there.size, read, piece, async (length) => {
         for (let done = 0; done < length;) done += (await target.write(piece, done, length - done)).bytesWritten
       })
       // Windows has no mode but read-only, and a read-only copy would refuse the next one renamed over it.
       if (platform !== 'win32') await target.chmod(mode ?? (there.mode & 0o777))
       await target.sync()
     } finally { await target.close() }
-    if ((await stat(part)).size !== read.bytes) throw failure('EIO')
-    return read
+    if ((await stat(part)).size !== copied.bytes) throw failure('EIO')
+    return copied
   })
 }
 
-/** Reads a file in pieces, [take] given how much of the buffer each filled. */
-type Pieces = (piece: Buffer, take?: (length: number) => Promise<void>) => Promise<{ bytes: number; sha256: string }>
+/** Fills as much of [piece] as the system gives at once, from byte [at] on. Answers how much: 0 at the file's end. */
+type Read = (piece: Buffer, at: number) => Promise<number>
 
 /** [work] with [from] open, each question to its disk given its time. */
-async function reading<T>(from: string, openFrom: (path: string) => Promise<FileHandle>, work: (there: Stats, each: Pieces) => Promise<T>): Promise<T> {
+async function reading<T>(from: string, openFrom: (path: string) => Promise<FileHandle>, work: (there: Stats, read: Read) => Promise<T>): Promise<T> {
   const source = await answeredAt(from, () => openFrom(from), (late) => { void close(from, late) })
   try {
     const there = await answeredAt(from, () => source.stat())
-    return await work(there, async (piece, take) => {
-      const hash = createHash('sha256')
-      let bytes = 0
-      // To its size as it was opened: one that is written meanwhile is never chased.
-      while (bytes < there.size) {
-        const { bytesRead } = await answeredAt(from, () => source.read(piece, 0, Math.min(piece.length, there.size - bytes), bytes))
-        if (!bytesRead) break
-        hash.update(piece.subarray(0, bytesRead))
-        await take?.(bytesRead)
-        bytes += bytesRead
-      }
-      return { bytes, sha256: hash.digest('hex') }
-    })
+    return await work(there, async (piece, at) => (await answeredAt(from, () => source.read(piece, 0, piece.length, at))).bytesRead)
   } finally { await close(from, source) }
+}
+
+/** Reads a file in pieces, [take] given how much of [piece] each filled. */
+async function wholeOf(size: number, read: Read, piece: Buffer, take?: (length: number) => Promise<void>): Promise<{ bytes: number; sha256: string }> {
+  const hash = createHash('sha256')
+  let bytes = 0
+  // To its size as it was opened: one that is written meanwhile is never chased.
+  while (bytes < size) {
+    const length = await read(piece.subarray(0, size - bytes), bytes)
+    if (!length) break
+    hash.update(piece.subarray(0, length))
+    await take?.(length)
+    bytes += length
+  }
+  return { bytes, sha256: hash.digest('hex') }
 }
 
 /** The hash of what [path] holds, as a copy of it answers it. No link is on its way either. */
 export function hashOf(path: string): Promise<string> {
-  return inTurn(false, (piece) => reading(path, openTranscript, async (_, each) => (await each(piece)).sha256))
+  return inTurn(false, (piece) => reading(path, openTranscript, async ({ size }, read) => (await wholeOf(size, read, piece)).sha256))
+}
+
+/** How many bytes [a] and [b] have in common from the start. Neither has a link on its way. */
+export function sameFor(a: string, b: string): Promise<number> {
+  return inTurn(true, (piece) => reading(a, openTranscript, (_, readA) => reading(b, openTranscript, async (_, readB) => {
+    const [ours, theirs] = [piece.subarray(0, PIECE_BYTES / 2), piece.subarray(PIECE_BYTES / 2)]
+    for (let at = 0; ;) {
+      const both = Math.min(await readA(ours, at), await readB(theirs, at))
+      if (!ours.subarray(0, both).equals(theirs.subarray(0, both))) return at + ours.findIndex((byte, i) => byte !== theirs[i])
+      if (!both) return at
+      at += both
+    }
+  })))
+}
+
+/** Each line of [path], which has no link on its way, from the one that holds byte [from] to its end; none when it ends
+ *  before that. Null stands for one over 1 MiB. Nothing is held between two pieces, so whoever asks may stop, or take
+ *  their time. */
+export async function* linesFrom(path: string, from: number): AsyncGenerator<string | null> {
+  const pieceAt = <T>(at: number, cut: (piece: Buffer) => T): Promise<T> =>
+    inTurn(true, (piece) => reading(path, openTranscript, async (_, read) => {
+      let got = 0
+      for (let more = -1; more && got < PIECE_BYTES; got += more) more = await read(piece.subarray(got), at + got)
+      return cut(piece.subarray(0, got))
+    }))
+  if (!await pieceAt(from, (piece) => piece.length)) return
+  const before = Math.max(0, from - PIECE_BYTES)
+  // With no break in the 1 MiB before it, the line is over that from [before] on too.
+  let at = before + 1 + await pieceAt(before, (piece) => piece.subarray(0, from - before).lastIndexOf(BREAK))
+  let [more, over] = [true, false]
+  while (more) {
+    const lines: (string | null)[] = []
+    await pieceAt(at, (piece) => {
+      more = piece.length === PIECE_BYTES
+      let begin = 0
+      for (let end; (end = piece.indexOf(BREAK, begin)) >= 0; begin = end + 1) {
+        if (!over) lines.push(piece.toString('utf8', begin, end))
+        over = false
+      }
+      // What is after the last break is the last line, or is read again with the rest of its own.
+      if (!more && !over && begin < piece.length) lines.push(piece.toString('utf8', begin))
+      if (more && !begin) {
+        if (!over) lines.push(null)
+        over = true
+        begin = piece.length
+      }
+      at += begin
+    })
+    yield* lines
+  }
 }
 
 /**
  * [from], which has no link on its way, as [to], whole or not at all: written beside its place as `<to>.harness-part`,
- * flushed and its size checked, then renamed. A failure leaves no part, and what was at [to] as it was. [to]'s folder is there already. `mode`: the source's
- * unless given. `size`: the source's where it is known, so that a small one is copied beside others; no two of those to one
- * name. Rejects with the system's own code (`ENOSPC`), and with `ETIMEDOUT` for a source that stops answering.
+ * flushed and its size checked, then renamed. A failure leaves no part, and what was at [to] as it was. [to]'s folder is
+ * there already. `mode`: the source's unless given. `size`: the source's where it is known, so that a small one is copied
+ * beside others; no two of those to one name. Rejects with the system's own code (`ENOSPC`), and with `ETIMEDOUT` for a
+ * source that stops answering.
  */
 export function copyFile(from: string, to: string, { mode, size = Infinity, io = {} }: { mode?: number; size?: number; io?: FileIo } = {}):
   Promise<{ bytes: number; sha256: string }> {

@@ -5,6 +5,7 @@
 accounts/claudeSetup.spec.ts
 accounts/computers.spec.ts
 accounts/exchange.spec.ts
+accounts/files.compare.spec.ts
 accounts/files.spec.ts
 accounts/folders.spec.ts
 accounts/identity.spec.ts
