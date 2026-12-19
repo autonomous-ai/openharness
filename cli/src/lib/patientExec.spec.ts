@@ -10,6 +10,21 @@ const answer = (file: string, args: string[], timeout: number) =>
     run(file, args, { timeout }, (error, stdout) => resolve({ error, stdout }))
   })
 
+// A child that answers and exits while a process it started holds its output pipe open, as a program spawned beside it
+// at the same moment can inherit that pipe on Windows (#5749). The holder lives 10 s, then ends by itself.
+const HOLDER = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); console.log(String(c.pid)); c.unref()`
+const endHolder = (stdout: string): void => { const pid = Number.parseInt(stdout, 10); if (pid > 0) try { process.kill(pid) } catch {} }
+// Settles with the call's answer, or rejects once the bound has passed with the call still waiting.
+const within = <T>(ms: number, answered: Promise<T>): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined
+  const waiting = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`still waiting after ${ms} ms`)), ms) })
+  return Promise.race([answered, waiting]).finally(() => clearTimeout(timer))
+}
+const heldPipe = (run: ReturnType<typeof patientExec>) =>
+  new Promise<{ error: (Error & { code?: unknown }) | null; stdout: string }>((resolve) => {
+    run(process.execPath, ['-e', HOLDER], { timeout: 300 }, (error, stdout) => resolve({ error, stdout }))
+  })
+
 describe('execFile whose timeout a held event loop cannot fool', () => {
   afterEach(() => { vi.useRealTimers() })
 
@@ -31,6 +46,16 @@ describe('execFile whose timeout a held event loop cannot fool', () => {
     const { error } = await answer('sleep', ['5'], 100)
     expect(error).toMatchObject({ killed: true, code: 'ETIMEDOUT', signal: 'SIGTERM' })
     expect(error!.message).toBe('sleep did not answer within 100 ms')
+  })
+
+  it('ends within its bound, as a failure, while another process holds its output pipe (#5749)', async () => {
+    const answered = heldPipe(run)
+    try {
+      const { error } = await within(2_000, answered)
+      expect(error).not.toBeNull()
+    } finally {
+      endHolder((await answered.catch(() => ({ stdout: '' }))).stdout)
+    }
   })
 
   it('passes a failure through as it is', async () => {
@@ -170,6 +195,17 @@ describe('the same contract, with the core\'s probes in their worker', () => {
       else expect(stdout).toBe('answer\n')
     }
   }, 30_000)
+
+  it('ends within its bound, as a failure, while another process holds its output pipe (#5749)', async () => {
+    enableOffThreadExec()
+    const answered = heldPipe(patientExec(execFile))
+    try {
+      const { error } = await within(2_000, answered)
+      expect(error).not.toBeNull()
+    } finally {
+      endHolder((await answered.catch(() => ({ stdout: '' }))).stdout)
+    }
+  })
 
   it('passes a failure through as it is', async () => {
     enableOffThreadExec()
