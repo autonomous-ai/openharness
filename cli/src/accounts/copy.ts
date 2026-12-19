@@ -128,8 +128,8 @@ async function look({ from, to, upTo = Infinity, kept }: SessionFile, isTalk?: S
 
 /** What is at [to], by a link there too: it is another once it was written to or replaced. Nothing there is ''. */
 async function markOf(to: string): Promise<string> {
-  const at = await leadsTo(to), there = await orNothing(answeredAt(at, () => lstat(at)))
-  return there ? `${there.ino} ${there.size} ${there.mtimeMs}` : ''
+  const at = await leadsTo(to), there = await orNothing(answeredAt(at, () => lstat(at, { bigint: true })))
+  return there ? `${there.ino} ${there.size} ${there.mtimeNs}` : ''
 }
 
 const realOf = (path: string): Promise<string> => answeredAt(path, () => realpath(path))

@@ -23,7 +23,7 @@ vi.mock('node:fs/promises', async (real) => {
     return fs.open(path, ...rest)
   }
   return {
-    ...fs, open, lstat: (path: string) => { parts.looking(path); return fs.lstat(path) },
+    ...fs, open, lstat: (...args: Parameters<typeof fs.lstat>) => { parts.looking(String(args[0])); return fs.lstat(...args) },
     unlink: async (path: string) => { parts.removing(path); return fs.unlink(path) },
   }
 })

@@ -223,17 +223,22 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   async function run(job: Job): Promise<void> {
-    let over: Over
-    try { over = await (job.left ? goOn(job) : move(job)) } catch (error) {
-      if (job.gone.signal.aborted) return
-      over = error instanceof Over ? error : failed(job, error)
-    }
+    const over = await outcome(job)
+    if (!over) return
     if (over !== PARKED) return end(job, over)
     // A turn of its agent ended as it was looked at.
     if (job.turns !== job.seen) return enqueue(job)
     job.parked = true
     show(job.record, shown(job, 'waiting'))
     arm()
+  }
+
+  /** Null: nothing more is done for it. */
+  async function outcome(job: Job): Promise<Over | null> {
+    try { return await (job.left ? goOn(job) : move(job)) } catch (error) {
+      if (job.gone.signal.aborted) return null
+      return error instanceof Over ? error : failed(job, error)
+    }
   }
 
   async function end(job: Job, { end, state, open }: Over): Promise<void> {
