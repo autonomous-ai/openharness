@@ -1028,10 +1028,15 @@ export function createChoices(deps: ChoiceDeps): {
     Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
   - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
     something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
+    An answered question wakes a switch that waits too, as it may start no turn.
   - **The service starts again, or the core does:** `switcher.resume`, with the agents there are then. Until the core has
     found an agent again it has it as stopped, so its switch waits for the word that it runs (`back`).
   - **The limit menu:** the core keeps its question for about 3 s after it was closed. The door waits for that.
-  - **`accounts_remove`** answers `IN_USE` for an account that an agent is on its way to.
+  - **`accounts_remove`** answers `IN_USE` for an account that an agent is on its way to. An account that is being taken
+    off, or was signed out while the conversation was copied, is none to go to: who is signed in there is asked again
+    before the agent is closed.
+  - **The continue message** is sent within 30 minutes of the restart, or not at all: an agent that was closed meanwhile
+    and is opened the next day doesn't start to work by itself.
 - **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
 
 ### Task 2.17: The relay's seal
