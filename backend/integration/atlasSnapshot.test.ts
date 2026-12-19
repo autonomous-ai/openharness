@@ -4,9 +4,10 @@ import { mkdtemp, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { MongoMemoryReplSet } from 'mongodb-memory-server-core'
+import type { MongoMemoryReplSet } from 'mongodb-memory-server-core'
 import { MongoClient } from 'mongodb'
 import { assertReadOnly, compareSnapshots, redactUrl, runSnapshot, secondaryUrl } from '../scripts/atlas-snapshot.js'
+import { replicaSetOf } from './replicaSet.test-support.js'
 
 // The Atlas snapshot script (DB roadmap Phase 1) against a fake Atlas Admin API and a two-node loopback replica set.
 // It never reads DATABASE_URL, and nothing here reaches Atlas or any shared database.
@@ -90,30 +91,17 @@ let uri: string
 
 beforeAll(async () => {
   // The second member can never be elected, so the first stays primary and the second a secondary for the whole file.
-  replica = await MongoMemoryReplSet.create({ binary: { version: '7.0.24', downloadDir: join(tmpdir(), 'harness-super-tab-mongodb-binaries') },
-    instanceOpts: [{ replicaMemberConfig: { priority: 1 } }, { replicaMemberConfig: { priority: 0 } }],
-    replSet: { count: 2, ip: '127.0.0.1', storageEngine: 'wiredTiger' } })
-  await replica.waitUntilRunning()
+  replica = await replicaSetOf([1, 0])
   uri = replica.getUri(`atlas_snapshot_${randomUUID().replaceAll('-', '_')}`)
   const client = await MongoClient.connect(uri)
   try {
     const db = client.db()
-    // A fresh set briefly refuses writes even once its primary says it is writable, and the second member may still
-    // be syncing: retry each seed write until it lands, then wait until the second member is a secondary.
+    const receipts = Array.from({ length: 50 }, (_, i) => ({ _id: `r${i}`, expiresAt: new Date(NOW) }))
+    await db.collection<{ _id: string }>('product_usage_receipts').insertMany(receipts, { writeConcern: { w: 2 } })
+    await db.collection('product_usage_receipts').createIndex({ expiresAt: 1 })
+    await db.collection<{ _id: string }>('agent_message_tabs').insertOne({ _id: 'g', tabId: 't', note: 'x'.repeat(100) } as { _id: string }, { writeConcern: { w: 2 } })
+    // The second member may still be syncing: wait until it is a secondary.
     const deadline = Date.now() + 60_000
-    const settled = async <T>(write: () => Promise<T>): Promise<T> => {
-      for (;;) {
-        try { return await write() } catch (error) {
-          if (Date.now() > deadline || (error as { code?: number }).code !== 10107) throw error
-          await new Promise(resolve => setTimeout(resolve, 100))
-        }
-      }
-    }
-    // Upserts by fixed ids, so a write that was refused after it partly applied lands once when retried.
-    const upserts = (docs: { _id: string }[]) => docs.map(doc => ({ replaceOne: { filter: { _id: doc._id }, replacement: doc, upsert: true } }))
-    await settled(() => db.collection<{ _id: string }>('product_usage_receipts').bulkWrite(upserts(Array.from({ length: 50 }, (_, i) => ({ _id: `r${i}`, expiresAt: new Date(NOW) }))), { writeConcern: { w: 2 } }))
-    await settled(() => db.collection('product_usage_receipts').createIndex({ expiresAt: 1 }))
-    await settled(() => db.collection<{ _id: string }>('agent_message_tabs').bulkWrite(upserts([{ _id: 'g', tabId: 't', note: 'x'.repeat(100) } as { _id: string }]), { writeConcern: { w: 2 } }))
     for (;;) {
       const { members } = await db.admin().command({ replSetGetStatus: 1 }) as { members: { stateStr: string }[] }
       if (members.every(m => m.stateStr === 'PRIMARY' || m.stateStr === 'SECONDARY')) break
