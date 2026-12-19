@@ -18,7 +18,8 @@ enum AccountEngine {
   final String label, lab;
 
   /// Whether a switch of its agents is offered. Not for Codex yet: nobody has checked that it resumes a real conversation
-  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same.
+  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same, with
+  /// `Go back` where the lab refused it: that is the way out of one, not an offer.
   bool get switchesAgents => this == claude;
 
   /// The same of an agent of [engine], which may be one without accounts.
