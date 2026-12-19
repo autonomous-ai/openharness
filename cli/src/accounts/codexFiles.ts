@@ -1,6 +1,7 @@
 /**
  * The rollouts of one Codex conversation, each in the same place in both accounts' folders (copy.ts): its own, those it
- * begins in, and its subagents', which Codex and the agent's cards look up there.
+ * begins in, and its subagents', which Codex and the agent's cards look up there. One it begins in can be in another place
+ * there, archived: Codex finds it by its id.
  *
  * A fork goes on in a rollout of its own, and so does a conversation whose earlier prompt was edited, under the id it had:
  * the name then ends in the rollout's own id. The first line says in which rollout they begin and how far into it
@@ -41,15 +42,16 @@ interface Rollout { folder: string; path: string; thread: string; id: string; pa
 interface Said { base?: { id: string; upTo: number }; startedBy: string | null; started: Set<string> }
 
 /** The files of [sessionId], from the account folder [home] into [into], which is there. Rejects for what is not that
- *  conversation's rollout, for one it begins in that is gone, with `OTHER_COPY` when the other account has another rollout in
- *  the place of one of those, and when a folder can't be read or doesn't answer. Nothing is written then. */
+ *  conversation's rollout, for one it begins in that is gone, with `OTHER_COPY` when the other account goes on in another
+ *  rollout of it, or has one it begins in that can't be compared, and when a folder can't be read or doesn't answer. Nothing
+ *  is written then. */
 export async function codexFiles(home: string, into: string, transcriptPath: string, sessionId: string): Promise<SessionFiles> {
   const own = await rolloutAt(home, transcriptPath)
   if (own?.thread !== sessionId) throw failure('NOT_THE_SESSION')
   // One that is gone is not made again.
   await realOf(into)
   const ours = rolloutsOf(home), theirs = rolloutsOf(into)
-  const inBoth = async (rollout: Rollout): Promise<SessionFile> => ({ from: await placeOf(home, rollout), to: await placeOf(into, rollout) })
+  const inBoth = async (rollout: Rollout, there = rollout): Promise<SessionFile> => ({ from: await placeOf(home, rollout), to: await placeOf(into, there) })
   const left = new Map<string, number>()
   const leave = (why: string, count = 1): void => { left.set(why, (left.get(why) ?? 0) + count) }
   const read = async (rollout: Rollout, upTo?: number): Promise<Said | undefined> => {
@@ -71,11 +73,13 @@ export async function codexFiles(home: string, into: string, transcriptPath: str
     if (begins.size > PARENTS_MOST) throw failure('TOO_MANY_PARENTS')
     const parent = await ours.byId(its.base.id)
     if (!parent) throw failure('PARENT_MISSING')
-    if (isElsewhere(parent, await theirs.byId(parent.id))) throw failure('OTHER_COPY')
+    // Either account can have archived its own. Compressed in one alone, the two can't be compared.
+    const there = await theirs.byId(parent.id)
+    if (there && there.packed !== parent.packed) throw failure('OTHER_COPY')
     upTo = its.base.upTo
     // It counts the bytes of the lines, not of a compressed file: there, another than ours is another copy.
     // An earlier one of this conversation comes after it: alone there, it is the one Codex would go on in.
-    others.push({ ...await inBoth(parent), upTo: parent.packed ? Infinity : upTo, ...(parent.thread === sessionId && { after: true }) })
+    others.push({ ...await inBoth(parent, there), upTo: parent.packed ? Infinity : upTo, ...(parent.thread === sessionId && { after: true }) })
     begins.add(parent.id)
     rollout = parent
   }
