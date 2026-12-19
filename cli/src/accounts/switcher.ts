@@ -193,7 +193,7 @@ export function createSwitcher(deps: SwitchDeps): {
    *  itself, so it is at work, and is told to go on. */
   ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean; self?: boolean }):
     { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
-  /** False: there is none, or it is past that, as the agent is being closed. Also for an agent that has gone. */
+  /** Also to be called when the agent has gone. False: there is none, or it is past that, as the agent is being closed. */
   cancel(agentId: string): boolean
   dropAutomatic(): void
   /** The account a switch from [from] would take now, by the very choice `ask` makes. It queues and keeps nothing. Rejects
@@ -499,7 +499,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The lab doesn't take the conversation from this account. Where the agent can't be sent back, the row says the same. */
   async function labRefused(job: Job, way: Way, path: string): Promise<Over> {
     const { on, gone } = await sendBack(job, job.row, way, path)
-    return refused(job, on ? 'lab_refused' : gone ? 'stopped' : 'unsure')
+    return on || gone ? refused(job, on ? 'lab_refused' : 'stopped') : unknown(job)
   }
 
   /** Of a Codex agent that was switched, its first turn ended in an error, as it [was] shown then. One that is neither a limit
