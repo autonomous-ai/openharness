@@ -168,12 +168,12 @@ it('names the clone\'s measures', () => {
 })
 
 it('keeps a report naming the account switch\'s counters, before any CLI sends one', async () => {
-  // #5661: how each switch ended, by engine and by who asked, and a stop with every account at its limit. The backend
-  // deploys first: an older one drops these from a report.
+  // #5661: how each switch ended, by engine and by who asked, and a stop at a limit with another account offered, or
+  // with every account at its own. The backend deploys first: an older one drops these from a report.
   const names = [...['claude', 'codex'].flatMap(engine => ['tap', 'agent', 'auto'].flatMap(by =>
     ['done', 'went_back', 'refused', 'server_refused', 'no_account'].map(end => `account_switch_${engine}_${by}_${end}`))),
-    'account_all_limited_claude', 'account_all_limited_codex']
-  expect(names).toHaveLength(32)
+    'account_offered_claude', 'account_offered_codex', 'account_all_limited_claude', 'account_all_limited_codex']
+  expect(names).toHaveLength(34)
   expect(PRODUCT_USAGE_METRICS.filter(m => m.startsWith('account_'))).toEqual(names)
   const counters = Object.fromEntries(names.map(name => [name, 1]))
   expect(await ingestProductUsage('private-account', { ...report, counters }, now)).toEqual({ accepted: true })
