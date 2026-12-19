@@ -13,7 +13,8 @@ export const NEEDS_FILE = 'dial-needs.json'
 export const NEEDS_FILE_MAX_BYTES = 16 * 1024
 /** Past them the oldest by its first time goes: a pane question or dialog and a quota stop for each of 64 agents. */
 const NEEDS_KEPT = 128
-/** An entry older at the start is dropped: the file keeps the rows of the last days. */
+/** An entry older at the start is dropped: the file keeps the rows of the last days. So is one of a time still to come
+ *  (a clock set back), which would never grow older than this. */
 const KEPT_MS = 7 * 24 * 3_600_000
 /** How long an entry of the file waits for its row once this computer's agents are known (known). */
 const BACK_MS = 2 * 60_000
@@ -126,7 +127,7 @@ export class NeedsFile {
     const now = this.deps.clock()
     for (const row of rows) {
       if (!isEntry(row) || kept.has(row.key)) bad = true
-      else if (now - row.at <= KEPT_MS) kept.set(row.key, { key: row.key, digest: row.digest, at: row.at })
+      else if (row.at <= now && now - row.at <= KEPT_MS) kept.set(row.key, { key: row.key, digest: row.digest, at: row.at })
     }
     if (bad) this.deps.log('[device] needs · entry dropped · shape')
     for (const entry of newest(kept.values())) this.loaded.set(entry.key, entry)
