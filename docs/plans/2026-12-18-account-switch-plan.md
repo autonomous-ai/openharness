@@ -64,7 +64,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `two_panes` | `Open in another pane. Close that one first.` |
   | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
-  | `lab_refused` | `Claude Code can't continue this conversation on <B>`, back on A by then; `Codex can't continue this conversation on <B>`, with `Go back to <A>` |
+  | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `unsure` | `Switched to <B>. Check that it went on.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
@@ -759,8 +759,9 @@ export function createSwitcher(deps: SwitchDeps): {
   - the person's message held or sent since the stop (the new engine works, `queued`, or `askedSince`): `say` is not
     called;
   - `unsure`: never sent again;
-  - Claude's account dialog (`look().dialog === 'account'`) after the restart or the message: back to the old home,
-    `lab_refused`, message not sent twice, its end `server_refused`; Codex's first turn ending in an error that is no
+  - Claude's account dialog (`look().dialog === 'account'`) after the restart or the message: `lab_refused`, message not
+    sent twice, its end `server_refused`. The agent stays on B: the core restarts none that stands at a question, so the
+    person answers it, or goes back by the row; Codex's first turn ending in an error that is no
     usage stop and no `server_overloaded` (its code for a refused history has not been seen, so a network error counts
     too, which is safe): the same, with no restart by itself;
   - a copy that answers `failed`, and a refusal with no name of its own: `went_back`, nothing closed;
@@ -1027,7 +1028,10 @@ export function createChoices(deps: ChoiceDeps): {
     Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
   - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
     something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
-  - **The service starts again, or the core does:** `switcher.resume`, with the agents there are then.
+  - **The service starts again, or the core does:** `switcher.resume`, with the agents there are then. Until the core has
+    found an agent again it has it as stopped, so its switch waits for the word that it runs (`back`).
+  - **The limit menu:** the core keeps its question for about 3 s after it was closed. The door waits for that.
+  - **`accounts_remove`** answers `IN_USE` for an account that an agent is on its way to.
 - **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
 
 ### Task 2.17: The relay's seal
@@ -1690,7 +1694,7 @@ agent's ask is one more `by`.
   | A guest's harness | `<name> is not yours to switch.` | `NOT_YOURS`, 5 |
   | The caller, outside a pane | `You are not in a Harness pane. Name an agent: harness switch <name> --account <label>` | `NOT_IN_PANE`, 2 |
   | Came back | `<B> did not start. <name> is still on <A>, same conversation.` | `WENT_BACK`, 1 |
-  | The lab refused | `Claude Code can't continue this conversation on <B>. <name> is still on <A>.` | `LAB_REFUSED`, 1 |
+  | The lab refused | `Claude Code can't continue this conversation on <B>. Go back: harness switch <name> --account <A>` | `LAB_REFUSED`, 1 |
   | `busy`, `disk`, `other_copy` | `<name> did not switch:` and the pane's line of Global Constraints | the code in capitals, 1 |
   | Older Harness there | `Update Harness on <machine> to switch accounts.` | `UNSUPPORTED`, 1 |
   | To the caller, when its own switch did not happen | `Still on <A>: <B> is at its limit. Go on.` (or `did not start`, `is signed out`, `background commands would stop`) | |

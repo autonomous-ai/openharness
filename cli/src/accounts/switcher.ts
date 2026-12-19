@@ -10,12 +10,13 @@ import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import type { AgentView } from '../core/api.js'
 import { codexTaskBoundary } from '../engines/codex/normalizer.js'
+import { nativeFileKey } from '../engines/kit/nativePaths.js'
 import { errorKind } from '../lib/log.js'
 import { answered, leadsTo } from './answered.js'
 import { accountOf } from './choices.js'
 import { claudeFiles } from './claudeFiles.js'
 import { codexFiles } from './codexFiles.js'
-import { copySession, dropParts, type SessionFiles } from './copy.js'
+import { copySession, dropParts, orNothing, type SessionFiles } from './copy.js'
 import type { CoreDoor, Look, Restarted } from './coreDoor.js'
 import { linesFrom } from './files.js'
 import { blocked, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
@@ -105,6 +106,10 @@ interface Job {
   parked?: boolean
   /** Back to the account the agent came from, as its lab refused the conversation here: that one's limit doesn't count. */
   back: boolean
+  /** The account it was found to go to. */
+  to?: string
+  /** The core hasn't found its agent yet since it started: it is looked at again once the agent runs. */
+  away?: boolean
   /** The core was asked to restart it, or is about to be: from here on only its end says where the agent runs. */
   closing?: boolean
   /** It runs on the account it goes to, in its conversation. */
@@ -159,11 +164,18 @@ export function createSwitcher(deps: SwitchDeps): {
    *  end of the agent's turn. `self`: the agent asked for itself, so it is at work, and is told to go on. */
   ask(want: { row: AgentView; stop: Stop | null; to: Account | null; by: SwitchBy; mayEnd: boolean; named?: boolean; self?: boolean }):
     { state: 'waiting' | 'moving'; ended: Promise<SwitchEnd> } | { error: 'ALREADY' }
-  /** Also to be called when the agent has gone. False: there is none, or it is past that, as the agent is being closed. */
+  /** False: there is none, or it is past that, as the agent is being closed. */
   cancel(agentId: string): boolean
   dropAutomatic(): void
-  /** The person read what the switch for that stop came to. False: there is none, or it is under way. */
-  dismiss(agentId: string, stopId: string): boolean
+  /** The agent ended, or so it seems while the core starts again. What its row said goes, and a switch that nothing was closed
+   *  for, but not one that waits for it, as the person picked that by name. */
+  gone(agentId: string): void
+  /** The agent runs, or another thing of it changed: a switch that wasn't gone on with as the core didn't know it yet, is now. */
+  back(row: AgentView): void
+  /** The agents on their way to that account. */
+  goingTo(id: string): string[]
+  /** The person read what the switch for that stop, or for none, came to. False: there is none, or it is under way. */
+  dismiss(agentId: string, stopId?: string): boolean
   /** The account a switch from [from] would take now, by the very choice `ask` makes. It queues and keeps nothing. Rejects
    *  when the accounts can't be read. */
   next(engine: AccountEngine, from: Whose): Promise<ReturnType<typeof nextAccount>>
@@ -171,7 +183,7 @@ export function createSwitcher(deps: SwitchDeps): {
    *  the lab took the conversation. */
   turnEnded(row: AgentView, error: boolean): void
   /** Goes on with what was under way as the process ended, and with what was left open since: to be called each time the core
-   *  is back. [rows]: the agents there are. */
+   *  is back. [rows]: the agents there are. One that doesn't run may only not be found yet (`back`). */
   resume(rows: readonly AgentView[]): Promise<void>
   state(agentId: string): AccountState | null
 } {
@@ -179,6 +191,8 @@ export function createSwitcher(deps: SwitchDeps): {
   const jobs = new Map<string, Job>()
   const queue: Job[] = []
   const states = new Map<string, Shown>()
+  /** The agents whose switch is over, though its record may be on the disk yet, or for good when it can't be taken off. */
+  const over = new Set<string>()
   let running = false
   let timer: NodeJS.Timeout | undefined
 
@@ -204,6 +218,7 @@ export function createSwitcher(deps: SwitchDeps): {
       turns: 0, seen: 0, finish, ...more,
     }
     jobs.set(record.agentId, job)
+    over.delete(record.agentId)
     show(record, shown(job, what))
     return { job, ended }
   }
@@ -223,9 +238,9 @@ export function createSwitcher(deps: SwitchDeps): {
   }
 
   async function run(job: Job): Promise<void> {
-    const over = await outcome(job)
-    if (!over) return
-    if (over !== PARKED) return end(job, over)
+    const came = await outcome(job)
+    if (!came) return
+    if (came !== PARKED) return end(job, came)
     // A turn of its agent ended as it was looked at.
     if (job.turns !== job.seen) return enqueue(job)
     job.parked = true
@@ -252,8 +267,14 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     job.finish(end)
   }
-  const forget = (agentId: string): Promise<void> =>
-    store.endSwitch(agentId).catch((error: unknown) => { log(`[accounts] switch not ended · ${errorKind(error)}`) })
+  async function forget(agentId: string): Promise<void> {
+    over.add(agentId)
+    try {
+      await store.endSwitch(agentId)
+      // Another may have been asked for since.
+      over.delete(agentId)
+    } catch (error) { log(`[accounts] switch not ended · ${errorKind(error)}`) }
+  }
 
   /** The one timer of those that wait: it ends the first whose time is over. */
   function arm(): void {
@@ -272,7 +293,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** It is looked at again, in its place in the queue. */
   function wake(job: Job): void {
     if (!job.parked) return
-    job.parked = false
+    job.parked = job.away = false
     arm()
     enqueue(job)
   }
@@ -286,6 +307,14 @@ export function createSwitcher(deps: SwitchDeps): {
     job.parked = false
     arm()
     job.finish('refused')
+  }
+
+  /** Goes on with the switch of a [record] that an earlier process left, once its agent runs. */
+  function takeUp(record: SwitchRecord, row: AgentView): void {
+    const { agentId, step, named } = record
+    if (!row.active || over.has(agentId)) return
+    const closing = step === 'restarting' || step === 'saying'
+    enqueue(take(row, record, named && step === 'waiting' ? 'waiting' : 'moving', { left: true, closing }).job)
   }
 
   function cancel(agentId: string): boolean {
@@ -333,6 +362,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!from) throw refused(job, 'busy')
     const to = await destination(job, from)
     job.gone.signal.throwIfAborted()
+    job.to = to.id
     show(job.record, { ...shown(job, 'moving'), to: to.id })
     if (to.home !== null) await prepareSetup(to, defaultFolder(engine, launch), { dataDir: deps.dataDir, env: launch })
     const way = { from, to, launch }
@@ -354,6 +384,8 @@ export function createSwitcher(deps: SwitchDeps): {
       }
       // A whole turn may have come in between, and the files beside it are from before that.
       if (copied.bytes !== size) continue
+      // Another app may have taken it off meanwhile, which signs it out.
+      if (!store.list(engine).some(({ id }) => id === to.id)) throw refused(job, 'signed_out')
       await save(job, 'restarting', { creationId: randomUUID(), at: now() })
       job.closing = true
       const end = await restart(job, to, way, size)
@@ -456,29 +488,29 @@ export function createSwitcher(deps: SwitchDeps): {
     // The person closed it since.
     if (!row) return new Over('done', null)
     const place = row.transcriptPath && await leadsTo(row.transcriptPath)
-    if (path !== undefined && (row.sessionId !== job.row.sessionId || place !== path)) {
+    if (path !== undefined && (row.sessionId !== job.row.sessionId || !place || !await isSameFile(place, path))) {
       const back = await sendBack(job, row, way, path)
       if (!back.on && !back.gone) throw unknown(job)
       throw refused(job, back.on === way.from ? 'went_back' : back.on ? 'unsure' : 'stopped')
     }
     job.row = row
     const look = await door.look(row)
-    if (look.dialog === ACCOUNT_SCREEN) return labRefused(job, way, row.transcriptPath!)
     job.moved = true
     await save(job, 'saying')
     // A record has the id of its stop alone.
     const last = job.stop ?? (stop === null ? null : (await lastTurn(row))?.stop)
     if (last?.id === stop) await store.handle(last)
+    if (look.dialog === ACCOUNT_SCREEN) return refused(job, 'lab_refused')
     // As of the restart: a limit the new account met since then is a new one.
     if (by === 'tap') await store.pickFor(agentId, at)
-    return tell(job, look, () => labRefused(job, way, row.transcriptPath!))
+    return tell(job, look)
   }
 
   /** Only one that stood at its limit, or that asked for itself, is told to go on. */
   const isTold = ({ record: { stop, self } }: Job): boolean => stop !== null || self
 
   /** The agent is there: what the limit cut off goes on, once. The person's own message carries it on as well. */
-  async function tell(job: Job, look: Look, screen: () => Promise<Over>): Promise<Over> {
+  async function tell(job: Job, look: Look): Promise<Over> {
     const { record: { agentId, engine, inputId, stop, said: before, at }, row } = job
     const moved = new Over('done', shown(job, 'moved')), unsure = new Over('done', shown(job, 'moved', { why: 'unsure' }))
     if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
@@ -493,15 +525,10 @@ export function createSwitcher(deps: SwitchDeps): {
         log(`[accounts] agent not looked at · ${errorKind(error)}`)
         return null
       })
-      if (after?.dialog === ACCOUNT_SCREEN) return screen()
+      // The core restarts no agent that stands at a question, so it stays there until the person answers it.
+      if (after?.dialog === ACCOUNT_SCREEN) return refused(job, 'lab_refused')
     }
     return said === 'taken' ? moved : unsure
-  }
-
-  /** The lab doesn't take the conversation from this account. Where the agent can't be sent back, the row says the same. */
-  async function labRefused(job: Job, way: Way, path: string): Promise<Over> {
-    const { on, gone } = await sendBack(job, job.row, way, path)
-    return on || gone ? refused(job, on ? 'lab_refused' : 'stopped') : unknown(job)
   }
 
   /** Of a Codex agent that was switched, its first turn ended in an error, as it [was] shown then. One that is neither a limit
@@ -540,23 +567,34 @@ export function createSwitcher(deps: SwitchDeps): {
   const rowOf = async (agentId: string): Promise<AgentView | null> => (await live()).find((row) => row.agentId === agentId) ?? null
   /** Whether another agent has that conversation open. */
   const isOpenTwice = ({ agentId, sessionId }: AgentView, rows: readonly AgentView[]): boolean =>
-    rows.some((row) => row.agentId !== agentId && sessionId !== null && row.sessionId === sessionId)
+    rows.some((row) => row.active && row.agentId !== agentId && sessionId !== null && row.sessionId === sessionId)
 
-  /** Looks for the agent again. With another conversation by now, or with no engine, its switch is over and its choice too. */
+  /** Looks for the agent again. With another conversation by now, or with no engine, its switch is over and its choice too. One
+   *  picked by name waits for an agent that doesn't run: the core may have started again, and not have found it yet. */
   async function here(job: Job): Promise<void> {
-    const rows = await live(), row = rows.find(({ agentId }) => agentId === job.record.agentId)
+    const rows = await deps.rows(), row = rows.find(({ agentId }) => agentId === job.record.agentId)
     if (!row || row.sessionId !== job.row.sessionId) throw new Over('refused', null)
+    if (!row.active) {
+      if (!job.record.named) throw new Over('refused', null)
+      job.away = true
+      return park(job)
+    }
     if (isOpenTwice(row, rows)) throw refused(job, 'two_panes')
     job.row = row
+  }
+
+  async function park(job: Job): Promise<never> {
+    if (job.record.step !== 'waiting') await save(job, 'waiting', { at: job.asked })
+    throw PARKED
   }
 
   /** Waits until the agent is idle. Its unsent text is never thrown away, nor its background commands unless they may end. One
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
-    const { named, mayEnd } = job.record
-    await here(job)
-    const { row, turns, seen } = job
+    const { record: { named, mayEnd }, turns, seen } = job
     job.seen = turns
+    await here(job)
+    const { row } = job
     await door.closeLimitMenu(row)
     const look = named && turns === seen ? await door.look(row)
       // It stands at its limit, or its turn is over: it only has to come to rest.
@@ -564,8 +602,7 @@ export function createSwitcher(deps: SwitchDeps): {
     job.gone.signal.throwIfAborted()
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
-      if (job.record.step !== 'waiting') await save(job, 'waiting', { at: job.asked })
-      throw PARKED
+      return park(job)
     }
     if (state === 'draft') throw refused(job, 'draft')
     if (state !== 'idle') {
@@ -574,6 +611,13 @@ export function createSwitcher(deps: SwitchDeps): {
       throw refused(job, 'busy')
     }
     if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
+  }
+
+  /** Whether both lead to one file: the core says a place in the disk's own letters, an account's folder is as it was typed. */
+  async function isSameFile(a: string, b: string): Promise<boolean> {
+    if (a === b) return true
+    const [one, other] = await Promise.all([a, b].map((path) => orNothing(answered(path, () => stat(path, { bigint: true })))))
+    return !!one && !!other && nativeFileKey(one) === nativeFileKey(other)
   }
 
   /** How the agent's last turn ended, when that was at a limit. */
@@ -716,15 +760,26 @@ export function createSwitcher(deps: SwitchDeps): {
     },
     async resume(rows) {
       for (const record of store.switches(now())) {
-        const { agentId, step, named } = record, job = jobs.get(agentId), row = rows.find((each) => each.agentId === agentId)
-        const closing = step === 'restarting' || step === 'saying'
+        const { agentId } = record, job = jobs.get(agentId), row = rows.find((each) => each.agentId === agentId)
         // Its turn may have ended while the core was away.
         if (job) wake(job)
         else if (!row) await forget(agentId)
-        else enqueue(take(row, record, named && step === 'waiting' ? 'waiting' : 'moving', { left: true, closing }).job)
+        else takeUp(record, row)
       }
     },
+    back(row) {
+      const job = jobs.get(row.agentId), record = job ? undefined : store.switches(now()).find(({ agentId }) => agentId === row.agentId)
+      if (job?.away) wake(job)
+      if (record) takeUp(record, row)
+    },
     cancel,
+    gone(agentId) {
+      const job = jobs.get(agentId), was = states.get(agentId)
+      if (job) {
+        if (!job.record.named) cancel(agentId)
+      } else if (was) show({ agentId, by: was.by }, null)
+    },
+    goingTo: (id) => [...jobs.values()].filter(({ to, record }) => (to ?? record.to) === id).map(({ record }) => record.agentId),
     dropAutomatic() {
       for (const { record } of [...jobs.values()]) if (record.by === 'auto') cancel(record.agentId)
     },

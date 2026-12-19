@@ -107,9 +107,18 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       const state = switcher.state(agentId)
       // One that the lab refuses there is not offered again.
       if (state?.stop && (state.show === 'moved' || state.why === 'lab_refused')) choices.answered(agentId, state.stop)
+      // It was closed on the way, when its end passed for the switch's own.
+      if (!running.has(agentId) && !(state && isUnderWay(state))) choices.asked(agentId)
+      const found = copied.get(agentId), row = running.get(agentId)
+      if (found && state && !isUnderWay(state)) {
+        copied.delete(agentId)
+        if (row && state.why === 'went_back') void choices.stopped(found, row)
+      }
       if (state) switched.add(agentId)
       else switched.delete(agentId)
-      turns.follow([...switched])
+      // No more than so many are followed: those that wait need it, and then the last ones.
+      const waits = (id: string): number => switcher.state(id)?.show === 'waiting' ? 0 : 1
+      turns.follow([...switched].reverse().sort((a, b) => waits(a) - waits(b)))
       mark(agentId)
     },
     // Counted with the dials' part (3.2).
@@ -213,8 +222,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       await (fresh ??= freshen(failures).finally(() => { fresh = null }))
       failures.log()
     }
-    await choices.stopped(found, row)
+    // The old account's, in the copy that its switch made, or here again: that switch says which.
+    if (found.stop && switchOver(row.agentId, found.stop.id)) copied.set(row.agentId, found)
+    else await choices.stopped(found, row)
   }
+
+  /** The stops that wait for the end of a switch that an earlier process left. */
+  const copied = new Map<string, FoundStop>()
+  /** Whether that agent is being restarted on another account for that stop. */
+  const switchOver = (agentId: string, stopId: string): boolean => store.switches(now())
+    .some((each) => each.agentId === agentId && each.stop === stopId && ['restarting', 'saying'].includes(each.step))
 
   /** What is chosen by, made new once for all the agents that stop together. */
   let fresh: Promise<void> | null = null
@@ -258,11 +275,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       running.set(event.session.agentId, event.session)
       watch.row(event.session)
       mark(event.session.agentId)
+      switcher.back(event.session)
     } else if (event.kind === 'ended') {
       running.delete(event.agentId)
       marked.delete(event.agentId)
       watch.ended(event.agentId)
-      switcher.cancel(event.agentId)
+      copied.delete(event.agentId)
+      switcher.gone(event.agentId)
       // The switch itself ends its engine, and its choice is there again if it goes back.
       if (switcher.state(event.agentId)?.show !== 'moving') choices.asked(event.agentId)
     }
@@ -364,6 +383,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
+    // One on its way there isn't on it yet.
+    const agents = switcher.goingTo(id)
+    if (agents.length) return { error: 'IN_USE', agents }
     const answer = await folders.remove(id, await rows())
     // Added again, it is read again.
     if ('ok' in answer) {
@@ -379,7 +401,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   /** One tap on a row: go, wait, go back, or cancel; or an account picked by name for that agent. */
   async function switchAgent({ agentId, stop, action, to, mayEnd = false }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(agentId) || typeof mayEnd !== 'boolean') return INVALID
-    if (action === 'cancel') return switcher.cancel(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
+    if (action === 'cancel') return switcher.cancel(agentId) || switcher.dismiss(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
     if (isText(to) && stop === undefined && action === undefined) return pick(agentId, to, mayEnd)
     if (!isText(stop)) return INVALID
     if (action === 'wait') {
@@ -412,7 +434,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (row.guest) return { error: 'NOT_YOURS' }
     const { engine } = row
     // On a local, shared or API model it runs on no account.
-    if (!isEngine(engine) || row.grid) return { error: 'NO_ACCOUNTS' }
+    if (!isEngine(engine) || row.grid || row.gateway) return { error: 'NO_ACCOUNTS' }
     await store.look()
     const accounts = store.list(engine), account = accounts.find(({ id }) => id === to)
     if (!account) return { error: 'NOT_FOUND' }

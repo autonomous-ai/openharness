@@ -420,8 +420,9 @@ stops a smooth switch, so:
 - The session's owner stays the first account, in the transcript.
 - A Claude Code the person starts themselves, in any shell, still asks.
 - The variable may not cover an organization with limited data retention, whose refusal has its own words. Should the
-  screen or a refusal still show, at the launch or at the first message, the switch has failed: it goes back to the old
-  account and says why, and the message is not sent a second time.
+  screen or a refusal still show, at the launch or at the first message, the switch has failed: the row says why, with
+  `Go back to <A>`, and the message is not sent a second time. Harness can't go back by itself there: the core restarts
+  no agent that stands at a question.
 
 ### The person's own setup
 
