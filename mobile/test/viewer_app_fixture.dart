@@ -507,6 +507,7 @@ ViewerRig viewerApp({
   ProductMeasurement? productMeasurement,
   SharedWindowDial? sharedWindowDial,
   KeptScreenStore? keptScreenStore,
+  SystemNotices? systemNotices,
 }) {
   final session = AuthSession(storage: MemoryKeyValueStore());
   final viewer = FakeViewer(session);
@@ -522,7 +523,7 @@ ViewerRig viewerApp({
     peerLinks: links,
     viewer: viewer,
     paneLayoutStore: storage == null ? null : PaneLayoutStore(storage: storage),
-    systemNotices: SilentSystemNotices(),
+    systemNotices: systemNotices ?? SilentSystemNotices(),
     machineCache:
         machineCache ??
         (storage == null ? null : MachineCache(store: MemorySnapshotStore())),
