@@ -183,6 +183,7 @@ export class NoticePosts {
       .then((answer) => {
         if (typeof answer === 'string') lost ||= !REFUSALS.has(answer)
         else if (answer.dial) applied = true
+        else this.deps.noDial(machineId)
         if (rows.length === 0) log(`all · ${typeof answer === 'string' ? answer : answer.dial ? 'taken' : 'no dial'}`)
         const late: string[] = []
         rows.forEach(({ id, kind }, k) => {
