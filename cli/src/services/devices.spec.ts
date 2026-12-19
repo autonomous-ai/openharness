@@ -33586,6 +33586,16 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     expect(remote).toEqual(local)
   })
 
+  /** How B hears that A has a dial: A's sync as it comes, or, that sync lost, the next read of the list. */
+  const HEARS = [['by its sync', false], ['by the list, its sync lost', true]] as const
+  const heardOf = async (p: Pair, lost: boolean): Promise<Dial[]> => {
+    if (lost) p.a.way = async () => LOST
+    const dials = await p.plug(p.a, [PRO, ROUND])
+    await settle()
+    if (lost) await p.listed(A)
+    return dials
+  }
+
   // Its hook says what its permission prompt asks, on any computer and with no dial there (cable/hosts/observed.ts).
   describe('an outside agent\'s wait', () => {
     const hook = (side: Side, event: 'turn-start' | 'turn-stop', n = 1) => side.started.port.observed({
@@ -33635,6 +33645,19 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       const after = [[['pane', false], ['wait', true]], 1]
       expect(kinds(local)).toEqual([[under, under], [after, after]])
       expect(kinds(remote)).toEqual(kinds(local))
+    })
+
+    // Its hook told it with no dial and no lane, so it is as old as its prompt.
+    it.each(HEARS)('one asked before the lane is held is quiet, its next prompt too: A\'s dial heard of %s', async (_, lost) => {
+      const p = await pair({ dials: [], listed: [] })
+      hook(p.b, 'turn-start')
+      asks(p.b)
+      await settle()
+      const dials = await heardOf(p, lost)
+      for (const dial of dials) expect([waits(dial), ringsOn(dial)]).toEqual([[['wait', 'npm test', false]], 0])
+      asks(p.b, 'git push')
+      await settle()
+      for (const dial of dials) expect([waits(dial), ringsOn(dial)]).toEqual([[['wait', 'git push', false]], 0])
     })
 
     it('names the place and the computer its agent is in', async () => {
@@ -34582,14 +34605,12 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
-  it('a row made once the lane is held rings once on each dial, where its agent is, and one made before it is quiet', async () => {
+  it.each(HEARS)('a row made once the lane is held rings once on each dial, where its agent is, and one made before it is quiet: A\'s dial heard of %s', async (_, lost) => {
     const p = await pair({ dials: [], listed: [] })
     stopTurn(p.b)
     await settle()
     expect(p.b.asked).toEqual([])
-    // B hears of A's dial by its sync.
-    const dials = await p.plug(p.a, [PRO, ROUND])
-    await settle()
+    const dials = await heardOf(p, lost)
     expect(p.b.fleet.calls.filter(([name]) => name === 'laneForSend').at(-1)).toEqual(['laneForSend', [true]])
     const [before] = rowsOn(dials[0])
     expect(before).toMatchObject({ kind: 'pane', text: STOPPED_LINE, where: expect.stringMatching(/ · Studio$/) })
