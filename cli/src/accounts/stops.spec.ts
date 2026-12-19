@@ -61,6 +61,8 @@ const codexStop = (message: string, limits: Json | null, info: string | null = '
   edited(edited(CODEX, counts, (row) => { row.payload.rate_limits = limits }), ends, (row) => {
     row.payload.error = { message, ...(info === null ? {} : { codex_error_info: info }) }
   })
+/** The same turn, run on [model]. */
+const ranOn = (model: string, lines: string[]): string[] => edited(lines, (row) => row.type === 'turn_context', (row) => { row.payload.model = model })
 const spent = (minutes: number, resetsAt: number): Json => ({ used_percent: 100, window_minutes: minutes, resets_at: resetsAt / 1000 })
 const room = (minutes: number): Json => ({ used_percent: 40, window_minutes: minutes, resets_at: CODEX_AT / 1000 + 400_000 })
 /** A time as Codex writes it, in this computer's own zone: `Dec 18th, 2026 1:36 PM`. */
@@ -284,7 +286,7 @@ describe('Codex\'s stop', () => {
   it('a model\'s own limit is that model\'s', () => {
     const resetsAt = CODEX_AT + 2 * HOUR + 889
     const words = 'You’ve hit your usage limit for GPT-5.3-Codex-Spark. Switch to another model now, or try again later.'
-    expect(codex(codexStop(words, { limit_name: 'GPT-5.3-Codex-Spark', primary: spent(300, resetsAt), secondary: room(10_080) }))).toMatchObject({
+    expect(codex(ranOn('gpt-5.3-codex-spark', codexStop(words, { limit_name: 'GPT-5.3-Codex-Spark', primary: spent(300, resetsAt), secondary: room(10_080) })))).toMatchObject({
       quota: { kind: 'model', limit: 'GPT-5.3-Codex-Spark', resets: resetsAt },
       stop: { window: 'model', model: 'GPT-5.3-Codex-Spark', resetsAt },
     })
@@ -297,14 +299,15 @@ describe('Codex\'s stop', () => {
     const long = 'x'.repeat(65)
 
     it('in words nobody has seen, it is the one named beside the windows', () => {
-      expect(codex(codexStop('New words.', limits('gpt-5.2-codex-sonic')))).toMatchObject({
+      const sonic = (lines: string[]): FoundStop | null => codex(ranOn('gpt-5.2-codex-sonic', lines))
+      expect(sonic(codexStop('New words.', limits('gpt-5.2-codex-sonic')))).toMatchObject({
         quota: { kind: 'model', limit: 'gpt-5.2-codex-sonic', resets: resetsAt }, stop: { window: 'model', model: 'gpt-5.2-codex-sonic', resetsAt },
       })
-      expect(codex(codexStop(`${HIT} Try again later.`, limits(' gpt-5.2-codex-sonic ')))?.stop).toMatchObject({ window: 'model', model: 'gpt-5.2-codex-sonic' })
+      expect(sonic(codexStop(`${HIT} Try again later.`, limits(' gpt-5.2-codex-sonic ')))?.stop).toMatchObject({ window: 'model', model: 'gpt-5.2-codex-sonic' })
     })
 
     it('under a name the dial can\'t show, it is that model\'s, and the quota is a plain one', () => {
-      expect(codex(codexStop(named('GPT-5.3 Codex (Spark)'), limits('GPT-5.3 Codex (Spark)')))).toMatchObject({
+      expect(codex(ranOn('gpt-5.3-codex-spark', codexStop(named('GPT-5.3 Codex (Spark)'), limits('GPT-5.3 Codex (Spark)'))))).toMatchObject({
         quota: { kind: 'usage', resets: resetsAt }, stop: { window: 'model', model: 'GPT-5.3 Codex (Spark)', resetsAt },
       })
     })
@@ -312,7 +315,25 @@ describe('Codex\'s stop', () => {
     it('under a name that isn\'t given there, or can\'t be kept, it is no stop', () => {
       for (const [words, name] of [[named('GPT-5.3 Codex (Spark)'), null], [named(long), undefined], [named(long), long], ['New words.', long], ['New words.', 'a\nb'],
         [named('GPT-5.3 Codex (Spark)'), 'codex']] as const) {
-        expect(codex(codexStop(words, limits(name)))).toMatchObject({ quota: { kind: 'usage', resets: resetsAt }, stop: null })
+        expect(codex(ranOn(name ?? 'gpt-5.3-codex-spark', codexStop(words, limits(name))))).toMatchObject({ quota: { kind: 'usage', resets: resetsAt }, stop: null })
+      }
+    })
+
+    // It may be the account's own under a word nobody has seen: no window is guessed, and no model that nobody runs.
+    it.each(['ChatGPT', 'premium', 'GPT-5.3-Codex-Spark', '!'])('under %j, which isn\'t the model the turn ran, or that isn\'t known, it is no stop', (name) => {
+      const unknown = (lines: string[]): string[] => lines.filter((line) => !line.includes('"turn_context"'))
+      for (const words of ['New words.', `${HIT} Try again later.`, named(name)]) {
+        for (const lines of [codexStop(words, limits(name)), unknown(codexStop(words, limits(name)))]) {
+          expect(codex(lines)).toMatchObject({ quota: { kind: 'usage', resets: resetsAt }, stop: null })
+        }
+      }
+    })
+
+    it('nor is the account\'s a model\'s, where the windows beside it are another model\'s with room left', () => {
+      const other = { limit_name: 'GPT-5.3-Codex-Spark', primary: { ...room(300), used_percent: 3 }, secondary: room(10_080) }
+      for (const model of ['gpt-6-sol', 'gpt-5.3-codex-spark']) {
+        expect(codex(ranOn(model, codexStop(`${HIT} Try again later.`, other)))).toMatchObject({ quota: { kind: 'usage' }, stop: { window: 'five_hour', model: null } })
+        expect(codex(ranOn(model, codexStop('New words.', other)))).toMatchObject({ quota: { kind: 'usage' }, stop: null })
       }
     })
 
