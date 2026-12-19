@@ -38,7 +38,7 @@ Full key list, in the order the Pro sends it:
 | `settings` | object | existing: brightness, character, face, voiceLang, muted, quiet, straightTitle, focusFace, scrollReversed, round |
 | `needs` | `"v1"` | capability |
 | `needsPick` | `"v1"` | capability, beside `needs`: the dial picks a row of Claude Code's usage-limit menu (#5326, section 2) |
-| `needsAge` | `"v1"` | capability, beside `needs`: the dial draws a row's age past a day (#5735, section 2) |
+| `needsAge` | `"v1"` | capability, beside `needs`: a row's `ageS` may pass a day (below); the Pro shows how long ago each row asked (#5735, section 2); the Max takes the longer ages and shows none |
 | `clock` | `"v1"` | capability: the Pro, for Pets' holiday look (#5141); the round dial since #5142, which takes only the date, for its seasonal look; the Max takes it and ignores it |
 | `wake` | `"v1"` | capability: the Pro lights a dark glass quietly (#5553); the Max takes it and ignores it |
 | `glass` | `"v1"` | capability: the Pro takes `sleep`, and goes dark only after the computer's `sleep`, the button's hold or the locked minute (#5553); the Max takes it and ignores it |
@@ -110,7 +110,7 @@ only once its welcome lists `needs`. A Pro that says it gets at most 15 names in
 | `.name`, `.machine` | string | 39 B | |
 | `.engine` | string | 11 B | |
 | `.text` | string | 1..239 B | a card's own line, never with `(1/m)` |
-| `.ageS` | int | 0..86400, or 0..8553600 to a dial that says `needsAge` | at the send, from when the row was first seen. Across a restart of the daemon a card keeps its first time by its own file, and a pane question or dialog (by its request) and a quota stop (by its line) keep theirs when told again within 2 minutes of the first dial's attach (#5735). A wait and a stopped turn read as new after a restart, as does any row open past 7 days |
+| `.ageS` | int | 0..86400, or 0..8553600 to a dial that says `needsAge` | at the send, from when the row was first seen. Across a restart of the daemon a card keeps its first time by its own file, and a pane question or dialog (by its request) and a quota stop (by its line) keep theirs when told again within 2 minutes of the first dial's attach (#5735). A wait and a stopped turn read as new after a restart, as does any row open past 7 days. A dial drops a row past its limit whole. The Pro keeps the age a row's id first came with and counts on from there on its own clock |
 | `.kind` | `"card"`, `"wait"`, `"pane"` | | |
 | `.act` | `""`, `"v"`, `"vc"`, `"m"` | | `v`: Voice answers it; `c`: Clarify too (below); `m`: Claude Code's usage-limit menu, a pane row whose `opts` are picked, then sent (`needs.pick`, below). The dial ignores a letter it does not know. `""` on a wait, a pane question, a proceeding card, a card in a Harness pane, one with no session, and where no route takes words. A quota stop has `v` where its agent's route takes a card's words, never `c` |
 | `.opts` | array or absent | 3 | on an `m` row alone, which only a dial that says `needsPick: "v1"` is sent: `[{key, label}]`, `key` `"stop"`, `"wait"` or `"upgrade"`, `label` at most 41 B (`Stop and wait`, `Wait, then continue at Dec 17 12:50 PM`, `Upgrade`). A dial that does not know it ignores it |
