@@ -42,7 +42,8 @@ core. The core already reports each refused attempt to the mailbox with its reas
   wait.
 - The message is handed over before the wait. A repeat is sent as a new message: one someone means must go. The
   CLI's own wait (30 s, as the core's for the service) stays above `send`'s worst (names 8 s, hand-over 10 s, wait
-  3 s), and a send it gives up on says `The daemon did not answer in time. The message may have been sent: run
+  3 s). The wait never takes a send past 25 s from when the service heard it (the CLI's 30 s less a 5 s margin): one
+  whose earlier steps used that answers at once. A send the CLI gives up on says `The daemon did not answer in time. The message may have been sent: run
   harness send to see.`
 - The CLI's line is unchanged in form (`state · reason`); `--json` carries the code.
 - A new code, `PANE_NOT_READY`, for a pane that does not read as ready while the agent's turn is known to be closed:

@@ -6,10 +6,9 @@ import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
-import { SEND_TIMEOUT_MS } from './command.js'
 import { PaneInbox } from './inbox.js'
 import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS, TURN_FRESH_MS } from './mailbox.js'
-import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
+import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, SEND_TIMEOUT_MS, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
 import { HELD_OUTSIDE_MS, SEND_ANSWER_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
@@ -2657,6 +2656,33 @@ describe('the sender is told why its message waits (#5747)', () => {
     // 9 s to spare. Not counted here: the tab list read before it when it is over 2 s old, which the gateway bounds at
     // 20 s (lib/controlPlane.ts PROXY_BACKEND_TIMEOUT_MS) and which, at its worst too, takes a send past the command's wait.
     expect(worst).toBeLessThan(SEND_TIMEOUT_MS)
+  })
+
+  it('waits only what is left of the send\'s budget: none once its earlier steps used it (#5747)', async () => {
+    // A slow tab list read, name ask or hand-over: the wait must not take the answer past the command's own wait.
+    let took = 0
+    const deliver: Rpc = async (_target, payload) => {
+      if (payload.action === 'who') return { agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }
+      if (payload.action !== 'deliver') return { statuses: [] }
+      tick(took)
+      return { statuses: [{ messageId: (payload.message as { id: string }).id, agentId: 'phone', state: 'queued' }] }
+    }
+    const t = waiting({ rpc: deliver })
+    const tick = t.tick
+    // 26 s in: past the budget, answered at once, though no recipient said a word.
+    took = 26_000
+    const first = send(t, 'api,phone')
+    expect(await answered(first)).toBe(true)
+    expect((await first).recipients).toEqual([{ name: 'api-api', state: 'queued' }, { name: 'phone-phon', state: 'queued' }])
+    // 24 s in: what is left of the budget, 1 s, not SEND_ANSWER_MS.
+    took = 24_000
+    const pending = send(t, 'api,phone', 'and now?')
+    expect(await answered(pending)).toBe(false)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(await answered(pending)).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(await answered(pending)).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('answers news at once: it has its reason', async () => {

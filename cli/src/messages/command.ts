@@ -21,7 +21,7 @@ import { HARNESS_OWNER_OPTION } from '../lib/harnessSessionLabel.js'
 import { hostReadFile, type HostRead } from '../lib/windows/hostReadFile.js'
 import { installedPtyHost } from '../lib/windows/installedHost.js'
 import { cleanFileName } from './fileName.js'
-import { CHUNK_BYTES, chunkCount, LIMITS, MessageError } from './model.js'
+import { CHUNK_BYTES, chunkCount, LIMITS, MessageError, SEND_TIMEOUT_MS } from './model.js'
 import { DELIVERY_CODES, MESSAGE_LINES } from './messageLines.js'
 import { knownCode, lineOf, SHOWN_LONG_MAX, shownPart } from '../lib/knownLine.js'
 import type { KeysCode } from './keys.js'
@@ -441,10 +441,6 @@ export async function paneCommand<A extends { json: boolean }>(argv: readonly st
     return 1
   }
 }
-
-/** How long `harness send` waits for each answer of its daemon, and for its line to open: the core waits as long for
- *  the service (core/serviceLinks.ts). Past `send`'s own worst, names, hand-over and first words (service.spec.ts). */
-export const SEND_TIMEOUT_MS = 30_000
 
 /**
  * A message's `send` request: its own timeout (rpc.ts `UNCONFIRMED`) says the message may have gone, as the service hands
