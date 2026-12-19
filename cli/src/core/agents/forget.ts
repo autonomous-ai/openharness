@@ -48,8 +48,8 @@ export interface ForgetDeps {
   stopHeartbeat: (sessionId: string) => void
   /** The gate that holds an agent's input while it restarts or moves: what waits there goes back to who sent it. */
   refuseHeld?: (agentId: string) => Promise<void>
-  input: Pick<SessionInputController, 'forget'>
-  deviceInput: Pick<AutonomousDeviceInput, 'forget'>
+  input: Pick<SessionInputController, 'forget' | 'rebound'>
+  deviceInput: Pick<AutonomousDeviceInput, 'forget' | 'rebound'>
   /** The agent no longer runs here: its DSH viewer and its browser let go (core/main.ts `agentEnded`). */
   ended: (agentId: string) => void
   mirror: Pick<TurnRecaps, 'forget'>
@@ -60,6 +60,8 @@ export interface ForgetDeps {
 export interface ForgetOptions {
   force?: boolean
   keepAgent?: boolean
+  /** The agent is in another conversation in the same pane (`/clear`): its messages being typed, and waiting, go on there. */
+  keepInput?: boolean
   /** Removed and archived, but no client is told it was deleted: the caller announces it as saved, so the windows keep
    *  their views of it and Open it there (an agent whose terminal server ended, core/agents/discovery.ts). */
   keepViews?: boolean
@@ -141,8 +143,9 @@ export function createForgetSession({
     }
     // First: forgotten, what was sent is dropped, and the gate has no one left to tell.
     if (!opts.keepAgent) await refuseHeld?.(announceId)
-    input.forget(announceId)
-    deviceInput.forget(announceId)
+    const letGo = opts.keepInput ? 'rebound' : 'forget'
+    input[letGo](announceId)
+    deviceInput[letGo](announceId)
     if (!opts.keepAgent) { ended(announceId); onRemoved?.(announceId); prompts.delete(announceId) }
     if (opts.keepAgent || opts.keepViews) return
     clients.send({ type: 'agent_deleted', payload: { agentId: announceId, retained: !!doomed } }) // web tab
