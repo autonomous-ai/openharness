@@ -4,12 +4,12 @@
  * and conversation on the other account; and each way a switch ends without that, with nothing closed or lost. Every account
  * is made up.
  */
-import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFailed } from 'vitest'
 import { sid } from '../src/lib/log.js'
 import { AccountAgent, AccountsDaemon, GO_ON, losesConversations, refuses, type Json, type TestAccount } from './harness/accounts.js'
-import { until } from './harness/daemon.js'
+import { IsolatedDaemon, until } from './harness/daemon.js'
 import { copyNow, holdPaste, holdStart, refuseResumes, type HomeEngine } from './harness/movedHomes.js'
 
 const ACCOUNT_SCREEN = 'This session belongs to another account'
@@ -114,6 +114,21 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect(await agent.switched(stop)).toMatchObject({ show: 'moved', to: b.id })
     await runsOn(agent, b, before)
     expect([agent.said(b, 'not sent yet'), agent.said(b, GO_ON)]).toEqual([0, 1])
+  })
+
+  it('its conversation resumed by hand in a second pane: not switched while both have it open, and then it is', async () => {
+    const { a, b, agent } = await pair(engine), second = await AccountAgent.typed(on!, a, agent)
+    // The newest one has the conversation, so the row of the first says nothing of it, though its engine goes on.
+    expect([second.sessionId, (await agent.row()).sessionId || null]).toEqual([agent.sessionId, null])
+    const before = await second.row(), running = second.engines()
+    expect(running).toHaveLength(2)
+    const { stop } = await second.limit('five_hour')
+    expect(await second.switched(stop)).toEqual({ show: 'refused', why: 'two_panes', stop, from: a.id })
+    await untouched(second, b, running)
+    const closed = await on!.client.request('agent_delete', { agentId: agent.id }, 60_000)
+    expect(closed.error).toBeUndefined()
+    expect(await second.switched(stop)).toMatchObject({ show: 'moved', to: b.id })
+    await runsOn(second, b, before)
   })
 
   it('a message on its way into the pane as the tap comes: it is kept, once, and no other is sent on top of it', async () => {
@@ -396,16 +411,21 @@ describe('claude: an agent goes on under another account', () => {
     expect(agent.said(b, GO_ON)).toBe(1)
   })
 
-  it('with a background command running: its line asks first, and it ends once that may be', async () => {
+  it('with a background command running: its line asks first, and those it counted end once that may be', async () => {
     const { a, b, agent } = await pair('claude'), before = await agent.row(), running = agent.engines(), release = join(on!.d.root, `${agent.id}.release`)
+    const command = (name: string): string => `!background echo $$ > "${release}.${name}"; while [ ! -e "${release}" ]; do sleep 0.2; done`
+    const pidOf = (name: string): Promise<number> => until(`the ${name} command`, () => existsSync(`${release}.${name}`) && Number(readFileSync(`${release}.${name}`, 'utf8')))
     try {
-      await agent.turn(`!background while [ ! -e "${release}" ]; do sleep 0.2; done`)
+      await agent.turn(command('first'))
+      const first = await pidOf('first')
       const choice = await agent.limit('five_hour'), { stop } = choice
       expect(choice).toMatchObject({ show: 'choice', commands: 1 })
       expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'commands', commands: 1, stop, from: a.id })
       await untouched(agent, b, running)
-      expect(await agent.switched(stop, { mayEnd: true })).toMatchObject({ show: 'moved', to: b.id })
+      expect(IsolatedDaemon.alive(first)).toBe(true)
+      expect(await agent.switched(stop, { mayEnd: 1 })).toMatchObject({ show: 'moved', to: b.id })
       await runsOn(agent, b, before)
+      expect(IsolatedDaemon.alive(first)).toBe(false)
       expect(agent.said(b, GO_ON)).toBe(1)
     } finally { writeFileSync(release, '') }
   })

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
-import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -190,6 +190,21 @@ describe('owning-machine token cache', () => {
     now += 30_000
     await appendFile(target.transcriptPath!, claude('three'))
     expect((await read())?.totalTokens).toBe(630)
+  })
+
+  it('counts a line written while the file is looked at, with nothing written after it', async () => {
+    await writeFile(target.transcriptPath!, claude('one'))
+    const handle = await open(target.transcriptPath!), files = Object.getPrototypeOf(handle) as typeof handle, look = files.stat
+    await handle.close()
+    let looks = 0
+    const spy = vi.spyOn(files, 'stat').mockImplementation(async function (this: typeof handle, ...args: Parameters<typeof look>) {
+      const seen = await look.apply(this, args)
+      if (++looks === 1) appendFileSync(target.transcriptPath!, claude('two'))
+      return seen
+    } as typeof look)
+    try { await read() } finally { spy.mockRestore() }
+    expect(looks).toBeGreaterThan(1)
+    expect((await read())?.totalTokens).toBe(420)
   })
 
   it('waits for a complete JSONL record without double counting its prefix', async () => {
@@ -603,6 +618,49 @@ describe('a conversation that moves to another home', () => {
     await leaveEarlier(onA)
     await copyFile(onA.transcriptPath!, onB.transcriptPath!)
     expect((await readOnce(onB)).usage?.totalTokens).toBe(250)
+  })
+
+  describe('while it is followed', () => {
+    const first = claude('one') + claude('two') + claude('three'), next = claude('four')
+    /** What the cache counted of the conversation once it is in the other home, where [there] is its transcript, and in how many bytes. */
+    const afterMove = async (there: string, between: (a: Row, b: Row) => Promise<void> = async () => {}) => {
+      const onA = row('claude', 'a'), onB = row('claude', 'b')
+      let bytes = 0
+      const cache = new AgentTokenUsageCache(cacheDir, { onRead: n => { bytes += n } })
+      try {
+        await writeFile(onA.transcriptPath!, first)
+        expect((await cache.read(onA))?.totalTokens).toBe(630)
+        await writeFile(onB.transcriptPath!, there)
+        await between(onA, onB)
+        bytes = 0
+        return { total: (await cache.read(onB))?.totalTokens, bytes }
+      } finally { cache.dispose() }
+    }
+
+    it('counts only what came after the copy', async () => {
+      const { total, bytes } = await afterMove(first + next)
+      expect(total).toBe(840)
+      expect(bytes).toBeLessThan(first.length)
+    })
+
+    it('counts a copy that differs anywhere from the start, though it ends alike', async () => {
+      const { total, bytes } = await afterMove(first.replace('"input_tokens":100', '"input_tokens":900') + next)
+      expect(total).toBe(1_640)
+      expect(bytes).toBeGreaterThan(first.length)
+    })
+
+    it('counts the copy from the start when the file it was counted from is gone', async () => {
+      const { total, bytes } = await afterMove(first + next, (a) => rm(a.transcriptPath!))
+      expect(total).toBe(840)
+      expect(bytes).toBeGreaterThan(first.length)
+    })
+
+    it('counts the copy from the start when that file was written over before it was copied', async () => {
+      const other = claude('1', 300) + claude('2', 300) + claude('3', 300) + claude('4', 300)
+      // In place: it is the same file by its id, and both begin alike.
+      const { total } = await afterMove(other, (a) => writeFile(a.transcriptPath!, other))
+      expect(total).toBe(1_640)
+    })
   })
 
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('still shows what an earlier release counted when nothing can be saved', async () => {

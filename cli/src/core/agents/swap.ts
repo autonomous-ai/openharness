@@ -6,6 +6,7 @@
  * Moved verbatim out of `runForeground` (the core boundary, step 11: docs/design/2026-10-03-harnessd.md).
  */
 import { checkPidRuntime, terminateDeletedAgent } from '../../lib/deleteAgentFallback.js'
+import { engineDescendants, treeSurvivors } from '../../lib/processTree.js'
 import { buildEngineCommandArgv, buildEngineLaunchArgv, engineLaunchEnv } from '../../lib/engineLaunch.js'
 import { engineBin } from '../../lib/engineBin.js'
 import type { ClearBackgroundJob } from '../../engines/facets/backgroundJob.js'
@@ -78,6 +79,9 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
       stopping: () => void
       /** Told of each signal that went out to the old engine: it can leave at any moment from then on. */
       signalled: () => void
+      /** Its background commands may end: what the old engine started ends with it, as at a Close. An engine that is killed,
+       *  or that leaves them, would otherwise have them run on beside the new one. */
+      endTree?: boolean
     },
   ): RestartAgentDeps => {
     const target = { ...session, processIdentity: session.processIdentity && { ...session.processIdentity } }
@@ -138,6 +142,7 @@ export function createPaneSwap({ byAgent, prepareSessionResume, keepAbandonedCon
           sleep: (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.() }),
           log: (message) => console.log(message),
           current: ownsOriginal,
+          ...(into?.endTree ? { descendants: () => engineDescendants(stopped.processIdentity!), survivors: treeSurvivors } : {}),
         }, checkAfterMs)
       },
       respawn: async (argv) => {
