@@ -968,24 +968,28 @@ class MergeTests(unittest.TestCase):
                                                     overlapping_components=0, clear=True))
         self.assertIn("**clear**", (self.output / "merge.md").read_text())
 
-    def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
-        main = "d" * 40
+    def run_clear_command(self, shell, main, live, merged):
+        """Runs the clear command for main in the shell, with a fake gh that finds main at live."""
         command = merger.clear_answer("owner/repo", 5, self.head, main).partition("else run the helper again: ")[2]
         fake = Path(self.tmp.name) / "bin"
-        fake.mkdir()
+        fake.mkdir(exist_ok=True)
         # gh api prints main's sha, or fails when FAKE_MAIN is empty; gh pr merge records its arguments.
         (fake / "gh").write_text('#!/bin/sh\nif [ "$1" = api ]; then [ -n "$FAKE_MAIN" ] || exit 1; echo "$FAKE_MAIN"; '
                                  'else echo "$@" >"$MERGED"; fi\n')
         (fake / "gh").chmod(0o755)
+        return subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
+                              env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
+                                       FAKE_MAIN=live, MERGED=str(merged)))
+
+    def test_the_clear_command_checks_main_just_before_it_merges_and_says_why_it_stops(self):
+        main = "d" * 40
         shells = [shell for shell in ["bash", "zsh"] if shutil.which(shell)]
         self.assertIn("bash", shells)
         for shell in shells:
             for name, live in [("at the sha", main), ("moved", "e" * 40), ("unreadable", "")]:
                 with self.subTest(shell=shell, main=name):
                     merged = Path(self.tmp.name) / f"merged-{shell}-{name}"
-                    done = subprocess.run([shell, "-c", command], capture_output=True, text=True, timeout=30,
-                                          env=dict(os.environ, PATH=f"{fake}{os.pathsep}{os.environ['PATH']}",
-                                                   FAKE_MAIN=live, MERGED=str(merged)))
+                    done = self.run_clear_command(shell, main, live, merged)
                     if live == main:
                         self.assertEqual((done.returncode, done.stderr), (0, ""))
                         # No --admin: GitHub enforces main's rules, review threads resolved among them, at the merge.
@@ -995,6 +999,32 @@ class MergeTests(unittest.TestCase):
                         self.assertNotEqual(done.returncode, 0)
                         self.assertEqual(done.stderr, f"main is no longer at {main}: run the helper again\n")
                         self.assertFalse(merged.exists())
+
+    def test_the_clear_command_meets_the_fake_gh_whatever_the_persons_start_up_files_put_first_on_path(self):
+        # zsh -c reads .zshenv in ZDOTDIR, or in HOME without one; bash -c reads the file BASH_ENV names.
+        main = "d" * 40
+        home, startup, other = (Path(self.tmp.name) / name for name in ["home", "startup", "other-bin"])
+        for folder in [home, startup, other]:
+            folder.mkdir()
+        ran = other / "ran"
+        (other / "gh").write_text(f'#!/bin/sh\necho "$@" >>"{ran}"\nexit 1\n')
+        (other / "gh").chmod(0o755)
+        (startup / ".zshenv").write_text(f'export PATH="{other}:$PATH"\n')
+        for shell, name, value in [("zsh", "HOME", startup), ("zsh", "ZDOTDIR", startup),
+                                   ("bash", "BASH_ENV", startup / ".zshenv")]:
+            if not shutil.which(shell):
+                continue
+            # HOME is never the person's own here: a case that fails must not reach the real gh.
+            with self.subTest(shell=shell, found_by=name), mock.patch.dict(os.environ, HOME=str(home)):
+                for other_name in ["ZDOTDIR", "BASH_ENV"]:
+                    os.environ.pop(other_name, None)
+                os.environ[name] = str(value)
+                ran.unlink(missing_ok=True)
+                merged = Path(self.tmp.name) / f"merged-{name}"
+                done = self.run_clear_command(shell, main, main, merged)
+                self.assertFalse(ran.exists(), "the gh of the person's start-up file ran")
+                self.assertEqual((done.returncode, done.stderr), (0, ""))
+                self.assertTrue(merged.exists())
 
     def test_a_moved_main_gets_no_clear_unless_github_reports_the_pr_mergeable(self):
         # Only clean clears: gh refuses to merge a PR behind main without --admin, which the clear command never adds.
