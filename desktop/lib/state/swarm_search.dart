@@ -319,9 +319,9 @@ class SwarmSearchController extends ChangeNotifier {
       .where(_isPaneOwn)
       .firstOrNull;
 
-  /// The home [modelsPane]'s agent had when its computer was asked which account it runs on, and the id it said. A folder
+  /// The home [modelsPane]'s agent had when its computer was asked which account it runs on, and what it said. A folder
   /// alone doesn't always tell: it can be a link, and Codex's own is written out where System default's id has none.
-  ({String? home, String? id})? _paneAccount;
+  ({String? home, ({String? id})? said})? _paneAccount;
 
   /// Asked as the picker opens, and again when the agent has moved to another home meanwhile.
   void _readPaneAccount() {
@@ -329,10 +329,10 @@ class SwarmSearchController extends ChangeNotifier {
     if (agent == null) return;
     final home = agent.claudeHome ?? agent.codexHome;
     if (_paneAccount case final asked? when asked.home == home) return;
-    _paneAccount = (home: home, id: null);
-    app.accounts.accountOf(modelsPane!.machineId, agent.id).then((id) {
-      if (_disposed || id == null || _paneAccount?.home != home) return;
-      _paneAccount = (home: home, id: id);
+    _paneAccount = (home: home, said: null);
+    app.accounts.accountOf(modelsPane!.machineId, agent.id).then((said) {
+      if (_disposed || _paneAccount?.home != home) return;
+      _paneAccount = (home: home, said: said);
       _modelsChanged();
     });
   }
@@ -346,8 +346,9 @@ class SwarmSearchController extends ChangeNotifier {
       AccountEngine.claude => agent.claudeHome,
       AccountEngine.codex => agent.codexHome,
     };
-    if (_paneAccount case (home: final asked, id: final id?)
-        when asked == home) {
+    // A new agent with no home of its own is on none yet, and will be on System default.
+    if (_paneAccount case (home: final asked, said: (:final id))
+        when asked == home && (id ?? home) != null) {
       return account.id == id;
     }
     return account.id ==

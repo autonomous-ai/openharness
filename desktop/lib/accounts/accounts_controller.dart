@@ -818,12 +818,14 @@ class AccountsController extends ChangeNotifier {
     return reading;
   }
 
-  /// The id of the account [agentId] runs on there. Null where its computer doesn't say: it can't tell, or a Harness from
-  /// before this answers with its list.
-  Future<String?> accountOf(String machineId, String agentId) async {
+  /// The id of the account [agentId] runs on there, null for one on none. Null itself where its computer doesn't say: it
+  /// can't tell, or a Harness from before this answers with its list.
+  Future<({String? id})?> accountOf(String machineId, String agentId) async {
     final answer = await _ask(machineId, 'accounts_list', {'agentId': agentId});
-    final id = answer['account'];
-    return answer['agentId'] == agentId && id is String ? id : null;
+    return switch (answer) {
+      {'account': final String? id} => (id: id),
+      _ => null,
+    };
   }
 
   void _takeList(

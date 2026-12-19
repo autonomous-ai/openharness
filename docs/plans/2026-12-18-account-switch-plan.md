@@ -1553,8 +1553,8 @@ over all machines, titled by the lab and the email.
     in use alone; a pane on another model has its `●` there. The status is never `Use` in place of the figures.
   - **Which account a pane is on:** its computer says (`accounts_list { agentId }` → `{ agentId, account }`), asked as the
     chip opens the list and when the agent's home changes while it is open. The agent's row alone doesn't tell it: the id
-    is of the place a folder leads to, and Codex's own folder is written out. Not told: matched by the row's folder;
-    where none fits, no row has `●`, and a pane on another model goes back by a row of its own, `Its own account`.
+    is of the place a folder leads to, and Codex's own folder is written out. `null` with a folder on
+    the row is no account. Not told: matched by the row's folder. Where none fits, no row has `●`, and a pane on another model goes back by a row of its own, `Its own account`.
   - **From the chip:** accounts of the other engine say `Codex only` (`Claude only`), as today. One at its limit says
     `Limited`, one signed out `Not signed in`: no button. None either on one with an API key, on the pane's own account
     in a second folder, or where the pane's own has an API key: its computer refuses each. Alone, one at its limit can be
