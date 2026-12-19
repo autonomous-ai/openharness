@@ -120,16 +120,17 @@ export function createStopWatch({ onStop, log: write }: {
     if (agent.transcript !== transcript) return
     // With its birth: ext4 gives a new file the number of one just deleted.
     const file = `${there.dev}:${there.ino}:${there.birthtimeNs}`, same = file === transcript.file
-    const ended = same && !transcript.watcher
+    const ended = same && !transcript.watcher, starts = !same || ended && again
     if (!same) {
       // A watch follows the file it was given, not the one that took its name.
       unwatch(transcript)
       transcript.file = file
       transcript.size = transcript.next = 0
     }
-    // Before the read, so that what is written after it is told.
-    if (!same || ended && again) start(agent, transcript, path)
-    if (Number(there.size) !== transcript.size) {
+    // Before the read, so that what is written after it is told. And it is read then whatever its size: it may have been
+    // written to since it was asked.
+    if (starts) start(agent, transcript, path)
+    if (starts || Number(there.size) !== transcript.size) {
       let read = await answeredAt(path, () => tail(path, transcript.next))
       // What the turn wrote before its stop names its model and, for Codex, its window.
       if (read.start > 0 && stopIn(engine, agentId, read.lines)) read = await answeredAt(path, () => tail(path, 0))
