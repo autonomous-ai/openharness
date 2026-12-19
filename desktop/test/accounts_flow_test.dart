@@ -970,9 +970,7 @@ void main() {
       expect(await window.isInNeedsYou(), isFalse);
       await window.frame(studio, {...choice, 'show': 'moved'});
       expect(
-        find.text(
-          'Switched from System default (limit) to Work · same conversation',
-        ),
+        find.text('Switched from System default to Work · same conversation'),
         findsOneWidget,
       );
       await window.frame(studio);

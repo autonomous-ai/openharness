@@ -328,7 +328,7 @@ void main() {
     });
     expect(
       pane.line,
-      'Switched from System default (limit) to Work · same conversation',
+      'Switched from System default to Work · same conversation',
     );
     expect(pane.buttons, isEmpty);
     // The next turn: its computer says no more of it.
@@ -405,6 +405,7 @@ void main() {
         ({..._choice(), 'show': 'none'}, <String>[]),
         (_refused('draft', stop: 'stop-1'), ['Switch to Work']),
         (_refused('no_room', stop: 'stop-1'), <String>[]),
+        (_refused('other_copy', stop: 'stop-1'), <String>[]),
       ]) {
         final pane = _Pane(tester);
         pane.app.openAccounts = (_, {signInTo}) {};
@@ -444,7 +445,7 @@ void main() {
       _refused('unsure', stop: 'stop-1'),
     ]) {
       await pane.frame(state);
-      expect(pane.buttons.last, 'Dismiss');
+      expect(pane.buttons.last, 'Not now');
     }
   });
 
@@ -490,11 +491,8 @@ void main() {
       pane.app.openAgentPicker = (machine, agent) =>
           changed.add((machine, agent));
       await pane.open({..._choice(), 'show': 'none'});
-      expect(
-        pane.line,
-        'Every Claude Code account is at its limit · first reset 3:45 pm (Work)',
-      );
-      expect(pane.buttons, ['Not now', 'Use Codex']);
+      expect(pane.line, 'Every account hit its limit · Work resets 3:45 pm');
+      expect(pane.buttons, ['Use Codex', 'Not now']);
       await pane.tap('Use Codex');
       // Today's change of agent, on this one.
       expect(changed, [('studio', 'a1')]);
@@ -522,6 +520,47 @@ void main() {
     expect(pane.computer.switches.single['mayEnd'], 2);
   });
 
+  testWidgets(
+    'where more run by then, the line asks again and keeps the limit',
+    (tester) async {
+      final pane = _Pane(tester);
+      await pane.open(_choice());
+      await pane.tap('Switch to Work');
+      // As its computer sends them: at a limit neither says where to.
+      await pane.frame({'show': 'moving', 'stop': 'stop-1', 'from': 'default'});
+      await pane.frame({
+        ..._refused('commands', stop: 'stop-1', commands: 1)..remove('to'),
+        'resetsAt': _resetsAt(),
+      });
+      expect(
+        pane.shown,
+        'System default hit its limit (resets 3:45 pm) · 1 background command will stop | Switch to Work | Not now',
+      );
+      await pane.tap('Switch to Work');
+      expect(pane.computer.switches.last, {
+        'agentId': 'a1',
+        'stop': 'stop-1',
+        'action': 'switch',
+        'mayEnd': 1,
+      });
+    },
+  );
+
+  testWidgets('a press on Not now is for the limit it was made at', (
+    tester,
+  ) async {
+    final pane = _Pane(tester);
+    await pane.open(_refused('busy'));
+    final press = await tester.startGesture(
+      tester.getCenter(find.text('Not now')),
+    );
+    await pane.frame(_choice());
+    await press.up();
+    await pane.settle();
+    expect(pane.buttons, ['Switch to Work', 'Not now']);
+    expect(pane.computer.switches, isEmpty);
+  });
+
   testWidgets('one that waits for the turn can be cancelled', (tester) async {
     final pane = _Pane(tester);
     await pane.open({'show': 'waiting', 'from': 'default', 'to': 'work'});
@@ -545,40 +584,47 @@ void main() {
       ),
       (
         _refused('commands', stop: 'stop-1', commands: 1),
-        '1 background command will stop',
+        'System default hit its limit · 1 background command will stop',
         ['Switch to Work', 'Not now'],
       ),
       (
+        _refused('commands', commands: 1),
+        '1 background command will stop',
+        ['Switch to Work', 'Not now'],
+      ),
+      // A tap would only be refused again.
+      (
         _refused('other_copy'),
         'Work already has another copy of this conversation',
-        ['Switch to Work', 'Dismiss'],
+        ['Not now'],
+      ),
+      (
+        _refused('other_copy', stop: 'stop-1'),
+        'Work already has another copy of this conversation',
+        ['Not now'],
       ),
       (
         _refused('two_panes'),
         'This conversation is open somewhere else. Close it first.',
-        ['Switch to Work', 'Dismiss'],
+        ['Switch to Work', 'Not now'],
       ),
       (
         _refused('busy'),
-        'Still working. Try again.',
-        ['Switch to Work', 'Dismiss'],
+        'The agent is still working. Try again.',
+        ['Switch to Work', 'Not now'],
       ),
       (
         _refused('disk'),
         'Not enough disk space to switch',
-        ['Switch to Work', 'Dismiss'],
+        ['Switch to Work', 'Not now'],
       ),
       (
         _refused('went_back', stop: 'stop-1'),
         'Work did not start. Still on System default.',
         ['Switch to Work', 'Not now'],
       ),
-      (
-        _refused('no_room', stop: 'stop-1'),
-        'Work is at its limit',
-        ['Not now'],
-      ),
-      (_refused('no_room'), 'Work is at its limit', ['Dismiss']),
+      (_refused('no_room', stop: 'stop-1'), 'Work hit its limit', ['Not now']),
+      (_refused('no_room'), 'Work hit its limit', ['Not now']),
       (
         _refused('lab_refused', stop: 'stop-1'),
         "Claude Code can't continue this conversation on Work",
@@ -592,12 +638,12 @@ void main() {
       (
         _refused('unsure'),
         "Couldn't switch to Work. Check the agent.",
-        ['Dismiss'],
+        ['Not now'],
       ),
       (
         _refused('unsure', stop: 'stop-1'),
         "Couldn't switch to Work. Check the agent.",
-        ['Dismiss'],
+        ['Not now'],
       ),
       (
         {..._refused('unsure'), 'show': 'moved'},
@@ -621,7 +667,7 @@ void main() {
       ),
     ]) {
       await pane.frame(state);
-      await pane.tap('Dismiss');
+      await pane.tap('Not now');
       expect(pane.computer.switches.last, sent);
     }
   });
@@ -729,7 +775,7 @@ void main() {
             (_choice(why: 'signed_out'), '$limit | Not now'),
             (
               {..._choice(), 'show': 'none'},
-              'Every Codex account is at its limit · first reset 3:45 pm (Work) | Not now',
+              'Every account hit its limit · Work resets 3:45 pm | Not now',
             ),
             (
               {'show': 'waiting', 'from': 'default', 'to': 'work'},
@@ -749,7 +795,7 @@ void main() {
             ),
             (
               _refused('signed_out'),
-              'Sign in to Work on ${on == 'studio' ? 'Mac Studio' : 'Ada’s MacBook'} | Dismiss',
+              'Sign in to Work on ${on == 'studio' ? 'Mac Studio' : 'Ada’s MacBook'} | Not now',
             ),
             (
               _refused('lab_refused'),
@@ -872,7 +918,7 @@ void main() {
         // Its terminal has what the note leaves, and gets it back.
         final before = pane.rows.last;
         await pane.frame({..._choice(), 'show': 'none'});
-        expect(pane.buttons, ['Not now', 'Use Codex']);
+        expect(pane.buttons, ['Use Codex', 'Not now']);
         await pane.frame(null);
         expect(pane.line, isNull);
         expect(pane.rows.last, greaterThan(before));

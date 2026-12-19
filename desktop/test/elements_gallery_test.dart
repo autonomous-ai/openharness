@@ -1597,6 +1597,7 @@ final _accountStates = () {
       'unsure',
     ])
       why: state('refused', why: why),
+    'refused-commands': state('refused', why: 'commands', commands: 1),
     'refused-at-no-limit': state(
       'refused',
       why: 'commands',

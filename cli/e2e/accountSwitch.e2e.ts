@@ -476,9 +476,9 @@ describe('claude: an agent goes on under another account', () => {
     try {
       await agent.turn(command('first'))
       const first = await pidOf('first')
-      const choice = await agent.limit('five_hour'), { stop } = choice
-      expect(choice).toMatchObject({ show: 'choice', commands: 1 })
-      expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'commands', commands: 1, stop, from: a.id })
+      const choice = await agent.limit('five_hour'), { stop, resetsAt } = choice
+      expect(choice).toMatchObject({ show: 'choice', commands: 1, resetsAt: expect.any(Number) })
+      expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'commands', commands: 1, stop, from: a.id, resetsAt })
       await untouched(agent, b, running)
       expect(IsolatedDaemon.alive(first)).toBe(true)
       expect(await agent.switched(stop, { mayEnd: 1 })).toMatchObject({ show: 'moved', to: b.id })

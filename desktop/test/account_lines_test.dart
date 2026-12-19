@@ -431,11 +431,12 @@ void main() {
       const none = AgentAccountShow.none;
       expect(
         line(none, resetsAt: resets),
-        'Every Claude Code account is at its limit · first reset 3:45 pm (Work)',
+        'Every account hit its limit · Work resets 3:45 pm',
       );
+      expect(line(none), 'Every account hit its limit');
       expect(
         line(none, to: null, engine: AccountEngine.codex),
-        'Every Codex account is at its limit',
+        'Every account hit its limit',
       );
     });
 
@@ -447,7 +448,7 @@ void main() {
       expect(line(AgentAccountShow.moving), 'Switching to Work…');
       expect(
         line(AgentAccountShow.moved, stop: 'stop'),
-        'Switched from Personal (limit) to Work · same conversation',
+        'Switched from Personal to Work · same conversation',
       );
       expect(
         line(AgentAccountShow.moved),
@@ -480,7 +481,7 @@ void main() {
           SwitchWhy.twoPanes:
               'This conversation is open somewhere else. Close it first.',
           SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
-          SwitchWhy.busy: 'Still working. Try again.',
+          SwitchWhy.busy: 'The agent is still working. Try again.',
           SwitchWhy.disk: 'Not enough disk space to switch',
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
           SwitchWhy.labRefused:
@@ -489,7 +490,7 @@ void main() {
           SwitchWhy.unsure: "Couldn't switch to Work. Check the agent.",
           // The pane of a stopped agent says that itself.
           SwitchWhy.stopped: null,
-          SwitchWhy.noRoom: 'Work is at its limit (resets 3:45 pm)',
+          SwitchWhy.noRoom: 'Work hit its limit (resets 3:45 pm)',
         },
       );
       expect(
@@ -497,6 +498,23 @@ void main() {
         "Codex can't continue this conversation on Work",
       );
       expect(line(AgentAccountShow.refused), isNull);
+    });
+
+    test('commands that were not counted before are told with the limit', () {
+      String? more({String? stop = 'stop', DateTime? resetsAt}) => line(
+        AgentAccountShow.refused,
+        stop: stop,
+        why: SwitchWhy.commands,
+        resetsAt: resetsAt,
+        commands: 1,
+      );
+      expect(
+        more(resetsAt: resets),
+        'Personal hit its limit (resets 3:45 pm) · 1 background command will stop',
+      );
+      expect(more(), 'Personal hit its limit · 1 background command will stop');
+      // Picked by hand, at no limit.
+      expect(more(stop: null), '1 background command will stop');
     });
 
     test('an account nobody can name is said without one', () {
@@ -508,7 +526,7 @@ void main() {
       );
       expect(
         nameless(AgentAccountShow.none),
-        'Every Claude Code account is at its limit · first reset 3:45 pm',
+        'Every account hit its limit · first reset 3:45 pm',
       );
       expect(
         nameless(AgentAccountShow.waiting),

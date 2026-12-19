@@ -517,12 +517,9 @@ void main() {
           'Anthropic',
           '4% used · resets in 3h 0m',
         ]);
-        expect(window.said('default', engine: 'codex'), [
-          'System default',
-          'OpenAI',
-          '16% used · resets in 3h 0m',
-        ]);
-        expect(window.accountRows, 3);
+        // The other engine's are of no use to this pane.
+        expect(window.row('default', engine: 'codex'), findsNothing);
+        expect(window.accountRows, 2);
         // Nobody reads two figures for one account.
         expect(find.textContaining('remaining'), findsNothing);
         expect(find.textContaining('@example.invalid'), findsNothing);
@@ -912,23 +909,15 @@ void main() {
     testWidgets('an account it can\'t go on with says why', (tester) async {
       final (studio, window) = await opened(
         tester,
-        computer: _Computer(
-          'studio',
-          [
-            _account('default', used: 20),
-            _account('full', number: 1, name: 'Full', used: 100, limited: true),
-            _account('out', number: 2, name: 'Lab', state: 'out'),
-          ],
-          codex: [_account('default', engine: 'codex', used: 16)],
-        ),
+        computer: _Computer('studio', [
+          _account('default', used: 20),
+          _account('full', number: 1, name: 'Full', used: 100, limited: true),
+          _account('out', number: 2, name: 'Lab', state: 'out'),
+        ]),
       );
       for (final (row, why) in [
         (window.row('full'), 'Limited · resets in 2h 0m'),
         (window.row('out'), 'Not signed in'),
-        (
-          window.row('default', engine: 'codex'),
-          'Use this subscription in a Codex harness.',
-        ),
       ]) {
         await window.tap(row);
         expect(window.buttons, ['Refresh'], reason: why);
@@ -1033,6 +1022,7 @@ void main() {
         computer: studio,
         engine: 'codex',
       );
+      expect(window.accountRows, 2);
       expect(window.said('default', engine: 'codex').first, '●');
       expect(
         window.said('work', engine: 'codex').last,
@@ -1054,14 +1044,14 @@ void main() {
         'This conversation is open somewhere else. Close it first.',
       ),
       (_refused('signed_out'), 'Sign in to Work on Mac Studio'),
-      (_refused('busy'), 'Still working. Try again.'),
+      (_refused('busy'), 'The agent is still working. Try again.'),
       (_refused('disk'), 'Not enough disk space to switch'),
       (
         _refused('lab_refused'),
         "Claude Code can't continue this conversation on Work",
       ),
       (_refused('went_back'), 'Work did not start. Still on System default.'),
-      (_refused('no_room'), 'Work is at its limit'),
+      (_refused('no_room'), 'Work hit its limit'),
       (const {'error': 'UNSUPPORTED'}, 'Update Harness on Mac Studio.'),
       (
         const {'error': 'SERVICE_UNAVAILABLE'},
@@ -1262,7 +1252,7 @@ void main() {
 
       await window.frame(studio, account: 'link', model: 'qwen-local');
       await window.openChip();
-      expect(window.accountRows, 3);
+      expect(window.accountRows, 2);
       await window.tap(window.row('default'));
       expect(find.text('Back to Work first'), findsOneWidget);
       await window.tap(window.row('work'));
@@ -1286,7 +1276,7 @@ void main() {
         engine: 'codex',
         model: 'qwen-local',
       );
-      expect(window.accountRows, 3);
+      expect(window.accountRows, 1);
       await window.tap(window.row('default', engine: 'codex'));
       expect(window.buttons, ['Use', 'Refresh']);
       await window.close();
@@ -1311,7 +1301,7 @@ void main() {
           await window.close();
           await window.frame(studio, account: 'work', model: 'qwen-local');
           await window.openChip();
-          expect(window.accountRows, byFolder ? 3 : 4);
+          expect(window.accountRows, byFolder ? 2 : 3);
           await window.close();
 
           // With no folder on its row either, it is not taken for System default's.
@@ -1479,7 +1469,7 @@ void main() {
             'Its own account',
             engine == 'claude' ? 'Anthropic' : 'OpenAI',
           ]);
-          expect(window.accountRows, 4);
+          expect(window.accountRows, engine == 'claude' ? 3 : 2);
           await window.tap(window.row('default', engine: engine));
           expect(window.buttons, ['Refresh']);
           expect(
@@ -1543,7 +1533,8 @@ void main() {
         await change(window, studio);
         press();
         await window.settle();
-        if (window.open) {
+        // Another engine's agent has that engine's accounts alone.
+        if (window.open && window.row('work').evaluate().isNotEmpty) {
           await window.select('work');
           await tester.sendKeyEvent(LogicalKeyboardKey.enter);
           await window.settle();
@@ -1733,7 +1724,7 @@ void main() {
           for (var i = 0; i < 4; i++) {
             await tester.pump(const Duration(milliseconds: 50));
           }
-          expect(window.accountRows, 3);
+          expect(window.accountRows, from == 'Models alone' ? 3 : 2);
           await pressed();
           if (press == 'a double click') {
             await tester.pump(const Duration(milliseconds: 200));
@@ -1761,7 +1752,9 @@ void main() {
     testWidgets('also where its computer says only then which is the pane\'s', (
       tester,
     ) async {
-      final studio = _studio()..runsOn = {'a1': _id('work')};
+      final studio = _studio()
+        ..claude.add(_account('lab', number: 2, name: 'Lab'))
+        ..runsOn = {'a1': _id('work')};
       final window = _Window(tester, [studio]);
       await window.openAgent(studio, account: 'link');
       await window.show();
@@ -1779,13 +1772,10 @@ void main() {
       // Not from under a row that the person chose.
       studio.locating = Completer();
       await window.openChip();
-      await window.select('default', engine: 'codex');
+      await window.select('lab');
       studio.locating!.complete();
       await window.settle();
-      expect(
-        window.search.selected?.id,
-        window.idOf('default', engine: 'codex'),
-      );
+      expect(window.search.selected?.title, 'Lab');
     });
   });
 

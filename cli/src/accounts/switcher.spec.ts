@@ -427,7 +427,7 @@ describe('an agent at its limit', () => {
 
   it.each<[string, Look, object]>([
     ['unsent text', { state: 'draft', dialog: null, commands: 0 }, { why: 'draft' }],
-    ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2 }],
+    ['background commands', { state: 'idle', dialog: null, commands: 2 }, { why: 'commands', commands: 2, resetsAt: stopOf().resetsAt }],
     ['a question', { state: 'asks', dialog: 'permission', commands: 0 }, { why: 'busy' }],
     ['another agent in its place', { state: 'unknown', dialog: null, commands: 0 }, { why: 'busy' }],
   ])('with %s is left as it is, and the row says why', async (_, doing, why) => {

@@ -458,10 +458,7 @@ void main() {
         await w.question('q');
         expect(await w.said(tester), limit);
         await w.account({..._choice, 'show': 'none'}, engine: engine);
-        expect(
-          await w.said(tester),
-          'Every $lab account is at its limit · Test host',
-        );
+        expect(await w.said(tester), 'Every account hit its limit · Test host');
         await w.account({
           ..._choice,
           'show': 'refused',

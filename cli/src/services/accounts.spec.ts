@@ -1136,7 +1136,7 @@ describe('an agent that stops at its limit', () => {
       const id = await offeredOne()
       doing = { ...IDLE, commands: 2 }
       await pick({ stop: id, action: 'switch' })
-      const refusal = { show: 'refused', why: 'commands', commands: 2, stop: id, from: idOf('work') }
+      const refusal = { show: 'refused', why: 'commands', commands: 2, stop: id, from: idOf('work'), resetsAt: resets() }
       await soon(() => expect(last()).toEqual(refusal))
       expect(await choices(service)).toEqual([expect.objectContaining({ state: refusal, from: 'Account 1', to: 'Account 2' })])
       await pick({ stop: id, action: 'switch', mayEnd: 2 })
