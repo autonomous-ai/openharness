@@ -520,17 +520,14 @@ void main() {
       );
     }
 
-    test(
-      'whose question lost its line starts on the account in use',
-      () async {
-        f.daemon.answers['accounts_list'] = () async {
-          f.daemon.answers.remove('accounts_list');
-          return _refused('E2EE_REQUIRED');
-        };
-        expect(await f.create('claude'), isNull);
-        expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
-      },
-    );
+    test('whose question lost its line starts on the account in use', () async {
+      f.daemon.answers['accounts_list'] = () async {
+        f.daemon.answers.remove('accounts_list');
+        return _refused('E2EE_REQUIRED');
+      };
+      expect(await f.create('claude'), isNull);
+      expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+    });
 
     test(
       'whose new project takes another name keeps the folder of its first try',
@@ -647,40 +644,41 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('starts on the account in use by then, and not while it is held', (
-      tester,
-    ) async {
-      f.app.adoptSessionForTest(terminal('a0', []));
-      await mount(tester, f.app);
-      await clone();
-      await tester.pump();
-      expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+    testWidgets(
+      'starts on the account in use by then, and not while it is held',
+      (tester) async {
+        f.app.adoptSessionForTest(terminal('a0', []));
+        await mount(tester, f.app);
+        await clone();
+        await tester.pump();
+        expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
 
-      f.daemon
-        ..asked.clear()
-        ..gone.add('work');
-      await press(tester);
-      expect(find.text(_goneLine), findsOneWidget);
-      expect(f.daemon.all('accounts_list').first, {'newAgents': true});
-      expect(f.daemon.all('agent_create'), isEmpty);
+        f.daemon
+          ..asked.clear()
+          ..gone.add('work');
+        await press(tester);
+        expect(find.text(_goneLine), findsOneWidget);
+        expect(f.daemon.all('accounts_list').first, {'newAgents': true});
+        expect(f.daemon.all('agent_create'), isEmpty);
 
-      f.daemon.inUse['claude'] = 'default';
-      await press(tester);
-      expect(find.text(_goneLine), findsNothing);
-      expect(f.daemon.created.keys, isNot(contains('claudeHome')));
-      expect(
-        f.daemon.created,
-        containsPair('repositoryUrl', 'https://github.com/acme/repo.git'),
-      );
+        f.daemon.inUse['claude'] = 'default';
+        await press(tester);
+        expect(find.text(_goneLine), findsNothing);
+        expect(f.daemon.created.keys, isNot(contains('claudeHome')));
+        expect(
+          f.daemon.created,
+          containsPair('repositoryUrl', 'https://github.com/acme/repo.git'),
+        );
 
-      f.daemon
-        ..asked.clear()
-        ..gone.clear()
-        ..inUse['claude'] = 'work';
-      await press(tester);
-      expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
-      await tester.pumpWidget(const SizedBox());
-    });
+        f.daemon
+          ..asked.clear()
+          ..gone.clear()
+          ..inUse['claude'] = 'work';
+        await press(tester);
+        expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
 
     testWidgets('closed while it asks for the account starts nothing', (
       tester,
@@ -811,25 +809,23 @@ void main() {
       expect(f.daemon.created.keys, isNot(contains('codexHome')));
     });
 
-    for (final (how, breaks, mends) in <
-      (String, void Function(_Fixture), void Function(_Fixture))
-    >[
-      (
-        'could not be read',
-        (f) =>
-            f.daemon.answers['accounts_list'] = () async =>
-                _refused('INTERNAL'),
-        (f) => f.daemon.answers.clear(),
-      ),
-      (
-        'was away',
-        (f) =>
-            f.app.stateOf('m')!.connectionStatus =
+    for (final (how, breaks, mends)
+        in <(String, void Function(_Fixture), void Function(_Fixture))>[
+          (
+            'could not be read',
+            (f) =>
+                f.daemon.answers['accounts_list'] = () async =>
+                    _refused('INTERNAL'),
+            (f) => f.daemon.answers.clear(),
+          ),
+          (
+            'was away',
+            (f) => f.app.stateOf('m')!.connectionStatus =
                 ConnectionStatus.disconnected,
-        (f) =>
-            f.app.stateOf('m')!.connectionStatus = ConnectionStatus.connected,
-      ),
-    ]) {
+            (f) => f.app.stateOf('m')!.connectionStatus =
+                ConnectionStatus.connected,
+          ),
+        ]) {
       test("whose computer $how doesn't take the last start's", () async {
         await f.app.agentPreference.remember(
           'codex',

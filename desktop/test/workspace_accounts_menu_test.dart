@@ -356,11 +356,7 @@ void main() {
         '100%',
         ['Read 12 min ago', 'Session — 100% used · resets in 2h 0m'],
       ),
-      (
-        hours,
-        '100% · 2h',
-        ['Session — 100% used · 2h ago · resets in 2h 0m'],
-      ),
+      (hours, '100% · 2h', ['Session — 100% used · 2h ago · resets in 2h 0m']),
     ]) {
       final shown = of(untilNine, read(100, ago: ago)).accounts.single;
       expect(

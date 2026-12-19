@@ -501,8 +501,7 @@ class _Window {
   }
 
   final palette = find.byWidgetPredicate(
-    (each) =>
-        each is TextField && each.decoration?.hintText == "What's up?",
+    (each) => each is TextField && each.decoration?.hintText == "What's up?",
   );
 
   Finder get box => find.byType(NewHarnessForm);
@@ -792,7 +791,10 @@ void main() {
 
         studio.change('work', {'state': 'in'});
         await window.startAgain();
-        expect(studio.started.single, containsPair('claudeHome', _home('work')));
+        expect(
+          studio.started.single,
+          containsPair('claudeHome', _home('work')),
+        );
         expect(
           studio.started.single,
           containsPair('prompt', 'Plot signups by week'),

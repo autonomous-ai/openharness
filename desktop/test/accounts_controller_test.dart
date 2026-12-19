@@ -654,9 +654,7 @@ void main() {
       fakeAsync((async) {
         final (f, _, answer) = failed(async);
         for (final (i, minutes) in const [1, 2, 5].indexed) {
-          async.elapse(
-            Duration(minutes: minutes) - const Duration(seconds: 1),
-          );
+          async.elapse(Duration(minutes: minutes) - const Duration(seconds: 1));
           expect(f.lists, hasLength(1 + i));
           async.elapse(const Duration(seconds: 1));
           expect(f.lists, hasLength(2 + i));
@@ -1338,10 +1336,7 @@ void main() {
               {..._work, 'inUse': true},
             ],
           ),
-          (
-            (f, work) => f.controller.remove('studio', work),
-            [_default],
-          ),
+          ((f, work) => f.controller.remove('studio', work), [_default]),
           (
             (f, _) => f.controller.add('studio', AccountEngine.claude),
             [_default, _work, _lab],
@@ -1430,8 +1425,11 @@ void main() {
         Clock(() => DateTime.fromMillisecondsSinceEpoch(now)),
         () async {
           final f = _Fixture(computers: ['studio', 'book']);
-          Map<String, dynamic> read(int used, int at) =>
-              _account('work', key: 'w', usage: [_window(used, at: at)]);
+          Map<String, dynamic> read(int used, int at) => _account(
+            'work',
+            key: 'w',
+            usage: [_window(used, at: at)],
+          );
           double used() => f.controller
               .usageOf(f.claude('book').accounts[1])!
               .windows

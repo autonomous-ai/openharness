@@ -1394,7 +1394,8 @@ class AccountSignIn extends ChangeNotifier {
   `desktop/test/agent_change_test.dart`, `new_agent_codex_profile_test.dart`, `claude_account_folder_test.dart`.
 - **Red:** a create with no account picked carries `newAgents`' folder, System default's carries none · one picked by
   hand wins · the folder gone, or no answer after a few tries in 10 s: held with its line of "Copy, exact", and nothing
-  is created · `UNSUPPORTED`: no folder, and it starts.
+  is created, a tab neither; a task from ⌘B or a dial is then in New Harness · `UNSUPPORTED`: no folder, and it starts ·
+  Retry on a clone tile asks for the account again.
 - **Depends on:** 4.1, 4.5 (both edit `swarm_search.dart`). **Effort:** high.
 
 ### Task 4.8: `harness new` and `harness ensure` use it too

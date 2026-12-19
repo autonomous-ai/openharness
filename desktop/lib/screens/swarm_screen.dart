@@ -3657,6 +3657,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// A way in from outside the workspace (a device band, a review line under a password prompt)
   /// asked for Machines ([AppNotifier.requestMachines]): opened once nothing else holds the window.
   void _maybeOpenMachinesRequest() {
+    _openHeldTaskLater();
     if (app.newHarnessRequested != null &&
         mounted &&
         !_dialogOpen &&
@@ -4357,6 +4358,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       }
     }
     unawaited(_ensureEmptyEntry());
+    _openHeldTaskLater();
   }
 
   /// ⌘⇧N — another agent of the focused pane's kind, fresh conversation.
@@ -7078,7 +7080,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// pane the person is in, as ⌘N then Return would — its permission mode
   /// too. With no folder to start in, or one that could not be read, New
   /// Harness opens on the task instead. A spoken task hears which harness took
-  /// it, or that none did.
+  /// it, or that none did. One that is held for its account opens New Harness
+  /// too ([_openHeldTask]).
   Future<void> _createFromTask(
     NewHarnessFromTask plan, {
     SpokenTask? spoken,
@@ -7119,6 +7122,20 @@ class _SwarmScreenState extends State<SwarmScreen> {
       placement: HarnessPlacement.currentTab,
       attempt: attempt,
     );
+    if (failure != null &&
+        attempt.refusal == AgentCreationAttempt.accountHeld) {
+      spoken?.cancelled();
+      _heldTasks.add((
+        machineId: machineId,
+        engine: engine,
+        folder: start.folder,
+        task: plan.prompt,
+        why: failure,
+      ));
+      _openHeldTask();
+      if (_heldTasks.isNotEmpty) _showPaneActionHint(failure);
+      return;
+    }
     final agentId = failure == null ? attempt.agentId : null;
     if (agentId != null) {
       // A follow-up said next is about this work.
@@ -7137,6 +7154,51 @@ class _SwarmScreenState extends State<SwarmScreen> {
       failure ??
           'New harness · ${engineIdentity(engine).label} · ${start.folder.split('/').where((part) => part.isNotEmpty).lastOrNull ?? start.folder}',
     );
+  }
+
+  /// The tasks whose start was held for its account, until New Harness opens on them: what was said is gone from the
+  /// palette.
+  final _heldTasks =
+      <
+        ({
+          String machineId,
+          String engine,
+          String folder,
+          String task,
+          String why,
+        })
+      >[];
+
+  /// Opens New Harness on the next of [_heldTasks], with why it was held. Not over a dialog, nor in place of a New Harness
+  /// that the person opened or typed in: asked again when that closes.
+  void _openHeldTask() {
+    final box = _newHarness;
+    if (!mounted ||
+        _heldTasks.isEmpty ||
+        _dialogOpen ||
+        _spokenPaletteOpen ||
+        ModalRoute.of(context)?.isCurrent == false ||
+        box != null &&
+            (!_newHarnessEmbedded ||
+                box.locked ||
+                box.task.trim().isNotEmpty)) {
+      return;
+    }
+    final held = _heldTasks.removeAt(0);
+    unawaited(
+      _newAgent(
+        machineId: held.machineId,
+        engine: held.engine,
+        folder: held.folder,
+        task: held.task,
+        placement: HarnessPlacement.currentTab,
+      ).then((_) => _newHarness?.warn(held.why)),
+    );
+  }
+
+  void _openHeldTaskLater() {
+    if (_heldTasks.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _openHeldTask());
   }
 
   void _maybeLink() {
