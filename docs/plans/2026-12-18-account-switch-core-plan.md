@@ -58,7 +58,7 @@ What the spec does not name and is most likely to bite a person. Each is a test 
 | `home` | string or `null` | Where to go: a home of the agent's engine as its list spells it; `null` is the machine's default. Absent: today's restart |
 | `sessionId` | string, required with `home` | The conversation that was copied |
 | `transcriptBytes` | integer ≥ 0, required with `home` | The transcript's size as it was copied |
-| `endBackground` | `true`, optional | Running background commands may end |
+| `endBackground` | a count from 1, optional | That many running background commands may end; with more, the restart is refused |
 | `creationId` | as today | The receipt's fingerprint gains the four fields above, only when `home` is there |
 
 Nothing is closed by any of these:
@@ -407,7 +407,7 @@ into?: {
 - **Produces:**
 
 ```ts
-export interface HomeAsk { home: string | null; sessionId: string; transcriptBytes: number; endBackground?: true }
+export interface HomeAsk { home: string | null; sessionId: string; transcriptBytes: number; endBackground?: number }
 export function parseHomeAsk(payload: Record<string, unknown>):
   { state: 'absent' } | { state: 'ok'; ask: HomeAsk } | { state: 'invalid'; detail: string }
 interface HomeLaunch { row: RegisteredSession; facts: HomeFacts; overrides: LaunchOverrides
@@ -476,7 +476,7 @@ export function createHomeRestart(deps: HomeRestartDeps): {
     every step at its bound, the hold ends in 85 s;
   - the order, from one list of calls: hold, look, record on disk, stop, respawn, publish, attach, release;
   - Claude Code and Codex: the row's home, path and mark after it; `resumeOnly` as it was; the same agent id;
-  - each reason of `SESSION_NOT_IDLE`; an unknown background count does not refuse; `endBackground` lets them end; a
+  - each reason of `SESSION_NOT_IDLE`; an unknown background count does not refuse; `endBackground` lets as many end; a
     turn that begins and ends between the look and the stop still refuses (the latch);
   - another session id, a byte more in the transcript: `AGENT_CHANGED`; in all of these nothing was signalled, the row
     is as before, and what was queued reached the old engine once;
