@@ -209,16 +209,20 @@ export class AccountAgent {
     return agent
   }
 
-  /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before Claude Code's name. */
-  static async typed(on: AccountsDaemon, a: TestAccount): Promise<AccountAgent> {
+  /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before the engine's name.
+   *  With [again], it goes on there with that one's conversation, which stays open in its own pane. */
+  static async typed(on: AccountsDaemon, a: TestAccount, again?: AccountAgent): Promise<AccountAgent> {
     const { d, client } = on, from = d.log().length
-    const cwd = join(d.projectsDir, `typed-${a.id}-${from}`)
-    mkdirSync(cwd)
+    const cwd = again?.cwd ?? join(d.projectsDir, `typed-${a.id}-${from}`)
+    if (!again) mkdirSync(cwd)
     const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
     if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)
     const agent = new AccountAgent(on, a, opened.agent.id, cwd)
     const { tmuxPane } = await until('the terminal', async () => { const its = await agent.row(); return its.status === 'active' && its.tmuxPane ? its : null }, 60_000, 50)
-    await d.tmux.run('send-keys', '-t', tmuxPane, '-l', `CLAUDE_CONFIG_DIR='${a.home}' claude`)
+    await d.tmux.run('send-keys', '-t', tmuxPane, '-l', [
+      a.engine === 'claude' ? `CLAUDE_CONFIG_DIR='${a.home}' claude` : `CODEX_HOME='${a.home}' codex`,
+      ...again ? [a.engine === 'claude' ? '--resume' : 'resume', again.sessionId] : [],
+    ].join(' '))
     await d.tmux.run('send-keys', '-t', tmuxPane, 'Enter')
     await agent.bound(from)
     await agent.turn('before the limit')

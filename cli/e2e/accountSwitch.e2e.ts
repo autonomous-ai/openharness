@@ -97,6 +97,21 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect([agent.said(b, 'not sent yet'), agent.said(b, GO_ON)]).toEqual([0, 1])
   })
 
+  it('its conversation resumed by hand in a second pane: not switched while both have it open, and then it is', async () => {
+    const { a, b, agent } = await pair(engine), second = await AccountAgent.typed(on!, a, agent)
+    // The newest one has the conversation, so the row of the first says nothing of it, though its engine goes on.
+    expect([second.sessionId, (await agent.row()).sessionId || null]).toEqual([agent.sessionId, null])
+    const before = await second.row(), running = second.engines()
+    expect(running).toHaveLength(2)
+    const { stop } = await second.limit('five_hour')
+    expect(await second.switched(stop)).toEqual({ show: 'refused', why: 'two_panes', stop, from: a.id })
+    await untouched(second, b, running)
+    const closed = await on!.client.request('agent_delete', { agentId: agent.id }, 60_000)
+    expect(closed.error).toBeUndefined()
+    expect(await second.switched(stop)).toMatchObject({ show: 'moved', to: b.id })
+    await runsOn(second, b, before)
+  })
+
   it('a message on its way into the pane as the tap comes: it is kept, once, and no other is sent on top of it', async () => {
     const { b, agent } = await pair(engine), before = await agent.row()
     const { stop } = await agent.limit('five_hour')
