@@ -1184,6 +1184,30 @@ void main() {
       expect(window.said('default', engine: 'codex').first, '●');
     });
 
+    for (final (said, byFolder) in [('it is on none', false), (null, true)]) {
+      testWidgets(
+        'a pane in the folder of an account, where its computer says ${said ?? 'nothing'}',
+        (tester) async {
+          final studio = _studio()..runsOn = said == null ? null : {'a1': null};
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, account: 'work');
+          await window.show();
+          await window.openChip();
+          expect(find.text('●'), byFolder ? findsOneWidget : findsNothing);
+          await window.close();
+          await window.frame(studio, account: 'work', model: 'qwen-local');
+          await window.openChip();
+          expect(window.accountRows, byFolder ? 3 : 4);
+          await window.close();
+
+          // A new agent with no folder of its own is in none yet: that is System default.
+          await window.frame(studio);
+          await window.openChip();
+          expect(window.said('default').first, '●');
+        },
+      );
+    }
+
     testWidgets('its computer is asked whose the pane is once a home', (
       tester,
     ) async {
