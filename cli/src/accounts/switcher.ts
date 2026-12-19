@@ -112,8 +112,6 @@ interface Job {
   seen: number
   /** It waits for the next one, and holds no place in the queue. */
   parked?: boolean
-  /** It waited once: a look that can't tell doesn't end it then. */
-  waited?: boolean
   /** Something of its agent changed since it was last looked at: it is to be looked at again. */
   stirred?: boolean
   /** Back to the account the agent came from, as its lab refused the conversation here: that one's limit doesn't count. */
@@ -257,7 +255,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (came !== PARKED) return end(job, came)
     // A turn of its agent ended as it was looked at, or it came to rest, or was found.
     if (job.turns !== job.seen || job.stirred) return enqueue(job)
-    job.parked = job.waited = true
+    job.parked = true
     show(job.record, shown(job, 'waiting'))
     arm()
   }
@@ -659,7 +657,6 @@ export function createSwitcher(deps: SwitchDeps): {
     if (state !== 'idle') {
       // It doesn't come to rest, or it is no longer the agent of that row.
       await here(job)
-      if (named && job.waited) return park(job)
       throw refused(job, 'busy')
     }
     if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
