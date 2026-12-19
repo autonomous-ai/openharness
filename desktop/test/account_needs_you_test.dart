@@ -40,6 +40,9 @@ class _Daemon extends WsConn {
   Map<String, String?> accounts = const {};
   Completer<void>? reading;
 
+  /// Holds what it answers a tap, when set.
+  Completer<void>? answering;
+
   @override
   bool get isReady => true;
 
@@ -53,6 +56,7 @@ class _Daemon extends WsConn {
     Duration timeout = const Duration(seconds: 20),
   }) async {
     if (type == 'accounts_switch') {
+      await answering?.future;
       throw WsRequestFailure(
         responseType: '${type}_result',
         code: 'STALE_STOP',
@@ -498,6 +502,31 @@ void main() {
       await w.account(_choice);
       expect(w.inbox, isEmpty);
       expect(w.alerts, 1);
+    },
+  );
+
+  test(
+    'one that finds the same limit asked about in another way leaves its entry',
+    () async {
+      for (final frameFirst in [true, false]) {
+        final daemon = _Daemon()..answering = Completer();
+        final w = _Window(daemon: daemon);
+        await w.account(_choice);
+        final accounts = w.app.accounts;
+        final tap = accounts.answer(accounts.choice('m', 'a1')!, SwitchTap.go);
+        final none = {..._choice, 'show': 'none'};
+        if (frameFirst) await w.account(none);
+        daemon.answering!.complete();
+        await tap;
+        if (!frameFirst) await w.account(none);
+        expect(accounts.choice('m', 'a1')!.state.show, AgentAccountShow.none);
+        expect(w.inbox, _entry);
+        expect(w.alerts, 1);
+        // It is read as any entry is.
+        w.app.readAgentNotification('m', 'a1');
+        await w.account(_choice);
+        expect(w.inbox, isEmpty);
+      }
     },
   );
 
