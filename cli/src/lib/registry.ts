@@ -387,8 +387,8 @@ export interface RegisteredSession {
    * history, the source left as it was. Recorded once at creation so the pane can say "forked from X"
    * and link back; `name` is the source's name at that moment, kept because the source may be renamed
    * or gone by the time anyone reads it. The source's session at that moment is kept too (see `ForkOrigin`),
-   * so a Change agent before the fork's first answer can hand over the history it inherited. Absent on every
-   * other agent.
+   * so a Change agent before the fork's first answer can hand over the history it inherited. Gone once the fork leaves
+   * the conversation that began as that copy. Absent on every other agent.
    */
   forkedFrom?: ForkOrigin | null
   /**
@@ -1420,6 +1420,8 @@ class Registry {
     entry.transcriptPath = null
     entry.source = null
     entry.lastTranscriptAt = Date.now()
+    // The copy it was forked as goes with the conversation: the next one here starts on its own.
+    delete entry.forkedFrom
   }
 
   /** Load persisted process agents. Invalid session bindings are released without dropping their agent.
@@ -2401,7 +2403,7 @@ class Registry {
         const released = { ...stolenFrom, sessionId: '', boundAt: null, transcriptPath: null,
           source: null, lastTranscriptAt: now }
         delete released.externalResume; delete released.resumeOnly
-        delete released.identityHold; delete released.interpretationHold
+        delete released.identityHold; delete released.interpretationHold; delete released.forkedFrom
         displaced = { agentId: stolenFrom.agentId, candidate: stolenFrom.active ? released : null }
         if (!stolenFrom.active) orphaned = { agentId: stolenFrom.agentId, sessionId }
       }
@@ -2520,6 +2522,8 @@ class Registry {
         ...(retainEvidence && existing.interpretationHold ? { interpretationHold: existing.interpretationHold } : {}),
         // No `launch`: a hook is the engine reporting for duty, so whatever the launch was — starting,
         // or failed by a watcher that gave up too early — it is over, and the frame reads `ready`.
+        // Nor what a bind ends or never had: `creationId` (the engine ran and has its first task), `previousAgentId` (of
+        // the shell this pane was) and `launcherId` (old records alone). `admissionHold` is live: the commit puts it back.
         agentId,
         sessionId,
         boundAt: isNew ? now : existing?.boundAt ?? now,
@@ -2593,6 +2597,10 @@ class Registry {
         ...(existing?.startedBy ? { startedBy: existing.startedBy } : {}),
         // And who it was, for the same reason: dropped at the first hook, the windows lost which harness started it.
         ...(existing?.parentAgentId ? { parentAgentId: existing.parentAgentId } : {}),
+        // And what it was forked from, while it is on the conversation that began as that copy: after a `/clear` a Change
+        // agent would hand over the history the person cleared, and in an older conversation, or the source's own, the
+        // turns from before the fork would be left out of its count.
+        ...(existing?.forkedFrom && !rebound && existing.forkedFrom.sessionId !== sessionId ? { forkedFrom: existing.forkedFrom } : {}),
         // Whose guest's it is: dropped at the first hook, the guest would lose its own harness to the owner.
         ...(existing?.guest ? { guest: existing.guest } : {}),
         ...(existing?.bypassPermission ? { bypassPermission: true } : {}),
