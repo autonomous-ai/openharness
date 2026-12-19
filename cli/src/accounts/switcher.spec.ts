@@ -326,8 +326,8 @@ async function until(is: () => boolean): Promise<void> {
     await new Promise((resolve) => { setImmediate(resolve) })
   }
 }
-/** How a switch ends, with the clock going on: five times as fast, so that no disk is too slow. */
-async function passing(ended: Promise<string>): Promise<string> {
+/** What [ended] comes to, with the clock going on: five times as fast, so that no disk is too slow. */
+async function passing<T>(ended: Promise<T>): Promise<T> {
   let over = false
   void ended.finally(() => { over = true })
   while (!over) {
@@ -424,9 +424,10 @@ describe('an agent at its limit', () => {
     await start('b')
     agent()
     does(doing)
-    expect(await switched()).toBe('refused')
+    expect(await passing(switched())).toBe('refused')
     untouched()
-    expect(did.calls).toEqual(['saved waiting', 'closeLimitMenu', 'settled'])
+    // Text in the box is looked at twice.
+    expect([...new Set(did.calls)]).toEqual(['saved waiting', 'closeLimitMenu', 'settled'])
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), ...why })
     // The choice stays: nobody answered that stop, and nobody picked.
     expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
@@ -711,7 +712,7 @@ describe('the copy and the restart', () => {
     await start('b')
     agent()
     instead = [async () => ({ refused: 'changed' })]
-    expect(await switched()).toBe('done')
+    expect(await passing(switched())).toBe('done')
     expect([copies(), restarts.length, said.length]).toEqual([2, 2, 1])
     expect(new Set(restarts.map(({ creationId }) => creationId)).size).toBe(2)
     expect(saved.filter(({ step }) => step === 'restarting').map(({ creationId }) => creationId)).toEqual(restarts.map(({ creationId }) => creationId))
@@ -751,7 +752,7 @@ describe('the copy and the restart', () => {
       await start('b')
       agent()
       instead = Array.from({ length: 4 }, () => async () => ({ refused: answer } as Restarted))
-      expect(await switched()).toBe('refused')
+      expect(await passing(switched())).toBe('refused')
       expect([copies(), restarts.length, said.length]).toEqual([3, 3, 0])
       expect(rowOf().transcriptPath).toContain(folder('default'))
       expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
@@ -1268,7 +1269,7 @@ describe('what a switch came to is taken off the row', () => {
     await start('b')
     agent()
     does({ state: 'draft', dialog: null, commands: 0 })
-    await switched()
+    await passing(switched())
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'draft', stop: STOP })
     expect([switcher.dismiss('agent-1', 'another'), switcher.dismiss('agent-2', STOP)]).toEqual([false, false])
     changed = []
@@ -1629,7 +1630,7 @@ describe('an agent at work that was picked an account for', () => {
     await waits()
     does(doing)
     switcher.turnEnded(rowOf(), false)
-    expect(await ended).toBe('refused')
+    expect(await passing(ended)).toBe('refused')
     untouched()
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), ...why })
   })
@@ -1827,7 +1828,7 @@ describe('an agent at work that was picked an account for', () => {
     instead = [async () => { agents.get('agent-1')!.row = { ...row, active: false }; return { refused: 'changed' } }]
     dying = async (step) => { if (step === 'waiting' && restarts.length === 1) await held.wait() }
     const { ended } = take(pick())
-    await until(held.begun)
+    await passing(until(held.begun))
     agents.get('agent-1')!.row = row
     switcher.back(row)
     held.go()
@@ -2004,7 +2005,7 @@ describe('an agent that ended', () => {
     await start('b')
     agent()
     does({ ...IDLE, state: 'draft' })
-    await switched()
+    await passing(switched())
     changed = []
     switcher.gone('agent-1')
     expect([switcher.state('agent-1'), changed]).toEqual([null, ['agent-1']])

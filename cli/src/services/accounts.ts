@@ -273,10 +273,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     core.agents.publishFrame?.(row, state ? { accountState: state } : {})
   }
 
-  /** A choice is for the conversation its agent is in. While a switch is under way, only its end says which that is. */
+  /** A choice is for the conversation its agent is in, and so is what came of it. While a switch is under way, only its end says
+   *  which that is. */
   function inConversation(agentId: string): void {
-    const sessionId = running.get(agentId)?.sessionId
-    if (sessionId && switcher.state(agentId)?.show !== 'moving') choices.isIn(agentId, sessionId)
+    const sessionId = running.get(agentId)?.sessionId, stop = choices.at(agentId)?.state.stop
+    if (!sessionId || switcher.state(agentId)?.show === 'moving') return
+    choices.isIn(agentId, sessionId)
+    if (stop && !choices.at(agentId)) switcher.dismiss(agentId, stop)
   }
 
   core.agents.follow?.((event) => {

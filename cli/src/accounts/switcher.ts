@@ -59,6 +59,9 @@ const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'
 /** How long an agent that stands at its limit is waited for, as its menu closes or its own hooks end. */
 const SETTLE_MS = 30_000
+/** How long a message takes that Harness types into the agent. Until the engine has it, it looks like the person's unsent text,
+ *  and the core refuses the restart. */
+const TYPED_MS = 1_000
 /** How long the reading of an account is waited for. Without it the last one decides. */
 const USAGE_MS = 5_000
 /** How long Claude Code has to show its account screen once it was sent a message. */
@@ -412,6 +415,7 @@ export function createSwitcher(deps: SwitchDeps): {
         throw refused(job, 'went_back')
       }
       why = end.refused === 'draft' || end.refused === 'commands' ? end.refused : 'busy'
+      if (end.refused === 'draft' || end.refused === 'changed') await typed(job)
     }
     throw refused(job, why)
   }
@@ -641,9 +645,14 @@ export function createSwitcher(deps: SwitchDeps): {
     await here(job)
     const { row } = job
     await door.closeLimitMenu(row)
-    const look = named && turns === seen ? await door.look(row)
+    const atRest = (): Promise<Look | null> => named && turns === seen ? door.look(row)
       // It stands at its limit, or its turn is over: it only has to come to rest.
-      : await inTime(SETTLE_MS, (signal) => door.settled(row, signal), job.gone.signal)
+      : inTime(SETTLE_MS, (signal) => door.settled(row, signal), job.gone.signal)
+    let look = await atRest()
+    if (look?.state === 'draft') {
+      await typed(job)
+      look = await atRest()
+    }
     job.gone.signal.throwIfAborted()
     const state = look?.state ?? 'working'
     if (named && (state === 'working' || state === 'asks')) {
@@ -658,6 +667,9 @@ export function createSwitcher(deps: SwitchDeps): {
     }
     if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
   }
+
+  /** Once a message that is being typed has reached the engine. */
+  const typed = (job: Job): Promise<unknown> => inTime(TYPED_MS, () => new Promise(() => {}), job.gone.signal)
 
   /** Whether both lead to one file: the core says a place in the disk's own letters, an account's folder is as it was typed. */
   async function isSameFile(a: string, b: string): Promise<boolean> {
