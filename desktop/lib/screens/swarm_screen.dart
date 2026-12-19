@@ -6839,10 +6839,18 @@ class _SwarmScreenState extends State<SwarmScreen> {
         !_choosesFor(search, _modelSelectionTarget)) {
       return;
     }
-    final answer = await search.pickAccount(row);
-    if (answer == null || !mounted || !identical(_search, search)) return;
-    // What follows is on the pane.
-    if (answer.refused == null && answer.error == null) _closeSearch();
+    final (:done, :said) = await search.pickAccount(
+      row,
+      h24: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    if (!mounted) return;
+    if (!identical(_search, search)) {
+      if (said != null) _showPaneActionHint(said);
+    } else if (done) {
+      _closeSearch();
+    } else if (said != null && !search.hasPreview) {
+      search.togglePreview();
+    }
   }
 
   void _chooseStartSearch(SwarmSearchSelection choice) {

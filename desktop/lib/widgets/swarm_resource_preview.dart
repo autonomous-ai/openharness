@@ -1578,7 +1578,10 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
         ),
         if (widget.search.modelUseErrorId == entry.id &&
             widget.search.modelUseError != null)
-          errorLine(widget.search.modelUseError!),
+          Semantics(
+            liveRegion: true,
+            child: errorLine(widget.search.modelUseError!),
+          ),
         SizedBox(height: cell.height),
         if (local != null) ...[
           // A model another app downloaded starts in that app, joined to the grid from there.

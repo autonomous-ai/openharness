@@ -3,11 +3,12 @@ import '../widgets/pane_list.dart' show paneListClock;
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:collection/collection.dart' show compareNatural;
 
 import '../accounts/account_lines.dart';
-import '../accounts/accounts_controller.dart' show SwitchAnswer;
 import '../accounts/accounts_models.dart';
 import '../models/api_connections_controller.dart'
     show ApiConnection, ApiModel, agentOnApiModel;
@@ -308,6 +309,13 @@ class SwarmSearchController extends ChangeNotifier {
 
   Agent? get _paneAgent => _agentOf(modelsPane?.machineId, modelsPane?.agentId);
 
+  /// The account [modelsPane]'s agent is signed in with, as its computer lists it.
+  EngineAccount? get _ownAccount => app.accounts
+      .of(modelsPane!.machineId)
+      .expand((engine) => engine.accounts)
+      .where(_isPaneOwn)
+      .firstOrNull;
+
   /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
   bool _isPaneOwn(EngineAccount account) {
     final agent = _paneAgent;
@@ -334,24 +342,65 @@ class SwarmSearchController extends ChangeNotifier {
             account.engine.switchesAgents &&
             account.hasLogin &&
             !isLimited(account, paneListClock.now())
-        ? kSwitchPane
+        ? _warned?.id == row.id
+              ? kSwitchAnyway
+              : kSwitchPane
         : null;
   }
 
   bool _picking = false;
 
-  /// Asks for what [accountPick] says of [row], once at a time. Null: it was not asked.
-  Future<SwitchAnswer?> pickAccount(SwarmDestination row) async {
-    final pane = modelsPane;
-    if (_picking || pane == null || accountPick(row) == null) return null;
+  /// The account whose row says that the agent's background commands will stop, and since when.
+  ({String id, DateTime at})? _warned;
+
+  /// Does what [accountPick] says of [row], once at a time. [done]: it was taken, and the pane tells the rest. [said]: why it
+  /// was not, which the row's preview says too while this picker is open.
+  Future<({bool done, String? said})> pickAccount(
+    SwarmDestination row, {
+    required bool h24,
+  }) async {
+    final pane = modelsPane, warned = _warned;
+    if (_picking ||
+        pane == null ||
+        accountPick(row) == null ||
+        // The second press of a double click came for the words that were on the button before.
+        warned != null &&
+            warned.id == row.id &&
+            clock.now().difference(warned.at) < kDoubleTapTimeout) {
+      return (done: false, said: null);
+    }
+    final to = models!.entries[row.modelId]!.account!;
+    final from = _ownAccount;
     _picking = true;
-    final answer = await app.accounts.switchAgent(
+    final (:refused, :error) = await app.accounts.switchAgent(
       pane.machineId,
       pane.agentId,
-      to: models!.entries[row.modelId]!.account!,
+      to: to,
+      mayEnd: warned?.id == row.id,
     );
     _picking = false;
-    return answer;
+    final said = refused == null
+        ? error
+        : switchWhyLine(
+            refused.why!,
+            engine: to.engine,
+            from: from == null ? null : accountName(from),
+            to: accountName(to),
+            reset: switch (refused.resetsAt) {
+              final at? => resetTime(at, paneListClock.now(), h24: h24),
+              null => null,
+            },
+            commands: refused.commands,
+          );
+    if (!_disposed) {
+      modelUseErrorId = said == null ? null : row.modelId;
+      modelUseError = said;
+      _warned = refused?.saysCommands == true
+          ? (id: row.id, at: clock.now())
+          : null;
+      notifyListeners();
+    }
+    return (done: said == null, said: said);
   }
 
   String? modelRowAction(SwarmDestination row) {

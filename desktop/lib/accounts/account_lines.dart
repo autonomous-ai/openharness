@@ -16,6 +16,7 @@ const kAdding = 'Adding…';
 const kUseFolder = 'Use a folder';
 const kUse = 'Use';
 const kSwitchPane = 'Switch this pane';
+const kSwitchAnyway = 'Switch anyway';
 const kRename = 'Rename';
 const kMoveUp = 'Move up';
 const kMoveDown = 'Move down';
