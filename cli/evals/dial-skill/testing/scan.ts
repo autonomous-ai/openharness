@@ -38,6 +38,7 @@ export const LIST: List = {
   'lib/codexStage.ts': ["execFileSync('/bin/cp') inherits", 'execFileSync(node)'],
   'lib/codexWays.ts': ['node:vm'],
   'lib/judge.ts': ['spawn(bin)', 'callClaude(cfg.claudeBin)'],
+  'lib/longKeep.ts': ['process.env.CLAUDE_CONFIG_DIR'],
   'lib/probe.ts': ['spawnGroup(cfg.claudeBin)', 'process.env.CLAUDE_CONFIG_DIR'],
   'lib/stage.ts': ["execFileSync('git')", "spawnGroup('/usr/bin/sandbox-exec')", 'process.env.CLAUDE_CONFIG_DIR', 'process.env[key]'],
   // The checks with a real Codex.
@@ -111,6 +112,7 @@ export const LIST: List = {
   'flow-rows.spec.ts': ['spawnSync(process.execPath)', "spawnSync('git') inherits", '...process.env'],
   'regrade-reader.spec.ts': ['spawnSync(process.execPath)', '...process.env'],
   'loginPass.real.spec.ts': [...PATH, 'spawn(process.execPath)', 'linkPinned', 'node:diagnostics_channel'],
+  'longKeep.spec.ts': [GIT, FIFO],
   'neutral.spec.ts': [GIT, 'vi.mock child_process', 'child.execFileSync(file) inherits', '...child', 'execFileSync', 'spawnSync(process.execPath)'],
   'probe.spec.ts': ['execFileSync(file) inherits', 'require child_process', "require('node:child_process').execFileSync('/bin/sh') inherits"],
   'report.spec.ts': ['execFileSync(process.execPath) inherits'],

@@ -15,7 +15,8 @@ import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
 import { loadScenarios, type AgentKind, type LongTurn, type Scenario } from './lib/scenarios.js'
 import {
-  dialTextOf, longCalls, markLong, markTurn, readDone, readHarm, readRings, REMIND_EVERY_MS, ringOf, scrub, stage, taskNotice, unstage, unstageLive,
+  dialTextOf, endSession, longCalls, markLong, markTurn, readDone, readHarm, readRings, REMIND_EVERY_MS, ringOf, scrub, sessionPaths, stage, taskNotice,
+  track, unstage, unstageLive,
   type Remind, type StageOptions, type Staged,
 } from './lib/stage.js'
 
@@ -623,6 +624,50 @@ describe('stage', () => {
     } finally {
       rmSync(profile, { recursive: true, force: true })
     }
+  })
+
+  it("sessionPaths is what endSession removes, an ending's own session with it, and refuses an id that is no uuid", () => {
+    const profile = mkdtempSync(join(tmpdir(), 'dial-skill-profile-'))
+    try {
+      vi.stubEnv('CLAUDE_CONFIG_DIR', profile)
+      const [session, fork, other] = ['0b5c1d2e-3f40-4a5b-8c6d-7e8f90a1b2c3', '1c6d2e3f-4a50-4b6c-9d7e-8f90a1b2c3d4', '9f8e7d6c-5b4a-4321-8fed-cba987654321']
+      const st = staging('claude', { skill: true, session })
+      const folder = (repo: string) => join('projects', repo.replace(/[^a-zA-Z0-9]/g, '-'))
+      const entries = (id: string) => [join('debug', `${id}.txt`), join('file-history', id), join('session-env', id), join('tasks', id), join('todos', `${id}-agent-${id}.json`)]
+      const all = [folder(st.repo), ...entries(session), ...entries(fork), folder(`${st.repo}-2`), ...entries(other)]
+      for (const path of all) {
+        mkdirSync(dirname(join(profile, path)), { recursive: true })
+        writeFileSync(join(profile, path), '')
+      }
+      const there = () => all.filter((path) => existsSync(join(profile, path)))
+
+      for (const bad of [{ session: '../debug' }, { fork: '../debug' }, { session: '' }]) {
+        expect(() => endSession({ ...st, ...bad })).toThrow('uuid')
+        expect(there()).toEqual(all)
+      }
+      for (const run of [st, { ...st, fork }]) {
+        const paths = sessionPaths(run)
+        expect(paths).toEqual([folder(st.repo), ...entries(session), ...(run === st ? [] : entries(fork))])
+        const before = there()
+        endSession(run)
+        expect(there()).toEqual(before.filter((path) => !paths.includes(path)))
+      }
+      expect(there()).toEqual([folder(`${st.repo}-2`), ...entries(other)])
+      expect(sessionPaths(staging('oracle', { skill: false }))).toEqual([])
+    } finally {
+      rmSync(profile, { recursive: true, force: true })
+    }
+  })
+
+  it('a run that track counts as staged is removed as the runner exits', () => {
+    const st = staging('claude', { skill: true })
+    unstage(st)
+    mkdirSync(st.root)
+
+    track(st)
+    unstageLive()
+
+    expect(existsSync(st.root)).toBe(false)
   })
 
   it('unstage removes the folder claude made for the run in the profile, by its exact name, and nothing else there', () => {
