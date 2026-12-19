@@ -1,7 +1,16 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { parseNewArgs } from '../lib/newCommand.js'
-import { step } from './commands.js'
-import { describe, expect, it } from 'vitest'
+import { setAgentSettingsForTest } from '../testing/agentSettings.js'
+import { accountsCommand } from './accounts.js'
+import { closeCommand, EXIT, psCommand, showCommand, step, tellCommand, waitCommand, type ClientDeps } from './commands.js'
+import type { Daemon } from './daemon.js'
+import { Ledger, ledgerPath } from './ledger.js'
+import type { Frame } from './model.js'
+import { switchCommand } from './switch.js'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { agentOfClient, answer, callerEnv, INSTRUCTIONS, mcpCommand, PROTOCOL_VERSIONS, result, STARTABLE_AGENTS, TOOLS, type McpDeps, type Ran } from './mcp.js'
 import { HARNESS_AGENT_TOOLS, HARNESS_AGENT_VERBS } from '../engines/facets/hooks.js'
 
@@ -12,6 +21,8 @@ function runner(ran: Partial<Ran> = {}) {
   return { calls, run }
 }
 const deps = (over: Partial<McpDeps> = {}): McpDeps => ({ run: runner().run, env: {}, cwd: '/work/here', session: 'mcp-1', ...over })
+type Listed = { name: string; description: string; inputSchema: { required: string[]; properties: Record<string, Schema> }; annotations?: Record<string, unknown> }
+interface Schema { type?: string; enum?: string[]; anyOf?: Schema[]; items?: Schema; minItems?: number }
 const call = (name: string, args: Record<string, unknown> = {}, id = 1) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } })
 
 describe('harness mcp', () => {
@@ -60,7 +71,7 @@ describe('harness mcp', () => {
   it('lists send only to a harness in its own pane: an agent outside Harness has nothing to be answered at', async () => {
     const names = async (inPane: boolean) => ((await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, deps({ inPane })))!.result as { tools: Array<{ name: string; argv?: unknown }> }).tools
     const outside = await names(false)
-    expect(outside.map((t) => t.name)).toEqual(['harness_whoami', 'harness_list', 'harness_search', 'harness_machines', 'harness_start', 'harness_wait', 'harness_read', 'harness_settings', 'harness_close'])
+    expect(outside.map((t) => t.name)).toEqual(['harness_whoami', 'harness_list', 'harness_search', 'harness_machines', 'harness_accounts', 'harness_start', 'harness_wait', 'harness_read', 'harness_switch', 'harness_settings', 'harness_close'])
     expect(outside.every((t) => t.argv === undefined)).toBe(true)
     expect((await names(true)).map((t) => t.name)).toContain('harness_send')
     expect(await answer(call('harness_send', { to: 'x', text: 'y' }), deps())).toMatchObject({ error: { code: -32602 } })
@@ -89,7 +100,7 @@ describe('harness mcp', () => {
     const codexAsks = (a: Record<string, unknown> = {}) => a.destructiveHint === true || (a.readOnlyHint !== true && (a.destructiveHint !== false || a.openWorldHint !== false))
     const listed = ((await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, deps({ inPane: true })))!.result as { tools: Array<{ name: string; annotations?: Record<string, unknown> }> }).tools
     expect(Object.fromEntries(listed.map((tool) => [tool.name, codexAsks(tool.annotations)]))).toEqual({
-      harness_whoami: false, harness_list: false, harness_search: false, harness_machines: false, harness_start: false, harness_wait: false, harness_read: false, harness_tell: false, harness_send: false, harness_close: false,
+      harness_whoami: false, harness_list: false, harness_search: false, harness_machines: false, harness_accounts: false, harness_switch: false, harness_start: false, harness_wait: false, harness_read: false, harness_tell: false, harness_send: false, harness_close: false,
       // Turning a setting on widens what agents may do: an engine that asks before an unmarked tool asks the person too.
       harness_settings: true,
     })
@@ -194,6 +205,70 @@ describe('harness mcp', () => {
       // `harness new` says that it needs a value.
       ['new', 'claude', '--account', '', ...rest], ['new', 'claude', '--account', '', ...rest],
     ])
+  })
+
+  it('offers the accounts to read, and the switch, each with the words of when to use it', async () => {
+    const { tools } = (await answer({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, deps()))!.result as { tools: Listed[] }
+    const of = (name: string) => tools.find((tool) => tool.name === name)!
+    const accounts = of('harness_accounts'), move = of('harness_switch')
+    expect(accounts.annotations).toEqual({ readOnlyHint: true })
+    expect(accounts.inputSchema).toMatchObject({ required: [], properties: { next: { enum: ['claude', 'codex'] }, for: { type: 'string' }, machine: { type: 'string' } } })
+    expect(Object.keys(accounts.inputSchema.properties)).toEqual(['next', 'for', 'machine'])
+    expect(accounts.description).toBe('The person\'s Claude Code and Codex accounts on each machine, by label: how much of the 5-hour and weekly limits is used, when each resets, and which harnesses run on each. '
+      + 'Read it before heavy work, and before you start several harnesses: spread them over accounts with room. next: the account an automatic switch would pick, for the harness in for, else for you; with none that has room, the first reset.')
+    // Without these Codex asks, or refuses where nobody can be asked.
+    expect(move.annotations).toEqual({ destructiveHint: false, idempotentHint: true, openWorldHint: false })
+    expect(move.inputSchema.required).toEqual(['account'])
+    expect(Object.keys(move.inputSchema.properties)).toEqual(['account', 'name', 'machine'])
+    expect(move.description).toBe('Move an agent to another of the person\'s accounts on its machine, in the same pane and conversation. Use it for an agent at its limit, or for yourself before heavy work your account has no room for; '
+      + 'pick an account with room from harness_accounts. It answers how it ended; for an agent still working, harness_wait tells you. Leave name out for yourself: it happens when this turn ends, then you are told to go on. '
+      + 'Never switch back and forth. A refusal is final.')
+    expect(of('harness_list').description).toContain('its account')
+    expect(of('harness_wait').description).toContain('A harness that stopped at a usage limit ends the wait, unless it is being switched.')
+  })
+
+  it('says email in no tool but to forbid one', () => {
+    const saying = JSON.stringify(TOOLS).match(/[^.:"]*e-?mail[^.:"]*/gi)!
+    expect(saying.map((said) => said.slice(said.lastIndexOf(',')))).toEqual([', never an email', ', never an email'])
+  })
+
+  it('reads the accounts and switches with every value it is given, and drops none that is no text', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    for (const args of [{}, { next: 'claude' }, { next: 'codex', for: ' scout ', machine: 'Mac mini' }, { next: 2 }, { next: 'claude', for: { name: 'scout' } }, { machine: ['mini'] }, { next: '', for: null }]) await answer(call('harness_accounts', args), d)
+    expect(r.calls.map((c) => c.argv)).toEqual([
+      ['accounts'], ['accounts', '--next', 'claude'], ['accounts', '--next', 'codex', '--for', 'scout', '--machine', 'Mac mini'],
+      ['accounts', '--next', ''], ['accounts', '--next', 'claude', '--for', ''], ['accounts', '--machine', ''], ['accounts', '--next', '', '--for', ''],
+    ])
+    r.calls.length = 0
+    for (const args of [{ account: ' Side jobs ' }, { account: 'Work', name: 'code review', machine: 'mini' }, {}, { account: 2 }, { account: 'Work', name: 7 }, { account: 'Work', name: null }, { account: 'Work', name: '' },
+      { account: 'Work', name: 'scout', machine: false }, { account: 'Work', name: '--account=Other' }]) await answer(call('harness_switch', args), d)
+    expect(r.calls.map((c) => c.argv)).toEqual([
+      ['switch', '--account', 'Side jobs'], ['switch', 'code review', '--account', 'Work', '--machine', 'mini'],
+      ['switch', '--account', ''], ['switch', '--account', ''], ['switch', '', '--account', 'Work'], ['switch', '', '--account', 'Work'], ['switch', '', '--account', 'Work'],
+      ['switch', 'scout', '--account', 'Work', '--machine', ''],
+      // No harness's name, and as an option it would move the caller.
+      ['switch', '', '--account', 'Work'],
+    ])
+  })
+
+  it('waits for, reads, tells and closes a harness on the machine it is given', async () => {
+    const r = runner(), d = deps({ run: r.run, inPane: true }), machine = ' Mac mini '
+    for (const [tool, args] of [['harness_wait', { names: ['a', 'b'] }], ['harness_read', { name: 'a' }], ['harness_tell', { name: 'a', text: 'go' }], ['harness_close', { name: 'a', now: true }]] as const) {
+      await answer(call(tool, { ...args, machine }), d)
+      await answer(call(tool, { ...args, machine: 3 }), d)
+    }
+    const there = ['--machine', 'Mac mini'], none = ['--machine', '']
+    expect(r.calls.map((c) => c.argv)).toEqual([
+      ['wait', ...there, 'a,b', '--timeout', '45s'], ['wait', ...none, 'a,b', '--timeout', '45s'], ['show', ...there, 'a'], ['show', ...none, 'a'],
+      ['tell', ...there, 'a', '--', 'go'], ['tell', ...none, 'a', '--', 'go'], ['close', ...there, 'a', '--now'], ['close', ...none, 'a', '--now'],
+    ])
+  })
+
+  // As a next step gives it: `harness_wait (names: "a")`.
+  it('waits for one harness by its name alone', async () => {
+    const r = runner(), d = deps({ run: r.run })
+    for (const names of [' a ', 'a,code review', 5]) await answer(call('harness_wait', { names }), d)
+    expect(r.calls.map((c) => c.argv[1])).toEqual(['a', 'a,code review', ''])
   })
 
   it('lets harness_start run any startable engine, not only claude and codex', async () => {
@@ -317,5 +392,139 @@ describe('harness mcp', () => {
     input.end()
     expect(await served).toBe(0)
     expect(JSON.parse(written.at(-1)!)).toEqual({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: 'wait' }] } })
+  })
+})
+
+/**
+ * What the verbs print as the next step is run as it stands, through the tools, by an agent that has nothing else: each call is
+ * held against its tool's own schema, and then made.
+ */
+describe('a next step, as a tool call', () => {
+  const NOW = Date.parse('2026-12-19T12:00:00Z'), EMAIL = 'planted@example.invalid'
+  const MINI = 'Mac "mini" $1'
+  const VERBS: Record<string, (argv: readonly string[], deps: ClientDeps) => Promise<number>> =
+    { accounts: accountsCommand, switch: switchCommand, wait: waitCommand, show: showCommand, ps: psCommand, close: closeCommand, tell: tellCommand }
+
+  type Json = Record<string, unknown>
+  /** A machine whose agents are [frames], standing as [its] says. */
+  class Machine implements Daemon {
+    asked: string[] = []
+    constructor(readonly machineId: string, readonly frames: Frame[], readonly its: { limits?: Json; switches?: Json; activity?: string } = {}) {}
+    async request(type: string, payload: Json = {}): Promise<Json> {
+      this.asked.push(type)
+      const { limits = {}, switches = {}, activity = 'idle' } = this.its
+      switch (type) {
+        case 'agents_list': return { agents: this.frames.filter((f) => payload.includeStopped || f.status !== 'stopped') }
+        case 'accounts_switch': return switches
+        case 'accounts_list': return payload.agents !== undefined
+          ? { labels: true, cursor: 0, events: [], agents: Object.entries(limits).map(([id, next]) => ({ id, account: 'Personal', limit: { window: '5h', resetsAt: NOW + 3_600_000, next, email: EMAIL } })) }
+          : { labels: true, engines: [{ engine: 'claude', email: EMAIL, accounts: ['Personal', 'Side jobs'].map((label) => ({ label, email: EMAIL, organization: EMAIL, state: 'ready', agents: [], limitedModels: [] })) }] }
+        case 'agent_close': return payload.mode === 'inspect' ? { activity } : { closed: true }
+        case 'agent_create_status': return { state: 'pending' }
+        case 'session_get': return { hasMore: false, events: [{ type: 'user_message', payload: { content: 'Go' } }, { type: 'text_delta', payload: { content: 'Done. '.repeat(900) } }, { type: 'done', payload: {} }] }
+        default: return { error: 'UNSUPPORTED' }
+      }
+    }
+    close(): void {}
+  }
+  const frame = (id: string, name = id, over: Partial<Frame> = {}): Frame => ({
+    id, sessionId: `s-${id}`, name, engine: 'claude', status: 'active', activity: { state: 'idle' }, tmuxPane: `%${id}`, createdAt: '2026-12-19T10:00:00Z', updatedAt: '2026-12-19T11:59:00Z', ...over,
+  })
+
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'agent-tools-'))
+    writeFileSync(join(dir, 'machine-name'), 'Mac Studio\n')
+    setAgentSettingsForTest(dir, { agentsTellAgents: true })
+    const ledger = new Ledger(ledgerPath(dir)), by = { machineId: 'm', agentId: 'lead', name: 'lead', engine: 'claude' }
+    ledger.append({ at: NOW, depth: 1, by, child: { machineId: 'mini', agentId: 'k1d1k1d1k1', name: 'code review' } })
+    ledger.append({ at: NOW, depth: 1, by, creation: { machineId: 'mini', creationId: 'creation-1', name: 'late', engine: 'claude' } })
+  })
+  afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
+
+  /** [argv] as `harness mcp` runs it: in the pane of `lead` here, with [mini] beside it. */
+  async function run([verb, ...argv]: string[], here: Machine, mini: Machine, over: Partial<ClientDeps> = {}): Promise<{ code: number; text: string }> {
+    const said: string[] = []
+    let now = NOW
+    const code = await VERBS[verb](argv, {
+      pane: '%lead', env: { HARNESS_VIA_MCP: '1' }, where: () => ({ port: 1, dataDir: dir, machineId: 'm', harnessPane: true }), now: () => now, sleep: async (ms) => { now += ms }, intervalMs: 1_000,
+      out: (line) => said.push(line), err: (line) => said.push(line), open: async (_where, id = 'm') => id === 'm' ? here : mini, ledger: (d) => new Ledger(ledgerPath(d)),
+      machines: async () => [{ machineId: 'm', label: 'Mac Studio', status: 'running', current: true }, { machineId: 'mini', label: MINI, status: 'running', current: false }],
+      record: async (_target, payload) => payload.action === 'children' ? { here: 0, away: [], notAsked: [] } : { state: 'queued', id: 'one' }, ...over,
+    })
+    return { code, text: said.join('\n') }
+  }
+
+  interface Call { said: string; tool: string; args: Json }
+  /** The calls named in [text], their arguments read whole. */
+  const callsIn = (text: string): Call[] => [...text.matchAll(/\bharness_\w+(?: \((?:"(?:\\.|[^"\\])*"|[^")])*\))?/g)].map(([said]) => {
+    const [, tool, list = ''] = /^(\w+)(?: \((.*)\))?$/.exec(said)!, args: Json = {}
+    const left = list.replace(/(\w+): ("(?:\\.|[^"\\])*"|\d+|true|false)(?:, |$)/g, (_, key: string, value: string) => { args[key] = JSON.parse(value); return '' })
+    expect(left, said).toBe('')
+    return { said, tool, args }
+  })
+  const fits = (value: unknown, { type, anyOf, enum: words, items, minItems = 0 }: Schema): boolean => anyOf ? anyOf.some((each) => fits(value, each))
+    : type === 'array' ? Array.isArray(value) && value.length >= minItems && value.every((each) => fits(each, items!))
+      : typeof value === type && (!words || words.includes(value as string))
+  /** What [tool]'s schema refuses of a call. */
+  const refusedOf = ({ tool, args }: Call): string[] => {
+    const its = TOOLS.find(({ name }) => name === tool)
+    if (!its) return ['no such tool']
+    const { properties, required } = its.inputSchema as Listed['inputSchema']
+    return [...required.filter((key) => !(key in args)).map((key) => `no ${key}`), ...Object.entries(args).filter(([key, value]) => !properties[key] || !fits(value, properties[key])).map(([key]) => key)]
+  }
+
+  const REVIEW = 'k1d1k1d1k1', there = ['--machine', MINI], onMini = `machine: ${JSON.stringify(MINI)}`
+  const both = { from: 'Personal', account: 'Side jobs' }
+  const CASES: Array<[what: string, argv: string[], steps: string[], its?: ConstructorParameters<typeof Machine>[2], over?: Partial<ClientDeps>]> = [
+    ['one here at its limit', ['accounts', '--machine', 'Mac Studio'], ['harness_switch (name: "scout", account: "Side jobs")'], { limits: { scout: 'Side jobs' } }],
+    ['one there at its limit', ['accounts', ...there], [`harness_switch (name: "code review", account: "Side jobs", ${onMini})`], { limits: { [REVIEW]: 'Side jobs' } }],
+    ['one here, and no account is named', ['accounts', '--machine', 'Mac Studio'], ['harness_accounts (next: "claude", for: "scout")'], { limits: { scout: null } }],
+    ['one there, and no account is named', ['accounts', ...there], [`harness_accounts (next: "claude", for: "code review", ${onMini})`], { limits: { [REVIEW]: null } }],
+    ['a switch here that waits', ['switch', 'scout', '--account', 'Side jobs'], ['harness_wait (names: "scout")'], { switches: { state: 'waiting', ...both } }],
+    ['a switch there that goes on', ['switch', 'code review', '--account', 'Side jobs', ...there], [`harness_wait (names: "code review", ${onMini})`], { switches: { state: 'moving', ...both } }],
+    ['no account of that label', ['switch', 'scout', '--account', 'Nope'], ['harness_accounts'], { switches: { error: 'UNKNOWN_ACCOUNT' } }],
+    ['an email for a label', ['switch', 'scout', '--account', EMAIL], ['harness_accounts']],
+    ['a lab that refuses, here', ['switch', 'scout', '--account', 'Side jobs'], ['harness_switch (name: "scout", account: "Personal")'], { switches: { error: 'LAB_REFUSED', ...both } }],
+    ['a lab that refuses, there', ['switch', 'code review', '--account', 'Side jobs', ...there], [`harness_switch (name: "code review", account: "Personal", ${onMini})`], { switches: { error: 'LAB_REFUSED', ...both } }],
+    ['an agent with no pane, and no name', ['switch', '--account', 'Side jobs'], ['harness_switch (name: "<name>", account: "<label>")'], {}, { pane: undefined }],
+    ['no harness of that name here', ['switch', 'nobody', '--account', 'Side jobs'], ['harness_list']],
+    ['no harness of that name there', ['accounts', '--next', 'claude', '--for', 'nobody', ...there], [`harness_list (${onMini})`]],
+    ['one there that has not started', ['switch', 'late', '--account', 'Side jobs', ...there], [`harness_wait (names: "late", ${onMini})`]],
+    ['a wait there that is over', ['wait', 'code review', ...there], [`harness_read (name: "code review", ${onMini})`]],
+    ['a wait there that ran out, on one not started', ['wait', 'late', ...there, '--timeout', '3s'], [`harness_wait (names: "late", ${onMini})`]],
+    ['one there, read', ['show', 'code review', ...there], [
+      `harness_read (name: "code review", chars: 5399, ${onMini})`, `harness_tell (name: "code review", text: "<work>", ${onMini})`, `harness_close (name: "code review", ${onMini})`]],
+    ['one there, told', ['tell', 'code review', ...there, '--', 'go'], [`harness_wait (names: "code review", ${onMini})`, `harness_read (name: "code review", ${onMini})`]],
+    ['one there that works, closed', ['close', 'code review', ...there], [`harness_wait (names: "code review", ${onMini})`], { activity: 'working' }],
+  ]
+  it.each(CASES)('%s: each is one its tool takes, and does not come back as misused', async (_, argv, steps, its = {}, over = {}) => {
+    const here = new Machine('m', [frame('lead'), frame('scout')], its), mini = new Machine('mini', [frame(REVIEW, 'code review')], its)
+    const { text } = await run(argv, here, mini, over), calls = callsIn(text)
+    expect(calls.map(({ said }) => said)).toEqual(steps)
+    expect(text).not.toContain(EMAIL)
+    for (const each of calls) {
+      expect(refusedOf(each), each.said).toEqual([])
+      mini.asked.length = 0
+      const again = await run(TOOLS.find(({ name }) => name === each.tool)!.argv(each.args, dir), here, mini)
+      expect(again.code, again.text).not.toBe(EXIT.usage)
+      expect(again.text).not.toContain(EMAIL)
+      if (each.args.machine !== undefined) expect(mini.asked, each.said).not.toEqual([])
+    }
+  })
+
+  it('a value that is no text moves nobody: the verb refuses it', async () => {
+    const here = new Machine('m', [frame('lead'), frame('scout')], { switches: { state: 'waiting', ...both } }), mini = new Machine('mini', [], {})
+    const move = TOOLS.find(({ name }) => name === 'harness_switch')!
+    for (const args of [{}, { account: 2 }, { account: ' ', name: 'scout' }, { account: 'Work', name: 7 }, { account: 'Work', name: null }, { account: 'Work', name: '' }, { account: 'Work', name: '--json' },
+      { account: 'Work', name: '--account=Other' }, { account: 'Work', name: 'scout', machine: 4 }, { account: 'Work', name: 'scout', machine: null }, { account: 'Work', name: '--help' }]) {
+      expect((await run(move.argv(args, dir), here, mini)).code, JSON.stringify(args)).not.toBe(EXIT.ok)
+    }
+    expect([...here.asked, ...mini.asked]).not.toContain('accounts_switch')
+    expect((await run(move.argv({ account: 'Work' }, dir), here, mini)).code).toBe(EXIT.ok)
+    const accounts = TOOLS.find(({ name }) => name === 'harness_accounts')!
+    for (const args of [{ next: 1 }, { next: null }, { next: 'grok' }, { for: 'scout' }, { next: 'claude', for: 3 }, { next: 'claude', for: null }, { machine: 5 }]) {
+      expect((await run(accounts.argv(args, dir), here, mini)).code, JSON.stringify(args)).not.toBe(EXIT.ok)
+    }
   })
 })
