@@ -361,12 +361,16 @@ export class RowsOut {
     host.asking = false
   }
 
-  /** What [host] is to close and to be posted: each row it has not taken as it is, or has not heard. */
+  /** What [host] is to close and to be posted: each row it has not taken as it is, or has not heard. One new again under
+   *  its id (a prompt asked again in the same words) is closed first where the host may hold it, which rings no row twice
+   *  until it was closed. */
   private owed(host: RowHost): { close: string[]; post: Array<OutRow & { sound: boolean }> } {
-    const close = host.all ? [] : [...host.took.keys()].filter((id) => !this.target.has(id)).slice(0, NOTICE_CARDS_MAX)
+    const { all, took, told } = host
     const post = [...this.target.values()].map((row) => ({ ...row, sound: this.sounds(host, row) }))
-      .filter(({ card, key, sound }) => host.all || sound || host.took.get(card.id) !== key)
-    return { close, post }
+      .filter(({ card, key, sound }) => all || sound || took.get(card.id) !== key)
+    const again = post.filter(({ card: { id }, newAt, sound }) => sound && (all || took.has(id)) && told.has(id) && told.get(id)!.newAt !== newAt)
+    const gone = all ? [] : [...took.keys()].filter((id) => !this.target.has(id))
+    return { close: [...gone, ...again.map(({ card }) => card.id)].slice(0, NOTICE_CARDS_MAX), post }
   }
 
   /** Whether [row] is to sound at [host]: new since the host came, and not heard there. A menu beside its quota row is
