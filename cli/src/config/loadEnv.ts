@@ -20,10 +20,22 @@ export function loadEnvFile(env: NodeJS.ProcessEnv = process.env, platform: Node
 }
 
 
+/**
+ * Ends this start with exit code 1 by itself: thrown to the top, the error stops every module after this one, and the
+ * process ends as nothing holds it open. Not process.exit, which can hang for good: it joins V8's background threads
+ * while one of them waits for the main thread to collect garbage (nodejs/node#54918, #5775).
+ */
+function endStart(error: Error): never {
+  process.exitCode = 1
+  // The line is said: Node's own report, with the stack, is left out.
+  process.setUncaughtExceptionCaptureCallback(() => {})
+  throw error
+}
+
 /** [loadEnvFile] as every start runs it, and the account's home asked once ([home]) before anything reads it: a
- *  refused setting, or no profile on Windows, is one line and exit 1, not a crash. The daemon's line goes to its log. */
+ *  refused setting, or no profile on Windows, is one line and exit code 1, not a crash. The daemon's line goes to its log. */
 export function loadEnvAtStart(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform,
-  write: (line: string) => unknown = process.stderr.write.bind(process.stderr), exit: (code: number) => unknown = process.exit.bind(process),
+  write: (line: string) => unknown = process.stderr.write.bind(process.stderr), end: (error: Error) => unknown = endStart,
   home: () => string = () => accountHome(platform)): void {
   try {
     home()
@@ -31,7 +43,7 @@ export function loadEnvAtStart(env: NodeJS.ProcessEnv = process.env, platform: N
   } catch (error) {
     if (!(error instanceof LocalPathRefused || error instanceof NoAccountProfile)) throw error
     write(`harness: ${error.message}\n`)
-    exit(1)
+    end(error)
   }
 }
 
