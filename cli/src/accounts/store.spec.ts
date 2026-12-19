@@ -826,8 +826,9 @@ describe('what linked computers last said of who is signed in there', () => {
     // A model may have no week of its own any more: said no more, that one goes with its reset.
     const opus = reading({ window: 'model', model: 'Opus' }), both = [reading({ usedPercent: 80, at: NOW + 1 }), week]
     expect(await says(opus)).toEqual([...both, opus])
+    // Any other goes with its reset too: a plan may have no such window any more.
     now = NOW + HOUR
-    expect(await says()).toEqual(both)
+    expect(await says()).toEqual([week])
     // From the future since this computer's clock was set back: nothing would ever be newer.
     now = NOW - HOUR
     expect(await says(reading({ window: 'seven_day', at: now }))).toEqual([reading({ window: 'seven_day', at: now })])
