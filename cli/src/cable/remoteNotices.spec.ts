@@ -437,6 +437,39 @@ describe('RemoteNotices rows', () => {
     expect(rowChanges.at(-1)!.rang).toEqual([])
   })
 
+  // A post whose answer was lost goes again: the host may have rung it, then lost its computer a minute.
+  it('never rings a row again that went with its machine\'s loss or a ✕ here, until that machine closed it', () => {
+    const { remote, rowChanges } = desk()
+    const again = () => {
+      remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
+      expect(rowChanges.at(-1)).toMatchObject({ added: [{ id: 's00000001' }] })
+      return rowChanges.at(-1)!.rang.length
+    }
+    const lose = () => { remote.lost(M1); vi.advanceTimersByTime(60_000) }
+    expect(again()).toBe(1)
+    lose()
+    expect(again()).toBe(0)
+    remote.remoteRowDone(remote.remoteRows()[0].row)
+    expect(again()).toBe(0)
+    lose()
+    remote.close(M1, ['s00000001'])
+    expect(again()).toBe(1)
+    lose()
+    remote.post(M1, rowPost(M1, [], { all: true }))
+    expect(again()).toBe(1)
+  })
+
+  it('remembers the newest eighty rows it rang of a machine', () => {
+    const { remote, rowChanges } = desk()
+    const lose = () => { remote.lost(M1); vi.advanceTimersByTime(60_000) }
+    for (const from of [0, 40, 80]) {
+      remote.post(M1, rowPost(M1, rowIds(from === 80 ? 1 : 40, from).map((id) => rowCard(id))))
+      lose()
+    }
+    remote.post(M1, rowPost(M1, [rowCard('s00000001'), rowCard('s00000000')]))
+    expect(rowChanges.at(-1)!.rang).toEqual([held({ id: 's00000000' })])
+  })
+
   it('rings a row closed, then posted again with its sound, again on a new row id', () => {
     const { remote, rowChanges } = desk()
     remote.post(M1, rowPost(M1, [rowCard('s00000001')]))
