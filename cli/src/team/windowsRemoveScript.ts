@@ -10,7 +10,7 @@
  * - Removal goes in the order that lets a refusal change nothing: the task is disabled, not unregistered, until the
  *   account is gone (registering it again would need a password nobody knows), and the profile goes before the account.
  */
-import { modulesByPath } from '../lib/windows/powershell.js'
+import { modulesByPath, systemRoot } from '../lib/windows/powershell.js'
 import { ps } from '../lib/windows/powershellQuote.js'
 import { TEAM_CONFIG_FILES, checkWindowsPath, checkWindowsUser } from './layout.js'
 import { REMOVE_REFUSED, SENTINEL_NAME, type RemoveScriptInput } from './removeScript.js'
@@ -73,7 +73,7 @@ const PRELUDE = [
   '}',
   // This run's own files, in a folder of the system's temporary folder that it makes with its ACL, removed as it ends.
   'function New-Stage([string]$sddl) {',
-  "  $script:RT = Join-Path $env:SystemRoot ('Temp\\harness-team-' + [guid]::NewGuid().ToString('N'))",
+  "  $script:RT = Join-Path $WINDOWS ('Temp\\harness-team-' + [guid]::NewGuid().ToString('N'))",
   '  Set-Folder $script:RT $sddl',
   '  return $script:RT',
   '}',
@@ -81,7 +81,7 @@ const PRELUDE = [
   // Operators and Performance Log Users: registering a task does not grant it (DESKTOP-0TFH0OJ, 2026-10-28: the team
   // task never ran, and the Security log said 4625, "not been granted the requested logon type", 0xC000015B). Set
   // through secedit, Microsoft's, with the right's whole list as it is plus or less this one SID.
-  "$SECEDIT = Join-Path $env:SystemRoot 'System32\\secedit.exe'",
+  "$SECEDIT = Join-Path $WINDOWS 'System32\\secedit.exe'",
   'function Set-BatchLogon([string]$sid, [bool]$grant) {',
   "  $inf = Join-Path $script:RT 'rights.inf'",
   '  & $SECEDIT /export /areas USER_RIGHTS /cfg $inf /quiet | Out-Null',
@@ -289,6 +289,8 @@ export function buildWindowsRemoveScript(input: RemoveScriptInput): string {
     '# It leaves the owner\'s profile private, as setup made it.',
     modulesByPath('Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.LocalAccounts',
       'CimCmdlets', 'ScheduledTasks'),
+    // Windows' own folder as the CLI found it (powershell.ts systemRoot): the environment's SystemRoot is the caller's.
+    `$WINDOWS = ${ps(systemRoot())}`,
     ...PRELUDE,
     `$TEAM = ${ps(user)}`,
     `$TEAM_HOME = ${ps(home)}`,
@@ -319,7 +321,7 @@ export function buildWindowsRemoveScript(input: RemoveScriptInput): string {
     ...windowsRemoveHelperLines(),
     // Add-Type writes the helper's source and its compiled file to the temporary folder, then loads it: a folder of this
     // run's own, SYSTEM's and Administrators', as every other file of this step.
-    "$build = Join-Path $env:SystemRoot ('Temp\\harness-team-build-' + [guid]::NewGuid().ToString('N'))",
+    "$build = Join-Path $WINDOWS ('Temp\\harness-team-build-' + [guid]::NewGuid().ToString('N'))",
     `Set-Folder $build ${PRIVATE_SDDL}`,
     '$tempWas = $env:TEMP, $env:TMP; $env:TEMP = $build; $env:TMP = $build',
     `try { Load-Helper } catch { die "could not prepare the safe delete ($($_.Exception.Message)); nothing was removed" 1 } finally { $env:TEMP, $env:TMP = $tempWas; Remove-Tree $build }`,

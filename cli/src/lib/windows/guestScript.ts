@@ -12,7 +12,7 @@
  * from a person is ever interpolated into PowerShell source. Account passwords are made inside the processor and handed
  * only to Task Scheduler's COM call.
  */
-import { modulesByPath } from './powershell.js'
+import { modulesByPath, systemRoot } from './powershell.js'
 import { ps } from './powershellQuote.js'
 import { WINDOWS_GUEST_ANSWERS, WINDOWS_GUEST_RECORDS, WINDOWS_GUEST_REQUESTS, WINDOWS_GUEST_ROOT, WINDOWS_GUEST_SCRIPTS, WINDOWS_GUEST_SETUP_VERSION, WINDOWS_GUEST_VERSION_FILE } from './guestTree.js'
 import { WINDOWS_GUEST_TASK, WINDOWS_GUEST_TASK_NAME, WINDOWS_GUEST_TASK_PATH } from './guestSetupClient.js'
@@ -41,9 +41,9 @@ const PRELUDE = [
   "$ADMINS = 'S-1-5-32-544'",
   "$USERS = 'S-1-5-32-545'",
   "$SYSTEM_SID = 'S-1-5-18'",
-  "$ICACLS = Join-Path $env:SystemRoot 'System32\\icacls.exe'",
-  "$POWERSHELL = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
-  "$CMD = Join-Path $env:SystemRoot 'System32\\cmd.exe'",
+  "$ICACLS = Join-Path $WINDOWS 'System32\\icacls.exe'",
+  "$POWERSHELL = Join-Path $WINDOWS 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
+  "$CMD = Join-Path $WINDOWS 'System32\\cmd.exe'",
   '$REPARSE = [IO.FileAttributes]::ReparsePoint',
   'function Owner-Of([string]$path) { (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier]).Value }',
   'function Item-At([string]$path) { Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue }',
@@ -97,6 +97,8 @@ export function buildWindowsGuestInstallScript(input: WindowsGuestInstallInput):
     '# Running it again repairs the group, tree, sentinel and task; it never removes a guest.',
     modulesByPath('Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.LocalAccounts',
       'ScheduledTasks'),
+    // Windows' own folder as the CLI found it (powershell.ts systemRoot): the environment's SystemRoot is the caller's.
+    `$WINDOWS = ${ps(systemRoot())}`,
     ...PRELUDE,
     `$OWNER = ${ps(input.owner)}`,
     `$OWNER_HOME = ${ps(input.ownerHome)}`,
@@ -162,7 +164,7 @@ export function buildWindowsGuestInstallScript(input: WindowsGuestInstallInput):
     '  Set-Folder $PTYBIN ("O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;" + $OWNER_SID + ")(A;OICI;0x1200a9;;;" + $guestSid + ")")',
     '  Get-ScheduledTask -TaskPath $HOST_TASK_PATH -ErrorAction SilentlyContinue | ForEach-Object { try { Stop-ScheduledTask -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction Stop } catch {} }',
     '  Get-LocalUser | Where-Object { $_.Name -like \'hg_*\' } | ForEach-Object {',
-    '    & (Join-Path $env:SystemRoot "System32\\taskkill.exe") /F /IM harness-pty.exe /FI ("USERNAME eq " + $env:COMPUTERNAME + "\\" + $_.Name) 2>$null | Out-Null',
+    '    & (Join-Path $WINDOWS "System32\\taskkill.exe") /F /IM harness-pty.exe /FI ("USERNAME eq " + $env:COMPUTERNAME + "\\" + $_.Name) 2>$null | Out-Null',
     '  }',
     '  try { Copy-Item -LiteralPath $PTY_SRC -Destination (Join-Path $PTYBIN "harness-pty.exe") -Force -ErrorAction Stop }',
     '  catch { if (-not (Test-Path -LiteralPath (Join-Path $PTYBIN "harness-pty.exe"))) { die "the terminal host could not be staged: $($_.Exception.Message)" 9 } }',
@@ -244,6 +246,8 @@ export function buildWindowsGuestProcessorScript(input: { owner: string; ownerHo
     '# accepts exactly one request file, checks it, performs one operation, writes one answer and deletes the request.',
     modulesByPath('Microsoft.PowerShell.Management', 'Microsoft.PowerShell.Security', 'Microsoft.PowerShell.LocalAccounts',
       'CimCmdlets'),
+    // Windows' own folder as the CLI found it (powershell.ts systemRoot): the environment's SystemRoot is the caller's.
+    `$WINDOWS = ${ps(systemRoot())}`,
     ...PRELUDE,
     `$OWNER = ${ps(input.owner)}`,
     `$OWNER_HOME = ${ps(input.ownerHome)}`,
@@ -379,11 +383,11 @@ export function buildWindowsGuestProcessorScript(input: { owner: string; ownerHo
     '# Task Scheduler gives a password logon only when the right is granted; New-LocalUser does not grant it.',
     'function Set-BatchLogon([string]$sid, [bool]$grant) {',
     // secedit's two files, in a folder of this call's own, SYSTEM's and Administrators', as every other file it uses.
-    '  $dir = Join-Path $env:SystemRoot ("Temp\\harness-guest-rights-" + [guid]::NewGuid().ToString("N"))',
+    '  $dir = Join-Path $WINDOWS ("Temp\\harness-guest-rights-" + [guid]::NewGuid().ToString("N"))',
     '  Set-Folder $dir "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"',
     '  $inf = Join-Path $dir "rights.inf"',
     '  try {',
-    '    & (Join-Path $env:SystemRoot "System32\\secedit.exe") /export /areas USER_RIGHTS /cfg $inf /quiet | Out-Null',
+    '    & (Join-Path $WINDOWS "System32\\secedit.exe") /export /areas USER_RIGHTS /cfg $inf /quiet | Out-Null',
     '    if ($LASTEXITCODE -ne 0) { throw "could not read the batch logon right" }',
     '    $line = @(Get-Content -LiteralPath $inf | Where-Object { $_ -like "SeBatchLogonRight*" })',
     '    $listed = if ($line.Count) { @(($line[0] -split "=", 2)[1].Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }) } else { @() }',
@@ -403,7 +407,7 @@ export function buildWindowsGuestProcessorScript(input: { owner: string; ownerHo
     "'@",
     '    $text = $text.Replace("__RIGHTS__", ($next -join ","))',
     '    Set-Content -LiteralPath $inf -Encoding Unicode -Value $text',
-    '    & (Join-Path $env:SystemRoot "System32\\secedit.exe") /configure /db (Join-Path $dir "rights.sdb") /cfg $inf /areas USER_RIGHTS /quiet | Out-Null',
+    '    & (Join-Path $WINDOWS "System32\\secedit.exe") /configure /db (Join-Path $dir "rights.sdb") /cfg $inf /areas USER_RIGHTS /quiet | Out-Null',
     '    if ($LASTEXITCODE -ne 0) { throw "could not change the batch logon right" }',
     '  } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }',
     '}',
@@ -493,10 +497,10 @@ export function buildWindowsGuestProcessorScript(input: { owner: string; ownerHo
     '  Remove-Item -LiteralPath (Join-Path $REC ($user + ".json")) -Force -ErrorAction SilentlyContinue',
     // No per-process WMI: an owner-side loop over every process is what hung the PC during the spike. taskkill filters by
     // the account name in the kernel and stops the whole tree.
-    '  & (Join-Path $env:SystemRoot "System32\\schtasks.exe") /end /tn ($HOST_TASK_PATH + $user) 2>$null | Out-Null',
-    '  & (Join-Path $env:SystemRoot "System32\\schtasks.exe") /delete /tn ($HOST_TASK_PATH + $user) /f 2>$null | Out-Null',
+    '  & (Join-Path $WINDOWS "System32\\schtasks.exe") /end /tn ($HOST_TASK_PATH + $user) 2>$null | Out-Null',
+    '  & (Join-Path $WINDOWS "System32\\schtasks.exe") /delete /tn ($HOST_TASK_PATH + $user) /f 2>$null | Out-Null',
     '  Remove-Item -LiteralPath (Join-Path $HOSTS $user) -Recurse -Force -ErrorAction SilentlyContinue',
-    '  & (Join-Path $env:SystemRoot "System32\\taskkill.exe") /FI ("USERNAME eq " + $user) /F /T 2>$null | Out-Null',
+    '  & (Join-Path $WINDOWS "System32\\taskkill.exe") /FI ("USERNAME eq " + $user) /F /T 2>$null | Out-Null',
     '  Set-BatchLogon $sid $false',
     '  $profiles = @(Get-CimInstance Win32_UserProfile | Where-Object { $_.SID -eq $sid })',
     '  $pending = $null',
