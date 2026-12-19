@@ -79,6 +79,8 @@ const SCREEN_MS = 5_000
 const ACCOUNT_SCREEN = 'account'
 /** How often a conversation is copied in one switch: a turn may begin after each copy. */
 const COPIES_MAX = 3
+/** How many agents' rows are kept: what ended for one that was deleted since is of no use. */
+const STATES_MAX = 256
 /** The core's refusals after which the agent is looked at again, and its conversation copied again. */
 const AGAIN = new Set(['working', 'asks', 'draft', 'commands', 'changed'])
 
@@ -154,6 +156,7 @@ export async function accountOf(row: AgentView, accounts: readonly Account[], la
 
 /** What [ask] answers within [ms] and before [gone], else null. Nothing of it is left then: it is told by the signal. */
 async function inTime<T>(ms: number, ask: (signal: AbortSignal) => Promise<T>, gone?: AbortSignal): Promise<T | null> {
+  gone?.throwIfAborted()
   const over = new AbortController(), stop = (): void => { over.abort() }
   const timer = setTimeout(stop, ms)
   gone?.addEventListener('abort', stop)
@@ -199,7 +202,8 @@ export function createSwitcher(deps: SwitchDeps): {
   /** A turn of that agent ended, in an [error] or not. One that waits for it goes on. The first one after a switch says whether
    *  the lab took the conversation. */
   turnEnded(row: AgentView, error: boolean): void
-  /** Goes on with what was under way as the process ended, and with what was left open since. [rows]: the agents there are. */
+  /** Goes on with what was under way as the process ended, and with what was left open since: to be called each time the core
+   *  is back. [rows]: the agents there are. */
   resume(rows: readonly AgentView[]): Promise<void>
   state(agentId: string): AccountState | null
 } {
@@ -211,8 +215,10 @@ export function createSwitcher(deps: SwitchDeps): {
   let timer: NodeJS.Timeout | undefined
 
   function show({ agentId, by }: Pick<SwitchRecord, 'agentId' | 'by'>, state: AccountState | null): void {
+    states.delete(agentId)
     if (state) states.set(agentId, { state, by })
-    else states.delete(agentId)
+    const oldest = states.size > STATES_MAX && [...states.keys()].find((id) => !jobs.has(id))
+    if (oldest) states.delete(oldest)
     deps.changed(agentId)
   }
   /** `to` is the same as `from` until one is chosen. */
@@ -255,6 +261,8 @@ export function createSwitcher(deps: SwitchDeps): {
       over = error instanceof Over ? error : failed(job, error)
     }
     if (over !== PARKED) return end(job, over)
+    // A turn of its agent ended as it was looked at.
+    if (job.turns !== job.seen) return enqueue(job)
     job.parked = true
     show(job.record, shown(job, 'waiting'))
     arm()
@@ -286,6 +294,14 @@ export function createSwitcher(deps: SwitchDeps): {
       }
       arm()
     }, Math.max(0, Math.min(...waiting.map(until)) - now()))
+  }
+
+  /** It is looked at again, in its place in the queue. */
+  function wake(job: Job): void {
+    if (!job.parked) return
+    job.parked = false
+    arm()
+    enqueue(job)
   }
 
   /** Ends [job] before anything of its agent is closed. What it does just now ends at its next step. Its record is the
@@ -447,10 +463,9 @@ export function createSwitcher(deps: SwitchDeps): {
     if (look.dialog === ACCOUNT_SCREEN) return labRefused(job, way, row.transcriptPath!)
     job.moved = true
     await save(job, 'saying')
-    // A record has the id of its stop alone. Once the agent went on, its last turn is another.
+    // A record has the id of its stop alone.
     const last = job.stop ?? (stop === null ? null : (await lastTurn(row))?.stop)
-    if (last?.id === stop) job.stop = last
-    if (job.stop) await store.handle(job.stop)
+    if (last?.id === stop) await store.handle(last)
     // As of the restart: a limit the new account met since then is a new one.
     if (by === 'tap') await store.pickFor(agentId, at)
     return tell(job, look, () => labRefused(job, way, row.transcriptPath!))
@@ -463,8 +478,10 @@ export function createSwitcher(deps: SwitchDeps): {
   async function tell(job: Job, look: Look, screen: () => Promise<Over>): Promise<Over> {
     const { record: { agentId, engine, inputId, stop, said: before, at }, row } = job
     const moved = new Over('done', shown(job, 'moved')), unsure = new Over('done', shown(job, 'moved', { why: 'unsure' }))
-    if (!isTold(job) || look.state === 'working' || stop !== null && !job.stop || await door.queued(agentId)) return moved
-    if (askedSince(engine, await tailOf(row.transcriptPath!), job.stop?.at ?? at)) return moved
+    if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
+    const lines = await tailOf(row.transcriptPath!)
+    // Once it went on, its last turn is another, also when nobody wrote.
+    if (stop === null ? askedSince(engine, lines, at) : stopIn(engine, agentId, lines)?.stop?.id !== stop) return moved
     if (before) return unsure
     await save(job, 'saying', { said: true })
     const said = await door.say(agentId, MESSAGE, inputId)
@@ -529,31 +546,26 @@ export function createSwitcher(deps: SwitchDeps): {
    *  picked by name for an agent at work waits for the turn's end outside the queue. */
   async function isIdle(job: Job): Promise<void> {
     const { named, mayEnd } = job.record
-    for (;;) {
-      await here(job)
-      const { row, turns, seen } = job
-      job.seen = turns
-      await door.closeLimitMenu(row)
-      const look = named && turns === seen ? await door.look(row)
-        // It stands at its limit, or its turn is over: it only has to come to rest.
-        : await inTime(SETTLE_MS, (signal) => door.settled(row, signal), job.gone.signal)
-      job.gone.signal.throwIfAborted()
-      const state = look?.state ?? 'working'
-      if (named && (state === 'working' || state === 'asks')) {
-        if (job.record.step !== 'waiting') await save(job, 'waiting', { at: job.asked })
-        if (job.turns === turns) throw PARKED
-        // That turn ended as the agent was looked at.
-        continue
-      }
-      if (state === 'draft') throw refused(job, 'draft')
-      if (state !== 'idle') {
-        // It can't be read, or it is no longer the agent of that row.
-        await here(job)
-        throw refused(job, 'busy')
-      }
-      if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
-      return
+    await here(job)
+    const { row, turns, seen } = job
+    job.seen = turns
+    await door.closeLimitMenu(row)
+    const look = named && turns === seen ? await door.look(row)
+      // It stands at its limit, or its turn is over: it only has to come to rest.
+      : await inTime(SETTLE_MS, (signal) => door.settled(row, signal), job.gone.signal)
+    job.gone.signal.throwIfAborted()
+    const state = look?.state ?? 'working'
+    if (named && (state === 'working' || state === 'asks')) {
+      if (job.record.step !== 'waiting') await save(job, 'waiting', { at: job.asked })
+      throw PARKED
     }
+    if (state === 'draft') throw refused(job, 'draft')
+    if (state !== 'idle') {
+      // It can't be read, or it is no longer the agent of that row.
+      await here(job)
+      throw refused(job, 'busy')
+    }
+    if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
   }
 
   /** How the agent's last turn ended, when that was at a limit. */
@@ -694,9 +706,10 @@ export function createSwitcher(deps: SwitchDeps): {
     },
     async resume(rows) {
       for (const record of store.switches(now())) {
-        const { agentId, step, named } = record, row = rows.find((each) => each.agentId === agentId)
-        if (jobs.has(agentId)) continue
-        if (!row) await forget(agentId)
+        const { agentId, step, named } = record, job = jobs.get(agentId), row = rows.find((each) => each.agentId === agentId)
+        // Its turn may have ended while the core was away.
+        if (job) wake(job)
+        else if (!row) await forget(agentId)
         else enqueue(take(row, record, named && step === 'waiting' ? 'waiting' : 'moving', { left: true, closing: step === 'restarting' || step === 'saying' }).job)
       }
     },
@@ -708,10 +721,7 @@ export function createSwitcher(deps: SwitchDeps): {
       const job = jobs.get(row.agentId), was = states.get(row.agentId)
       if (job) {
         job.turns++
-        if (!job.parked) return
-        job.parked = false
-        arm()
-        return enqueue(job)
+        return wake(job)
       }
       if (!was) return
       const { show: what, why } = was.state, moved = what === 'moved'
