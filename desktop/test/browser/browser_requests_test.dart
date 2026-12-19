@@ -4,6 +4,7 @@ import 'package:harness/core/models.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import '../support/no_accounts.dart';
 import '../swarm_state_test.dart' show createApp;
 
 /// A machine's daemon as the browser requests see it: each request is recorded
@@ -33,6 +34,7 @@ class _Daemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (!type.startsWith('agent_browser') && type != 'agent_create') {
       return const {};
     }

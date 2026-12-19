@@ -7,6 +7,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// Pasting a folder path or a GitHub link into the project search
@@ -41,6 +42,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {

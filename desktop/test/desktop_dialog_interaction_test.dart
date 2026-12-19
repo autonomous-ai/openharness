@@ -20,6 +20,7 @@ import 'keymap_host_test.dart' show MemoryKeymap, key;
 import 'keymap_runtime_test.dart' show mount, native, nativeChannel;
 import 'support/launch_menu.dart' show focusLaunchRow, openLaunchRow;
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -47,6 +48,7 @@ class _DialogConnection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {

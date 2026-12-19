@@ -14,6 +14,7 @@ import 'keymap_host_test.dart' show MemoryKeymap, key;
 import 'support/launch_menu.dart'
     show harnessChoicesActive, focusLaunchRow, openLaunchRow;
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 /// Records what the form asks the daemon for, so a test can tell whether a
@@ -40,6 +41,7 @@ class _Daemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     requests.add(type);
     if (type == 'agent_create' || type == 'agent_create_status') {
       creationId = payload['creationId'] as String?;

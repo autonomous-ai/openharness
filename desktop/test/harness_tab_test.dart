@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/terminal/terminal_binary.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show createApp;
 
@@ -47,7 +48,7 @@ class _Connection extends WsConn {
   }) {
     if (type == 'engines_probe') return Future.value({'engines': []});
     if (type == 'dsh_list') return Future.value({'dsh': []});
-    if (type == 'accounts_list') return Future.value({});
+    if (type == 'accounts_list') noAccounts();
     final request = _Request(type, Map.of(payload));
     calls.add(request);
     return request.reply.future;

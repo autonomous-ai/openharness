@@ -1,3 +1,4 @@
+import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/launch_menu.dart';
 import 'support/resource_picker.dart';
@@ -78,7 +79,7 @@ class _Connection extends WsConn {
         ],
       });
     }
-    if (type == 'accounts_list') return Future.value({});
+    if (type == 'accounts_list') noAccounts();
     if (type == 'codex_profiles_list') {
       return Future.value({'profiles': profiles});
     }

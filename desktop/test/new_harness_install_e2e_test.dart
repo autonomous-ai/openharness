@@ -20,6 +20,7 @@ import 'package:harness/ws/ws_conn.dart';
 
 import 'keymap_host_test.dart' show MemoryKeymap, key;
 import 'support/launch_menu.dart' show focusLaunchRow, startHarness;
+import 'support/no_accounts.dart';
 
 const _circuit = 'autonomous/autonomous-circuit';
 
@@ -76,6 +77,7 @@ class _Machine extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {

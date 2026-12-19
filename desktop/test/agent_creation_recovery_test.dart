@@ -1,3 +1,4 @@
+import 'support/no_accounts.dart';
 import 'support/open_harness.dart';
 import 'support/new_agent_project.dart';
 
@@ -73,7 +74,7 @@ class _Connection extends WsConn {
   }) {
     if (type == 'engines_probe') return Future.value({'engines': []});
     if (type == 'dsh_list') return Future.value({'dsh': []});
-    if (type == 'accounts_list') return Future.value({});
+    if (type == 'accounts_list') noAccounts();
     if (type == 'codex_profiles_list') return Future.value({'profiles': []});
     final request = _Request(type, Map.of(payload));
     calls.add(request);

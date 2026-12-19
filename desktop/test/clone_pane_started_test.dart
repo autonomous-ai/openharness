@@ -17,6 +17,7 @@ import 'package:harness/terminal/terminal_session.dart';
 
 import 'clone_pane_test.dart' show startFromRepository;
 import 'support/desk_api.dart';
+import 'support/no_accounts.dart';
 import 'support/slow_clone_machine.dart';
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
@@ -62,6 +63,7 @@ class _Machine extends SlowCloneMachine {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'agent_create' && payload['projectSource'] != 'remote') {
       asked.add((type, Map.of(payload)));
       return Future.value(_created(payload['creationId'], 'here'));

@@ -1,5 +1,5 @@
-/// Which account a new agent starts on (#5661): the one in use on its computer, unless one was picked for it. The
-/// computer's lists say where that account is; without them the agent starts as it always has, and isn't held for them.
+/// Which account a new agent starts on (#5661): the one in use on its computer, unless one was picked for it. That
+/// computer says which and where at each start, and one that doesn't is held: never on System default in silence.
 library;
 
 import 'dart:async';
@@ -8,7 +8,6 @@ import 'package:fake_async/fake_async.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:harness/accounts/accounts_controller.dart';
 import 'package:harness/auth/auth_session.dart';
 import 'package:harness/core/codex_profiles.dart';
 import 'package:harness/core/config.dart';
@@ -52,6 +51,12 @@ class _Daemon extends WsConn {
 
   /// Each engine's account for new agents.
   final inUse = {'claude': 'work', 'codex': 'codex-work'};
+
+  /// The accounts whose folder is gone.
+  final gone = <String>{};
+
+  /// A Harness that has accounts, and was made before a start asked for its folder: the question is a plain list to it.
+  bool older = false;
 
   /// What its profile lists have. The first is the default.
   final profiles = <String, List<_Json>>{
@@ -119,6 +124,24 @@ class _Daemon extends WsConn {
     asked.add((type, {...payload}));
     if (answers[type] case final answer?) return answer();
     switch (type) {
+      case 'accounts_list' when payload['newAgents'] == true && !older:
+        return {
+          'engines': [
+            for (final MapEntry(key: engine, value: id) in inUse.entries)
+              {
+                'engine': engine,
+                'newAgents': id,
+                if (gone.contains(id)) ...{
+                  'missing': true,
+                  'name': 'Work',
+                  'number': 1,
+                } else
+                  'newAgentsHome': id.endsWith('default')
+                      ? null
+                      : '$_home/$engine',
+              },
+          ],
+        };
       case 'accounts_list':
         return {
           'engines': [
@@ -165,14 +188,30 @@ class _Daemon extends WsConn {
   }
 }
 
+class _App extends AppNotifier {
+  _App(_Daemon daemon)
+    : super(
+        config: AppConfig.dev,
+        authSession: AuthSession(),
+        configStore: null,
+        connectionForTest: (_) => daemon,
+      );
+
+  final prepared = <ProjectFolderRequest>[];
+
+  @override
+  Future<String> prepareLocalProjectFolder(
+    ProjectFolderRequest request, {
+    String label = 'harness',
+  }) async {
+    prepared.add(request);
+    return '/made/up/project';
+  }
+}
+
 class _Fixture {
   _Fixture({bool shared = false}) {
-    app = AppNotifier(
-      config: AppConfig.dev,
-      authSession: AuthSession(),
-      configStore: null,
-      connectionForTest: (_) => daemon,
-    )..hasNavigationRail = false;
+    app = _App(daemon)..hasNavigationRail = false;
     app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
     final machine = Machine(
       machineId: 'm',
@@ -209,7 +248,7 @@ class _Fixture {
   }
 
   final daemon = _Daemon('m');
-  late final AppNotifier app;
+  late final _App app;
 
   Future<String?> create(
     String engine, {
@@ -217,6 +256,7 @@ class _Fixture {
     String? codexHome,
     AgentCreationAttempt? attempt,
     ProjectFolderRequest? project,
+    GridModel? model,
     String? swarmId,
   }) => app.createAgent(
     'm',
@@ -226,10 +266,24 @@ class _Fixture {
     claudeHome: claudeHome,
     codexHome: codexHome,
     attempt: attempt,
+    model: model,
     swarmId: swarmId,
     placement: HarnessPlacement.currentTab,
   );
+
+  /// Nothing was started or made, and no pane was left.
+  void startedNothing() {
+    expect(daemon.all('agent_create'), isEmpty);
+    expect(app.prepared, isEmpty);
+    expect(app.allPanes, isEmpty);
+  }
 }
+
+const _goneLine = "Work's folder is gone. Choose another account.";
+const _unreadLine = "Couldn't read the accounts on Studio. Try again.";
+
+Never _refused(String code) =>
+    throw WsRequestFailure(responseType: 'accounts_list_result', code: code);
 
 void main() {
   late _Fixture f;
@@ -245,34 +299,17 @@ void main() {
         expect(await f.create(engine), isNull);
         expect(f.daemon.created, containsPair(field, '$_home/$engine'));
         expect(f.daemon.created['engine'], engine);
-        // The list is known now: the next one asks for the folder alone.
-        f.daemon.asked.clear();
-        expect(await f.create(engine), isNull);
-        expect(f.daemon.asks, ['${engine}_profiles_list', 'agent_create']);
-      });
-
-      test('of $engine carries none for System default', () async {
+        // The next one asks again: another may have been picked since, on any computer.
         f.daemon.inUse[engine] = engine == 'claude'
             ? 'default'
             : 'codex-default';
+        f.daemon.asked.clear();
         expect(await f.create(engine), isNull);
+        expect(f.daemon.asks, ['accounts_list', 'agent_create']);
+        expect(f.daemon.all('accounts_list').single, {'newAgents': true});
         expect(f.daemon.created.keys, isNot(contains(field)));
-        expect(f.daemon.all('${engine}_profiles_list'), isEmpty);
       });
     }
-
-    test('takes a pick at once, before its computer has answered it', () async {
-      f.daemon.inUse['claude'] = 'default';
-      await f.app.accounts.refresh('m');
-      final held = Completer<_Json>();
-      f.daemon.answers['accounts_update'] = () => held.future;
-      final claude = f.app.accounts.of('m').first;
-      final picked = f.app.accounts.use('m', claude.accounts.last);
-      expect(await f.create('claude'), isNull);
-      expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
-      held.complete({'error': 'INTERNAL'});
-      await picked;
-    });
 
     test('keeps the account that was picked by hand', () async {
       await f.app.probeEngines('m');
@@ -302,6 +339,17 @@ void main() {
       }
     });
 
+    test(
+      'on an API or a local model has no account, and nobody is asked',
+      () async {
+        await f.create(
+          'codex',
+          model: const GridModel(id: 'm', node: '', grid: 'g'),
+        );
+        expect(f.daemon.all('accounts_list'), isEmpty);
+      },
+    );
+
     test('on a computer shared with the person has none', () async {
       f.app.dispose();
       f = _Fixture(shared: true);
@@ -310,57 +358,187 @@ void main() {
       expect(f.daemon.created.keys, isNot(contains('claudeHome')));
     });
 
-    test('starts without a folder where the lists do not say one', () async {
-      Never refused(String code) =>
-          throw WsRequestFailure(responseType: 'refused', code: code);
-      final lists = <void Function()>[
-        () =>
-            f.daemon.answers['accounts_list'] = () async =>
-                refused('UNSUPPORTED'),
-        () =>
-            f.daemon.answers['accounts_list'] = () async =>
-                refused('SERVICE_UNAVAILABLE'),
-        () =>
-            f.daemon.answers['accounts_list'] = () async => {'engines': 'odd'},
-        () =>
-            f.daemon.answers['claude_profiles_list'] = () async =>
-                throw StateError('gone'),
-        () => f.daemon.answers['claude_profiles_list'] = () async => {
-          'profiles': [
-            null,
-            7,
-            {'id': 'work'},
-            {'id': 'work', 'path': 7},
-          ],
-        },
-        // Its folder is gone, or is the default's: that one needs none.
-        () => f.daemon.profiles['claude']!.removeLast(),
-        () => f.daemon.profiles['claude']!.last['default'] = true,
-      ];
-      for (final set in lists) {
-        f.app.dispose();
-        f = _Fixture();
-        set();
-        expect(await f.create('claude'), isNull);
-        expect(f.daemon.created.keys, isNot(contains('claudeHome')));
-      }
+    test('is held while the folder of its account is gone, and starts once another is picked', () async {
+      f.daemon.gone.add('work');
+      final attempt = AgentCreationAttempt();
+      expect(await f.create('claude', attempt: attempt), _goneLine);
+      expect(attempt.awaitingConfirmation, isFalse);
+      f.startedNothing();
+      // It is asked once, as that is an answer. Asked to start again, it asks again.
+      expect(f.daemon.asks, ['accounts_list']);
+      expect(await f.create('claude'), _goneLine);
+      expect(f.daemon.asks, ['accounts_list', 'accounts_list']);
+      // The other engine's is there.
+      expect(await f.create('codex'), isNull);
+      f.daemon.asked.clear();
+      f.daemon.inUse['claude'] = 'default';
+      expect(await f.create('claude'), isNull);
+      expect(f.daemon.created.keys, isNot(contains('claudeHome')));
     });
 
-    for (final slow in ['accounts_list', 'claude_profiles_list']) {
-      test('is not held for a slow $slow', () {
+    test(
+      'that is held has no project, worktree or clone made for it',
+      () async {
+        f.daemon.gone.add('work');
+        for (final project in [
+          ProjectFolderRequest.newProject(name: 'made-up'),
+          ProjectFolderRequest.remote(
+            GitHubRepository.parse('https://github.com/acme/repo')!,
+          ),
+        ]) {
+          expect(await f.create('claude', project: project), _goneLine);
+          f.startedNothing();
+        }
+        // The same project is made once its account is there.
+        f.daemon.gone.clear();
+        expect(
+          await f.create(
+            'claude',
+            project: ProjectFolderRequest.newProject(name: 'made-up'),
+          ),
+          isNull,
+        );
+        expect(f.app.prepared, hasLength(1));
+        expect(f.daemon.created, containsPair('cwd', '/made/up/project'));
+        expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+      },
+    );
+
+    for (final (what, answer) in <(String, Future<_Json> Function())>[
+      ('is off', () async => _refused('SERVICE_UNAVAILABLE')),
+      ("can't read them", () async => _refused('INTERNAL')),
+      ('dropped the line', () async => throw StateError('gone')),
+      ('never answers', () => Completer<_Json>().future),
+      ('says nothing', () async => {}),
+      ('says something odd', () async => {'engines': 'odd'}),
+      (
+        'says no account',
+        () async => {
+          'engines': [
+            null,
+            {'engine': 'codex', 'newAgents': 'x', 'newAgentsHome': null},
+          ],
+        },
+      ),
+      (
+        'says a folder that is none',
+        () async => {
+          'engines': [
+            {'engine': 'claude', 'newAgents': 'work', 'newAgentsHome': 7},
+          ],
+        },
+      ),
+      (
+        'has an empty list',
+        () async => {
+          'engines': [
+            {'engine': 'claude', 'newAgents': 'work', 'accounts': <Object?>[]},
+          ],
+        },
+      ),
+    ]) {
+      test('is held where its computer $what, after a few tries in 10 s', () {
+        f.app.dispose();
         fakeAsync((time) {
-          final app = f.app;
           f = _Fixture();
-          app.dispose();
-          f.daemon.answers[slow] = () => Completer<_Json>().future;
-          String? outcome = 'waiting';
+          f.daemon.answers['accounts_list'] = answer;
+          Object? outcome = 'waiting';
           unawaited(f.create('claude').then((error) => outcome = error));
-          time.elapse(AccountsController.folderWait);
-          expect(f.daemon.created.keys, isNot(contains('claudeHome')));
-          expect(outcome, isNull);
+          time.elapse(const Duration(milliseconds: 900));
+          expect(outcome, 'waiting');
+          time.elapse(const Duration(seconds: 10));
+          expect(outcome, _unreadLine);
+          expect(f.daemon.all('accounts_list').length, inInclusiveRange(1, 4));
+          f.startedNothing();
+          // No more of them come later.
+          f.daemon.asked.clear();
+          time.elapse(const Duration(minutes: 1));
+          expect(f.daemon.all('accounts_list'), isEmpty);
         });
       });
     }
+
+    test(
+      'waits while its computer reconnects, and starts as soon as it answers',
+      () {
+        f.app.dispose();
+        fakeAsync((time) {
+          f = _Fixture();
+          f.app.stateOf('m')!.connectionStatus = ConnectionStatus.reconnecting;
+          final back = Completer<_Json>();
+          f.daemon.answers['accounts_list'] = () => back.future;
+          Object? outcome = 'waiting';
+          unawaited(f.create('claude').then((error) => outcome = error));
+          time.elapse(const Duration(seconds: 9));
+          expect(outcome, 'waiting');
+          f.startedNothing();
+          back.complete({
+            'engines': [
+              {'engine': 'claude', 'newAgents': 'work', 'newAgentsHome': '/w'},
+            ],
+          });
+          time.flushMicrotasks();
+          expect(outcome, isNull);
+          expect(f.daemon.created, containsPair('claudeHome', '/w'));
+        });
+      },
+    );
+
+    // The second is what one answers a question it doesn't know that came through a Harness here of its own age.
+    for (final code in ['UNSUPPORTED', 'E2EE_REQUIRED']) {
+      test(
+        'on a Harness from before accounts starts as it did ($code)',
+        () async {
+          f.daemon.answers['accounts_list'] = () async => _refused(code);
+          expect(await f.create('claude'), isNull);
+          expect(f.daemon.asks, ['accounts_list', 'agent_create']);
+          expect(f.daemon.created.keys, isNot(contains('claudeHome')));
+        },
+      );
+    }
+
+    test("on a Harness that can't say a folder starts on System default, and is held for another", () async {
+      f.daemon.older = true;
+      expect(await f.create('claude'), 'Update Harness on Studio.');
+      f.startedNothing();
+      f.daemon.inUse['claude'] = 'default';
+      f.daemon.asked.clear();
+      expect(await f.create('claude'), isNull);
+      expect(f.daemon.asks, ['accounts_list', 'agent_create']);
+      expect(f.daemon.created.keys, isNot(contains('claudeHome')));
+    });
+
+    test(
+      'whose new project takes another name keeps the folder of its first try',
+      () async {
+        f.app.stateOf('m')!.localOnly = false;
+        final folders = <Object?>[];
+        f.daemon.answers['agent_create'] = () async {
+          folders.add(f.daemon.all('agent_create').last['claudeHome']);
+          if (folders.length == 2) {
+            return {
+              'creationId': f.daemon.all('agent_create').last['creationId'],
+              'state': 'created',
+              'agent': {'id': 'made', 'name': 'Made', 'engine': 'claude'},
+            };
+          }
+          f.daemon.inUse['claude'] = 'default';
+          return _refused('PROJECT_EXISTS');
+        };
+        expect(
+          await f.create(
+            'claude',
+            project: ProjectFolderRequest.generated(
+              label: 'made-up',
+              at: DateTime(2026),
+            ),
+          ),
+          isNull,
+        );
+        expect(folders, ['$_home/claude', '$_home/claude']);
+        expect(f.daemon.all('accounts_list'), hasLength(1));
+      },
+    );
 
     test('is the same request when it is asked after', () async {
       final attempt = AgentCreationAttempt();
@@ -391,11 +569,15 @@ void main() {
       f.app.newSwarm(name: 'Going');
       final tab = f.app.activeSwarmId;
       final held = Completer<_Json>();
-      f.daemon.answers['claude_profiles_list'] = () => held.future;
+      f.daemon.answers['accounts_list'] = () => held.future;
       final creating = f.create('claude', swarmId: tab);
       await pumpEventQueue();
       f.app.closeSwarm(tab);
-      held.complete({'profiles': f.daemon.profiles['claude']});
+      held.complete({
+        'engines': [
+          {'engine': 'claude', 'newAgents': 'default', 'newAgentsHome': null},
+        ],
+      });
       expect(await creating, 'This tab was closed');
       expect(f.daemon.all('agent_create'), isEmpty);
     });
@@ -460,6 +642,31 @@ void main() {
       );
       expect(f.daemon.created.keys, isNot(contains('codexHome')));
     });
+
+    test(
+      'that is held stays open with everything in it, and starts once it can',
+      () async {
+        final box = await open('claude');
+        box.task = 'Fix the made-up bug';
+        f.daemon.gone.add('work');
+        expect(
+          (await box.create(), box.error, box.busy),
+          (NewHarnessOutcome.failed, _goneLine, false),
+        );
+        f.startedNothing();
+        expect(
+          (box.task, box.draft.task),
+          ('Fix the made-up bug', 'Fix the made-up bug'),
+        );
+        f.daemon.gone.clear();
+        expect(
+          (await box.create(), box.error),
+          (NewHarnessOutcome.created, null),
+        );
+        expect(f.daemon.created, containsPair('claudeHome', '$_home/claude'));
+        expect(f.daemon.created, containsPair('prompt', 'Fix the made-up bug'));
+      },
+    );
 
     test('keeps what is picked by hand, System default too', () async {
       final box = await open('codex');

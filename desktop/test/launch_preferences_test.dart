@@ -16,6 +16,7 @@ import 'package:harness/widgets/engine_identity.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show MemoryStore, createApp;
 
 const _agentKey = 'new_harness_preferences_v1';
@@ -69,6 +70,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {

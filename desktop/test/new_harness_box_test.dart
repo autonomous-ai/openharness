@@ -19,6 +19,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_interactions_test.dart' show chord;
 import 'swarm_screen_test.dart' show mount, terminal;
 import 'swarm_state_test.dart' show createApp;
@@ -61,6 +62,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'engines_probe') return {'engines': []};
     if (type == 'dsh_list') return {'dsh': []};
     if (type == 'fs_list_dir') return {};

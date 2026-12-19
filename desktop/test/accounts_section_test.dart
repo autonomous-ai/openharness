@@ -330,7 +330,8 @@ void main() {
       _Service([
         _account('default'),
         _account('key', number: 1, state: 'apiKey'),
-        _account('gone', number: 2, state: 'missing'),
+        // The one in use stays it while its folder is gone.
+        _account('gone', number: 2, state: 'missing', more: {'inUse': true}),
         _account('odd', number: 3, state: 'unknown'),
         _account(
           'full',
@@ -350,6 +351,7 @@ void main() {
     f
       ..has('key', 'Uses an API key')
       ..has('gone', 'Missing')
+      ..has('gone', 'Active')
       ..has('odd', "Couldn't check the sign-in")
       ..has('full', 'me@example.invalid · Account 4')
       ..has('full', 'Limited · resets in 2h 5m');

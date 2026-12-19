@@ -28,6 +28,7 @@ import 'box_render_preview_test.dart' show loadPreviewFonts;
 import 'keymap_host_test.dart' show MemoryKeymap, key;
 import 'keymap_runtime_test.dart' show mount, native, nativeChannel;
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_screen_test.dart' show terminal;
 import 'swarm_state_test.dart' show MemoryStore, createApp;
 
@@ -59,6 +60,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async => switch (type) {
+    'accounts_list' => noAccounts(),
     'engines_probe' => {
       'engines': [
         {'engine': 'codex', 'installed': true},

@@ -23,6 +23,7 @@ import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'support/agent_messages_api.dart' show agentMessagesSwitch;
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show MemoryStore;
 
 const _tab = 'aaaaaaaaaaaaaaaaaaaaaaaa';
@@ -112,6 +113,7 @@ class _Daemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'agent_messages') {
       final action = payload['action'] as String;
       if (action == 'shares') {

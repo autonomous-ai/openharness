@@ -141,6 +141,7 @@ class ProfileConnection extends SwitchConnection {
 
   /// The Claude account new agents use, where the machine has accounts.
   String? newClaudeAgents;
+  var claudeAgentsGone = false;
   List<Map<String, dynamic>>? codexRows;
   var claudeRows = <Map<String, dynamic>>[
     {
@@ -168,6 +169,23 @@ class ProfileConnection extends SwitchConnection {
     requests.add(type);
     switch (type) {
       case 'accounts_list' when newClaudeAgents != null:
+        if (payload['newAgents'] == true) {
+          final row = claudeRows.firstWhere((r) => r['id'] == newClaudeAgents);
+          return {
+            'engines': [
+              {
+                'engine': 'claude',
+                'newAgents': newClaudeAgents,
+                if (claudeAgentsGone) ...{
+                  'missing': true,
+                  'name': 'Work',
+                  'number': 1,
+                } else
+                  'newAgentsHome': row['default'] == true ? null : row['path'],
+              },
+            ],
+          };
+        }
         return {
           'engines': [
             {
@@ -1895,6 +1913,30 @@ void main() {
         );
         expect(connection.creations.single['claudeHome'], home);
       }
+    });
+
+    test('a change whose account has no folder stops nothing, and goes on once it has', () async {
+      final connection = ProfileConnection()
+        ..newClaudeAgents = '5629f1d572da7cc4'
+        ..claudeAgentsGone = true;
+      final app = fixture(connection, sourceEngine: 'codex');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      await app.addAgentToSwarm('m', 'a0');
+      expect(
+        await app.changeAgent('m', 'a0', 'claude'),
+        "Work's folder is gone. Choose another account.",
+      );
+      expect(connection.requests, isNot(contains('agent_handoff_prepare')));
+      expect(connection.requests, isNot(contains('agent_close')));
+      expect(connection.creations, isEmpty);
+      expect(app.panes.single.agentId, 'a0');
+      connection.claudeAgentsGone = false;
+      expect(await app.changeAgent('m', 'a0', 'claude'), isNull);
+      expect(
+        connection.creations.single['claudeHome'],
+        '/home/me/.claude-work',
+      );
     });
 
     test(

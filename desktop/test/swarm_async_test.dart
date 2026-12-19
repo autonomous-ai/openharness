@@ -14,6 +14,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/swarm_catalog.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp, MemoryStore;
 
 class _PendingConnection extends WsConn {
@@ -36,7 +37,7 @@ class _PendingConnection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
-    if (type == 'accounts_list') return Future.value({});
+    if (type == 'accounts_list') noAccounts();
     calls.add(type);
     payloads.add(payload);
     return reply.future;

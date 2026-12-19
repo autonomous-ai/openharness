@@ -362,6 +362,26 @@ void main() {
       expect((shown.figure, shown.tone), ('—', WorkspaceUsageTone.normal));
       expect(shown.detail, isNot(contains(RegExp('%|Limited|Session'))));
     }
+    // One whose folder is gone stays, with nobody signed in to another either.
+    final gone = WorkspaceSubscriptionUsage.fromAccounts(
+      [
+        EngineAccounts(
+          engine: AccountEngine.claude,
+          accounts: [
+            account(
+              AccountEngine.claude,
+              inUse: false,
+              state: AccountState.signedOut,
+            ),
+            account(AccountEngine.claude, state: AccountState.missing),
+          ],
+        ),
+      ],
+      usageOf: (_) => read(30),
+      now: now,
+    ).accounts.single;
+    expect(gone.figure, '—');
+    expect(gone.detail, "Claude Code\nAccount 1's folder is gone.");
     // An engine nobody signed in to is not there, and no id names anybody.
     final both = WorkspaceSubscriptionUsage.fromAccounts(
       [
@@ -490,6 +510,63 @@ void main() {
       await f.tap(f.says('Manage accounts…'));
       expect(f.menu, findsNothing);
       expect(f.overTheScreen, findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the account in use is named while its folder is gone, and another is picked',
+    (tester) async {
+      final studio = _Daemon(
+        'studio',
+        claude: [
+          _account('default', usage: [_read(73)]),
+          _account(
+            'work',
+            number: 1,
+            name: 'Work',
+            state: 'missing',
+            inUse: true,
+            limited: const Duration(hours: 1),
+          ),
+        ],
+      );
+      // The same account has room, as another computer reads it.
+      final book = _Daemon(
+        'book',
+        claude: [
+          _account('b', key: 'work', inUse: true, usage: [_read(4)]),
+        ],
+      );
+      final f = _Fixture(tester, [studio, book]);
+      await f.show();
+      expect(
+        find.descendant(of: f.control('claude'), matching: find.text('—')),
+        findsOneWidget,
+      );
+      final usage = WorkspaceSubscriptionUsage.of(
+        f.app.accounts,
+        const [],
+        DateTime.now(),
+      ).accounts.single;
+      expect(usage.detail, "Claude Code\nWork's folder is gone.");
+      expect(usage.tone, WorkspaceUsageTone.normal);
+      expect(find.byTooltip(usage.detail), findsOneWidget);
+
+      await f.tap(f.control('claude'));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('accounts-menu:work')),
+          matching: find.text('●'),
+        ),
+        findsOneWidget,
+      );
+      expect(f.says('Missing'), findsOneWidget);
+      await f.tap(f.says('Use System default on this machine'));
+      expect(f.picks(studio).single['id'], 'default');
+      expect(
+        find.descendant(of: f.control('claude'), matching: find.text('73%')),
+        findsOneWidget,
+      );
     },
   );
 

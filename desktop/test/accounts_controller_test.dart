@@ -152,6 +152,37 @@ class _Fixture {
 }
 
 void main() {
+  test(
+    'a start that is told a folder is gone has the list read again',
+    () async {
+      final f = _Fixture();
+      Future<void> start() async {
+        final start = f.controller.startOfNewAgent('studio', 'claude');
+        await f.answer(f.asked.length - 1, {
+          'engines': [
+            {'engine': 'claude', 'newAgents': 'work', 'missing': true},
+          ],
+        });
+        expect((await start).folder, isNull);
+      }
+
+      // Nobody has looked at it: there is nothing to correct.
+      await start();
+      expect(f.asked, hasLength(1));
+      await f.has('studio', [_default, _work]);
+      await start();
+      expect(f.asked, hasLength(4));
+      await f.answer(
+        3,
+        _list([
+          _default,
+          {..._work, 'state': 'missing'},
+        ]),
+      );
+      expect(f.account('work').state, AccountState.missing);
+    },
+  );
+
   group('an answer', () {
     test('is read whole', () {
       final engines = EngineAccounts.listFrom({

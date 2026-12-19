@@ -199,6 +199,27 @@ void main() {
     );
   });
 
+  test('why a new agent is not started', () {
+    expect(
+      [
+        startGoneLine('Work', 1),
+        startGoneLine('ada@example.invalid', 2),
+        startGoneLine(null, 3),
+        startGoneLine(null, null),
+        startUnreadLine('Mac Studio'),
+        updateLine('Mac Studio'),
+      ],
+      [
+        "Work's folder is gone. Choose another account.",
+        "Account 2's folder is gone. Choose another account.",
+        "Account 3's folder is gone. Choose another account.",
+        "Account's folder is gone. Choose another account.",
+        "Couldn't read the accounts on Mac Studio. Try again.",
+        'Update Harness on Mac Studio.',
+      ],
+    );
+  });
+
   group('an error', () {
     late Map<String, dynamic> answer;
     late AccountsController accounts;
