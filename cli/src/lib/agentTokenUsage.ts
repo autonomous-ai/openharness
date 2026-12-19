@@ -440,9 +440,10 @@ export class AgentTokenUsageCache {
       const path = entry.target.transcriptPath!
       const file = await openTranscript(path)
       try {
+        // The exact look comes first: a line written between the two then reads as a change at the next one.
+        const exact = await file.stat({ bigint: true }), inode = nativeFileKey(exact), fingerprint = fingerprintOf(exact)
         const info = await file.stat()
         if (info.size > MAX_TRANSCRIPT_BYTES) return false
-        const exact = await file.stat({ bigint: true }), inode = nativeFileKey(exact), fingerprint = fingerprintOf(exact)
         if (state.inode === inode && state.size === info.size && state.mtime === info.mtimeMs) {
           entry.fingerprint = fingerprint
           return true
