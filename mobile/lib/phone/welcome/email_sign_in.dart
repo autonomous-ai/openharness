@@ -79,7 +79,8 @@ class SignInForm extends StatelessWidget {
   }
 }
 
-/// The code, typed into one wide field in big mono digits — it submits itself on the last one.
+/// The code, typed into one wide field in big mono digits — it submits itself when [length] digits
+/// are in; a shorter code is sent with the button.
 class SignInCodeField extends StatelessWidget {
   const SignInCodeField({
     super.key,
