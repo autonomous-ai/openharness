@@ -1102,6 +1102,17 @@ describe('the message', () => {
     expect(did.calls.at(-1)).toBe('say')
   })
 
+  it('is sent when the person\'s own was refused at the limit too, as the agent was asked to move: that stop is the one it answers', async () => {
+    await start('b')
+    agent('agent-1', { lines: `${limited(NOW - MINUTE)}${limited(NOW - SECOND)}` })
+    const { id: later } = stopOf('agent-1', NOW - SECOND)
+    expect(later).not.toBe(STOP)
+    expect(await switched()).toBe('done')
+    expect(said).toHaveLength(1)
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', stop: later })
+    expect(store.handled(later)).toBe(true)
+  })
+
   it('an organization that keeps its conversations to itself refuses the message: back to the old account, and none is sent again', async () => {
     await start('b')
     const before = agent()
