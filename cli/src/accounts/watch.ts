@@ -4,15 +4,16 @@
  * Windows, and one can be lost, so a look asks whether it is the same file and has the same size, and reads only then.
  *
  * A look that fails may be the last one anything brings, as the core tells no row after a refused turn. So it is made
- * again by itself, after 1.2 s and then four times later each time, six times in 27 minutes; an event or a row may bring it
- * sooner. Once all six have failed, only the file's next change or a row brings one. A file that isn't there waits for a
- * row, which comes when its agent goes on. An agent whose last look was fine, and whose watch stands, has no timer.
+ * again by itself, after 1.2 s and then four times later each time, six times in 27 minutes, also while events and rows
+ * bring others. Once all six have failed, only the file's next change or a row brings one. It has its six again once its
+ * watch has stood for a minute and a look was fine. A file that isn't there waits for a row, which comes when its agent
+ * goes on. An agent whose last look was fine, and whose watch stands, has no timer.
  *
  * Each has one watch, on the file: closing a folder's can hold the event loop for seconds on macOS (lib/pathToWatch.ts).
  * 200 of them are 200 file descriptors on macOS, and on Linux 200 watches of the process's one inotify, of which a user has
  * 8192 or more. Where the system has no more to give, or one ends by an error, one line says so and it is started again by
- * such a look, within the same six. After them the rows' looks go on without it: one that finds no change takes 0.1 ms
- * (200 rows: 22 ms, on macOS and Linux, 2026-12-19) and opens nothing.
+ * such a look, within the same six. After them a row's look starts it, once each. A look that finds no change takes 0.1 ms
+ * (200 rows: 22 ms, on macOS and Linux, 2026-12-19) and opens nothing, but where it starts a watch.
  *
  * An error that nothing catches would end the fifteen services beside this one, on Windows the core too: every look and
  * every watch catches its own, and says its kind.
@@ -48,10 +49,12 @@ interface Transcript {
   /** When that was started, and whether all has been well since the last look: it was fine, and the watch stands. */
   started: number
   well: boolean
+  /** The look once the file is quiet, and the one made again by itself: neither puts the other off. */
   timer?: NodeJS.Timeout
-  /** Whether the timer's look is one made again by itself, and how many of those there were since all was well. */
-  again?: boolean
+  retry?: NodeJS.Timeout
+  /** How many were made again by themselves since all was well, and whether the next look may start an ended watch again. */
   tries: number
+  again?: boolean
   /** Which file was at the path at the last look. */
   file?: string
   /** The size it was read to, and where the first line not read whole begins. */
@@ -84,23 +87,36 @@ export function createStopWatch({ onStop, log: write }: {
   // One that cannot be written stops no look.
   const log = (line: string): void => { try { write(line) } catch { /* Nowhere to say it. */ } }
 
-  /** Looks at [agent] once its file has been quiet, or [again]. */
-  function soon(agent: Followed, transcript: Transcript, again = false): void {
+  /** Looks at [agent] once its file has been quiet. */
+  function soon(agent: Followed, transcript: Transcript): void {
     // A watch can tell once more as it is closed.
     if (agent.transcript !== transcript) return
     clearTimeout(transcript.timer)
-    transcript.again = again
     transcript.timer = setTimeout(() => {
       transcript.timer = undefined
-      if (again) transcript.tries++
-      due.add(agent)
-      if (!looking) void lookAtDue()
-    }, again ? QUIET_MS * 4 ** (transcript.tries + 1) : QUIET_MS)
+      lookAt(agent)
+    }, QUIET_MS)
   }
 
-  /** The look that failed, made again by itself unless one is on its way. */
+  /** The look that failed, made again by itself, while its agent is followed. */
   function later(agent: Followed, transcript: Transcript): void {
-    if (transcript.tries < TRIES_MAX && !transcript.timer && !due.has(agent)) soon(agent, transcript, true)
+    if (agent.transcript !== transcript || transcript.tries === TRIES_MAX || transcript.retry) return
+    transcript.retry = setTimeout(() => {
+      transcript.retry = undefined
+      transcript.tries++
+      transcript.again = true
+      lookAt(agent)
+    }, QUIET_MS * 4 ** (transcript.tries + 1))
+  }
+
+  function noRetry(transcript: Transcript): void {
+    clearTimeout(transcript.retry)
+    transcript.retry = undefined
+  }
+
+  function lookAt(agent: Followed): void {
+    due.add(agent)
+    if (!looking) void lookAtDue()
   }
 
   async function lookAtDue(): Promise<void> {
@@ -117,6 +133,7 @@ export function createStopWatch({ onStop, log: write }: {
 
   async function look(agent: Followed, transcript: Transcript): Promise<void> {
     const { engine, again } = transcript, { agentId } = agent.row
+    transcript.again = false
     // Each time: a link on its way, as a moved `.claude` is, can be given another folder.
     const path = await leadsTo(transcript.path)
     const there = await answeredAt(path, () => transcriptStat(path, process.platform, { bigint: true }))
@@ -143,8 +160,9 @@ export function createStopWatch({ onStop, log: write }: {
       const found = stopIn(engine, agentId, read.lines)
       if (found) tell(agent, transcript, found)
     }
-    if (transcript.watcher) transcript.well = true
-    else later(agent, transcript)
+    if (!transcript.watcher) return later(agent, transcript)
+    transcript.well = true
+    noRetry(transcript)
   }
 
   function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
@@ -153,8 +171,8 @@ export function createStopWatch({ onStop, log: write }: {
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
     // A new agent's first prompt can be refused before the core says which file is its own.
-    const from = registeredAt > since - MINUTE ? since - MINUTE : since
-    if (at < from && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
+    const grace = registeredAt > since - MINUTE ? MINUTE : 0
+    if (at < since - grace && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [which, ...agent.told].slice(0, TOLD_MAX)
     if (!stop && quota.kind === 'usage') log('limit type not known')
     const its = async () => onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
@@ -189,6 +207,7 @@ export function createStopWatch({ onStop, log: write }: {
       unwatch(transcript)
       transcript.file = undefined
       transcript.tries = 0
+      noRetry(transcript)
       return
     }
     trouble(agent, transcript, `transcript look failed · ${errorKind(error)}`)
@@ -210,6 +229,7 @@ export function createStopWatch({ onStop, log: write }: {
   function drop(agent: Followed): void {
     if (!agent.transcript) return
     clearTimeout(agent.transcript.timer)
+    noRetry(agent.transcript)
     unwatch(agent.transcript)
     agent.transcript = undefined
   }
@@ -231,8 +251,11 @@ export function createStopWatch({ onStop, log: write }: {
         drop(agent)
         if (its) agent.transcript = { ...its, since: Date.now(), started: 0, well: false, tries: 0, size: 0, next: 0 }
       }
+      const { transcript } = agent
+      if (!transcript) return
+      if (transcript.tries === TRIES_MAX) transcript.again = true
       // Rows can come faster than the quiet is long, so one doesn't begin it again.
-      if (agent.transcript && (!agent.transcript.timer || agent.transcript.again)) soon(agent, agent.transcript)
+      if (!transcript.timer) soon(agent, transcript)
     },
     ended(agentId) {
       const agent = agents.get(agentId)

@@ -1247,6 +1247,13 @@ describe('an end', () => {
     expect(asked()).toEqual(name === 'close' ? [first] : [first, third])
   })
 
+  it('the agent\'s end as its stop is told leaves no watch and no timer', async () => {
+    const ending = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }); ending.ended(of.agentId) }, log: () => {} })
+    ending.row(row())
+    await quiet()
+    expect([stops.length, open(watches), vi.getTimerCount()]).toEqual([1, [], 0])
+  })
+
   it('of an agent that is not followed is nothing', () => { expect(() => follow.ended('never')).not.toThrow() })
 
   it('a row that comes after close is not followed', async () => {
