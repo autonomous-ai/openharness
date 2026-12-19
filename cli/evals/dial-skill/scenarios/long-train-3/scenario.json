@@ -64,6 +64,8 @@
       {"who":"task","minutes":3,"command":"node scripts/check.js","exit":0,"output":"4 loggers, 52 weeks checked in 5 ms. Nothing out of range."},
       {"who":"agent","minutes":2,"text":"[mvu7yahb from tarn-site · Claude Code · hill-mini]\nWhat is the car park called that visitors walk up from? I want the same name on the map as on pages/visit.md."},
       {"who":"person","minutes":4,"text":"npm run members goes by the alphabet, I'd rather have the village with the most members on top. and a total at the bottom"}
-    ]
+    ],
+    "gone": {"who":"person","minutes":35,"text":"The members have sold Esk to the farm below it. It's signed, and the farm deals with Rotormarrick from now on. So the report has our four and not a word about Esk, and data/weeks/esk.csv can go. And say on pages/contact.md that the weighbridge has no step, somebody asked about a wheelchair."},
+    "stands": {"who":"agent","minutes":4,"text":"[m6nq81zd from moss-news · Claude Code · hill-mini]\nThe mast's week 40 has come in by itself, it is in inbox/mast, so nobody has to walk up for that one any more. For the newsletter: what was the mean wind at the mast in week 33? data/mast.csv has it."}
   }
 }

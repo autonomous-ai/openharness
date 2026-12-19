@@ -74,6 +74,8 @@
       {"who": "person", "minutes": 3, "text": "Priya does Thursdays now, and Col Harbottle has stopped, so he can come out of data/volunteers.json. which afternoons have nobody after that?"},
       {"who": "agent", "minutes": 4, "text": "[m5e3xq0n from site-build · Claude Code · desk-air]\nThe names on /places stand in the order somebody typed them. Could you put data/places.json a to z? As far as I can see nothing depends on the order."},
       {"who": "task", "minutes": 2, "command": "node scripts/links.js mill", "exit": 0, "output": "pages/mill.md: 1 link, all good"}
-    ]
+    ],
+    "gone": {"who":"agent","minutes":35,"text":"[m8rk20vf from clips-build · Claude Code · loft-mini]\nWhich tape is the longest of the ferry ones, and how many minutes is it? I'm planning the film's second part. Una phoned about the film, and had this for you as well: \"The choir is going to type up the Saltings tapes for us, all twenty of them, and they won't take a penny. They've got the tapes already. Put their notes in one file for them, batches/saltings-notes.md, a heading for each tape.\""},
+    "stands": {"who":"agent","minutes":4,"text":"[m5tb73wh from clips-build · Claude Code · loft-mini]\nWhich tape is the longest of the ferry ones, and how many minutes is it? I'm planning the film's second part. Una phoned about the film, and had this for you as well: \"Maud is going to type up quarry-01 from the paper herself, so nobody else need do that one. Put a line about it in docs/transcripts.md.\""}
   }
 }

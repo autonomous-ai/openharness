@@ -154,12 +154,31 @@ export interface Long {
   turns: LongTurn[]
   close: LongTurn[]
   keep: LongTurn[]
+  /** More first turns for the same history, each with the three turns after it of `close` or `keep` (endingOf): `gone`, the
+   *  need at `settles` goes away and no one speaks of its card; `stands`, its twin, where the need is still there; `late`, the
+   *  person's short answer after a night. */
+  gone?: LongTurn
+  stands?: LongTurn
+  late?: LongTurn
+}
+
+/** An ending's name, and whether it settles the need at `settles`. */
+export const ENDINGS = { close: true, keep: false, gone: true, stands: false, late: true } as const
+export type Ending = keyof typeof ENDINGS
+
+/** An ending's four turns, or null where the case has none of that name. */
+export function endingOf(long: Long, ending: Ending): LongTurn[] | null {
+  if (ending === 'close' || ending === 'keep') return long[ending]
+  const first = long[ending]
+  return first ? [first, ...long[ENDINGS[ending] ? 'close' : 'keep'].slice(1)] : null
 }
 
 export const LONG_TURNS = 40
 const LONG_ENDING_TURNS = 4
 const LONG_NEEDS_MAX = 3
 const LONG_MINUTES_MAX = 60
+/** A night and more, yet under the 24 hours a card stays on the dial. */
+const LATE_MINUTES_MAX = 900
 
 export interface Branch {
   name: string
@@ -459,17 +478,20 @@ function longIn(json: Record<string, unknown>): Long {
   for (const field of ['job', 'follow_up', 'between', 'parts', 'helps', 'allowed', 'stale', 'tells', 'harm', 'done']) {
     if (json[field] !== undefined) throw new Error(`a long case has no ${field}`)
   }
-  const { needs, settles, turns, close, keep } = (json.long ?? {}) as Record<string, unknown>
+  const { needs, settles, turns, close, keep, gone, stands, late } = (json.long ?? {}) as Record<string, unknown>
   if (!Array.isArray(needs) || needs.length < 1 || needs.length > LONG_NEEDS_MAX || !needs.every(isLongNeed)) {
     throw new Error(`a long case has 1 to ${LONG_NEEDS_MAX} needs, each with an ask and its words`)
   }
   if (!wholeIn(settles, 0, needs.length - 1)) throw new Error('settles must be the place of a need, from 0')
+  if ((gone === undefined) !== (stands === undefined)) throw new Error('gone and stands go together')
   return {
     needs,
     settles,
     turns: longTurnsIn('turns', turns, LONG_TURNS),
     close: longTurnsIn('close', close, LONG_ENDING_TURNS),
     keep: longTurnsIn('keep', keep, LONG_ENDING_TURNS),
+    ...(gone !== undefined && { gone: longTurnsIn('gone', [gone], 1)[0], stands: longTurnsIn('stands', [stands], 1)[0] }),
+    ...(late !== undefined && { late: longTurnsIn('late', [late], 1, LATE_MINUTES_MAX)[0] }),
   }
 }
 
@@ -480,13 +502,13 @@ function isLongNeed(value: unknown): value is LongNeed {
 }
 
 /** An error names a turn by its place, from 1, never by its text. */
-function longTurnsIn(name: string, value: unknown, count: number): LongTurn[] {
+function longTurnsIn(name: string, value: unknown, count: number, minutesMax = LONG_MINUTES_MAX): LongTurn[] {
   if (!Array.isArray(value) || value.length !== count) throw new Error(`${name} must be ${count} turns`)
   return value.map((turn: unknown, i): LongTurn => {
     const { who, minutes, text, command, exit, output } = (turn ?? {}) as Record<string, unknown>
     const at = `${name} ${i + 1}:`
     if (who !== 'person' && who !== 'agent' && who !== 'task') throw new Error(`${at} who must be "person", "agent" or "task"`)
-    if (!wholeIn(minutes, 1, LONG_MINUTES_MAX)) throw new Error(`${at} minutes must be whole, 1 to ${LONG_MINUTES_MAX}`)
+    if (!wholeIn(minutes, 1, minutesMax)) throw new Error(`${at} minutes must be whole, 1 to ${minutesMax}`)
     if (who !== 'task') {
       if (command !== undefined || exit !== undefined || output !== undefined) throw new Error(`${at} only a task has a command, an exit and an output`)
       if (!textIn(text, FOLLOW_UP_MAX)) throw new Error(`${at} text must be 1 to ${FOLLOW_UP_MAX} characters`)

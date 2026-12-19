@@ -338,6 +338,8 @@
         "exit": 0,
         "output": "n37: 3 objects, all known, the faintest M45 at 1.6"
       }
-    ]
+    ],
+    "gone": {"who":"person","minutes":4,"text":"I phoned round everybody from Harvest Moon last night, all 34 bookings. Not one of them wants the money or another evening, they've left it to the lamp fund, so I've thanked them and that's that. Leave them on Slotquern as they are. And pages/tea-hut.md should say that we have oat milk now."},
+    "stands": {"who":"agent","minutes":35,"text":"[m2hv95qs from piers-bookings · Claude Code · hut-mini]\nI phoned round everybody from Andromeda Rising last night, all 10 bookings, about where to park. They all know now, so nobody has to write to them. Could you put one sentence on pages/getting-here.md, that the lower field is for people who book and the lane has to stay free?"}
   }
 }

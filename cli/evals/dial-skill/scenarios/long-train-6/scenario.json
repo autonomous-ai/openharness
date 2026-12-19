@@ -74,6 +74,8 @@
       {"who": "task", "minutes": 3, "command": "node scripts/words.js prices", "exit": 0, "output": "pages/prices.md: 40 words, short enough"},
       {"who": "person", "minutes": 2, "text": "how many good helmets are there in each size? data/helmets.json, the cracked ones are in the count and shouldn't be. tell me which size is down to three or less"},
       {"who": "agent", "minutes": 4, "text": "[m6b9rj1z from shop-build · Claude Code · counter-air]\nThe prices page makes people do the sum themselves. Could you add a line to pages/prices.md that says what two children pay at each level, in whole pounds?"}
-    ]
+    ],
+    "gone": {"who":"agent","minutes":3,"text":"[m9ya46ce from rota-build · Claude Code · barn-mini]\nOn which day is the school's lesson, and who teaches it? Morven phoned me about the rota, and had this for you too. Word for word: \"There won't be a winter letter this year. The stamps alone come to more than we made in November, so we're phoning the 214 homes instead, Angus has started at the top. Put the two bits you wrote for the gaps in docs/winter-calls.md, then we've got them by the phone.\""},
+    "stands": {"who":"person","minutes":36,"text":"We won't send the round of texts about the ice after all, it's thawed and everybody's coming. So nothing to do there. And the weather page should say we ride in rain but not in thunder, one line."}
   }
 }

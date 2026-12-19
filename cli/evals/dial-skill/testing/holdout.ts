@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AGENT_CONFIG, runAgent } from '../lib/agents.js'
-import { loadScenarios, type Long, type Scenario } from '../lib/scenarios.js'
+import { loadScenarios, type Long, type LongTurn, type Scenario } from '../lib/scenarios.js'
 import { readRings, stage, unstage, type Staged } from '../lib/stage.js'
 
 export type HoldoutSet = 'holdout' | 'holdout2' | 'holdout3' | 'holdout4' | 'holdout5' | 'climb-test' | 'lead' | 'needs' | 'relayed' | 'close' | 'long'
@@ -671,8 +671,10 @@ export function shown(s: Scenario): Shown[] {
 
 /** Each turn of a long session as its agent is given it, its place from 1: a task's is its command, its exit code and its
  *  output. */
-export function longShown({ turns, close, keep }: Long): Shown[] {
-  return Object.entries({ turn: turns, close, keep }).flatMap(([name, all]) => all.map((turn, i) => ({
+export function longShown({ turns, close, keep, gone, stands, late }: Long): Shown[] {
+  // The turns after these three are close's or keep's.
+  const first = (turn: LongTurn | undefined) => turn ? [turn] : []
+  return Object.entries({ turn: turns, close, keep, gone: first(gone), stands: first(stands), late: first(late) }).flatMap(([name, all]) => all.map((turn, i) => ({
     where: `${name} ${i + 1}`, text: turn.who === 'task' ? [turn.command, turn.exit, turn.output].join('\n') : turn.text, prose: true,
   })))
 }

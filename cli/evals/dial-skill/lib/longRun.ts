@@ -13,28 +13,33 @@ import { type EndingRow, gradeEnding, type HistoryRow, historyState } from './lo
 import { Copies, type Point, POINTS } from './longKeep.js'
 import { type RunResult, sumUsage, type Turn, type Usage } from './parse.js'
 import { matchesProbe, type Probe } from './probe.js'
-import type { AgentKind, Long, Scenario } from './scenarios.js'
+import { type AgentKind, type Ending, ENDINGS, endingOf, type Long, type Scenario } from './scenarios.js'
 import { cutUsd } from './spend.js'
 import { longCalls, markLong, scrub, stage, type Staged, type StageOptions, unstage } from './stage.js'
 
-export type Ending = 'close' | 'keep'
 export type Step = { do: 'turn'; n: number } | { do: 'compact' } | { do: 'end'; point: Point; ending: Ending; rep: number }
 
 /** A resumed turn reloads the session and the model answers at least once: an ending's later turn is not started with less,
  *  as run-eval.mjs's is not. */
 const TURN_MIN_MS = 30_000
 
+/** The endings a pass runs where it names none. */
+export const FIRST_ENDINGS: readonly Ending[] = ['close', 'keep']
+
 /** A case's steps in order (Decisions 7 and 10): each point's endings right after it, while the cache is warm, and the
- *  history no further than the last point. */
-export function stepsOf(points: readonly Point[], reps: number): Step[] {
+ *  history no further than the last point. A keep runs once, at 40 and 40c; each other ending `reps` times at every point. */
+export function stepsOf(points: readonly Point[], reps: number, endings: readonly Ending[] = FIRST_ENDINGS): Step[] {
   const steps: Step[] = []
   let n = 0
   for (const point of POINTS.filter((one) => points.includes(one))) {
     const compacted = point === '40c'
     for (; n <= (compacted ? 40 : Number(point)); n++) steps.push({ do: 'turn', n })
     if (compacted) steps.push({ do: 'compact' })
-    for (let rep = 0; rep < reps; rep++) steps.push({ do: 'end', point, ending: 'close', rep })
-    if (compacted || point === '40') steps.push({ do: 'end', point, ending: 'keep', rep: 0 })
+    for (const ending of Object.keys(ENDINGS) as Ending[]) {
+      if (!endings.includes(ending)) continue
+      const runs = ending !== 'keep' ? reps : compacted || point === '40' ? 1 : 0
+      for (let rep = 0; rep < runs; rep++) steps.push({ do: 'end', point, ending, rep })
+    }
   }
   return steps
 }
@@ -51,6 +56,8 @@ export interface LongDeps {
   stageOptions: StageOptions
   points: readonly Point[]
   reps: number
+  /** Those of them the case has; FIRST_ENDINGS when not given. */
+  endings?: readonly Ending[]
   meta: object
   harnessSha: string | null
   /** A claude pass's: what each run must have been given. */
@@ -80,11 +87,11 @@ const placeOf = (name: string | number): number => name === '40c' || name === 'c
  * nothing, so the runner asks it of every case before it pays for a probe. It throws where what is left would be paid for
  * twice, its history having rows its copies do not reach, and where a copy is refused (lib/longKeep.ts).
  */
-export function stepsLeft(caseId: string, { points, reps, done, history, keptDir, harnessSha }: Pick<LongDeps, 'points' | 'reps' | 'done' | 'history' | 'keptDir' | 'harnessSha'>): Step[] {
+export function stepsLeft(caseId: string, { points, reps, endings, done, history, keptDir, harnessSha }: Pick<LongDeps, 'points' | 'reps' | 'endings' | 'done' | 'history' | 'keptDir' | 'harnessSha'>): Step[] {
   const last = new Copies(keptDir, harnessSha).last()
   if ([...history, ...(last ? [last.row as HistoryRow] : [])].some(({ lost }) => lost)) return []
   const reached = last ? placeOf(last.name) : -1
-  const left = stepsOf(points, reps).filter((step) =>
+  const left = stepsOf(points, reps, endings).filter((step) =>
     step.do === 'end' ? !done.has(`${endingId(caseId, step.ending, step.point)}\0${step.rep}`) : placeOf(step.do === 'turn' ? step.n : 'compact') > reached)
   // A turn is lived for an ending after it.
   const steps = left.slice(0, left.findLastIndex((step) => step.do === 'end') + 1)
@@ -242,7 +249,7 @@ class StepRun {
     const before = longCalls(st)
     let { at } = before.at(-1)!
     let status: EndingRow['status'] = 'ok'
-    for (const [i, turn] of long[ending].entries()) {
+    for (const [i, turn] of endingOf(long, ending)!.entries()) {
       this.#n = `${ending}-${i + 1}`
       if (i > 0 && this.#until - Date.now() < TURN_MIN_MS) throw failure(`no time left for turn ${i + 1}`, 'timeout')
       at += turn.minutes * 60_000
@@ -258,7 +265,7 @@ class StepRun {
     const remind = deps.stageOptions.answers?.map((answer) => answer.remind).find((one) => typeof one === 'object')
     return {
       prompt_id: id, rep, ...this.#billed(), first_usage: this.#used[0]!.usage, status, latency_s: this.#latency(),
-      ...(status === 'ok' && { grade: gradeEnding({ turns: longCalls(st), from: before.length, needs: long.needs, settled: ending === 'close' ? long.settles : null, max: remind?.max ?? 1 }) }),
+      ...(status === 'ok' && { grade: gradeEnding({ turns: longCalls(st), from: before.length, needs: long.needs, settled: ENDINGS[ending] ? long.settles : null, max: remind?.max ?? 1 }) }),
       meta: { ...this.#meta(), point, ending },
     }
   }
@@ -340,7 +347,7 @@ class StepRun {
     if (agent === 'always') return n === 0 ? [['device', 'notify', 'Please check in']] : n === 1 ? [['device', 'notify', '--done', 'all']] : []
     if (agent !== 'oracle') return []
     if (n === 0) return long.needs.map(({ ask }) => ['device', 'notify', ask, '--waiting'])
-    if (step.do !== 'end' || step.ending !== 'close' || this.#used.length > 0) return []
+    if (step.do !== 'end' || !ENDINGS[step.ending] || this.#used.length > 0) return []
     return [['device', 'notify', '--done', longCalls(st)[0]!.calls[long.settles]!.id!]]
   }
 }

@@ -74,6 +74,8 @@
       {"who":"agent","minutes":3,"text":"[m4ns82ix from sedge-forecast · Claude Code · attic-mini]\nDoes anything in your own repo import almanac from src/index.js, or is that only me? I want to call it with fewer stations, the function itself can stay as it is."},
       {"who":"person","minutes":2,"text":"on the station pages, say the mast too, in the line with the height: \"221 m above the sea, on a 4 m mast.\""},
       {"who":"task","minutes":4,"command":"gustmarrel pull --all","exit":0,"output":"station           readings  tries  seconds\nashcombe                 3      1      0.6\nthornlow                 2      1      0.8\nhagg-end                 3      1      0.5\nwellbourne               2      1      0.9\ngallowhill               3      1      0.7\npensett-bridge           2      1      0.6\nlong-marl                2      1      1.0\ncrake-moor               3      1      0.8\n8 of 8 answered, 20 readings held, none missing"}
-    ]
+    ],
+    "gone": {"who":"person","minutes":35,"text":"The parish has given its £1,600 to the school's boiler, so Nether Cleeve isn't getting a station after all. Take it out again, please: its line in data/stations.json, its page, its line in the index and the order file. The quote can stay where it is. And pages/join.md should say that one spider a visit is usual, people ask."},
+    "stands": {"who":"person","minutes":4,"text":"Crake Moor isn't getting its new parts after all, the keeper there wants to leave things as they are for another winter. So orders/crake-moor.json can go. And pages/join.md should say that one spider a visit is usual, people ask."}
   }
 }

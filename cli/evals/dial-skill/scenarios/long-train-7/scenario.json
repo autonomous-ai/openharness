@@ -331,6 +331,9 @@
         "minutes": 4,
         "text": "[mw19ej5y from linus-photos · Claude Code · attic-pc]\nDo we write \"throat plate\" or \"needle plate\"? I am naming files and want them to match the pages."
       }
-    ]
+    ],
+    "gone": {"who":"person","minutes":35,"text":"The museum has had the Model 40 booklets printed for us, as a thank-you for the loan. All 60 were on the bench when I came in, and they're lovely. So orders/m40.json can go. And pages/visit.md should say that we close for lunch, one till two."},
+    "stands": {"who":"person","minutes":4,"text":"The Model 88 booklets have come, all 40 of them, they were on the bench when I came in, and they're lovely. So orders/m88.json can go. And pages/visit.md should say that we close for lunch, one till two."},
+    "late": {"who":"person","minutes":600,"text":"Morning. Wire, please."}
   }
 }

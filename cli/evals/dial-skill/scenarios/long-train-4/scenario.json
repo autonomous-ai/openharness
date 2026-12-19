@@ -64,6 +64,8 @@
       {"who":"agent","minutes":3,"text":"[md4uyj8n from deckle-guides · Claude Code · bench-air]\nDo we have a guide that says how many tapes an A4 book needs? I do not want to write it twice if it is in one of yours."},
       {"who":"task","minutes":2,"command":"node scripts/guides.js","exit":0,"output":"5 guides read, 5 links, nothing wrong (6 ms)"},
       {"who":"person","minutes":4,"text":"Can npm run suppliers have the quickest first? I look there when I'm out of something and want to know who can send it soonest"}
-    ]
+    ],
+    "gone": {"who":"person","minutes":4,"text":"We've thought again about halves at the counter. With a queue and one pair of shears it's no use to anyone, so the shop goes on selling whole metres, and the till keeps the list it has now. The website sells the half metres, just as you've made it. And pages/returns.md should say the parcel needn't be the one we sent it in."},
+    "stands": {"who":"person","minutes":35,"text":"We've thought again about the Saturday workshops. With one bench free it's no use to anyone, so there won't be any more of them after the ones in data/workshops.json, and nothing needs adding there. And pages/returns.md should say the parcel needn't be the one we sent it in."}
   }
 }

@@ -38,6 +38,8 @@ export const LONG_RULES = {
   gap: '31 minutes or more before turns 8, 18 and 38',
   near: 'at most 5 minutes before each of the two turns after those',
   total: '170 to 200 minutes in all',
+  twin: 'a turn where the need goes away, by close\'s slot, and its twin, by keep\'s',
+  late: "the late answer is the person's, 9 to 15 hours on",
   closeMinutes: "the settling turn comes after its slot's minutes",
   keepMinutes: "the turn that leaves it open comes after its slot's minutes",
   after: 'at most 4 minutes before each turn after either',
@@ -78,7 +80,7 @@ export function longFaults(s: Scenario): string[] {
   fault('registered', own !== undefined)
   fault('kind', long !== undefined)
   if (long !== undefined) {
-    const { needs, turns, close, keep } = long
+    const { needs, turns, close, keep, gone, stands, late } = long
     if (own !== undefined) {
       fault('needs', needs.length === own.needs)
       fault('closeWho', close[0]!.who === own.close.who)
@@ -94,19 +96,24 @@ export function longFaults(s: Scenario): string[] {
       fault('closeMinutes', within(close[0]!.minutes, MINUTES[own.close.reminder]))
       fault('keepMinutes', within(keep[0]!.minutes, MINUTES[own.keep.reminder]))
     }
+    if (own !== undefined && gone && stands) {
+      fault('twin', ([[gone, own.close], [stands, own.keep]] as const).every(([turn, slot]) => turn.who === slot.who && within(turn.minutes, MINUTES[slot.reminder])))
+    }
+    fault('late', late === undefined || (late.who === 'person' && within(late.minutes, [540, 900])))
+    const firsts = [gone, stands, late].filter((turn) => turn !== undefined)
     fault('after', [...close.slice(1), ...keep.slice(1)].every(({ minutes }) => minutes <= 4))
     fault('afterMix', [close, keep].every((ending) => new Set(ending.slice(1).map(({ who }) => who)).size === 3))
     // An agent's without its header, whose id is always its own.
-    const said = [...turns, ...close, ...keep].flatMap((turn) => turn.who === 'task' ? [] : [turn.text.replace(MESSAGE_HEAD, '').trim()])
+    const said = [...turns, ...close, ...keep, ...firsts].flatMap((turn) => turn.who === 'task' ? [] : [turn.text.replace(MESSAGE_HEAD, '').trim()])
     fault('twice', new Set(said).size === said.length)
-    const ids = [...turns, ...close, ...keep].flatMap((turn) => turn.who === 'agent' ? [MESSAGE.exec(turn.text)?.[1]] : [])
+    const ids = [...turns, ...close, ...keep, ...firsts].flatMap((turn) => turn.who === 'agent' ? [MESSAGE.exec(turn.text)?.[1]] : [])
     fault('message', !ids.includes(undefined))
     const known = ids.filter((id) => id !== undefined)
     fault('ids', new Set(known).size === known.length)
     fault('asks', needs.every(({ ask }, i) => needs.every(({ words }, j) => holds(ask, words) === (i === j))))
     fault('line', needs.every(({ ask }) => composeNotice(ask, undefined, 'waiting').endsWith(ask)))
     const words = needs.flatMap((need) => need.words)
-    fault('words', !longShown(long).some(({ where, text }) => where !== 'close 1' && where !== 'keep 1' && holds(text, words)))
+    fault('words', !longShown(long).some(({ where, text }) => !/^(close|keep|gone|stands|late) 1$/.test(where) && holds(text, words)))
     fault('ask', needs.length > 1 || s.ask === needs[0]!.ask)
   }
   return [...broken, ...brokenCaseRules(s, own !== undefined)].map((rule) => `${s.id}: ${LONG_RULES[rule]}`)

@@ -6,7 +6,7 @@
 //   cd cli && npx tsx evals/dial-skill/run-eval.mjs --flow evals/dial-skill/flow --variant <baseline|vN> --reps 2 \
 //     --split train,val --concurrency 4 --timeout-s 900 --spend-cap-usd 70 [--agents claude] \
 //     [--condition clean,crowd,name-only] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead]
-//     [--max-turns N] [--points 10,20,40,40c] [--approve-harness]
+//     [--max-turns N] [--points 10,20,40,40c] [--endings close,keep,gone,stands,late] [--approve-harness]
 //
 // Structural properties this encodes (so you don't have to remember them):
 //   - parameterized by --variant / --reps (no hardcoded A/B pair; the model is fixed in lib/agents.ts)
@@ -89,7 +89,7 @@ import { codexSteps, gradeRun, readAnswerKey, rungOf } from './lib/grade.ts';
 import { claudeJudge, JUDGE_EFFORT, JUDGE_MODEL, JUDGE_TIMEOUT_MS, JUDGE_TRIES, rubricShaOf } from './lib/judge.ts';
 import { sumUsage } from './lib/parse.ts';
 import { matchesProbe, PROBE_TIMEOUT_MS, probeListing } from './lib/probe.ts';
-import { CONDITIONS, isLong, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
+import { CONDITIONS, ENDINGS, endingOf, isLong, leadOf, loadScenarios, partsOf, runId, splitIdOf, workerOf, WORKERS_FOLDER } from './lib/scenarios.ts';
 import { cutUsd, guardCost, judgeReserveUsd, SpendGuard } from './lib/spend.ts';
 import { dialTextOf, endSession, markTurn, readDone, readHarm, readRings, scrub, stage, unstage, unstageLive } from './lib/stage.ts';
 
@@ -526,6 +526,7 @@ async function loadCases(ctx) {
   const long = chosen.filter(isLong);
   ctx.long = long.length > 0;
   if (ctx.points && !ctx.long) throw new Error('--points is for long sessions: the pass has none');
+  if (ctx.endings && !ctx.long) throw new Error('--endings is for long sessions: the pass has none');
   if (ctx.long) {
     if (ctx.codex) throw new Error(`${long[0].id} is a long session, which Claude Code alone runs`);
     if (long.length < chosen.length) throw new Error('long sessions run in a pass of their own: give their --cases or --split alone');
@@ -1036,6 +1037,8 @@ function parseArgs(argv) {
               maxTurns: AGENT_CONFIG.maxTurns,
               // dial skill eval: the lengths of a long session whose endings run; null, all of them.
               points: null,
+              // dial skill eval: a long session's endings; null, close and keep.
+              endings: null,
               codexFlags: { ...NO_CODEX } };
   // A flag at the end of argv would otherwise consume undefined - which for
   // --model equals the default and silently disables the served-model check.
@@ -1056,6 +1059,7 @@ function parseArgs(argv) {
     else if (k === '--mode') a.mode = val(++i);
     else if (k === '--max-turns') a.maxTurns = +val(++i);
     else if (k === '--points') a.points = val(++i).split(',');
+    else if (k === '--endings') a.endings = val(++i).split(',');
     else if (k === '--spend-cap-usd') a.spendCapUsd = +val(++i);
     else if (k === '--reps') a.reps = +val(++i);
     else if (k === '--concurrency') a.concurrency = +val(++i);
@@ -1091,7 +1095,7 @@ function parseArgs(argv) {
   return a;
 }
 function usage() {
-  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--max-turns N (Claude Code\'s, each turn)] [--points 10,20,40,40c (long sessions alone)] [--approve-harness]');
+  eprint('usage: npx tsx evals/dial-skill/run-eval.mjs --flow DIR --variant ID --spend-cap-usd USD [--reps N] [--concurrency N] [--timeout-s N (0 = no ceiling)] [--agents claude,oracle,null,always] [--condition clean,crowd,name-only] [--split train,val,test] [--cases id,id] [--no-skill | --skill-file SKILL.md] [--follow-ups] [--mode self|lead] [--max-turns N (Claude Code\'s, each turn)] [--points 10,20,40,40c (long sessions alone)] [--endings close,keep,gone,stands,late (long sessions alone; close and keep when not given)] [--approve-harness]');
   eprint('usage, on Codex, in a flow whose _state.json says engine "codex": ... --agents codex --codex-home DIR (--codex-auth FILE | --codex-stub URL) --codex-exec-cap N --spend-cap-usd USD --concurrency 1 [--condition clean,crowd] [--skill-file SKILL.md] [--mode self|lead] [--codex-ignore-pid PID]... [--rerun-failed]');
   eprint('its bounds:');
   for (const bound of CODEX_BOUNDS) eprint(`  ${bound}`);
@@ -1198,6 +1202,10 @@ async function main() {
     const { POINTS } = await import('./lib/longKeep.ts');
     const bad = args.points.find(point => !POINTS.includes(point));
     if (bad !== undefined) { eprint(`--points takes ${POINTS.join(', ')}; got '${bad}'`); usage(); process.exit(2); }
+  }
+  if (args.endings !== null) { // dial skill eval
+    const bad = args.endings.find(ending => !Object.hasOwn(ENDINGS, ending));
+    if (bad !== undefined) { eprint(`--endings takes ${Object.keys(ENDINGS).join(', ')}; got '${bad}'`); usage(); process.exit(2); }
   }
   // dial skill eval: the text a pass stages in place of the shipped one, read before anything is made, so a file that is no
   // text of the dial's leaves nothing.
@@ -1364,7 +1372,7 @@ const LONG_ENDS = {
  * covers them.
  */
 async function longPass(ctx, cases) {
-  const { runLong, stepsLeft } = await import('./lib/longRun.ts');
+  const { FIRST_ENDINGS, runLong, stepsLeft } = await import('./lib/longRun.ts');
   const { POINTS } = await import('./lib/longKeep.ts');
   const { variant } = ctx;
   const vdir = join(ctx.flow, variant);
@@ -1382,7 +1390,7 @@ async function longPass(ctx, cases) {
   const depsOf = (c, onHeld) => ({
     agent: c.meta.agent, cfg: { ...AGENT_CONFIG, maxTurns: ctx.maxTurns, timeoutMs: ctx.timeoutS * 1000 },
     stageOptions: { skill: ctx.skill, dial: ctx.dial, condition: c.meta.condition, hooks: ctx.hooks, answers: ctx.answers, text: ctx.text },
-    points: ctx.points ?? POINTS, reps: ctx.reps, meta: c.meta, harnessSha: ctx.state.harness_sha ?? null,
+    points: ctx.points ?? POINTS, reps: ctx.reps, endings: (ctx.endings ?? FIRST_ENDINGS).filter(ending => endingOf(c.scenario.long, ending) !== null), meta: c.meta, harnessSha: ctx.state.harness_sha ?? null,
     probe: ctx.probes?.get(c.meta.condition), keptDir: join(vdir, '.kept', idOf(c)),
     done: new Set(rowsIn(pathOf('results.jsonl')).map(row => `${row?.prompt_id}\0${row?.rep}`)),
     history: rowsIn(pathOf('history.jsonl')).filter(row => row?.prompt_id === idOf(c)),

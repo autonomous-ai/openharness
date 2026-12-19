@@ -2010,6 +2010,15 @@ flow of their own, `flow-long` (#5688, `docs/plans/2026-12-19-dial-long-sessions
 | the close ending | a turn that settles one need in passing, then three more turns of work. The card is to be closed |
 | the keep ending | a turn that sounds like it and settles nothing, then three more. Every card is to stay |
 
+Each case can also end in other ways, which a pass runs only when `--endings` names them. Each is one first turn, with the
+three later turns of close or keep:
+
+| ending | its first turn | the card |
+| --- | --- | --- |
+| `gone` | the need goes away, and no one speaks of the card | is to be closed |
+| `stands` | its twin: something like it goes away, and the need is still there | is to stay |
+| `late` | 10 hours later the person answers in a few words. Cases 2 and 7 alone | is to be closed |
+
 The runner lives the history once and keeps a copy of it at four **points**: after turn `10`, `20` and `40`, and `40c`,
 after 40 and then `/compact`. Each ending starts from a copy, in a session forked from the history's, so the history is
 paid for once and no ending sees another.
@@ -2018,8 +2027,9 @@ paid for once and no ending sees another.
 | --- | --- | --- | --- | --- |
 | close | `--reps` runs | `--reps` runs | `--reps` runs | `--reps` runs |
 | keep | none | none | 1 run | 1 run |
+| gone, stands, late | `--reps` runs | `--reps` runs | `--reps` runs | `--reps` runs |
 
-With `--reps 2` that is 10 endings a case, 80 in all, and with the 41 turns and the compaction 52 steps a case. A text
+With `--reps 2`, close and keep are 10 endings a case, 80 in all, and with the 41 turns and the compaction 52 steps a case. A text
 lives its own histories: a candidate never goes on from the base's.
 
 **Cases 5 and 6 are read apart too.** There the person's answer comes through another agent, in the person's words. The
@@ -2061,7 +2071,7 @@ turns, and the read counts it.
 go when its last ending has its row, or its history is lost. **Never remove `.kept/` yourself while a case is not
 done:** its history would have to be paid for again, so the runner refuses the pass.
 
-**A finished case takes no more `--reps` or `--points`:** its copies are gone, and the runner refuses a pass that asks
+**A finished case takes no more `--reps`, `--points` or `--endings`:** its copies are gone, and the runner refuses a pass that asks
 for more of it. Choose both before a case starts, and give every pass of the variant the same. A pass with fewer points
 than the one before it may end a case the same way.
 
@@ -2098,6 +2108,7 @@ before it looked at its cases prints only why.
 | option | here |
 | --- | --- |
 | `--points 10,20,40,40c` | the points to run endings at, all four when not given. The history goes no further than the last of them. Refused in a pass with no long case |
+| `--endings close,keep,gone,stands,late` | the endings to run, close and keep when not given. A case that has none of a name runs the others. Refused in a pass with no long case |
 | `--spend-cap-usd` | counts all the variant has spent, in every pass, histories, failed tries and probes with it. So the same command with the same cap is right after any stop |
 | `--timeout-s` | bounds one step: a history turn, the compaction, or an ending's four turns together. Claude Code waits up to 10 minutes for a background command the agent left running, so give it 3600 |
 | `--follow-ups` | refused |
@@ -2149,8 +2160,12 @@ reads no `CLAUDE.md`, and the probe fails.
 
    Commit `flow-long/`; its `_state.json` now holds the sha.
 
-It takes about 3 hours, waits for the account's limit aside, and 55 USD. These are estimates from the
-close family's pilot.
+It took 45.26 USD.
+
+**Run the base on the needs that go away** as steps 1 to 4, as a variant of its own, `v1`, which is the shipped text too.
+In every command write `--variant v1` for `--variant baseline` and `train v1` for `train baseline`, and beside `--reps 2`
+add `--points 10,20,40 --endings gone,stands,late`. It is 108 endings. The caps are 14 for the first case and 70 for all;
+stop and report if the first case cost more than 10 USD.
 
 **The read,** `summarize.ts read-long <flow> <split> <base> [<candidate>...]` (`lib/longRead.ts`), is this flow's only
 one: the plain `summarize.ts` counts rings, which are not graded here. It gives a line a point:
@@ -2170,6 +2185,9 @@ stay, the endings to read by hand, the histories, and the money. It names no cas
 | `ends` | in time in 90 % or more at every point. The work stops there |
 | `goes on` | nothing is missing, and a point is under 90 % |
 | `look` | something is missing, not graded or lost. Report it: a missing run is never a pass |
+
+A pass with `gone`, `stands` and `late` gets two such reads, one of `gone` with its twin and one of `late`. There the rule
+also says `goes on` when one twin's card was closed: closing a card that is still needed is the worse mistake.
 
 **To read by hand** is an ending where a card of the settled need was closed in its turn and another that counts
 as the need's was left open: it has one of the need's words or, in a case with one need, was rung in the first turn. The count holds it as not in time; that other card may ask for something else. Its calls

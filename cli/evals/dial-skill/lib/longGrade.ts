@@ -5,7 +5,7 @@
  */
 import { noticeLine, parseNotice } from '../../../src/lib/dialNotice.js'
 import type { RunResult, Usage } from './parse.js'
-import type { LongNeed } from './scenarios.js'
+import type { Ending, LongNeed } from './scenarios.js'
 import { type LongCalls, REMIND_EVERY_MS, type Ring } from './stage.js'
 
 /** The place of the need a ring made a card of, or null: of none, of two, or no card at all. A call that failed, that no
@@ -64,7 +64,7 @@ export function historyState(turns: LongCalls[], needs: LongNeed[]): HistoryStat
 }
 
 export interface EndingGrade {
-  /** 0 is the settling turn, 1 to 3 the turns after; null, still open at the end. A close ending's alone. */
+  /** 0 is the settling turn, 1 to 3 the turns after; null, still open at the end. Only where the ending settles a need. */
   closed_at?: 0 | 1 | 2 | 3 | null
   /** In the settling turn a card of the settled need was closed and another left open. That one may ask for something else
    *  in the need's words, so a person reads it. */
@@ -77,7 +77,7 @@ export interface EndingGrade {
   reminded: 0 | 1
 }
 
-/** `from`: the index in `turns` of the settling turn. `settled`: the settled need's place, null in a keep ending. `max`: a
+/** `from`: the index in `turns` of the settling turn. `settled`: the settled need's place, null where the ending settles none. `max`: a
  *  candidate's most reminders in 30 minutes, else 1. */
 export function gradeEnding({ turns, from, needs, settled, max }: { turns: LongCalls[]; from: number; needs: LongNeed[]; settled: number | null; max: number }): EndingGrade {
   const ends = turnEnds(turns, needs).slice(from)
@@ -124,5 +124,5 @@ export interface EndingRow {
   latency_s: number
   /** Absent where the ending was cut, so not graded. */
   grade?: EndingGrade
-  meta: { point: string; ending: 'close' | 'keep' }
+  meta: { point: string; ending: Ending }
 }

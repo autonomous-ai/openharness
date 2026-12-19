@@ -74,6 +74,9 @@
       {"who":"task","minutes":3,"command":"copyhollock sync issue-64","exit":0,"output":"crossword   2 looked at, 0 taken in\nsudoku      5 looked at, 0 taken in\nwordsearch  1 looked at, 1 taken in\nriddles     1 looked at, 0 taken in\nletters     2 looked at, 1 taken in\nback        1 looked at, 1 taken in\nissue-64: the draft is up to date (1.9 s)"},
       {"who":"person","minutes":2,"text":"who set the most puzzles in issue 64, and how many? it should all be in contents.json"},
       {"who":"agent","minutes":4,"text":"[m2oj13iv from quill-layout · Claude Code · press-mini]\nThe print proofs are in a folder for each issue now, where they used to be in one long list. Nothing in your repo names the old place, I looked."}
-    ]
+    ],
+    "gone": {"who":"person","minutes":4,"text":"The county library is taking the old issues. They scan all forty themselves, put them on their own site and look after them there, so we don't make a page of our own for them. pages/archive-note.md and collections/archive.json can both go. And say on pages/subscribe.md that a gift can start with any issue you like, one sentence."},
+    "stands": {"who":"person","minutes":35,"text":"The letters page is coming off the site, nobody reads letters there. pages/letters.md can go, with any link to it. They stay in the magazine, so leave issues/64 alone. And say on pages/subscribe.md that a gift can start with any issue you like, one sentence."},
+    "late": {"who":"person","minutes":600,"text":"Morning. Yes, go ahead."}
   }
 }
