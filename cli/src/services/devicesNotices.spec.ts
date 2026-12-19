@@ -82,7 +82,7 @@ describe('deviceNoticeRequests', () => {
     const { deps, requests } = setup()
     expect(await requests.notice_post({ kind: 'sync', machineId: B, held: [ID] }, own, never))
       .toEqual({ ok: true, post: { kind: 'post', machineId: SELF, restored: true, cards: [], rows: [] }, gone: [ID], goneRows: [] })
-    expect(deps.synced).toHaveBeenCalledWith(B, { kind: 'sync', machineId: B, held: [ID], heldRows: [] })
+    expect(deps.synced).toHaveBeenCalledWith(B, { kind: 'sync', machineId: B, held: [ID] })
     expect(deps.posted).not.toHaveBeenCalled()
   })
 

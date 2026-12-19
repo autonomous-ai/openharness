@@ -214,7 +214,7 @@ describe('parseNoticePost', () => {
     ({ id: ID, kind: 'waiting', line: 'Waiting · Merge it?', sound: true, agent: { id: AGENT, name: 'api', engine: 'claude', pane: true }, ...over })
   const parsed = (cards: unknown[] = [parsedCard()], restored = false, rows: unknown[] = []) =>
     ({ kind: 'post', machineId: B, restored, cards, rows })
-  const sync = (over: Record<string, unknown> = {}) => ({ kind: 'sync', machineId: B, held: [], heldRows: [], ...over })
+  const sync = (over: Record<string, unknown> = {}) => ({ kind: 'sync', machineId: B, held: [], ...over })
 
   it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
     { name: 'reads a post', payload: post(), want: parsed() },
@@ -331,7 +331,9 @@ describe('parseNoticePost', () => {
   })
 
   it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
-    { name: 'reads a sync that holds nothing', payload: { kind: 'sync', machineId: B, held: [] }, want: sync() },
+    // A host that knows rows and holds none is not one older than them, which says nothing of its rows.
+    { name: 'reads a sync that holds nothing', payload: { kind: 'sync', machineId: B, held: [], heldRows: [] }, want: sync({ heldRows: [] }) },
+    { name: 'reads an older computer\'s sync, with no rows', payload: { kind: 'sync', machineId: B, held: [] }, want: sync() },
     { name: 'reads a sync that holds forty', payload: { kind: 'sync', machineId: B, held: ids(40) }, want: sync({ held: ids(40) }) },
     { name: 'ignores a sync\'s extra fields', payload: { kind: 'sync', machineId: B, held: [ID], cards: [] }, want: sync({ held: [ID] }) },
     { name: 'reads the rows a sync holds', payload: { kind: 'sync', machineId: B, held: [ID], heldRows: ['u0a1b2c3d', 'q0a1b2c3d'] },

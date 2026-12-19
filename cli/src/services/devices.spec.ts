@@ -35641,6 +35641,98 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     }
   })
 
+  // What crossed on the way, or never came, leaves no row missing or wrong at the host (the review, 2026-12-19).
+  describe('a post that crossed another, or was lost', () => {
+    const past5s = () => vi.advanceTimersByTimeAsync(5_000)
+    const gate = () => {
+      let open = (): void => {}
+      const opened = new Promise<void>((resolve) => { open = resolve })
+      return { open, opened }
+    }
+
+    it('a row made while the post of every row is on its way, brought by the answer to a sync, is there once that post lands', async () => {
+      const p = await pair({ dials: [], listed: [] })
+      const post = gate()
+      p.b.way = async (ask, go) => { if (ask.payload.all) await post.opened; return go() }
+      await p.listed(A)
+      stopTurn(p.b)
+      await settle()
+      const [pro] = await p.plug(p.a, [PRO])
+      await settle()
+      expect(rowsOn(pro)).toHaveLength(1)
+      p.b.way = (_ask, go) => go()
+      // It names no row, so the host closes the one the sync brought.
+      post.open()
+      await settle()
+      stopTurn(p.b, 2)
+      await settle()
+      expect(rowsOn(pro)).toHaveLength(2)
+    })
+
+    it('a question told again as its computer starts, its post of every row still on its way, is there after a sync in between', async () => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      await p.b.started.port.stop()
+      const post = gate()
+      p.b.way = async (ask, go) => { if (ask.payload.all) await post.opened; return go() }
+      await p.boot(p.b)
+      asks(p.b)
+      await settle()
+      await p.unplug(p.a, [p.pro, p.round])
+      const [again] = await p.plug(p.a, [PRO])
+      await settle()
+      p.b.way = (_ask, go) => go()
+      post.open()
+      await settle()
+      stopTurn(p.b, 2)
+      await settle()
+      expect(rowsOn(again).map(({ text }) => text).sort()).toEqual([FIRST.q, STOPPED_LINE])
+    })
+
+    it('a row changed before its first post was answered, that post lost, rings', async () => {
+      const p = await pair()
+      const first = gate()
+      p.b.way = async (_ask, go) => {
+        if (rowPosts(p.b).length > 1) return go()
+        await first.opened
+        return LOST
+      }
+      stopTurn(p.b)
+      await settle()
+      p.b.fleet.answers.describe = (() => ({ name: 'Renamed', engine: 'terminal', machine: 'Studio' })) as never
+      stopTurn(p.b, 2)
+      await settle()
+      first.open()
+      await settle()
+      stopTurn(p.b, 3)
+      await settle()
+      for (const dial of [p.pro, p.round]) expect([1, 2, 3].map((n) => ringsOn(dial, idOn(dial, p.b, n)))).toEqual([1, 1, 1])
+    })
+
+    it('a quota row followed at once by its menu is one ring on each dial, the row\'s post lost', async () => {
+      const p = await pair()
+      await past5s()
+      const first = gate()
+      p.b.way = async (_ask, go) => {
+        if (rowPosts(p.b).length > 1) return go()
+        await first.opened
+        return LOST
+      }
+      p.b.listener.quota({ engine: 'claude', sessionId: `s-${B}-1`, kind: 'weekly' })
+      await settle()
+      asks(p.b, 'm_1', MENU)
+      await settle()
+      first.open()
+      await settle()
+      stopTurn(p.b, 2)
+      await settle()
+      // The Pro picks, so it has the menu; the round dial has the quota row.
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial).map(({ id }) => ringsOn(dial, id))).toEqual([1, 1])
+    })
+  })
+
   // The leader's answer 3 and Review Focus 6. A stopped row lives in its devices' memory alone, so a start of theirs holds
   // none: the rows a post of every row keeps are seen where posting starts again.
   describe('a post of every row', () => {
