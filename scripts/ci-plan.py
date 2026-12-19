@@ -762,6 +762,27 @@ NOT_READS = {
                       "cli/scripts/remote-viewers-stack.ts", "cli/scripts/share-harness-e2e.ts")},
     "cli/scripts/upload-install-ps1.sh": ("the bucket's desktop/metadata.json named in a refusal; it reads no file "
                                           "there", {"desktop/metadata.json"}),
+    # Each scenario has a small repository of its own, and its docs/ is not ours. The long-train files come with the
+    # long sessions, the second pull request of #5688.
+    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", {"docs/"})
+       for source in (
+           "scenarios.close-did-it-train-two.spec.ts",
+           "scenarios.held-close-dropped-one.spec.ts",
+           "scenarios.keep-partial-val-one.spec.ts",
+           "scenarios.long-train-1.spec.ts",
+           "scenarios.long-train-2.spec.ts",
+           "scenarios.long-train-3.spec.ts",
+           "scenarios.long-train-4.spec.ts",
+           "scenarios.long-train-6.spec.ts",
+           "scenarios.long-train-7.spec.ts",
+           "scenarios.long-train-8.spec.ts",
+           "scenarios/close-aside-val-one/scenario.json",
+           "scenarios/long-train-1/scenario.json",
+           "scenarios/long-train-2/scenario.json",
+           "scenarios/long-train-3/scenario.json",
+           "scenarios/long-train-1/repo/scripts/links.js",
+           "scenarios/long-train-8/repo/scripts/platform.js",
+       )},
     "cli/src/engines/__fixtures__/other-runtime.golden.json": ("test data: a model name", {"provider/"}),
     "cli/src/lib/connectors/call.spec.ts": ("test data: files in a temporary home", {"docs/"}),
     "cli/src/lib/sessionSearch/turns.spec.ts": ("test data: a tool call's file path", {"desktop/"}),
