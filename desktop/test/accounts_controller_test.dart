@@ -334,10 +334,8 @@ void main() {
       expect(f.controller.statusOf('studio'), AccountsStatus.read);
       expect(f.ids(), ['default', 'work']);
       unawaited(f.controller.refresh('studio', id: 'work'));
-      expect(
-        (f.asked.last.type, f.asked.last.payload),
-        ('accounts_list', {'refresh': 'work'}),
-      );
+      expect(f.asked.last.type, 'accounts_list');
+      expect(f.asked.last.payload, {'refresh': 'work'});
     },
   );
 
@@ -662,10 +660,8 @@ void main() {
       await f.has('studio', [_default, _work, _lab]);
       unawaited(f.controller.refresh('studio', id: 'lab'));
       final removed = f.controller.remove('studio', f.account('work'));
-      expect(
-        (f.asked.last.type, f.asked.last.payload),
-        ('accounts_remove', {'id': 'work'}),
-      );
+      expect(f.asked.last.type, 'accounts_remove');
+      expect(f.asked.last.payload, {'id': 'work'});
       await f.answer(2, {'ok': true});
       expect(await removed, isNull);
       expect(f.ids(), ['default', 'lab']);

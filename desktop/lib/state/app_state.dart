@@ -1,3 +1,4 @@
+import '../accounts/accounts_controller.dart';
 import '../browser/browser_availability.dart';
 import '../browser/browser_settings.dart';
 import '../browser/browser_stream.dart';
@@ -5230,7 +5231,7 @@ class AppNotifier extends ChangeNotifier {
     }
     _startAgentSyncTimer(machineId);
     // Its figure may have moved while it was away.
-    _modelsMenu?.machineConnected(machineId);
+    _usageMachineConnected(machineId);
   }
 
   @visibleForTesting
@@ -7606,6 +7607,7 @@ class AppNotifier extends ChangeNotifier {
     gridPictures.clear();
     // Pickers keep listening to this menu; only the old account's rows go.
     _modelsMenu?.reset();
+    _accounts?.reset();
     _stopWakeFollowers();
     expandedMachines.clear();
     selectedMachineId = null;
@@ -9373,7 +9375,7 @@ class AppNotifier extends ChangeNotifier {
       // it, and its figure ages out at `maxAge` as any figure does.
       if (nextStatus == ConnectionStatus.disconnected ||
           _connectionOf(machineId)?.isParked == true) {
-        _modelsMenu?.forgetMachine(machineId);
+        _usageMachineGone(machineId);
       }
       // The daemon ends their execs with this connection; a new one opens a new stream.
       for (final stream in [...?_browserStreams[machineId]]) {
@@ -9900,7 +9902,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(entry.key);
         _stopLinkRetry(entry.key);
         _stopAgentSyncTimer(entry.key);
-        _modelsMenu?.forgetMachine(entry.key);
+        _usageMachineGone(entry.key);
         // The socket goes too, as on mobile: left in the pool it kept selecting a machine the
         // backend refuses (roadmap Phase 1.1, 2026-10-28), and nothing here looked at it again.
         unawaited(_pool?.closeMachine(entry.key));
@@ -12240,6 +12242,64 @@ class AppNotifier extends ChangeNotifier {
     machines: () => usageMachineIds,
     seen: inSight,
   );
+
+  AccountsController? _accounts;
+
+  /// The Claude Code and Codex accounts of the person's computers, for the Settings screen and the status bar.
+  AccountsController get accounts => _accounts ??= AccountsController(
+    computers: () => _accountsComputers,
+    ask: _askAccounts,
+    foreground: foreground,
+  );
+
+  List<AccountsComputer> get _accountsComputers {
+    final online = {...usageMachineIds};
+    final own = [
+      for (final machine in machineStates.values)
+        if (!machine.needsLink &&
+            !machine.belongsToOtherAccount &&
+            !machine.machine.isTeamAccount)
+          (
+            id: machine.machine.machineId,
+            name: machine.machine.displayName,
+            here: machine.isLocalMachine,
+            online: online.contains(machine.machine.machineId),
+          ),
+    ];
+    return [
+      ...own.where((each) => each.here),
+      ...own.where((each) => !each.here),
+    ];
+  }
+
+  Future<Map<String, dynamic>> _askAccounts(
+    String machineId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async {
+    try {
+      return await _conn(machineId).request(
+        type,
+        payload: payload,
+        // The daemon answers for a service that is late after 30 seconds.
+        timeout: const Duration(seconds: 40),
+      );
+    } on WsRequestFailure catch (failure) {
+      return {...failure.payload, 'error': failure.code};
+    } catch (_) {
+      return const {'error': 'UNREACHABLE'};
+    }
+  }
+
+  void _usageMachineConnected(String machineId) {
+    _modelsMenu?.machineConnected(machineId);
+    _accounts?.machineConnected(machineId);
+  }
+
+  void _usageMachineGone(String machineId) {
+    _modelsMenu?.forgetMachine(machineId);
+    _accounts?.machineGone(machineId);
+  }
 
   /// This machine's local models. [setup] makes it Grid's first use there too: `grid` installed,
   /// signed in with this Harness account (its token, no second browser) and the account's grid
@@ -16580,7 +16640,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
         _stopAgentSyncTimer(machineId);
-        _modelsMenu?.forgetMachine(machineId);
+        _usageMachineGone(machineId);
         machineStates.remove(machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);
@@ -18627,7 +18687,7 @@ class AppNotifier extends ChangeNotifier {
     _startAgentSyncTimer(machine.machine.machineId);
     _rereadDevicesAfterDaemonReconnect(machine.machine.machineId);
     // Its going offline forgot its usage row ([_applyNodeStatus]).
-    if (wasOffline) _modelsMenu?.machineConnected(machine.machine.machineId);
+    if (wasOffline) _usageMachineConnected(machine.machine.machineId);
     _logLocalMachine(
       machine,
       'restored ($why${restoredEndpoint != null ? ', endpoint' : ''})',
@@ -18689,7 +18749,7 @@ class AppNotifier extends ChangeNotifier {
       // The machine is off (`node_status`, the list, a read that timed out): its usage row goes.
       // A socket only reconnecting says nothing of the machine and keeps it ([_onConnectionStatus]).
       if (machine.connectionStatus != ConnectionStatus.reconnecting) {
-        _modelsMenu?.forgetMachine(machineId);
+        _usageMachineGone(machineId);
       }
       _markSessionsUnreachable(
         machine,
@@ -18706,7 +18766,7 @@ class AppNotifier extends ChangeNotifier {
           machine,
           'Harness reconnected; restoring terminal…',
         );
-        if (readUsage) _modelsMenu?.machineConnected(machineId);
+        if (readUsage) _usageMachineConnected(machineId);
       }
       final pending = machine.pendingOfflineAgentId;
       if (pending != null) {
@@ -23563,6 +23623,7 @@ class AppNotifier extends ChangeNotifier {
       controller.dispose();
     }
     _modelsMenu?.dispose();
+    _accounts?.dispose();
     agentMessagesRemote.dispose();
     agentMessages.dispose();
     sharedTabs.dispose();

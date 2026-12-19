@@ -1,0 +1,438 @@
+import 'dart:async';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import 'accounts_models.dart';
+
+/// One of the person's own computers. [online]: it can be asked now.
+typedef AccountsComputer = ({String id, String name, bool here, bool online});
+
+/// Sends one request to a computer. A refusal is its answer's `error`; it never throws.
+typedef AccountsAsk = Future<Map<String, dynamic>> Function(
+  String machineId,
+  String type,
+  Map<String, dynamic> payload,
+);
+
+/// What the last reading of a computer came to. [unsupported]: its Harness has no accounts. [away]: it is off.
+enum AccountsStatus { reading, read, failed, unsupported, away }
+
+/// The Claude Code and Codex accounts of the person's computers: the Settings screen and the status bar read this one.
+///
+/// The computer an account is on holds the truth. Its newest answer is shown, a change is shown at once and taken back
+/// when it is refused, and nothing is asked on a timer: a list is read when a screen asks, and, while somebody listens,
+/// when a computer connects and when the app is back in front.
+///
+/// Every change answers the error to show, or null.
+class AccountsController extends ChangeNotifier {
+  AccountsController({
+    required List<AccountsComputer> Function() computers,
+    required AccountsAsk ask,
+    ValueListenable<bool>? foreground,
+  }) : _computers = computers,
+       _request = ask,
+       _foreground = foreground {
+    foreground?.addListener(_foregroundChanged);
+  }
+
+  final List<AccountsComputer> Function() _computers;
+  final AccountsAsk _request;
+  final ValueListenable<bool>? _foreground;
+
+  /// Before each further try of an add whose service did not answer. It may be copying a large setup, for longer than
+  /// the daemon waits for it, and the same request again answers that same account.
+  static const _addWaits = [
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+    Duration(seconds: 5),
+  ];
+
+  static const _unreachable = <String, dynamic>{'error': 'UNREACHABLE'};
+
+  final _machines = <String, _Machine>{};
+
+  /// Renames and drags, until every computer has answered a question asked after them.
+  final _changes = <_Change>[];
+
+  /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
+  final _adding = <(String, AccountEngine), String>{};
+
+  /// Counts every question, so that of two answers the one asked for later is told.
+  int _asked = 0;
+  bool _disposed = false;
+
+  /// The person's own linked computers, this one first. Never one that is shared with them.
+  List<AccountsComputer> get computers => _computers();
+
+  AccountsStatus statusOf(String machineId) =>
+      _machines[machineId]?.status ??
+      (_canAsk(machineId) ? AccountsStatus.reading : AccountsStatus.away);
+
+  /// [machineId]'s engines with their accounts; empty until it has answered.
+  List<EngineAccounts> of(String machineId) {
+    final machine = _machines[machineId];
+    if (machine == null) return const [];
+    var engines = machine.engines;
+    for (final change in _changes) {
+      if (change.done && change.asked <= machine.asked) continue;
+      engines = [
+        for (final each in engines)
+          each.engine == change.engine ? change.shownIn(each, machineId) : each,
+      ];
+    }
+    return engines;
+  }
+
+  /// The account's newest reading, whichever computer took it. With no key it is only known to be itself.
+  AccountUsage? usageOf(EngineAccount account) {
+    final key = account.key;
+    if (key == null) return account.usage;
+    return AccountUsage.newest([
+      for (final machine in _machines.values)
+        for (final engine in machine.engines)
+          if (engine.engine == account.engine)
+            for (final each in engine.accounts)
+              if (each.key == key) ?each.usage,
+    ]);
+  }
+
+  /// Reads [machineId]'s list. [id]: that account's sign-in and usage afresh, not as last known.
+  Future<void> refresh(String machineId, {String? id}) {
+    if (!_canAsk(machineId)) return Future.value();
+    final machine = _machines.putIfAbsent(machineId, _Machine.new);
+    if (machine.status == AccountsStatus.unsupported) return Future.value();
+    if (id == null) return machine.reading ??= _read(machineId, machine, null);
+    return _read(machineId, machine, id);
+  }
+
+  Future<void> refreshAll() =>
+      Future.wait([for (final computer in computers) refresh(computer.id)]);
+
+  /// [name] null takes the person's name off.
+  Future<String?> rename(
+    String machineId,
+    EngineAccount account,
+    String? name,
+  ) => _update(machineId, account.engine, {
+    'action': 'rename',
+    'id': account.id,
+    'name': name,
+  }, (asked) => _Rename(machineId, account, name, asked));
+
+  /// [ids]: the added accounts in their new order, without System default.
+  Future<String?> order(
+    String machineId,
+    AccountEngine engine,
+    List<String> ids,
+  ) => _update(machineId, engine, {
+    'action': 'order',
+    'ids': ids,
+  }, (asked) => _Order(machineId, engine, ids, _keysOf(machineId), asked));
+
+  /// New agents on [machineId] start on [account].
+  Future<String?> use(String machineId, EngineAccount account) =>
+      _update(machineId, account.engine, {'action': 'use', 'id': account.id});
+
+  /// The person has read that an added account is System default's too.
+  Future<String?> dismiss(String machineId, AccountEngine engine) =>
+      _update(machineId, engine, {'action': 'dismiss'});
+
+  /// Adds the account in [path], or with none a new one in a folder Harness makes, not signed in yet. Asked twice before
+  /// it has answered, or again after an error, a new one is still one account.
+  Future<({String? id, String? error})> add(
+    String machineId,
+    AccountEngine engine, {
+    String? path,
+  }) async {
+    final payload = {
+      'engine': engine.name,
+      if (path != null)
+        'path': path
+      else
+        'creationId': _adding[(machineId, engine)] ??= _newId(),
+    };
+    for (var tries = 0; ; tries++) {
+      final answer = await _ask(machineId, 'accounts_add', payload);
+      if (answer['error'] == 'SERVICE_UNAVAILABLE' &&
+          tries < _addWaits.length) {
+        await Future<void>.delayed(_addWaits[tries]);
+        continue;
+      }
+      final account = answer['account'];
+      final id = account is Map ? account['id'] : null;
+      if (id is! String) return (id: null, error: _errorOf(answer));
+      if (path == null) _adding.remove((machineId, engine));
+      _readAfresh(machineId);
+      return (id: id, error: null);
+    }
+  }
+
+  /// Takes [account] out of Harness, signed out first when Harness made its folder.
+  Future<String?> remove(String machineId, EngineAccount account) async {
+    final machine = _machines[machineId];
+    final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
+    // One that is gone already is what was asked for.
+    if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
+      return _errorOf(answer);
+    }
+    if (machine != null && identical(machine, _machines[machineId])) {
+      machine
+        // A list asked for until now may have it still.
+        ..asked = ++_asked
+        ..engines = [
+          for (final engine in machine.engines)
+            engine.copyWith(
+              accounts: [
+                for (final each in engine.accounts)
+                  if (each.id != account.id) each,
+              ],
+            ),
+        ];
+      _changed();
+      _readAfresh(machineId);
+    }
+    return null;
+  }
+
+  /// [machineId] connected: it may run another Harness now, and its accounts may have changed.
+  void machineConnected(String machineId) {
+    final machine = _machines[machineId];
+    if (machine?.status == AccountsStatus.unsupported) {
+      machine!.status = AccountsStatus.reading;
+    }
+    machine?.reading = null;
+    if (hasListeners) unawaited(refresh(machineId));
+  }
+
+  /// [machineId] went off or was removed. An answer of its that is still on its way says nothing.
+  void machineGone(String machineId) {
+    if (_machines.remove(machineId) != null) _changed();
+  }
+
+  /// The person signed out: nothing of their accounts stays.
+  void reset() {
+    _machines.clear();
+    _changes.clear();
+    _adding.clear();
+    _changed();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _foreground?.removeListener(_foregroundChanged);
+    super.dispose();
+  }
+
+  void _foregroundChanged() {
+    if (_foreground!.value && hasListeners) unawaited(refreshAll());
+  }
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool _canAsk(String machineId) =>
+      computers.any((each) => each.id == machineId && each.online);
+
+  Future<Map<String, dynamic>> _ask(
+    String machineId,
+    String type,
+    Map<String, dynamic> payload,
+  ) async => _disposed || !_canAsk(machineId)
+      ? _unreachable
+      : await _request(machineId, type, payload);
+
+  Future<void> _read(String machineId, _Machine machine, String? id) {
+    final asked = ++_asked;
+    late final Future<void> reading;
+    reading = () async {
+      final answer = await _ask(machineId, 'accounts_list', {'refresh': ?id});
+      if (identical(machine.reading, reading)) machine.reading = null;
+      _take(machineId, machine, asked, answer);
+    }();
+    return reading;
+  }
+
+  /// [machineId]'s list, not the one that may be on its way from before a change.
+  void _readAfresh(String machineId) {
+    _machines[machineId]?.reading = null;
+    unawaited(refresh(machineId));
+  }
+
+  /// Shows [answer], unless one asked for later is shown already or the computer has gone since.
+  void _take(
+    String machineId,
+    _Machine machine,
+    int asked,
+    Map<String, dynamic> answer,
+  ) {
+    if (!identical(_machines[machineId], machine) || asked < machine.asked) {
+      return;
+    }
+    final engines = EngineAccounts.listFrom(answer);
+    if (engines != null) {
+      machine
+        ..status = AccountsStatus.read
+        ..engines = engines
+        ..asked = asked;
+    } else if (answer['error'] == 'UNSUPPORTED') {
+      machine
+        ..status = AccountsStatus.unsupported
+        ..engines = const []
+        ..asked = asked;
+    } else {
+      machine.status = AccountsStatus.failed;
+    }
+    _changes.removeWhere(
+      (change) =>
+          change.done &&
+          _machines.values.every((each) => each.asked >= change.asked),
+    );
+    _changed();
+  }
+
+  Future<String?> _update(
+    String machineId,
+    AccountEngine engine,
+    Map<String, dynamic> payload, [
+    _Change Function(int asked)? shown,
+  ]) async {
+    if (!_canAsk(machineId)) return _errorOf(_unreachable);
+    final asked = ++_asked;
+    final machine = _machines.putIfAbsent(machineId, _Machine.new);
+    final change = shown?.call(asked);
+    if (change != null) {
+      // A later one of the same says it all.
+      _changes
+        ..removeWhere((each) => each.done && each.target == change.target)
+        ..add(change);
+      _changed();
+    }
+    final answer = await _ask(machineId, 'accounts_update', {
+      'engine': engine.name,
+      ...payload,
+    });
+    // Off or signed out meanwhile: whether it was done is not known, and what is shown is read again.
+    final gone = !identical(_machines[machineId], machine);
+    if (gone || answer['error'] != null) {
+      _changes.remove(change);
+      _changed();
+      if (answer['error'] == 'NOT_FOUND') _readAfresh(machineId);
+      return _errorOf(gone ? _unreachable : answer);
+    }
+    change?.done = true;
+    _take(machineId, machine, asked, answer);
+    return null;
+  }
+
+  String _errorOf(Map<String, dynamic> answer) => '${answer['error']}';
+
+  /// Whose each of [machineId]'s accounts is.
+  Map<String, String> _keysOf(String machineId) => {
+    for (final engine in _machines[machineId]?.engines ?? const [])
+      for (final account in engine.accounts) account.id: ?account.key,
+  };
+
+  static String _newId() {
+    final random = Random.secure();
+    return [
+      for (var i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+  }
+}
+
+class _Machine {
+  List<EngineAccounts> engines = const [];
+  AccountsStatus status = AccountsStatus.reading;
+
+  /// When the list shown was asked for.
+  int asked = 0;
+
+  /// The plain reading on its way.
+  Future<void>? reading;
+}
+
+/// A rename or a drag, shown on every computer that has the account until that computer has said it itself.
+sealed class _Change {
+  _Change(this.machineId, this.engine, this.asked);
+
+  final String machineId;
+  final AccountEngine engine;
+  final int asked;
+
+  /// Its computer took it.
+  bool done = false;
+
+  Object get target;
+  EngineAccounts shownIn(EngineAccounts engine, String machineId);
+}
+
+class _Rename extends _Change {
+  _Rename(String machineId, this.account, this.name, int asked)
+    : super(machineId, account.engine, asked);
+
+  final EngineAccount account;
+  final String? name;
+
+  @override
+  Object get target => (machineId, account.id);
+
+  @override
+  EngineAccounts shownIn(EngineAccounts engine, String machineId) {
+    bool isIt(String? key) => key != null && key == account.key;
+    return engine.copyWith(
+      accounts: [
+        for (final each in engine.accounts)
+          isIt(each.key) || machineId == this.machineId && each.id == account.id
+              ? each.named(name)
+              : each,
+      ],
+      notHere: [
+        for (final each in engine.notHere)
+          isIt(each.key) ? each.named(name) : each,
+      ],
+    );
+  }
+}
+
+class _Order extends _Change {
+  _Order(
+    super.machineId,
+    super.engine,
+    List<String> ids,
+    Map<String, String> keys,
+    super.asked,
+  ) : _byId = {for (final (i, id) in ids.indexed) id: i},
+      _byKey = {
+        for (final (i, id) in ids.indexed.toList().reversed) ?keys[id]: i,
+      };
+
+  final Map<String, int> _byId, _byKey;
+
+  @override
+  Object get target => (machineId, engine);
+
+  /// The accounts it names change places among themselves; any other keeps its own.
+  @override
+  EngineAccounts shownIn(EngineAccounts engine, String machineId) {
+    int? place(EngineAccount account) => account.isDefault
+        ? null
+        : machineId == this.machineId
+        ? _byId[account.id]
+        : _byKey[account.key];
+    final named = [
+      for (final each in engine.accounts)
+        if (place(each) != null) each,
+    ]..sort((a, b) => place(a)!.compareTo(place(b)!));
+    final next = named.iterator;
+    return engine.copyWith(
+      accounts: [
+        for (final each in engine.accounts)
+          place(each) == null ? each : (next..moveNext()).current,
+      ],
+    );
+  }
+}
