@@ -6,19 +6,25 @@ import { readProcessRows } from './processTable.js'
 
 const START = 'Sat Dec 19 10:00:00 2026'
 const APP = '/Users/someone/Library/Application Support/Claude/claude.app/Contents/MacOS/claude'
-interface Fake { pid: number; comm: string; args?: string; tdev?: string; start?: string; ppid?: number }
+interface Fake { pid: number; comm: string; args?: string; tdev?: string; start?: string; ppid?: number; stat?: string; other?: true }
 
-/** A `ps` over [table], which cuts `comm` at 16 bytes where it is not last, and keeps what it was asked. */
+/** A `ps` over [table], which cuts `comm` at 16 bytes where it is not last, and keeps what it was asked. [other] is
+ *  another account's process. */
 function fake(table: Fake[], over: Partial<MacProcessRowsDeps> & { files?: string[] } = {}) {
   const asked: string[] = []
+  const cut = (text: string) => Buffer.from(text).subarray(0, 16).toString()
   const deps: MacProcessRowsDeps = {
     ps: async (args) => {
       asked.push(args.join(' '))
-      if (args[1].startsWith('tdev=')) {
-        return table.map((p) => `${p.tdev ?? '??'} ${p.pid} ${p.ppid ?? 1} ${Buffer.from(p.comm).subarray(0, 16).toString().padEnd(16)} ${p.start ?? START} ${p.args ?? p.comm}`).join('\n')
+      const start = (p: Fake) => p.start ?? START
+      if (args.join(' ') === EVERYONE) {
+        return table.map((p) => `${p.tdev ?? '??'} ${p.stat ?? 'S'} ${p.pid} ${p.ppid ?? 1} ${start(p)} ${cut(p.comm.split('/').at(-1)!)}`).join('\n')
+      }
+      if (args.join(' ') === OWN) {
+        return table.filter((p) => !p.other).map((p) => `${p.pid} ${p.ppid ?? 1} ${cut(p.comm).padEnd(16)} ${start(p)} ${p.args ?? p.comm}`).join('\n')
       }
       const one = args[2] === '-p' ? Number(args[3]) : null
-      return table.filter((p) => one === null || p.pid === one).map((p) => `${p.pid} ${p.start ?? START} ${p.comm}`).join('\n')
+      return table.filter((p) => one === null || p.pid === one).map((p) => `${p.pid} ${start(p)} ${p.comm}`).join('\n')
     },
     file: async (path) => (over.files ?? []).includes(path),
     device: async (path) => { const at = /^\/dev\/ttys(\d{3})$/.exec(path); return at ? `16/${Number(at[1])}` : null },
@@ -26,24 +32,26 @@ function fake(table: Fake[], over: Partial<MacProcessRowsDeps> & { files?: strin
   }
   return { asked, table, read: macProcessRows(deps) }
 }
-const TABLE = '-axo tdev=,pid=,ppid=,comm=,lstart=,args='
+const EVERYONE = '-axo tdev=,stat=,pid=,ppid=,lstart=,ucomm='
+const OWN = '-xo pid=,ppid=,comm=,lstart=,args='
+const TABLE = [EVERYONE, OWN]
 
 describe('the process table the devices read on macOS', () => {
-  it('reads every process, its terminal and its whole path with one ps, and the next time again with one', async () => {
+  it('reads every process, its terminal and its whole path with two ps, and the next time again with two', async () => {
     const node = '/opt/homebrew/Cellar/node/24/bin/node'
     const { asked, read } = fake([
       { pid: 10, comm: 'claude', args: 'claude --resume x', tdev: '16/4', ppid: 9 },
       { pid: 11, comm: node, args: `${node} server.js`, tdev: '16/123' },
-      { pid: 12, comm: 'launchd' },
+      { pid: 12, comm: 'syslogd', other: true },
     ], { files: [node] })
     const rows = await read()
     expect(rows).toEqual([
       { pid: 10, parentPid: 9, executable: 'claude', startMarker: START, args: 'claude --resume x', tty: 'ttys004' },
       { pid: 11, parentPid: 1, executable: '/opt/homebrew/Ce', commandPath: node, startMarker: START, args: `${node} server.js`, tty: 'ttys123' },
-      { pid: 12, parentPid: 1, executable: 'launchd', startMarker: START, args: 'launchd', tty: null },
+      { pid: 12, parentPid: 1, executable: 'syslogd', startMarker: START, args: 'syslogd', tty: null },
     ])
     expect(await read()).toEqual(rows)
-    expect(asked).toEqual([TABLE, TABLE])
+    expect(asked).toEqual([...TABLE, ...TABLE])
   })
 
   it('asks ps for a path its command line does not give, one process a run, and once while the process is the same', async () => {
@@ -51,35 +59,54 @@ describe('the process table the devices read on macOS', () => {
     const one = '-o pid=,lstart=,comm= -p 10'
     expect((await read())![0].commandPath).toBe(APP)
     expect((await read())![0].commandPath).toBe(APP)
-    expect(asked).toEqual([TABLE, one, TABLE])
+    expect(asked).toEqual([...TABLE, one, ...TABLE])
     // The pid went to another process.
     table[0] = { ...table[0], start: 'Sat Dec 19 11:00:00 2026' }
     expect((await read())![0].commandPath).toBe(APP)
-    expect(asked.slice(3)).toEqual([TABLE, one])
+    expect(asked.slice(5)).toEqual([...TABLE, one])
     // The same process runs another program.
     table[0] = { ...table[0], comm: `${APP}-next`, args: `${APP}-next` }
     expect((await read())![0].commandPath).toBe(`${APP}-next`)
-    expect(asked.slice(5)).toEqual([TABLE, one])
+    expect(asked.slice(8)).toEqual([...TABLE, one])
   })
 
   it('reads every path in one run when many are not known', async () => {
     const { asked, read } = fake(Array.from({ length: 5 }, (_, i) => ({ pid: 20 + i, comm: `${APP}-${i}` })))
     expect((await read())!.map((row) => row.commandPath)).toEqual(Array.from({ length: 5 }, (_, i) => `${APP}-${i}`))
-    expect(asked).toEqual([TABLE, '-axo pid=,lstart=,comm='])
+    expect(asked).toEqual([...TABLE, '-axo pid=,lstart=,comm='])
   })
 
   it('asks again at the next read for a path that was not read', async () => {
-    let failing = true
-    const { asked, table, read } = fake([{ pid: 10, comm: APP }])
+    const { table, read, asked } = fake([{ pid: 10, comm: APP }])
+    const there = [...table]
+    let gone = true
     const flaky = macProcessRows({
-      ps: async (args) => (args[1].startsWith('tdev=') ? `?? 10 1 ${APP.slice(0, 16)} ${START} ${table[0].args ?? APP}` : failing ? null : `10 ${START} ${APP}`),
+      ps: async (args) => {
+        if (args[0] === '-o' && gone) return null
+        return args[0] === '-axo' ? `?? S 10 1 ${START} claude` : args[0] === '-xo' ? `10 1 ${APP.slice(0, 16)} ${START} ${APP}` : `10 ${START} ${APP}`
+      },
       file: async () => false, device: async () => null,
     })
     expect((await flaky())![0].commandPath).toBeUndefined()
-    failing = false
+    gone = false
     expect((await flaky())![0].commandPath).toBe(APP)
-    expect((await read())![0].commandPath).toBe(APP)
-    expect(asked).toHaveLength(2)
+    expect([(await read())![0].commandPath, asked.length, there.length]).toEqual([APP, 3, 1])
+  })
+
+  it('reads the whole path of another account\'s process one of this account runs under, once, and no other\'s', async () => {
+    const { asked, read } = fake([
+      { pid: 10, comm: 'zsh', ppid: 9 }, { pid: 9, comm: '/usr/bin/login', ppid: 8, other: true },
+      { pid: 8, comm: '/Applications/Other Terminal.app/Contents/MacOS/Terminal', other: true },
+      { pid: 7, comm: '/usr/libexec/some-helper', other: true },
+    ])
+    const names = [['zsh', 9], ['/usr/bin/login', 8], ['/Applications/Other Terminal.app/Contents/MacOS/Terminal', 1], ['some-helper', 1]]
+    for (let n = 0; n < 2; n++) expect((await read())!.map((row) => [row.commandPath ?? row.executable, row.parentPid])).toEqual(names)
+    expect(asked).toEqual([...TABLE, '-o pid=,lstart=,comm= -p 9', '-o pid=,lstart=,comm= -p 8', ...TABLE])
+  })
+
+  it('lists no zombie, and by its name alone a process of this account that only one of the two commands saw', async () => {
+    const { read } = fake([{ pid: 10, comm: 'zsh' }, { pid: 11, comm: 'claude', stat: 'Z' }, { pid: 12, comm: 'node', args: 'node a.js', other: true }])
+    expect((await read())!.map((row) => [row.pid, row.args])).toEqual([[10, 'zsh'], [12, 'node']])
   })
 
   it('reads the whole of a title of several words, which ps cuts at a space', async () => {
@@ -95,21 +122,27 @@ describe('the process table the devices read on macOS', () => {
     for (const row of (await read())!) expect(row).not.toHaveProperty('tty')
   })
 
-  it('is no table when ps fails or lists nobody', async () => {
-    expect(await macProcessRows({ ps: async () => null, file: async () => false, device: async () => null })()).toBeNull()
-    expect(await macProcessRows({ ps: async () => '\n', file: async () => false, device: async () => null })()).toBeNull()
+  it('is no table when either ps fails or lists nobody', async () => {
+    for (const [everyone, own] of [[null, ''], ['', null], ['\n', '\n'], [`?? S 10 1 ${START} zsh`, '\n']]) {
+      expect(await macProcessRows({ ps: async (args) => (args[0] === '-axo' ? everyone : own), file: async () => false, device: async () => null })()).toBeNull()
+    }
   })
 
   it.runIf(process.platform === 'darwin')('says of this Mac\'s processes what the daemon\'s own two reads say', async () => {
     const read = macProcessRows()
     const [mine, daemons] = [(await read())!, (await readProcessRows())!]
+    const own = new Set(execFileSync('ps', ['-xo', 'pid='], { encoding: 'utf8' }).trim().split('\n').map(Number))
     const theirs = new Map(daemons.map((row) => [row.pid, row]))
-    const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker && theirs.get(row.pid)?.args === row.args)
+    const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker)
     expect(both.length).toBeGreaterThan(20)
-    for (const { tty: _tty, ...row } of both) expect(row).toEqual(theirs.get(row.pid))
+    for (const { tty: _tty, ...row } of both) {
+      const said = theirs.get(row.pid)!
+      // A title may change between the two reads.
+      if (own.has(row.pid) && row.args === said.args) expect(row).toEqual(said)
+      expect(row.parentPid, String(row.pid)).toBe(said.parentPid)
+    }
     const ttys = new Map(execFileSync('ps', ['-axo', 'pid=,tty='], { encoding: 'utf8' }).trim().split('\n')
       .map((line): [number, string] => [Number(line.trim().split(/\s+/)[0]), line.trim().split(/\s+/)[1]]))
-    const known = both.filter((row) => ttys.has(row.pid))
-    for (const row of known) expect(row.tty ?? '??', String(row.pid)).toBe(ttys.get(row.pid))
+    for (const row of both) if (ttys.has(row.pid)) expect(row.tty ?? '??', String(row.pid)).toBe(ttys.get(row.pid))
   })
 })

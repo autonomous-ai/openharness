@@ -113,8 +113,8 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    cost apart. If herdr's watch costs more than the scan, the leader is told with the numbers before anything
    changes. The bar is 0.25 % of a core at idle (PO, 2026-12-19), and no look holds the loop, which on Windows is the
    core's. So a look reads this computer once:
-   - on macOS one `ps` lists every process with its terminal and whole path (`lib/macProcessRows.ts`), where a look ran
-     two, and one more for each terminal it asked (`cable/hosts/scanView.ts`, `dialogLook.ts`);
+   - on macOS the process list gives each terminal too, so none is asked one by one, and reads command lines and whole
+     paths of this account's processes alone (`lib/macProcessRows.ts`, `cable/hosts/scanView.ts`, `dialogLook.ts`);
    - `lsof` runs only while a process names the engine whose files it lists;
    - every engine's reader shares one read of PATH, off the loop (`ownershipOf`, `externals/support.ts`).
    Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.

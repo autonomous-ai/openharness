@@ -1,25 +1,31 @@
 /**
  * The process table as the devices read it on macOS, for their scans of this computer (services/devicesProcess.ts).
  *
- * The daemon's own read (processTable.ts `readProcessRows`) runs `ps` twice over every process, the second time for the
- * whole `comm` of each, and no terminal: `tty=` makes a read half as dear again. A scan then asked each candidate's
- * terminal with a `ps` of its own. On a Mac with 950 processes that was 190 ms of commands a minute, at idle
- * (2026-12-19, #5683). Here one `ps` a read gives it all:
+ * The daemon's own read (processTable.ts `readProcessRows`) asks `ps` for every process's command line, and again for the
+ * whole `comm` of each; a scan then asked each candidate's terminal with a `ps` of its own. With 950 processes that was
+ * 190 ms of commands a minute, at idle (2026-12-19, #5683). Reading another process's command line is what costs, so
+ * here it is read where an agent can be, in this account's own processes. One read is two commands, 45 ms together:
  *
- * - the terminal comes from `tdev=`, its device's number, which costs nothing more;
- * - a whole path is remembered for as long as the process is the same one, and a new one's is the first word of its
- *   command line when that is a file `comm` is the start of (`comm` was the start of `args` in all of 1,013 rows). Only
- *   the rest are asked of `ps`.
+ * - every process's parent, start, short name and terminal. The terminal is its device's number: `tty=` makes a read half
+ *   as dear again, and `tdev=` costs nothing;
+ * - this account's processes with their command lines.
+ *
+ * A whole path is remembered while the process is the same one. A new one's is the first word of its command line when
+ * that is a file `comm` is the start of (`comm` was the start of `args` in all of 1,013 rows); the rest are asked of `ps`.
+ * Another account's process has its short name alone, but for one an own process runs under (`login`, `sshd`), whose whole
+ * path is asked too: it may say which app made a terminal.
  */
 
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { psEnv } from './childLocale.js'
 import { patientExec } from './patientExec.js'
-import { liveProcessRows, parseCommandPaths, parseProcessRow, withCommandPath, type CommandPathRead, type ProcessRow } from './processTable.js'
+import { parseCommandPaths, parseProcessRow, withCommandPath, type CommandPathRead, type ProcessRow } from './processTable.js'
 
 const run = patientExec(execFile)
 const PS_TIMEOUT_MS = 3_000
+/** A line of every process: its terminal's device, state, pid, parent, start and short name, which may hold spaces. */
+const EVERYONE = /^\s*(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d{1,2}\s+\d{1,2}:\d{2}:\d{2}\s+\d{4})\s+(.*?)\s*$/
 /** New rows asked of `ps` one pid a run: a run of one takes 4 ms, and one of two or more reads every process (50 ms). */
 const ASKED_ALONE = 4
 
@@ -47,7 +53,7 @@ const system: MacProcessRowsDeps = {
 }
 
 /** What the last read knew of a process: it is the same one while all of this is. */
-interface Known { startMarker: string; executable: string; args: string; path: CommandPathRead | undefined }
+interface Known { startMarker: string; executable: string; args: string; path: CommandPathRead }
 
 export function macProcessRows(deps: MacProcessRowsDeps = system): () => Promise<ProcessRow[] | null> {
   let known = new Map<number, Known>()
@@ -84,34 +90,48 @@ export function macProcessRows(deps: MacProcessRowsDeps = system): () => Promise
   }
 
   return async () => {
-    const out = await deps.ps(['-axo', 'tdev=,pid=,ppid=,comm=,lstart=,args='])
-    if (out === null) return null
-    const devices = new Map<number, string>()
-    const rows: ProcessRow[] = []
-    for (const line of out.split('\n')) {
-      const [, tdev, rest] = /^\s*(\S+)(\s.*)$/.exec(line) ?? []
-      const row = rest === undefined ? null : parseProcessRow(rest)
-      if (!row) continue
-      rows.push(row)
-      devices.set(row.pid, tdev)
+    const [everyone, own] = await Promise.all([
+      deps.ps(['-axo', 'tdev=,stat=,pid=,ppid=,lstart=,ucomm=']),
+      deps.ps(['-xo', 'pid=,ppid=,comm=,lstart=,args=']),
+    ])
+    if (everyone === null || own === null) return null
+    const mine = new Map<number, ProcessRow>()
+    for (const line of own.split('\n')) {
+      const row = parseProcessRow(line)
+      if (row) mine.set(row.pid, row)
     }
-    // `ps` lists itself at the least: a table with nobody in it is a read that failed.
-    if (!rows.length) return null
-    const live = liveProcessRows(rows)
+    const devices = new Map<number, string>()
+    const rows = new Map<number, ProcessRow>()
+    for (const line of everyone.split('\n')) {
+      const read = EVERYONE.exec(line)
+      // A zombie runs nothing (processTable.ts liveProcessRows).
+      if (!read || read[2].startsWith('Z')) continue
+      const [, tdev, , pid, ppid, startMarker, name] = read
+      const full = mine.get(Number(pid))
+      rows.set(Number(pid), full?.startMarker === startMarker ? full
+        : { pid: Number(pid), parentPid: Number(ppid), executable: name, startMarker, args: name })
+      devices.set(Number(pid), tdev)
+    }
+    // `ps` lists itself at the least: a table with none of this account's processes is a read that failed.
+    if (!rows.size || !mine.size) return null
+    const above = new Set<ProcessRow>()
+    for (const { parentPid } of mine.values()) {
+      for (let row = rows.get(parentPid); row && !mine.has(row.pid) && !above.has(row); row = rows.get(row.parentPid)) above.add(row)
+    }
+    const wanted = (row: ProcessRow): boolean => above.has(row) || (mine.has(row.pid) && maybeCut(row))
     const same = (row: ProcessRow): Known | undefined => {
       const was = known.get(row.pid)
       return was && was.startMarker === row.startMarker && was.executable === row.executable && was.args === row.args ? was : undefined
     }
-    const read = await paths(live.filter((row) => maybeCut(row) && !same(row)))
+    const read = await paths([...rows.values()].filter((row) => wanted(row) && !same(row)))
     const next = new Map<number, Known>()
-    const whole = await Promise.all(live.map(async (row) => {
+    const whole = await Promise.all([...rows.values()].map(async (row) => {
       const path = same(row)?.path ?? read.get(row.pid)
       // One whose path was not read is asked again at the next read.
-      if (path || !maybeCut(row)) {
-        next.set(row.pid, { startMarker: row.startMarker, executable: row.executable, args: row.args, path })
-      }
+      if (path) next.set(row.pid, { startMarker: row.startMarker, executable: row.executable, args: row.args, path })
       const tty = await terminal(devices.get(row.pid)!)
-      return { ...withCommandPath(row, path), ...(tty !== undefined ? { tty } : {}) }
+      const named = above.has(row) && path?.startMarker === row.startMarker ? { ...row, executable: path.comm, args: path.comm } : withCommandPath(row, path)
+      return { ...named, ...(tty !== undefined ? { tty } : {}) }
     }))
     known = next
     return whole

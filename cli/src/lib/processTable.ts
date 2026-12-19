@@ -93,7 +93,8 @@ function argvPrefix(args: string, nativeArgv?: readonly string[]): () => string 
  * reads as its basename did. Keep the standalone hook's copy (hook/notify.mjs) in sync.
  */
 export function programName(token: string): string {
-  const path = token.replace(/[\\/]+$/, '')
+  // Asked of every process for every engine: the pattern, tried at each separator of a path, only runs where one ends it.
+  const path = token.endsWith('/') || token.endsWith('\\') ? token.replace(/[\\/]+$/, '') : token
   const name = path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1).toLowerCase()
   return name === 'cmd.exe' ? name : name.replace(/\.(?:exe|com)$/, '')
 }
