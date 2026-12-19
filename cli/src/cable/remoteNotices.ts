@@ -79,8 +79,10 @@ export interface RemoteNoticesDeps {
 /** One kind's held items of each machine and its burst: the cards' and the rows' are apart. */
 interface Shelf<T> {
   machines: Map<string, Map<string, T>>
-  rate: Map<string, { posts: number; at: number }>
+  rate: Rate
 }
+/** Each machine's posts left of a burst, as of [at]. */
+type Rate = Map<string, { posts: number; at: number }>
 const shelf = <T>(): Shelf<T> => ({ machines: new Map(), rate: new Map() })
 
 export class RemoteNotices {
@@ -104,6 +106,8 @@ export class RemoteNotices {
   /** When each machine's rows here last changed but by a sync's answer: by its post or close, or a ✕ here. */
   private readonly rowsAt = new Map<string, number>()
   private readonly losses = new Map<string, { cancel(): void }>()
+  /** Each machine's restored posts left of their own burst. */
+  private readonly restoredRate: Rate = new Map()
 
   constructor(private readonly deps: RemoteNoticesDeps) {}
 
@@ -112,6 +116,15 @@ export class RemoteNotices {
    *  rows it does not name (the leader's answer 3). */
   post(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     this.back(machineId)
+    // `restored` is the sender's own word, so such a post has a burst too: the forty cards it may say again at once.
+    if (post.restored && !this.allowed(this.restoredRate, machineId, this.deps.now(), REMOTE_CARDS_MAX)) {
+      return { taken: [], limited: [...post.cards, ...post.rows].map(({ id }) => id) }
+    }
+    return this.take(machineId, post)
+  }
+
+  /** A post let in, or a sync's answer, which this computer asked for. */
+  private take(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     const cards = this.postCards(machineId, post)
     const rows = this.postRows(machineId, post)
     return { taken: [...cards.taken, ...rows.taken], limited: [...cards.limited, ...rows.limited] }
@@ -123,14 +136,15 @@ export class RemoteNotices {
   synced(machineId: string, { post, gone, goneRows }: NoticeSyncAnswer, asked: number): void {
     const crossed = (this.rowsAt.get(machineId) ?? -Infinity) >= asked
     this.gone(machineId, crossed ? gone : [...gone, ...goneRows])
-    this.post(machineId, crossed ? { ...post, rows: [] } : post)
+    this.back(machineId)
+    this.take(machineId, crossed ? { ...post, rows: [] } : post)
   }
 
   /** A post's cards. A post of rows alone takes nothing of the cards' burst. */
   private postCards(machineId: string, post: NoticePost): { taken: string[]; limited: string[] } {
     if (post.cards.length === 0) return { taken: [], limited: [] }
     const now = this.deps.now()
-    if (!post.restored && !this.allowed(this.cardShelf, machineId, now)) return { taken: [], limited: post.cards.map(({ id }) => id) }
+    if (!post.restored && !this.allowed(this.cardShelf.rate, machineId, now)) return { taken: [], limited: post.cards.map(({ id }) => id) }
     const mine = this.cardShelf.machines.get(machineId) ?? new Map<string, RemoteCard>()
     const rang: RemoteCard[] = []
     const shown: RemoteCard[] = []
@@ -186,7 +200,7 @@ export class RemoteNotices {
     const changed: RemoteRow[] = []
     const taken: string[] = []
     const limited: string[] = []
-    if (post.rows.length > 0 && !post.restored && !this.allowed(this.rowShelf, machineId, now)) {
+    if (post.rows.length > 0 && !post.restored && !this.allowed(this.rowShelf.rate, machineId, now)) {
       limited.push(...post.rows.map(({ id }) => id))
     } else {
       const mine = this.rowShelf.machines.get(machineId) ?? new Map<string, RemoteRow>()
@@ -345,15 +359,26 @@ export class RemoteNotices {
   lost(machineId: string): void {
     if (this.losses.has(machineId)) return
     if (!this.cardShelf.machines.has(machineId) && !this.rowShelf.machines.has(machineId)) return
-    this.losses.set(machineId, this.deps.setTimer(REMOTE_LOSS_MS, () => {
-      this.losses.delete(machineId)
-      const closed = this.cardsOf(machineId)
-      for (const card of closed) this.drop(card)
-      if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
-      const closedRows = this.rowsOf(machineId).filter((row) => this.dropRow(row))
-      if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows, here: true })
-      this.deps.lost(machineId)
-    }))
+    this.losses.set(machineId, this.deps.setTimer(REMOTE_LOSS_MS, () => this.closeAll(machineId)))
+  }
+
+  /** The account's computers are those [listed] now: one that left it has no card or row here from that moment, whatever
+   *  its lane says, as its own closes are refused from then on. */
+  keep(listed: (machineId: string) => boolean): void {
+    for (const machineId of new Set([...this.cardShelf.machines.keys(), ...this.rowShelf.machines.keys()])) {
+      if (!listed(machineId)) this.closeAll(machineId)
+    }
+  }
+
+  private closeAll(machineId: string): void {
+    this.losses.get(machineId)?.cancel()
+    this.losses.delete(machineId)
+    const closed = this.cardsOf(machineId)
+    for (const card of closed) this.drop(card)
+    if (closed.length > 0) this.deps.changed({ rang: [], shown: [], closed })
+    const closedRows = this.rowsOf(machineId).filter((row) => this.dropRow(row))
+    if (closedRows.length > 0) this.deps.rowsChanged({ added: [], rang: [], changed: [], closed: closedRows, here: true })
+    this.deps.lost(machineId)
   }
 
   /** [machineId] is reachable again: a lane alive, the list's online, or a post from it. */
@@ -375,12 +400,12 @@ export class RemoteNotices {
     this.losses.clear()
   }
 
-  /** A post the rate lets through: one of [machineId]'s burst on [kind]'s shelf, refilled one a second. */
-  private allowed<T>(kind: Shelf<T>, machineId: string, now: number): boolean {
-    const last = kind.rate.get(machineId)
-    const posts = last ? Math.min(REMOTE_POST_BURST, last.posts + (now - last.at) / REMOTE_POST_MS) : REMOTE_POST_BURST
+  /** A post [rate] lets through: one of [machineId]'s [burst], refilled one a second. */
+  private allowed(rate: Rate, machineId: string, now: number, burst = REMOTE_POST_BURST): boolean {
+    const last = rate.get(machineId)
+    const posts = last ? Math.min(burst, last.posts + (now - last.at) / REMOTE_POST_MS) : burst
     if (posts < 1) return false
-    kind.rate.set(machineId, { posts: posts - 1, at: now })
+    rate.set(machineId, { posts: posts - 1, at: now })
     return true
   }
 

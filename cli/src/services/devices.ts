@@ -3181,6 +3181,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       syncs.alive(event.machineId)
     }
   }))
+  // Every list read whole, and a sign-out's none.
+  machines.listen(() => part.call('dial', () => remote.keep((machineId) => machines.find(machineId) !== undefined)))
   machines.onOnline((machineId) => part.call('dial', () => {
     cameBack(machineId)
     syncs.online(machineId)

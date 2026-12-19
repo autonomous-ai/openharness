@@ -101,6 +101,41 @@ describe('RemoteNotices', () => {
     ])
   })
 
+  // The word `restored` is the sender's: it must not let one computer have this one redraw as fast as it posts.
+  it('takes forty restored posts at once, then one a second, apart from the burst of new ones and from a sync\'s answer', () => {
+    const { remote } = desk()
+    const again = () => remote.post(M1, post(M1, [card('0000000a')], true))
+    for (let n = 0; n < 40; n++) expect(again()).toEqual({ taken: ['0000000a'], limited: [] })
+    expect(again()).toEqual({ taken: [], limited: ['0000000a'] })
+    expect(remote.post(M1, { ...rowPost(M1, [rowCard('s0000001')], { restored: true }) })).toEqual({ taken: [], limited: ['s0000001'] })
+    expect(remote.post(M1, post(M1, [card('0000000b')]))).toEqual({ taken: ['0000000b'], limited: [] })
+    remote.synced(M1, { post: post(M1, [card('0000000c')], true), gone: [], goneRows: [] }, 1)
+    expect(remote.held(M1)).toEqual(['0000000a', '0000000b', '0000000c'])
+    vi.advanceTimersByTime(1_000)
+    expect(again()).toEqual({ taken: ['0000000a'], limited: [] })
+    expect(again()).toEqual({ taken: [], limited: ['0000000a'] })
+  })
+
+  it('closes at once, with no ring, the cards and rows of each computer that left the account, and no other\'s', () => {
+    const { remote, changes, rowChanges, lost } = desk()
+    for (const machineId of [M1, M2]) {
+      remote.post(machineId, post(machineId, [card('0000000a')]))
+      remote.post(machineId, rowPost(machineId, [rowCard('s0000001')]))
+    }
+    changes.length = rowChanges.length = 0
+    remote.lost(M1)
+    remote.keep((machineId) => machineId === M2)
+    expect([remote.held(M1), remote.heldRows(M1)]).toEqual([[], []])
+    expect([remote.held(M2), remote.heldRows(M2)]).toEqual([['0000000a'], ['s0000001']])
+    expect(changes).toEqual([{ rang: [], shown: [], closed: [expect.objectContaining({ machineId: M1 })] }])
+    expect(rowChanges).toEqual([{ added: [], rang: [], changed: [], closed: [expect.objectContaining({ machineId: M1 })], here: true }])
+    expect(lost).toEqual([M1])
+    // Its minute of loss went with it.
+    vi.advanceTimersByTime(60_000)
+    remote.keep(() => true)
+    expect(lost).toEqual([M1])
+  })
+
   it('refuses past forty cards as limited', () => {
     const { remote, changes } = desk()
     expect(remote.post(M1, post(M1, ids(40).map((id) => card(id))))).toEqual({ taken: ids(40), limited: [] })

@@ -32685,7 +32685,7 @@ describe('the cards between computers of one account', () => {
   })
 
   it('says a Reply that cannot go, and never words of the other computer a dial cannot draw', async () => {
-    const { requests, core } = await linked()
+    const { requests } = await linked()
     let land!: (value: unknown) => void
     const told: unknown[] = [{ outcome: 'maybe' }, { outcome: 'not sent', message: 'x'.repeat(240) }, { outcome: 'not sent', message: 7 }]
     lane((type) => type === 'notice_post' ? synced() : told.length > 0 ? { ok: true, answer: told.shift() }
@@ -32710,11 +32710,6 @@ describe('the cards between computers of one account', () => {
     land({ ok: true, answer: { outcome: 'sent' } })
     expect(await first).toEqual({ ok: true })
     expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Answered elsewhere.' })
-    // A computer gone from this one's list since is named as none.
-    await post(requests, [farCard({ id: '0a1b2c3e' })], true)
-    vi.mocked(core.account.machines).mockResolvedValue({ status: 200, body: { success: true, data: { machines: listed.body.data.machines.slice(0, 1) } } })
-    await seen.fleet!.deps.machines.refresh()
-    expect(host.describe(remoteRows()[0].agentId)).toMatchObject({ machine: 'that computer' })
   })
 
   // Its computer holds the card no more (answered there, or closed): the row goes, and is never tried again (final review).
@@ -32783,6 +32778,21 @@ describe('the cards between computers of one account', () => {
     // A pane agent of that computer with no card of it here opens as it did.
     await requests.notice_close({ machineId: B, ids: ['0a1b2c3e'] }, from(B), never)
     expect(await host.openAgent(AGENT2, 'question')).not.toEqual(ON)
+  })
+
+  it('drops the cards and rows of a computer removed from the account as the list says so, its lane still up', async () => {
+    const list = { ...listed }
+    const { requests } = await linked({}, list)
+    lane(() => synced())
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    expect(remoteRows()).toHaveLength(1)
+    // A list that still names it closes nothing.
+    await seen.fleet!.deps.machines.refresh()
+    expect(remoteRows()).toHaveLength(1)
+    list.body = { success: true, data: { machines: listed.body.data.machines.filter(({ machineId }) => machineId !== B) } }
+    await seen.fleet!.deps.machines.refresh()
+    expect(remoteRows()).toEqual([])
   })
 
   it('closes a lost machine\'s cards after 60 s with no ring, and shows them again with no second ring when it comes online', async () => {
