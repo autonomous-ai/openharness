@@ -61,6 +61,12 @@ describe('the newest of several computers\' readings', () => {
     expect(newest([[five(41)], [five(40)]])).toEqual([five(41)])
   })
 
+  it('and of two as full: the later reset, or the one that says a reset', () => {
+    const soon = five(40), later = five(40, NOW, NOW + 4 * HOUR), unsaid = five(40, NOW, null)
+    for (const both of [[soon, later], [later, soon]]) expect(newest(both.map((each) => [each]))).toEqual([later])
+    for (const both of [[soon, unsaid], [unsaid, soon]]) expect(newest(both.map((each) => [each]))).toEqual([soon])
+  })
+
   it('no reading at all is none', () => {
     expect(newest([])).toEqual([])
     expect(newest([[], []])).toEqual([])
@@ -156,6 +162,10 @@ describe('whether an account is at a limit', () => {
     const ending = { ...day, until: weekly.until }
     expect(blocked('k', null, [ending, weekly], NOW)).toEqual(weekly)
     expect(blocked('k', null, [weekly, ending], NOW)).toEqual(weekly)
+  })
+
+  it('two stops of one window that end together are one limit', () => {
+    expect(blocked('k', null, [day, { ...day, hitAt: NOW - MINUTE }], NOW)).toMatchObject({ window: 'five_hour', until: day.until })
   })
 
   it('Opus\'s week blocks an agent on Opus', () => {
