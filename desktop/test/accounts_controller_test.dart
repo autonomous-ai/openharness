@@ -1,0 +1,943 @@
+/// The accounts of the person's computers, as the Desktop holds them (#5661): each computer's newest answer, a change
+/// shown at once and taken back when it is refused, and one account's newest usage whichever computer read it.
+library;
+
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/accounts_controller.dart';
+import 'package:harness/accounts/accounts_models.dart';
+import 'package:harness/api/api_client.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/state/app_state.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+const _now = 1790000000000;
+const _minute = 60000, _hour = 60 * _minute;
+
+Map<String, dynamic> _window(
+  num used, {
+  String window = 'five_hour',
+  int at = _now,
+  int? resetsAt = _now + 3 * _hour,
+  String? model,
+}) => {
+  'window': window,
+  'usedPercent': used,
+  'resetsAt': resetsAt,
+  'at': at,
+  'model': ?model,
+};
+
+Map<String, dynamic> _account(
+  String id, {
+  String? key,
+  int? number,
+  String? name,
+  String state = 'in',
+  List<Object?> usage = const [],
+}) => {
+  'id': id,
+  'key': key,
+  'number': number,
+  'name': name,
+  'email': state == 'in' ? 'ada@example.invalid' : null,
+  'organization': state == 'in' ? 'Example Org' : null,
+  'plan': state == 'in' ? 'max' : null,
+  'state': state,
+  'inUse': id == 'default',
+  'limitedUntil': null,
+  'usage': usage,
+};
+
+Map<String, dynamic> _list(
+  List<Object?> accounts, {
+  List<Object?> notHere = const [],
+}) => {
+  'engines': [
+    {
+      'engine': 'claude',
+      'accounts': accounts,
+      'newAgents': 'default',
+      'offered': <Object?>[],
+      'notHere': notHere,
+    },
+  ],
+};
+
+final _work = _account('work', key: 'w', number: 1, name: 'Work');
+final _lab = _account('lab', key: 'l', number: 2, name: 'Lab');
+final _default = _account('default');
+
+typedef _Asked = ({
+  String machine,
+  String type,
+  Map<String, dynamic> payload,
+  Completer<Map<String, dynamic>> answer,
+});
+
+/// Computers that answer when the test says so.
+class _Fixture {
+  _Fixture({List<String> computers = const ['studio']}) {
+    for (final id in computers) {
+      online[id] = true;
+    }
+    controller = AccountsController(
+      computers: () => [
+        for (final MapEntry(:key, :value) in online.entries)
+          (id: key, name: key, here: key == 'studio', online: value),
+      ],
+      ask: (machine, type, payload) {
+        final answer = Completer<Map<String, dynamic>>();
+        asked.add((
+          machine: machine,
+          type: type,
+          payload: payload,
+          answer: answer,
+        ));
+        return answer.future;
+      },
+      foreground: foreground,
+    );
+  }
+
+  final online = <String, bool>{};
+  final asked = <_Asked>[];
+  final foreground = ValueNotifier(true);
+  late final AccountsController controller;
+
+  Future<void> answer(int i, Map<String, dynamic> reply) async {
+    asked[i].answer.complete(reply);
+    await pumpEventQueue();
+  }
+
+  /// [machine] has read [accounts].
+  Future<void> has(
+    String machine,
+    List<Object?> accounts, {
+    List<Object?> notHere = const [],
+  }) async {
+    unawaited(controller.refresh(machine));
+    await answer(asked.length - 1, _list(accounts, notHere: notHere));
+  }
+
+  EngineAccounts claude([String machine = 'studio']) =>
+      controller.of(machine).first;
+  EngineAccount account(String id) =>
+      claude().accounts.firstWhere((each) => each.id == id);
+  List<String?> names([String machine = 'studio']) => [
+    for (final account in claude(machine).accounts) account.name,
+  ];
+  List<String> ids([String machine = 'studio']) => [
+    for (final account in claude(machine).accounts) account.id,
+  ];
+}
+
+void main() {
+  group('an answer', () {
+    test('is read whole', () {
+      final engines = EngineAccounts.listFrom({
+        'engines': [
+          {
+            'engine': 'claude',
+            'accounts': [
+              _default,
+              {
+                ..._account(
+                  'work',
+                  key: 'w',
+                  number: 1,
+                  name: 'Work',
+                  usage: [
+                    _window(4),
+                    _window(61, window: 'seven_day'),
+                    _window(80, window: 'model', model: 'Opus'),
+                  ],
+                ),
+                'inUse': true,
+                'limitedUntil': _now + _hour,
+                'sameAs': 'default',
+              },
+            ],
+            'newAgents': 'work',
+            'offered': [
+              {'path': '/made/up', 'label': '.claude-old'},
+            ],
+            'sameAsDefault': 'work',
+            'notHere': [
+              {
+                'key': 't',
+                'number': 3,
+                'name': null,
+                'computers': ['book'],
+              },
+            ],
+          },
+          {'engine': 'codex', 'accounts': <Object?>[]},
+        ],
+      })!;
+      expect(engines.map((each) => each.engine), AccountEngine.values);
+      final claude = engines.first, work = claude.accounts[1];
+      expect(claude.accounts.first.isDefault, isTrue);
+      expect(
+        (work.isDefault, work.key, work.number, work.name),
+        (false, 'w', 1, 'Work'),
+      );
+      expect(
+        (work.email, work.organization, work.plan),
+        ('ada@example.invalid', 'Example Org', 'max'),
+      );
+      expect(
+        (work.state, work.inUse, work.sameAs),
+        (AccountState.signedIn, true, 'default'),
+      );
+      expect(
+        work.limitedUntil,
+        DateTime.fromMillisecondsSinceEpoch(_now + _hour),
+      );
+      expect(
+        [
+          for (final window in work.usage!.windows)
+            (window.limit, window.model, window.usedPercent),
+        ],
+        [
+          (AccountLimit.fiveHour, null, 4),
+          (AccountLimit.weekly, null, 61),
+          (AccountLimit.model, 'Opus', 80),
+        ],
+      );
+      expect((claude.newAgents, claude.sameAsDefault), ('work', 'work'));
+      expect(
+        (claude.offered.single.path, claude.offered.single.label),
+        ('/made/up', '.claude-old'),
+      );
+      final there = claude.notHere.single;
+      expect(
+        (there.key, there.number, there.name, there.computers.single),
+        ('t', 3, null, 'book'),
+      );
+    });
+
+    test(
+      'with what this app does not know, or of another kind, never throws',
+      () {
+        final wrong = <Object?>[
+          null, 7, 'text', true, <Object?>[], <String, Object?>{}, //
+        ];
+        for (final value in wrong) {
+          EngineAccounts.listFrom({'engines': value});
+          EngineAccounts.listFrom({
+            'engines': [value],
+          });
+          final whole = _list([_default, _work]);
+          final engine =
+              (whole['engines'] as List).single as Map<String, dynamic>;
+          for (final field in [...engine.keys, 'sameAsDefault']) {
+            EngineAccounts.listFrom({
+              'engines': [
+                {...engine, field: value},
+              ],
+            });
+          }
+          for (final field in [..._work.keys, 'sameAs']) {
+            EngineAccounts.listFrom(
+              _list([
+                _default,
+                {..._work, field: value},
+                value,
+              ]),
+            );
+          }
+          for (final field in _window(4, model: 'Opus').keys) {
+            EngineAccounts.listFrom(
+              _list([
+                _account(
+                  'work',
+                  usage: [
+                    {..._window(4), field: value},
+                    value,
+                  ],
+                ),
+              ]),
+            );
+          }
+        }
+        expect(EngineAccounts.listFrom(const {}), isNull);
+        expect(
+          EngineAccounts.listFrom({
+            'engines': [
+              {'engine': 'another', 'accounts': <Object?>[]},
+            ],
+          }),
+          isEmpty,
+        );
+        final odd = EngineAccounts.listFrom(
+          _list([
+            _default,
+            {..._work, 'state': 'resting', 'more': 1},
+            _work,
+            {'id': 'bare'},
+          ]),
+        )!.single.accounts;
+        // Twice the same id is once: each is a row with its id as its key.
+        expect(odd.map((each) => each.id), ['default', 'work', 'bare']);
+        expect(odd[1].state, AccountState.unknown);
+        expect(odd[2].usage, isNull);
+      },
+    );
+
+    test(
+      'whose first account could not be read makes no other one System default',
+      () {
+        final accounts = EngineAccounts.listFrom(
+          _list([
+            {'id': 7},
+            _work,
+          ]),
+        )!.single.accounts;
+        expect(accounts.single.isDefault, isFalse);
+      },
+    );
+
+    test('with no usage has none, which is neither 0% nor 100%', () {
+      final accounts = EngineAccounts.listFrom(
+        _list([
+          _default,
+          _account(
+            'work',
+            usage: [
+              _window(double.nan),
+              {..._window(4), 'at': null},
+              _window(4, window: 'a_month'),
+            ],
+          ),
+        ]),
+      )!.single.accounts;
+      expect(accounts.map((each) => each.usage), [null, null]);
+    });
+  });
+
+  test(
+    'a computer is asked, and read again with the one account named',
+    () async {
+      final f = _Fixture();
+      expect(f.controller.statusOf('studio'), AccountsStatus.reading);
+      expect(f.controller.of('studio'), isEmpty);
+      unawaited(f.controller.refresh('studio'));
+      unawaited(f.controller.refresh('studio'));
+      expect(f.asked, hasLength(1), reason: 'one read under way answers both');
+      await f.answer(0, _list([_default, _work]));
+      expect(f.controller.statusOf('studio'), AccountsStatus.read);
+      expect(f.ids(), ['default', 'work']);
+      unawaited(f.controller.refresh('studio', id: 'work'));
+      expect(
+        (f.asked.last.type, f.asked.last.payload),
+        ('accounts_list', {'refresh': 'work'}),
+      );
+    },
+  );
+
+  test(
+    'a computer that is off, or is not among the person\'s own, is not asked',
+    () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      f.online['book'] = false;
+      await f.controller.refresh('book');
+      await f.controller.refresh('a-stranger');
+      expect(
+        await f.controller.dismiss('a-stranger', AccountEngine.claude),
+        isNotNull,
+      );
+      expect(f.asked, isEmpty);
+      expect(f.controller.statusOf('book'), AccountsStatus.away);
+    },
+  );
+
+  test('one that answers UNSUPPORTED has no accounts, and is asked again only once it reconnects', () async {
+    final f = _Fixture();
+    f.controller.addListener(() {});
+    unawaited(f.controller.refresh('studio'));
+    await f.answer(0, {'error': 'UNSUPPORTED'});
+    expect(f.controller.of('studio'), isEmpty);
+    expect(f.controller.statusOf('studio'), AccountsStatus.unsupported);
+    await f.controller.refresh('studio');
+    await f.controller.refreshAll();
+    expect(f.asked, hasLength(1));
+    f.controller.machineConnected('studio');
+    expect(f.asked, hasLength(2));
+    await f.answer(1, _list([_default]));
+    expect(f.controller.statusOf('studio'), AccountsStatus.read);
+  });
+
+  test('one that did not answer keeps what it said, and says so', () async {
+    final f = _Fixture();
+    await f.has('studio', [_default, _work]);
+    for (final reply in [
+      {'error': 'SERVICE_UNAVAILABLE', 'retryable': true},
+      <String, dynamic>{'engines': 'none'},
+    ]) {
+      unawaited(f.controller.refresh('studio'));
+      await f.answer(f.asked.length - 1, reply);
+      expect(f.controller.statusOf('studio'), AccountsStatus.failed);
+      expect(f.ids(), ['default', 'work']);
+    }
+  });
+
+  test('an older answer still on its way never replaces a newer one', () async {
+    final f = _Fixture();
+    unawaited(f.controller.refresh('studio', id: 'default'));
+    unawaited(f.controller.refresh('studio', id: 'work'));
+    await f.answer(1, _list([_default, _lab]));
+    await f.answer(0, _list([_default, _work]));
+    expect(f.ids(), ['default', 'lab']);
+    unawaited(f.controller.refresh('studio', id: 'default'));
+    unawaited(f.controller.refresh('studio', id: 'work'));
+    await f.answer(3, _list([_default, _work]));
+    await f.answer(2, {'error': 'SERVICE_UNAVAILABLE'});
+    expect(f.controller.statusOf('studio'), AccountsStatus.read);
+  });
+
+  test(
+    'the app back in front reads each computer again while somebody looks',
+    () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      f.foreground.value = false;
+      f.foreground.value = true;
+      expect(f.asked, isEmpty);
+      void look() {}
+      f.controller.addListener(look);
+      f.foreground.value = false;
+      expect(f.asked, isEmpty);
+      f.foreground.value = true;
+      expect(f.asked.map((each) => each.machine), ['studio', 'book']);
+      await f.answer(0, _list([_default]));
+      await f.answer(1, _list([_default]));
+      f.controller.removeListener(look);
+      f.controller.machineConnected('studio');
+      expect(f.asked, hasLength(2));
+    },
+  );
+
+  group('a rename', () {
+    test(
+      'shows at once on every computer that has the account, and stays',
+      () async {
+        final f = _Fixture(computers: ['studio', 'book']);
+        final onDefault = _account('default', key: 'w', name: 'Work');
+        await f.has('studio', [_default, _work, _lab]);
+        await f.has(
+          'book',
+          [onDefault],
+          notHere: [
+            {
+              'key': 'l',
+              'number': 2,
+              'name': 'Lab',
+              'computers': ['studio'],
+            },
+          ],
+        );
+        // Read before the change, and answered after it.
+        unawaited(f.controller.refresh('book'));
+        final work = f.controller.rename('studio', f.account('work'), 'Office');
+        final lab = f.controller.rename('studio', f.account('lab'), null);
+        expect(f.asked[3].payload, {
+          'engine': 'claude',
+          'action': 'rename',
+          'id': 'work',
+          'name': 'Office',
+        });
+        expect(f.asked[4].payload, containsPair('name', null));
+        expect(f.names(), [null, 'Office', null]);
+        expect(f.names('book'), ['Office']);
+        expect(f.claude('book').notHere.single.name, isNull);
+        await f.answer(
+          3,
+          _list([
+            _default,
+            {..._work, 'name': 'Office'},
+            _lab,
+          ]),
+        );
+        expect(f.names(), [null, 'Office', null], reason: 'the second waits');
+        await f.answer(
+          4,
+          _list([
+            _default,
+            {..._work, 'name': 'Office'},
+            {..._lab, 'name': null},
+          ]),
+        );
+        expect([await work, await lab], [null, null]);
+        await f.answer(2, _list([onDefault]));
+        expect(f.names('book'), ['Office']);
+        // What that computer says later is the word, also another name.
+        await f.has('book', [
+          {...onDefault, 'name': 'Studio'},
+        ]);
+        expect(f.names('book'), ['Studio']);
+        expect(f.names(), [null, 'Office', null]);
+      },
+    );
+
+    test('refused goes back, and says so', () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      await f.has('studio', [_default, _work]);
+      await f.has('book', [_default, _work]);
+      final renamed = f.controller.rename(
+        'studio',
+        f.account('work'),
+        'Office',
+      );
+      expect(f.names('book'), [null, 'Office']);
+      await f.answer(2, {'error': 'SERVICE_UNAVAILABLE'});
+      expect(await renamed, isNotNull);
+      expect(f.names(), [null, 'Work']);
+      expect(f.names('book'), [null, 'Work']);
+    });
+
+    test('of an account nobody signed in to is that folder\'s alone', () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      final fresh = _account('fresh', number: 3, state: 'out');
+      await f.has('studio', [_default, fresh]);
+      await f.has('book', [_default, _account('other', state: 'out')]);
+      unawaited(f.controller.rename('studio', f.account('fresh'), 'New'));
+      expect(f.names(), [null, 'New']);
+      expect(f.names('book'), [null, null]);
+    });
+  });
+
+  group('an order', () {
+    test('shows at once, also on the other computers, where what this one lacks keeps its place', () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      final own = _account('own', key: 'o', number: 9, name: 'Own');
+      await f.has('studio', [_default, _work, _lab]);
+      await f.has('book', [_default, _work, own, _lab]);
+      final ordered = f.controller.order('studio', AccountEngine.claude, [
+        'lab',
+        'work',
+      ]);
+      expect(f.asked.last.payload, {
+        'engine': 'claude',
+        'action': 'order',
+        'ids': ['lab', 'work'],
+      });
+      expect(f.ids(), ['default', 'lab', 'work']);
+      expect(f.ids('book'), ['default', 'lab', 'own', 'work']);
+      await f.answer(2, _list([_default, _lab, _work]));
+      expect(await ordered, isNull);
+      expect(f.ids(), ['default', 'lab', 'work']);
+      expect(f.ids('book'), ['default', 'lab', 'own', 'work']);
+    });
+
+    test(
+      'refused goes back, and an account that is gone has the list read again',
+      () async {
+        final f = _Fixture();
+        await f.has('studio', [_default, _work, _lab]);
+        final ordered = f.controller.order('studio', AccountEngine.claude, [
+          'lab',
+          'work',
+        ]);
+        await f.answer(1, {'error': 'NOT_FOUND'});
+        expect(await ordered, isNotNull);
+        expect(f.ids(), ['default', 'work', 'lab']);
+        expect(f.asked.last.type, 'accounts_list');
+        await f.answer(2, _list([_default, _work]));
+        expect(f.ids(), ['default', 'work']);
+      },
+    );
+  });
+
+  test('the account for new agents and the same-account line are the machine\'s to change', () async {
+    final f = _Fixture();
+    await f.has('studio', [_default, _work]);
+    final used = f.controller.use('studio', f.account('work'));
+    expect(f.asked.last.payload, {
+      'engine': 'claude',
+      'action': 'use',
+      'id': 'work',
+    });
+    await f.answer(
+      1,
+      _list([
+        {..._default, 'inUse': false},
+        {..._work, 'inUse': true},
+      ]),
+    );
+    expect(await used, isNull);
+    expect(f.claude().accounts.map((each) => each.inUse), [false, true]);
+    final dismissed = f.controller.dismiss('studio', AccountEngine.claude);
+    expect(f.asked.last.payload, {'engine': 'claude', 'action': 'dismiss'});
+    await f.answer(2, _list([_default, _work]));
+    expect(await dismissed, isNull);
+  });
+
+  group('an account added', () {
+    Map<String, dynamic> made(String id) => {
+      'account': {
+        'id': id,
+        'engine': 'claude',
+        'home': '/made/up',
+        'key': null,
+      },
+    };
+
+    test(
+      'is one however often its answer is late, and the list is read again',
+      () {
+        fakeAsync((async) {
+          final f = _Fixture();
+          ({String? id, String? error})? added;
+          f.controller
+              .add('studio', AccountEngine.claude)
+              .then((answer) => added = answer);
+          final id = f.asked.single.payload['creationId'];
+          expect(id, isA<String>().having((id) => id, 'id', isNotEmpty));
+          expect(f.asked.single.payload, {
+            'engine': 'claude',
+            'creationId': id,
+          });
+          f.asked[0].answer.complete({'error': 'SERVICE_UNAVAILABLE'});
+          async.elapse(const Duration(seconds: 10));
+          expect(f.asked, hasLength(2));
+          expect(f.asked[1].payload['creationId'], id);
+          f.asked[1].answer.complete(made('new'));
+          async.flushMicrotasks();
+          expect(added, (id: 'new', error: null));
+          expect(f.asked.last.type, 'accounts_list');
+          // The next one is another.
+          f.controller.add('studio', AccountEngine.claude);
+          expect(f.asked.last.payload['creationId'], isNot(id));
+        });
+      },
+    );
+
+    test('is asked for so many times only, and once more by the person is the same one', () {
+      fakeAsync((async) {
+        final f = _Fixture();
+        ({String? id, String? error})? added;
+        void add() => f.controller
+            .add('studio', AccountEngine.claude)
+            .then((answer) => added = answer);
+        add();
+        for (var i = 0; i < f.asked.length; i++) {
+          f.asked[i].answer.complete({'error': 'SERVICE_UNAVAILABLE'});
+          async.elapse(const Duration(minutes: 1));
+        }
+        expect(f.asked, hasLength(4));
+        expect(added?.id, isNull);
+        expect(added?.error, isNotNull);
+        add();
+        expect(f.asked.map((each) => each.payload['creationId']).toSet(), {
+          f.asked.first.payload['creationId'],
+        });
+      });
+    });
+
+    test(
+      'by its folder is asked with the path alone, and a refusal says so',
+      () async {
+        final f = _Fixture();
+        final added = f.controller.add(
+          'studio',
+          AccountEngine.codex,
+          path: '/made/up',
+        );
+        expect(f.asked.single.payload, {'engine': 'codex', 'path': '/made/up'});
+        await f.answer(0, {'error': 'TOO_MANY'});
+        expect((await added).error, isNotNull);
+        expect(f.asked, hasLength(1));
+      },
+    );
+  });
+
+  group('an account removed', () {
+    test('is gone at once, also from a list asked for before', () async {
+      final f = _Fixture();
+      await f.has('studio', [_default, _work, _lab]);
+      unawaited(f.controller.refresh('studio', id: 'lab'));
+      final removed = f.controller.remove('studio', f.account('work'));
+      expect(
+        (f.asked.last.type, f.asked.last.payload),
+        ('accounts_remove', {'id': 'work'}),
+      );
+      await f.answer(2, {'ok': true});
+      expect(await removed, isNull);
+      expect(f.ids(), ['default', 'lab']);
+      await f.answer(1, _list([_default, _work, _lab]));
+      expect(f.ids(), ['default', 'lab']);
+      expect(f.asked.last.type, 'accounts_list');
+      await f.answer(3, _list([_default, _lab]));
+      expect(f.ids(), ['default', 'lab']);
+    });
+
+    test('that was gone already is gone; one refused stays', () async {
+      final f = _Fixture();
+      await f.has('studio', [_default, _work, _lab]);
+      final gone = f.controller.remove('studio', f.account('work'));
+      await f.answer(1, {'error': 'NOT_FOUND'});
+      expect(await gone, isNull);
+      expect(f.ids(), ['default', 'lab']);
+      final used = f.controller.remove('studio', f.account('lab'));
+      await f.answer(f.asked.length - 1, {
+        'error': 'IN_USE',
+        'agents': ['a1'],
+      });
+      expect(await used, isNotNull);
+      expect(f.ids(), ['default', 'lab']);
+    });
+  });
+
+  group('usageOf', () {
+    test(
+      'is the account\'s newest reading, whichever computer took it',
+      () async {
+        final f = _Fixture(computers: ['studio', 'book']);
+        await f.has('studio', [
+          _default,
+          _account(
+            'work',
+            key: 'w',
+            usage: [
+              _window(20, at: _now - 60 * _minute),
+              _window(50, window: 'seven_day', at: _now),
+            ],
+          ),
+        ]);
+        await f.has('book', [
+          _account(
+            'default',
+            key: 'w',
+            usage: [
+              _window(70, at: _now - _minute),
+              _window(10, window: 'seven_day', at: _now - _minute),
+            ],
+          ),
+        ]);
+        for (final account in [
+          f.claude().accounts[1],
+          f.claude('book').accounts.first,
+        ]) {
+          expect(
+            f.controller
+                .usageOf(account)!
+                .windows
+                .map((each) => each.usedPercent),
+            [70, 50],
+          );
+        }
+      },
+    );
+
+    test('of two with no key is each its own, and of none is none', () async {
+      final f = _Fixture();
+      await f.has('studio', [
+        _default,
+        _account('one', usage: [_window(20)]),
+        _account('two', usage: [_window(70)]),
+      ]);
+      expect(
+        [
+          for (final account in f.claude().accounts)
+            f.controller.usageOf(account)?.windows.single.usedPercent,
+        ],
+        [null, 20, 70],
+      );
+    });
+  });
+
+  test('a window whose reset has passed says nothing of now; the fuller of the two that is left does', () {
+    AccountUsage usage(List<Object?> windows) =>
+        EngineAccounts.listFrom(_list([_account('work', usage: windows)]))!
+            .single
+            .accounts
+            .single
+            .usage!;
+    final now = DateTime.fromMillisecondsSinceEpoch(_now);
+    double? shown(List<Object?> windows) =>
+        usage(windows).shown(now)?.usedPercent;
+    expect(shown([_window(4), _window(61, window: 'seven_day')]), 61);
+    expect(
+      shown([
+        _window(90, resetsAt: _now - 1),
+        _window(61, window: 'seven_day'),
+      ]),
+      61,
+    );
+    expect(shown([_window(90, resetsAt: _now)]), isNull);
+    // With no reset named: 5 hours, or a week.
+    expect(shown([_window(90, resetsAt: null)]), 90);
+    expect(shown([_window(90, resetsAt: null, at: _now - 5 * _hour)]), isNull);
+    expect(
+      shown([
+        _window(90, window: 'seven_day', resetsAt: null, at: _now - 5 * _hour),
+      ]),
+      90,
+    );
+    // One model's week leaves the account its others.
+    expect(shown([_window(90, window: 'model', model: 'Opus')]), isNull);
+  });
+
+  test('a computer that went off, and a person who signed out, leave nothing behind', () async {
+    final f = _Fixture(computers: ['studio', 'book']);
+    await f.has('studio', [_default, _work]);
+    await f.has('book', [_default, _work]);
+    unawaited(f.controller.refresh('book'));
+    f.controller.machineGone('book');
+    expect(f.controller.of('book'), isEmpty);
+    await f.answer(2, _list([_default, _work]));
+    expect(f.controller.of('book'), isEmpty);
+    final renamed = f.controller.rename('studio', f.account('work'), 'Office');
+    f.controller.reset();
+    expect(f.controller.of('studio'), isEmpty);
+    await f.answer(3, _list([_default, _work]));
+    expect(await renamed, isNotNull);
+    expect(f.controller.of('studio'), isEmpty);
+  });
+
+  test('an answer after it is disposed is nothing', () async {
+    final f = _Fixture();
+    unawaited(f.controller.refresh('studio'));
+    f.controller.dispose();
+    await f.answer(0, _list([_default]));
+  });
+
+  group('in the app', () {
+    test(
+      'only the person\'s own linked computers are asked, this one first',
+      () async {
+        final f = _AppFixture();
+        addTearDown(f.app.dispose);
+        f.add('book');
+        f.add('studio', here: true);
+        f.add('theirs', shared: true);
+        f.add('granted', sharedMachine: true);
+        f.add('team', team: true);
+        f.add('unlinked', linked: false);
+        final accounts = f.app.accounts;
+        expect(accounts.computers.map((each) => (each.id, each.here)), [
+          ('studio', true),
+          ('book', false),
+        ]);
+        await accounts.refreshAll();
+        expect(f.asked, ['studio accounts_list', 'book accounts_list']);
+        expect(accounts.of('book').single.accounts.single.id, 'default');
+        f.refused = 'UNSUPPORTED';
+        await accounts.refresh('book');
+        expect(accounts.statusOf('book'), AccountsStatus.unsupported);
+      },
+    );
+
+    test('one that goes off loses its accounts, and is read when it is back while somebody looks', () async {
+      final f = _AppFixture();
+      addTearDown(f.app.dispose);
+      f.add('book');
+      final accounts = f.app.accounts;
+      await accounts.refreshAll();
+      f.app.connectionStatusForTest('book', ConnectionStatus.disconnected);
+      await pumpEventQueue();
+      expect(accounts.of('book'), isEmpty);
+      expect(accounts.statusOf('book'), AccountsStatus.away);
+      accounts.addListener(() {});
+      f.app.connectionStatusForTest('book', ConnectionStatus.connected);
+      await pumpEventQueue();
+      expect(f.asked, hasLength(2));
+      expect(accounts.statusOf('book'), AccountsStatus.read);
+    });
+  });
+}
+
+class _AppFixture {
+  _AppFixture() {
+    app =
+        AppNotifier(
+            config: AppConfig.dev,
+            authSession: AuthSession(),
+            configStore: null,
+            connectionForTest: (id) => _Daemon(id, this),
+          )
+          ..api = _Api()
+          ..status = AppStatus.authenticated;
+  }
+
+  late final AppNotifier app;
+  final asked = <String>[];
+  String? refused;
+
+  void add(
+    String id, {
+    bool here = false,
+    bool shared = false,
+    bool sharedMachine = false,
+    bool team = false,
+    bool linked = true,
+  }) {
+    final machine = Machine(
+      machineId: id,
+      name: 'Box $id',
+      authMode: MachineAuthMode.remote,
+      status: 'online',
+      isShared: shared,
+      machineShare: sharedMachine
+          ? const MachineShare(
+              ownerName: 'Grace',
+              ownerEmail: 'grace@example.invalid',
+              via: 'email',
+              added: true,
+            )
+          : null,
+      sessionKind: team ? 'team' : null,
+    );
+    app.machines.add(machine);
+    app.machineStates[id] = MachineState(machine)
+      ..nodeOnline = true
+      ..needsLink = !linked
+      ..localOnly = here
+      ..connectionStatus = ConnectionStatus.connected;
+  }
+}
+
+class _Api extends ApiClient {
+  _Api() : super(config: AppConfig.dev, session: AuthSession());
+}
+
+class _Daemon extends WsConn {
+  _Daemon(this.id, this.fixture)
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  final String id;
+  final _AppFixture fixture;
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<Map<String, dynamic>> request(
+    String type, {
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (!type.startsWith('accounts_')) return const {'agents': []};
+    fixture.asked.add('$id $type');
+    if (fixture.refused case final code?) {
+      throw WsRequestFailure(responseType: '${type}_result', code: code);
+    }
+    return _list([_default]);
+  }
+}
