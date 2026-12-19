@@ -1,4 +1,7 @@
 import { execFile, execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -41,6 +44,27 @@ describe('probes spawned from a worker thread', () => {
     const { error, killed } = await call('sleep', ['5'], { timeout: 100, killSignal: 'SIGKILL' })
     expect(error).toMatchObject({ killed: true, signal: 'SIGKILL' })
     expect(killed).toBe(true)
+  })
+
+  it('fails a probe whose output another process holds at its deadline, with nothing read (#5749)', async () => {
+    // probeExecFile's callers read the error and the output alone. The child answers and exits 0 while a process it
+    // started holds its stdout, so what it printed may not all have arrived.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const pidFile = join(mkdtempSync(join(tmpdir(), 'held-')), 'holder')
+    const script = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[1], String(c.pid)); c.unref(); console.log('answer')`
+    try {
+      const reply = await new Promise<unknown[]>((resolve, reject) => {
+        const bound = setTimeout(() => reject(new Error('still waiting after 3000 ms')), 3_000)
+        execFileOffThread(process.execPath, ['-e', script, pidFile], { timeout: 1_000 }, (...given) => { clearTimeout(bound); resolve(given) })
+      })
+      expect(reply).toEqual([expect.objectContaining({ code: 'ETIMEDOUT', killed: true }), '', '', { timedOut: true, outputHeld: true }])
+      expect(warn.mock.calls).toEqual([[`[probe] ${basename(process.execPath)}: output held open by another process`]])
+    } finally {
+      let pid = 0
+      try { pid = Number.parseInt(readFileSync(pidFile, 'utf8'), 10) } catch {}
+      if (pid > 0) try { process.kill(pid) } catch {}
+      warn.mockRestore()
+    }
   })
 
   it('kills a child from the main thread', async () => {
