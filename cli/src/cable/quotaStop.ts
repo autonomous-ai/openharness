@@ -55,7 +55,7 @@ const CLAUDE_CREDITS = new RegExp(`^(?:You${AP}re out of usage credits\\b|(?:Cla
 
 // The two endings are Claude Code 2.1.351's own words after a time. Any other words stay in it, and it is not read.
 const CLAUDE_RESETS = /^(?:your [^·]{1,40}? limit )?resets (.+?)(?:\. Switch to another model\b.*| \(error type [^)]*\)|\.)?$/
-const CLAUDE_WHEN = /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun) |(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})(?: at |, ))?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([^)]{1,64})\))?$/i
+const CLAUDE_WHEN = /^(?:(Mon|Tue|Wed|Thu|Fri|Sat|Sun) |(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})(?:, (\d{4}))?(?: at |, ))?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([^)]{1,64})\))?$/i
 const CODEX_WHEN = /^(?:(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2})(?:st|nd|rd|th)?, (\d{4}) )?(\d{1,2}):(\d{2}) ?(AM|PM)$/i
 
 export function quotaStop(text: string, now: number, offsetMin: Offset = localOffsetMin): QuotaStop | null {
@@ -110,19 +110,19 @@ function withResets(stop: QuotaStop, resets: number | undefined): QuotaStop {
   return resets === undefined ? stop : { ...stop, resets }
 }
 
-/** Claude Code's `· resets 3:45pm`, `· resets Mon 12:00am`, `· resets Dec 17 at 3:50pm (UTC)`, since
- *  2.1.351 also `· resets Dec 23, 2:55am (UTC)`, or after a spend limit `· your session limit resets 3:45pm`, each in
- *  the zone it names, else the computer's. */
+/** Claude Code's `· resets 3:45pm`, `· resets Mon 12:00am`, `· resets Dec 17 at 3:50pm (UTC)` as on macOS or
+ *  `· resets Dec 23, 2:55am (UTC)` as on Linux, `· resets Jan 2, 2027 at 2:55am (UTC)` for one in the next year, or after
+ *  a spend limit `· your session limit resets 3:45pm`, each in the zone it names, else the computer's. */
 function claudeResets(tail: string, now: number, offsetMin: Offset): number | undefined {
   for (const part of tail.split('·')) {
     const when = CLAUDE_RESETS.exec(part.trim())?.[1]
     if (when === undefined) continue
     const m = CLAUDE_WHEN.exec(when)
     if (!m) return undefined
-    const zone = m[7]
+    const zone = m[8]
     const offset = zone === undefined ? offsetMin : zoneOffset(zone)
-    const hour = hour24(m[4], m[6])
-    const minute = Number(m[5] ?? '0')
+    const hour = hour24(m[5], m[7])
+    const minute = Number(m[6] ?? '0')
     if (!offset || hour === null || minute > 59) return undefined
     const today = dayOf(now, offset)
     let at: number | null
@@ -131,11 +131,11 @@ function claudeResets(tail: string, now: number, offsetMin: Offset): number | un
       at = wallTime(today.year, today.month, today.day + ahead, hour, minute, offset)
       if (at < now - MINUTE) at = wallTime(today.year, today.month, today.day + ahead + 7, hour, minute, offset)
     } else if (m[2] !== undefined) {
-      // No year is written: a date this year's has passed is next year's, as a weekly reset from the year's last week.
+      // With no year written, a date this year's has passed is next year's, as a weekly reset from the year's last week.
       const month = MONTHS.indexOf(cap(m[2]))
       const date = (year: number): number | null => dateTime(year, month, Number(m[3]), hour, minute, offset)
-      at = date(today.year)
-      if (at !== null && at < now - MINUTE) at = date(today.year + 1)
+      at = date(m[4] === undefined ? today.year : Number(m[4]))
+      if (m[4] === undefined && at !== null && at < now - MINUTE) at = date(today.year + 1)
     } else {
       at = wallTime(today.year, today.month, today.day, hour, minute, offset)
       if (at < now - MINUTE) at = wallTime(today.year, today.month, today.day + 1, hour, minute, offset)
