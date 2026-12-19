@@ -42,11 +42,14 @@ export function stopIn(engine: AccountEngine, agentId: string, lines: readonly s
   return {
     quota, at, model,
     stop: window && {
-      id: createHash('sha256').update(`${agentId}\n${at}`).digest('hex').slice(0, 16),
+      id: createHash('sha256').update(`${agentId}\n${whichStop(engine, at)}`).digest('hex').slice(0, 16),
       agentId, engine, window, model: quota.limit ?? read.named ?? null, resetsAt: quota.resets ?? null, at,
     },
   }
 }
+
+/** Which of its agent's stops one at [at] is. Codex's goes by its second: a copy of the conversation keeps no more of it. */
+export const whichStop = (engine: AccountEngine, at: number): number => engine === 'codex' ? Math.floor(at / 1000) : at
 
 /** Whether the person has written since [at]: their message carries the work on. */
 export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean {

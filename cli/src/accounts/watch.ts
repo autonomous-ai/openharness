@@ -24,7 +24,7 @@ import { errorKind } from '../lib/log.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { answeredAt, leadsTo } from './answered.js'
 import { counts } from './rules.js'
-import { stopIn, type FoundStop } from './stops.js'
+import { stopIn, whichStop, type FoundStop } from './stops.js'
 import type { AccountEngine } from './types.js'
 
 /** How long a file has been left alone before it is looked at: a turn's end is several writes. */
@@ -62,7 +62,7 @@ interface Transcript {
 interface Followed {
   row: AgentView
   transcript?: Transcript
-  /** The times of the stops told, the newest first: with the agent's id, a stop's time is its id (stops.ts). */
+  /** Which stops were told (`whichStop`), the newest first. */
   told: number[]
 }
 
@@ -148,13 +148,13 @@ export function createStopWatch({ onStop, log: write }: {
     }
   }
 
-  function tell(agent: Followed, { since }: Transcript, found: FoundStop): void {
-    const { at, quota, stop } = found, { forkedFrom, registeredAt } = agent.row
-    if (agent.told.includes(at)) return
+  function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
+    const { at, quota, stop } = found, which = whichStop(engine, at), { forkedFrom, registeredAt } = agent.row
+    if (agent.told.includes(which)) return
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
     if (at < since - MINUTE && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
-    agent.told = [at, ...agent.told].slice(0, TOLD_MAX)
+    agent.told = [which, ...agent.told].slice(0, TOLD_MAX)
     if (!stop && quota.kind === 'usage') log('limit type not known')
     const its = async () => onStop(agent.row.guest ? { ...found, stop: null } : found, agent.row)
     its().catch((error: unknown) => log(`telling a stop failed · ${errorKind(error)}`))
