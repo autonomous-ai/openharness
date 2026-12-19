@@ -1529,7 +1529,7 @@ class _Gallery extends StatelessWidget {
 }
 
 /// What each agent's frame says of its account: a limit with a switch, with commands that end, with a sign-in first, with
-/// every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
+/// no other account, with every account at its limit; a switch that waits, goes on, was made, after a limit and not, or in doubt; and each
 /// reason for none.
 final _accountStates = () {
   // Within a day, and the same words whenever it runs.
@@ -1544,14 +1544,14 @@ final _accountStates = () {
     String show, {
     String? why,
     String? stop = 'stop',
-    String to = 'work',
+    String? to = 'work',
     int? commands,
   }) => {
     'show': show,
     'why': ?why,
     'stop': ?stop,
     'from': _ownAccount,
-    'to': to,
+    'to': ?to,
     'resetsAt': resetsAt,
     'commands': ?commands,
   };
@@ -1559,6 +1559,7 @@ final _accountStates = () {
     'choice': state('choice'),
     'commands': state('choice', commands: 2),
     'sign-in': state('choice', why: 'signed_out', to: 'lab'),
+    'alone': state('choice', to: null),
     'none': state('none', to: 'full'),
     'waiting': state('waiting', stop: null),
     'moving': state('moving'),

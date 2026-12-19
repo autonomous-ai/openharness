@@ -81,6 +81,25 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(b, GO_ON)]).toEqual([0, 1, 1])
   })
 
+  it('at a limit with no other account: told alone and never switched, until Wait, and offered one that is added meanwhile', async () => {
+    const a = await on!.systemDefault(engine), agent = await AccountAgent.begin(on!, a), before = await agent.row()
+    const alone = { show: 'choice', stop: expect.any(String), from: a.id, resetsAt: expect.any(Number) }
+    const first = await agent.limit('five_hour')
+    expect(first).toEqual(alone)
+    expect(await agent.choice()).toEqual({ agentId: agent.id, state: first, from: 'System default', to: null, codex: false })
+    expect((await agent.tap({ stop: first.stop, action: 'switch' })).answer).toEqual({ error: 'STALE_STOP' })
+    expect((await agent.tap({ stop: first.stop, action: 'wait' })).answer).toEqual({ ok: true })
+    expect(await agent.choice()).toBeUndefined()
+    // The weekly one, where Claude Code has its menu open.
+    const second = await agent.limit('weekly'), { mark } = agent
+    expect(second).toEqual(alone)
+    expect(second.stop).not.toBe(first.stop)
+    const b = await on!.account(engine)
+    await until('the other account in the choice', () => agent.shown(mark).some((state) => state?.to === b.id && state.stop === second.stop), 60_000, 20)
+    expect(await agent.switched(second.stop)).toMatchObject({ show: 'moved', to: b.id })
+    await runsOn(agent, b, before)
+  })
+
   it('with unsent text in the box: nothing is closed, the text stays, and it goes once the box is empty', async () => {
     const { a, b, agent } = await pair(engine), before = await agent.row(), running = agent.engines(), { d } = on!
     const { stop } = await agent.limit('five_hour')

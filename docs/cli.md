@@ -520,8 +520,8 @@ own: the folders, the logins, the setup, the one picked, and the email, which th
 
 **At a usage limit.** An agent that stops at its account's 5-hour or weekly limit is offered the next account that is
 signed in and has room, on its own row: `accountState` in its frame, of ids and codes only, as a guest may see that row.
-`accounts_choices` gives the owner the same with the accounts' names. Nothing is offered where no other account exists,
-nor to an agent on an API key, a provider, or a local or shared model. An account whose reading is older than its limit
+`accounts_choices` gives the owner the same with the accounts' names. Where no other account exists, that row says the limit
+alone, with nothing to go to. Nothing is said of an agent on an API key, a provider, or a local or shared model. An account whose reading is older than its limit
 is read again first: an old figure is never taken for room.
 
 `accounts_switch` takes the answer, from the computer's owner alone: `{ agentId, stop, action }`, where `stop` names the

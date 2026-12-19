@@ -211,6 +211,8 @@ Shown on the pane, phone and dials, and in Needs you:
 - `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Wait`.
 - No account left: `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` with `Wait` and `Use Codex`.
   `Use Codex` is today's change-agent handoff, shown only when Codex is signed in here and has room.
+- No other account anywhere: `Claude Code hit its limit (resets 3:45 pm)` with `Wait`.
+- A turn that the same limit refuses again has its line and its row in Needs you, and no second alert.
 - `Wait` closes the row and leaves the engine's own choice alone. The row also goes when the person sends that agent a
   message, or the limit resets.
 - On the Pro dial it is a Needs you row with two labelled choices, which firmware from #5587 on draws. It takes the
@@ -610,6 +612,7 @@ Each is a test that fails first, in the part that owns it.
 | Both spent | The account cools down until the later reset; the 5-hour reset alone does not bring it back |
 | A model's weekly limit | Blocks only agents on that model |
 | Every account at its limit | The second line, first reset named |
+| No other account anywhere | The limit's line names the engine, with `Wait` alone |
 | The limit quoted in an answer, or in old scrollback | Nothing |
 | No reset time | 5 hours |
 | Two agents on one account stop together | One cooldown, two choices; automatic moves both, one after another |

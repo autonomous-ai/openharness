@@ -55,6 +55,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | Where | Line |
   |---|---|
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
+  | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `Wait`; `Codex hit its limit (resets 3:45 pm)` · `Wait` |
   | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `Wait`. `<computer>`: the agent's |
   | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
@@ -967,9 +968,12 @@ export function createChoices(deps: ChoiceDeps): {
   same stop read again after `wait`, or after a restart, makes none; one not answered is made again from the transcript
   (2.6).
 - **As built:** readings become limits, and end them, in the exchange alone (2.14); 2.16 calls `again()` once that is
-  done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. No
-  choice while another account's sign-in is unknown and no other is left: "every account" could be false. With no
-  account to go to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
+  done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. With no
+  other account anywhere the stop is told alone, as a `choice` with neither `to` nor `why`: the engine's end of a refused
+  turn says no Finished any more (#5766), and an agent that stops at its limit always calls its person once. The same
+  while a sign-in can't be told and no other account is left: "every account" could be false. The Desktop tells a turn
+  that the same limit refuses again, by its account and its reset, with no second alert until one has ended well (4.6).
+  With an account that nobody is signed in to, a sign-in is offered: in a folder here, else of an account signed in on another computer alone
   (`elsewhere`, its key). `pickFor`, `onlyAgents` of the store: an agent's own pick, and the agents that are no more.
 - **Depends on:** 2.2, 2.5, 2.7. **Effort:** high.
 
@@ -1499,6 +1503,8 @@ class AccountSignIn extends ChangeNotifier {
   `mobile/lib/accounts/accounts_controller.dart`, `account_lines.dart`; `mobile/test/accounts_controller_test.dart`,
   `account_lines_test.dart`.
 - **Red:** as 4.1, 4.2 and 4.7, on the phone.
+- **Its alert part (with 4.10) comes right after part 4's Desktop:** #5769, which takes the wrong Finished off a turn
+  refused at its limit, merges only once the phone has its true alert too, one account alone included.
 - **Depends on:** 2.16, 2.17, 3.3. **Effort:** high.
 
 ### Task 4.10: The choice on the phone
@@ -1507,7 +1513,7 @@ class AccountSignIn extends ChangeNotifier {
   `phone_search_results.dart`, `mobile/lib/notify/system_notices.dart`; `mobile/test/account_choice_test.dart`.
 - **Red:** the agent's row says the line, Needs you lists it, the terminal page has the two buttons, one tap sends one
   switch, and it closes when another device answered · a `waiting` one, asked elsewhere, has its line and `Cancel` · a
-  notice names the agent and no account.
+  notice names the agent and no account, comes once for each limit, and before #5769 merges (4.9).
 - **Depends on:** 4.9. **Effort:** high.
 
 ### Task 4.11: The phone's Accounts page

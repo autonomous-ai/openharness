@@ -1193,7 +1193,9 @@ pm)`, `Switch to Work` and `Wait`, with ` · 2 background commands will stop` wh
 the switch ends them, or ` · Sign in to Work on Mac Studio`, the agent's computer,
 with `Sign in` (opens that computer's Accounts page at once, and begins there for
 an account that only another computer has: once, as soon as the page's list has
-it, and no more after the person did something else there) and `Wait`; or `Every Claude Code account
+it, and no more after the person did something else there) and `Wait`; where there is no
+other account, `Claude Code hit its limit (resets 3:45 pm)` with `Wait` alone, the
+engine's name, as nobody with one account knows that one's; or `Every Claude Code account
 is at its limit · first reset 3:45 pm (Work)`, `Wait` and, with room there, `Use
 Codex`. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
 `Switching to Work…`, `Switched from Personal (limit) to Work · same
@@ -1208,7 +1210,8 @@ comes once the account's name was read, not before. A tap dims the buttons until
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
 computer it says `Switched accounts` alone. The same limit is one row in Needs you
-and one alert, gone with the line or once a switch begins.
+and one alert, gone with the line or once a switch begins. The next turn that this
+limit refuses has both again and no second alert, until one has ended well.
 
 **Copy on select** (`CopiedChip`; gallery `copied-chip`) — a mouse selection in
 a terminal pane (a drag, a double-click word, a triple-click line with its
