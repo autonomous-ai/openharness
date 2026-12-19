@@ -535,6 +535,12 @@ void main() {
               .didExceedMaxLines;
           Finder says(String words) =>
               find.descendant(of: row, matching: find.text(words));
+          // The figures end where every model's do.
+          double end(Finder text) => tester.getTopRight(text).dx;
+          expect(
+            end(says("Couldn't check the sign-in")),
+            end(find.text('73% used · resets in 3h 0m').first),
+          );
           // An everyday name is whole.
           if (textScale == 1) {
             expect(
