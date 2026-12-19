@@ -92,6 +92,8 @@ import '../usage/remote_usage.dart';
 import '../usage/usage_accounts.dart';
 import '../usage/usage_summary.dart';
 import '../phone/phone_name_store.dart';
+import '../phone/voice_input_controller.dart';
+import '../phone/voice_stream.dart';
 import '../viewer/device_log.dart';
 import '../viewer/device_history.dart';
 import '../viewer/device_log_sync.dart';
@@ -2646,6 +2648,8 @@ class AppNotifier extends ChangeNotifier {
     // sign-in code: held for the sign-in it asked for, not the one after this.
     pendingPairing = null;
     pendingComputerSignIn = null;
+    // A take's kept audio is this person's voice: it goes with the session (#5723, design §1).
+    VoiceInputController.forgetKeptTakes();
     // The Settings row's usage figure was this account's — see [lastUsageSummary]. Here, before the
     // awaits below: a sign-in started meanwhile ends this early, and must not inherit the figure.
     lastUsageSummary.value = null;
@@ -2976,6 +2980,19 @@ class AppNotifier extends ChangeNotifier {
             (error, _) => throw WsCredentialRevoked(error.message),
             test: (error) => error.signedOut,
           );
+
+  /// Where the phone's voice takes stream (#5723): this account's backend, signed as its sockets
+  /// are. The route is read at each take, so a changed server is the one the next take goes to.
+  VoiceStreamDial get voiceStream => _voiceStream;
+  late final VoiceStreamDial _voiceStream = (
+    url: (lang) => voiceStreamUrl(
+      wsBaseUrl: config.wsBaseUrl,
+      autonomousEnv: _autonomousEnv,
+      lang: lang,
+    ),
+    token: _socketToken,
+    connect: ioVoiceSocket,
+  );
 
   /// [_socketToken], for a test: the pool that asks for it dials for real.
   @visibleForTesting

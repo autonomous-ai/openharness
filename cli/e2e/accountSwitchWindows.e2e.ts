@@ -16,7 +16,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { runPowershellAsync } from '../src/lib/windows/powershell.js'
 import type { LocalClient } from './harness/client.js'
@@ -243,16 +243,27 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     const ready = client.next((frame) => frame.type === 'terminal_ready' && frame.payload?.requestId === requestId, 30_000, 'terminal_ready')
     client.send('terminal_open', { requestId, protocolVersion: 3, agentId: other.id, cols: 100, rows: 30 })
     const streamId = (await ready).payload!.streamId as string
+    // As a window does: a stream whose window says nothing for 30 s is closed, and a switch under load takes longer.
+    const alive = setInterval(() => client.send('terminal_alive', { streamId }), 5_000)
+    // Every frame it drew a window acknowledges 16 ms later: a stream whose window does not is paused.
+    let acked = -1
+    const acks = setInterval(() => {
+      const last = client.binaries.findLast((frame) => frame.streamId === streamId)
+      if (last && last.seq > acked) client.send('terminal_ack', { streamId, lastSeq: acked = last.seq })
+    }, 16)
+    onTestFinished(() => { clearInterval(alive); clearInterval(acks) })
     const echoes: number[] = []
     let seq = 0
     const type = async (): Promise<void> => {
-      const echoed = client.waitForBinary((frame) => frame.streamId === streamId && frame.kind === TerminalBinaryKind.output, 30_000, 'a key to show', client.binaries.length)
+      // A letter, then its removal: the box never fills. Each shows what the one before it cannot, the letter itself or the
+      // empty box's example, so a second frame of the key before is never taken for this one's echo.
+      const [key, echo] = seq % 2 ? ['\x7f', 'lint'] : ['Q', 'Q']
+      let shown = ''
+      const echoed = client.waitForBinary((frame) => frame.streamId === streamId && frame.kind === TerminalBinaryKind.output && (shown += Buffer.from(frame.bytes).toString()).includes(echo), 30_000, 'a key to show', client.binaries.length)
       const at = performance.now()
-      // A letter, then its removal: the box never fills.
-      client.sendBinary({ kind: TerminalBinaryKind.input, streamId, seq: seq++, compressed: false, bytes: Buffer.from(seq % 2 ? 'x' : '\x7f') })
-      const { seq: lastSeq } = await echoed
+      client.sendBinary({ kind: TerminalBinaryKind.input, streamId, seq: seq++, compressed: false, bytes: Buffer.from(key) })
+      await echoed
       echoes.push(performance.now() - at)
-      client.send('terminal_ack', { streamId, lastSeq })
     }
     await switched(engine, `large-${engine}`, accounts[engine].made, {
       before: async (_, transcript) => {

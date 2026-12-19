@@ -58,14 +58,15 @@ export const VOICE_STT_PATH = '/api/voice/stt'
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
 /** The longest clip the fallback is asked: the phone's whole 5-minute take (maxTake, #5723), sent whole and never cut,
- *  as cutting lost words (#5574). The daemon still asks only for its single segment, at most 60 s. The wait is bounded
- *  by STT_BUDGET_MS; FALLBACK_MAX_BYTES bounds its size. */
-const FALLBACK_MAX_MS = 300_000
-/** The largest clip the fallback is asked: the phone's 5-minute take as the phone and the daemon record it, 16 kHz mono
+ *  as cutting lost words (#5574), plus 5 s: a take that runs to the cap ends a fraction past 300 s, as the recorder
+ *  hands over its last buffers after the timer (a real one was 300.2 s, #5723). The daemon still asks only for its
+ *  single segment, at most 60 s. The wait is bounded by STT_BUDGET_MS; FALLBACK_MAX_BYTES bounds its size. */
+const FALLBACK_MAX_MS = 305_000
+/** The largest clip the fallback is asked: FALLBACK_MAX_MS of audio as the phone and the daemon record it, 16 kHz mono
  *  16-bit, plus room for the header. A clip of the same length at a higher rate, more channels or more bits is larger,
  *  and goes to Deepgram as any upload does. The fallback's own copies of it are held in the voice budget besides
  *  (FALLBACK_COPIES). */
-const FALLBACK_MAX_BYTES = 300 * 16_000 * 2 + 64 * 1024
+const FALLBACK_MAX_BYTES = 305 * 16_000 * 2 + 64 * 1024
 /** What the fallback holds beside the upload while it has the clip: its base64 text, the JSON body built from it and
  *  fetch's buffer of that body, about the clip's size each. */
 const FALLBACK_COPIES = 3

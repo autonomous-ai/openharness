@@ -100,11 +100,14 @@ void main() {
       () async {
         final mic = MicVoiceRecorder();
         expect(await mic.allowed(), isTrue);
-        await mic.start();
+        final live = <int>[];
+        await mic.start((buffer) => live.add(buffer.length));
         plugin.say(pcm(List.filled(1600, 4000)));
         plugin.say(pcm(List.filled(1600, -9000)));
         await pumpEventQueue();
         expect(mic.level.value, greaterThan(0));
+        // Each buffer goes on to the take's stream as it arrives.
+        expect(live, [3200, 3200]);
 
         final take = await mic.stop();
         expect(take, isNotNull);
@@ -118,7 +121,7 @@ void main() {
 
     test('a take in which nothing arrived is none', () async {
       final mic = MicVoiceRecorder();
-      await mic.start();
+      await mic.start((_) {});
       expect(await mic.stop(), isNull);
       // Stopped again with nothing running: still none, and no call to the plugin.
       expect(await mic.stop(), isNull);
@@ -129,7 +132,7 @@ void main() {
       'a device that records at another rate says so in the header',
       () async {
         final mic = MicVoiceRecorder();
-        await mic.start();
+        await mic.start((_) {});
         await plugin.changeConfig(sampleRate: 8000, channels: 1);
         plugin.say(pcm(List.filled(800, 1000)));
         await pumpEventQueue();
@@ -148,12 +151,12 @@ void main() {
       () async {
         final mic = MicVoiceRecorder();
         await mic.cancel(); // Nothing to cancel yet.
-        await mic.start();
+        await mic.start((_) {});
         plugin.say(pcm(List.filled(1600, 4000)));
         await pumpEventQueue();
         await mic.cancel();
         expect(plugin.calls, contains('cancel'));
-        await mic.start();
+        await mic.start((_) {});
         plugin.say(pcm(List.filled(160, 100)));
         await pumpEventQueue();
         final take = await mic.stop();

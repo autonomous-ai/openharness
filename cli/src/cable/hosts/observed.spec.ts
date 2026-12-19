@@ -59,7 +59,7 @@ function setup(over: Partial<ObservedDeps> = {}) {
   // The machine's processes: every pid below 1000 runs, as `g<pid>`, but one `gens` says is gone (null) or another.
   const procs = vi.fn(async (): Promise<PlaceRow[]> => Array.from({ length: 1000 }, (_, pid) => pid)
     .filter((pid) => gens.get(pid) !== null).map((pid) => proc(pid, gens.get(pid) ?? `g${pid}`)))
-  const alive = vi.fn((_pid: number) => true)
+  const alive = vi.fn((pid: number) => gens.get(pid) !== null)
   const open = new Map<string, 'terminal' | 'app' | 'harness' | 'maybe'>()
   // An owner's record path is its session id unless one is given, and it runs on no terminal unless one is given.
   const owners = new Map<string, { pid: number; engine: string; record?: string; tty?: string | null }>()
@@ -390,12 +390,64 @@ describe('ObservedSource removal', () => {
     expect(src.list()).toHaveLength(0)
   })
 
+  it('reads the process table once a minute while every process it lists runs, and at once when one is gone', async () => {
+    const { src, clock, gens, procs, ev } = setup()
+    src.ingest(ev('session-start'))
+    src.ingest(ev('session-start', { sessionId: 's2', callerPid: 200 }))
+    for (const reads of [1, 1, 2, 2, 3]) {
+      await src.tick()
+      expect(procs).toHaveBeenCalledTimes(reads)
+      clock.t += 30_000
+    }
+    await src.tick()
+    // As an open scan begins it always reads, the list being shared: the look half a minute on then reads none.
+    await src.tick(true)
+    clock.t += 30_000
+    await src.tick()
+    expect(procs).toHaveBeenCalledTimes(4)
+    // Heard of since: its process's generation is not known yet.
+    src.ingest(ev('session-start', { sessionId: 's3', callerPid: 300 }))
+    await src.tick()
+    expect(procs).toHaveBeenCalledTimes(5)
+    gens.set(200, null)
+    await src.tick()
+    expect(procs).toHaveBeenCalledTimes(6)
+    expect(src.list().map((agent) => agent.sessionId)).toEqual(['s1', 's3'])
+  })
+
+  it('reads each engine\'s files once, and only for a process whose place is to be noted', async () => {
+    const own = agentCommandOwnershipSnapshot()
+    vi.mocked(agentCommandOwnershipSnapshot).mockClear()
+    const read: string[] = []
+    let table = [proc(100, undefined), proc(200, undefined)]
+    const { src, clock, ev } = setup({
+      ownership: async () => { read.push('files'); return own },
+      processes: async () => { read.push('table'); return table },
+    })
+    src.ingest(ev('session-start'))
+    src.ingest(ev('session-start', { sessionId: 's2', callerPid: 200 }))
+    // A table that tells no start notes no place, so an agent gone leaves the list with no wait on PATH (#5683).
+    await src.tick()
+    table = [proc(100, 'g100'), proc(200, 'g200')]
+    await src.tick()
+    expect(read).toEqual(['table', 'table', 'files'])
+    clock.t += 60_000
+    await src.tick()
+    expect(read).toEqual(['table', 'table', 'files', 'table'])
+    expect(agentCommandOwnershipSnapshot).not.toHaveBeenCalled()
+  })
+
   it('removes a session whose pid generation changed', async () => {
-    const { src, gens, ev } = setup()
+    const { src, clock, gens, ev } = setup()
     src.ingest(ev('session-start'))
     // The first look notes its process's generation.
     await src.tick()
     gens.set(100, 'reused')
+    // A process runs by that pid, so only a look that reads the table sees it is another: one a minute does.
+    clock.t += 30_000
+    await src.tick()
+    expect(src.list()).toHaveLength(1)
+    clock.t += 30_000
     await src.tick()
     expect(src.list()).toHaveLength(0)
   })
@@ -435,7 +487,7 @@ describe('ObservedSource removal', () => {
     await src.tick()
     src.ingest(ev('session-start', { callerPid: 200 }))
     await src.tick()
-    gens.set(200, 'reused')
+    gens.set(200, null)
     await src.tick()
     expect(src.list()).toHaveLength(0)
   })
@@ -578,7 +630,7 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     const turnOpen = vi.fn(async (_engine: 'claude' | 'codex', _path: string): Promise<boolean | TurnUnread> => true)
     const stopped = vi.fn((_agent: HostAgent) => {})
     const stopClosed = vi.fn((_agentId: string, _why: 'place' | 'kept') => {})
-    const t = setup({ processes, turnOpen, stopped, stopClosed, ...deps })
+    const t = setup({ processes, turnOpen, stopped, stopClosed, alive: (pid) => rows.has(pid), ...deps })
     const hook = (event: ObservedHookEvent['event'], more: Partial<ObservedHookEvent> = {}): void => {
       t.src.ingest(t.ev(event, { engine, ...(transcript ? { transcriptPath: TRANSCRIPT } : {}), ...more }))
     }
@@ -613,6 +665,20 @@ describe('ObservedSource and a turn without end (#5545)', () => {
     expect(s.src.kept(s.id)).toBeUndefined()
     expect(s.src.holdsStops()).toBe(false)
   }
+
+  it('its place taken by another session while its first look reads the engines\' files: nothing told', async () => {
+    const own = agentCommandOwnershipSnapshot()
+    let taken = (): void => {}
+    const s = midTurn({ deps: { ownership: async () => { taken(); return own } } })
+    taken = () => {
+      taken = () => {}
+      s.rows.set(101, row(101, 60, 'claude'))
+      s.hook('session-start', { sessionId: 's2', callerPid: 101 })
+    }
+    await killed(s)
+    expect(s.src.list().map((agent) => agent.sessionId)).toEqual(['s2'])
+    silent(s)
+  })
 
   it('working, its process gone, its place running with its generation: told once as stopped, after the read; unlisted; kept', async () => {
     const s = midTurn()
@@ -5803,6 +5869,7 @@ describe('ObservedSource and a Codex on Windows after a restart', () => {
       platform: 'win32', processes: async () => rows,
       cwds: (pids) => processCwds(pids, undefined, 'win32', undefined, files),
       tty, apps: (pids, names) => learnApps(pids, names, undefined, 'win32'), folder: async (path) => path,
+      ownership: async () => agentCommandOwnershipSnapshot(),
     }
     const lookups: Promise<unknown>[] = []
     const terminals = { terminalOf: () => undefined, show: () => false, scroll: () => false, pageKeys: () => false as const,
@@ -9810,7 +9877,7 @@ describe('ObservedSource and a Codex session its own server runs', () => {
     const lookup: CodexServedDeps = {
       platform: 'darwin', processes: async () => rows,
       cwds: async (pids) => new Map(pids.flatMap((pid) => (places[pid] ? [[pid, places[pid].cwd] as const] : []))),
-      tty: async (pid) => places[pid]?.tty, apps: walk, folder: async (path) => path,
+      tty: async (pid) => places[pid]?.tty, apps: walk, folder: async (path) => path, ownership: async () => agentCommandOwnershipSnapshot(),
     }
     const { actions } = fakeActions({ codexQueue: { can: vi.fn(() => false), send: vi.fn() } })
     const tty = vi.fn(async (_pid: number): Promise<TabTty | undefined> => undefined)
