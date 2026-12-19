@@ -21,6 +21,7 @@ import 'package:harness/browser/browser_stream.dart';
 import 'package:harness/connectors/connectors_controller.dart';
 import 'package:harness/core/config.dart';
 import 'package:harness/core/models.dart';
+import 'package:harness/models/model_search_catalog.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/settings/sections/accounts/accounts_screen.dart';
 import 'package:harness/settings/sections/accounts/sign_in_panel.dart';
@@ -44,20 +45,25 @@ import 'package:harness/state/harness_share_status.dart';
 import 'package:harness/state/pane_arrangement.dart';
 import 'package:harness/state/pane_preset.dart';
 import 'package:harness/state/pending_question.dart';
+import 'package:harness/state/swarm_search.dart';
 import 'package:harness/state/terminal_pane.dart';
 import 'package:harness/terminal/terminal_theme.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
 import 'package:harness/terminal/terminal_typography.dart';
+import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/about_tim_dialog.dart';
 import 'package:harness/widgets/clone_pane_view.dart';
 import 'package:harness/widgets/close_children_dialog.dart';
 import 'package:harness/widgets/copied_chip.dart';
 import 'package:harness/widgets/desk_sync_snack_bar.dart';
+import 'package:harness/widgets/desktop_chrome.dart';
 import 'package:harness/widgets/engine_identity.dart' show kTerminalEngine;
 import 'package:harness/widgets/device_app_band.dart';
 import 'package:harness/widgets/layout_palette.dart';
 import 'package:harness/widgets/pane_grid.dart';
 import 'package:harness/widgets/pane_list.dart';
+import 'package:harness/widgets/swarm_switcher.dart';
 import 'package:harness/widgets/web_pane_panel.dart';
 import 'package:harness/widgets/workspace_accounts_menu.dart';
 import 'package:harness/widgets/workspace_share_button.dart';
@@ -403,11 +409,22 @@ Future<Future<void> Function()> _show(
       },
     });
   }
+  await accountsApp.handleEventForTest('m', {
+    'type': 'agent_synced',
+    'payload': {
+      'agent': {
+        'id': 'builder',
+        'name': 'Builder12',
+        'engine': 'claude',
+        'terminal': {'available': true},
+      },
+    },
+  });
   final signIns = _signIns();
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 15200);
+  tester.view.physicalSize = const Size(760, 16000);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1460,6 +1477,17 @@ class _Gallery extends StatelessWidget {
             ],
           ),
           section(
+            'models-accounts',
+            'Models\' accounts: from a pane\'s chip, and alone, for new agents',
+            [
+              for (final pane in const [
+                (machineId: 'm', agentId: 'builder'),
+                null,
+              ])
+                _ModelsAccounts(app: accountsApp, pane: pane),
+            ],
+          ),
+          section(
             'account-note',
             'An agent\'s account under its pane\'s header: every state, and on '
                 'someone else\'s computer; then 300 wide, and there at twice '
@@ -1501,7 +1529,7 @@ final _accountStates = () {
     'show': show,
     'why': ?why,
     'stop': ?stop,
-    'from': 'default',
+    'from': _ownAccount,
     'to': to,
     'resetsAt': resetsAt,
     'commands': ?commands,
@@ -1565,6 +1593,64 @@ Widget _accountNote(
               : machine,
           agent: machine.agents.firstWhere((each) => each.id == agentId),
           onResized: () {},
+        ),
+      ),
+    ),
+  );
+}
+
+/// The Models list as [pane]'s model chip opens it, or with none as Models does.
+class _ModelsAccounts extends StatefulWidget {
+  const _ModelsAccounts({required this.app, required this.pane});
+  final AppNotifier app;
+  final ({String machineId, String agentId})? pane;
+
+  @override
+  State<_ModelsAccounts> createState() => _ModelsAccountsState();
+}
+
+class _ModelsAccountsState extends State<_ModelsAccounts> {
+  final _readings = ModelsMenuController();
+  late final _catalog = ModelSearchCatalog(
+    widget.app.modelManager,
+    _readings,
+    pollHosts: false,
+  );
+  late final _search = SwarmSearchController(
+    widget.app,
+    const [],
+    models: _catalog,
+    adding: true,
+    activityFirst: true,
+    modelsPane: widget.pane,
+  )..setQuery(':');
+
+  @override
+  void initState() {
+    super.initState();
+    _catalog.setVisible(true);
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _catalog.dispose();
+    _readings.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 680,
+    height: 340,
+    child: DesktopChrome(
+      child: ListenableBuilder(
+        listenable: _search,
+        builder: (context, _) => SwarmSearchResults(
+          search: _search,
+          onChoose: (_) {},
+          onRefocus: () {},
+          showPreview: false,
         ),
       ),
     ),
@@ -1675,6 +1761,9 @@ AppNotifier _accountsApp() {
     ..openAgentPicker = (_, _) {};
 }
 
+/// This computer's System default for Claude Code, by the id an agent with no folder of its own has too.
+final _ownAccount = swarmProfileId('m', 'claude', 'default');
+
 /// A computer as its accounts service answers: made-up people, nobody's login.
 class _AccountsDaemon extends WsConn {
   _AccountsDaemon(String id)
@@ -1713,10 +1802,10 @@ class _AccountsDaemon extends WsConn {
       if (type.startsWith('accounts_') && machineId == 'm') ...[
         {
           'engine': 'claude',
-          'newAgents': 'default',
+          'newAgents': _ownAccount,
           'sameAsDefault': 'same',
           'accounts': [
-            _account('default', name: 'Personal', email: 'ada', used: 4),
+            _account(_ownAccount, name: 'Personal', email: 'ada', used: 4),
             _account('work', number: 1, name: 'Work', email: 'grace', used: 61),
             _account('lab', number: 2, name: 'Lab', state: 'out'),
             _account(
@@ -1726,7 +1815,7 @@ class _AccountsDaemon extends WsConn {
               used: 100,
               limited: true,
             ),
-            _account('same', number: 4, email: 'ada', sameAs: 'default'),
+            _account('same', number: 4, email: 'ada', sameAs: _ownAccount),
           ],
           'notHere': [
             {
@@ -1778,7 +1867,7 @@ class _AccountsDaemon extends WsConn {
       'organization': email == null ? null : 'Example Org',
       'plan': email == null ? null : 'max',
       'state': state,
-      'inUse': id == 'default',
+      'inUse': id == 'default' || id == _ownAccount,
       'limitedUntil': limited ? resets : null,
       'sameAs': sameAs,
       'usage': [
