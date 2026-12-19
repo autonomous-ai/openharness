@@ -67,3 +67,54 @@ export interface Heard {
   at: number
   accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[]
 }
+
+/** `id` is a hash of agent and time, so it can go in a frame. `resetsAt`, `at`: epoch ms. */
+export interface Stop {
+  id: string
+  agentId: string
+  engine: AccountEngine
+  window: LimitWindow
+  model: string | null
+  resetsAt: number | null
+  at: number
+}
+
+export type SwitchWhy = 'draft' | 'commands' | 'other_copy' | 'two_panes' | 'signed_out' | 'busy' | 'disk' | 'went_back'
+  | 'lab_refused' | 'unsure' | 'stopped' | 'no_room'
+
+/** Who asked, the first in this order going first: the person, an agent (part 6), the automatic setting (part 5). */
+export type SwitchBy = 'tap' | 'agent' | 'auto'
+
+/** On the agent's frame, which a guest or a shared tab may see: ids and codes only. `moved` has `stop` after a limit
+ *  alone. */
+export interface AccountState {
+  show: 'choice' | 'none' | 'waiting' | 'moving' | 'moved' | 'refused'
+  stop?: string
+  why?: SwitchWhy
+  from?: string
+  to?: string
+  resetsAt?: number
+  commands?: number
+}
+
+/** A switch under way, saved before each step. `said`: the message left for the core. `stop` null: not at a limit, a
+ *  silent move unless `self`. `named`: `to` was picked by name, so no other account takes its place. `self`: the agent
+ *  asked for itself (part 6). */
+export interface SwitchRecord {
+  agentId: string
+  engine: AccountEngine
+  stop: string | null
+  from: string
+  to: string
+  by: SwitchBy
+  named: boolean
+  self: boolean
+  mayEnd: boolean
+  step: 'waiting' | 'copying' | 'restarting' | 'saying'
+  said: boolean
+  creationId: string
+  inputId: string
+  at: number
+}
+
+export type SwitchEnd = 'done' | 'went_back' | 'refused' | 'server_refused' | 'no_account'
