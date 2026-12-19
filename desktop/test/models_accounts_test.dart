@@ -940,7 +940,7 @@ void main() {
           _account('default', engine: 'codex', used: 16),
           _account('work', engine: 'codex', number: 1, name: 'Work', used: 4),
         ],
-      );
+      )..runsOn = {'a1': _id('default', engine: 'codex')};
       final (_, window) = await opened(
         tester,
         computer: studio,
@@ -1081,7 +1081,7 @@ void main() {
               _account('default', engine: 'codex', used: 16),
               _account('work', engine: 'codex', number: 1, name: 'Work'),
             ],
-          ),
+          )..runsOn = {'a1': _id('default', engine: engine)},
           engine: engine,
           model: 'qwen-local',
         );

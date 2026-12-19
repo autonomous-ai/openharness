@@ -111,9 +111,10 @@ class SwarmSearchController extends ChangeNotifier {
       )..addListener(_contentChanged);
     }
     models?.showAccountsOf(modelsPane?.machineId);
-    unawaited(_readPaneFolder());
+    _readPaneAccount();
     _refresh();
     app.addListener(_refresh);
+    app.addListener(_readPaneAccount);
     app.experimentalFeatures.addListener(_refresh);
     projects?.addListener(_refresh);
     models?.addListener(_modelsChanged);
@@ -318,30 +319,22 @@ class SwarmSearchController extends ChangeNotifier {
       .where(_isPaneOwn)
       .firstOrNull;
 
-  /// The id of the account in the folder [modelsPane]'s agent was started in, where the folder's path alone doesn't give it:
-  /// that can be a link, and only its computer knows where to.
-  ({String home, Object? id})? _paneFolder;
+  /// The home [modelsPane]'s agent had when its computer was asked which account it runs on, and the id it said. A folder
+  /// alone doesn't always tell: it can be a link, and Codex's own is written out where System default's id has none.
+  ({String? home, String? id})? _paneAccount;
 
-  /// Codex's list names folders by where they lead to, so it doesn't say which one a link is.
-  Future<void> _readPaneFolder() async {
-    final machineId = modelsPane?.machineId, home = _paneAgent?.claudeHome;
-    if (home == null ||
-        _ownAccount != null ||
-        app.stateOf(machineId!)?.isOwnComputer != true) {
-      return;
-    }
-    final answer = await app.listClaudeProfiles(
-      machineId,
-      observedPaths: {home},
-    );
-    final profiles = answer['profiles'];
-    if (_disposed || profiles is! List) return;
-    for (final profile in profiles.whereType<Map<Object?, Object?>>()) {
-      if (profile['path'] == home) {
-        _paneFolder = (home: home, id: profile['id']);
-      }
-    }
-    _modelsChanged();
+  /// Asked as the picker opens, and again when the agent has moved to another home meanwhile.
+  void _readPaneAccount() {
+    final agent = _paneAgent;
+    if (agent == null) return;
+    final home = agent.claudeHome ?? agent.codexHome;
+    if (_paneAccount case final asked? when asked.home == home) return;
+    _paneAccount = (home: home, id: null);
+    app.accounts.accountOf(modelsPane!.machineId, agent.id).then((id) {
+      if (_disposed || id == null || _paneAccount?.home != home) return;
+      _paneAccount = (home: home, id: id);
+      _modelsChanged();
+    });
   }
 
   /// Whether [account] is the one [modelsPane]'s agent is signed in with, also while it runs on another model.
@@ -353,8 +346,9 @@ class SwarmSearchController extends ChangeNotifier {
       AccountEngine.claude => agent.claudeHome,
       AccountEngine.codex => agent.codexHome,
     };
-    if (home != null && home == _paneFolder?.home) {
-      return account.id == _paneFolder!.id;
+    if (_paneAccount case (home: final asked, id: final id?)
+        when asked == home) {
+      return account.id == id;
     }
     return account.id ==
         swarmProfileId(
@@ -2863,6 +2857,7 @@ class SwarmSearchController extends ChangeNotifier {
     _modelUseTimer?.cancel();
     if (_modelUseWait?.isCompleted == false) _modelUseWait!.complete();
     app.removeListener(_refresh);
+    app.removeListener(_readPaneAccount);
     app.experimentalFeatures.removeListener(_refresh);
     projects?.removeListener(_refresh);
     models?.removeListener(_modelsChanged);
