@@ -1,6 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AgentClientError, type Daemon } from '../agentClient/daemon.js'
-import { AGAIN_MS, createCoreDoor } from './coreDoor.js'
+import { EventEmitter } from 'node:events'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentClientError, openDaemon, type ClientSocket, type Daemon } from '../agentClient/daemon.js'
+import { LIMIT_MENU_STOP } from '../cable/limitMenu.js'
+import type { AgentView } from '../core/api.js'
+import { AskQuestionController, type PaneView } from '../lib/questionController.js'
+import { AGAIN_MS, createCoreDoor, RESTART_MS, WATCHES } from './coreDoor.js'
 
 const KEY = 'a'.repeat(16)
 const WINDOW = { window: 'five_hour', usedPercent: 40, resetsAt: null, at: 1 }
@@ -95,5 +99,411 @@ describe("the sign-ins into an account's folder, ended", () => {
     const { core, close } = door(reply)
     await expect(core.endSignIn('id-1')).rejects.toMatchObject({ code })
     expect(close).toHaveBeenCalledTimes(1)
+  })
+})
+
+type Answer = Record<string, unknown> | 'silent' | 'broken'
+/** One line as the daemon has it. `ended`: closed by the door, not by the daemon. */
+interface Line { ended: boolean; push(type: string, agentId?: string): void; breaks(): void }
+
+/** A daemon on real lines (`openDaemon`), each request answered by [answer]. `silent` leaves one without an answer, and
+ *  `broken` ends the line it came on. */
+function daemon(answer: (type: string, payload: Record<string, unknown>, line: Line) => Answer, features: unknown = ['restart-home']) {
+  const lines: Line[] = []
+  const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+  const state = { down: false }
+  const connect = (): ClientSocket => {
+    const socket = new EventEmitter()
+    const push = (frame: unknown) => { queueMicrotask(() => { socket.emit('message', Buffer.from(JSON.stringify(frame)), false) }) }
+    const line: Line = {
+      // One that doesn't open has nothing to close.
+      ended: state.down,
+      push: (type, agentId = AGENT) => push({ type, agentId, payload: { agentId } }),
+      breaks: () => { socket.emit('close', 1006) },
+    }
+    lines.push(line)
+    queueMicrotask(() => socket.emit(...(state.down ? ['error', new Error('refused')] as const : ['open'] as const)))
+    return Object.assign(socket, {
+      close: () => { line.ended = true; queueMicrotask(() => socket.emit('close', 1000)) },
+      send: (text: string) => {
+        const { type, payload: { requestId, ...payload } } = JSON.parse(text)
+        if (type === 'machine_select') { push({ type: 'connected', payload: { features } }); return }
+        sent.push({ type, payload })
+        const reply = answer(type, payload, line)
+        if (reply === 'broken') line.breaks()
+        else if (reply !== 'silent') push({ type: `${type}_result`, payload: { requestId, ...reply } })
+      },
+    }) as unknown as ClientSocket
+  }
+  const core = createCoreDoor(() => openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', connect))
+  const types = () => sent.map(({ type }) => type)
+  return { core, sent, lines, types, state }
+}
+
+const AGENT = 'agent-1'
+const ROW = { agentId: AGENT, sessionId: 'session-1', engine: 'claude', registeredAt: Date.UTC(2026, 11, 18) } as AgentView
+const INSPECT = { type: 'agent_close', payload: { agentId: AGENT, sessionId: 'session-1', createdAt: '2026-12-18T00:00:00.000Z', mode: 'inspect' } }
+const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
+
+/** Every test below: each line is closed by the door, and no timer is left. */
+function nothingLeft() {
+  const made: ReturnType<typeof daemon>[] = []
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(async () => {
+    await tick()
+    expect(vi.getTimerCount()).toBe(0)
+    for (const { lines } of made.splice(0)) expect(lines.filter((line) => !line.ended)).toEqual([])
+  })
+  return (...given: Parameters<typeof daemon>) => {
+    const one = daemon(...given)
+    made.push(one)
+    return one
+  }
+}
+
+describe('a look at an agent', () => {
+  const daemon = nothingLeft()
+
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ['idle', { activity: 'idle', backgroundCommands: 2 }, { state: 'idle', dialog: null, commands: 2 }],
+    ['idle, its commands not known', { activity: 'idle', backgroundCommands: null }, { state: 'idle', dialog: null, commands: 0 }],
+    ['working', { activity: 'working' }, { state: 'working', dialog: null, commands: 0 }],
+    ['at a dialog', { activity: 'needs_input', dialog: 'account' }, { state: 'asks', dialog: 'account', commands: 0 }],
+    ['at a question', { activity: 'needs_input' }, { state: 'asks', dialog: null, commands: 0 }],
+    ['with unsent text', { activity: 'draft' }, { state: 'draft', dialog: null, commands: 0 }],
+    ['not readable', { activity: 'unknown' }, { state: 'unknown', dialog: null, commands: 0 }],
+    ['in a state this one has no word for', { activity: 'dreaming' }, { state: 'unknown', dialog: null, commands: 0 }],
+    ['another by now', { error: 'AGENT_CHANGED' }, { state: 'unknown', dialog: null, commands: 0 }],
+    ['closed by now', { closed: true }, { state: 'unknown', dialog: null, commands: 0 }],
+  ])('%s', async (_, reply, look) => {
+    const { core, sent } = daemon(() => reply)
+    expect(await core.look(ROW)).toEqual(look)
+    expect(sent).toEqual([INSPECT])
+  })
+
+  it('rejects when the line breaks', async () => {
+    await expect(daemon(() => 'broken').core.look(ROW)).rejects.toMatchObject({ code: 'DISCONNECTED' })
+  })
+})
+
+describe('an agent followed until it no longer works', () => {
+  const daemon = nothingLeft()
+  /** A daemon whose agent does what `doing.now` says. */
+  function working(activity = 'working', watched: Answer = { ok: true }) {
+    const doing = { now: activity }
+    const made = daemon((type) => type === 'agents_watch' ? watched : { activity: doing.now })
+    const looks = () => made.types().filter((type) => type === 'agent_close').length
+    return { ...made, doing, looks }
+  }
+  const never = () => new AbortController().signal
+
+  it('is the first look when it does not work then', async () => {
+    const { core, sent } = working('draft')
+    expect(await core.settled(ROW, never())).toMatchObject({ state: 'draft' })
+    expect(sent).toEqual([{ type: 'agents_watch', payload: { agentIds: [AGENT] } }, INSPECT])
+  })
+
+  it('looks again at each change the daemon pushes', async () => {
+    const { core, lines, doing } = working()
+    const settled = core.settled(ROW, never())
+    await tick()
+    lines[0].push('agent_activity')
+    await tick()
+    doing.now = 'needs_input'
+    lines[0].push('commander_question')
+    expect(await settled).toMatchObject({ state: 'asks' })
+  })
+
+  it('hears a change pushed during a look', async () => {
+    const doing = { now: 'working' }
+    const { core } = daemon((type, _, line) => {
+      if (type === 'agents_watch') return { ok: true }
+      const { now } = doing
+      if (now === 'working') { doing.now = 'idle'; line.push('turn_ended') }
+      return { activity: now }
+    })
+    expect(await core.settled(ROW, never())).toMatchObject({ state: 'idle' })
+  })
+
+  // The pane draws its spinner for as long as the person's own Stop hooks run, and its going is pushed by nothing.
+  it('looks a few times more when the pane still draws the work that ended, and then not at all', async () => {
+    const { core, lines, doing, looks } = working()
+    const settled = core.settled(ROW, never())
+    await tick(60 * 60_000)
+    const before = looks()
+    expect(before).toBeLessThanOrEqual(4)
+    await tick(60 * 60_000)
+    expect(looks()).toBe(before)
+    lines[0].push('turn_ended')
+    await tick()
+    expect(looks()).toBe(before + 1)
+    doing.now = 'idle'
+    await tick(1_000)
+    expect(await settled).toMatchObject({ state: 'idle' })
+  })
+
+  it('does not look for a change of another agent', async () => {
+    const { core, lines, looks } = working()
+    const off = new AbortController()
+    const settled = expect(core.settled(ROW, off.signal)).rejects.toThrow()
+    await tick(60 * 60_000)
+    const before = looks()
+    lines[0].push('turn_ended', 'agent-2')
+    await tick(60 * 60_000)
+    expect(looks()).toBe(before)
+    off.abort()
+    await settled
+  })
+
+  it.each<[string, Answer]>([['it waits for a change', { ok: true }], ['the daemon has not answered the watch', 'silent']])(
+    'ends at once when it is called off while %s', async (_, watched) => {
+    const off = new AbortController(), reason = new Error('called off')
+    const ended = expect(working('working', watched).core.settled(ROW, off.signal)).rejects.toBe(reason)
+    await tick(10)
+    off.abort(reason)
+    await ended
+  })
+
+  it('closes a line that opened after it was called off', async () => {
+    const close = vi.fn()
+    let opened!: (line: Daemon) => void
+    const core = createCoreDoor(() => new Promise<Daemon>((resolve) => { opened = resolve }))
+    const off = new AbortController()
+    const ended = expect(core.settled(ROW, off.signal)).rejects.toThrow()
+    off.abort()
+    await ended
+    opened({ machineId: 'm1', request: async () => ({}), close })
+    await tick()
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+
+  it('opens nothing when it is called off already', async () => {
+    const { core, lines } = working()
+    await expect(core.settled(ROW, AbortSignal.abort())).rejects.toThrow()
+    expect(lines).toEqual([])
+  })
+
+  it.each<[string, (made: ReturnType<typeof working>) => void, Answer, string]>([
+    ['the line breaks while it waits', (made) => { made.lines[0].breaks() }, { ok: true }, 'DISCONNECTED'],
+    ['the daemon follows it for nobody', () => {}, { error: 'TOO_MANY' }, 'WATCH_REFUSED'],
+  ])('rejects when %s', async (_, then, watched, code) => {
+    const made = working('working', watched)
+    const ended = expect(made.core.settled(ROW, never())).rejects.toMatchObject({ code })
+    await tick()
+    then(made)
+    await ended
+  })
+
+  it(`follows ${WATCHES} at once, and one more waits its turn`, async () => {
+    const { core, lines, doing } = working()
+    const offs = Array.from({ length: WATCHES + 3 }, () => new AbortController())
+    const all = offs.map((off) => core.settled(ROW, off.signal).then(({ state }) => state, () => 'off'))
+    await tick()
+    expect(lines).toHaveLength(WATCHES)
+    // The first in line is called off as a place comes free: the place goes to the next.
+    offs[0].abort()
+    offs[WATCHES].abort()
+    await tick()
+    expect(lines).toHaveLength(WATCHES + 1)
+    // One called off as its place is given gives it on.
+    offs[WATCHES + 1].abort()
+    await tick()
+    expect(lines).toHaveLength(WATCHES + 2)
+    doing.now = 'idle'
+    for (const line of lines) line.push('turn_ended')
+    expect((await Promise.all(all)).filter((state) => state === 'off')).toHaveLength(3)
+    expect(await core.settled(ROW, never())).toMatchObject({ state: 'idle' })
+  })
+})
+
+describe("Claude Code's limit menu, closed", () => {
+  const daemon = nothingLeft()
+
+  it.each<[Record<string, unknown>, boolean]>([
+    [{ ok: true }, true], [{ error: 'STALE_QUESTION', detail: 'x' }, false], [{ error: 'ANSWER_BUSY' }, false], [{}, false],
+  ])('answered %j', async (reply, closed) => {
+    const { core, sent } = daemon(() => reply)
+    expect(await core.closeLimitMenu(ROW)).toBe(closed)
+    expect(sent).toEqual([{ type: 'question_response', payload: { agentId: AGENT, answers: LIMIT_MENU_STOP } }])
+  })
+
+  it('asks nothing of a Codex, which has no such menu', async () => {
+    const { core, lines } = daemon(() => ({ ok: true }))
+    expect(await core.closeLimitMenu({ ...ROW, engine: 'codex' })).toBe(false)
+    expect(lines).toEqual([])
+  })
+
+  // The core refuses an answer under an id that isn't the question's, and a tool isn't told that id.
+  it.each<[string, string, string[], string | null]>([
+    ['the menu', 'What do you want to do?', ['Stop and wait for limit to reset', 'Wait here, then continue automatically at 3:50pm', 'Upgrade your plan'], '1'],
+    ['another question', 'Which cache should the session store use?', ['Redis', 'None'], null],
+  ])("is typed by the core's own answer into %s", async (_, question, options, typed) => {
+    const view: PaneView = { kind: 'question', question, multi: false, typeRow: null, rows: options.map((label, at) => ({ number: String(at + 1), label, checked: false })) }
+    const applied: string[] = []
+    const answers = new AskQuestionController({
+      getSession: () => ROW as never, capture: async () => '', readQuestion: async () => applied.length ? null : view, wait: async () => {},
+      sendKey: async () => true, sendText: async () => true, acquireControl: () => () => {},
+      questionControlFor: () => ({ apply: async (step) => { applied.push(step.kind === 'select' ? step.row.number : step.kind); return true } }),
+    })
+    let answered!: (reply: Record<string, unknown>) => void
+    const request = vi.fn<Daemon['request']>((_type, payload) => new Promise((resolve) => {
+      answered = resolve
+      void answers.answer(payload!).then((result) => answered({ ...result }))
+    }))
+    const close = vi.fn()
+    expect(await createCoreDoor(async () => ({ machineId: 'm1', request, close })).closeLimitMenu(ROW)).toBe(typed !== null)
+    expect(applied).toEqual(typed === null ? [] : [typed])
+    expect(request.mock.calls[0][1]).toMatchObject({ requestId: '' })
+    expect(close).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a restart into another home', () => {
+  const daemon = nothingLeft()
+  const ask = { row: ROW, sessionId: 'session-1', home: '/fixture/b', bytes: 120, commandsMayEnd: false, creationId: 'creation-0000001' }
+  const CREATED = { state: 'created', agent: { id: AGENT, sessionId: 'session-1' }, resumed: true }
+  const notIdle = (reason: string) => ({ state: 'failed', failure: { code: 'SESSION_NOT_IDLE', reason } })
+
+  it('names the conversation as it was copied', async () => {
+    const { core, sent } = daemon(() => CREATED)
+    expect(await core.restart(ask)).toEqual({ ran: 'new', sessionId: 'session-1' })
+    await core.restart({ ...ask, home: null, commandsMayEnd: true })
+    const payload = { agentId: AGENT, home: '/fixture/b', sessionId: 'session-1', transcriptBytes: 120, creationId: 'creation-0000001' }
+    expect(sent).toEqual([{ type: 'agent_restart', payload }, { type: 'agent_restart', payload: { ...payload, home: null, endBackground: true } }])
+  })
+
+  // An older daemon would restart the agent in the home it has, and say that it did.
+  it.each([[['dial-watch']], [undefined]])('is sent to no daemon that does not name it (%j)', async (features) => {
+    const { core, sent } = daemon(() => CREATED, features ?? null)
+    expect(await core.restart(ask)).toEqual({ refused: 'unsupported' })
+    expect(sent).toEqual([])
+  })
+
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ['in another conversation', { state: 'created', agent: { sessionId: 'session-2' } }, { ran: 'new', sessionId: 'session-2' }],
+    ['in none yet', { state: 'created', agent: { sessionId: '' } }, { ran: 'new', sessionId: null }],
+    ['and it was closed since', { state: 'unavailable', createdAgentId: AGENT }, { ran: 'none' }],
+    ['back in the old home', { state: 'failed', failure: { code: 'RESTART_FAILED', reason: 'old_home' } }, { ran: 'old', sessionId: 'session-1' }],
+    ['in neither', { state: 'unconfirmed', reason: 'none' }, { ran: 'none' }],
+    ['refused: it works', notIdle('working'), { refused: 'working' }],
+    ['refused: it asks', notIdle('needs_input'), { refused: 'asks' }],
+    ['refused: unsent text', notIdle('draft'), { refused: 'draft' }],
+    ['refused: background commands', notIdle('background'), { refused: 'commands' }],
+    ['refused: it was used meanwhile', notIdle('used'), { refused: 'changed' }],
+    ['refused: it could not be read', notIdle('unknown'), { refused: 'changed' }],
+    ['refused: for a reason with no name here', notIdle('asleep'), { refused: 'other' }],
+    ['refused: the conversation went on', { state: 'failed', failure: { code: 'AGENT_CHANGED' } }, { refused: 'changed' }],
+    ['refused: the copy is not there', { state: 'failed', failure: { code: 'CONVERSATION_NOT_COPIED' } }, { refused: 'changed' }],
+    ['refused: no such home', { error: 'INVALID_HOME' }, { refused: 'other' }],
+    ['refused: not this agent', { state: 'failed', failure: { code: 'HOME_UNSUPPORTED' } }, { refused: 'other' }],
+    ['refused: with a code unknown here', { state: 'failed', failure: { code: 'constructor' } }, { refused: 'other' }],
+    ['called off before', { state: 'cancelled' }, { refused: 'other' }],
+  ])('ends %s', async (_, reply, end) => {
+    const { core, types } = daemon(() => reply)
+    expect(await core.restart(ask)).toEqual(end)
+    expect(types()).toEqual(['agent_restart'])
+  })
+
+  it.each<[string, Answer]>([['the line broke', 'broken'], ['no answer came', 'silent'], ['the core failed as it answered', { error: 'INTERNAL' }]])(
+    'finds its end by its creationId when %s, and restarts nothing twice', async (_, first) => {
+    let asked = 0
+    const { core, sent, types } = daemon((type) => type === 'agent_restart' ? first : ++asked < 3 ? { state: 'pending' } : CREATED)
+    const restarted = core.restart(ask)
+    await tick(RESTART_MS + 10_000)
+    expect(await restarted).toEqual({ ran: 'new', sessionId: 'session-1' })
+    expect(types()).toEqual(['agent_restart', ...Array(3).fill('agent_create_status')])
+    expect(sent[1].payload).toEqual({ creationId: 'creation-0000001' })
+  })
+
+  it('asks a daemon that comes back', async () => {
+    const made = daemon((type) => type === 'agent_restart' ? 'broken' : { state: 'unconfirmed', reason: 'none' })
+    const restarted = made.core.restart(ask)
+    made.state.down = true
+    await tick(5_000)
+    expect(made.types()).toEqual(['agent_restart'])
+    made.state.down = false
+    await tick(10_000)
+    expect(await restarted).toEqual({ ran: 'none' })
+  })
+
+  it('is refused when the daemon never had it', async () => {
+    const { core } = daemon((type) => type === 'agent_restart' ? 'broken' : { state: 'missing' })
+    expect(await settledIn(core.restart(ask))).toEqual({ refused: 'other' })
+  })
+
+  // Refused would say that nothing was closed.
+  it.each<[string, Answer, Answer]>([
+    ['the daemon does not know', { state: 'unconfirmed' }, 'silent'],
+    ['it is under way for good', 'broken', { state: 'pending' }],
+    ['the receipt cannot be read', 'broken', { error: 'CREATION_STORAGE_FAILED' }],
+    ['it answers with a state unknown here', { state: 'perhaps' }, 'silent'],
+    ['nothing answers', 'broken', 'broken'],
+  ])('rejects when %s', async (_, first, then) => {
+    const { core, types } = daemon((type) => type === 'agent_restart' ? first : then)
+    const ended = expect(core.restart(ask)).rejects.toMatchObject({ code: 'RESTART_UNCONFIRMED' })
+    await tick(30 * 60_000)
+    await ended
+    expect(types().filter((type) => type === 'agent_restart')).toHaveLength(1)
+  })
+})
+
+/** [work]'s end, with the time it takes gone by. */
+async function settledIn<T>(work: Promise<T>): Promise<T> { await tick(10_000); return work }
+
+describe('words for an agent', () => {
+  const daemon = nothingLeft()
+  const INPUT = 'program:00000000-0000-4000-8000-000000000001'
+
+  it.each<[string, Answer, string]>([
+    ['its turn began', { state: 'taken', takenAt: 1 }, 'taken'],
+    ['it was gone', { state: 'rejected', reason: 'agent_gone' }, 'rejected'],
+    ['Enter was held back, so they may be in its box', { state: 'rejected', reason: 'enter_withheld' }, 'unsure'],
+    ['the paste failed partway', { state: 'rejected', reason: 'paste_failed' }, 'unsure'],
+    ['its turn was not seen', { state: 'unknown', reason: 'x' }, 'unsure'],
+    ['no turn began in time', { state: 'timeout', written: true }, 'unsure'],
+    ['a word unknown here', { state: 'perhaps' }, 'unsure'],
+    ['the daemon takes no such input', { error: 'UNSUPPORTED' }, 'rejected'],
+    ['the daemon failed', { error: 'INTERNAL' }, 'unsure'],
+    ['the line broke', 'broken', 'unsure'],
+    ['no answer came', 'silent', 'unsure'],
+  ])('%s', async (_, reply, end) => {
+    const { core, sent } = daemon(() => reply)
+    const said = core.say(AGENT, 'Go on.', INPUT)
+    await tick(10 * 60_000)
+    expect(await said).toBe(end)
+    expect(sent).toEqual([{ type: 'input_ack', payload: expect.objectContaining({ agentId: AGENT, text: 'Go on.', inputId: INPUT }) }])
+  })
+
+  it('waits longer than the daemon may take to answer', async () => {
+    const { core, sent } = daemon(() => 'silent')
+    let ended = false
+    const said = core.say(AGENT, 'Go on.', INPUT).finally(() => { ended = true })
+    await tick()
+    const { ackMs, takenMs } = sent[0].payload as { ackMs: number; takenMs: number }
+    await tick(ackMs + takenMs)
+    expect(ended).toBe(false)
+    await tick(60_000)
+    expect(await said).toBe('unsure')
+  })
+
+  it('rejects when no line opens: nothing was sent', async () => {
+    const made = daemon(() => ({ state: 'taken' }))
+    made.state.down = true
+    await expect(made.core.say(AGENT, 'Go on.', INPUT)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE' })
+  })
+})
+
+describe('a message that waits for its engine', () => {
+  const daemon = nothingLeft()
+  const agents = [{ id: 'agent-2', waitingFor: 'engine' }, { id: AGENT, waitingFor: null }]
+
+  it.each<[string, boolean]>([[AGENT, false], ['agent-2', true], ['agent-3', false]])('%s: %s', async (id, queued) => {
+    const { core, sent } = daemon(() => ({ agents }))
+    expect(await core.queued(id)).toBe(queued)
+    expect(sent).toEqual([{ type: 'agents_list', payload: {} }])
+  })
+
+  it.each<[Record<string, unknown>, string]>([[{ error: 'UNSUPPORTED' }, 'UNSUPPORTED'], [{}, 'INVALID_REPLY']])('rejects at %j', async (reply, code) => {
+    await expect(daemon(() => reply).core.queued(AGENT)).rejects.toMatchObject({ code })
   })
 })

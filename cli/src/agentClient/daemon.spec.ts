@@ -336,3 +336,67 @@ describe('a line that follows pushed state events', () => {
     daemon.close()
   })
 })
+
+/** A daemon's end of one line: what was sent on it, and how to push a frame or break it. */
+function tool(connected: Record<string, unknown> = {}) {
+  const sent: Array<{ type: string; payload: Record<string, unknown> }> = []
+  const socket = new EventEmitter() as unknown as ClientSocket & EventEmitter
+  const push = (frame: unknown) => socket.emit('message', Buffer.from(JSON.stringify(frame)), false)
+  Object.assign(socket, {
+    send: (text: string) => {
+      const frame = JSON.parse(text)
+      sent.push(frame)
+      if (frame.type === 'machine_select') setImmediate(() => push({ type: 'connected', payload: connected }))
+      if (frame.type === 'agents_watch') setImmediate(() => push({ type: 'agents_watch_result', payload: { requestId: frame.payload.requestId, ok: true } }))
+    },
+    close: () => { setImmediate(() => socket.emit('close', 1000)) },
+  })
+  setImmediate(() => socket.emit('open'))
+  return { sent, push, socket, opened: openDaemon({ port: 1, dataDir: '/nowhere', machineId: 'm1' }, 'm1', () => socket) }
+}
+
+describe('what a daemon says it can do', () => {
+  it.each<[string, Record<string, unknown>, string[]]>([
+    ['the names it gave', { features: ['dial-watch', 'restart-home'] }, ['dial-watch', 'restart-home']],
+    ['none from one older than the list', {}, []],
+    ['only names', { features: ['restart-home', 7, null] }, ['restart-home']],
+    ['none from anything but a list', { features: 'restart-home' }, []],
+  ])('is %s', async (_, connected, features) => {
+    const daemon = await tool(connected).opened
+    expect(daemon.features).toEqual(features)
+    daemon.close()
+  })
+})
+
+// `question_response` is sent and answered under the question's own id, or under none, when its words alone name it.
+it.each(['q_1', ''])('sends a request under the id it names itself (%j), and hears the answer to it', async (requestId) => {
+  const { opened, sent, push } = tool()
+  const daemon = await opened
+  const answer = daemon.request('question_response', { agentId: 'a', requestId })
+  expect(sent.at(-1)).toEqual({ type: 'question_response', payload: { agentId: 'a', requestId } })
+  push({ type: 'question_response_result', payload: { requestId, ok: true } })
+  expect(await answer).toEqual({ requestId, ok: true })
+  daemon.close()
+})
+
+// Nothing more is pushed on a line that broke: who only waits for a push would wait for good.
+describe('a watch whose line ends', () => {
+  it('is told once when the daemon ends it', async () => {
+    const { opened, socket } = tool()
+    const lost = vi.fn()
+    await (await opened).watch!(['a'], () => {}, lost)
+    socket.emit('error', new Error('gone'))
+    socket.emit('close', 1006)
+    expect(lost).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: 'DAEMON_UNREACHABLE' }))
+  })
+
+  it('is told nothing when the caller closes it', async () => {
+    const { opened, socket } = tool()
+    const daemon = await opened, lost = vi.fn()
+    await daemon.watch!(['a'], () => {}, lost)
+    const closed = new Promise((done) => { socket.on('close', done) })
+    daemon.close()
+    await closed
+    expect(lost).not.toHaveBeenCalled()
+  })
+})
