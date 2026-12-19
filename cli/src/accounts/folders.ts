@@ -32,10 +32,11 @@ export interface FoldersDeps {
   dataDir: string
   /** What a session launches with: System default is the folder it names. */
   env(): Promise<NodeJS.ProcessEnv>
-  /** Injected, as the two below, so that a spec is in no real home, sees what starts and waits for no 30 s. */
+  /** Injected, as the three below, so that a spec is in no real home, sees what starts and waits for no 25 s. */
   home?: string
   start?: StartEngine
   logoutMs?: number
+  signOutMs?: number
 }
 
 export interface Folders {
@@ -45,14 +46,17 @@ export interface Folders {
   /** Rejects when the core can't be asked, or the store can't be written. */
   link(engine: AccountEngine, path: string): Promise<{ account: Account } | { error: 'INVALID_PATH' | 'NOT_FOUND' | 'TOO_MANY' }>
   /** [rows]: every agent of this computer, the stopped ones too. `agents`: the ids of those that use it. Rejects when the
-   *  store can't be written. A logout takes up to 30 s, and its turn and the sign-ins' end come on top. */
+   *  store can't be written. */
   remove(id: string, rows: readonly AgentView[]):
     Promise<{ ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }>
 }
 
 /** Of one engine, System default aside. */
 const ACCOUNTS_MAX = 32
-const LOGOUT_MS = 30_000
+const LOGOUT_MS = 20_000
+/** Of a whole sign-out: the sign-ins' end, the logout's turn, the logout and the look after it. The core waits 30 s for a
+ *  service's answer (core/serviceLinks.ts). */
+const SIGN_OUT_MS = 25_000
 /** Of a logout's output, which nobody reads. */
 const OUTPUT_MAX = 64 * 1024
 const ENGINES: readonly AccountEngine[] = ['claude', 'codex']
@@ -65,6 +69,7 @@ type Removed = Awaited<ReturnType<Folders['remove']>>
 
 export function createFolders({
   store, door, identities, dataDir, env, home = accountHome(), start = startEngine, logoutMs = LOGOUT_MS,
+  signOutMs = SIGN_OUT_MS,
 }: FoldersDeps): Folders {
   const log = (line: string): void => console.log(line)
   const making = new Map<string, Promise<Made>>(), removing = new Map<string, Promise<Removed>>()
@@ -152,6 +157,17 @@ export function createFolders({
     }
   }
 
+  /** [signOut], answered in its time. One that takes longer goes on by itself, and its account is on the list still, signed
+   *  out or not. */
+  async function signedOut(id: string, engine: AccountEngine): Promise<boolean> {
+    const over = new AbortController()
+    const late = delay(signOutMs, 'late' as const, { signal: over.signal }).catch(() => false)
+    const answer = await Promise.race([signOut(id, engine), late])
+    over.abort()
+    if (answer === 'late') log(`[accounts] ${engine} sign-out failed · not over in its time`)
+    return answer === true
+  }
+
   async function removeOne(id: string, rows: readonly AgentView[]): Promise<Removed> {
     await store.look()
     const account = find(id)
@@ -161,7 +177,7 @@ export function createFolders({
     const agents = rows.filter((_, i) => using[i]).map(({ agentId }) => agentId)
     if (agents.length) return { error: 'IN_USE', agents }
     await settingUp.get(id)
-    if (account.made && await isThere(account.home) && !await signOut(id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
+    if (account.made && await isThere(account.home) && !await signedOut(id, account.engine)) return { error: 'SIGN_OUT_FAILED' }
     await store.remove(id)
     // Its record of the setup is kept with the account, not with the folder.
     await rm(join(dataDir, 'accounts-setup', `${id}.json`), { force: true })

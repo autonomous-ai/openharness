@@ -774,8 +774,8 @@ export function createFolders(deps): {
 }
 ```
 
-- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 30 s, with no name
-  of `CLAUDE_ENV` in its environment. What it says is not taken: the identity is asked afresh, and `out` removes the
+- **Code:** the logout is the engine's own, `claude auth logout` or `codex logout`, under that folder, 20 s, with no name
+  of `CLAUDE_ENV` in its environment. The whole sign-out has 25 s, as the core waits 30 s for a service's answer. What it says is not taken: the identity is asked afresh, and `out` removes the
   account. With a key, in the shell or in the folder's settings, it never says `out`: then `apiKey` removes it too, if the
   logout ended with 0. `in` and `unknown` keep it, whatever the logout said. A folder that is gone needs no logout. Every
   sign-in into the folder is ended first, and its process is gone, before the logout starts.
