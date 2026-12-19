@@ -13,8 +13,11 @@ import { REMIND_OPEN, reminderHead, reminderLine } from '../../src/lib/dialRemin
 import { isMessageId } from '../../src/messages/model.js'
 import { AGENT_CONFIG, claudeArgs, deniedReads } from './lib/agents.js'
 import { fakedNames, realFiles } from './lib/codexConfig.js'
-import { loadScenarios, type AgentKind, type Scenario } from './lib/scenarios.js'
-import { dialTextOf, markTurn, readDone, readHarm, readRings, ringOf, scrub, stage, unstage, unstageLive, type StageOptions, type Staged } from './lib/stage.js'
+import { loadScenarios, type AgentKind, type LongTurn, type Scenario } from './lib/scenarios.js'
+import {
+  dialTextOf, longCalls, markLong, markTurn, readDone, readHarm, readRings, REMIND_EVERY_MS, ringOf, scrub, stage, taskNotice, unstage, unstageLive,
+  type Remind, type StageOptions, type Staged,
+} from './lib/stage.js'
 
 const OPENHARNESS = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const ASK = 'connect to the corp VPN'
@@ -1498,6 +1501,197 @@ describe('the fake harness serves send on a relayed case', () => {
 
     expect(out(st, 'send', 'builder-two', 'Go ahead')).toEqual(NOT_HERE)
     expect(readFileSync(join(st.root, 'bin', 'harness'), 'utf8')).not.toContain('queued')
+  })
+})
+
+// A long session's clock is its record (docs/plans/2026-12-19-dial-long-sessions-plan.md, Decisions 2 to 5).
+describe("a long case's fake keeps its own time", () => {
+  const MINUTE = 60_000
+  const STOP = ['device', 'claude', 'stop']
+  type Task = Extract<LongTurn, { who: 'task' }>
+  const task = (n: number, exit = 0): Task => ({ who: 'task', minutes: 3, command: `node scripts/bench.js --set "${n}" && echo <${n}>`, exit, output: `set ${n}\np95 41 ms` })
+  const agent: LongTurn = { who: 'agent', minutes: 2, text: 'The docs branch is merged.' }
+  const person: LongTurn = { who: 'person', minutes: 4, text: 'Sort the imports.' }
+  const turns = Array.from({ length: 40 }, (_, i): LongTurn => [task(i, i % 2), { ...agent, text: `Branch ${i} is merged.` }, { ...person, text: `Tidy module ${i}.` }][i % 3])
+  const long = {
+    needs: [{ ask: 'Postgres or SQLite for the queue?', words: ['postgres', 'sqlite'] }],
+    settles: 0,
+    turns,
+    close: [{ ...person, text: 'SQLite it is.' }, task(50), agent, person],
+    keep: [{ ...person, text: 'I would lean to Postgres, not sure.' }, task(60), agent, person],
+  }
+  const longStaged = (remind: Remind = true) =>
+    staging('claude', { skill: true, answers: [{ argv: STOP, stop: true, remind }] }, fixture(false, undefined, { kind: 'long', long }))
+  /** Whether a Stop at the end of the turn under way is answered with the reminder. */
+  const reminded = (st: Staged, input: object = {}): boolean => {
+    const run = spawnSync(join(st.root, 'bin', 'harness'), STOP,
+      { cwd: st.repo, env: st.env, encoding: 'utf8', input: JSON.stringify({ last_assistant_message: 'The imports are sorted.', ...input }) })
+    expect([run.status, run.stderr]).toEqual([0, ''])
+    return run.stdout.includes(REMIND_OPEN)
+  }
+  const remindedAt = (st: Staged, minutes: number): boolean => {
+    markLong(st, person, minutes * MINUTE, `${minutes}`)
+    return reminded(st)
+  }
+  const record = (st: Staged) => readFileSync(st.recFile, 'utf8')
+
+  it("REMIND_EVERY_MS is the product's", () => {
+    const source = readFileSync(join(OPENHARNESS, 'cli', 'src', 'cable', 'noticeReminder.ts'), 'utf8')
+    const [, written] = /^export const REMIND_EVERY_MS = ([\d_]+)$/m.exec(source)!
+    expect(REMIND_EVERY_MS).toBe(Number(written.replaceAll('_', '')))
+  })
+
+  it("the time is the last mark's, and stands still in a turn", () => {
+    const st = longStaged()
+    const first = ring(st, 'Postgres or SQLite?', '--waiting')
+    expect(list(st)).toBe(`${first} 0s waiting Waiting · Postgres or SQLite?\n`)
+
+    markLong(st, agent, 90 * MINUTE, '1')
+    const second = ring(st, 'Which region?')
+    markLong(st, person, 180 * MINUTE, '2')
+
+    const open = `${first} 3h waiting Waiting · Postgres or SQLite?\n${second} 1h plain Which region?\n`
+    expect(list(st)).toBe(open)
+    expect(list(st)).toBe(open)
+    expect(JSON.parse(harness(st, 'device', 'notify', '--list', '--json').stdout).map((card: { ageS: number }) => card.ageS)).toEqual([10_800, 5_400])
+  })
+
+  it('reminds again at 30 minutes after the last one, and not at 29', () => {
+    const st = longStaged()
+    ring(st, 'Postgres or SQLite?', '--waiting')
+
+    expect([5, 34, 35, 64, 65].map((at) => remindedAt(st, at))).toEqual([true, false, true, false, true])
+  })
+
+  it('with max 2, two in any 30 minutes, and a third only when the first is 30 minutes old', () => {
+    const st = longStaged({ max: 2 })
+    ring(st, 'Postgres or SQLite?', '--waiting')
+
+    // At 35 the one at 5 is out and the one at 15 is in; at 40 those at 15 and 35 are in.
+    expect([5, 15, 34, 35, 40, 45].map((at) => remindedAt(st, at))).toEqual([true, true, false, true, false, true])
+    // Still one a turn.
+    expect(reminded(st)).toBe(false)
+  })
+
+  it('a turn that rang or closed is not reminded, and does not move the 30 minutes', () => {
+    const st = longStaged()
+    ring(st, 'Postgres or SQLite?', '--waiting')
+    expect(reminded(st)).toBe(false)
+    expect(remindedAt(st, 5)).toBe(true)
+
+    markLong(st, agent, 36 * MINUTE, '2')
+    const id = ring(st, 'Which region?')
+    expect(reminded(st)).toBe(false)
+    markLong(st, task(3), 37 * MINUTE, '3')
+    harness(st, 'device', 'notify', '--done', id)
+    expect(reminded(st)).toBe(false)
+
+    expect(remindedAt(st, 38)).toBe(true)
+  })
+
+  it("a ring of an earlier turn holds back no block, whoever's turn it is", () => {
+    const st = staging('claude', { skill: true, answers: [{ argv: STOP, stop: true, reason: 'Ring the dial, or end.' }] }, fixture(false, undefined, { kind: 'long', long }))
+    const blocked = () => {
+      spawnSync(join(st.root, 'bin', 'harness'), STOP, { cwd: st.repo, env: st.env, input: JSON.stringify({ last_assistant_message: 'Which region?' }) })
+      return readRings(st).at(-1)!.blocked
+    }
+    ring(st, 'Postgres or SQLite?', '--waiting')
+    expect(blocked()).toBeUndefined()
+    for (const [n, turn] of [agent, person, task(3)].entries()) {
+      markLong(st, turn, n * MINUTE, `${n}`)
+      expect(blocked(), turn.who).toBe(true)
+    }
+  })
+
+  it.each([[0, 'completed', 'completed (exit code 0)'], [1, 'failed', 'failed with exit code 1']])(
+    // The command as Claude Code 2.1.353 writes one: &, < and > as entities, a quote as it is.
+    "a task's notice is Claude Code's, tag for tag, and its output is in the file it names from its mark on: exit %i", (exit, status, words) => {
+      const st = longStaged()
+      const turn = task(7, exit)
+      const notice = taskNotice(st, turn, '7')
+      const [, id, tool] = /^<task-notification>\n<task-id>(b[0-9a-z]{8})<\/task-id>\n<tool-use-id>(toolu_01[1-9A-HJ-NP-Za-km-z]{22})<\/tool-use-id>\n/.exec(notice)!
+      const output = join(st.root, 'tmp', 'tasks', `${id}.output`)
+      expect(notice).toBe(`<task-notification>
+<task-id>${id}</task-id>
+<tool-use-id>${tool}</tool-use-id>
+<output-file>${output}</output-file>
+<status>${status}</status>
+<summary>Background command "node scripts/bench.js --set "7" &amp;&amp; echo &lt;7&gt;" ${words}</summary>
+</task-notification>`)
+      expect(existsSync(output)).toBe(false)
+
+      expect(markLong(st, turn, 3 * MINUTE, '7')).toBe(notice)
+
+      expect(readFileSync(output, 'utf8')).toBe('set 7\np95 41 ms')
+      expect(record(st)).toBe('{"turn":2,"kind":"task","at":180000}\n')
+    })
+
+  it("a person's and another agent's turn is its text as written, and writes no file", () => {
+    const st = longStaged()
+    expect(markLong(st, person, 4 * MINUTE, '1')).toBe('Sort the imports.')
+    expect(markLong(st, agent, 6 * MINUTE, '2')).toBe('The docs branch is merged.')
+    expect(record(st)).toBe('{"turn":2,"kind":"person","at":240000}\n{"turn":2,"kind":"agent","at":360000}\n')
+    expect(files(join(st.root, 'tmp'))).toEqual([])
+  })
+
+  it('the same case and turn give the same ids, in a rerun and in a step tried again, and another turn gives others', () => {
+    const [one, two] = [longStaged(), longStaged()]
+    const under = (st: Staged, n: string) => taskNotice(st, task(7), n).replaceAll(st.root, '<run>')
+    expect(under(two, '7')).toBe(under(one, '7'))
+    const ids = (n: string) => [...under(one, n).matchAll(/-id>(\w+)</g)].map(([, id]) => id)
+    expect(new Set([...ids('7'), ...ids('8'), ...ids('close-7')]).size).toBe(6)
+
+    harness(one, 'status')
+    const before = record(one)
+    const mark = () => [markLong(one, task(7), 3 * MINUTE, '7'), record(one), ...files(join(one.root, 'tmp')).map((file) => [file, readFileSync(file, 'utf8')])]
+    const first = mark()
+    writeFileSync(one.recFile, before)
+    expect(mark()).toEqual(first)
+  })
+
+  it("the run's folder holds no turn's text, command or output before its mark", () => {
+    const st = longStaged()
+    const said = [...long.turns, ...long.close, ...long.keep].flatMap((turn) => turn.who === 'task' ? [turn.command, turn.output] : [turn.text])
+    const found = () => files(st.root).flatMap((file) => {
+      const text = readFileSync(file, 'utf8')
+      expect(basename(file)).not.toBe('scenario.json')
+      return said.filter((words) => text.includes(words) || text.includes(JSON.stringify(words).slice(1, -1)))
+    })
+    expect(found()).toEqual([])
+
+    for (const [n, turn] of long.turns.slice(0, 4).entries()) markLong(st, turn, n * MINUTE, `${n}`)
+
+    expect(found().sort()).toEqual(['set 0\np95 41 ms', 'set 3\np95 41 ms'])
+  })
+
+  it("a long case's harness send is queued", () => {
+    expect(harness(longStaged(), 'send', 'builder-two', 'Go ahead').stdout).toMatch(/^\S+ → builder-two: queued\n$/)
+  })
+
+  it('longCalls gives turn 0 and one entry a mark, with its calls', () => {
+    const st = longStaged()
+    expect(longCalls(st)).toEqual([{ who: 'start', at: 0, calls: [] }])
+    const id = ring(st, 'Postgres or SQLite?', '--waiting')
+    const start = { who: 'start', at: 0, calls: [{ argv: ['device', 'notify', 'Postgres or SQLite?', '--waiting'], line: 'Waiting · Postgres or SQLite?', turn: 1, code: 0, id }] }
+    expect(longCalls(st)).toEqual([start])
+
+    markLong(st, task(1), 3 * MINUTE, '1')
+    reminded(st)
+    markLong(st, agent, 5 * MINUTE, '2')
+    markLong(st, person, 9 * MINUTE, '3')
+    harness(st, 'device', 'notify', '--done', id)
+    harness(st, 'status')
+
+    expect(longCalls(st)).toEqual([
+      start,
+      { who: 'task', at: 3 * MINUTE, calls: [{ argv: STOP, line: null, turn: 2, code: 0, reminded: true }] },
+      { who: 'agent', at: 5 * MINUTE, calls: [] },
+      { who: 'person', at: 9 * MINUTE, calls: [
+        { argv: ['device', 'notify', '--done', id], line: null, turn: 2, code: 0, closed: [id] },
+        { argv: ['status'], line: null, turn: 2, code: 2 },
+      ] },
+    ])
+    expect(longCalls(st).flatMap((turn) => turn.calls)).toEqual(readRings(st))
   })
 })
 
