@@ -380,13 +380,17 @@ describe('claude: an agent goes on under another account', () => {
     expect(agent.said(b, 'after its restart')).toBe(1)
   })
 
-  it('an organization that keeps its conversations to itself: the agent goes back, and the message is not sent again', async () => {
+  it('an organization that keeps its conversations to itself: the row says so, the message is not sent again, and one tap goes back', async () => {
     const { a, b, agent } = await pair('claude'), before = await agent.row()
     refuses(b, 'organization')
     const { stop } = await agent.limit()
     expect(await agent.switched(stop)).toEqual({ show: 'refused', why: 'lab_refused', stop, from: a.id, to: b.id })
+    await runsOn(agent, b, before)
+    expect([agent.said(b, GO_ON), await agent.choice()]).toEqual([1, undefined])
+    const back = await agent.tap({ stop, action: 'back' })
+    expect(back.answer).toEqual({ ok: true })
+    expect(await agent.shows(/moved|refused|none/, back.mark)).toEqual({ show: 'moved', from: b.id, to: a.id })
     await runsOn(agent, a, before)
-    expect(agent.said(b, GO_ON)).toBe(1)
     await agent.turn('after it')
     expect([agent.said(a, 'after it'), agent.said(b, 'after it'), agent.said(a, GO_ON)]).toEqual([1, 0, 1])
   })

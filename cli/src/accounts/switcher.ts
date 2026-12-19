@@ -563,19 +563,12 @@ export function createSwitcher(deps: SwitchDeps): {
         log(`[accounts] agent not looked at · ${errorKind(error)}`)
         return null
       })
-      // The core restarts no agent that stands at a question, so it stays there until the person answers it.
-      if (after?.dialog === ACCOUNT_SCREEN) return refused(job, 'lab_refused')
-      if (isOrganizations(await tailOf(row.transcriptPath!))) return labRefused(job, way, row.transcriptPath!)
+      // It stays there, and its row offers the way back: the core restarts no agent that stands at a question.
+      if (after?.dialog === ACCOUNT_SCREEN || isOrganizations(await tailOf(row.transcriptPath!))) return refused(job, 'lab_refused')
     }
     const there = await rowOf(agentId)
     if (there && there.sessionId !== row.sessionId) return strayed(job, there, way, row.transcriptPath!)
     return said === 'taken' ? moved : unsure
-  }
-
-  /** The lab doesn't take the conversation from this account. Where the agent can't be sent back, the row says the same. */
-  async function labRefused(job: Job, way: Way, path: string): Promise<Over> {
-    const { on, gone } = await sendBack(job, job.row, way, path)
-    return on || gone ? refused(job, on ? 'lab_refused' : 'stopped') : unknown(job)
   }
 
   /** Of an agent that was switched, its first turn ended in an error, as it [was] shown then. Claude Code names the one that

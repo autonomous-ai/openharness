@@ -1031,6 +1031,10 @@ export function createChoices(deps: ChoiceDeps): {
     An answered question wakes a switch that waits too, as it may start no turn.
   - **The service starts again, or the core does:** `switcher.resume`, with the agents there are then. Until the core has
     found an agent again it has it as stopped, so its switch waits for the word that it runs (`back`).
+  - **A refusal of the lab's:** the agent stays on the new account and the row offers the way back, for Claude Code and
+    Codex, at a screen, at the message or at the first turn. An engine that comes back in another conversation stays there
+    too, as the core restarts no agent in a conversation that its row is not in: `unsure`, and nothing is told to go on.
+  - **A choice** is for one conversation: it goes once its agent is in another one.
   - **The limit menu:** the core keeps its question for about 3 s after it was closed. The door waits for that.
   - **`accounts_remove`** answers `IN_USE` for an account that an agent is on its way to. An account that is being taken
     off, or was signed out while the conversation was copied, is none to go to: who is signed in there is asked again

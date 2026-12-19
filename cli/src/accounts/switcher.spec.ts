@@ -1143,14 +1143,13 @@ describe('the message', () => {
     expect(store.handled(later)).toBe(true)
   })
 
-  it('an organization that keeps its conversations to itself refuses the message: back to the old account, and none is sent again', async () => {
+  it('an organization that keeps its conversations to itself refuses the message: the row says so there, and none is sent again', async () => {
     await start('b')
-    const before = agent()
+    agent()
     saying = [async () => { write(`${asked(MESSAGE, now)}${notAllowed(now + 1)}`); return 'unsure' }]
     expect(await switched()).toBe('server_refused')
-    expect([said.length, restarts.length]).toEqual([1, 2])
-    expect(rowOf().transcriptPath).toBe(before.transcriptPath)
-    expect(readFileSync(before.transcriptPath!, 'utf8')).toContain(MESSAGE)
+    expect([said.length, restarts.length]).toEqual([1, 1])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: STOP, from: id('default'), to: id('b') })
   })
 
