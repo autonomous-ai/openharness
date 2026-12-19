@@ -56,6 +56,9 @@ export interface AccountStore {
   /** Looks at the folders: which are linked, which are there, which are one. At the start, for a list, before a choice and
    *  a switch. Until then they are as the last look found them. */
   look(): Promise<void>
+  /** Throws while the accounts can't be read. The answers below are of none then, which no other computer is to take for
+   *  an account that is signed out here. */
+  requireRead(): void
   /** System default first, then linked folders in order, without the removed. One that is gone still lists. */
   list(engine: AccountEngine): Account[]
   /** System default when none is picked, or the one that is has gone. */
@@ -201,6 +204,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
   }
 
   return {
+    requireRead: () => { accounts.read() },
     look: () => change(accounts, async (draft) => { for (const engine of ENGINES) await look(draft, engine) }),
     list: (engine) => {
       const from = accounts.kept()

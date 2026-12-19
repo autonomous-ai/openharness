@@ -65,7 +65,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
   })
   const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, home })
-  const exchange = createExchange({ store, machines, linked, open, signedIn: async () => ENGINES.flatMap(signedIn), now })
+  const exchange = createExchange({
+    store, machines, linked, open, now, signedIn: async () => { store.requireRead(); return ENGINES.flatMap(signedIn) },
+  })
   const seen = new Map<string, Seen>()
 
   /** Whose [account]'s folder is now. One not read yet, or that can't be, is whose it was. Null: nobody's. */
