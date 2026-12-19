@@ -521,7 +521,8 @@ describe('a link, or a file, at a dated folder\'s place in the other account', (
     linkFolder(join(root, 'elsewhere'), join(into, 'sessions/2027'))
     expect(await copied()).toMatchObject({ ok: true })
     expect(tree(join(root, 'elsewhere'))).toEqual({ '1.txt': 'theirs' })
-    expect(Object.keys(tree(into)).sort()).toEqual([at(PARENT, 'sessions/2025/01/30'), at(ID)])
+    // The link's own file shows through it.
+    expect(Object.keys(tree(into)).sort()).toEqual([at(PARENT, 'sessions/2025/01/30'), at(ID), 'sessions/2027/1.txt'])
     expect(logged[0]).toBe('[accounts] codex session · subagents left out: no folder there 1')
   })
 })

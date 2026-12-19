@@ -11,6 +11,7 @@
  * - The new transcript, without all that it begins in. Codex 0.178.0 refuses to resume that. With those there first, it would
  *   go on in one of them under the same id, and no later copy could take its place.
  */
+import type { Stats } from 'node:fs'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { pooled } from '../lib/github.js'
@@ -46,6 +47,8 @@ export function orNothing<T>(asked: Promise<T>): Promise<T | undefined> {
     return undefined
   })
 }
+
+export const whatIs = (path: string): Promise<Stats | undefined> => orNothing(answeredAt(path, () => lstat(path)))
 
 /** Copies a session. A transcript already there is replaced only when the conversation in it is the beginning of this one,
  *  else nothing is written (`other_copy`). So says the copy too when it changed until that one is whole, which takes seconds
@@ -109,7 +112,7 @@ async function look({ from, to, upTo = Infinity, kept }: SessionFile, isTalk?: S
   // A link's target can be anything, a login too.
   if (!source.isFile()) throw failure('NOT_A_FILE')
   const { size } = source, was = isTalk && await markOf(to)
-  const there = await orNothing(answeredAt(to, () => lstat(to)))
+  const there = await whatIs(to)
   if (!there) return { size, stays: false, was }
   // It can be a link itself.
   const at = await leadsTo(to)

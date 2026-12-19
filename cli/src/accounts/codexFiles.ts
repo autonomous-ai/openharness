@@ -10,9 +10,11 @@
  *
  * Nothing else of the folder can come with them, as its login is in there too. An id is never made into a path: a rollout is
  * found by its name in the two folders of them, links left out, and its first line has to say it is that conversation's.
+ * None is written through a link below those two in the other account either: it could lead anywhere, and Codex would not
+ * find the rollout there.
  */
 import { readdir, realpath } from 'node:fs/promises'
-import { basename, dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { createZstdDecompress } from 'node:zlib'
 import { launch } from '../engines/codex/launch.js'
@@ -21,7 +23,7 @@ import { firstRecordMeta } from '../engines/kit/sessionRecords.js'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { within } from '../lib/pathContainment.js'
 import { answered, answeredAt, close, leadsTo } from './answered.js'
-import { orNothing, type SessionFile, type SessionFiles } from './copy.js'
+import { orNothing, whatIs, type SessionFile, type SessionFiles } from './copy.js'
 import { linesFrom } from './files.js'
 
 const { folder: SESSIONS, suffix: PLAIN, id: ID } = launch.resumeRepair!.sessions
@@ -45,7 +47,7 @@ interface Rollout { folder: string; path: string; thread: string; id: string; pa
 interface Said { base?: { id: string; upTo: number }; startedBy: string | null; started: Set<string> }
 
 /** The files of [sessionId], from the account folder [home] into [into], which is there. Rejects for what is not that
- *  conversation's rollout, for one it begins in that is gone, with `OTHER_COPY` when the other account goes on in another
+ *  conversation's rollout, for one it begins in that is gone, where no folder can be there for one of these, with `OTHER_COPY` when the other account goes on in another
  *  rollout of it, or has one it begins in that can't be compared, and when a folder can't be read or doesn't answer. Nothing
  *  is written then. */
 export async function codexFiles(home: string, into: string, transcriptPath: string, sessionId: string): Promise<SessionFiles> {
@@ -55,6 +57,21 @@ export async function codexFiles(home: string, into: string, transcriptPath: str
   await realOf(into)
   const ours = rolloutsOf(home), theirs = rolloutsOf(into)
   const inBoth = async (rollout: Rollout, there = rollout): Promise<SessionFile> => ({ from: await placeOf(home, rollout), to: await placeOf(into, there) })
+  /** Looked at once each: the folders below the two that there are, by their path from the account's folder. */
+  const folders = new Map<string, Promise<boolean>>()
+  /** Whether [path] there, from the account's folder on, is a folder by no link, or can be made one. */
+  const canBe = (path: string): Promise<boolean> => {
+    if (FOLDERS.includes(path)) return Promise.resolve(true)
+    const known = folders.get(path) ?? (async () => {
+      if (!await canBe(dirname(path))) return false
+      const [folder, ...rest] = path.split(sep)
+      const there = await whatIs(join(await leadsTo(join(into, folder)), ...rest))
+      return !there || there.isDirectory()
+    })()
+    folders.set(path, known)
+    return known
+  }
+  const hasPlace = ({ folder, path }: Rollout): Promise<boolean> => canBe(dirname(join(folder, path)))
   const left = new Map<string, number>()
   const leave = (why: string, count = 1): void => { left.set(why, (left.get(why) ?? 0) + count) }
   const read = async (rollout: Rollout, upTo?: number): Promise<Said | undefined> => {
@@ -65,6 +82,7 @@ export async function codexFiles(home: string, into: string, transcriptPath: str
 
   // Codex goes on in the rollout of a conversation that it last had there, whichever this one is.
   if (isElsewhere(own, await theirs.ofThread(sessionId))) throw failure('OTHER_COPY')
+  if (!await hasPlace(own)) throw failure('NO_FOLDER_THERE')
   const transcript = await inBoth(own), others: SessionFile[] = []
   const begins = new Set([own.id]), named = new Set<string>()
   for (let rollout = own, upTo: number | undefined; ;) {
@@ -79,6 +97,7 @@ export async function codexFiles(home: string, into: string, transcriptPath: str
     // Either account can have archived its own. Compressed in one alone, the two can't be compared.
     const there = await theirs.byId(parent.id)
     if (there && there.packed !== parent.packed) throw failure('OTHER_COPY')
+    if (!await hasPlace(there ?? parent)) throw failure('NO_FOLDER_THERE')
     upTo = its.base.upTo
     // It counts the bytes of the lines, not of a compressed file: there, another than ours is another copy.
     // An earlier one of this conversation comes after it: alone there, it is the one Codex would go on in.
@@ -111,6 +130,7 @@ export async function codexFiles(home: string, into: string, transcriptPath: str
     threads.add(rollout.thread)
     for (const id of its.started) named.add(id)
     if (isElsewhere(rollout, await theirs.ofThread(rollout.thread))) leave('there already')
+    else if (!await hasPlace(rollout)) leave('no folder there')
     else others.push({ ...await inBoth(rollout), kept: true })
   }
   if (left.size) console.log(`[accounts] codex session · subagents left out: ${[...left].map(([why, count]) => `${why} ${count}`).join(', ')}`)

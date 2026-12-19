@@ -8,11 +8,10 @@
  * both accounts would write in one file; brought as what it leads to, it could be anything. The folders those are in may be
  * links: people keep them on another disk.
  */
-import type { Stats } from 'node:fs'
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { readdir, realpath } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { answered, answeredAt, leadsTo } from './answered.js'
-import { orNothing, type SessionFile, type SessionFiles } from './copy.js'
+import { orNothing, whatIs, type SessionFile, type SessionFiles } from './copy.js'
 import { readSettings } from './files.js'
 
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -95,7 +94,6 @@ async function doneTasks({ from, to }: SessionFile): Promise<string[]> {
     .filter((entry) => entry.isFile() && TASK.test(entry.name) && parseInt(entry.name, 10) <= removed && !open.has(entry.name)).map(({ name }) => join(to, name))
 }
 
-const whatIs = (path: string): Promise<Stats | undefined> => orNothing(answeredAt(path, () => lstat(path)))
 const realOf = (path: string): Promise<string> => answered(path, () => realpath(path))
 const notTheSession = (): Error => Object.assign(new Error('NOT_THE_SESSION'), { code: 'NOT_THE_SESSION' })
 
