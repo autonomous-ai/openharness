@@ -142,6 +142,8 @@ export function createStopWatch({ onStop, log: write }: {
     const file = `${there.dev}:${there.ino}:${there.birthtimeNs}`, same = file === transcript.file
     const starts = !same || again && !transcript.watcher
     if (!same) {
+      // By the old watch, which the new one's start takes the place of.
+      rested(transcript)
       // A watch follows the file it was given, not the one that took its name.
       unwatch(transcript)
       transcript.file = file
@@ -215,16 +217,19 @@ export function createStopWatch({ onStop, log: write }: {
   }
 
   function trouble(agent: Followed, transcript: Transcript, line: string): void {
-    // Its tries are given back here, not as a look finds a watch that stands: one that ends after each event would be
-    // started for ever.
-    if (transcript.well && Date.now() - transcript.started >= MINUTE) {
-      transcript.tries = 0
-      transcript.said = undefined
-    }
+    rested(transcript)
     transcript.well = false
     if (line !== transcript.said) log(line)
     transcript.said = line
     later(agent, transcript)
+  }
+
+  /** Gives its tries back once its watch stood for a minute and all was well. Asked as that ends, not as a look finds a
+   *  watch that stands: one that ends after each event would be started for ever. */
+  function rested(transcript: Transcript): void {
+    if (!transcript.well || Date.now() - transcript.started < MINUTE) return
+    transcript.tries = 0
+    transcript.said = undefined
   }
 
   function drop(agent: Followed): void {
