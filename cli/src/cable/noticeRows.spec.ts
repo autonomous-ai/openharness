@@ -8,7 +8,7 @@ import { parseNoticeClose, parseNoticePost, parseNoticeSyncAnswer, type NoticeSy
 import { RowsOut } from './noticePosts.js'
 import { RemoteNotices, type RemoteRow } from './remoteNotices.js'
 
-const SEEDS = 80
+const SEEDS = 250
 const B = 'machine-b'
 /** What asks, each with one row id however often it asks, but for a quota stop (`u`), whose id is its own. The last is the
  *  menu in its quota row's place. */
@@ -17,7 +17,7 @@ const [QUOTA, MENU] = [4, 5]
 
 /** How often each step comes, and how long after the one before. A `late` ask is given up here and lands there all the same. */
 interface Profile { hosts: number; ms: number; steps: Record<string, number> }
-const ROW_STEPS = { open: 6, again: 2, change: 4, shut: 4, menu: 2, land: 8, answer: 8 }
+const ROW_STEPS = { open: 6, again: 2, change: 4, shut: 4, returns: 3, menu: 2, land: 8, answer: 8 }
 const SYNC_STEPS = { sync: 2, syncLand: 3, syncAnswer: 3 }
 const LOSSES = { loseAsk: 1, loseAnswer: 1, late: 1, twice: 1 }
 const COMES_AND_GOES = { dialOut: 1, dialIn: 2, list: 2, away: 1, back: 2, down: 1, up: 2, restart: 1 }
@@ -43,7 +43,7 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 /** Every promise that can go on has. */
 const settled = () => new Promise<void>((resolve) => { setImmediate(resolve) })
 
-interface Asking { type: string; payload: Record<string, unknown>; at: number; answer?: Record<string, unknown>; given: boolean; end(answer?: Record<string, unknown>): void }
+interface Asking { type: string; payload: Record<string, unknown>; at: number; since: number; answer?: Record<string, unknown>; given: boolean; end(answer?: Record<string, unknown>): void }
 interface Sync { at: number; payload: Record<string, unknown>; answer?: Record<string, unknown> }
 
 /** The orders of [seed] run to their end: what went wrong, in words. */
@@ -72,20 +72,27 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
       machineId: `machine-a${k}`, asks: [] as Asking[], syncs: [] as Sync[], rows: undefined as unknown as RemoteNotices,
       /** Its dial there, and as this computer's list has it, since when. The link to it, and this computer's to it. */
       dial: true, listed: true, since: now, up: true, away: false,
-      /** By `asked`: how often it rang there; what a post lost on the way carried; and what a sync told after that, quiet. */
-      rang: new Map<string, number>(), lost: new Set<string>(), told: new Set<string>(),
-      /** The rows it held, or that were on their way to it, as this computer's devices started again, which know of none. */
-      before: [] as string[],
+      /** By `asked`: how often it rang there; what a post lost on the way carried; and what need not ring there any more. */
+      rang: new Map<string, number>(), lost: new Set<string>(), quiet: new Set<string>(),
+      /** The rows that rang there, and those that did, or were on their way there, as this computer began to know nothing of
+       *  it (its devices started again, or its list took it back), until a post since then landed. */
+      rungRows: new Set<string>(), before: [] as string[],
     }
     let row = k * 0x1000
     host.rows = new RemoteNotices({
       now: () => now, clock: () => now, hex8: () => (0xa0000000 + row++).toString(16), setTimer, machineOf: () => '', changed: () => {},
-      rowsChanged: ({ rang }) => { for (const each of rang) host.rang.set(askedOf(each), (host.rang.get(askedOf(each)) ?? 0) + 1) },
+      rowsChanged: ({ rang }) => {
+        for (const each of rang) {
+          host.rang.set(askedOf(each), (host.rang.get(askedOf(each)) ?? 0) + 1)
+          host.rungRows.add(each.id)
+        }
+      },
     })
     return host
   })
   type Host = (typeof machines)[number]
   const askedOf = ({ line }: Pick<RemoteRow, 'line'>) => line.split(' ')[0]
+  const rowsOf = ({ payload }: Asking) => (payload.rows ?? []) as RemoteRow[]
   const named = (machineId: string) => machines.find((host) => host.machineId === machineId)!
   let asks = 0
   let starts = 0
@@ -97,7 +104,7 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
       asks += 1
       const host = named(machineId)
       const asking: Asking = {
-        type, payload: copy(payload), at: now, given: false,
+        type, payload: copy(payload), at: now, given: false, since: host.since,
         end: (answer) => {
           if (asking.given) return
           asking.given = true
@@ -105,7 +112,7 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
             rowsOut.link(machineId, true)
             return resolve(answer)
           }
-          for (const { line } of (asking.payload.rows ?? []) as RemoteRow[]) host.lost.add(askedOf({ line }))
+          for (const row of rowsOf(asking)) host.lost.add(askedOf(row))
           reject(new Error(`${type} timed out`))
         },
       }
@@ -118,14 +125,20 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
     refused: (kind) => { throw new Error(`refused ${kind}`) }, rowPosted: () => {}, postFailed: () => {},
   })
   let rowsOut = started()
+  const forgotten = (host: Host) => {
+    host.since = now
+    host.before.push(...host.rungRows, ...host.asks.flatMap((asking) => rowsOf(asking).map(({ id }) => id)))
+  }
   const list = (host: Host, dial: boolean) => {
     if (host.listed === dial) return
-    Object.assign(host, { listed: dial, since: now })
+    host.listed = dial
+    forgotten(host)
     void rowsOut.changed(needRows())
   }
 
   // ── a dial host ──
-  const land = (host: Host, { type, payload }: Asking) => {
+  const land = (host: Host, asking: Asking) => {
+    const { type, payload } = asking
     if (type === 'notice_close') {
       const close = parseNoticeClose(payload, B)
       if ('refused' in close) throw new Error('a close refused')
@@ -133,7 +146,11 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
     }
     const post = parseNoticePost(payload, B)
     if ('refused' in post || post.kind !== 'post') throw new Error('a post refused')
-    return host.dial ? { ...host.rows.post(B, post), dial: true } : { taken: [], limited: [], dial: false }
+    if (!host.dial) return { taken: [], limited: [], dial: false }
+    // The first since then: a row in it may have rung there for an asking before, which nothing told it ended.
+    if (asking.since === host.since) for (const row of rowsOf(asking)) if (host.before.includes(row.id)) host.quiet.add(askedOf(row))
+    if (asking.since === host.since) host.before = []
+    return { ...host.rows.post(B, post), dial: true }
   }
   // Only the latest sync's answer counts (noticeSyncs.ts).
   const sync = (host: Host) => {
@@ -156,7 +173,12 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
     }
     for (const host of machines) for (const each of host.asks) if (now - each.at >= 15_000) give(host, each)
   }
-  const open = (k: number, newAt: number | undefined) => needs.set(ROWS[k], { asked: ++now, newAt: newAt && now, at: now, version: 0 })
+  /** The waits and prompts that went and may come back as they were, by their rows. */
+  const went: typeof needs = new Map()
+  const open = (k: number, newAt: number | undefined) => {
+    went.delete(ROWS[k])
+    needs.set(ROWS[k], { asked: ++now, newAt: newAt && now, at: now, version: 0 })
+  }
   const step = async (name: string, host: Host): Promise<void> => {
     const k = pick(QUOTA + 1)
     const need = needs.get(ROWS[k])
@@ -167,7 +189,22 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
       case 'open': if (!need && !(k === QUOTA && needs.has(ROWS[MENU]))) open(k, pick(7)); break
       case 'again': if (need && !(k === QUOTA && needs.has(ROWS[MENU]))) open(k, 1); break
       case 'change': if (need) need.version += 1; break
-      case 'shut': needs.delete(ROWS[pick(ROWS.length)]); break
+      case 'shut': {
+        const gone = pick(ROWS.length)
+        const was = needs.get(ROWS[gone])
+        if (was && gone < QUOTA) went.set(ROWS[gone], was)
+        needs.delete(ROWS[gone])
+        break
+      }
+      // One the person cleared, with its agent's next prompt: never new, so it rings no more where it did not yet.
+      case 'returns': {
+        const [[id, was] = []] = went
+        if (!id || !was) break
+        went.delete(id)
+        needs.set(id, was)
+        for (const each of machines) each.quiet.add(`${was.asked}`)
+        break
+      }
       case 'menu': {
         const quota = needs.get(ROWS[QUOTA])
         if (quota && !needs.has(ROWS[MENU])) needs.set(ROWS[MENU], { ...quota, at: ++now })
@@ -188,7 +225,8 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
         const [asked] = host.syncs
         if (!asked || asked.answer) break
         list(host, true)
-        for (const each of host.lost) host.told.add(each)
+        // Told of it now, quiet: not while a post is on its way, whose answer may say that nothing was lost.
+        if (!host.asks.some(({ given, since }) => !given && since === host.since)) for (const each of host.lost) host.quiet.add(each)
         const { heldRows } = parseNoticePost(asked.payload, host.machineId) as NoticeSync
         const { rows, gone } = rowsOut.synced(host.machineId, needRows(), heldRows)
         asked.answer = copy({ post: { kind: 'post', machineId: B, restored: true, cards: [], rows }, gone: [], goneRows: gone })
@@ -217,11 +255,11 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
       // Its rows are in its devices' memory alone.
       case 'restart':
         needs.clear()
+        went.clear()
         rowsOut = started()
         for (const each of machines) {
-          each.since = now
           for (const asking of each.asks) give(each, asking)
-          each.before = [...each.rows.heldRows(B), ...each.asks.flatMap(({ payload }) => ((payload.rows ?? []) as RemoteRow[]).map(({ id }) => id))]
+          forgotten(each)
         }
         break
       case 'up': if (!host.up) { host.up = true; rowsOut.link(host.machineId, true) } break
@@ -233,7 +271,7 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
 
   void rowsOut.changed([])
   const bag = Object.entries(profile.steps).flatMap(([name, often]) => Array<string>(often).fill(name))
-  for (let n = 4 + pick(30); n > 0; n--) {
+  for (let n = 4 + pick(120); n > 0; n--) {
     await step(bag[pick(bag.length)], machines[pick(machines.length)])
     pass(profile.ms)
   }
@@ -256,10 +294,9 @@ async function run(profile: Profile, seed: number): Promise<string[]> {
     const shown = host.rows.remoteRows().map(({ id, line }) => `${id} ${line}`).sort().join()
     if (shown !== want) wrong.push(`${host.machineId} shows [${shown}], not [${want}]`)
     for (const [asked, times] of host.rang) if (times > 1) wrong.push(`${host.machineId} rang ${asked} ${times} times`)
-    // Made since that dial was known of, it rings, but where a sync told it after its post was lost (NeedsDial.greeted), or
-    // the devices before these rang that row there and no word of these came between.
-    for (const [id, { asked, newAt }] of needs) {
-      if (newAt === undefined || newAt < host.since || host.told.has(`${asked}`) || host.before.includes(id)) continue
+    // Made since that dial was known of, it rings, but where a sync told it after its post was lost (NeedsDial.greeted).
+    for (const { asked, newAt } of needs.values()) {
+      if (newAt === undefined || newAt < host.since || host.quiet.has(`${asked}`)) continue
       if (!host.rang.has(`${asked}`)) wrong.push(`${host.machineId} never rang ${asked}`)
     }
   }
