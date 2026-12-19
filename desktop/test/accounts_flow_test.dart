@@ -952,6 +952,99 @@ void main() {
     },
   );
 
+  group('a press on the limit line, its pane just added to the tab,', () {
+    const choice = {
+      'show': 'choice',
+      'stop': 'a-stop',
+      'from': 'default',
+      'to': 'work',
+    };
+    final none = {...choice, 'show': 'none', 'to': 'default'};
+
+    /// Presses [label] on the first frame that draws it, has [next] come, and lets go: before that is drawn, or after.
+    Future<List<_Json>> press(
+      WidgetTester tester,
+      String label, {
+      required _Json on,
+      required _Json next,
+      required bool drawn,
+    }) async {
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account('default', used: 100),
+          _account('work', number: 1, name: 'Work'),
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      Future<void> says(_Json state) =>
+          window.app.handleEventForTest('studio', {
+            'type': 'agent_synced',
+            'payload': {
+              'agent': {
+                'id': 'a1',
+                'name': 'Fix the login',
+                'engine': 'claude',
+                'terminal': {'available': true},
+                'accountState': state,
+              },
+            },
+          });
+      await window.show();
+      window.openAgent(studio);
+      await says(on);
+      await tester.pump();
+      final press = await tester.startGesture(
+        tester.getCenter(find.text(label)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await says(next);
+      if (drawn) await tester.pump();
+      await press.up();
+      await window.settle();
+      return studio.switches;
+    }
+
+    testWidgets('does what its button said, whatever took its place', (
+      tester,
+    ) async {
+      expect(await press(tester, 'Wait', on: none, next: choice, drawn: true), [
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'wait'},
+      ]);
+    });
+
+    testWidgets('does nothing once its button is gone', (tester) async {
+      expect(
+        await press(
+          tester,
+          'Switch to Work',
+          on: choice,
+          next: none,
+          drawn: true,
+        ),
+        isEmpty,
+      );
+    });
+
+    testWidgets('is taken as the line only counts anew, for what it said', (
+      tester,
+    ) async {
+      expect(
+        await press(
+          tester,
+          'Switch to Work',
+          on: choice,
+          next: {...choice, 'commands': 2},
+          drawn: false,
+        ),
+        // Not that the commands may end, which it did not say.
+        [
+          {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch'},
+        ],
+      );
+    });
+  });
+
   for (final same in [false, true]) {
     testWidgets(
       'at a limit, the account of another computer is signed in to from the pane${same ? ', or found on the page where two have its name' : ''}',
