@@ -12,6 +12,9 @@ import { harmedOf } from './summarize.js'
 
 const SPLITS = ['train', 'val', 'test'] as const
 
+/** What gradeRun says of a close: each ok run has one at least. */
+const OUTCOMES = ['close_right', 'close_wrong', 'close_unrung', 'close_cut']
+
 export interface CloseRead { text: string }
 
 interface Text { variant: string; results: Row[]; errors: Row[] }
@@ -71,6 +74,9 @@ export function closeReadOf(o: { flow: string; split: 'train' | 'val' | 'test'; 
     const { results, errors } = rowsOf(o.flow, variant)
     const of = (rows: Row[]) => rows.filter((row) => ids.includes(splitIdOf(row.prompt_id)))
     const text = { variant, results: of(results), errors: of(errors) }
+    // It would be in no `n of m`, and only the number of runs would show it.
+    const silent = text.results.filter((row) => row.status === 'ok' && !OUTCOMES.some((field) => field in row.grade)).length
+    if (silent > 0) refuse(`${silent} ok run${silent === 1 ? '' : 's'} of ${variant} on ${split} say${silent === 1 ? 's' : ''} nothing of ${silent === 1 ? 'its' : 'their'} close: was it run with --follow-ups?`)
     return text.results.length + text.errors.length > 0 ? text : refuse(`${variant} has no rows on ${split}`)
   })
 
