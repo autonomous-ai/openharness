@@ -112,9 +112,10 @@ function claudeModel(lines: readonly string[]): string | null {
 /** Codex ends a refused turn with the error on its `task_complete`; the windows are in the `token_count` before it. */
 function codexStop(lines: readonly string[]): Read | null {
   const end = lines.findLastIndex((line) => asks('codex', line) || codexTaskBoundary(line) !== null)
-  const row = record(lines[end]), error = object(object(row?.payload)?.error)
+  const row = record(lines[end]), ended = object(row?.payload), error = object(ended?.error)
   if (!error) return null
-  const at = timeOf(row)
+  // A fork that copies its history writes each line again, with the time of the copy. The turn keeps its own end, in seconds.
+  const at = Math.min(timeOf(row), (epochMs(ended?.completed_at) ?? Infinity) + 999)
   if (Number.isNaN(at)) return null
   const said = quotaStop(String(error.message), at)
   const limit = said ?? (error.codex_error_info === 'usage_limit_exceeded' ? { kind: 'usage' as const } : null)

@@ -142,8 +142,10 @@ export function createStopWatch({ onStop, log }: {
   }
 
   function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
-    const { at, quota, stop } = found
+    const { at, quota, stop } = found, { forkedFrom, registeredAt } = agent.row
     if (agent.told.includes(at)) return
+    // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
+    if (forkedFrom && at < registeredAt) return
     if (at < since && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [at, ...agent.told].slice(0, TOLD_MAX)
     if (engine === 'claude' && !stop && quota.kind === 'usage') log('limit type not known')
