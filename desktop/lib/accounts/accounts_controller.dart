@@ -113,8 +113,8 @@ class AccountsController extends ChangeNotifier {
   /// The agents whose frames say something of their account.
   final _agents = <_AgentId, _AgentAccount>{};
 
-  /// The switch each agent was asked for that has not been answered: a second one is that same one.
-  final _switching = <_AgentId, Future<SwitchAnswer>>{};
+  /// The switch each agent was last asked for, until it is answered: the same one asked for again is that one.
+  final _switching = <_AgentId, _Switch>{};
 
   /// The reading of each computer's choices.
   final _readingChoices = <String, Object>{};
@@ -505,7 +505,7 @@ class AccountsController extends ChangeNotifier {
     _agents[id] = known != null && known.said.stop == state.stop
         ? known.then(state)
         : _AgentAccount(engine, state);
-    _switching.remove(id);
+    _switching[id]?.isOpen = false;
     _changed();
     if ([
       state.from,
@@ -520,7 +520,7 @@ class AccountsController extends ChangeNotifier {
   void agentGone(String machineId, String agentId) {
     final id = (machine: machineId, agent: agentId);
     if (_agents.remove(id) == null) return;
-    _switching.remove(id);
+    _switching[id]?.isOpen = false;
     _changed();
   }
 
@@ -542,7 +542,7 @@ class AccountsController extends ChangeNotifier {
       signsIn:
           state.why == SwitchWhy.signedOut &&
           (state.isOffer || !(to?.hasLogin ?? false)),
-      busy: agent.held || _switching.containsKey(id),
+      busy: agent.held || _isSwitching(id),
       error: agent.error,
     );
   }
@@ -568,7 +568,7 @@ class AccountsController extends ChangeNotifier {
     final AccountChoice(:machineId, :agentId, :state) = shown;
     final id = (machine: machineId, agent: agentId), agent = _agents[id];
     if (agent == null || agent.state != state || agent.held) return;
-    if (_switching.containsKey(id)) return;
+    if (_isSwitching(id)) return;
     if (tap == SwitchTap.go && !agent.engine.switchesAgents) return;
     final stop = state.stop;
     final answer = await _switch(id, {
@@ -603,22 +603,27 @@ class AccountsController extends ChangeNotifier {
 
   Future<SwitchAnswer> _switch(_AgentId id, Map<String, dynamic> payload) {
     final going = _switching[id];
-    if (going != null) return going;
+    if (going != null && going.isOpen && mapEquals(going.payload, payload)) {
+      return going.answer;
+    }
     final computer = _nameOf(id.machine);
     if (!_canAsk(id.machine)) {
       return Future.value((refused: null, error: unreachableLine(computer)));
     }
     final agent = _agents[id]?..error = null;
-    late final Future<SwitchAnswer> switching;
-    switching = () async {
+    final switching = _switching[id] = _Switch(payload);
+    switching.answer = () async {
       final answer = await _ask(id.machine, 'accounts_switch', {
         'agentId': id.agent,
         ...payload,
       });
       final error = answer['error'], action = payload['action'];
-      // Not for an agent that went on by itself meanwhile.
-      if (identical(_switching[id], switching)) {
-        unawaited(_switching.remove(id));
+      // Another one was asked for since: that one counts.
+      if (!identical(_switching[id], switching)) {
+        return (refused: null, error: null);
+      }
+      _switching.remove(id);
+      if (switching.isOpen) {
         agent
           ?..held = _goesOn(error, action)
           ..isOver = error == 'STALE_STOP';
@@ -643,10 +648,11 @@ class AccountsController extends ChangeNotifier {
             : switchError(answer, computer),
       );
     }();
-    _switching[id] = switching;
     _changed();
-    return switching;
+    return switching.answer;
   }
+
+  bool _isSwitching(_AgentId id) => _switching[id]?.isOpen ?? false;
 
   /// Whether the agent's next frame says what came of an answer with [error]: it was taken, was so already, or nobody
   /// knows, as it was sent and its own answer never came.
@@ -1035,6 +1041,17 @@ class AccountsController extends ChangeNotifier {
 }
 
 typedef _AgentId = ({String machine, String agent});
+
+/// A switch that an agent was asked for with [payload].
+class _Switch {
+  _Switch(this.payload);
+
+  final Map<String, dynamic> payload;
+  late final Future<SwitchAnswer> answer;
+
+  /// The agent has not gone on by itself meanwhile.
+  bool isOpen = true;
+}
 
 /// What an agent's frames say of its account, from one limit to the next.
 class _AgentAccount {

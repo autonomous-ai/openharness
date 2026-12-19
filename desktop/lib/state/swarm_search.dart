@@ -398,19 +398,21 @@ class SwarmSearchController extends ChangeNotifier {
     return _warned?.id == row.id ? kSwitchAnyway : kSwitchPane;
   }
 
-  bool _picking = false;
+  /// The row whose pick has no answer yet, and how many picks there were: the last one counts.
+  String? _picking;
+  int _picks = 0;
 
   /// The account whose row says that the agent's background commands will stop, and since when.
   ({String id, DateTime at})? _warned;
 
-  /// Does what [accountPick] says of [row], once at a time. [done]: it was taken, and [modelsPane] tells the rest; with none
+  /// Does what [accountPick] says of [row], once until it is answered. [done]: it was taken, and [modelsPane] tells the rest; with none
   /// the row's mark does. [said]: why it was not, which the row's preview says too while this picker is open.
   Future<({bool done, String? said})> pickAccount(
     SwarmDestination row, {
     required bool h24,
   }) async {
     final pane = modelsPane, warned = _warned;
-    if (_picking ||
+    if (_picking == row.id ||
         accountPick(row) == null ||
         // The second press of a double click came for the words that were on the button before.
         warned != null &&
@@ -424,7 +426,8 @@ class SwarmSearchController extends ChangeNotifier {
     }
     final to = models!.entries[row.modelId]!.account!;
     final from = _ownAccount;
-    _picking = true;
+    final pick = ++_picks;
+    _picking = row.id;
     final (:refused, :error) = pane == null
         ? (
             refused: null,
@@ -436,7 +439,8 @@ class SwarmSearchController extends ChangeNotifier {
             to: to,
             mayEnd: warned?.id == row.id,
           );
-    _picking = false;
+    if (pick != _picks) return (done: false, said: null);
+    _picking = null;
     final said = refused == null
         ? error
         : switchWhyLine(
