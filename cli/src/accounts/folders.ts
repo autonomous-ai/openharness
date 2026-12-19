@@ -52,6 +52,8 @@ export interface Folders {
    *  store can't be written. */
   remove(id: string, rows: readonly AgentView[]):
     Promise<{ ok: true } | { error: 'IN_USE'; agents: string[] } | { error: 'NOT_FOUND' | 'SIGN_OUT_FAILED' }>
+  /** Whether that account is being taken off now, from the moment [remove] was asked. */
+  isLeaving(id: string): boolean
 }
 
 /** Of one engine, System default aside. */
@@ -208,6 +210,7 @@ export function createFolders({
       }
     }),
     remove: (id, rows) => once(removing, id, () => removeOne(id, rows)),
+    isLeaving: (id) => removing.has(id),
   }
 }
 

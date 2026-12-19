@@ -100,7 +100,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     allLimited: (engine) => { log(`no account left · ${engine}`) },
   })
   const switcher = createSwitcher({
-    store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir,
+    store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir, leaving: folders.isLeaving,
     identities: { read: identityOf },
     log: (line) => { console.log(line) },
     changed: (agentId) => {
@@ -110,7 +110,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       // It was closed on the way, when its end passed for the switch's own.
       if (!running.has(agentId) && !(state && isUnderWay(state))) choices.asked(agentId)
       const found = copied.get(agentId), row = running.get(agentId)
-      if (found && state && !isUnderWay(state)) {
+      // One that isn't known to be there yet is looked at again.
+      if (found && state && !isUnderWay(state) && (state.show === 'moved' || state.why !== 'unsure')) {
         copied.delete(agentId)
         if (row && state.why === 'went_back') void choices.stopped(found, row)
       }
@@ -129,6 +130,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const turns = createTurnWatch({
     open: local, log: (line) => { console.log(line) },
     ended: (agentId) => { void turnEnded(agentId) },
+    rests: (agentId) => { switcher.rests(agentId) },
     caughtUp: () => { void goOn() },
   })
   const watch = createStopWatch({ onStop: stopped, onAsked: choices.asked, log })
@@ -383,10 +385,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
 
   async function remove({ id }: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (!isText(id)) return INVALID
-    // One on its way there isn't on it yet.
+    const all = await rows()
+    // One on its way there isn't on it yet. From here to the removal nothing is waited for: a switch sees the one or the other.
     const agents = switcher.goingTo(id)
     if (agents.length) return { error: 'IN_USE', agents }
-    const answer = await folders.remove(id, await rows())
+    const answer = await folders.remove(id, all)
     // Added again, it is read again.
     if ('ok' in answer) {
       seen.delete(id)
