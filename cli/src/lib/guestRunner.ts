@@ -38,7 +38,8 @@ export const runGuestCommand: GuestRunner = (command, args, options = {}) => new
   child.on('close', (code) => {
     if (timer) clearTimeout(timer)
     // Held open by another process (#5749): its exit code stands, so an icacls that did its work is not failed, and none
-    // of what it printed is given, as some of it may not have been read: a whoami's answer is never read cut short.
+    // of what it printed is given, as some of it may not have been read: a whoami's answer is never read cut short, as a SID
+    // cut short can still read as one, another account's.
     if (held) { resolve({ code, stdout: '', stderr: '' }); return }
     if (pending && options.onLine) options.onLine(pending)
     resolve({ code, stdout, stderr })

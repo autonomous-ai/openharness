@@ -87,7 +87,8 @@ const exitCodeOf = (error: ExecFileException | null): number | null => !error ? 
 /**
  * The stdout of a child that exited 0: its answer, or, for a call that failed as its output was held by another process
  * (#5749), what was read of it. That may not be all the child printed, so a read takes it only where its parse refuses an
- * answer cut short (one JSON document, a marker and then one), and an act as its exit 0. Null for any other failure.
+ * answer cut short (one JSON document, a marker and then one), and an act as its exit 0. Null for any other failure. Text
+ * with no end of its own (`ps` rows, `tmux` and `lsof` lists) never proves it: a cut drops rows unseen, so those reads fail.
  */
 export function exitZeroOutput(error: ExecFileException | null, stdout: string): string | null {
   if (!error) return stdout
