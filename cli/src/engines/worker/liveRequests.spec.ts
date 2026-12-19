@@ -9,7 +9,7 @@ import { inChild } from '../../testing/inChild.js'
 import type { ServiceRequests } from '../../core/api.js'
 import { createLiveTransport } from '../../core/engines/liveTransport.js'
 import type { LivePage, LivePull, LiveSession } from './liveProtocol.js'
-import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PAGE_BYTES, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS } from './liveProtocol.js'
+import { LIVE_CAPABILITIES, LIVE_CLOSE, LIVE_FORGET, LIVE_PAGE_BYTES, LIVE_PART, LIVE_PREPARE, LIVE_READ, LIVE_VERSION, LIVE_WAIT_MS, livePage } from './liveProtocol.js'
 import { engineLiveRequests, type LiveRequestDeps } from './liveRequests.js'
 import { slimRecord } from './liveStreams.js'
 import { READER_SERVICES } from './protocol.js'
@@ -79,6 +79,25 @@ describe('engine live checkpoints', () => {
     const expected = await continuous[LIVE_READ](finalAsk, who) as { answer: LivePage }
     expect(recovered.frames.flatMap(frame => frame.events)).toEqual(expected.answer.frames.flatMap(frame => frame.events))
     expect(recovered.cursor.turn).toEqual(expected.answer.cursor.turn)
+  })
+
+  it('a refusal at the usage limit reaches the core marked, read in a worker started during its turn (#5766)', async () => {
+    const said = "You've hit your 5-hour limit · resets 4:55am (UTC)", failed = 'You’ve hit your usage limit. Try again at 1:36 PM.'
+    for (const [engine, refusal, marked] of [
+      ['claude', { type: 'assistant', error: 'rate_limit', isApiErrorMessage: true, message: { role: 'assistant', model: '<synthetic>',
+        content: [{ type: 'text', text: said }], stop_reason: 'stop_sequence', stop_sequence: '' } },
+      [{ type: 'text_delta', payload: { content: said, limit: true } }, { type: 'turn_ended', payload: {} }]],
+      ['codex', { type: 'event_msg', payload: { type: 'task_complete', last_agent_message: null, error: { message: failed } } },
+        [{ type: 'turn_ended', payload: { limit: true } }]],
+    ] as const) {
+      const t = await setup(engine, prompt(engine, 'go'))
+      await t.page()
+      t.restart()
+      await appendFile(t.file, JSON.stringify(refusal) + '\n')
+      const page: unknown = JSON.parse(JSON.stringify(await t.page()))
+      expect(livePage(page)).toBe(true)
+      expect((page as LivePage).frames.flatMap(frame => frame.events)).toEqual(marked)
+    }
   })
 
   it('remembers a Codex goal across an ordinary turn and worker restart', async () => {
