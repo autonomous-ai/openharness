@@ -900,11 +900,15 @@ export function createBinding({
           // Counted before it is typed and not waited for: a pass while it is typed types no second one, and this pass is
           // the serial discovery pass, every other agent's behind it.
           const tries = tried.tries + 1
+          const counted = { tries, lastAt: now, failures: screen.historyFailures }
           if (sessionTries.size >= 256) sessionTries.clear()
-          sessionTries.set(agent.agentId, { tries, lastAt: now, failures: screen.historyFailures })
+          sessionTries.set(agent.agentId, counted)
           console.log(`[discovery] ${sid(agent.agentId)} openclaw · history not loaded · /session ${tries}/${SESSION_TRIES}`)
-          void input.typeCommand(agent.agentId, `/session ${screen.key}`).catch(() => false).then((typed) => {
-            if (!typed) console.warn(`[discovery] ${sid(agent.agentId)} openclaw · /session ${tries}/${SESSION_TRIES} not typed`)
+          void input.typeCommand(agent.agentId, `/session ${screen.key}`).catch(() => 'unsure').then((outcome) => {
+            if (outcome === 'typed') return
+            console.warn(`[discovery] ${sid(agent.agentId)} openclaw · /session ${tries}/${SESSION_TRIES} not typed`)
+            // Refused with nothing written, as while a waiting message reads the pane: no try, so the next pass asks again (#5716).
+            if (outcome === 'refused' && sessionTries.get(agent.agentId) === counted) sessionTries.set(agent.agentId, tried)
           })
         }
       }

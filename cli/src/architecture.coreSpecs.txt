@@ -181,6 +181,7 @@ core/guestPolicy.spec.ts
 core/handoffPublication.native.spec.ts
 core/handoffPublication.spec.ts
 core/input.spec.ts
+core/leftInBox.spec.ts
 core/messagesLink.spec.ts
 core/modelsLink.spec.ts
 core/modelsWake.spec.ts
@@ -810,6 +811,7 @@ lib/sessionCheckpoint.sqlite.spec.ts
 lib/sessionGitContext.spec.ts
 lib/sessionGitPullRequest.spec.ts
 lib/sessionInput.spec.ts
+lib/sessionInputLeft.spec.ts
 lib/sessionRepair.bounds.spec.ts
 lib/sessionRepair.eager.spec.ts
 lib/sessionRepair.metadata.spec.ts

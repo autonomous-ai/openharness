@@ -101,6 +101,7 @@ core/guestPolicy.ts
 core/handoffDependencies.ts
 core/handoffPublication.ts
 core/input.ts
+core/leftInBox.ts
 core/main.ts
 core/messagesLink.ts
 core/modelsLink.ts

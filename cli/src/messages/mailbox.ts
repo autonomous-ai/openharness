@@ -180,6 +180,8 @@ export class Mailbox {
     let any = false
     for (const delivery of this.local) {
       if (delivery.state !== 'queued' || !delivery.attempt) continue
+      // Left in the agent's box by a core that is gone: the person's to send, and given to the hook too it would be read twice.
+      if (delivery.attempt.typed) { this.fail(delivery, why('ENTER_WITHHELD')); continue }
       if (!delivery.attempt.parked && delivery.pane) this.deps.inbox.restore(delivery.pane, delivery.key)
       delivery.attempt = undefined
       delivery.nextTryAt = this.now()
@@ -213,6 +215,11 @@ export class Mailbox {
     const attempt = delivery.attempt!
     if (event.state === 'queued') {
       attempt.queuedAt ??= this.now()
+      // Typed, its Enter waiting (lib/sessionInput.ts `finishTyped`): the core finishes it, and the hook never has it as well.
+      if (event.reason === 'enter_withheld') {
+        attempt.typed = true
+        this.report(delivery, why('ENTER_WITHHELD'))
+      }
       return this.save()
     }
     if (event.state === 'delivered' || event.state === 'started') return this.finish(delivery, 'prompt')
@@ -324,6 +331,7 @@ export class Mailbox {
   private watch(delivery: LocalDelivery): void {
     const attempt = delivery.attempt!
     const now = this.now()
+    if (attempt.typed) return
     if (!attempt.parked && attempt.queuedAt !== undefined && now - attempt.queuedAt >= PARK_MS) {
       attempt.parked = true
       attempt.parkedAt = now

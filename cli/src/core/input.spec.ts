@@ -256,12 +256,12 @@ describe('the session input controller\'s dependencies', () => {
       // may hold some.
       for (const pane of [openclawPane('screen-history-refused.txt'), null]) {
         run.setPane(pane)
-        expect(await input.typeCommand('oc', command)).toBe(false)
+        expect(await input.typeCommand('oc', command)).toBe('refused')
       }
       const unread = createInput(deps({ readScreen: async () => null }).deps)
-      expect(await unread.input.typeCommand('oc', command)).toBe(false)
+      expect(await unread.input.typeCommand('oc', command)).toBe('refused')
       run.setPane(openclawPane('screen-history-failed.txt'))
-      expect(await input.typeCommand('oc', command)).toBe(true)
+      expect(await input.typeCommand('oc', command)).toBe('typed')
       expect(typed()).toEqual([`submit oc ${command}`])
       run.setPane(openclawPane('screen-plain.txt'))
       await vi.advanceTimersByTimeAsync(1_000)

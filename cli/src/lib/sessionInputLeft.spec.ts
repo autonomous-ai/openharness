@@ -1,0 +1,277 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { readInlineScreen } from '../testing/inlineScreen.js'
+import { inlineSubmission } from '../testing/inlineSubmission.js'
+import type { RegisteredSession } from './registry.js'
+import { LEFT_IN_BOX, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
+import { terminalActionNotStarted, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
+
+const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as unknown as TerminalActionResult
+const waiting: LeftEnd = { end: 'waits', reason: LEFT_IN_BOX }
+const waits = 'Codex\'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.'
+const still = 'Your message still waits in Codex\'s prompt. Press Enter in its terminal to send it, or clear it there.'
+
+/** The first message typed has its Enter held back; `look` says what becomes of it. */
+function setup(over: Partial<SessionInputDeps> = {}) {
+  let kept = false, stopped = false
+  const t = {
+    look: vi.fn<() => Promise<LeftEnd>>(async () => waiting),
+    inject: vi.fn<SessionInputDeps['inject']>(async () => ok),
+    onError: vi.fn(), onDelivery: vi.fn(), onSubmitted: vi.fn(), keep: vi.fn(), stop: vi.fn(), forget: vi.fn(),
+    sendKey: vi.fn(async () => true),
+  }
+  t.inject.mockImplementationOnce(async () => { kept = true; return terminalEnterWithheld('screen_unreadable') })
+  const row = { agentId: 's1', sessionId: 's1', engine: 'codex', runtimes: [] } as unknown as RegisteredSession
+  const controller = new SessionInputController({
+    readScreen: readInlineScreen, submission: inlineSubmission, getSession: () => row, validateRuntime: async () => true, beforeTeamWrite: async () => null,
+    inject: t.inject, sendKey: t.sendKey, onError: t.onError, onDelivery: t.onDelivery, onSubmitted: t.onSubmitted,
+    left: { look: async () => { const end = await t.look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, keep: t.keep, stop: (id) => { stopped = true; t.stop(id) }, stopped: () => stopped, forget: t.forget },
+    ...over,
+  })
+  return { ...t, controller, typed: () => t.inject.mock.calls.map((call) => call[1]), told: () => t.onError.mock.calls.map((call) => call[1]) }
+}
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+describe('a message typed whose Enter waits (#5716)', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('keeps its place: what is sent after it is typed once it is sent', async () => {
+    const t = setup(), first = vi.fn()
+    t.controller.submit('s1', 'first', undefined, first)
+    t.controller.submit('s1', 'second')
+    await pass(5_000)
+    expect(t.typed()).toEqual(['first'])
+    expect(t.look).toHaveBeenCalledTimes(5)
+    expect(t.told()).toEqual([waits])
+    expect(t.onSubmitted).not.toHaveBeenCalled()
+    t.look.mockResolvedValueOnce({ end: 'sent', result: ok })
+    await pass(1_000)
+    expect(t.onSubmitted.mock.calls.map((call) => call[1])).toEqual(['first', 'second'])
+    expect(t.typed()).toEqual(['first', 'second'])
+    t.controller.onTurnStarted('s1', 'second')
+    expect(first).toHaveBeenCalledWith('taken')
+    t.controller.forget('s1')
+  })
+
+  it('is said to wait still after 3 minutes, and looked at again only when something happens', async () => {
+    const t = setup()
+    t.controller.submit('s1', 'first')
+    await pass(PANE_WAIT_MAX_MS + 2_000)
+    expect(t.told()).toEqual([waits, still])
+    const looks = t.look.mock.calls.length
+    expect(looks).toBe(PANE_WAIT_MAX_MS / 1_000)
+    await pass(30 * 60_000)
+    expect(t.look).toHaveBeenCalledTimes(looks)
+    t.controller.onTurnEnded('s1')
+    await pass(0)
+    expect(t.look).toHaveBeenCalledTimes(looks + 1)
+    t.controller.acquireControl('s1', { forAnswer: true })!()
+    await pass(0)
+    expect(t.look).toHaveBeenCalledTimes(looks + 2)
+    t.look.mockResolvedValueOnce({ end: 'sent', result: ok })
+    t.controller.submit('s1', 'second')
+    await pass(0)
+    expect(t.typed()).toEqual(['first', 'second'])
+    expect(t.told()).toEqual([waits, still])
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(1)
+    t.controller.forget('s1')
+  })
+
+  it('is said to wait at once when only the person can send it', async () => {
+    const t = setup()
+    t.look.mockResolvedValue({ end: 'waits', reason: LEFT_UNSURE })
+    t.controller.submit('s1', 'first')
+    await pass(10_000)
+    expect(t.told()).toEqual([waits, still])
+    t.controller.forget('s1')
+  })
+
+  it('is cancelled by a Stop, and what was sent after it goes on', async () => {
+    const t = setup(), first = vi.fn()
+    t.controller.submit('s1', 'first', undefined, first)
+    t.controller.submit('s1', 'second')
+    await pass(1_500)
+    const looks = t.look.mock.calls.length
+    t.controller.cancel('s1')
+    await pass(2_000)
+    expect(t.stop).toHaveBeenCalledWith('s1')
+    expect(t.look).toHaveBeenCalledTimes(looks)
+    expect(first).toHaveBeenCalledWith('cancelled')
+    expect(t.typed()).toEqual(['first', 'second'])
+    expect(t.told()).toEqual([waits])
+    t.controller.forget('s1')
+  })
+
+  it('is stopped before the Stop\'s key goes in, so that no look under way sends it meanwhile', async () => {
+    const order: string[] = []
+    const t = setup({ sendKey: async (_id, key) => { order.push(key); return true } })
+    t.stop.mockImplementation(() => { order.push('stop') })
+    t.controller.submit('s1', 'first')
+    await pass(1_500)
+    t.controller.cancel('s1')
+    await pass(1_000)
+    expect(order.slice(0, 2)).toEqual(['stop', 'C-c'])
+    t.controller.forget('s1')
+  })
+
+  it.each([undefined, 'd1'])('is never held to be sent later when the Stop came while it was typed (%s)', async (deliveryId) => {
+    const t = setup(), receipt = vi.fn()
+    let typed!: () => void
+    const withheld = t.inject.getMockImplementation()!
+    t.inject.mockReset().mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { typed = resolve })
+      return withheld(...args)
+    }).mockResolvedValue(ok)
+    t.controller.submit('s1', 'first', deliveryId, receipt)
+    await pass(0)
+    t.controller.cancel('s1')
+    await pass(500)
+    t.stop.mockClear()
+    typed()
+    await pass(10_000)
+    expect(t.look).not.toHaveBeenCalled()
+    expect(t.onSubmitted).not.toHaveBeenCalled()
+    expect(t.told()).not.toContain(waits)
+    t.controller.forget('s1')
+  })
+
+  it('leaves the pane to the person answering the dialog it waits for, messages queued or not', async () => {
+    const t = setup()
+    t.controller.submit('s1', 'first', 'd1')
+    t.controller.submit('s1', 'next', 'd2')
+    await pass(1_500)
+    const release = t.controller.acquireControl('s1', { forAnswer: true })
+    expect(release).not.toBeNull()
+    const looks = t.look.mock.calls.length
+    await pass(5_000)
+    expect(t.look).toHaveBeenCalledTimes(looks)
+    release!()
+    await pass(1_000)
+    expect(t.look).toHaveBeenCalledTimes(looks + 1)
+    t.controller.forget('s1')
+  })
+
+  it.each([
+    ['gone', 'ambiguous', { state: 'unknown', reason: 'dispatch_ambiguous' }, null],
+    ['theirs', 'withheld', { state: 'rejected', reason: 'enter_withheld' }, 'Your message was changed in Codex\'s prompt, so it was not sent. Press Enter in its terminal to send it.'],
+    ['lost', 'not_submitted', { state: 'rejected', reason: 'enter_withheld' }, 'The agent did not accept the message. Please try again.'],
+  ] as const)('ends once its box says %s, and the next message is typed', async (end, outcome, event, said) => {
+    const t = setup(), receipt = vi.fn()
+    t.look.mockResolvedValueOnce({ end })
+    t.controller.submit('s1', 'first', undefined, receipt)
+    await pass(1_000)
+    expect(receipt).toHaveBeenCalledWith(outcome)
+    expect(t.told()).toEqual([waits, ...(said ? [said] : [])])
+    t.controller.submit('s1', 'second')
+    await pass(0)
+    expect(t.typed()).toEqual(['first', 'second'])
+    const d = setup()
+    d.look.mockResolvedValueOnce({ end })
+    d.controller.submit('s1', 'first', 'd1')
+    await pass(1_000)
+    expect(d.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'd1', ...event })
+    t.controller.forget('s1'); d.controller.forget('s1')
+  })
+
+  it('a delivery says it waits typed, cannot be taken back, and is delivered once sent', async () => {
+    const t = setup()
+    t.controller.submit('s1', 'a team turn', 'team:1')
+    await pass(2_000)
+    expect(t.onDelivery.mock.calls.map((call) => [call[0].state, call[0].reason])).toEqual([['queued', undefined], ['queued', 'enter_withheld']])
+    expect(t.controller.cancelDelivery('team:1')).toBe(false)
+    t.look.mockResolvedValueOnce({ end: 'sent', result: ok })
+    await pass(1_000)
+    expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'team:1', state: 'delivered' })
+    expect(t.told()).toEqual([])
+    t.controller.forget('s1')
+  })
+
+  it('a message behind words left there waits, and the person hears only they can clear them', async () => {
+    const t = setup()
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE))
+      .mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next')
+    await pass(1_000)
+    expect(t.told()).toEqual(['Your message waits: Codex\'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.'])
+    await pass(2_000)
+    expect(t.onSubmitted).toHaveBeenCalledOnce()
+    expect(t.onError).toHaveBeenCalledOnce()
+    t.controller.forget('s1')
+  })
+
+  it('is given back when its agent is refused while it waits, typed or behind words left there', async () => {
+    let refused = false
+    const moveGate = { holding: () => false, touch: () => {}, refused: () => refused } as unknown as SessionInputDeps['moveGate']
+    const t = setup({ moveGate }), receipt = vi.fn()
+    t.controller.submit('s1', 'first', 'd1', receipt)
+    await pass(1_500)
+    refused = true
+    await pass(1_000)
+    expect(receipt).toHaveBeenLastCalledWith('held')
+    expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: 'd1', state: 'rejected', reason: 'enter_withheld' })
+    refused = false
+    const b = setup({ moveGate }), behind = vi.fn()
+    b.inject.mockReset().mockResolvedValue(terminalActionNotStarted(LEFT_IN_BOX))
+    b.controller.submit('s1', 'next', undefined, behind)
+    await pass(1_500)
+    refused = true
+    await pass(1_000)
+    expect(behind).toHaveBeenLastCalledWith('held')
+    t.controller.forget('s1'); b.controller.forget('s1')
+  })
+
+  it('a message behind words left there ends with its agent, and lets the first task go first', async () => {
+    const gone = setup()
+    gone.inject.mockReset().mockResolvedValue(terminalActionNotStarted(LEFT_IN_BOX))
+    gone.controller.submit('s1', 'next')
+    await pass(1_500)
+    gone.controller.forget('s1')
+    const asked = gone.inject.mock.calls.length
+    await pass(5_000)
+    expect(gone.inject).toHaveBeenCalledTimes(asked)
+
+    const t = setup()
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_IN_BOX)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next')
+    await pass(500)
+    t.controller.expectFirstTask('s1')
+    t.controller.submitFirstTask('s1', 'the first task')
+    await pass(2_000)
+    t.controller.onTurnStarted('s1', 'the first task')
+    t.controller.onTurnEnded('s1')
+    await pass(2_000)
+    expect(t.typed()).toEqual(['next', 'the first task', 'next'])
+    t.controller.forget('s1')
+  })
+
+  it.each([['d1', 1], ['team:1', 0]] as const)('a delivery behind words left there waits too, and only a person is told (%s)', async (id, told) => {
+    const t = setup()
+    t.inject.mockReset().mockResolvedValueOnce(terminalActionNotStarted(LEFT_UNSURE)).mockResolvedValue(ok)
+    t.controller.submit('s1', 'next', id)
+    await pass(2_000)
+    expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: id, state: 'delivered' })
+    expect(t.onError).toHaveBeenCalledTimes(told)
+    t.controller.forget('s1')
+  })
+
+  it('a message given up after its Enter is kept, as it may still be in the box', async () => {
+    const t = setup({ capture: async () => null })
+    t.inject.mockReset().mockResolvedValue(ok)
+    t.controller.submit('s1', 'first')
+    await pass(60_000)
+    expect(t.told()).toEqual(['The message delivery could not be confirmed. Check the agent before trying again.'])
+    expect(t.keep).toHaveBeenCalledWith('s1', 'first')
+    t.controller.forget('s1')
+    expect(t.forget).toHaveBeenCalledWith('s1')
+  })
+
+  it('ends with its agent, however long it has waited', async () => {
+    const t = setup(), receipt = vi.fn()
+    t.controller.submit('s1', 'first', undefined, receipt)
+    await pass(PANE_WAIT_MAX_MS + 2_000)
+    t.controller.forget('s1')
+    await pass(0)
+    expect(receipt).toHaveBeenCalledOnce()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
