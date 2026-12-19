@@ -6,9 +6,10 @@ import type { Look } from '../accounts/coreDoor.js'
 import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
-import type { AgentLife, AgentView, Asker, ServiceRequests } from '../core/api.js'
+import type { AgentLife, AgentView, Asker, CoreApi, ServiceRequests } from '../core/api.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
 
@@ -96,13 +97,24 @@ interface Service {
   /** What each agent's frame was given, in order. */
   published: [agentId: string, fields: Json][]
 }
-function started(over: Partial<AccountsDeps> = {}, machineId = ''): Service {
+/** The core's own keeping of what services put on a row, which outlives the service that did. */
+function keeping(row: AgentView): { parts: CoreApi['agents']['publishFrame']; shown: () => Json } {
+  const core = fakeCore({ agents: { byAgent: () => row } })
+  const parts = createFrameParts({ core, epoch: () => row.frameEpoch, log: () => {} })
+  return { parts: (session, fields) => parts.scope('accounts', core).agents.publishFrame!(session, fields), shown: () => parts.read(row.agentId) as Json }
+}
+function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi['agents']['publishFrame']): Service {
   let tell: (event: AgentLife) => void = () => {}
   const published: Service['published'] = []
   const requests: ServiceRequests = startAccounts(
     fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, agents: {
       follow: (listener, options) => { expect(options).toEqual({ each: true, frames: true }); tell = listener; return () => {} },
-      publishFrame: ({ agentId }, fields) => { published.push([agentId, JSON.parse(JSON.stringify(fields)) as Json]) },
+      publishFrame: (session, fields) => {
+        put?.(session, fields)
+        // The same again is dropped on the way (framePublisher.ts), and nothing where there was nothing changes no row.
+        const was = published.findLast(([agentId]) => agentId === session.agentId)?.[1] ?? {}
+        if (JSON.stringify(was) !== JSON.stringify(fields)) published.push([session.agentId, JSON.parse(JSON.stringify(fields)) as Json])
+      },
     } }),
     {
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true,
@@ -609,7 +621,7 @@ describe('an agent that stops at its limit', () => {
     for (const said of [JSON.stringify(service.published), logged.join('\n')]) expect(said).not.toMatch(/example|Spare|accounts-service-/i)
     // The next look at the same agent has nothing new.
     service.tell({ kind: 'running', session: row({ model: 'claude-opus-5-5' }) })
-    expect(service.published.slice(1)).toEqual([['one', { accountState: offered() }]])
+    expect(service.published).toHaveLength(1)
   })
 
   it('is offered nothing once the agent is in another conversation', async () => {
@@ -691,6 +703,33 @@ describe('an agent that stops at its limit', () => {
     stop(service)
     await soon(() => expect(service.published).toHaveLength(1))
     expect(service.published[0][1].accountState).toMatchObject({ show: 'none', from: idOf('work') })
+  })
+
+  it('a service that starts again takes off its row what the one before it left there and this one doesn\'t say', async () => {
+    const { parts, shown } = keeping(row())
+    let isGone = false
+    stop(started({ now: Date.now }, '', (session, fields) => { if (!isGone) parts!(session, fields) }))
+    await soon(() => expect(shown()).toEqual({ accountState: offered() }))
+    // The service goes. The person goes on there by themselves meanwhile.
+    isGone = true
+    appendFileSync(path, `${JSON.stringify({ type: 'user', timestamp: new Date(at + 1_000).toISOString(), message: { role: 'user', content: 'go on' } })}\n`)
+    const after = started({ now: Date.now }, '', parts)
+    after.tell({ kind: 'running', session: row() })
+    await soon(() => expect(shown()).toEqual({}))
+    expect(await choices(after)).toEqual([])
+  })
+
+  it('that another engine took the place of has nothing of it on its row, nor has a service that starts again', async () => {
+    const { parts, shown } = keeping(row()), other = row({ engine: 'hermes' })
+    let isGone = false
+    const before = started({ now: Date.now }, '', (session, fields) => { if (!isGone) parts!(session, fields) })
+    stop(before)
+    await soon(() => expect(shown()).toEqual({ accountState: offered() }))
+    isGone = true
+    started({ now: Date.now }, '', parts).tell({ kind: 'running', session: other })
+    expect(shown()).toEqual({})
+    before.tell({ kind: 'running', session: other })
+    expect([before.published.at(-1), await choices(before)]).toEqual([['one', {}], []])
   })
 
   it('closed and opened again at once, it is offered the same again', async () => {
@@ -1012,7 +1051,9 @@ describe('an agent that stops at its limit', () => {
       })
       begin({ rows: async () => all, door: door({ look: async ({ agentId }) => agentId === 'two' ? IDLE : doing, settled: async () => doing }) })
       for (const session of all) service.tell({ kind: 'running', session })
-      for (const agentId of names) await service.ask('accounts_switch', { agentId, to: idOf('spare') })
+      await service.ask('accounts_switch', { agentId: 'one', to: idOf('spare') })
+      await soon(() => expect(last()?.show).toBe('waiting'))
+      await service.ask('accounts_switch', { agentId: 'two', to: idOf('spare') })
       await soon(() => expect(turns.agentIds).toEqual(['one', 'two']))
       // The other is on its way: it is over before the next case.
       await soon(() => expect(service.published.filter(([id]) => id === 'two').at(-1)?.[1].accountState.show).not.toBe('moving'))

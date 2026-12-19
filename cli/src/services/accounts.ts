@@ -88,8 +88,6 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const seen = new Map<string, Seen>()
   /** The agents that run here, as the core last told of each. */
   const running = new Map<string, AgentView>()
-  /** Those whose row says something of their account. */
-  const marked = new Set<string>()
   const choices = createChoices({
     store, home, env, now,
     keys: () => readAccountKeys(core.dataDir),
@@ -269,13 +267,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return its && (!choice || its.stop === choice.stop || isUnderWay(its)) ? its : choice
   }
 
-  /** Puts what is to be said of that agent's account on its row, or takes it off. */
+  /** Puts what is to be said of that agent's account on its row, or takes off what is there. The core keeps that for longer
+   *  than this process lives, so it is never taken for empty: what it has already is not sent again (framePublisher.ts). */
   function mark(agentId: string): void {
     const row = running.get(agentId), state = stateOf(agentId)
-    if (!row || !state && !marked.has(agentId)) return
-    if (state) marked.add(agentId)
-    else marked.delete(agentId)
-    core.agents.publishFrame?.(row, state ? { accountState: state } : {})
+    if (row) core.agents.publishFrame?.(row, state ? { accountState: state } : {})
   }
 
   /** A choice is for the conversation its agent is in, and so is what came of it. While a switch is under way, only its end says
@@ -287,6 +283,16 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     if (stop && !choices.at(agentId)) switcher.dismiss(agentId, stop)
   }
 
+  /** That agent runs no more, or another engine's does in its place. */
+  function left(agentId: string): void {
+    running.delete(agentId)
+    watch.ended(agentId)
+    copied.delete(agentId)
+    switcher.gone(agentId)
+    // The switch itself ends its engine, and its choice is there again if it goes back.
+    if (switcher.state(agentId)?.show !== 'moving') choices.asked(agentId)
+  }
+
   core.agents.follow?.((event) => {
     if (event.kind === 'running' && isEngine(event.session.engine)) {
       if (!running.has(event.session.agentId)) choices.back(event.session.agentId)
@@ -295,15 +301,10 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       watch.row(event.session)
       mark(event.session.agentId)
       switcher.back(event.session)
-    } else if (event.kind === 'ended') {
-      running.delete(event.agentId)
-      marked.delete(event.agentId)
-      watch.ended(event.agentId)
-      copied.delete(event.agentId)
-      switcher.gone(event.agentId)
-      // The switch itself ends its engine, and its choice is there again if it goes back.
-      if (switcher.state(event.agentId)?.show !== 'moving') choices.asked(event.agentId)
-    }
+    } else if (event.kind === 'running') {
+      left(event.session.agentId)
+      core.agents.publishFrame?.(event.session, {})
+    } else if (event.kind === 'ended') left(event.agentId)
   }, { each: true, frames: true })
 
   /** What a person calls an account of theirs: its name, or the number it was given, or the engine's own login. */

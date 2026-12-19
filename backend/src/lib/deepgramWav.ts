@@ -33,8 +33,11 @@ export function pickVoiceLang(value: unknown): string {
  *
  * So the query carries no encoding hints at all and the file goes up under its real Content-Type. Deepgram
  * reads the container and honours whatever rate and channel count the app actually recorded at.
+ *
+ * `timeoutMs` is what the caller has left for this call: the voice route gives less after a slow fallback (#5723).
  */
-export async function transcribeWavWithDeepgram(audio: Buffer, contentType: string, lang: string): Promise<string> {
+export async function transcribeWavWithDeepgram(audio: Buffer, contentType: string, lang: string,
+  timeoutMs = STT_TIMEOUT_MS): Promise<string> {
   if (!env.DEEPGRAM_API_KEY) throw new Error('DEEPGRAM_API_KEY not set')
   // Model per language, and this is measured, not assumed. On a real 5s Vietnamese WAV, nova-3 with
   // `language=vi` returns an EMPTY transcript — no error, confidence 0.0, correct duration in the
@@ -47,7 +50,7 @@ export async function transcribeWavWithDeepgram(audio: Buffer, contentType: stri
     method: 'POST',
     headers: { Authorization: `Token ${env.DEEPGRAM_API_KEY}`, 'Content-Type': contentType },
     body: new Uint8Array(audio),
-    signal: AbortSignal.timeout(STT_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   })
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
