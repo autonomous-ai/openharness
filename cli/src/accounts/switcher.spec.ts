@@ -231,8 +231,8 @@ async function open(): Promise<void> {
   switcher = createSwitcher(deps)
 }
 type Want = Parameters<typeof switcher.ask>[0]
-const ask = (over: Partial<Want> = {}): ReturnType<typeof switcher.ask> =>
-  switcher.ask({ row: rowOf(), stop: stopOf(), to: null, by: 'tap', mayEnd: false, ...over })
+const ask = ({ row = rowOf(), ...over }: Partial<Want> = {}): ReturnType<typeof switcher.ask> =>
+  switcher.ask({ row, stop: stopOf(row.agentId), to: null, by: 'tap', mayEnd: false, ...over })
 /** How a switch that was taken ends. */
 const switched = async (over: Partial<Want> = {}): Promise<string> => {
   const asked = ask(over)
@@ -309,7 +309,7 @@ describe('an agent at its limit', () => {
     await start('b')
     for (const [i, by] of (['agent', 'auto'] as const).entries()) {
       const row = agent(`agent-${i}`, { n: i + 1 })
-      expect(await switched({ row, stop: stopOf(row.agentId), by })).toBe('done')
+      expect(await switched({ row, by })).toBe('done')
       expect([store.handled(`stop-${row.agentId}`), store.pickedAt('claude', row.agentId)]).toEqual([true, 0])
     }
   })
