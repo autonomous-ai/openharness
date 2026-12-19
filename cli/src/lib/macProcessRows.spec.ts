@@ -139,20 +139,24 @@ describe('the process table the devices read on macOS', () => {
       // Until `ps` shows each child as it will be read: the second with its new title.
       for (const deadline = Date.now() + 10_000; ;) {
         const shown = execFileSync('ps', ['-o', 'pid=,args=', '-p', children.map((child) => child.pid).join(',')], { encoding: 'utf8' })
-        if (shown.trim().split('\n').length === 2 && shown.includes(' 127.0.0.1:63834')) break
+        // Its `-e` script holds the address too, so the line counts only once `-e` is gone from it: the title is set.
+        const lines = shown.trim().split('\n')
+        if (lines.length === 2 && lines.some((line) => line.includes(' 127.0.0.1:63834') && !line.includes(' -e '))) break
         if (Date.now() > deadline) throw new Error(`the children never showed as started: ${shown}`)
         await new Promise((resolve) => setImmediate(resolve))
       }
       const read = macProcessRows()
       const [mine, daemons] = [(await read())!, (await readProcessRows())!]
       const theirs = new Map(daemons.map((row) => [row.pid, row]))
-      for (const child of children) {
-        const { tty: _tty, other: _other, ...row } = mine.find((one) => one.pid === child.pid)!
-        // The daemon's reader gives a rewritten title whole as the program's path, where the devices' read gives the path.
-        const { commandPath: _path, ...said } = theirs.get(child.pid!)!
-        expect({ ...row, commandPath: undefined }).toEqual({ ...said, commandPath: undefined })
-        expect(commandOf(row), row.args).toBe(node)
-      }
+      const rowOf = (pid: number | undefined) => { const { tty: _tty, other: _other, ...row } = mine.find((one) => one.pid === pid)!; return row }
+      const [plain, titled] = children.map((child) => rowOf(child.pid))
+      expect(plain).toEqual(theirs.get(plain!.pid))
+      expect(commandOf(plain!)).toBe(node)
+      // The daemon's reader gives a rewritten title whole as the program's path, where the devices' read gives the path.
+      const said = theirs.get(titled!.pid)!
+      expect(commandOf(titled!)).toBe(node)
+      expect(commandOf(said)).toBe(`${node} 127.0.0.1:63834`)
+      expect({ ...titled, commandPath: undefined }).toEqual({ ...said, commandPath: undefined })
       const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker)
       for (const row of both) expect(row.parentPid, String(row.pid)).toBe(theirs.get(row.pid)!.parentPid)
       const ttys = new Map(execFileSync('ps', ['-axo', 'pid=,tty='], { encoding: 'utf8' }).trim().split('\n')
