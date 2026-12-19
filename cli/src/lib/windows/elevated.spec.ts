@@ -85,8 +85,8 @@ describe('windowsAdminRunner', () => {
     expect(CHANGED).toBe('The administrator step changed after it was prepared, so nothing ran. Try again.')
     // The elevated side asks for nothing it would have to find: the pipe's owner may identify it, never act as it.
     expect(command).toContain('[Security.Principal.TokenImpersonationLevel]::Identification')
-    expect(command.startsWith("$PSModuleAutoLoadingPreference = 'None'; ")).toBe(true)
-    expect(command).not.toMatch(/New-Object|Import-Module/)
+    // .NET alone, no command: none can be one a module on the person's PSModulePath stands in for.
+    expect(command).not.toMatch(/(?<![\w$.-])[A-Z][A-Za-z]+-[A-Z][A-Za-z]+/)
   })
 
   it('opens the pipes to this account, Administrators and SYSTEM alone, and waits on each only while the elevated step runs', () => {
