@@ -423,23 +423,29 @@ export class RowsOut {
   }
 
   /** What [host] is to close and to be posted: each row it has not taken as it is, or has not heard. One new again under
-   *  its id (a prompt asked again in the same words) is closed first where the host may hold it, which rings no row twice
-   *  until it was closed. */
+   *  its id (a prompt asked again in the same words) is closed first where the host may hold it, also from before it came
+   *  here, as a host rings no row twice until it was closed. */
   private owed(host: RowHost): { close: string[]; post: Array<OutRow & { sound: boolean }> } {
-    const { all, took, told } = host
+    const { all, took } = host
     const post = [...this.target.values()].map((row) => ({ ...row, sound: this.sounds(host, row) }))
       .filter(({ card, key, sound }) => all || sound || took.get(card.id) !== key)
-    const again = post.filter(({ card: { id }, newAt, sound }) => sound && took.has(id) && told.has(id) && told.get(id)!.newAt !== newAt)
+    const again = post.filter((row) => row.sound && took.has(row.card.id) && this.last(host, row)?.newAt !== row.newAt)
     const gone = all ? [] : [...took.keys()].filter((id) => !this.target.has(id))
     return { close: [...gone, ...again.map(({ card }) => card.id)].slice(0, NOTICE_CARDS_MAX), post }
   }
 
   /** Whether [row] is to sound at [host]: new since the host came, and not heard there. A menu beside its quota row is
-   *  quiet, as that row sounds for both, and one past it was told as that row was. */
-  private sounds({ since, told }: RowHost, { card: { id, replaces }, newAt }: OutRow): boolean {
-    if (newAt === undefined || newAt < since || (replaces !== undefined && this.target.has(replaces))) return false
-    const last = told.get(id) ?? (replaces === undefined ? undefined : told.get(replaces))
+   *  quiet, as that row sounds for both. */
+  private sounds(host: RowHost, row: OutRow): boolean {
+    const { card: { replaces }, newAt } = row
+    if (newAt === undefined || newAt < host.since || (replaces !== undefined && this.target.has(replaces))) return false
+    const last = this.last(host, row)
     return last?.newAt !== newAt || !last.heard
+  }
+
+  /** What [host] was last told of [row]'s need: a menu past its quota row was told as that row was. */
+  private last({ told }: RowHost, { card: { id, replaces } }: OutRow): { newAt: number; heard: boolean } | undefined {
+    return told.get(id) ?? (replaces === undefined ? undefined : told.get(replaces))
   }
 
   /** One close of [ids] at [host]. */
