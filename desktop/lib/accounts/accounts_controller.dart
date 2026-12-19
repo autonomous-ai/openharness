@@ -26,9 +26,9 @@ enum AccountsStatus { reading, read, failed, unsupported, away }
 /// The Claude Code and Codex accounts of the person's computers: the Settings screen and the status bar read this one.
 ///
 /// The computer an account is on holds the truth. Its newest answer is shown, a change is shown at once and taken back
-/// when it is refused, and nothing is asked on a timer: a list is read when a screen asks, and, while somebody listens,
-/// when a computer connects, at most once in [connectEvery] and in sight alone, and, for this one, when the app is back
-/// in front. Between lists, the usage that is read for the Models menu anyway counts too.
+/// when it is refused, and nothing is asked on a timer but a list that failed: one is read when a screen asks, and, while
+/// somebody listens, when a computer connects, at most once in [connectEvery] and in sight alone, and, for this one, when
+/// the app is back in front. Between lists, the usage that is read for the Models menu anyway counts too.
 ///
 /// Every change answers the error to show, or null.
 class AccountsController extends ChangeNotifier {
@@ -451,6 +451,7 @@ class AccountsController extends ChangeNotifier {
       machine!.status = AccountsStatus.reading;
     }
     machine?.reading = null;
+    _connects[machineId]?.failures = 0;
     _readConnected(machineId);
   }
 
@@ -476,6 +477,15 @@ class AccountsController extends ChangeNotifier {
     _adding.clear();
     _addedFor.clear();
     _changed();
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    super.removeListener(listener);
+    if (hasListeners) return;
+    for (final connect in _connects.values) {
+      connect.retriesNoMore();
+    }
   }
 
   @override
@@ -521,6 +531,18 @@ class AccountsController extends ChangeNotifier {
       ..askedAt = now
       ..last = null;
     unawaited(refresh(machineId));
+  }
+
+  /// Reads [machineId], whose list failed, again after the Models menu's waits.
+  void _retryLater(String machineId) {
+    if (!hasListeners || !_canAsk(machineId)) return;
+    final connect = _connects.putIfAbsent(machineId, _Connect.new);
+    const waits = ModelsMenuController.failureRetries;
+    if (connect.retry != null || connect.failures == waits.length) return;
+    connect.retry = Timer(
+      waits[connect.failures++],
+      () => _readConnected(machineId),
+    );
   }
 
   void _inSightChanged() {
@@ -626,6 +648,7 @@ class AccountsController extends ChangeNotifier {
         ..asked = asked;
     } else {
       machine.status = AccountsStatus.failed;
+      _retryLater(machineId);
     }
     for (final change in _changes) {
       if (asked > change.asked &&
@@ -746,6 +769,10 @@ class _Connect {
   /// The next one, at the end of its minute.
   Timer? timer;
 
+  /// The next one after a list that failed, and how many of those there were in a row.
+  Timer? retry;
+  int failures = 0;
+
   /// One has to be read once the window is in sight.
   bool owed = false;
 
@@ -755,11 +782,19 @@ class _Connect {
   void isAnswered() {
     readAt = askedAt ?? readAt;
     askedAt = null;
+    failures = 0;
+    retriesNoMore();
+  }
+
+  void retriesNoMore() {
+    retry?.cancel();
+    retry = null;
   }
 
   void waitsNoMore() {
     timer?.cancel();
     timer = null;
+    retriesNoMore();
     owed = false;
   }
 }
