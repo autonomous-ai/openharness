@@ -1168,7 +1168,7 @@ static void next_ms(void)
     R[0].age_s = HT_NEEDS_AGE_MAX_S;   // 99d, the most it says: it never turns
     rows(2, 2, 0);
     draw_page();
-    CHECK(age_under_letter("99d") && ph_need_next_ms(&N, &M, 1000) == UINT32_MAX);
+    CHECK(age_under_letter("99d") && ph_need_next_ms(&N, &M, 1000) == 86400000);   // a day: never a wrapped wake
     R[0].age_s = 0;
     rows(2, 2, 0);
     N.card.replying = true;

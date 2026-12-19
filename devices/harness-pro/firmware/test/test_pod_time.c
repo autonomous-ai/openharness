@@ -50,7 +50,7 @@ int main(void)
     age_next(3540000, 60000); age_next(3599000, 1000); age_next(3600000, 3600000);            // 59m, then 1h
     age_next(86399000, 1000); age_next(86400000, 86400000); age_next(86400000 + 5000, 86395000);   // 23h, then 1d
     age_next(25ull * 86400000 + 1500, 86398500u); age_next(99ull * 86400000 - 1, 1);   // past int32 ms; the 99th day
-    age_next(99ull * 86400000, UINT32_MAX); age_next(148ull * 86400000, UINT32_MAX);    // 99d for good
+    age_next(99ull * 86400000, 86400000); age_next(148ull * 86400000, 86400000);    // 99d for good: a day, a wake that never wraps
     fmt(0, "0:00"); fmt(7, "0:07"); fmt(135, "2:15"); fmt(3599, "59:59");
     fmt(3600, "1h"); fmt(3900, "1h 5m"); fmt(3660, "1h 1m"); fmt(3659, "1h"); fmt(86399, "23h 59m");
     fmt(86400, "1d"); fmt(90000, "1d 1h"); fmt(86400 + 3599, "1d"); fmt(604799, "6d 23h");
