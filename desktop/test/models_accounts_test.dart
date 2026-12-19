@@ -964,6 +964,150 @@ void main() {
     }
   });
 
+  group('from anywhere else', () {
+    List<Object> used(String account, {String engine = 'claude'}) => [
+      'accounts_update',
+      {'engine': engine, 'action': 'use', 'id': _id(account, engine: engine)},
+    ];
+
+    testWidgets('new agents start on the account, and no pane changes', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openModels();
+      await window.tap(window.row('work'));
+      expect(studio.asked, isEmpty);
+      expect(window.buttons, ['Use', 'Refresh']);
+
+      await tester.tap(window.button('Use'));
+      await tester.tap(window.button('Use'));
+      await window.settle();
+      expect(studio.asked, [used('work')]);
+      // The list says so, as the status bar's menu does.
+      expect(window.said('work').first, '●');
+      expect(window.said('default').first, 'System default · Personal');
+      expect(window.buttons, ['Refresh']);
+      expect(
+        window.app.accounts.forNewAgents('studio', 'claude')?.name,
+        'Work',
+      );
+
+      // Return on its row asks nothing more.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await window.settle();
+      expect(studio.asked, hasLength(1));
+      await window.close();
+    });
+
+    testWidgets('with no pane at all, also a Codex account', (tester) async {
+      final studio = _studio()
+        ..codex.add(_account('work', engine: 'codex', number: 1, name: 'Work'));
+      final window = _Window(tester, [studio]);
+      await window.show();
+      await window.openModels();
+      await window.tap(window.row('work', engine: 'codex'));
+      await window.tap(window.button('Use'));
+      expect(studio.asked, [used('work', engine: 'codex')]);
+      expect(window.said('work', engine: 'codex').first, '●');
+    });
+
+    testWidgets('one at its limit can be picked, one signed out can\'t', (
+      tester,
+    ) async {
+      final studio = _Computer('studio', [
+        _account('default', state: 'out'),
+        _account('work', number: 1, name: 'Work', used: 4),
+        _account('full', number: 2, name: 'Full', used: 100, limited: true),
+        _account('out', number: 3, name: 'Lab', state: 'out'),
+        _account('gone', number: 4, name: 'Old', state: 'missing'),
+      ])..inUse['claude'] = _id('work');
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openModels();
+      for (final (account, reason) in [
+        ('out', 'Not signed in'),
+        ('gone', 'Folder not found'),
+      ]) {
+        await window.tap(window.row(account));
+        expect(window.buttons, ['Refresh']);
+        expect(find.text(reason), findsWidgets);
+      }
+      for (final account in ['full', 'default']) {
+        await window.tap(window.row(account));
+        expect(find.text('Not signed in'), findsNothing);
+        await window.tap(window.button('Use'));
+      }
+      expect(studio.asked, [used('full'), used('default')]);
+    });
+
+    testWidgets('a pick that was not kept says so', (tester) async {
+      final studio = _studio()..refusesUse = 'SERVICE_UNAVAILABLE';
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openModels();
+      await window.tap(window.row('work'));
+      await window.tap(window.button('Use'));
+      expect(find.text("Couldn't save that. Try again."), findsOneWidget);
+      expect(window.said('default').first, '●');
+      expect(window.buttons, ['Use', 'Refresh']);
+    });
+
+    testWidgets('a chip\'s picker doesn\'t lend its pane to Models', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openChip();
+      await window.tap(find.byKey(const ValueKey('search-category-Machines')));
+      await chord(tester, LogicalKeyboardKey.keyI);
+      await window.settle();
+      expect(window.heading, ['New agents · Mac Studio']);
+      await window.tap(window.row('work'));
+      await window.tap(window.button('Use'));
+      expect(studio.asked, [used('work')]);
+    });
+  });
+
+  group('without accounts, a subscription is picked as before', () {
+    for (final (from, opens) in [
+      ('the pane\'s chip', (_Window window) => window.openChip()),
+      ('Models alone', (_Window window) => window.openModels()),
+    ]) {
+      for (final refuses in ['UNSUPPORTED', 'TIMEOUT']) {
+        testWidgets('from $from, where it answers $refuses', (tester) async {
+          final studio = _studio()..refuses = refuses;
+          final window = _Window(tester, [studio]);
+          await window.openAgent(studio, model: 'qwen-local');
+          await window.show();
+          await opens(window);
+          final search = window.search;
+          search.move(
+            search.rows.indexWhere((row) => row.title.startsWith('Anthropic')) -
+                search.cursor,
+          );
+          await window.settle();
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+          await window.settle();
+          // Alone, while nobody knows whether this computer has accounts, a pick could be meant for new agents.
+          expect(studio.asked, [
+            if (refuses == 'UNSUPPORTED' || from != 'Models alone')
+              [
+                'agent_retarget',
+                {'agentId': 'a1', 'clearGrid': true},
+              ],
+          ]);
+        });
+      }
+    }
+  });
+
   group('a model that is no account\'s is for the focused pane, as before', () {
     for (final (from, opens) in [
       ('the pane\'s chip', (_Window window) => window.openChip()),
