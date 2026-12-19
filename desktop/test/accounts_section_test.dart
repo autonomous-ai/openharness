@@ -287,7 +287,8 @@ void main() {
         ..has('work', '61% used · resets in 3h 11m')
         ..has('lab', 'Account 3')
         ..has('lab', 'Sign in to see usage')
-        ..has('codex', 'System default');
+        ..has('codex', 'System default')
+        ..has('codex', 'Active');
       expect(f.within('work', find.text('Active')), findsNothing);
       expect(find.text('2 accounts'), findsOneWidget);
       expect(f.shown(['lab', 'work', 'default']), ['default', 'work', 'lab']);
