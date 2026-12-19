@@ -105,6 +105,15 @@ const limited = (at: number): string => `${asked('go on', at - 1)}${line('assist
   message: { role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text: "You've hit your 5-hour limit" }] },
 })}`
 
+const CODEX_ID = '01a20001-1111-7222-8333-444455556666'
+/** A Codex conversation whose last turn ended [at] in that error, or in none. */
+const codexTurn = (at: number, error?: string): string => [
+  { type: 'session_meta', payload: { id: CODEX_ID, cwd: '/work/app' } },
+  { type: 'event_msg', payload: { type: 'task_started', turn_id: 't' } },
+  { type: 'event_msg', payload: { type: 'user_message', message: 'go on' } },
+  { type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', ...(error ? { error: { message: "You've hit your usage limit.", codex_error_info: error } } : {}) } },
+].map((each) => `${JSON.stringify({ timestamp: new Date(at).toISOString(), ...each })}\n`).join('')
+
 /** An agent under the account of [on], at its limit since a minute ago unless [lines] says what its conversation is. */
 function agent(agentId = 'agent-1', { on = 'default', n = 1, lines = limited(NOW - MINUTE) }: { on?: string; n?: number; lines?: string } = {}): AgentView {
   const transcriptPath = join(folder(on), 'projects', '-work-app', `${idOf(n)}.jsonl`)
@@ -211,7 +220,7 @@ async function start(...names: string[]): Promise<void> {
 /** The service as it starts, over what is on the disk. */
 async function open(): Promise<void> {
   store = createAccountStore(data, { machineId: MACHINE, now: () => now, home, env })
-  await store.look()
+  await store.look().catch(() => {})
   const real = store
   const deps: SwitchDeps = {
     store: { ...real, saveSwitch: async (record) => {
@@ -611,5 +620,206 @@ describe('an account picked by name', () => {
     agents.set('agent-2', { row: { ...row, agentId: 'agent-2' }, doing: IDLE })
     expect(await no()).toEqual({ why: 'two_panes' })
     expect([saved, changed, restarts, did.calls.includes('closeLimitMenu')]).toEqual([[], [], [], false])
+  })
+})
+
+describe('the copy and the restart', () => {
+  const during = (n: number, happens: () => void) => { did.copying = () => { if (copies() === n) happens() } }
+
+  it('is made again for what was written while it ran, after another look', async () => {
+    await start('b')
+    agent()
+    during(1, () => { write(asked('one more', NOW)) })
+    expect(await switched()).toBe('done')
+    expect(did.calls.filter((call) => /settled|copy|restart$/.test(call))).toEqual(['settled', 'copy', 'settled', 'copy', 'restart', 'settled'])
+    expect(restarts).toHaveLength(1)
+    expect(readFileSync(rowOf().transcriptPath!, 'utf8')).toContain('one more')
+  })
+
+  it('is made again when the core finds the agent used since: one switch, and each try has an id of its own', async () => {
+    await start('b')
+    agent()
+    instead = [async () => ({ refused: 'changed' })]
+    expect(await switched()).toBe('done')
+    expect([copies(), restarts.length, said.length]).toEqual([2, 2, 1])
+    expect(new Set(restarts.map(({ creationId }) => creationId)).size).toBe(2)
+    expect(saved.filter(({ step }) => step === 'restarting').map(({ creationId }) => creationId)).toEqual(restarts.map(({ creationId }) => creationId))
+    expect(store.list('claude')).toHaveLength(2)
+  })
+
+  it.each<[string, SwitchWhyOf['why']]>([['changed', 'busy'], ['working', 'busy'], ['asks', 'busy'], ['draft', 'draft'], ['commands', 'commands']])(
+    'refused three times (%s) is over, with nothing closed', async (answer, why) => {
+      await start('b')
+      agent()
+      instead = Array.from({ length: 4 }, () => async () => ({ refused: answer } as Restarted))
+      expect(await switched()).toBe('refused')
+      expect([copies(), restarts.length, said.length]).toEqual([3, 3, 0])
+      expect(rowOf().transcriptPath).toContain(folder('default'))
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
+      expect([store.handled('stop-agent-1'), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+    })
+
+  it('three copies that were each too late are over, and nothing was asked of the core', async () => {
+    await start('b')
+    agent()
+    did.copying = () => { write(asked('again', NOW)) }
+    expect(await switched()).toBe('refused')
+    untouched()
+    expect(copies()).toBe(3)
+    expect(switcher.state('agent-1')).toMatchObject({ why: 'busy' })
+  })
+
+  it.each<[string, () => void]>([
+    ['another conversation', () => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(9) } }],
+    ['no engine, as it was closed', () => { agents.delete('agent-1') }],
+  ])('with %s by then: no second copy, and the switch is over', async (_, happens) => {
+    await start('b')
+    agent()
+    during(1, () => { write(asked('x', NOW)); happens() })
+    expect(await switched()).toBe('refused')
+    expect([copies(), restarts, said]).toEqual([1, [], []])
+    expect([switcher.state('agent-1'), store.switches(now)]).toEqual([null, []])
+  })
+
+  it.each<[string, () => unknown, string, string]>([
+    ['another copy of the conversation is there', () => ({ ok: false, why: 'other_copy' }), 'refused', 'other_copy'],
+    ['the disk is full', () => ({ ok: false, why: 'disk' }), 'refused', 'disk'],
+    ['the copy fails', () => ({ ok: false, why: 'failed' }), 'went_back', 'went_back'],
+    ['the copy rejects', () => { throw failure('EIO') }, 'went_back', 'went_back'],
+  ])('when %s, nothing is closed', async (_, copied, end, why) => {
+    await start('b')
+    agent()
+    did.copying = copied
+    expect(await switched()).toBe(end)
+    untouched()
+    expect(copies()).toBe(1)
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: 'stop-agent-1', from: id('default'), to: id('b'), why })
+  })
+
+  it.each([['ENOSPC', 'disk'], ['OTHER_COPY', 'other_copy'], ['EIO', 'went_back']])('a setup or a list of files that fails with %s is %s', async (code, why) => {
+    await start('b')
+    agent()
+    did.preparing = () => { throw failure(code) }
+    await switched()
+    untouched()
+    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, why])
+  })
+
+  it('one conversation in two panes is not switched', async () => {
+    await start('b')
+    const row = agent()
+    agents.set('agent-2', { row: { ...row, agentId: 'agent-2' }, doing: WORKING })
+    expect(await switched()).toBe('refused')
+    untouched()
+    expect([copies(), switcher.state('agent-1')?.why]).toEqual([0, 'two_panes'])
+  })
+
+  it.each<[string, () => Promise<Restarted>]>([
+    ['the old account again', async () => ({ ran: 'old', sessionId: idOf(1) })],
+    ['a daemon that can\'t', async () => ({ refused: 'unsupported' })],
+    ['a refusal with no name', async () => ({ refused: 'other' })],
+    ['no line to the daemon', async () => { throw failure('ECONNREFUSED') }],
+    ['no known end, and the row on the old account', async () => { throw failure('RESTART_UNCONFIRMED') }],
+    ['no engine as last seen, and then the old one', async () => ({ ran: 'none' })],
+  ])('%s: the agent went back, and is told nothing', async (_, answer) => {
+    await start('b')
+    agent()
+    instead = [answer]
+    expect(await switched()).toBe('went_back')
+    expect([restarts.length, said]).toEqual([1, []])
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: 'stop-agent-1', from: id('default'), to: id('b'), why: 'went_back' })
+    expect([store.handled('stop-agent-1'), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+  })
+
+  it.each<[string, Restarted | Error]>([['no known end', failure('RESTART_UNCONFIRMED')], ['no engine as last seen', { ran: 'none' }]])(
+    '%s, and the row on the new account: it moved', async (_, answer) => {
+      await start('b')
+      agent()
+      instead = [async (_, as) => {
+        await as()
+        if (answer instanceof Error) throw answer
+        return answer
+      }]
+      expect(await switched()).toBe('done')
+      expect(said).toHaveLength(1)
+      expect(switcher.state('agent-1')).toMatchObject({ show: 'moved', to: id('b') })
+    })
+
+  it('brings no engine back: the agent is stopped, and the row says so', async () => {
+    await start('b')
+    agent()
+    instead = [async () => { agents.delete('agent-1'); return { ran: 'none' } }]
+    expect(await switched()).toBe('went_back')
+    expect(said).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'stopped' })
+  })
+
+  it('whose end isn\'t known, with the engine still on its way, is not called over: its record stays', async () => {
+    await start('b')
+    agent()
+    instead = [async () => {
+      agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'starting', home: { home: folder('b'), transcriptPath: 'x' } } } as unknown as AgentView
+      throw failure('RESTART_UNCONFIRMED')
+    }]
+    await switched()
+    expect(said).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
+    expect(store.switches(now)).toMatchObject([{ step: 'restarting', creationId: restarts[0].creationId }])
+    expect(ends).toEqual([])
+  })
+
+  it.each<[string, () => void]>([
+    ['in another conversation', () => { agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) } }],
+    ['in another file of it', () => { agents.get('agent-1')!.row = { ...rowOf(), transcriptPath: join(folder('b'), 'projects', 'other', `${idOf(1)}.jsonl`) } }],
+  ])('%s, the engine is sent back to the old account once', async (_, happens) => {
+    await start('b')
+    agent()
+    const there = rowOf()
+    instead = [async (_, as) => { const ran = await as(); happens(); return ran }, async () => {
+      agents.get('agent-1')!.row = there
+      return { ran: 'new', sessionId: idOf(1) }
+    }]
+    expect(await switched()).toBe('went_back')
+    expect(restarts).toMatchObject([{ home: folder('b') }, { home: null, sessionId: idOf(1), bytes: restarts[0].bytes }])
+    expect(restarts[1].creationId).not.toBe(restarts[0].creationId)
+    expect(said).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
+    expect([store.handled('stop-agent-1'), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+  })
+
+  it('that can\'t be sent back is never said to be on the old account', async () => {
+    await start('b')
+    agent()
+    instead = [async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), sessionId: idOf(7) }; return ran }]
+    expect(await switched()).toBe('went_back')
+    expect(restarts).toHaveLength(2)
+    expect(said).toEqual([])
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'unsure' })
+  })
+
+  it('closed by the person as it came back is over, with nothing on its row', async () => {
+    await start('b')
+    agent()
+    instead = [async (_, as) => { const ran = await as(); agents.delete('agent-1'); return ran }]
+    expect(await switched()).toBe('done')
+    expect([said, switcher.state('agent-1'), store.switches(now)]).toEqual([[], null, []])
+  })
+
+  it('moves a Codex agent the same way', async () => {
+    await start()
+    mkdirSync(folder('b')); linkCodexProfile(folder('b'))
+    await open()
+    for (const name of ['default', 'b']) signedIn.set(name, { state: 'in', key: keyOf(name), email: null, organization: null, plan: null })
+    const path = `sessions/2026/12/19/rollout-2026-12-19T10-00-00-${CODEX_ID}.jsonl`
+    mkdirSync(dirname(join(folder('default', 'codex'), path)), { recursive: true })
+    writeFileSync(join(folder('default', 'codex'), path), codexTurn(NOW - MINUTE, 'usage_limit_exceeded'))
+    agents.set('agent-1', { doing: IDLE, row: {
+      agentId: 'agent-1', engine: 'codex', sessionId: CODEX_ID, transcriptPath: join(folder('default', 'codex'), path), claudeHome: null, codexHome: null,
+      model: 'gpt-5.5', registeredAt: 1, active: true,
+    } as unknown as AgentView })
+    expect(await switched({ stop: { ...stopOf(), engine: 'codex' } })).toBe('done')
+    expect(rowOf()).toMatchObject({ codexHome: folder('b'), transcriptPath: join(folder('b'), path) })
+    expect(said).toHaveLength(1)
+    expect(ends).toEqual([['codex', 'tap', 'done']])
   })
 })
