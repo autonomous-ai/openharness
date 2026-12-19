@@ -286,7 +286,7 @@ describe('native input write evidence', () => {
     f.sendKey.mockImplementation(() => new Promise(resolve => { resolveKey = resolve }))
     await f.send('A'); await f.send('B')
     await vi.advanceTimersByTimeAsync(1500)
-    expect(f.sendKey).toHaveBeenCalledExactlyOnceWith('agent', 'Enter')
+    expect(f.sendKey).toHaveBeenCalledExactlyOnceWith('agent', 'Enter', expect.any(Function))
     expect(f.inject).toHaveBeenCalledTimes(1)
     resolveKey(false) // no proof whether the key took effect
     await vi.advanceTimersByTimeAsync(30_000)
@@ -553,7 +553,7 @@ describe('a message typed whose Enter waits (#5716)', () => {
     const inject = vi.fn<(id: string, text: string) => Promise<TerminalActionResult>>(async () => ok)
     inject.mockImplementationOnce(async () => { kept = true; return terminalEnterWithheld('screen_unreadable') })
     const device = makeDevice({ inject, isAwaitingUser: async () => false, onDelivery, onInputStatus, capture: async () => '› ',
-      left: { look: async () => { const end = await look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, stopped: () => stopped } })
+      left: { look: async () => { const end = await look(); if (end.end !== 'waits') kept = false; return end }, has: () => kept, stopped: () => stopped, going: () => () => !stopped } })
     return { device, inject, look, onDelivery, onInputStatus, stop: () => { stopped = true }, said: () => onDelivery.mock.calls.map(([e]) => [e.deliveryId, e.state, e.reason].filter(Boolean).join(' ')) }
   }
   afterEach(() => { vi.useRealTimers() })

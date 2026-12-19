@@ -41,6 +41,8 @@ interface Input {
   /** Typed, its Enter waiting (core/leftInBox.ts): finished where it stands, never typed again, and never expired. */
   typed?: boolean
   typedAt?: number
+  /** Whether no Stop came since it began to be typed: asked before its Enter is pressed again. */
+  going?: () => boolean
 }
 interface State {
   busy: boolean
@@ -65,10 +67,11 @@ export interface DeviceInputDeps {
   /** Typed only into an empty box: a person's draft holds it, nothing written ([BOX_NOT_EMPTY]). Its Enter retry
    *  (`sendKey`) is not held, as its own text in the box reads as a draft. */
   inject: (id: string, text: string) => Promise<boolean | TerminalActionResult>
-  sendKey: (id: string, key: string) => Promise<boolean | TerminalActionResult>
+  sendKey: (id: string, key: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
   /** The words Harness left in an agent's box (core/leftInBox.ts). */
-  left?: { look: (agentId: string) => Promise<LeftEnd>; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean }
+  left?: { look: (agentId: string) => Promise<LeftEnd>; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
+    going: (agentId: string) => () => boolean }
   /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
   isAwaitingUser?: (session: RegisteredSession) => Promise<boolean>
@@ -258,6 +261,7 @@ export class AutonomousDeviceInput {
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
       item.dispatched = true
       state.pending.push(item)
+      item.going = this.deps.left?.going(session.agentId)
       const result = item.typed ? await this.finishTyped(session.agentId) : await this.deps.inject(session.agentId, item.content)
       if (this.states.get(id) !== state) return
       if (item.started) { this.finishWrite(id, state, item); return }
@@ -326,6 +330,8 @@ export class AutonomousDeviceInput {
     if (item.typedAt === undefined || Date.now() - item.typedAt < PANE_WAIT_MAX_MS) this.later(id, state)
   }
   private async verify(id: string, state: State, item: Input, allowRetry = true): Promise<void> {
+    const stopped = () => item.going?.() === false
+    const cancelled = () => { this.delivery(id, item, 'unknown', 'cancelled_after_paste'); this.finishWrite(id, state, item) }
     try {
       const pane = await this.deps.capture(id)
       if (this.states.get(id) !== state || state.active !== item) return
@@ -334,6 +340,8 @@ export class AutonomousDeviceInput {
       if (item.started || evidence === 'clear') {
         this.status(id, item, 'accepted'); this.finishWrite(id, state, item); return
       }
+      // Stopped with its words still in the box: no Enter sends them now, and the Stop's own key waits for this write to end.
+      if (stopped()) { cancelled(); return }
       if (allowRetry && evidence === 'pending' && item.retry && item.retries < 2 && !state.userAction) {
         state.writing = true
         const session = this.deps.getSession(id)
@@ -349,7 +357,9 @@ export class AutonomousDeviceInput {
         if (!blocked) {
           item.retry = false
           item.retries++
-          item.retry = executed(await this.deps.sendKey(id, 'Enter'))
+          item.retry = executed(await this.deps.sendKey(id, 'Enter',
+            () => this.states.get(id) === state && state.active === item && !item.started && !stopped()))
+          if (stopped() && !item.started) { cancelled(); return }
         }
       }
       if (++item.observes <= 7) this.later(id, state)
@@ -396,7 +406,8 @@ export class AutonomousDeviceInput {
   }
   cancelDelivery(deliveryId: string): boolean {
     for (const [id, state] of this.states) {
-      const item = state.queue.find(next => next.deliveryId === deliveryId)
+      // One typed already is in the agent's box: it is not taken back, as the app's is not (lib/sessionInput.ts).
+      const item = state.queue.find(next => next.deliveryId === deliveryId && !next.typed)
         ?? (state.active?.deliveryId === deliveryId && !state.active.dispatched ? state.active : undefined)
       if (!item) continue
       item.cancelled = true

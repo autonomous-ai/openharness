@@ -51,21 +51,24 @@ describe('launch preparation authority', () => {
   it.each([{ permissionMode: 'auto' }, { permissionMode: 'auto', bypassPermission: true }])(
     'keeps its target when the same process has its mode learned: %j', learned => {
       const row = agent()
-      const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+      const authority = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })
+      const restart = authority(row.agentId, { learnsMode: true }), other = authority(row.agentId)
       Object.assign(row, learned)
-      expect(current()).toBe(true)
+      expect(restart()).toBe(true)
+      // A model switch, a fork or a move to another home is built from the row as it was: it would come back without the mode.
+      expect(other()).toBe(false)
     })
 
   it('revokes a mode learned with its yes/no turned off', () => {
     const row = Object.assign(agent(), { bypassPermission: true })
-    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId, { learnsMode: true })
     Object.assign(row, { permissionMode: 'plan', bypassPermission: undefined })
     expect(current()).toBe(false)
   })
 
   it('revokes a mode that appears with no process running to read it off', () => {
     const row = Object.assign(agent(), { processIdentity: null })
-    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId, { learnsMode: true })
     Object.assign(row, { permissionMode: 'auto' })
     expect(current()).toBe(false)
   })
@@ -73,7 +76,7 @@ describe('launch preparation authority', () => {
   it.each([{ permissionMode: 'plan' }, { permissionMode: undefined }, { bypassPermission: undefined }])(
     'revokes when a mode already recorded changes: %j', change => {
       const row = Object.assign(agent(), { permissionMode: 'auto', bypassPermission: true })
-      const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+      const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId, { learnsMode: true })
       Object.assign(row, change)
       expect(current()).toBe(false)
     })
@@ -81,7 +84,7 @@ describe('launch preparation authority', () => {
   it('allows display-only updates and route ordering without losing the original target', () => {
     const row = agent()
     row.runtimes.push({ backend: 'tmux', paneId: '%9' })
-    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+    const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId, { learnsMode: true })
     row.runtimes.reverse()
     row.defaultName = 'Display name'
     expect(current()).toBe(true)

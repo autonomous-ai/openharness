@@ -123,38 +123,39 @@ export function messageWriter({ readScreen, resolve, terminal: { captureTerminal
     const reason = hold?.(session, screen, capture) ?? screen.messageHold
     if (reason) return terminalActionNotStarted(reason)
     promptTyped?.(session, capture, screen)
-    const result = await submitTerminalAction(id, text, {
-      beforeEnter: async () => {
-        if (pasteComesAsKeys(session.engine)) {
-          const landed = await pasteOnScreen(async () => {
-            const now = await captureTerminal(id)
-            return { draft: (await readScreen(launchBound(session, resolve(id)), now))?.pane.draft === true, screen: now }
-          }, capture)
-          if (!landed) console.warn(`[inject] ${sid(id)} the paste did not show in its composer in time; pressing Enter anyway`)
+    const going = left?.going(session.agentId)
+    const settled = async (): Promise<string | null> => {
+      if (pasteComesAsKeys(session.engine)) {
+        const landed = await pasteOnScreen(async () => {
+          const now = await captureTerminal(id)
+          return { draft: (await readScreen(launchBound(session, resolve(id)), now))?.pane.draft === true, screen: now }
+        }, capture)
+        if (!landed) console.warn(`[inject] ${sid(id)} the paste did not show in its composer in time; pressing Enter anyway`)
+      }
+      // A read that came back empty, or a composer caught between frames, is asked again for a moment
+      // (a re-attach can blank one capture): only what is on screen holds the Enter back, never a
+      // read that failed once. Still not read after that, it is held, as nothing says it is safe.
+      for (let tries = 1; ; tries++) {
+        // Read under the record as it now stands when it is the launch typed into, bound to its first
+        // conversation since (sessionBinding.ts `launchBound`); under any other change, as typed, which
+        // the reading's fence refuses.
+        const capture = await captureTerminal(id)
+        const next = await readScreen(launchBound(session, resolve(id)), capture)
+        const before = next ? next.messageHold : 'screen_unreadable'
+        if (before === 'popup_open') return null
+        if (!before) return null
+        if (!passingHold(before) || tries >= ENTER_CHECK_TRIES) {
+          // The screen's size, never its rows: they hold the person's typed message and the transcript.
+          const read = capture === null ? 'unread' : `${capture.split('\n').length} rows, ${capture.length} chars`
+          console.warn(`[inject] ${sid(id)} Enter held · ${before} · screen ${read}`)
+          return before
         }
-        // A read that came back empty, or a composer caught between frames, is asked again for a moment
-        // (a re-attach can blank one capture): only what is on screen holds the Enter back, never a
-        // read that failed once. Still not read after that, it is held, as nothing says it is safe.
-        for (let tries = 1; ; tries++) {
-          // Read under the record as it now stands when it is the launch typed into, bound to its first
-          // conversation since (sessionBinding.ts `launchBound`); under any other change, as typed, which
-          // the reading's fence refuses.
-          const capture = await captureTerminal(id)
-          const next = await readScreen(launchBound(session, resolve(id)), capture)
-          const before = next ? next.messageHold : 'screen_unreadable'
-          if (before === 'popup_open') return null
-          if (!before) return null
-          if (!passingHold(before) || tries >= ENTER_CHECK_TRIES) {
-            // The screen's size, never its rows: they hold the person's typed message and the transcript.
-            const read = capture === null ? 'unread' : `${capture.split('\n').length} rows, ${capture.length} chars`
-            console.warn(`[inject] ${sid(id)} Enter held · ${before} · screen ${read}`)
-            return before
-          }
-          await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
-        }
-      },
-    })
-    if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text)
+        await new Promise((settle) => setTimeout(settle, ENTER_CHECK_RETRY_MS))
+      }
+    }
+    // A Stop while it was typed is asked last: its Enter would begin a turn behind it.
+    const result = await submitTerminalAction(id, text, { beforeEnter: async () => await settled() ?? (going?.() === false ? 'stopped' : null) })
+    if (enterWithheldReason(result)) left?.typed(launchBound(session, resolve(id)), text, { stopped: going?.() === false })
     return result
   }
 }
@@ -259,12 +260,13 @@ export function sessionInputDeps(
       return writeMessage(id, text, (_session, screen) => paneHold(screen)
         ?? (deliveries.canWrite(deliveryId) ? null : 'team_waiting_control'))
     }),
-    sendKey: (id, key) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key)),
+    sendKey: (id, key, allowed) => deviceInput().legacyWrite(id, () => keyTerminalAction(id, key, allowed)),
     left: {
       look: (agentId) => deviceInput().legacyWrite(agentId, () => left.look(agentId)),
       has: (agentId) => left.has(agentId),
       keep: (agentId, text) => left.keep(agentId, text),
       stop: (agentId) => left.stop(agentId),
+      stopped: (agentId) => left.stopped(agentId),
       forget: (agentId) => left.forget(agentId),
     },
     capture: captureTerminal,
@@ -313,7 +315,7 @@ export function deviceInputDeps(
     // The Device holds the pane's write lock itself while it writes, and types only into an empty box, as a delivery does.
     inject: (id, text) => writeMessage(id, text, deliveryHold(deps.submission)),
     sendKey: keyTerminalAction,
-    left: { look: (agentId) => left.look(agentId), has: (agentId) => left.has(agentId), stopped: (agentId) => left.stopped(agentId) },
+    left: { look: (agentId) => left.look(agentId), has: (agentId) => left.has(agentId), stopped: (agentId) => left.stopped(agentId), going: (agentId) => left.going(agentId) },
     capture: captureTerminal,
     submission: deps.submission,
     // Whatever a message is not typed into, the Device's waits for it to close, rather than be refused.

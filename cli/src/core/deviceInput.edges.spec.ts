@@ -144,7 +144,7 @@ describe('the pane writer lock, at its edges', () => {
     const pending = lock({ sendKey, submission: { ...inlineSubmission, read: async () => ({ draft: true, composer: true, nativeDraft: 'pending', box: 'own' }) } })
     pending.device.submit('agent', 'hello', 'd1')
     await vi.advanceTimersByTimeAsync(1_600)
-    expect(sendKey).toHaveBeenCalledWith('agent', 'Enter')
+    expect(sendKey).toHaveBeenCalledWith('agent', 'Enter', expect.any(Function))
     pending.device.forget('agent')
     for (const read of [async () => null, async () => { throw new Error('worker gone') }]) {
       sendKey.mockClear()

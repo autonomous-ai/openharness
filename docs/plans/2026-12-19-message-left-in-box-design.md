@@ -42,10 +42,13 @@ something happens: a message is sent to the agent, a turn starts or ends, or a c
 refused, and said so). The person is told when a message is held, with what lets it through, and once more after 3 minutes.
 
 **Stop.** A held message is cancelled, as a typed one is today: Harness never presses its Enter, whether the Stop came while
-it waited, while its box was being looked at, or while it was still being typed. Its words may still be in
+it waited, while its box was being looked at, or while it was still being typed. Every Enter of a message, the first, a late
+one or a second try, asks about a Stop last, once the pane is this write's. The core keeps each agent's last Stop for it, so
+the app's route and the dial's follow one rule. Its words may still be in
 the box, so what is sent next waits until they are gone, and the person is told to clear them.
 
-**Dropping one.** Clear the box in the terminal, or Stop.
+**Dropping one.** Clear the box in the terminal, or Stop. Once typed, a message is not taken back with Cancel, on the dial's
+route as on the app's: its words are in the box already.
 
 **A message given up after its Enter** (the checks that end in "could not be confirmed" or "did not accept") is remembered
 the same way. If the box still holds exactly its words when the next message comes, its Enter is pressed first. If the next
@@ -71,7 +74,8 @@ the next pass, 5 s later, asks again. The message's own 3 minutes still bound it
 `launchAuthority` compares the agent's record before and after the launch is prepared. A permission mode learned where the
 record had none, for the same process, is no longer a change. `bypassPermission` is read from the same command line at the
 same moment, so it may turn on with that mode. Every other difference still refuses. The restart then uses the mode just
-learned, so the agent comes back as it was running.
+learned, so the agent comes back as it was running. Only the plain restart is built that way: a model switch, a fork and a
+move to another home are built from the record as it was, so there a learned mode still refuses, rather than be lost.
 
 ## Logs
 

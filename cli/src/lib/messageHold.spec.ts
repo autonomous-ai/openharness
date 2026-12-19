@@ -413,6 +413,7 @@ describe('what the person is told when their message was typed and its Enter wit
 
   it('says what a message Harness will send itself waits for, and never that a screen opened when none was read (#5716)', () => {
     expect(messageWaitsText('codex', 'screen_unreadable')).toBe('Codex\'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.')
+    expect(messageWaitsText('claude', 'prompt_hidden')).toBe('Claude Code\'s screen could not be read, so your message waits in its prompt. Press Enter in its terminal to send it, or clear it there.')
     expect(messageWaitsText('claude', 'permission_open')).toBe('Claude Code asked for permission just as your message was typed. Answer it, and your message is sent.')
     expect(messageWaitsText('claude', 'question_open')).toBe('Claude Code asked you a question just as your message was typed. Answer it, and your message is sent.')
     expect(messageWaitsText('codex', 'transcript_open')).toBe('Codex opened another screen just as your message was typed. Finish it in its terminal, and your message is sent.')

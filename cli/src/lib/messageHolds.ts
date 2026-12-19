@@ -35,7 +35,10 @@ function engineName(engine: string): string {
  */
 export function messageWaitsText(engine: string, hold: string): string {
   const name = engineName(engine)
-  if (passingHold(hold)) return `${name}'s screen could not be read, so your message waits in its prompt. It is sent once the screen can be read.`
+  const unread = `${name}'s screen could not be read, so your message waits in its prompt.`
+  // Claude Code hides its prompt behind what only the person ends.
+  if (engine === 'claude' && hold === 'prompt_hidden') return `${unread} Press Enter in its terminal to send it, or clear it there.`
+  if (passingHold(hold)) return `${unread} It is sent once the screen can be read.`
   const [what, then] = hold === 'permission_open' ? ['asked for permission', 'Answer it']
     : hold === 'question_open' ? ['asked you a question', 'Answer it']
       : ['opened another screen', 'Finish it in its terminal']

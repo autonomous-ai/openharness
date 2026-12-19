@@ -28,13 +28,14 @@ export function createLaunchAuthority(deps: {
   revision(id: string): number
   cancelled(id: string): boolean
 }) {
-  return (id: string, expected?: RegisteredSession): (() => boolean) => {
+  /** [learnsMode]: only for a launch built from the row's mode as it is then, as a restart's is: any other would lose it. */
+  return (id: string, { learnsMode = false } = {}): (() => boolean) => {
     // The requested launch may be a stopped row or a projected terminal fallback. Its owner's
     // predicate grants that operation; this extra fence watches the live table as dispatch found it.
-    const before = structuredClone(expected ?? deps.byAgent(id)), target = identity(before), revision = deps.revision(id)
+    const before = structuredClone(deps.byAgent(id)), target = identity(before), revision = deps.revision(id)
     return () => {
       const row = deps.byAgent(id)
-      return !deps.cancelled(id) && deps.revision(id) === revision && identity(row, row && comparedMode(row, before)) === target
+      return !deps.cancelled(id) && deps.revision(id) === revision && identity(row, learnsMode && row ? comparedMode(row, before) : undefined) === target
     }
   }
 }

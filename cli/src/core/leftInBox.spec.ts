@@ -19,15 +19,17 @@ const permission = ['● Bash(rm x)', '', rule, ' Bash command', '', '   rm x', 
 function agent(engine: 'claude' | 'codex') {
   const t = { box: '', dialog: null as string | null, readable: true, sent: [] as string[], keys: [] as string[],
     session: { agentId: 'a1', engine, sessionId: 's1', boundAt: 1, processIdentity: { pid: 1, startMarker: 'one' }, runtimes: [] } as unknown as RegisteredSession,
-    enterLease: true, deaf: false }
+    enterLease: true, deaf: false, leased: undefined as (() => void) | undefined }
   const press = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
   const deps = {
     readScreen: readInlineScreen, submission: inlineSubmission, resolve: () => t.session,
     terminal: {
       validateTerminal: async () => true,
       captureTerminal: async () => !t.readable ? null : t.dialog ?? screens[engine](...t.box.split('\n')),
-      keyTerminalAction: async (_id: string, key: string): Promise<TerminalActionResult> => {
-        if (!t.enterLease) return { state: 'failed', dispatch: 'not_started', reason: 'lease' } as never
+      keyTerminalAction: async (_id: string, key: string, allowed?: () => boolean): Promise<TerminalActionResult> => {
+        // The pane's lease is waited for, then [allowed] is asked, as terminals/control.ts does.
+        if (key === 'Enter') t.leased?.()
+        if (!t.enterLease || allowed?.() === false) return { state: 'failed', dispatch: 'not_started', reason: 'lease' } as never
         t.keys.push(key); if (key === 'Enter') press(); return ok
       },
       submitTerminalAction: async (_id: string, text: string, options?: SubmitOptions): Promise<TerminalActionResult> => {
@@ -174,6 +176,30 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(a.left.has('a1')).toBe(false)
   })
 
+  it('gets no Enter for a Stop that came while the Enter waited for the pane', async () => {
+    const a = await leave()
+    a.t.readable = true
+    a.t.leased = () => { a.left.stop('a1') }
+    await a.left.look('a1')
+    expect(a.t).toMatchObject({ box: 'the first ask', sent: [], keys: [] })
+    a.t.leased = undefined
+    expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_UNSURE })
+  })
+
+  it('a message stopped while it is typed gets no Enter, its screen read or not, and one typed after the Stop does', async () => {
+    const a = agent(engine)
+    a.left.stop('a1')
+    a.whileTyping(() => { a.left.stop('a1') })
+    expect(await a.write('a1', 'stopped')).toMatchObject({ reason: 'enter_withheld:stopped' })
+    expect(a.left.stopped('a1')).toBe(true)
+    expect(a.t).toMatchObject({ box: 'stopped', sent: [], keys: [] })
+    // The Stop's key cleared the box, as it does with no dialog open.
+    a.t.box = ''
+    a.whileTyping()
+    expect(await a.write('a1', 'the next ask')).toEqual(ok)
+    expect(a.t.sent).toEqual(['the next ask'])
+  })
+
   it('logs each wait once, by its kind and never its text', async () => {
     const a = await leave('words nobody may log')
     const said: string[] = []
@@ -252,6 +278,57 @@ describe('the two routes into one box', () => {
     r.t.readable = true
     await pass(5_000)
     expect(r.t).toMatchObject({ box: 'from the dial', sent: [] })
+    expect(r.events.at(-1)).toBe('d1 unknown')
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it.each([false, true])('a Stop while the dial\'s is being typed sends nothing afterwards (screen read: %s)', async (readable) => {
+    const r = build()
+    r.whileTyping(() => { r.t.readable = readable; r.input.cancel('a1') })
+    r.deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(5_000)
+    r.whileTyping()
+    r.t.readable = true
+    await pass(5_000)
+    expect(r.t).toMatchObject({ box: 'from the dial', sent: [], keys: ['C-c'] })
+    expect(r.events).toEqual(['d1 queued', 'd1 unknown'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('the dial\'s is not taken back once typed: it is sent once, and never said to be cancelled', async () => {
+    const r = build()
+    r.whileTyping(() => { r.t.readable = false })
+    r.deviceInput.submit('a1', 'from the dial', 'd1')
+    await pass(5_000)
+    expect(r.deviceInput.cancelDelivery('d1')).toBe(false)
+    r.whileTyping()
+    r.t.readable = true
+    await pass(5_000)
+    expect(r.t.sent).toEqual(['from the dial'])
+    expect(r.events).toEqual(['d1 queued', 'd1 delivered'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it.each(['app', 'dial'] as const)('a Stop on its way ends the %s\'s second Enter', async (from) => {
+    const r = build()
+    r.t.deaf = true
+    if (from === 'app') r.input.submit('a1', 'never taken')
+    else r.deviceInput.submit('a1', 'never taken', 'd1')
+    await pass(100)
+    r.t.leased = () => { r.input.cancel('a1') }
+    await pass(20_000)
+    expect(r.t.keys).toEqual(['C-c'])
+    r.input.forget('a1'); r.deviceInput.forget('a1')
+  })
+
+  it('a Stop before the dial\'s second Enter ends its wait, so the Stop\'s key goes in at once', async () => {
+    const r = build()
+    r.t.deaf = true
+    r.deviceInput.submit('a1', 'never taken', 'd1')
+    await pass(100)
+    r.input.cancel('a1')
+    await pass(2_000)
+    expect(r.t.keys).toEqual(['C-c'])
     expect(r.events.at(-1)).toBe('d1 unknown')
     r.input.forget('a1'); r.deviceInput.forget('a1')
   })

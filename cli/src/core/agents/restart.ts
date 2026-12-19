@@ -289,7 +289,7 @@ export function createAgentRestarter({
     // half, and an agent moved here by a retarget has nothing in the session env at all), or its
     // Codex profile. Refused before anything is killed, so a restart that cannot honour the grid
     // leaves the running process alone.
-    const built = await relaunchOverrides(session, launchArgs ? { ...session, launchArgs } : session, current, native)
+    const built = await relaunchOverrides(session, launchArgs ? { ...session, launchArgs } : session, current, native, session.agentId, { learnsMode: true })
     if (!current()) return changed
     if (!built.ok) return built
 

@@ -33,28 +33,39 @@ export interface LeftInBoxDeps {
 
 export class LeftInBox {
   private readonly left = new Map<string, Left>()
+  /** Each agent's last Stop, so that a message being typed across one is told from the next ([going]). */
+  private readonly stops = new Map<string, object>()
   constructor(private readonly deps: LeftInBoxDeps) {}
 
-  /** [text] was typed into [session]'s box and its Enter not pressed. */
-  typed(session: RegisteredSession, text: string, givenUp = false): void {
+  /** [text] was typed into [session]'s box and its Enter not pressed. [stopped]: the person stopped the agent meanwhile. */
+  typed(session: RegisteredSession, text: string, { stopped = false, givenUp = false } = {}): void {
     if (!this.deps.submission.policy(session.engine)) return
-    this.left.set(session.agentId, { text, session: structuredClone(session), stopped: false, givenUp })
+    this.left.set(session.agentId, { text, session: structuredClone(session), stopped, givenUp })
   }
 
   /** [text] was typed and its Enter pressed, but never seen taken: it may still be in the box. One waiting there stays the one kept. */
   keep(agentId: string, text: string): void {
     const session = this.deps.resolve(agentId)
-    if (session && !this.left.has(agentId)) this.typed(session, text, true)
+    if (session && !this.left.has(agentId)) this.typed(session, text, { givenUp: true })
   }
 
+  /** The person stopped the agent: what is in its box, or being typed there, is never sent by Harness. */
   stop(agentId: string): void {
+    const session = this.deps.resolve(agentId)
+    if (session && this.deps.submission.policy(session.engine)) this.stops.set(agentId, {})
     const entry = this.left.get(agentId)
     if (entry) entry.stopped = true
   }
 
+  /** Whether no Stop came since this was asked: read last, right before each Enter. Always, for an engine not kept here. */
+  going(agentId: string): () => boolean {
+    const last = this.stops.get(agentId)
+    return () => this.stops.get(agentId) === last
+  }
+
   stopped(agentId: string): boolean { return this.left.get(agentId)?.stopped === true }
 
-  forget(agentId: string): void { this.left.delete(agentId) }
+  forget(agentId: string): void { this.left.delete(agentId); this.stops.delete(agentId) }
 
   /** Whether words of Harness's may be in [agentId]'s box. */
   has(agentId: string): boolean { return this.left.has(agentId) }
@@ -87,7 +98,7 @@ export class LeftInBox {
     if (box === 'unreadable') return this.waits(agentId, entry, LEFT_IN_BOX, 'screen_unreadable')
     if (entry.stopped) return this.waits(agentId, entry, LEFT_UNSURE, 'stopped')
     if (box === 'maybe') return this.waits(agentId, entry, LEFT_UNSURE, 'not provably its own')
-    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter')
+    const result = await this.deps.terminal.keyTerminalAction(agentId, 'Enter', () => this.left.get(agentId) === entry && !entry.stopped)
     if (result.dispatch === 'not_started') return this.waits(agentId, entry, LEFT_IN_BOX, 'terminal_lease')
     return this.ended(agentId, { end: 'sent', result }, 'sent')
   }
