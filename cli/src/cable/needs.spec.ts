@@ -422,6 +422,33 @@ describe("a wait's row", () => {
     expect(row().id).toBe('weeeeeee2')
   })
 
+  // A window's tab here covers it on the dials here alone (#5683).
+  it('is there for the dials elsewhere while covered here, new as it came, before and after it is shown here', () => {
+    const { wait, needs, row, advance } = desk()
+    wait('Run it?', false)
+    advance(5_000)
+    wait('Run it?', false)
+    expect(needs.rows()).toEqual([])
+    expect(needs.rows(true)).toEqual([expect.objectContaining({ id: 'weeeeeee1', kind: 'wait', text: 'Run it?', newAt: 1_000 })])
+    wait('Push it?', true, 2)
+    expect(row()).toMatchObject({ text: 'Push it?', newAt: 6_000 })
+    expect(needs.rows(true)).toEqual([{ ...row(), newAt: 1_000 }])
+    // Cleared, it is so for every dial, until its next prompt.
+    needs.ignore('weeeeeee1', 'wait')
+    expect(needs.rows(true)).toEqual([])
+    wait('Pull it?', false, 3)
+    expect(needs.rows(true)).toEqual([expect.objectContaining({ text: 'Pull it?', newAt: 1_000 })])
+  })
+
+  it('that came in Clarify\'s turn is new to the dials elsewhere with its next prompt out of it alone', () => {
+    const { wait, quiet, needs, advance } = desk()
+    quiet('Run it?', false)
+    expect(needs.rows(true)).toEqual([expect.objectContaining({ newAt: undefined })])
+    advance(5_000)
+    wait('Push it?', false, 2)
+    expect(needs.rows(true)).toEqual([expect.objectContaining({ newAt: 6_000 })])
+  })
+
   it('takes the screen whoever is with its agent, as a card does (#5489)', () => {
     const { wait, needs, row } = desk()
     wait('Run it?')
@@ -1299,13 +1326,15 @@ describe("another computer's own row (#5683)", () => {
   /** The wire kind of B's [row], by its id and act. */
   const kindOf = ({ id, act }: NeedRow): RowKind =>
     ({ w: 'wait', q: act === 'm' ? 'menu' : 'question', d: 'dialog', u: 'quota', s: 'stopped' } as const)[id[0] as 'w']
-  /** B: a desk whose first dial came long ago, and A, which draws B's rows. */
+  /** B: a desk whose first dial came long ago, and A, which draws B's rows, with no window's tab over its waits. */
   const pair = () => {
     const b = desk()
     b.state.now = -60_000
     b.needs.attached(true)
     b.state.now = 1_000
-    return { b, a: desk() }
+    const a = desk()
+    a.needs.waits(new Map(), true, false, LOUD)
+    return { b, a }
   }
   /** B's quota row of a1 and its usage-limit menu, held on A as r00000001 and r00000002 with [newAt]s of A's own. */
   const menuOnA = (quotaNewAt?: number, menuNewAt?: number) => {
@@ -1346,6 +1375,18 @@ describe("another computer's own row (#5683)", () => {
     })))
     // Its line is drawn as B holds it, and no route here is asked: its words go to its own computer.
     expect(a.state.asked).toEqual([])
+  })
+
+  it('a wait is covered by a window\'s tab here, as one of this computer\'s own, and no other kind is', () => {
+    const { a, b } = pair()
+    b.needs.waits(asks(['a1', 'Run it?']), true, false, LOUD)
+    b.needs.pane('a2', 'd_1', 'Choose a Claude account', 'dialog')
+    a.state.remoteRows = b.needs.rows().map((row, n) => remoteOf(row, kindOf(row), `r0000000${n + 1}`))
+    expect(a.needs.rows().map(({ id }) => id)).toEqual(['r00000001', 'r00000002'])
+    a.needs.waits(new Map(), false, false, LOUD)
+    expect(a.needs.rows().map(({ id }) => id)).toEqual(['r00000002'])
+    a.needs.waits(new Map(), true, false, LOUD)
+    expect(a.needs.rows().map(({ id }) => id)).toEqual(['r00000001', 'r00000002'])
   })
 
   it('where it is names its place on that computer and that computer, that computer alone with no place, cut at 23 bytes', () => {

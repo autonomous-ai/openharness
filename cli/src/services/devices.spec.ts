@@ -33477,6 +33477,8 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     const unplug: Pair['unplug'] = async (on, dials) => {
       for (const dial of dials) await dial.pull()
       connected(on, false)
+      // No dial says `needs` any more (cableFleet.ts).
+      ;(on.cable as unknown as { needs: boolean }).needs = false
       on.host.watching!(false)
       await settle()
     }
@@ -33582,6 +33584,179 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     const { local, remote } = await parity([made, closed], (machineId) => ({ dialogs: (reads[machineId] = fakeReads()).reads }))
     expect(rowsOf(local)).toEqual([[expect.objectContaining({ kind: 'pane', act: '', text: TRUST, ring: true })], []])
     expect(remote).toEqual(local)
+  })
+
+  // Its hook says what its permission prompt asks, on any computer and with no dial there (cable/hosts/observed.ts).
+  describe('an outside agent\'s wait', () => {
+    const hook = (side: Side, event: 'turn-start' | 'turn-stop', n = 1) => side.started.port.observed({
+      engine: 'claude', sessionId: `sess-${n}`, event, cwd: '/work/api', callerPid: 4241 + n, transcriptPath: `/t/sess-${n}.jsonl`, hostHints: {},
+    })
+    const asks = (side: Side, summary = 'npm test', n = 1) =>
+      side.started.port.observed({ engine: 'claude', sessionId: `sess-${n}`, event: 'asked', tool: 'Bash', summary, cwd: '/work/api' })
+    /** A Harness window on its tab, which the dials of its computer then hold, or none. */
+    const TAB = { active: 't1', swarms: [{ id: 't1', name: 'Tab', agentIds: [], panes: 0 }], tiles: [] }
+
+    const working: Step = (_p, on) => hook(on, 'turn-start')
+    const asked = (summary?: string): Step => (_p, on) => asks(on, summary)
+    /** Its turn ends: told once it passed with no word of it going on (cable/hosts/observed.ts ANSWER_GRACE_MS). */
+    const ended = (side: Side) => {
+      hook(side, 'turn-stop')
+      return vi.advanceTimersByTimeAsync(2_000)
+    }
+    const answered: Step = (_p, on) => ended(on)
+    const windowOnA = (open: boolean): Step => (p) => p.a.started.port.swarms(open ? TAB : null)
+    const row = (over: Partial<Item> = {}) => expect.objectContaining({ kind: 'wait', act: '', text: 'npm test', ...over })
+    const RUNG = row({ ring: true, take: true })
+    const QUIET = row({ ring: undefined, take: undefined })
+    /** The waits a dial shows, each with its mark. */
+    const waits = (dial: Dial) => rowsOn(dial).map(({ kind, text, ring }) => [kind, text, ring === true])
+    it.each<[string, readonly Step[], ReadonlyArray<readonly unknown[]>]>([
+      ['asked, ignored on the Pro, asked again in the same words and answered', [asked(), ignoredOnPro, asked(), answered], [[RUNG], [], [QUIET], []]],
+      ['asked, then its next prompt in its place', [asked(), asked('git push')], [[RUNG], [row({ text: 'git push', ring: undefined })]]],
+      ['asked, answered, and asked in another turn', [asked(), answered, working, asked()], [[RUNG], [], [], [RUNG]]],
+      // The dials hold the window's tab, which covers this computer's own outside agents (devices.ts heldOnTab).
+      ['asked under a window\'s tab on A, which goes, comes back and goes', [windowOnA(true), asked(), windowOnA(false), windowOnA(true), windowOnA(false)],
+        [[], [], [RUNG], [], [QUIET]]],
+      ['asked and answered under a window\'s tab on A', [windowOnA(true), asked(), answered, windowOnA(false)], [[], [], [], []]],
+    ])('%s, as if its agent ran on A', async (_, steps, rows) => {
+      const { local, remote } = await parity([working, ...steps])
+      expect(rowsOf(local).slice(1)).toEqual(rows)
+      // A's own agent is an agent of A's dials, which hear of its turns too: another computer's outside one is on none.
+      const needs = (seen: readonly Seen[]) => seen.map(({ pro, round }) => [pro, round].map(({ rows: each, rings }) => ({ rows: each, rings })))
+      expect(needs(remote)).toEqual(needs(local))
+      expect(remote.flatMap(({ pro, round }) => [...pro.cards, ...round.cards])).toEqual([])
+    })
+
+    it('names the place and the computer its agent is in', async () => {
+      const p = await pair()
+      hook(p.b, 'turn-start')
+      asks(p.b)
+      await settle()
+      expect(onlyRow(p.pro)).toMatchObject({ kind: 'wait', text: 'npm test', where: 'Terminal · Studio' })
+    })
+
+    // No dial there holds its window's tab; one that does covers the row on itself alone.
+    it.each<[string, boolean]>([['no dial', false], ['a dial of its own', true]])(
+      'a window open on its own computer, with %s, hides nothing from A, where it rings once', async (_, own) => {
+        const p = await pair({ listed: own ? [A, B] : [A] })
+        const there = own ? await p.plug(p.b, [PRO]) : []
+        p.b.started.port.swarms(TAB)
+        await settle()
+        hook(p.b, 'turn-start')
+        asks(p.b)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([row()])
+        for (const dial of there) expect(rowsOn(dial)).toEqual([])
+        p.b.started.port.swarms(null)
+        await settle()
+        for (const dial of there) expect([rowsOn(dial), ringsOn(dial)]).toEqual([[row()], 1])
+        // Its next prompt goes there quiet, though its own dial rang it just now.
+        asks(p.b, 'git push')
+        await settle()
+        expect(rowPosts(p.b).map(([{ line, sound }]) => [line, sound])).toEqual([['npm test', true], ['git push', false]])
+        p.pro.say({ t: 'needs.ignore', id: onlyRow(p.pro).id })
+        await settle()
+        asks(p.b)
+        await settle()
+        for (const dial of [p.pro, p.round]) expect([waits(dial), ringsOn(dial)]).toEqual([[['wait', 'npm test', false]], 1])
+      })
+
+    it('✕ on A hides it on its own computer too, whatever its window covers there', async () => {
+      const p = await pair()
+      p.b.started.port.swarms(TAB)
+      hook(p.b, 'turn-start')
+      asks(p.b)
+      await settle()
+      p.pro.say({ t: 'needs.ignore', id: onlyRow(p.pro).id })
+      await settle()
+      p.b.started.port.swarms(null)
+      await settle()
+      expect([rowsOn(p.pro), ownRows(p.b)]).toEqual([[], []])
+      expect(p.a.asked.filter(({ type }) => type === 'notice_answer')).toHaveLength(1)
+      expect(await countsOf(p.a, 'dial_needs_ignored_')).toEqual({ dial_needs_ignored_wait: 1 })
+    })
+
+    describe('the counts', () => {
+      const SHOWN = { dial_remote_row_wait_shown: 1 }
+      const RANG = { ...SHOWN, dial_remote_row_wait_rang: 1 }
+      const ONE = { dial_ring_wait_remote: 1, dial_ring_installation_days: 1 }
+
+      it('its ring is one wait on A, through its next prompts, and none on B', async () => {
+        const p = await pair()
+        hook(p.b, 'turn-start')
+        asks(p.b)
+        await settle()
+        asks(p.b, 'git push')
+        await vi.advanceTimersByTimeAsync(5_000)
+        await ended(p.b)
+        await settle()
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ONE)
+        expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ ...RANG, dial_remote_row_wait_closed: 1 })
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+        expect(await countsOf(p.b, 'dial_row_post_')).toEqual({ dial_row_post_wait: 2 })
+      })
+
+      it('one covered by a window\'s tab on A counts its ring as the tab goes, once', async () => {
+        const p = await pair()
+        p.a.started.port.swarms(TAB)
+        hook(p.b, 'turn-start')
+        asks(p.b)
+        await settle()
+        expect(said(p.a, '[device] notice · take')).toEqual(['[device] notice · take · wait · quiet'])
+        for (const window of [null, TAB, null]) {
+          p.a.started.port.swarms(window)
+          await settle()
+        }
+        expect([ringsOn(p.pro), ringsOn(p.round)]).toEqual([1, 1])
+        expect(await countsOf(p.a, 'dial_remote_row_')).toEqual(RANG)
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ONE)
+      })
+
+      it('one answered under a window\'s tab on A counts no ring', async () => {
+        const p = await pair()
+        p.a.started.port.swarms(TAB)
+        hook(p.b, 'turn-start')
+        asks(p.b)
+        await settle()
+        await ended(p.b)
+        await settle()
+        p.a.started.port.swarms(null)
+        await settle()
+        expect(await countsOf(p.a, 'dial_remote_row_')).toEqual({ ...SHOWN, dial_remote_row_wait_closed: 1 })
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual({})
+      })
+
+      it('with a dial on B too, it rang there once, beside the wait on A', async () => {
+        const p = await pair({ listed: [A, B] })
+        const [own] = await p.plug(p.b, [PRO])
+        await settle()
+        hook(p.b, 'turn-start')
+        asks(p.b)
+        await settle()
+        for (const dial of [own, p.pro, p.round]) expect([rowsOn(dial), ringsOn(dial)]).toEqual([[RUNG], 1])
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({ dial_ring_wait_hook: 1, dial_ring_installation_days: 1 })
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ONE)
+      })
+    })
+
+    // One that comes to a covered wait uncovers it later: it neither rings nor opens there (P8), as a wait on A.
+    it('asked under a window\'s tab on A, then a new dial there: quiet as the tab goes, as if its agent ran on A', async () => {
+      for (const which of ['a', 'b'] as const) {
+        const p = await pair()
+        p.a.started.port.swarms(TAB)
+        hook(p[which], 'turn-start')
+        asks(p[which])
+        await settle()
+        await p.unplug(p.a, [p.pro, p.round])
+        const [again] = await p.plug(p.a, [PRO])
+        await settle()
+        expect(rowsOn(again)).toEqual([])
+        p.a.started.port.swarms(null)
+        await settle()
+        expect([waits(again), ringsOn(again)]).toEqual([[['wait', 'npm test', false]], 0])
+        await p.stop()
+      }
+    })
   })
 
   // The stop reaches a computer's devices as the plugin's StopFailure report of a Claude Code, or as a Codex pane's failed

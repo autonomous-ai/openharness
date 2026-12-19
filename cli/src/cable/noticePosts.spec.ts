@@ -563,15 +563,16 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
 })
 
 describe('rowKindOf', () => {
-  it('is the kind of a stopped row, a dialog, one of a quota stop and its menu, and none for a card, another computer\'s row or a row of a kind not posted yet', () => {
+  it('is the kind of a stopped row, a dialog, an outside agent\'s wait, one of a quota stop and its menu, and none for a card, another computer\'s row or a row of a kind not posted yet', () => {
     expect(rowKindOf(need(S1, 1))).toBe('stopped')
     expect(rowKindOf(need('d0a1b2c3d', 1))).toBe('dialog')
+    expect(rowKindOf(need('w0a1b2c3d', 1, undefined, { kind: 'wait' }))).toBe('wait')
     expect(rowKindOf(need(U1, 1, undefined, { act: 'v' }))).toBe('quota')
     expect(rowKindOf(need(M1, 1, undefined, { act: 'm' }))).toBe('menu')
     for (const row of [
       need('0a1b2c3d', 1, undefined, { kind: 'card', act: 'v' }),
       need('r0a1b2c3d', 1, undefined, { kind: 'card', act: 'v' }),
-      need('w0a1b2c3d', 1, undefined, { kind: 'wait' }),
+      need('r0a1b2c3d', 1, undefined, { kind: 'wait' }),
       need('q0a1b2c3d', 1),
       need('r0a1b2c3d', 1, undefined, { act: 'm' }),
     ]) expect(rowKindOf(row)).toBeUndefined()
