@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView } from '../core/api.js'
 import { pathToWatch } from '../lib/pathToWatch.js'
 import { LOOK_MS } from './answered.js'
+import { counts } from './rules.js'
 import type { FoundStop } from './stops.js'
 import { createStopWatch, QUIET_MS, TAIL_BYTES } from './watch.js'
 
@@ -264,6 +265,16 @@ describe('a stop that comes while its agent is followed', () => {
     expect(lines).toEqual([])
   })
 
+  // The computer slept: the agent is still stopped, and rings. Whether it counts is for rules.ts.
+  it('is told though its reset has passed by then', async () => {
+    appendFileSync(path, REFUSED)
+    vi.setSystemTime(RESETS + HOUR)
+    watches[0].tell()
+    await quiet()
+    expect(stops).toEqual([{ found: fiveHour, row: row() }])
+    expect(counts(stops[0].found.stop!, { pickedAt: 0, handled: false, now: Date.now() })).toBe(false)
+  })
+
   it('of a guest\'s agent is told with no stop', async () => {
     follow.row(row({ guest: 'guest@example.invalid' }))
     appendFileSync(path, REFUSED)
@@ -320,6 +331,31 @@ describe('Codex\'s stop', () => {
     watches[0].tell()
     await quiet()
     expect(stops.map(({ found }) => found.stop)).toEqual([expect.objectContaining({ engine: 'codex', window: 'five_hour', resetsAt: expect.any(Number) })])
+  })
+})
+
+describe('what is said of a stop that nobody can place', () => {
+  const codex = (change: (payload: Record<string, any>) => void): string => text(fixture('codex-five-hour').map((line) => {
+    const its = JSON.parse(line)
+    change(its.payload)
+    return JSON.stringify(its)
+  }))
+  it.each<[string, string]>([
+    ['in new words with no spent window', codex((payload) => {
+      if (payload.error) payload.error.message = 'New words.'
+      if (payload.rate_limits) payload.rate_limits.primary.used_percent = 40
+    })],
+    ['of a model whose name isn\'t given', codex((payload) => {
+      if (payload.error) payload.error.message = 'You’ve hit your usage limit for GPT-5.3 Codex (Spark). Switch to another model now, or try again later.'
+    })],
+  ])('Codex\'s %s: that its type isn\'t known, without the words', async (_, written) => {
+    clock(Date.parse('2026-12-18T03:51:27.500Z'))
+    fakeWatches()
+    writeFileSync(path, written)
+    follow.row(row({ engine: 'codex' }))
+    await quiet()
+    expect(stops.map(({ found }) => [found.quota.kind, found.stop])).toEqual([['usage', null]])
+    expect(lines).toEqual(['limit type not known'])
   })
 })
 
@@ -855,6 +891,44 @@ describe('a look that fails', () => {
     expect(vi.getTimerCount()).toBe(1)
     await quiet()
     expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
+  })
+})
+
+describe('a log that throws, or a disk that rejects with anything', () => {
+  it.each<[string, unknown]>([['an error', coded('EMFILE')], ['nothing', undefined], ['null', null], ['a text', 'EMFILE']])(
+    'with %s: the next agent has its turn, now and later', async (_, error) => {
+      clock(AT - MINUTE)
+      fakeWatches()
+      const told: string[] = [], failing = createStopWatch({
+        onStop: (_found, { agentId }) => { told.push(agentId) }, log: () => { throw new Error('the log is closed') },
+      })
+      for (const at of [path, other().transcriptPath!]) writeFileSync(at, BEFORE + REFUSED)
+      let fails = 1
+      disk.hold = (ask, at) => ask === 'stat' && at === path && fails-- > 0 ? Promise.reject(error) : undefined
+      failing.row(row())
+      failing.row(other())
+      await quiet()
+      expect(told).toEqual(['agent-2'])
+      await passed(wait(1))
+      expect(told).toEqual(['agent-2', 'agent-1'])
+      failing.close()
+    })
+
+  it('as a watch ends, or as a stop of no known type is told: nothing is thrown, and the agents are followed on', async () => {
+    clock(AT - MINUTE)
+    const watches = fakeWatches(), told: string[] = []
+    const failing = createStopWatch({
+      onStop: ({ quota }) => { told.push(quota.kind); throw new Error() }, log: () => { throw new Error('the log is closed') },
+    })
+    writeFileSync(path, text(fixture('claude-unknown-type')))
+    failing.row(row())
+    await quiet()
+    expect(told).toEqual(['usage'])
+    expect(() => watches[0].fail('EPERM')).not.toThrow()
+    appendFileSync(path, refusedAt(AT + HOUR))
+    await passed(wait(1))
+    expect(told).toEqual(['usage', 'session'])
+    failing.close()
   })
 })
 
