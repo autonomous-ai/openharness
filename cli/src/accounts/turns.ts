@@ -1,0 +1,96 @@
+/**
+ * When a turn of an agent ends, as the daemon pushes it to any tool that follows the agent (core/toolWatches.ts): by one
+ * line for all that are followed, and none while there are none. What ended while nobody was told, before an agent was
+ * followed or while the line was cut, is for the caller to look at: `caughtUp`.
+ */
+import type { Daemon } from '../agentClient/daemon.js'
+import { TOOL_WATCH_MAX_AGENTS } from '../core/toolWatches.js'
+import { errorKind } from '../lib/log.js'
+
+/** How often a line that was cut or didn't open is tried again by itself: 1 s later, then twice as long each time. */
+const TRIES_MAX = 6
+
+export function createTurnWatch({ open, ended, rests, caughtUp, log }: {
+  open(): Promise<Daemon>
+  ended(agentId: string): void
+  /** It waits for nobody, or a question of its was answered, with no turn that ended: one that was asked between two. */
+  rests(agentId: string): void
+  /** Agents are followed that were not just before. */
+  caughtUp(): void
+  log(line: string): void
+}): {
+  /** These and no others from now on, the first ones where they are too many. */
+  follow(agentIds: readonly string[]): void
+  /** The daemon is back. */
+  again(): void
+} {
+  let wanted: string[] = []
+  /** Whom the line follows. */
+  let told = new Set<string>()
+  let line: Daemon | null = null
+  let running = false, changed = false, tries = 0
+  let timer: NodeJS.Timeout | undefined
+
+  async function sync(): Promise<void> {
+    changed = true
+    if (running) return
+    running = true
+    clearTimeout(timer)
+    while (changed) {
+      changed = false
+      try { await tellDaemon() } catch (error) { failed(error) }
+    }
+    running = false
+  }
+
+  async function tellDaemon(): Promise<void> {
+    if (wanted.length) line ??= await open()
+    // What was asked for while it opened is in this one.
+    changed = false
+    const ids = wanted, mine = line
+    if (!mine) return
+    if (!ids.length) return drop()
+    const follows = await mine.watch?.(ids, (agentId, { type, payload }) => {
+      if (type === 'turn_ended') ended(agentId)
+      else if (type === 'commander_question_close' || type === 'agent_activity' && payload.state === 'idle') rests(agentId)
+    }, (error) => {
+      if (line === mine) failed(error)
+    })
+    if (!follows) throw Object.assign(new Error('not followed'), { code: 'WATCH_REFUSED' })
+    // It was cut just after its answer.
+    if (line !== mine) return
+    tries = 0
+    const isNew = ids.some((id) => !told.has(id))
+    told = new Set(ids)
+    if (isNew) caughtUp()
+  }
+
+  function drop(): void {
+    line?.close()
+    line = null
+    told = new Set()
+  }
+
+  function failed(error: unknown): void {
+    drop()
+    if (!tries) log(`[accounts] turns not followed · ${errorKind(error)}`)
+    clearTimeout(timer)
+    if (!wanted.length || tries === TRIES_MAX) return
+    timer = setTimeout(() => { void sync() }, 1_000 * 2 ** tries++)
+    timer.unref()
+  }
+
+  return {
+    follow(agentIds) {
+      const next = agentIds.slice(0, TOOL_WATCH_MAX_AGENTS).sort()
+      if (next.length === wanted.length && next.every((id, i) => id === wanted[i])) return
+      wanted = next
+      if (!wanted.length) clearTimeout(timer)
+      void sync()
+    },
+    again() {
+      tries = 0
+      if (wanted.length && !line) void sync()
+    },
+  }
+}

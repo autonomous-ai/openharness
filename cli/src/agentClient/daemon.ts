@@ -35,13 +35,19 @@ export interface Where {
 export interface Daemon {
   /** The machine this line reaches. */
   machineId: string
+  /** What this daemon says it can do (localWsServer.ts `LOCAL_TOOL_FEATURES`); none from one older than the list. A line a
+   *  test makes may have none. */
+  features?: readonly string[]
+  /** Sent under an id of its own, unless [payload] has a `requestId`: a question's answer goes under the question's id, or
+   *  under an empty one when its words alone say which question it answers. */
   request(type: string, payload?: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>>
   /**
    * Follows [agentIds] by what the daemon pushes (`agents_watch`, core/toolWatches.ts): [heard] is told the harness each
    * state event is about. False from a daemon too old to push to tools, or one that refused the watch; the caller then
-   * looks for itself. A line a test makes may have none.
+   * looks for itself. [lost] is told once when the line ends, unless the caller closed it: nothing more is pushed then.
+   * A line a test makes may have none.
    */
-  watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void): Promise<boolean>
+  watch?(agentIds: string[], heard: (agentId: string, event: PushedEvent) => void, lost?: (error: AgentClientError) => void): Promise<boolean>
   close(): void
 }
 
@@ -96,7 +102,9 @@ export async function openDaemon(where: Where, machineId: string = where.machine
     const waiting = new Map<string, { done: (payload: Record<string, unknown>) => void; fail: (error: Error) => void; timer: NodeJS.Timeout }>()
     let ready = false, closed = false
     let heard: ((agentId: string, event: PushedEvent) => void) | null = null
+    let lost: ((error: AgentClientError) => void) | undefined
     const failAll = (error: AgentClientError): void => {
+      if (!closed) lost?.(error)
       closed = true
       for (const entry of waiting.values()) { clearTimeout(entry.timer); entry.fail(error) }
       waiting.clear()
@@ -124,7 +132,7 @@ export async function openDaemon(where: Where, machineId: string = where.machine
         ready = true
         const request: Daemon['request'] = (type, payload = {}, timeoutMs = DEFAULT_TIMEOUT_MS) => new Promise((done, fail) => {
           if (closed) { fail(new AgentClientError('DISCONNECTED', 'The connection to Harness closed.')); return }
-          const requestId = randomUUID()
+          const requestId = typeof payload.requestId === 'string' ? payload.requestId : randomUUID()
           const text = JSON.stringify({ type, payload: { ...payload, requestId } })
           // Past what the daemon's socket takes, said here with its size: sent, the daemon would refuse it and close the line.
           const bytes = Buffer.byteLength(text)
@@ -136,16 +144,20 @@ export async function openDaemon(where: Where, machineId: string = where.machine
           waiting.set(requestId, { done, fail, timer })
           socket.send(text)
         })
+        const features = frame.payload?.features
         resolveOpen({
           machineId,
+          features: Array.isArray(features) ? features.filter((feature): feature is string => typeof feature === 'string') : [],
           close: () => { closed = true; socket.close() },
           request,
-          watch: async (agentIds, listener) => {
+          watch: async (agentIds, listener, ended) => {
             // Listening before the daemon answers: a change pushed between its answer and the caller's next look is kept.
             heard = listener
+            lost = ended
             const reply = await request('agents_watch', { agentIds })
             if (reply.ok === true) return true
             heard = null
+            lost = undefined
             return false
           },
         })

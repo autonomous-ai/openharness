@@ -241,8 +241,12 @@ One at a time on a machine. For an agent:
 
    The switch keeps how far each file went. A copy already there is replaced only when the conversation in it is the
    beginning of the newer one; the bookkeeping lines an engine adds as it exits don't count. A forked Codex thread's
-   parent already there is kept when it is the same as far as the fork reads it. Otherwise the switch stops here and
-   says `<B> already has another copy of this conversation`.
+   parent already there is kept, archived or not, when it is the same as far as the fork reads it. Otherwise the switch
+   stops here and says `<B> already has another copy of this conversation`. So it does for a copy that changed while the
+   files were copied, and for a Codex conversation that goes back to an account it was on before an earlier prompt was
+   edited: Codex there would go on in the old one, under the same id. A Claude Code task that is finished here is removed
+   there too, when Claude Code's own record here says it removed it; without that record, or with one transcript shared by
+   both accounts, it stays and shows as open.
 5. **Restart through the core** into the new home, naming the session and the size of the transcript it copied. The core
    holds the agent's input meanwhile, and starts it again on the old account itself if it does not come back. If it
    starts but cannot go on there, in another conversation or refused, the service sends it back the same way. The row
@@ -416,8 +420,9 @@ stops a smooth switch, so:
 - The session's owner stays the first account, in the transcript.
 - A Claude Code the person starts themselves, in any shell, still asks.
 - The variable may not cover an organization with limited data retention, whose refusal has its own words. Should the
-  screen or a refusal still show, at the launch or at the first message, the switch has failed: it goes back to the old
-  account and says why, and the message is not sent a second time.
+  screen or a refusal still show, at the launch or at the first message, the switch has failed: the row says why, with
+  `Go back to <A>`, and the message is not sent a second time. Harness can't go back by itself there: the core restarts
+  no agent that stands at a question.
 
 ### The person's own setup
 

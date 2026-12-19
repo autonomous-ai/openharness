@@ -1,10 +1,12 @@
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Look } from '../accounts/coreDoor.js'
+import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
-import type { AgentView, Asker, ServiceRequests } from '../core/api.js'
+import type { AgentLife, AgentView, Asker, ServiceRequests } from '../core/api.js'
 import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { fakeCore } from '../testing/fakeCore.js'
@@ -59,7 +61,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
-  rmSync(root, { recursive: true, force: true })
+  // A choice still being made as its case ends may write once more.
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 })
   rmSync(LINKED_FILE, { force: true })
 })
 
@@ -77,10 +80,30 @@ const there = (key: string, ...windows: UsageWindow[]): Heard['accounts'][number
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
 const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
-interface Service { ask(type: string, payload?: Json, asker?: Asker): Promise<Json> }
+/** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
+const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued'> = {
+  moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false,
+  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', queued: async () => false,
+}
+/** Whom the service follows for the end of a turn, and that end. */
+let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
+
+interface Service {
+  ask(type: string, payload?: Json, asker?: Asker): Promise<Json>
+  /** What the core tells of its agents. */
+  tell(event: AgentLife): void
+  /** What each agent's frame was given, in order. */
+  published: [agentId: string, fields: Json][]
+}
 function started(over: Partial<AccountsDeps> = {}, machineId = ''): Service {
+  let tell: (event: AgentLife) => void = () => {}
+  const published: Service['published'] = []
   const requests: ServiceRequests = startAccounts(
-    fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId } }),
+    fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, agents: {
+      follow: (listener, options) => { expect(options).toEqual({ each: true, frames: true }); tell = listener; return () => {} },
+      publishFrame: ({ agentId }, fields) => { published.push([agentId, JSON.parse(JSON.stringify(fields)) as Json]) },
+    } }),
     {
       home, now: () => now, env: async () => ({ PATH: '' }), shellAnswers: async () => true,
       identities: { read: async (account, fresh = false) => {
@@ -91,7 +114,13 @@ function started(over: Partial<AccountsDeps> = {}, machineId = ''): Service {
         link: async (_engine, path) => { linkClaudeProfile(path, machineId); return { path } },
         usage: async (_engine, id) => usage[Object.keys(usage).find((name) => idOf(name, machineId) === id) ?? ''] ?? null,
         endSignIn: async () => {},
+        ...CORE,
       },
+      local: async () => ({ machineId: 'here', request: vi.fn(), close: () => {}, watch: async (agentIds, heard) => {
+        const tell = (type: string) => (agentId: string): void => heard(agentId, { type, payload: {} })
+        turns = { agentIds, end: tell('turn_ended'), answered: tell('commander_question_close') }
+        return true
+      } }),
       machines: async () => [{ machineId: 'studio', name: 'Studio', state: other.answer ? 'ready' : 'offline', authMode: 'self', local: false }],
       linked: () => true,
       open: (async () => ({
@@ -100,7 +129,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = ''): Service {
       })) as unknown as ExchangeDeps['open'],
       ...over,
     })
-  return { ask: async (type, payload = {}, asker = HERE) => await requests[type]!(payload, asker) as Json }
+  return { ask: async (type, payload = {}, asker = HERE) => await requests[type]!(payload, asker) as Json, tell: (event) => tell(event), published }
 }
 const idOf = (name: string, machineId = ''): string => name.endsWith(' default')
   ? profileId(machineId, name.split(' ')[0] as AccountEngine, 'default') : profileId(machineId, 'claude', join(home, name))
@@ -533,13 +562,723 @@ describe("the account's own people alone", () => {
   })
 })
 
+/** A turn Claude Code refused at the 5-hour limit, as it wrote it, [at] that time and with three hours to its reset. */
+function refused(at: number): string {
+  const lines = readFileSync(new URL('../accounts/__fixtures__/stops/claude-five-hour.jsonl', import.meta.url), 'utf8').split('\n').filter(Boolean)
+  return lines.map((line) => {
+    const row = JSON.parse(line)
+    if (row.timestamp) row.timestamp = new Date(at).toISOString()
+    if (row.apiErrorParams) row.apiErrorParams.rate_limit_info.resetsAt = Math.round((at + 3 * HOUR) / 1000)
+    return `${JSON.stringify(row)}\n`
+  }).join('')
+}
+
+const SESSION = '00000000-0000-4000-8000-000000000001'
+
+describe('an agent that stops at its limit', () => {
+  let path = '', at = 0
+  /** A stop is looked for once its file is quiet, and then every account is read. */
+  const soon = (check: () => unknown) => vi.waitFor(check, { timeout: 10_000 })
+  const resets = () => Math.round((at + 3 * HOUR) / 1000) * 1000
+  const row = (over: Partial<AgentView> = {}): AgentView =>
+    ({ agentId: 'one', engine: 'claude', sessionId: SESSION, claudeHome: join(home, 'work'), model: null, transcriptPath: path, active: true, frameEpoch: 'core:1', ...over }) as AgentView
+  const room = (usedPercent: number): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: resets(), at: Date.now() })
+  beforeEach(() => {
+    at = Date.now()
+    link('work'); link('spare')
+    path = join(folder('work/projects/p'), `${SESSION}.jsonl`)
+    people = { work: signedIn(X), spare: signedIn(Y) }
+    usage = { work: { key: X, windows: [room(100)] }, spare: { key: Y, windows: [room(20)] } }
+  })
+  const up = (over: Partial<AccountsDeps> = {}): Service => started({ now: Date.now, ...over })
+  const stop = (service: Service, over: Partial<AgentView> = {}) => {
+    writeFileSync(path, refused(at))
+    service.tell({ kind: 'running', session: row(over) })
+  }
+  const door = (over: Partial<AccountsDeps['door']>): AccountsDeps['door'] =>
+    ({ ...CORE, link: async (_engine, path) => ({ path }), usage: async () => null, endSignIn: async () => {}, ...over })
+  const choices = async (service: Service): Promise<Json[]> => (await service.ask('accounts_choices')).choices
+  const offered = () => ({ show: 'choice', stop: expect.stringMatching(/^[0-9a-f]{16}$/), from: idOf('work'), to: idOf('spare'), resetsAt: resets() })
+
+  it('its row has the next account, by ids alone, and a list names them', async () => {
+    const service = up()
+    await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('spare'), name: 'Spare' })
+    stop(service)
+    await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
+    expect(await choices(service)).toEqual([{ agentId: 'one', state: offered(), from: 'Account 1', to: 'Spare', codex: false }])
+    for (const said of [JSON.stringify(service.published), logged.join('\n')]) expect(said).not.toMatch(/example|Spare|accounts-service-/i)
+    // The next look at the same agent has nothing new.
+    service.tell({ kind: 'running', session: row({ model: 'claude-opus-5-5' }) })
+    expect(service.published.slice(1)).toEqual([['one', { accountState: offered() }]])
+  })
+
+  it('is offered nothing once the agent is in another conversation', async () => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    service.tell({ kind: 'running', session: row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') }) })
+    expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+  })
+
+  it('reads what is left of each account before it chooses', async () => {
+    link('third')
+    people.third = signedIn(W)
+    usage.spare = { key: Y, windows: [room(100)] }; usage.third = { key: W, windows: [room(10)] }
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    expect(service.published[0][1].accountState).toMatchObject({ show: 'choice', to: idOf('third') })
+  })
+
+  it('tells the other computers of the limit, and chooses by what they tell', async () => {
+    link('third')
+    people.third = signedIn(W)
+    other.answer = async () => ({ at: Date.now(), cooldowns: [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: at }], shared: [], accounts: [] })
+    const service = up()
+    usage.spare = null
+    stop(service)
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', to: idOf('third') }))
+    await soon(() => expect(other.sent.flatMap((each) => each.cooldowns ?? [])).toContainEqual(expect.objectContaining({ key: X, window: 'five_hour', until: resets() })))
+  })
+
+  it('a limit another computer tells of changes a choice that is open', async () => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    await service.ask('accounts_sync', { at: Date.now(), cooldowns: [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: Date.now() }] }, AWAY)
+    await soon(() => expect(service.published.at(-1)).toEqual(['one', { accountState: expect.objectContaining({ show: 'none', to: idOf('spare') }) }]))
+    expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: 'Account 2' })])
+  })
+
+  it('a sign-in seen by a list changes it too', async () => {
+    people.spare = { state: 'out' }
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'choice', why: 'signed_out', to: idOf('spare') }))
+    people.spare = signedIn(Y)
+    await service.ask('accounts_list', { refresh: idOf('spare') })
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toEqual(offered()))
+  })
+
+  it('names one that only another computer is signed in to', async () => {
+    rmSync(LINKED_FILE); link('work')
+    other.answer = holds([there(Y)], record(Y, 'Elsewhere'))
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published.at(-1)?.[1].accountState).toEqual({ show: 'choice', why: 'signed_out', stop: expect.any(String), from: idOf('work'), resetsAt: resets() }))
+    expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: 'Elsewhere' })])
+    expect(JSON.stringify(service.published)).not.toContain(Y)
+  })
+
+  it.each<[string, (service: Service) => void]>([
+    ['the person writes to it', () => {
+      const prompt = JSON.parse(refused(at).split('\n').find((line) => line.includes('"type":"user"'))!)
+      appendFileSync(path, `${JSON.stringify({ ...prompt, timestamp: new Date(at + 1_000).toISOString() })}\n`)
+    }],
+    ['it has ended', (service) => service.tell({ kind: 'ended', agentId: 'one' })],
+  ])('the choice goes when %s', async (_, happens) => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    happens(service)
+    await soon(async () => expect(await choices(service)).toEqual([]))
+  })
+
+  it('is offered no account whose folder is gone, whatever its engine said a minute ago', async () => {
+    const service = up()
+    await list(service)
+    rmSync(join(home, 'spare'), { recursive: true })
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    expect(service.published[0][1].accountState).toMatchObject({ show: 'none', from: idOf('work') })
+  })
+
+  it('closed and opened again at once, it is offered the same again', async () => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toEqual([['one', { accountState: offered() }]]))
+    service.tell({ kind: 'ended', agentId: 'one' })
+    expect(await choices(service)).toEqual([])
+    service.tell({ kind: 'running', session: row() })
+    await soon(async () => expect(await choices(service)).toHaveLength(1))
+    expect(service.published.at(-1)).toEqual(['one', { accountState: offered() }])
+  })
+
+  it('a row whose choice is gone is cleared', async () => {
+    const service = up()
+    stop(service)
+    await soon(() => expect(service.published).toHaveLength(1))
+    people.work = { state: 'out' }
+    await list(service)
+    await soon(() => expect(service.published.slice(1)).toEqual([['one', {}]]))
+  })
+
+  it('a core that brings no agent back on another account: no choice, and nothing is read for one', async () => {
+    const service = up({ door: door({ moves: async () => { core++; return false } }) })
+    let core = 0
+    stop(service)
+    await soon(() => expect(core).toBe(1))
+    await settled()
+    expect([service.published, await choices(service), asked]).toEqual([[], [], []])
+  })
+
+  it('a core that does not say whether it can: the choice is made, and the switch asks again', async () => {
+    const service = up()
+    const failing = async (): Promise<never> => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) }
+    const silent = up({ door: door({ look: failing, moves: failing }) })
+    expect(service.published).toEqual([])
+    stop(silent)
+    await soon(() => expect(silent.published).toEqual([['one', { accountState: offered() }]]))
+    expect(logged.filter((line) => line.includes('EMADEUP'))).toHaveLength(2)
+  })
+
+  it('has the background commands a switch would end', async () => {
+    const service = up({ door: door({ look: async () => ({ ...IDLE, commands: 2 }) }) })
+    stop(service)
+    await soon(() => expect(service.published[0]?.[1].accountState).toMatchObject({ commands: 2 }))
+  })
+
+  it('a guest\'s agent, another engine\'s, one with no stop and one whose limit has reset are shown nothing', async () => {
+    // As when the computer slept.
+    const service = up({ now: () => at + 3 * HOUR + MINUTE })
+    const tell = (agentId: string, text: string, over: Partial<AgentView> = {}): void => {
+      const transcriptPath = join(folder('work/projects/p'), `${agentId}.jsonl`)
+      writeFileSync(transcriptPath, text)
+      service.tell({ kind: 'running', session: row({ agentId, transcriptPath, ...over }) })
+    }
+    const later = refused(at + 10 * MINUTE)
+    tell('reset', refused(at))
+    tell('guest', later, { guest: 'guest@example.invalid' })
+    tell('hermes', later, { engine: 'hermes' })
+    tell('fine', '')
+    // Looked at one after another, so those before it have been.
+    tell('last', later)
+    service.tell({ kind: 'purged', agentId: 'gone', sessionIds: [] })
+    await soon(() => expect(service.published).toHaveLength(1))
+    expect(service.published[0][0]).toBe('last')
+    expect((await choices(service)).map(({ agentId }) => agentId)).toEqual(['last'])
+  })
+
+  describe('and is switched', () => {
+    /** The agent as the core has it; what was asked of the core; and what it does in place of the restart. */
+    let agent: AgentView, restarts: Parameters<AccountsDeps['door']['restart']>[0][], said: string[]
+    let doing: Look, instead: (() => Promise<Awaited<ReturnType<AccountsDeps['door']['restart']>>>)[]
+    let service: Service, reconnect: () => void
+    beforeEach(() => { agent = row(); restarts = []; said = []; doing = IDLE; instead = [] })
+
+    /** The core ends the old engine and starts the new one, and tells of both. */
+    const moves = (to: string | null): void => {
+      service.tell({ kind: 'ended', agentId: 'one' })
+      agent = { ...agent, claudeHome: to, transcriptPath: join(to ?? join(home, '.claude'), 'projects', 'p', `${SESSION}.jsonl`) }
+      service.tell({ kind: 'running', session: agent })
+    }
+    const begin = (over: Partial<AccountsDeps> = {}): Service => service = up({
+      rows: async () => [agent], reconnected: (listener) => { reconnect = listener },
+      door: door({
+        look: async () => doing, settled: async () => doing, say: async (_id, text) => { said.push(text); return 'taken' },
+        restart: async (ask) => {
+          restarts.push(ask)
+          const other = instead.shift()
+          if (other) return other()
+          moves(ask.home)
+          return { ran: 'new', sessionId: ask.sessionId }
+        },
+      }), ...over,
+    })
+    /** With its choice on its row. */
+    const offeredOne = async (over: Partial<AccountsDeps> = {}): Promise<string> => {
+      begin(over)
+      stop(service)
+      await soon(() => expect(service.published).toHaveLength(1))
+      return service.published[0][1].accountState.stop
+    }
+    const pick = (payload: Json): Promise<Json> => service.ask('accounts_switch', { agentId: 'one', ...payload })
+    const said1 = 'Continue where you left off. Use the same models as before, subagents too.'
+    const last = () => service.published.at(-1)?.[1].accountState
+
+    it('by one tap: its conversation goes on in the next account, and it is told to go on once', async () => {
+      const id = await offeredOne()
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ ok: true })
+      await soon(() => expect(last()).toEqual({ show: 'moved', stop: id, from: idOf('work'), to: idOf('spare') }))
+      expect(restarts.map(({ home: to, sessionId }) => [to, sessionId])).toEqual([[join(home, 'spare'), SESSION]])
+      expect([said, await choices(service)]).toEqual([[said1], []])
+      expect(readFileSync(join(home, 'spare', 'projects', 'p', `${SESSION}.jsonl`), 'utf8')).toBe(readFileSync(path, 'utf8'))
+      expect(service.published.map(([, fields]) => fields.accountState.show)).toContain('moving')
+      expect(JSON.stringify(service.published)).not.toMatch(/example|accounts-service-/)
+      // The same tap from another app.
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'STALE_STOP' })
+      // Its first turn there has ended.
+      await soon(() => expect(turns.agentIds).toEqual(['one']))
+      turns.end('one')
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      turns.end('one')
+      await settled()
+      expect([restarts.length, said.length]).toEqual([1, 1])
+    })
+
+    it('not for another stop, nor for one whose choice is a sign-in or none', async () => {
+      expect(await (begin(), pick({ stop: 'x', action: 'switch' }))).toEqual({ error: 'STALE_STOP' })
+      people.spare = { state: 'out' }
+      const id = await offeredOne()
+      for (const action of ['switch', 'back']) expect(await pick({ stop: id, action })).toEqual({ error: 'STALE_STOP' })
+      for (const action of ['switch', 'wait', 'back']) expect(await pick({ stop: 'x', action })).toEqual({ error: 'STALE_STOP' })
+      expect(restarts).toEqual([])
+    })
+
+    it('and is in another conversation by then: the switch is over, and its choice too', async () => {
+      const id = await offeredOne()
+      let rests!: () => void
+      doing = new Promise<Look>((resolve) => { rests = () => { resolve(IDLE) } }) as unknown as Look
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moving' }))
+      agent = row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') })
+      service.tell({ kind: 'running', session: agent })
+      rests()
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      expect([restarts, await choices(service)]).toEqual([[], []])
+    })
+
+    it('and what that came to is off the row once the agent is in another conversation', async () => {
+      const id = await offeredOne()
+      doing = { ...IDLE, commands: 2 }
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'commands' }))
+      service.tell({ kind: 'running', session: row({ sessionId: '00000000-0000-4000-8000-000000000002', transcriptPath: join(home, 'work', 'other.jsonl') }) })
+      expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+    })
+
+    it('and comes back in another conversation: it goes back, with its choice still there', async () => {
+      const id = await offeredOne(), before = agent
+      instead = [async () => {
+        agent = { ...agent, claudeHome: join(home, 'spare'), sessionId: '00000000-0000-4000-8000-000000000002' }
+        service.tell({ kind: 'running', session: agent })
+        return { ran: 'new', sessionId: null }
+      }, async () => {
+        agent = before
+        service.tell({ kind: 'running', session: agent })
+        return { ran: 'new', sessionId: SESSION }
+      }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back' }))
+      expect(await choices(service)).toMatchObject([{ agentId: 'one', state: { stop: id, why: 'went_back' } }])
+    })
+
+    it('a second tap while the first is under way', async () => {
+      let go!: () => void
+      const open = new Promise<void>((resolve) => { go = resolve })
+      const id = await offeredOne()
+      instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(restarts).toHaveLength(1))
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'ALREADY' })
+      // Not offered while it is under way.
+      expect(await choices(service)).toEqual([])
+      go()
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('Wait takes the choice off the row, once', async () => {
+      const id = await offeredOne()
+      expect(await pick({ stop: id, action: 'wait' })).toEqual({ ok: true })
+      expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+      expect(await pick({ stop: id, action: 'wait' })).toEqual({ error: 'STALE_STOP' })
+    })
+
+    it('one that is refused says why, with the choice still there; then it goes through, or Wait takes both off', async () => {
+      const id = await offeredOne()
+      doing = { ...IDLE, commands: 2 }
+      await pick({ stop: id, action: 'switch' })
+      const refusal = { show: 'refused', why: 'commands', commands: 2, stop: id, from: idOf('work') }
+      await soon(() => expect(last()).toEqual(refusal))
+      expect(await choices(service)).toEqual([expect.objectContaining({ state: refusal, from: 'Account 1', to: 'Account 2' })])
+      await pick({ stop: id, action: 'switch', mayEnd: true })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      expect(restarts.map(({ commandsMayEnd }) => commandsMayEnd)).toEqual([true])
+    })
+
+    it('a refusal that was read goes with Wait', async () => {
+      const id = await offeredOne()
+      doing = { ...IDLE, state: 'draft' }
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ why: 'draft' }))
+      expect(await pick({ stop: id, action: 'wait' })).toEqual({ ok: true })
+      expect([service.published.at(-1), await choices(service)]).toEqual([['one', {}], []])
+    })
+
+    it('one that went back, with its engine ended and started on the way, can be asked for again', async () => {
+      const id = await offeredOne()
+      instead = [async () => { moves(join(home, 'work')); return { ran: 'old', sessionId: SESSION } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back', stop: id }))
+      expect(await choices(service)).toHaveLength(1)
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('a new limit after a refusal is a new choice', async () => {
+      const id = await offeredOne()
+      doing = { ...IDLE, state: 'draft' }
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ why: 'draft' }))
+      appendFileSync(path, refused(at + 2_000))
+      service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(last()).toMatchObject({ show: 'choice', to: idOf('spare') }))
+      expect(last().stop).not.toBe(id)
+    })
+
+    it('a conversation its lab refuses there, with the agent still there, can go back', async () => {
+      const id = await offeredOne()
+      // Claude Code's account screen.
+      instead = [async () => { moves(join(home, 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'lab_refused', from: idOf('work') }))
+      expect(await choices(service)).toEqual([])
+      doing = IDLE
+      expect(await pick({ stop: id, action: 'back' })).toEqual({ ok: true })
+      await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('spare'), to: idOf('work') }))
+      expect([restarts.at(-1)!.home, said]).toEqual([join(home, 'work'), []])
+    })
+
+    it('a core that can\'t: UNSUPPORTED, for a choice and for one picked by name', async () => {
+      let can = true
+      const id = await offeredOne({ door: door({ moves: async () => can }) })
+      can = false
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'UNSUPPORTED' })
+      expect(await pick({ to: idOf('spare') })).toEqual({ error: 'UNSUPPORTED' })
+    })
+
+    it('picked by name, at no limit: it moves with no message', async () => {
+      writeFileSync(path, refused(at).split('\n').filter((line) => !line.includes('isApiErrorMessage')).join('\n'))
+      begin().tell({ kind: 'running', session: agent })
+      expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
+      await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('work'), to: idOf('spare') }))
+      expect(said).toEqual([])
+      // Too late: it has moved.
+      expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
+    })
+
+    it('picked by name at work: it waits for the turn\'s end, and can be cancelled', async () => {
+      writeFileSync(path, '')
+      doing = { ...IDLE, state: 'working' }
+      begin().tell({ kind: 'running', session: agent })
+      await pick({ to: idOf('spare') })
+      await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+      expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+      expect(service.published.at(-1)).toEqual(['one', {}])
+      expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
+      await pick({ to: idOf('spare') })
+      await soon(() => expect(last()?.show).toBe('waiting'))
+      doing = IDLE
+      turns.end('one')
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      expect(restarts).toHaveLength(1)
+    })
+
+    it('one that waits goes on once the agent is there again, as after a start of the core', async () => {
+      writeFileSync(path, '')
+      doing = { ...IDLE, state: 'working' }
+      begin().tell({ kind: 'running', session: agent })
+      await pick({ to: idOf('spare') })
+      await soon(() => expect(last()?.show).toBe('waiting'))
+      const { active } = agent
+      agent = { ...agent, active: false }
+      doing = IDLE
+      service.tell({ kind: 'ended', agentId: 'one' })
+      reconnect()
+      await settled()
+      expect(restarts).toEqual([])
+      agent = { ...agent, active }
+      service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('picked by name at a question, it goes once the person answered that', async () => {
+      writeFileSync(path, '')
+      doing = { ...IDLE, state: 'asks' }
+      begin().tell({ kind: 'running', session: agent })
+      await pick({ to: idOf('spare') })
+      await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+      doing = IDLE
+      turns.answered('one')
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('the ends of turns are heard first of those that wait, then of the last ones', async () => {
+      doing = { ...IDLE, state: 'working' }
+      const names = ['two', 'one'], all = names.map((agentId, i) => {
+        const at = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}${i + 1}.jsonl`)
+        writeFileSync(at, '')
+        return row({ agentId, sessionId: `${SESSION.slice(0, -1)}${i + 1}`, transcriptPath: at })
+      })
+      begin({ rows: async () => all, door: door({ look: async ({ agentId }) => agentId === 'two' ? IDLE : doing, settled: async () => doing }) })
+      for (const session of all) service.tell({ kind: 'running', session })
+      for (const agentId of names) await service.ask('accounts_switch', { agentId, to: idOf('spare') })
+      await soon(() => expect(turns.agentIds).toEqual(['one', 'two']))
+      // The other is on its way: it is over before the next case.
+      await soon(() => expect(service.published.filter(([id]) => id === 'two').at(-1)?.[1].accountState.show).not.toBe('moving'))
+    })
+
+    it('one whose agent was closed on the way leaves no choice behind', async () => {
+      const id = await offeredOne()
+      instead = [async () => { service.tell({ kind: 'ended', agentId: 'one' }); agent = { ...agent, active: false }; return { ran: 'none' } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(logged).toContain('[accounts] claude switch · tap · went_back · stopped'))
+      expect(await choices(service)).toEqual([])
+    })
+
+    it('an account that an agent is on its way to is in use', async () => {
+      let go!: () => void
+      const open = new Promise<void>((resolve) => { go = resolve })
+      const id = await offeredOne()
+      instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(restarts).toHaveLength(1))
+      expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      go()
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('an account is none to go to while it is being taken off', async () => {
+      let begun!: () => void, go!: () => void
+      const leaving = new Promise<void>((resolve) => { begun = resolve }), gone = new Promise<void>((resolve) => { go = resolve })
+      writeFileSync(path, '')
+      begin({ door: door({
+        link: async (_engine, path) => { linkClaudeProfile(path, ''); return { path } }, endSignIn: async () => { begun(); await gone },
+      }) })
+      service.tell({ kind: 'running', session: agent })
+      const { account } = await service.ask('accounts_add', { engine: 'claude', creationId: 'c1' })
+      people[basename(account.home)] = signedIn('e'.repeat(64))
+      const removed = service.ask('accounts_remove', { id: account.id })
+      await leaving
+      expect(await pick({ to: account.id })).toEqual({ error: 'REFUSED', why: 'signed_out' })
+      expect(restarts).toEqual([])
+      go()
+      await removed
+    })
+
+    it('one picked by name that was refused goes by its Wait too', async () => {
+      writeFileSync(path, '')
+      let first = true
+      begin({ door: door({ look: async () => { const its = first ? IDLE : { ...IDLE, state: 'draft' as const }; first = false; return its } }) })
+      service.tell({ kind: 'running', session: agent })
+      expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'draft' }))
+      expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+      expect(service.published.at(-1)).toEqual(['one', {}])
+    })
+
+    // The copy has the old account's stop as its last turn, at a place that this process never read.
+    it('one that was being sent back as the service ended, and isn\'t known to be there at first, has its choice again in the end', async () => {
+      writeFileSync(path, refused(at))
+      const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id, there = row()
+      agent = row({ launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } as never })
+      writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
+        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: false,
+        step: 'restarting', said: true, creationId: 'c', inputId: 'program:i', at: Date.now(),
+      }] }), { mode: 0o600 })
+      const later = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}2.jsonl`)
+      writeFileSync(later, refused(at + 1_000))
+      const two = row({ agentId: 'two', sessionId: `${SESSION.slice(0, -1)}2`, transcriptPath: later })
+      const one = () => service.published.findLast(([id]) => id === 'one')?.[1].accountState
+      let look!: () => void, asked = 0
+      const looked = new Promise<void>((resolve) => { look = resolve })
+      // What the switch asks first, once the service looked at them all.
+      begin({ rows: async () => { if (asked++) await looked; return [agent, two] } })
+      for (const session of [agent, two]) service.tell({ kind: 'running', session })
+      // All that the first agent's stop sets off is over by the second's choice.
+      await soon(() => expect(service.published.map(([id, { accountState }]) => [id, accountState.show])).toContainEqual(['two', 'choice']))
+      look()
+      await soon(() => expect(one()).toMatchObject({ show: 'refused', why: 'unsure' }))
+      agent = there
+      service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(one()).toMatchObject({ show: 'refused', why: 'went_back' }))
+      await soon(async () => expect((await choices(service)).map(({ agentId }) => agentId).sort()).toEqual(['one', 'two']))
+    })
+
+    it.each<[string, string, object]>([
+      ['it is there: the stop is the old account\'s, and cools no other', 'spare', { show: 'moved' }],
+      ['it is back: the choice is there again', 'work', { show: 'refused', why: 'went_back' }],
+    ])('one that was being restarted as the service ended, and %s', async (_, on, shown) => {
+      const to = join(home, on, 'projects', 'p', `${SESSION}.jsonl`)
+      mkdirSync(dirname(to), { recursive: true })
+      for (const each of [path, to]) writeFileSync(each, refused(at))
+      const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id
+      agent = row({ claudeHome: join(home, on), transcriptPath: to })
+      writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
+        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: false,
+        step: 'restarting', said: on === 'work', creationId: 'c', inputId: 'program:i', at: Date.now(),
+      }] }), { mode: 0o600 })
+      let core!: () => void
+      const connected = new Promise<void>((resolve) => { core = resolve })
+      let look!: () => void
+      const looked = new Promise<void>((resolve) => { look = resolve })
+      const later = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}2.jsonl`)
+      writeFileSync(later, refused(at + 1_000))
+      const two = row({ agentId: 'two', sessionId: `${SESSION.slice(0, -1)}2`, transcriptPath: later })
+      let asked = 0
+      begin({
+        connected,
+        // What the switch asks first, once the service looked at them all: where the agent is, or what it does there.
+        rows: async () => { if (asked++ && on === 'work') await looked; return [agent, two] },
+        door: door({ look: async ({ agentId }) => { if (agentId === 'one' && on === 'spare') await looked; return IDLE } }),
+      })
+      for (const session of [agent, two]) service.tell({ kind: 'running', session })
+      core()
+      // The other agent stopped after it: once that one has its choice, all that this stop sets off is over too, and the switch
+      // doesn't know yet where its agent is.
+      await soon(() => expect(service.published.map(([id, { accountState }]) => [id, accountState.show])).toContainEqual(['two', 'choice']))
+      look()
+      await soon(() => expect(service.published.findLast(([id]) => id === 'one')?.[1].accountState).toMatchObject(shown))
+      const cooled = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).cooldowns as { key: string }[]
+      expect((cooled ?? []).filter(({ key }) => key === Y)).toEqual([])
+      if (on === 'work') await soon(async () => expect(await choices(service)).toHaveLength(2))
+    })
+
+    it.each<[string, () => void, Json, Json]>([
+      ['the account it is on', () => {}, { to: 'work' }, { error: 'ALREADY_ON' }],
+      ['no account of this computer', () => {}, { to: 'stranger' }, { error: 'NOT_FOUND' }],
+      ['an agent that is no more', () => {}, { agentId: 'gone' }, { error: 'NOT_FOUND' }],
+      ['a stopped one', () => { agent = row({ active: false }) }, {}, { error: 'NOT_FOUND' }],
+      ['a guest\'s', () => { agent = row({ guest: 'guest@example.invalid' }) }, {}, { error: 'NOT_YOURS' }],
+      ['another engine\'s', () => { agent = row({ engine: 'hermes' }) }, {}, { error: 'NO_ACCOUNTS' }],
+      ['one on another model than the account\'s', () => { agent = row({ grid: { model: 'qwen' } as never }) }, {}, { error: 'NO_ACCOUNTS' }],
+      ['one on another provider', () => { agent = row({ gateway: 'ori' as never }) }, {}, { error: 'NO_ACCOUNTS' }],
+      ['one on an API key', () => { people.work = { state: 'apiKey' } }, {}, { error: 'NO_ACCOUNTS' }],
+      ['one with background commands', () => { doing = { ...IDLE, commands: 2 } }, {}, { error: 'REFUSED', why: 'commands', commands: 2 }],
+      ['an account that is signed out', () => { people.spare = { state: 'out' } }, {}, { error: 'REFUSED', why: 'signed_out' }],
+    ])('picked by name, %s: says so, and nothing is started', async (_, given, payload, answer) => {
+      writeFileSync(path, refused(at))
+      given()
+      const its = begin()
+      await isUp(its)
+      expect(await pick({ to: idOf('spare'), ...payload, ...(payload.to ? { to: idOf(payload.to) } : {}) })).toEqual(answer)
+      expect([restarts, its.published]).toEqual([[], []])
+    })
+
+    it('picked by name twice is one switch', async () => {
+      writeFileSync(path, '')
+      doing = { ...IDLE, state: 'working' }
+      begin().tell({ kind: 'running', session: agent })
+      await pick({ to: idOf('spare') })
+      expect(await pick({ to: idOf('spare') })).toEqual({ error: 'ALREADY' })
+    })
+
+    it('a core that does not say whether it can is asked to, and answers then', async () => {
+      const id = await offeredOne({ door: door({
+        moves: async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) }, restart: async () => ({ refused: 'unsupported' }),
+      }) })
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ ok: true })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back' }))
+    })
+
+    it('the line goes at the end of a turn whose conversation can\'t be read, and with its agent', async () => {
+      const id = await offeredOne()
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['moved', ['one']]))
+      rmSync(agent.transcriptPath!)
+      turns.end('one')
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      const said = service.published.length
+      service.tell({ kind: 'ended', agentId: 'one' })
+      turns.end('one')
+      await settled()
+      expect(service.published).toHaveLength(said)
+    })
+
+    it('a daemon that follows no agent, or lists none, is one line each, and the switch is made', async () => {
+      const id = await offeredOne({ local: undefined })
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await soon(() => expect(logged.filter((line) => line.includes('turns not followed'))).toHaveLength(1))
+      begin({ rows: async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) } })
+      reconnect()
+      await soon(() => expect(logged.filter((line) => line.includes('switches not gone on with'))).toHaveLength(1))
+    })
+
+    it('picked by name, an account at its limit: says until when', async () => {
+      writeFileSync(path, refused(at))
+      usage.spare = { key: Y, windows: [room(100)] }
+      begin({ door: door({ usage: async () => usage.spare }) })
+      await isUp(service)
+      expect(await pick({ to: idOf('spare') })).toEqual({ error: 'REFUSED', why: 'no_room', resetsAt: resets() })
+    })
+
+    it.each<Json>([
+      {}, { agentId: 7, stop: 's', action: 'switch' }, { stop: 's' }, { stop: 7, action: 'switch' }, { stop: 's', action: 'fly' },
+      { to: 7 }, { to: 'x', stop: 's' }, { to: 'x', mayEnd: 'yes' },
+    ])('%j is no request', async (payload) => {
+      begin()
+      expect(await pick(payload)).toEqual({ error: 'INVALID_REQUEST' })
+    })
+
+    it('one that was under way as the service ended is settled as it starts, and again as the core is back', async () => {
+      mkdirSync(join(home, 'spare', 'projects', 'p'), { recursive: true })
+      writeFileSync(path, refused(at))
+      writeFileSync(join(home, 'spare', 'projects', 'p', `${SESSION}.jsonl`), refused(at))
+      agent = row({ claudeHome: join(home, 'spare'), transcriptPath: join(home, 'spare', 'projects', 'p', `${SESSION}.jsonl`) })
+      writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
+        agentId: 'one', engine: 'claude', stop: null, from: idOf('work'), to: idOf('spare'), by: 'tap', named: true, self: false, mayEnd: false,
+        step: 'saying', said: false, creationId: 'c', inputId: 'program:i', at: Date.now(),
+      }] }), { mode: 0o600 })
+      let down = true
+      begin({ rows: async () => { if (down) throw Object.assign(new Error('x'), { code: 'EMADEUP' }); return [agent] } })
+      await soon(() => expect(logged.some((line) => line.includes('EMADEUP'))).toBe(true))
+      expect(service.published).toEqual([])
+      down = false
+      reconnect()
+      service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf('spare') }))
+      expect([restarts, said]).toEqual([[], []])
+    })
+  })
+
+  it('agents that can\'t be read as it starts lose nothing that is kept for them', async () => {
+    const file = join(root, 'data', 'accounts-state.json'), kept = JSON.stringify({ v: 1, picks: [{ agentId: 'one', at: 1 }] })
+    writeFileSync(file, kept, { mode: 0o600 })
+    up({ rows: async () => { throw Object.assign(new Error('x'), { code: 'AGENTS_UNREAD' }) } })
+    await soon(() => expect(logged).toContain('[accounts] agents not looked at · AGENTS_UNREAD'))
+    expect(readFileSync(file, 'utf8')).toBe(kept)
+  })
+
+  it('names System default as that, where its account has no name', async () => {
+    people['claude default'] = signedIn(W)
+    const service = up()
+    stop(service, { claudeHome: null, transcriptPath: path = join(folder('.claude/projects/p'), 'one.jsonl') })
+    await soon(async () => expect(await choices(service)).toEqual([expect.objectContaining({ from: 'System default', to: 'Account 2' })]))
+  })
+
+  it('names no account to go to when none is known to come back', async () => {
+    const service = up()
+    await list(service)
+    people.spare = { state: 'out' }
+    await service.ask('accounts_sync', { at: Date.now(), cooldowns: [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: Date.now() }] }, AWAY)
+    stop(service)
+    await soon(async () => expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: 'Account 1' })]))
+    // Its own folder can't be read any more, so not even that one is known to.
+    people.work = { state: 'unknown' }
+    await list(service)
+    await soon(async () => expect(await choices(service)).toEqual([expect.objectContaining({ from: 'Account 1', to: null })]))
+  })
+
+  it('what was kept for agents that are no more goes as it starts', async () => {
+    const file = join(root, 'data', 'accounts-state.json')
+    const picked = (agentId: string) => ({ agentId, at: 1 })
+    writeFileSync(file, JSON.stringify({ v: 1, picks: [picked('gone'), picked('one')] }), { mode: 0o600 })
+    const before = readFileSync(file, 'utf8')
+    up({ rows: async () => [row()] })
+    await soon(() => expect(readFileSync(file, 'utf8')).not.toBe(before))
+    expect(readFileSync(file, 'utf8')).not.toContain('gone')
+    expect(readFileSync(file, 'utf8')).toContain('one')
+  })
+})
+
 describe('a part that fails', () => {
   const SECRET = 'ada@example.invalid in /Users/ada'
   const failing = async (): Promise<never> => { throw Object.assign(new Error(SECRET), { code: 'EMADEUP' }) }
   const lines = () => logged.filter((line) => line.includes('EMADEUP'))
 
   it.each<[string, Partial<AccountsDeps>]>([
-    ['door', { door: { link: failing, usage: failing, endSignIn: failing } }],
+    ['door', { door: { ...CORE, link: failing, usage: failing, endSignIn: failing, moves: failing, look: failing } }],
     ['identity', { identities: { read: failing } }],
     ['exchange', { machines: failing }],
     ['environment', { env: failing }],
