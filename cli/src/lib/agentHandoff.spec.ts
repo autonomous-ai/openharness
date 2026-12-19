@@ -10,6 +10,7 @@ import { handoffSessionFact, HandoffError as PublicationError } from './handoffA
 import { conversationReads } from '../core/conversationQueries.js'
 import { redactSecretsInText } from './redactSecrets.js'
 import { LOADED_HANDOFF_MS, LOADED_HANDOFF_TEST_MS } from '../testing/handoffLimits.js'
+import { loopHold } from '../testing/loopHold.js'
 import type { LiveEvent } from './normalize.js'
 import type { RegisteredSession } from './registry.js'
 import type { IndexedTurn } from './sessionSearch/turns.js'
@@ -770,17 +771,19 @@ describe('prepareAgentHandoff: a repository', () => {
     const words = `${'ab-'.repeat(100)} `.repeat(33)
     for (let i = 0; i < 220; i += 1) lines.push(claude.prompt(`ask ${i}`, i % 60), claude.answer(words, i % 60))
     writeFileSync(tx, lines.join('\n') + '\n')
-    let worst = 0
-    let last = performance.now()
-    const timer = setInterval(() => { const now = performance.now(); worst = Math.max(worst, now - last); last = now }, 5)
+    const hold = loopHold()
+    let longest = 0
     let result: HandoffResult | undefined
     try {
       result = await prepareAgentHandoff(depsFor([session()], { deadlineMs: 30_000 }), request())
-    } finally { clearInterval(timer) }
+    } finally { longest = hold.stop() }
     expect(result?.file).toBe(`${HANDOFF_DIR}/agent-1-${C}.md`)
-    // Before the bounded scheme, one whole-document pass over this held the thread for seconds.
-    expect(worst).toBeLessThan(1_000)
     const transcript = readFileSync(join(hdir(), `agent-1-${C}.transcript.md`), 'utf8')
+    // Against one pass over the whole document on this same machine, so its speed does not matter: the blocks hold the
+    // thread for a sixth of it (29 of 175 ms on a Mac). One pass in the product holds for all of it.
+    const onePass = loopHold()
+    secureText(transcript)
+    expect(longest).toBeLessThan(onePass.stop() / 2)
     expect(transcript.length).toBeLessThanOrEqual(2_000_000)
     expect(transcript).toContain('ask 219')
     expect(transcript).toMatch(/older turns? omitted/)
@@ -792,19 +795,18 @@ describe('prepareAgentHandoff: a repository', () => {
     git('add', 'c.txt')
     git('commit', '-q', '-m', run)
     writeFileSync(tx, `${claude.prompt(run, 0)}\n${claude.answer(run, 1)}\n`)
-    let worst = 0
-    let last = performance.now()
-    const timer = setInterval(() => { const at = performance.now(); worst = Math.max(worst, at - last); last = at }, 5)
+    const hold = loopHold()
+    let longest = 0
     // This process's CPU time, not the wall clock: a pass that is quadratic in a run's length spends seconds of it, while
     // git's children, the publication's disk flushes and a busy machine's run queue spend none (2,031 ms of wall at load 10).
     const started = process.cpuUsage()
     let result: HandoffResult | undefined
     try {
       result = await prepareAgentHandoff(depsFor([session()], { lastFullText: () => run, deadlineMs: 20_000 }), request())
-    } finally { clearInterval(timer) }
+    } finally { longest = hold.stop() }
     const spent = process.cpuUsage(started)
     expect((spent.user + spent.system) / 1_000).toBeLessThan(2_000)
-    expect(worst).toBeLessThan(1_000)
+    expect(longest).toBeLessThan(1_000)
     expect(result?.file).toBe(`${HANDOFF_DIR}/agent-1-${C}.md`)
     const md = readFileSync(mdOf(), 'utf8')
     expect(md).toContain('characters omitted')
