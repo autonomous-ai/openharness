@@ -34462,6 +34462,166 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
+  // It reaches A twice: its row, by B's post, and its frame, a card of the fleet's. They are one need there, as the row and
+  // the frame of one computer's pane question are (Decision 7).
+  describe('a question in a Harness pane', () => {
+    const FIRST = { key: 'go', q: 'Deploy now?', options: ['Yes', 'No'] }
+    const NEXT = { key: 'db', q: 'Which database?', options: ['A', 'B'] }
+    const asks = (side: Side, requestId = 'r_1', question: unknown = FIRST, queued = false) =>
+      side.card({ type: 'commander_question', agentId: agentOf(side, 1), payload: { requestId, questions: [question], ...(queued && { queued: true }) } })
+    const closesIt = (side: Side, requestId = 'r_1') =>
+      side.card({ type: 'commander_question_close', agentId: agentOf(side, 1), payload: { requestId } })
+    /** Past what the core says as a dial comes, quiet for 5 s (needs.ts PANE_SETTLE_MS). */
+    const past5s = () => vi.advanceTimersByTimeAsync(5_000)
+    const ORDERS: ReadonlyArray<[string, Side['crossing'] | undefined]> = [['its row first', undefined], ['its frame first', atOnce]]
+    const crossedBy = (p: Pair, crossing: Side['crossing'] | undefined) => { if (crossing) p.b.crossing = crossing }
+    const HARNESS = { dial_ring_wait_harness: 1, dial_ring_installation_days: 1 }
+    /** What each computer's agent's question is counted as on A. */
+    const ringOf = { a: HARNESS, b: WAIT }
+
+    const ready: Step = () => past5s()
+    const asked = (requestId?: string, question?: unknown, queued?: boolean): Step => (_p, on) => asks(on, requestId, question, queued)
+    const answered = (requestId?: string): Step => (_p, on) => closesIt(on, requestId)
+    const row = (over: Partial<Item> = {}) => expect.objectContaining({ kind: 'pane', act: '', text: FIRST.q, ...over })
+    const RUNG = row({ ring: true, take: true })
+    const QUIET = row({ ring: undefined, take: undefined })
+    const frames = (dial: Dial) => dial.heard.filter(({ t }) => t === 'question')
+    const closesOn = (dial: Dial) => dial.heard.filter(({ t }) => t === 'question.close').map(({ id }) => id)
+    /** The lines the Pro shows after each step, and how many rows that step rang. */
+    const linesOf = (seen: readonly Seen[]) => seen.map(({ pro }) => [...pro.rows.map(({ text }) => text), pro.rings])
+    /** What each step told the Pro of the question's frame. */
+    const framesOf = (seen: readonly Seen[]) => seen.map(({ pro }) => pro.cards.map(({ t, id }) => `${t} ${id}`))
+
+    it.each(ORDERS)('asked, ignored on the Pro, answered and asked again, as if its agent ran on A: %s', async (_, crossing) => {
+      const { local, remote } = await parity([(p) => crossedBy(p, crossing), ready, asked(), ignoredOnPro, answered(), asked('r_2'), answered('r_2')])
+      expect(rowsOf(local)).toEqual([[], [], [RUNG], [], [], [RUNG], []])
+      // A ✕ takes the row alone: the question stays open where it is asked (the leader's answer 5).
+      expect(framesOf(local)).toEqual([[], [], ['question r_1'], [], ['question.close r_1'], ['question r_2'], ['question.close r_2']])
+      expect(remote).toEqual(local)
+    })
+
+    it('asked just after the dials came: quiet, as if its agent ran on A', async () => {
+      const { local, remote } = await parity([asked()])
+      expect(rowsOf(local)).toEqual([[QUIET]])
+      expect(remote).toEqual(local)
+    })
+
+    // A dial that says `needs` rings by the row, and one whose firmware is older by the frame.
+    it.each(ORDERS)('rings each dial once and is one ring counted on A, none on B: %s', async (_, crossing) => {
+      for (const which of ['a', 'b'] as const) {
+        const p = await pair({ dials: [PRO, OLDER] })
+        crossedBy(p, crossing)
+        await past5s()
+        asks(p[which])
+        await past5s()
+        expect([ringsOn(p.pro), frames(p.pro).length, rowsOn(p.pro)]).toEqual([1, 1, [RUNG]])
+        expect([needsFrames(p.round), frames(p.round).length]).toEqual([[], 1])
+        closesIt(p[which])
+        await settle()
+        expect([rowsOn(p.pro), closesOn(p.pro), closesOn(p.round)]).toEqual([[], ['r_1'], ['r_1']])
+        expect(await countsOf(p.a, 'dial_ring_')).toEqual(ringOf[which])
+        expect(await countsOf(p.b, 'dial_ring_')).toEqual({})
+        expect(await countsOf(p.a, 'dial_remote_row_')).toEqual(which === 'a' ? {}
+          : { dial_remote_row_question_shown: 1, dial_remote_row_question_rang: 1, dial_remote_row_question_closed: 1 })
+        await p.stop()
+      }
+    })
+
+    // The core says whether the question is still open a moment after a start, told at any lag (#5687): B's row follows that
+    // one answer, and A's row B's.
+    it.each<[string, number]>([['at once', 0], ['7 s later', 7_000]])(
+      'stays through its agent\'s next start while the core has it open, and goes at the one it does not, as if its agent ran on A: told %s', async (_, lag) => {
+        const starts = (open: string | null): Step => async (_p, on) => {
+          vi.mocked(on.core.questions.open).mockImplementation(() => new Promise((resolve) => { setTimeout(() => resolve(open), lag) }))
+          turnStarts(on, 1)
+          works(on, 1)
+          await vi.advanceTimersByTimeAsync(lag)
+        }
+        const { local, remote } = await parity([ready, asked(), starts('r_1'), (_p, on) => { ofAgent(on, 1, { kind: 'done', text: 'done' }) }, starts(null)])
+        expect(linesOf(local).slice(1)).toEqual([[FIRST.q, 1], [FIRST.q, 0], [FIRST.q, 0], [0]])
+        // No close of its frame is told: each dial goes by its turn's start, there as here.
+        expect(framesOf(local).flat()).not.toContain('question.close r_1')
+        expect(remote).toEqual(local)
+      })
+
+    // #5520: the row keeps its id and its ring, through a start its core says it again before.
+    const onward: Step = (_p, on) => {
+      vi.mocked(on.core.questions.open).mockResolvedValue('qu_1')
+      asks(on, 'qu_1', FIRST, true)
+      ofAgent(on, 1, { kind: 'done', text: 'done' })
+      turnStarts(on, 1)
+      works(on, 1)
+    }
+    it.each<[string, readonly Step[]]>([
+      ['in the same turn', []], ['after its next turn\'s start', [onward]], ['with its row ignored on the Pro', [ignoredOnPro]],
+    ])('a queued question\'s next takes its row in place, quiet, %s, as if its agent ran on A', async (_, between) => {
+      const ids: string[][] = []
+      const { local, remote } = await parity([ready, asked('qu_1', FIRST, true), ...between, asked('qu_2', NEXT, true), answered('qu_2'),
+        (p) => { ids.push(needsFrames(p.pro).flat().map(({ id }) => id)) }])
+      expect(linesOf(local).slice(1)).toEqual([[FIRST.q, 1], ...between.map((step) => step === ignoredOnPro ? [0] : [FIRST.q, 0]), [NEXT.q, 0], [0], [0]])
+      expect(remote).toEqual(local)
+      // A ✕ ends A's row of it, so the next one's is another there.
+      for (const each of ids) if (!between.includes(ignoredOnPro)) expect(new Set(each).size).toBe(1)
+    })
+
+    it('✕ on A takes it off both computers, and is the person\'s: its frame stays, and its ring did not clear on its own', async () => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      p.pro.say({ t: 'needs.ignore', id: onlyRow(p.pro).id })
+      await settle()
+      expect([rowsOn(p.pro), rowsOn(p.round), ownRows(p.b)]).toEqual([[], [], []])
+      expect(p.a.asked.filter(({ type }) => type === 'notice_answer').map(({ payload }) => payload)).toEqual([{ id: expect.stringMatching(/^q/), close: true }])
+      expect([closesOn(p.pro), closesOn(p.round)]).toEqual([[], []])
+      closesIt(p.b)
+      await settle()
+      expect([closesOn(p.pro), closesOn(p.round)]).toEqual([['r_1'], ['r_1']])
+      expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+      expect(await countsOf(p.a, 'dial_needs_ignored_')).toEqual({ dial_needs_ignored_pane: 1 })
+    })
+
+    it('answered on A\'s dial through its frame, it goes from every dial with its close, as the person\'s', async () => {
+      const p = await pair()
+      const told: unknown[][] = []
+      p.a.fleet.answers.answer = ((...answer: unknown[]) => {
+        told.push(answer)
+        closesIt(p.b)
+        return true
+      }) as never
+      await past5s()
+      asks(p.b)
+      await settle()
+      p.pro.say({ t: 'answer', agentId: onlyRow(p.pro).agentId, requestId: 'r_1', answers: { go: 'Yes' } })
+      await settle()
+      expect(told).toEqual([[agentOf(p.b, 1), 'r_1', { go: 'Yes' }]])
+      for (const dial of [p.pro, p.round]) expect([rowsOn(dial), closesOn(dial)]).toEqual([[], ['r_1']])
+      expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+    })
+
+    it('with a dial on B too, it rang there once, beside the wait on A', async () => {
+      const p = await pair({ listed: [A, B] })
+      const [own] = await p.plug(p.b, [PRO])
+      await past5s()
+      asks(p.b)
+      await settle()
+      for (const dial of [own, p.pro, p.round]) expect([rowsOn(dial), ringsOn(dial), frames(dial).length]).toEqual([[RUNG], 1, 1])
+      expect(await countsOf(p.b, 'dial_ring_')).toEqual(HARNESS)
+      expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+    })
+
+    it('is logged by its kind alone on both computers', async () => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      expect(said(p.b, '[device] row · post · question')).toEqual(['[device] row · post · question · taken'])
+      expect(said(p.a, '[device] notice · take')).toEqual(['[device] notice · take · question · rang'])
+      const words = [FIRST.q, 'r_1', agentOf(p.b, 1), onlyRow(p.pro).id, ownRows(p.b)[0].id]
+      for (const line of [...p.a.logs, ...p.b.logs]) for (const word of words) expect(line).not.toContain(word)
+    })
+  })
+
   // The design, On B 2, with the open scan and herdr's source for full parity (the leader's option 2, 2026-12-18). With no
   // dial plugged in on A, what is read is B's alone: another host stands for A.
   describe('the open scan, herdr\'s source and the dialog look under the lane', () => {
