@@ -32,7 +32,7 @@ const agent = (n: number, text: string, minutes: number): LongTurn => ({ who: 'a
 const MINUTES = Array.from({ length: 40 }, (_, i) => i === 0 ? 10 : [7, 17, 37].includes(i) ? 31 : [8, 9, 18, 19, 38, 39].includes(i) ? 5 : i < 11 ? 2 : 1)
 const TURNS = MINUTES.map((minutes, i): LongTurn =>
   i % 4 === 1 ? agent(i, `Page ${i} of the guide is on main.`, minutes) : i % 4 === 3 ? person(`Sort list ${i} by name.`, minutes) : task(`${i} rows, none new.`, minutes))
-const after = (n: number): LongTurn[] => [task('No change.', 4), agent(n, 'The guide has a new index.', 4), person('Wrap the long titles.', 4)]
+const after = (n: number): LongTurn[] => [task('No change.', 4), agent(n, `The guide has a new index, ${n}.`, 4), person(`Wrap title ${n}.`, 4)]
 
 const QUEUE = { ask: 'Postgres or SQLite for the reading queue?', words: ['postgres', 'sqlite'] }
 const COVER = { ask: 'Pick the cover photo for the guide', words: ['cover photo'] }
@@ -133,6 +133,10 @@ describe('longFaults', () => {
       ['6 minutes before a held keep', { long: { keep: at(ONE.keep, 1, { minutes: 6 }) } }, ['keepMinutes']],
       ['5 minutes before a turn after the settling one', { long: { close: at(ONE.close, 2, { minutes: 5 }) } }, ['after']],
       ['5 minutes before the last turn after the keeping one', { long: { keep: at(ONE.keep, 4, { minutes: 5 }) } }, ['after']],
+      ['two tasks after the settling turn', { long: { close: [...ONE.close.slice(0, 3), task('All good.', 4)] } }, ['afterMix']],
+      ["two of the person's after the keeping one", { long: { keep: [ONE.keep[0]!, person('Number the pages.', 4), ...ONE.keep.slice(2)] } }, ['afterMix']],
+      ['a prompt said twice', turn12((TURNS[7] as { text: string }).text), ['twice']],
+      ['one message under two ids', { long: { keep: at(ONE.keep, 3, { text: message(61, 'Page 1 of the guide is on main.') }) } }, ['twice']],
       ['an agent with no header', agent2('The guide is on main.'), ['message']],
       ['a header with no text', agent2(message(1, '')), ['message']],
       ['an engine by its id', agent2(message(1, 'The guide is on main.').replace('Claude Code', 'claude')), ['message']],
