@@ -114,7 +114,7 @@ export class RemoteNotices {
    *  the sync was asked: that may be the newer, and every row is posted after a sync (RowsOut.synced). */
   synced(machineId: string, { post, gone, goneRows }: NoticeSyncAnswer, asked: number): void {
     const crossed = (this.rowsAt.get(machineId) ?? -Infinity) >= asked
-    this.close(machineId, crossed ? gone : [...gone, ...goneRows])
+    this.gone(machineId, crossed ? gone : [...gone, ...goneRows])
     this.post(machineId, crossed ? { ...post, rows: [] } : post)
   }
 
@@ -223,6 +223,15 @@ export class RemoteNotices {
   /** [machineId] closed those of its cards and rows; any card it is not holding here is remembered, so a restored post that
    *  crossed the close does not show it (a row: `synced`). How many it closed. */
   close(machineId: string, ids: readonly string[]): number {
+    const rows = ids.filter((id) => ROW_CARD_ID.test(id))
+    for (const id of rows) forgetRung(this.rungRows.get(machineId), id)
+    if (rows.length > 0) this.rowsAt.set(machineId, this.deps.now())
+    return this.gone(machineId, ids)
+  }
+
+  /** Those went there, as that computer's close or a sync's answer says. An answer forgets no ring: a post sent before it
+   *  may land after it, so its row rings no second time until a close, or the post of every row that follows a sync. */
+  private gone(machineId: string, ids: readonly string[]): number {
     const now = this.deps.now()
     const cards = this.cardShelf.machines.get(machineId)
     const rows = this.rowShelf.machines.get(machineId)
@@ -235,8 +244,6 @@ export class RemoteNotices {
           this.dropRow(row)
           closedRows.push(row)
         }
-        forgetRung(this.rungRows.get(machineId), id)
-        this.rowsAt.set(machineId, now)
         continue
       }
       const card = cards?.get(id)
