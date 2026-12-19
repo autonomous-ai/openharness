@@ -173,6 +173,30 @@ describe('a file beside the transcript', () => {
       expect(tree(into).parent).toBe('talk 1\ntalk other\n')
     })
   })
+
+  // A subagent's: another conversation there can have gone on with it, as a fork and its parent know the same ones.
+  describe('that may have gone on there', () => {
+    const ours = 'talk 1\ntalk 2\nmode a\n'
+
+    it.each([
+      ['has all of ours, and more', `${ours}talk 3\n`],
+      ['has all of ours, and more that is no talk', `${ours}mode b\n`],
+      ['went on by itself', 'talk 1\ntalk other\n'],
+      ['has a line too long to tell', `talk 1\nmode ${'x'.repeat(MiB)}\n`],
+    ])('stays as it is when the one there %s, and the copy goes on', async (_, there) => {
+      put(home, 'subagent', ours)
+      put(into, 'subagent', there)
+      expect(await copySession(session(file('subagent', { kept: true })))).toMatchObject({ ok: true, total: 7 })
+      expect(tree(into)).toEqual({ 'one.jsonl': 'talk 1\n', subagent: there })
+    })
+
+    it('is replaced when the one there is the beginning of ours', async () => {
+      put(home, 'subagent', ours)
+      put(into, 'subagent', 'talk 1\nmode b\nmode c\n')
+      expect(await copySession(session(file('subagent', { kept: true })))).toMatchObject({ ok: true })
+      expect(tree(into)).toEqual({ 'one.jsonl': 'talk 1\n', subagent: ours })
+    })
+  })
 })
 
 describe('a copy that fails', () => {
