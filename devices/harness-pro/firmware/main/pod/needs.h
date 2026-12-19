@@ -15,15 +15,16 @@
 #define HT_NEEDS_PICK_MS 10000u     // a Send's wait for the list that answers it at once: a lost one frees it
 #define HT_NEED_OPTS 3              // a menu row's choices at most (cable.md: `opts`)
 #define HT_NEED_LABEL 42            // a choice's label: the daemon's 41 B and the end
+#define HT_NEEDS_AGE_MAX_S 8553600u // a row's ageS at most: 99 days (needsAge, #5735)
 // A build that sets these sets them for every file it compiles, so that needs.c's ht_needs_scroll_end and the view agree.
 #ifndef HT_NEEDS_PITCH
 #define HT_NEEDS_PITCH 46            // a line of the letter
 #endif
 #ifndef HT_NEEDS_WINDOW
-#define HT_NEEDS_WINDOW 418          // the letter's text window, 9 lines: to 30 px above Reply/Clarify (#5498)
+#define HT_NEEDS_WINDOW 372          // the letter's text window, 8 lines; then the age's line, 30 px above Reply (#5735)
 #endif
 #ifndef HT_NEEDS_WINDOW_LINE
-#define HT_NEEDS_WINDOW_LINE 372     // under the daemon's line, 8 lines
+#define HT_NEEDS_WINDOW_LINE 326     // under the daemon's line, 7 lines
 #endif
 
 typedef enum { HT_NEED_CARD, HT_NEED_WAIT, HT_NEED_PANE } ht_need_kind_t;
@@ -46,6 +47,8 @@ typedef struct {
     ht_need_opt_t opt[HT_NEED_OPTS];   // with act PICK alone: its choices, `opts` of them, whole
     uint8_t opts;
     uint8_t pick;      // the choice picked on this dial: 1 + its index, 0 none; of its id and key across lists
+    // How long ago its agent asked (#5735): `ageS` when its id first came (0..99 days), and this Pro's clock then.
+    uint32_t age_s, got_ms;
 } ht_need_t;
 typedef struct {
     ht_need_t row[HT_NEEDS_MAX];
@@ -81,6 +84,9 @@ bool ht_need_proceeds(const ht_need_t *);
 // (the person left again, a quiet row's turn ended) is ahead again, but for one whose page was on the glass. True: some
 // row rings.
 bool ht_needs_replace(ht_needs_t *, const ht_need_t *rows, int count, int total, uint32_t now);
+// The row's age at `now`, in ms: its first ageS and the time since on this Pro's clock (unsigned, so 49.7 days of it,
+// across the clock's wrap). 64 bits: 99 days of ms do not fit 32.
+uint64_t ht_need_age_ms(const ht_need_t *, uint32_t now);
 // The ✕ cleared the row of `id` (#5179): it leaves the list at once, `count` and `total` one less, and its send, `Again`
 // and line with it. An open page goes to the next row that does not proceed, after it first, then before it, whatever its
 // state; that one is open now and came by itself. With none no page is open: the caller closes the screen to what is under

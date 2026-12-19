@@ -128,21 +128,23 @@ uint32_t ph_talk_scene_next_ms(const char *engine, const char *name, bool sendin
 // (model order, their question; POD_A_FOLLOW), then the unread entries newest first (the first sentence; POD_A_OPEN_NOTIF). With needs on, the
 // Needs you rows take the asking agents' place (frame order, the row's line; POD_A_NEED with the row's index and id), and an agent holding a row
 // has its entries wait. A row: a 110 px avatar box with the pet's REST frame (the logo or ">_" without a pet) and a speech bubble with a left
-// tail holding the name and the age (a question or a row: "asks") in ph_sb_22, then the text in ph_sb_32, one or two rows. Nothing: "Nothing new".
+// tail holding the name and the age (a question "asks", a row "asks · 4m") in ph_sb_22, then the text in ph_sb_32, one or two rows. Nothing:
+// "Nothing new".
 void ph_view_inbox(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
 // The software update, drawn by the glue instead of the stack: pct 0..100, restarting after the image is verified.
 void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, bool restarting);
 // The rest screen (ph_rest.c, #5465): the clock once the time is set, the date and "N working" on black; no hits.
 void ph_view_rest(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 // Scroll geometry (rows) for the Inbox.
-// Ms to the next change of what Notices shows: the earliest age text among the visible rows turning over (a minute, an hour or a day), else a minute.
+// Ms to the next change of what Notices shows: the earliest age text among the visible rows turning over (pod_age_next_ms), a minute at most.
 uint32_t ph_inbox_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 int ph_inbox_pitch(void);
 int ph_inbox_max_row(const pod_model_t *);
 // The first `max` notices in the order Notices lists them (pod_notice_count of them in all), for Home's Notices card: the engine (the agent's; a
 // Needs you row's own when the Pro does not hold its agent; else NULL), the name (a row's, else the agent's, else the entry's; "" when unknown) and the
-// one-line text (an entry's first sentence, "Done" / "Failed" without one; a row's line; an asking agent's question). Returns how many were filled.
-typedef struct { const char *engine, *name; char text[160]; } ph_notice_line_t;
+// one-line text (an entry's first sentence, "Done" / "Failed" without one; a row's line; an asking agent's question) and the age a row or an entry
+// shows ("4m"; an asking agent "", #5735). Returns how many were filled.
+typedef struct { const char *engine, *name; char text[160], age[4]; } ph_notice_line_t;
 int ph_notices_top(const pod_model_t *, int max, ph_notice_line_t *out);
 
 // ---- The Needs you card's letter (ph_need_text.c) ----
@@ -165,12 +167,13 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // short of k/N, or of Dismiss with one page; the name row's hit x 40..524), k/N (ph_sb_26, muted, on the name's row ending 16 px before
 // Dismiss) when total >= 2, Dismiss (#5603: a pill 156 x 56 at 540, 24 in Clarify's colours, `Dismiss` in ph_sb_26;
 // its hit the pill), the daemon's line at y 100..146 when
-// needs.line_id is the row's (the letter then from 146, window 372), the letter (the slot's whole text once held, laid out
-// once: its lines 0 -> laid out; else the row's line; nine lines, eight under the line, to y 574, #5498),
+// needs.line_id is the row's (the letter then from 146, window 326), the letter (the slot's whole text once held, laid out
+// once: its lines 0 -> laid out; else the row's line; eight lines, seven under the line, to y 528), and in the line under
+// it how long ago its agent asked (#5735: pod_fmt_age in ph_sb_26, muted, its right edge 8 px in from the letter's),
 // then by `act`: Reply (x 60) and Clarify (x 370), Reply alone (x 215), none: `Answer in <where>`, a pane row
 // `Tap to open` (ph_sb_32, muted, y 604..688), a proceeding card nothing (A2). Reply reads `Again` while needs.again is the
 // row's, Clarify `Sending` while its Clarify is on its way; while any send is out or the link is down both are mixed 40 %
-// over the ground and add no hit. A menu row (PICK, #5326): the letter two lines from y 100, its choices (640 x 80
+// over the ground and add no hit. A menu row (PICK, #5326): the letter one line from y 100, the age under it, its choices (640 x 80
 // from x 40, y 270, 92 apart; the picked one as Reply, the rest as Clarify, labels in ph_sb_26 cut to 600 px), the
 // daemon's line centred on y 569, and Send alone (x 215; `Sending` while its pick is on its way; no hit until a choice
 // is picked); dimmed as the buttons are. Hits, in this order (arg the page's index, id the row id): the letter and the
@@ -178,7 +181,11 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);   // the scene's while replying, else 60000
+// The scene's while replying, else the age's next turnover (pod_age_next_ms), a minute at most.
+uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
+// The letter's text window for `row`'s page, as ph_need_body draws it (a menu's one line; a line shorter under the
+// daemon's line): what a drag on it scrolls by.
+int ph_need_window(const ht_needs_t *, const ht_need_t *row);
 // The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0). Hits: the
 // letter, then the buttons.
 void ph_need_body(pod_out_frame_t *, pod_model_t *);

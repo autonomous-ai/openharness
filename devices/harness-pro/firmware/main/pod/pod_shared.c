@@ -43,7 +43,14 @@ void pod_fmt_age(char *out, size_t n, uint32_t secs)
     if (secs < 60) snprintf(out, n, "now");
     else if (secs < 3600) snprintf(out, n, "%um", (unsigned)(secs / 60));
     else if (secs < 86400) snprintf(out, n, "%uh", (unsigned)(secs / 3600));
-    else snprintf(out, n, "%ud", (unsigned)(secs / 86400));
+    else snprintf(out, n, "%ud", (unsigned)(secs / 86400 < POD_AGE_DAYS_MAX ? secs / 86400 : POD_AGE_DAYS_MAX));
+}
+
+uint32_t pod_age_next_ms(uint64_t age_ms)
+{
+    if (age_ms >= (uint64_t)POD_AGE_DAYS_MAX * 86400000u) return UINT32_MAX;   // past the cap the words never change
+    const uint32_t unit = age_ms < 3600000u ? 60000u : age_ms < 86400000u ? 3600000u : 86400000u;
+    return unit - (uint32_t)(age_ms % unit);
 }
 
 // A word wider than the row stays whole (the row buffer's limit drops the text).

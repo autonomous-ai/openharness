@@ -3547,8 +3547,8 @@ static void talk_over_ends_reply(void) {
     }
 }
 
-// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits a minute and a
-// Reply's listening scene steps at its own rate.
+// The card screen wakes for what it draws, not for the screen under it: over a still Home, a page waits for its age's
+// next turnover (#5735: asked at 1000, "1m" at 61000) and a Reply's listening scene steps at its own rate.
 static void reply_scene_wakes(void) {
     needs_fresh();
     calm();   // Home under the card: no pet, no equaliser (the row's agent is not held, so no tab asks)
@@ -3558,7 +3558,7 @@ static void reply_scene_wakes(void) {
     pod_ui_needs_text(&U, "z1", "Ship it?");   // no text retry to wake for
     render(2000);
     CHECK(top()->view == POD_V_TABS && !pod_ui_pet_on_screen(&U));
-    CHECK(pod_ui_wake_ms(&U, 2000) == 60000);
+    CHECK(pod_ui_wake_ms(&U, 2000) == 59000);
     reply_up();
     for (uint32_t t = 2100; t < 3100; t += 7) CHECK(pod_ui_wake_ms(&U, t) == ph_need_next_ms(&U.nav, &U.model, t));
     uint32_t mn;

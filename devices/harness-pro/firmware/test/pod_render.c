@@ -293,7 +293,7 @@ static const char NEED_LONG[] =
 static void needs_fixture(void)
 {
     const uint8_t vc = HT_NEED_VOICE | HT_NEED_CLARIFY;
-    const ht_need_t rows[] = {
+    ht_need_t rows[] = {
         need_row("n1", "bill", "billing-migrate", "claude", vc, HT_NEED_CARD, "Orca",
                  "Waiting \xc2\xb7 The billing migration is ready, but two staging rows have a currency code the new enum rejects: XBT, "
                  "and one that is blank. Map XBT to BTC and the blank to USD, then run it tonight?"),
@@ -307,6 +307,8 @@ static void needs_fixture(void)
         need_row("n6", "ota", "dial-ota", "claude", 0, HT_NEED_CARD, "", "Going on with the OTA build; nothing to answer until it is done."),
     };
     const int count = (int)(sizeof rows / sizeof rows[0]);
+    static const uint32_t AGES[] = { 240, 720, 3540, 7200, 10800, 86400 };   // how long ago each asked: 4m, 12m, 59m, 2h, 3h, 1d
+    for (int i = 0; i < count; i++) rows[i].age_s = AGES[i];
     pod_model_needs_on(&M, true, true);
     pod_model_needs(&M, rows, count, count, T0);
 }
@@ -331,6 +333,7 @@ static bool need_screen(const char *screen)
     const bool menu = !strncmp(page, "menu", 4);
     ht_need_t u = need_row("u1", "fw", "firmware-pro", "claude", HT_NEED_PICK, HT_NEED_PANE, "",
                            "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    u.age_s = 1080;   // 18m
     if (menu) {   // a frame with the menu alone: the daemon's three choices, as it words them (cli limitMenu.ts)
         static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
         for (int i = 0; i < 3; i++) {

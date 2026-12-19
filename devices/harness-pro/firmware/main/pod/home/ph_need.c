@@ -1,7 +1,7 @@
 // The Needs you card screen (mockup v3, frame 1), drawn instead of the top frame while nav->card.up: the row's engine
-// logo and name, k/N beside Dismiss (#5498), Dismiss (#5603), the daemon's line, the letter, then by the row Reply and Clarify, Reply
-// alone, a menu's choices and Send (#5326), where to answer it, or nothing. While its Reply records or sends: today's
-// listening scene for the row's agent, alone.
+// logo and name, k/N beside Dismiss (#5498), Dismiss (#5603), the daemon's line, the letter and how long ago its agent
+// asked (#5735), then by the row Reply and Clarify, Reply alone, a menu's choices and Send (#5326), where to answer it, or
+// nothing. While its Reply records or sends: today's listening scene for the row's agent, alone.
 #include <stdio.h>
 #include <string.h>
 
@@ -14,9 +14,11 @@
 enum { TOP = 100, LETTER_X = 40, LETTER_W = 640, NAME_Y = 24, NAME_H = 56, LOGO = 44, LOGO_GAP = 12, LINE_W = 600,
        KN_GAP = 16, DISMISS_X = 540, DISMISS_W = 156, NAME_X = LETTER_X, NAME_W = DISMISS_X - KN_GAP - NAME_X,
        BTN_Y = 604, BTN_W = 290, BTN_H = 84, BTN_LEFT = 60, BTN_RIGHT = 370, BTN_ALONE = 215, DIM_PCT = 40,
-       // A menu's letter: two lines, the quota line's most at the Pro's width (y 100..248, its cover to 266); its three
-       // choices under it at the letter's width; its line (no answer) between them and Send.
-       MENU_WINDOW = 2 * HT_NEEDS_PITCH, CHOICE_Y = 270, CHOICE_H = 80, CHOICE_STEP = 92, MENU_LINE_CY = 569 };
+       // A menu's letter: one line (y 100..202, its cover to 220), which scrolls to the quota line's second; the age in
+       // the line under it (y 209..245), as the choices moved down a line would leave no room for the menu's own line
+       // (#5735); its three choices from y 270 at the letter's width; its line (no answer) between them and Send.
+       MENU_WINDOW = HT_NEEDS_PITCH, CHOICE_Y = 270, CHOICE_H = 80, CHOICE_STEP = 92, MENU_LINE_CY = 569,
+       AGE_IN = 8 };   // the age's right edge, in from the letter's
 typedef struct { unsigned rim, fill, ink; int edge; } button_t;
 static const button_t REPLY = { 0x3EE05B, 0x1D3320, 0x3EE05B, 3 }, CLARIFY = { PH_BORDER, PH_RAISED, PH_INK, 2 };
 
@@ -90,6 +92,12 @@ static int page_text(pod_model_t *m, const ht_need_t *row, const char **text, co
     return ph_need_layout(row->text, laid, HT_NEEDS_TEXT_LINES);
 }
 
+int ph_need_window(const ht_needs_t *n, const ht_need_t *row)
+{
+    if (row->act & HT_NEED_PICK) return MENU_WINDOW;   // its line goes over its Send, not over its letter
+    return strcmp(n->line_id, row->id) ? HT_NEEDS_WINDOW : HT_NEEDS_WINDOW_LINE;
+}
+
 void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
 {
     ht_scene_t *s = f->scene;
@@ -98,15 +106,22 @@ void ph_need_body(pod_out_frame_t *f, pod_model_t *m)
     m->needs_lines = 0;
     if (!row) return;
     // The letter before all that sits within 18 px of it: its covers would paint over them. A menu's line goes over its
-    // Send, and its letter keeps its two lines.
+    // Send, and its letter stays one line.
     const bool said = !strcmp(n->line_id, row->id), picks = row->act & HT_NEED_PICK;
     const int top = said && !picks ? TOP + HT_NEEDS_PITCH : TOP;
-    const int window = picks ? MENU_WINDOW : said ? HT_NEEDS_WINDOW_LINE : HT_NEEDS_WINDOW;
+    const int window = ph_need_window(n, row);
     const char *text;
     const ht_need_line_t *lines;
     const int count = page_text(m, row, &text, &lines);
     m->needs_lines = (uint8_t)count;
     const int h = ph_need_letter(s, top, window, text, lines, count, row->scroll, !m->linked);
+    {   // How long ago its agent asked (#5735, the owner's spot B): centred in the line under the letter its window gave up,
+        // after the letter's covers, at its right as a message's time. Nothing else is drawn in that line.
+        char age[4];
+        pod_fmt_age(age, sizeof age, (uint32_t)(ht_need_age_ms(row, m->clock_ms) / 1000));
+        const int aw = ht_pro_width(&ph_sb_26, age);
+        ph_text(s, LETTER_X + LETTER_W - AGE_IN - aw, top + h + HT_NEEDS_PITCH / 2, aw + 2, &ph_sb_26, PH_ROOM_MUTED, age);
+    }
     pod_hit_add_id(f, LETTER_X, top, LETTER_W, h, POD_A_NEED_OPEN, n->index, row->id);
     if (said) {
         char line[sizeof n->line + 4];
@@ -176,8 +191,10 @@ void ph_view_need(pod_out_frame_t *f, const pod_nav_t *nav, pod_model_t *m, uint
 
 uint32_t ph_need_next_ms(const pod_nav_t *nav, const pod_model_t *m, uint32_t now_ms)
 {
-    (void)m;
     const pod_card_t *c = &nav->card;
     if (c->replying) return ph_talk_scene_next_ms(c->reply_engine, c->reply_name, c->reply_sending, c->reply_ms, now_ms);
-    return 60000;   // nothing on the page moves by itself: what changes it is a model change or a touch, which redraw
+    // Only the age moves by itself: its next turnover, a minute at most. A model change or a touch redraws the rest.
+    const ht_need_t *row = ht_needs_page(&m->needs);
+    const uint32_t edge = row ? pod_age_next_ms(ht_need_age_ms(row, now_ms)) : 60000;
+    return edge < 60000 ? edge : 60000;
 }
