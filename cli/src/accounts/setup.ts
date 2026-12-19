@@ -122,7 +122,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     else leave(errorKind(error))
   }
 
-  const found = await filesOf({ part, source, real, logins: [real, realHome], most, leave, failed })
+  const found = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
   const files: ToCopy[] = found.flatMap((file) => {
     const was = record.files.get(file.path)
     return sameLook(was, file) ? [] : [{ ...file, cut: was?.begun === true }]
@@ -259,8 +259,8 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
  * and no file behind it is copied: what it leads to can be another tool's folder, its login too. [logins]: the folders that
  * hold one, System default's and the account's.
  */
-async function filesOf({ part, source, real, logins, most, leave, failed }: {
-  part: EngineSetup; source: string; real: string; logins: readonly string[]; most: { files: number; bytes: number }
+async function filesOf({ part, source, real, home, logins, most, leave, failed }: {
+  part: EngineSetup; source: string; real: string; home: string; logins: readonly string[]; most: { files: number; bytes: number }
   leave(why: string): void; failed(error: unknown): void
 }): Promise<Found[]> {
   const merged = new Set(part.merged.map(({ name }) => name))
@@ -278,12 +278,15 @@ async function filesOf({ part, source, real, logins, most, leave, failed }: {
   }
 
   /** What the link at [path] is to say in the account's folder. One written from where it stands, to what comes too, leads
-   *  to the account's own copy; any other leads where it leads now. */
-  async function targetOf(path: string): Promise<string> {
+   *  to the account's own copy; any other leads where it leads now. A [folder]'s is a junction on Windows, which says a
+   *  whole path whatever it is given: it is given that, to be known again. */
+  async function targetOf(path: string, folder: boolean): Promise<string> {
     const text = await readlink(join(source, path))
-    if (isAbsolute(text)) return text
+    const whole = folder && process.platform === 'win32'
+    if (isAbsolute(text)) return whole ? resolve(text) : text
     const inside = posix.join(posix.dirname(path), text.split(sep).join('/'))
-    return staysInside(inside) && comes(inside) ? text : resolve(dirname(join(real, path)), text)
+    const own = staysInside(inside) && comes(inside)
+    return own && !whole ? text : resolve(dirname(join(own ? home : real, path)), text)
   }
 
   /** False once it is past the files it may look at. */
@@ -296,7 +299,8 @@ async function filesOf({ part, source, real, logins, most, leave, failed }: {
         const [there, target] = [await stat(from), await realpath(from)]
         if (!there.isFile() && !there.isDirectory() || leadsToLogin(target)) return true
         if (found.length === most.files) return past()
-        found.push({ path, from, size: look.size, time: look.mtimeMs, link: { target: await targetOf(path), folder: there.isDirectory() } })
+        const folder = there.isDirectory()
+        found.push({ path, from, size: look.size, time: look.mtimeMs, link: { target: await targetOf(path, folder), folder } })
       } else if (look.isFile()) {
         if (found.length === most.files) return past()
         if (bytes + look.size > most.bytes) leave(`past ${most.bytes / MB} MB`)

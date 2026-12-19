@@ -6,7 +6,7 @@
  * Mac (2026-12-19), and four wait together.
  */
 import { createHash } from 'node:crypto'
-import { open, rename, stat, symlink, unlink, type FileHandle } from 'node:fs/promises'
+import { lstat, open, rename, stat, symlink, unlink, type FileHandle } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { RENAME_TRIES, RENAME_WAIT_MS } from '../lib/secureState.js'
@@ -70,6 +70,12 @@ async function drop(part: string, platform: NodeJS.Platform): Promise<void> {
   }
 }
 
+/** [part], whole, as [to]. Windows renames nothing over a link to a folder, so there a link goes first. */
+async function intoPlace(part: string, to: string, platform: NodeJS.Platform, move: NonNullable<FileIo['rename']> = rename): Promise<void> {
+  if (platform === 'win32' && (await lstat(to).catch(() => null))?.isSymbolicLink()) await onceFree(platform, () => unlink(to))
+  await onceFree(platform, () => move(part, to))
+}
+
 // `wx`: a link put at the part's name is never written through. Its own mode comes once it is whole.
 const createNew = (part: string): Promise<FileHandle> => open(part, 'wx', 0o600)
 
@@ -108,13 +114,13 @@ async function writePart(from: string, part: string, piece: Buffer, mode: number
  */
 export function copyFile(from: string, to: string, { mode, size = Infinity, io = {} }: { mode?: number; size?: number; io?: FileIo } = {}):
   Promise<{ bytes: number; sha256: string }> {
-  const { rename: move = rename, platform = process.platform } = io
+  const { rename: move, platform = process.platform } = io
   const part = partOf(to)
   // One that has grown since goes through the small piece, only slower.
   return inTurn(size > SMALL_BYTES, async (piece) => {
     try {
       const written = await writePart(from, part, piece, mode, io)
-      await onceFree(platform, () => move(part, to))
+      await intoPlace(part, to, platform, move)
       return written
     } catch (error) {
       await drop(part, platform).catch(() => {}) // The copy's own failure is the answer, removed or not.
@@ -130,7 +136,7 @@ export async function makeLink(target: string, to: string, folder: boolean): Pro
   await drop(part, process.platform)
   try {
     await symlink(target, part, folder ? 'junction' : 'file')
-    await onceFree(process.platform, () => rename(part, to))
+    await intoPlace(part, to, process.platform)
   } catch (error) {
     await drop(part, process.platform).catch(() => {}) // The link's own failure is the answer, removed or not.
     throw error
