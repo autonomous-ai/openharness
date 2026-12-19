@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1264,6 +1265,29 @@ void main() {
   });
 
   group('usageOf', () {
+    test('takes a reading from after now as one of now', () async {
+      var now = _now;
+      await withClock(
+        Clock(() => DateTime.fromMillisecondsSinceEpoch(now)),
+        () async {
+          final f = _Fixture(computers: ['studio', 'book']);
+          Map<String, dynamic> read(int used, int at) =>
+              _account('work', key: 'w', usage: [_window(used, at: at)]);
+          double used() => f.controller
+              .usageOf(f.claude('book').accounts[1])!
+              .windows
+              .single
+              .usedPercent;
+          // Its clock is 2 hours ahead.
+          await f.has('book', [_default, read(12, _now + 2 * _hour)]);
+          expect(used(), 12);
+          now += 5 * _minute;
+          await f.has('studio', [_default, read(90, now - _minute)]);
+          expect(used(), 90);
+        },
+      );
+    });
+
     test(
       'is the account\'s newest reading, whichever computer took it',
       () async {
