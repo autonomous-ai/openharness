@@ -62,6 +62,7 @@ class AccountNote extends StatelessWidget {
         agentAccountLine(
           choice.state,
           engine: choice.engine,
+          computer: machine.machine.displayName,
           from: choice.from,
           to: choice.to,
           now: clock.now(),
@@ -99,7 +100,13 @@ class AccountNote extends StatelessWidget {
         ? tap(switchToLabel(choice.to), SwitchTap.go)
         : openAccounts == null
         ? null
-        : (kSignIn, () => openAccounts(machineId));
+        : (
+            kSignIn,
+            () => openAccounts(
+              machineId,
+              signInTo: notifier.accounts.signInOffered(choice),
+            ),
+          );
     final openAgentPicker = notifier.openAgentPicker;
     return switch (state.show) {
       AgentAccountShow.choice => [?go, leave],

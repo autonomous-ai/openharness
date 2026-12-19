@@ -1497,7 +1497,12 @@ class _Gallery extends StatelessWidget {
                 _accountNote(accountsApp, agent),
               _accountNote(accountsApp, 'moved', shared: true),
               for (final scale in const [1.0, 2.0])
-                for (final agent in const ['commands', 'none', 'moved'])
+                for (final agent in const [
+                  'commands',
+                  'sign-in',
+                  'none',
+                  'moved',
+                ])
                   _accountNote(accountsApp, agent, width: 300, scale: scale),
             ],
           ),
@@ -1757,7 +1762,7 @@ AppNotifier _accountsApp() {
       ..connectionStatus = ConnectionStatus.connected;
   }
   return app
-    ..openAccounts = (_) {}
+    ..openAccounts = (_, {signInTo}) {}
     ..openAgentPicker = (_, _) {};
 }
 

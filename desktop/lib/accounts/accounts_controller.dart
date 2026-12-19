@@ -547,6 +547,22 @@ class AccountsController extends ChangeNotifier {
     );
   }
 
+  /// The sign-in that [shown] asks for, of an account that only other computers have: its choices name it, without an id.
+  /// Null where that isn't one account's name alone, or the account is here already.
+  SignInAsked? signInOffered(AccountChoice shown) {
+    final AccountChoice(:machineId, :agentId, :engine, :state) = shown;
+    final said = _agents[(machine: machineId, agent: agentId)]?.to;
+    final computer = computers
+        .where((each) => each.id == machineId)
+        .firstOrNull;
+    final account = state.to != null || said == null
+        ? null
+        : _elsewhere(machineId, engine, said);
+    return computer == null || account == null
+        ? null
+        : (computer: computer, engine: engine, account: account);
+  }
+
   /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.
   Future<void> answer(AccountChoice shown, SwitchTap tap) async {
     final AccountChoice(:machineId, :agentId, :state) = shown;
@@ -893,12 +909,21 @@ class AccountsController extends ChangeNotifier {
     final account = _accountOf(machineId, engine, id);
     if (account != null) return accountName(account);
     if (said == null || !said.contains('@')) return said;
-    final elsewhere = of(machineId)
-        .expand((engine) => engine.notHere)
-        .where((each) => each.name == said)
-        .firstOrNull;
+    final elsewhere = _elsewhere(machineId, engine, said);
     return elsewhere == null ? null : elsewhereName(elsewhere);
   }
+
+  /// The one account not on [machineId] that its computer calls [name].
+  AccountElsewhere? _elsewhere(
+    String machineId,
+    AccountEngine engine,
+    String name,
+  ) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .expand((each) => each.notHere)
+          .where((each) => (each.name ?? elsewhereName(each)) == name)
+          .singleOrNull;
 
   /// A change that got no [answer] may have been made all the same.
   void _readIfUnsure(String machineId, Map<String, dynamic> answer) {

@@ -3496,8 +3496,8 @@ class _SwarmScreenState extends State<SwarmScreen> {
     ),
   );
 
-  void _openAccounts(String machineId) =>
-      unawaited(_settings(SettingsSection.accounts, machineId));
+  void _openAccounts(String machineId, {SignInAsked? signInTo}) =>
+      unawaited(_settings(SettingsSection.accounts, machineId, signInTo));
 
   void _titlebarCoverChanged() {
     if (mounted && _menuHost) _syncNative();

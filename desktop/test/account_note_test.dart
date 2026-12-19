@@ -380,7 +380,7 @@ void main() {
 
   testWidgets('why it was not switched, with what can be done', (tester) async {
     final pane = _Pane(tester);
-    pane.app.openAccounts = (_) {};
+    pane.app.openAccounts = (_, {signInTo}) {};
     await pane.open();
     for (final (state, line, buttons) in <(_Json, String?, List<String>)>[
       (
@@ -472,7 +472,7 @@ void main() {
     (tester) async {
       final pane = _Pane(tester, on: 'book');
       final opened = <String>[];
-      pane.app.openAccounts = opened.add;
+      pane.app.openAccounts = (computer, {signInTo}) => opened.add(computer);
       await pane.open(_choice(why: 'signed_out', to: null));
       expect(
         pane.line,
@@ -560,7 +560,7 @@ void main() {
       for (final on in ['studio', 'book']) {
         for (final (engine, offered) in [('codex', false), ('claude', true)]) {
           final pane = _Pane(tester, on: on)..computer.engine = engine;
-          pane.app.openAccounts = (_) {};
+          pane.app.openAccounts = (_, {signInTo}) {};
           await pane.open(_choice());
           expect(pane.line, limit);
           expect(pane.buttons, [if (offered) 'Switch to Work', 'Wait']);

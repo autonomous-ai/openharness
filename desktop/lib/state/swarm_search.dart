@@ -441,6 +441,9 @@ class SwarmSearchController extends ChangeNotifier {
         : switchWhyLine(
             refused.why!,
             engine: to.engine,
+            computer:
+                app.stateOf(pane!.machineId)?.machine.displayName ??
+                'that computer',
             from: from == null ? null : accountName(from),
             to: accountName(to),
             reset: switch (refused.resetsAt) {

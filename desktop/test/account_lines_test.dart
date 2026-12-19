@@ -339,6 +339,7 @@ void main() {
         commands: commands,
       ),
       engine: engine,
+      computer: 'Mac Studio',
       from: from,
       to: to,
       now: now,
@@ -378,7 +379,10 @@ void main() {
         line(choice, commands: 1),
         'Personal hit its limit · 1 background command will stop',
       );
-      expect(line(choice, why: SwitchWhy.signedOut), 'Sign in to Work first');
+      expect(
+        line(choice, why: SwitchWhy.signedOut, resetsAt: resets),
+        'Personal hit its limit (resets 3:45 pm) · Sign in to Work on Mac Studio',
+      );
     });
 
     test('a Codex limit is said alone: no switch is offered yet', () {
@@ -451,7 +455,7 @@ void main() {
           SwitchWhy.otherCopy:
               'Work already has another copy of this conversation',
           SwitchWhy.twoPanes: 'Open in another pane. Close that one first.',
-          SwitchWhy.signedOut: 'Sign in to Work first',
+          SwitchWhy.signedOut: 'Sign in to Work on Mac Studio',
           SwitchWhy.busy: 'Still working. Try again.',
           SwitchWhy.disk: 'Not enough disk space to switch',
           SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
@@ -497,7 +501,7 @@ void main() {
       );
       expect(
         nameless(AgentAccountShow.refused, SwitchWhy.signedOut),
-        'Sign in to the next account first',
+        'Sign in to the next account on Mac Studio',
       );
     });
 

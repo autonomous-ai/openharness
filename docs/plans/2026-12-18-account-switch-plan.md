@@ -55,6 +55,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | Where | Line |
   |---|---|
   | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
+  | The choice with `signed_out`: the account is added here and signed out, or on another computer only | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `Wait`. `<computer>`: the agent's |
   | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
   | `moved`, at a limit; not at one | `Switched from <A> (limit) to <B> · same conversation`; `Switched from <A> to <B> · same conversation` |
@@ -62,7 +63,7 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `draft`; `commands` | `Send or clear your text first`; `2 background commands will stop` |
   | `other_copy` | `<B> already has another copy of this conversation` |
   | `two_panes` | `Open in another pane. Close that one first.` |
-  | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
+  | `signed_out`; `busy` | `Sign in to <B> on <computer>`; `Still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
   | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
