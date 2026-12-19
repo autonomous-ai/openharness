@@ -1485,6 +1485,19 @@ describe('an agent at work that was picked an account for', () => {
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', from: id('default'), to: id('b'), ...why })
   })
 
+  it.each([['its own model', 'gpt-5.3-codex-spark', 1], ['another model', 'gpt-5.5', 0]])('whose Codex limit bears the name of %s, as its row has it', async (_, model, messages) => {
+    await codex()
+    const limits = { limit_name: 'GPT-5.3-Codex-Spark', primary: { used_percent: 100, window_minutes: 300, resets_at: (NOW + HOUR) / 1000 } }
+    const token = { timestamp: new Date(NOW - MINUTE).toISOString(), type: 'event_msg', payload: { type: 'token_count', rate_limits: limits } }
+    const lines = codexTurn(NOW - MINUTE, 'usage_limit_exceeded').trimEnd().split('\n')
+    writeFileSync(rowOf().transcriptPath!, `${[...lines.slice(0, -1), JSON.stringify(token), lines.at(-1)].join('\n')}\n`)
+    agents.get('agent-1')!.row = { ...rowOf(), model }
+    expect(await switched({ to: account('b', 'codex'), named: true, stop: null })).toBe('done')
+    // Under another name it isn't known whose limit it was: no stop to go on from.
+    expect(said).toHaveLength(messages)
+    expect('stop' in switcher.state('agent-1')!).toBe(messages === 1)
+  })
+
   it('waits 30 minutes at most, by one timer for all that wait', async () => {
     await start('b')
     for (const n of [1, 2]) {
