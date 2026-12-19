@@ -399,6 +399,21 @@ describe('no account is left', () => {
   beforeEach(async () => { await signIn('default', D); await signIn('a', A) })
   const defaultLimited = (until = NOW + 2 * HOUR) => store.cool([cooling(D, { until })], now)
 
+  it('nothing for a person with one account: the agent rings as it always did', async () => {
+    const only = mkdtempSync(join(root, 'one-'))
+    for (const name of ['.claude', 'data']) mkdirSync(join(only, name), { mode: 0o700 })
+    store = createAccountStore(join(only, 'data'), { machineId: 'machine-1', now: () => now, home: only, env: async () => ({}) })
+    const its = store.list('claude')[0]
+    await store.setKey(its.id, A)
+    people = { default: signedIn(A) }
+    choices.close()
+    opened({ home: only, keys: () => readAccountKeys(join(only, 'data')) })
+    await choices.stopped(found('one'), row('one', { claudeHome: null, transcriptPath: join(only, '.claude', 'projects', 'p', 'one.jsonl') }))
+    expect([choices.all(), allLimited, changed]).toEqual([[], [], []])
+    // Their other computers are told of the limit all the same.
+    expect(cooled).toEqual([[cooling(A, { until: NOW + 3 * HOUR, hitAt: now })]])
+  })
+
   it('none, with the first reset, and that is counted once a stop', async () => {
     await defaultLimited()
     await stopped('one')

@@ -96,7 +96,7 @@ const saidAt = (at: number, words: string): string => {
 }
 
 let root: string, path: string
-let stops: { found: FoundStop; row: AgentView }[], lines: string[]
+let stops: { found: FoundStop; row: AgentView }[], lines: string[], wrote: string[]
 let follow: ReturnType<typeof createStopWatch>
 const row = (over: Partial<AgentView> = {}): AgentView => ({ agentId: 'agent-1', engine: 'claude', transcriptPath: path, ...over }) as AgentView
 const other = (over: Partial<AgentView> = {}): AgentView => row({ agentId: 'agent-2', transcriptPath: join(root, 'two', 'b.jsonl'), ...over })
@@ -107,7 +107,8 @@ beforeEach(() => {
   path = join(root, 'one', 'a.jsonl')
   stops = []
   lines = []
-  follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, log: (line) => { lines.push(line) } })
+  wrote = []
+  follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, onAsked: (agentId) => { wrote.push(agentId) }, log: (line) => { lines.push(line) } })
 })
 afterEach(async () => {
   follow.close()
@@ -204,6 +205,23 @@ describe('a stop that comes while its agent is followed', () => {
     follow.row(row())
     await quiet()
     expect(stops).toHaveLength(1)
+  })
+
+  it('that the person writes after is told as that, and only then', async () => {
+    appendFileSync(path, REFUSED)
+    watches[0].tell()
+    await quiet()
+    const prompt = JSON.parse(CLAUDE.find((line) => JSON.parse(line).type === 'user')!)
+    const written = (at: number): string => text([JSON.stringify({ ...prompt, timestamp: new Date(at).toISOString() })])
+    // One from before it, as a resumed conversation writes its lines again.
+    appendFileSync(path, written(AT - HOUR))
+    watches[0].tell()
+    await quiet()
+    expect(wrote).toEqual([])
+    appendFileSync(path, written(AT + MINUTE))
+    watches[0].tell()
+    await quiet()
+    expect([wrote, stops.length]).toEqual([['agent-1'], 1])
   })
 
   it('is looked for once the file has been quiet, and a row puts that off no further', async () => {
