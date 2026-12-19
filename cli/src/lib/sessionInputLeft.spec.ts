@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
 import type { RegisteredSession } from './registry.js'
-import { LEFT_IN_BOX, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
+import { LEFT_IN_BOX, LEFT_UNREADABLE, LEFT_UNSURE, PANE_WAIT_MAX_MS, SessionInputController, type LeftEnd, type SessionInputDeps } from './sessionInput.js'
 import { terminalActionNotStarted, terminalEnterWithheld, type TerminalActionResult } from './terminalTypes.js'
 
 const ok = { state: 'succeeded', dispatch: 'executed', value: undefined } as unknown as TerminalActionResult
@@ -251,6 +251,16 @@ describe('a message typed whose Enter waits (#5716)', () => {
     await pass(2_000)
     expect(t.onDelivery).toHaveBeenLastCalledWith({ sessionId: 's1', deliveryId: id, state: 'delivered' })
     expect(t.onError).toHaveBeenCalledTimes(told)
+    t.controller.forget('s1')
+  })
+
+  it.each([['d1', 1], ['team:d1', 0]])('a delivery refused behind a box that cannot be read is rejected, and only a person is told: %s', async (id, told) => {
+    const t = setup()
+    t.inject.mockReset().mockResolvedValue(terminalActionNotStarted(LEFT_UNREADABLE))
+    t.controller.submit('s1', 'one', id)
+    await pass(1_000)
+    expect(t.onDelivery.mock.calls.at(-1)![0]).toMatchObject({ deliveryId: id, state: 'rejected', reason: LEFT_UNREADABLE })
+    expect(t.told()).toHaveLength(told)
     t.controller.forget('s1')
   })
 
