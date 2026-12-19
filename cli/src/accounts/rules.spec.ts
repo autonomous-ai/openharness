@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fromReading, newest } from './rules.js'
-import type { UsageWindow } from './types.js'
+import { blocked, cooldownOf, counts, fromReading, newest, nextAccount, type Candidate } from './rules.js'
+import type { Cooldown, Identity, Stop, UsageWindow } from './types.js'
 
 const NOW = 1_800_000_000_000
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
@@ -64,5 +64,248 @@ describe('the newest of several computers\' readings', () => {
   it('no reading at all is none', () => {
     expect(newest([])).toEqual([])
     expect(newest([[], []])).toEqual([])
+  })
+})
+
+const stop = (over: Partial<Stop> = {}): Stop =>
+  ({ id: 's', agentId: 'agent', engine: 'claude', window: 'five_hour', model: null, resetsAt: NOW + 3 * HOUR, at: NOW, ...over })
+const fiveHourStop = stop(), weeklyStop = stop({ window: 'seven_day', resetsAt: NOW + 4 * DAY })
+const opusStop = stop({ window: 'model', model: 'Opus', resetsAt: NOW + 2 * DAY })
+
+describe('the cooldown a stop makes', () => {
+  it('a 5-hour stop cools the account until the 5-hour reset', () => {
+    expect(cooldownOf(fiveHourStop, 'k')).toEqual({ engine: 'claude', key: 'k', window: 'five_hour', until: NOW + 3 * HOUR, hitAt: NOW })
+  })
+
+  it('a weekly stop cools the account until the weekly reset', () => {
+    expect(cooldownOf(weeklyStop, 'k')).toEqual({ engine: 'claude', key: 'k', window: 'seven_day', until: NOW + 4 * DAY, hitAt: NOW })
+  })
+
+  it('a model\'s stop names the model', () => {
+    expect(cooldownOf(opusStop, 'k')).toEqual({ engine: 'claude', key: 'k', window: 'model', model: 'Opus', until: NOW + 2 * DAY, hitAt: NOW })
+  })
+
+  it('one that names no reset lasts 5 hours from the stop', () => {
+    expect(cooldownOf(stop({ resetsAt: null, at: NOW - HOUR }), 'k').until).toBe(NOW + 4 * HOUR)
+  })
+})
+
+describe('whether a stop counts', () => {
+  const at = { pickedAt: NOW - HOUR, handled: false, now: NOW + MINUTE }
+
+  it('one after the person\'s pick, with its reset ahead, does', () => {
+    expect(counts(fiveHourStop, at)).toBe(true)
+  })
+
+  it('one before the person\'s pick, or at that moment, does not', () => {
+    expect(counts(fiveHourStop, { ...at, pickedAt: NOW + 1 })).toBe(false)
+    expect(counts(fiveHourStop, { ...at, pickedAt: NOW })).toBe(false)
+  })
+
+  it('one that was handled does not', () => {
+    expect(counts(fiveHourStop, { ...at, handled: true })).toBe(false)
+  })
+
+  it('one whose reset is past, or now, does not', () => {
+    expect(counts(fiveHourStop, { ...at, now: NOW + 3 * HOUR - 1 })).toBe(true)
+    expect(counts(fiveHourStop, { ...at, now: NOW + 3 * HOUR })).toBe(false)
+    expect(counts(fiveHourStop, { ...at, now: NOW + DAY })).toBe(false)
+  })
+
+  it('one that names no reset does for 5 hours', () => {
+    expect(counts(stop({ resetsAt: null }), { ...at, now: NOW + 5 * HOUR - 1 })).toBe(true)
+    expect(counts(stop({ resetsAt: null }), { ...at, now: NOW + 5 * HOUR })).toBe(false)
+  })
+})
+
+describe('whether an account is at a limit', () => {
+  const day: Cooldown = { engine: 'claude', key: 'k', window: 'five_hour', until: NOW + 3 * HOUR, hitAt: NOW }
+  const weekly: Cooldown = { ...day, window: 'seven_day', until: NOW + 4 * DAY }
+  const opus: Cooldown = { ...day, window: 'model', model: 'Opus', until: NOW + 2 * DAY }
+
+  it('it is until the cooldown ends, and not at that moment', () => {
+    expect(blocked('k', null, [day], NOW + 3 * HOUR - 1)).toEqual(day)
+    expect(blocked('k', null, [day], NOW + 3 * HOUR)).toBeNull()
+  })
+
+  it('another account\'s cooldown is not its own', () => {
+    expect(blocked('other', null, [day, weekly], NOW)).toBeNull()
+  })
+
+  it('one that a later reading ended blocks nothing', () => {
+    expect(blocked('k', null, [{ ...day, ended: NOW + MINUTE }], NOW + 2 * MINUTE)).toBeNull()
+    expect(blocked('k', null, [{ ...weekly, ended: NOW + MINUTE }, day], NOW + 2 * MINUTE)).toEqual(day)
+  })
+
+  it('both spent, by two stops: past the 5-hour reset it still is, and at the weekly one it is free', () => {
+    for (const both of [[day, weekly], [weekly, day]]) {
+      expect(blocked('k', null, both, NOW)).toEqual(weekly)
+      expect(blocked('k', null, both, NOW + 3 * HOUR)).toEqual(weekly)
+      expect(blocked('k', null, both, NOW + 4 * DAY)).toBeNull()
+    }
+  })
+
+  it('both spent, by one reading: the same', () => {
+    const { cool } = fromReading('claude', 'k', [five(100), week(100)], NOW)
+    expect(cool).toHaveLength(2)
+    expect(blocked('k', null, cool, NOW + 3 * HOUR)).toEqual(weekly)
+    expect(blocked('k', null, cool, NOW + 4 * DAY)).toBeNull()
+  })
+
+  it('two that end together give one answer, whichever was heard first', () => {
+    const ending = { ...day, until: weekly.until }
+    expect(blocked('k', null, [ending, weekly], NOW)).toEqual(weekly)
+    expect(blocked('k', null, [weekly, ending], NOW)).toEqual(weekly)
+  })
+
+  it('Opus\'s week blocks an agent on Opus', () => {
+    expect(blocked('k', 'Opus', [opus], NOW)).toEqual(opus)
+  })
+
+  it('Opus\'s week does not block an agent on Sonnet, nor one whose model is not known', () => {
+    expect(blocked('k', 'Sonnet', [opus], NOW)).toBeNull()
+    expect(blocked('k', null, [opus], NOW)).toBeNull()
+  })
+
+  it('with Opus\'s week and the 5 hours spent, each agent waits for its own', () => {
+    expect(blocked('k', 'Opus', [day, opus], NOW)).toEqual(opus)
+    expect(blocked('k', 'Sonnet', [day, opus], NOW)).toEqual(day)
+  })
+})
+
+describe('the next account', () => {
+  /** A folder signed in as the account of the same name, unless told. */
+  const folder = (id: string, windows: Candidate['windows'] = null, identity: Identity = signedIn(id)): Candidate =>
+    ({ account: { id, engine: 'claude', home: `/accounts/${id}`, name: null, made: true, key: id, number: 1 }, identity, windows })
+  const signedIn = (key: string): Identity => ({ state: 'in', key, email: null, organization: null, plan: null })
+  const from = { key: 'a', model: null }
+  const next = (candidates: Candidate[], cooldowns: Cooldown[] = [], leaving: { key: string | null; model: string | null } = from) => {
+    const answer = nextAccount(leaving, candidates, cooldowns, NOW)
+    return answer.to ? answer.to.id : answer.firstReset && { account: answer.firstReset.account.id, until: answer.firstReset.until }
+  }
+  const room = [five(40), week(10)]
+
+  it('is the first in the person\'s order', () => {
+    expect(next([folder('a', room), folder('c', room), folder('b', room)])).toBe('c')
+  })
+
+  it('may be System default', () => {
+    const standard = folder('default')
+    standard.account.home = null
+    standard.account.number = null
+    expect(nextAccount(from, [standard, folder('a')], [], NOW)).toEqual({ to: standard.account })
+  })
+
+  for (const state of ['out', 'unknown', 'apiKey', 'missing'] as const) {
+    it(`skips one that is ${state}`, () => {
+      expect(next([folder('b', room, { state }), folder('c')])).toBe('c')
+    })
+  }
+
+  it('skips one that is cooling, also when its reading shows room', () => {
+    expect(next([folder('b', room), folder('c')], [cooldownOf(fiveHourStop, 'b')])).toBe('c')
+  })
+
+  it('takes one whose cooldown has ended, by a reading or at this moment', () => {
+    expect(next([folder('b'), folder('c')], [{ ...cooldownOf(weeklyStop, 'b'), ended: NOW }])).toBe('b')
+    expect(next([folder('b'), folder('c')], [cooldownOf(stop({ resetsAt: NOW, at: NOW - HOUR }), 'b')])).toBe('b')
+  })
+
+  it('skips the same account in another folder', () => {
+    expect(next([folder('copy', room, signedIn('a')), folder('c')])).toBe('c')
+  })
+
+  it('goes by who is signed in now, not by whose the folder was', () => {
+    const never = folder('new', null, signedIn('b')), changed = folder('a', null, signedIn('c'))
+    never.account.key = null
+    expect(next([never])).toBe('new')
+    expect(next([never, changed], [cooldownOf(fiveHourStop, 'b')])).toBe('a')
+  })
+
+  it('leaves none out when the one to leave is not known', () => {
+    expect(next([folder('a'), folder('b')], [], { key: null, model: null })).toBe('a')
+  })
+
+  it('a reading with room, 59 or 60 minutes old, goes before none', () => {
+    for (const age of [59 * MINUTE, 60 * MINUTE]) {
+      expect(next([folder('b'), folder('c', [five(40, NOW - age), week(10, NOW - age)])])).toBe('c')
+    }
+  })
+
+  it('one 61 minutes old is as none: the person\'s order', () => {
+    const old = [five(40, NOW - 61 * MINUTE), week(10, NOW - 61 * MINUTE)]
+    expect(next([folder('b'), folder('c', old)])).toBe('b')
+    expect(next([folder('c', old), folder('b')])).toBe('c')
+    expect(next([folder('c', old), folder('b'), folder('d', room)])).toBe('d')
+  })
+
+  it('a reading of no window is as none', () => {
+    expect(next([folder('b', []), folder('c', room)])).toBe('c')
+  })
+
+  it('an old reading whose windows have all reset since shows room', () => {
+    const reset = [five(100, NOW - DAY, NOW - 20 * HOUR), week(80, NOW - DAY, NOW)]
+    expect(next([folder('b'), folder('c', reset)])).toBe('c')
+  })
+
+  it('an old reading with one window reset and the other not is as none', () => {
+    expect(next([folder('b'), folder('c', [five(100, NOW - DAY, NOW - 20 * HOUR), week(80, NOW - DAY)])])).toBe('b')
+  })
+
+  it('a spent window that named no reset shows no room once its 5 hours are over', () => {
+    expect(next([folder('b'), folder('c', [five(100, NOW - 6 * HOUR, null)])])).toBe('b')
+  })
+
+  it('a window that is not in the reading says nothing against it', () => {
+    expect(next([folder('b'), folder('c', [week(10)])])).toBe('c')
+  })
+
+  it('a spent window is a limit, whatever room the other has', () => {
+    expect(next([folder('b', [five(5), week(100)]), folder('c')])).toBe('c')
+  })
+
+  it('skips one whose reading of yesterday is spent, with its reset ahead', () => {
+    expect(next([folder('b', [week(100, NOW - DAY)]), folder('c')])).toBe('c')
+  })
+
+  it('Opus\'s week, by a stop or by a reading, is skipped for an agent on Opus and not for one on Sonnet', () => {
+    for (const [windows, cooldowns] of [[null, [cooldownOf(opusStop, 'b')]], [[model('Opus', 100)], []]] as const) {
+      const candidates = [folder('b', windows), folder('c')]
+      expect(next(candidates, [...cooldowns], { key: 'a', model: 'Opus' })).toBe('c')
+      expect(next(candidates, [...cooldowns], { key: 'a', model: 'Sonnet' })).toBe('b')
+    }
+  })
+
+  it('an old reading of another model\'s week takes no room away, and a new one shows none', () => {
+    const agent = { key: 'a', model: 'Sonnet' }
+    expect(next([folder('b'), folder('c', [...room, model('Opus', 20, NOW - DAY)])], [], agent)).toBe('c')
+    expect(next([folder('b'), folder('c', [model('Opus', 20)])], [], agent)).toBe('b')
+    expect(next([folder('b'), folder('c', [...room, model('Sonnet', 20, NOW - DAY)])], [], agent)).toBe('b')
+  })
+
+  it('every account at its limit: none, with the soonest reset, the agent\'s own account among them', () => {
+    const cooldowns = [cooldownOf(weeklyStop, 'a'), cooldownOf(fiveHourStop, 'b'), cooldownOf(weeklyStop, 'c')]
+    expect(next([folder('a'), folder('c'), folder('b')], cooldowns)).toEqual({ account: 'b', until: NOW + 3 * HOUR })
+    expect(next([folder('a'), folder('c')], [cooldownOf(fiveHourStop, 'a'), cooldowns[2]])).toEqual({ account: 'a', until: NOW + 3 * HOUR })
+  })
+
+  it('one with both spent is first back at its weekly reset', () => {
+    const both = { account: 'b', until: NOW + 4 * DAY }
+    expect(next([folder('b')], [cooldownOf(fiveHourStop, 'b'), cooldownOf(weeklyStop, 'b')])).toEqual(both)
+    expect(next([folder('b', [five(100), week(100)])])).toEqual(both)
+  })
+
+  it('two that reset together: the first in the person\'s order', () => {
+    const cooldowns = [cooldownOf(fiveHourStop, 'c'), cooldownOf(fiveHourStop, 'b')]
+    expect(next([folder('b'), folder('c')], cooldowns)).toEqual({ account: 'b', until: NOW + 3 * HOUR })
+  })
+
+  it('the reset of one that is signed out is no first reset', () => {
+    expect(next([folder('b', null, { state: 'out' })], [cooldownOf(fiveHourStop, 'b')])).toBeNull()
+  })
+
+  it('no candidate, or none but the agent\'s own with room: none, and no reset', () => {
+    expect(nextAccount(from, [], [cooldownOf(fiveHourStop, 'a')], NOW)).toEqual({ to: null, firstReset: null })
+    expect(nextAccount(from, [folder('a', room)], [], NOW)).toEqual({ to: null, firstReset: null })
   })
 })
