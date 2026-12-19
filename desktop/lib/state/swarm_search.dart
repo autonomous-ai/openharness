@@ -774,9 +774,15 @@ class SwarmSearchController extends ChangeNotifier {
         canStartModelForUse(row);
   }
 
-  /// Whether [row] is the login of the harness this picker chooses a model for.
+  /// Whether [row] is the login of the harness this picker chooses a model for, or among accounts for new agents the one
+  /// its engine starts on.
   bool isFocusedLogin(SwarmDestination row) {
-    final subscription = models?.entries[row.modelId]?.subscription;
+    final entry = models?.entries[row.modelId];
+    if (entry?.account case final account?) {
+      return account.engine.name == modelSelectionEngine &&
+          (modelsPane == null ? account.inUse : _isPaneOwn(account));
+    }
+    final subscription = entry?.subscription;
     final machine = app.stateOf(_modelSelectionMachineId ?? '');
     if (subscription == null ||
         machine == null ||
