@@ -44,7 +44,8 @@ export interface RemoteRow {
   /** The id here of the row it took the place of, resolved once the whole post is applied, while that row is held. */
   replaces?: string
   agentId: string; agent: NoticePostCard['agent']; sound: boolean; at: number
-  /** When its own post first showed it, monotonic. None for one a sync brought, made there any time before. */
+  /** When its own post first showed it, monotonic. None for one a sync brought, made there any time before, or once its
+   *  agent's next turn started. */
   made?: number
 }
 
@@ -240,6 +241,12 @@ export class RemoteNotices {
 
   remoteRow(id: string): RemoteRow | undefined {
     return this.rowIds.get(id)
+  }
+
+  /** That agent's next turn started: a row of its last one still here, as its computer's close may be lost on the way,
+   *  stands for no card of this one. */
+  turnStarted(agentId: string): void {
+    for (const row of this.rowIds.values()) if (row.agentId === agentId) delete row.made
   }
 
   /** The person cleared that row on a dial, as `done` for a card: it goes at once and is given back for its ✕ to reach

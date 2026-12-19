@@ -2507,7 +2507,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // The card it held back comes after it.
       if (farOpen.get(event.agentId) === event.requestId) {
         farOpen.delete(event.agentId)
-        remoteStopOver(event.agentId)
+        if (!stopHeld(event.agentId)) remoteStopOver(event.agentId)
         if (remoteFace(event.agentId)) remoteSay([event.agentId])
       }
       return
@@ -2540,8 +2540,23 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       inOrder(agentId, () => { void cable.question(agentId, requestId, questions) })
       return
     }
+    const starts = event.kind === 'processing' && !remoteTurns.has(event.agentId)
+    if (!event.subagent && !event.undelivered) {
+      // A turn told failed before its start, as this computer's (toCable): its late start, its first working card here, is no
+      // next turn, and its working cards no work.
+      if (event.kind === 'error') failedAhead(event.agentId)
+      else if (event.kind !== 'processing') startsBehind.delete(event.agentId)
+      else if (behindEnd(event.agentId, starts ? 'start' : 'working')) {
+        remoteTurns.add(event.agentId)
+        return
+      } else if (starts) {
+        // Its last turn's quota stop is over, as a turn's start here closes its row.
+        remote.turnStarted(event.agentId)
+        remoteStopOver(event.agentId)
+      }
+    }
     if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
-    if (event.kind === 'processing' && !remoteTurns.has(event.agentId)) {
+    if (starts) {
       remoteTurns.add(event.agentId)
       // Its queued question's place is kept through this start only when said again for it (farQueued).
       const far = farQueued.get(event.agentId)
@@ -3160,10 +3175,10 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const present = alreadyOnScreen(agentId)
     rung((rings) => card ? rings.failedRang(agentId, 'remote', 'quota', present) : rings.waitRang(remoteStopWait(agent), agentId, 'remote', present))
   }
-  /** A row of that agent's stop went, or its open question closed: the stop is over here once none of its rows is left. */
+  /** That agent's stop is over here: the last of its rows went, its menu's question closed with none left, or its next turn
+   *  started, as a close may be lost on the way. */
   const remoteStopOver = (agent: string): void => {
-    if (stopHeld(agent) || !remoteStops.delete(agent)) return
-    rung((rings) => rings.waitClosed(remoteStopWait(agent)))
+    if (remoteStops.delete(agent)) rung((rings) => rings.waitClosed(remoteStopWait(agent)))
   }
   /** The usage-limit menu of another computer's agent was asked here, a question on each dial. Its ring is counted as its
    *  row's, where a dial here draws the stop's rows and holds one. */
@@ -3208,8 +3223,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const remoteClosed = (held: RemoteCard | RemoteRow): void => {
     remoteNewAt.delete(held.row)
     if (alreadyOnScreen(held.agentId)) rung((rings) => rings.acted(held.agentId))
-    if (ofStop(held)) remoteStopOver(held.agent.id)
-    else rung((rings) => rings.waitClosed(remoteWait(held)))
+    if (!ofStop(held)) rung((rings) => rings.waitClosed(remoteWait(held)))
+    else if (!stopHeld(held.agent.id)) remoteStopOver(held.agent.id)
   }
   /** A card or row taken from another computer, for a check of both ends: its kind and whether it rang as it came. */
   const remoteTaken = ({ kind }: RemoteCard | RemoteRow, rang: boolean): void =>
