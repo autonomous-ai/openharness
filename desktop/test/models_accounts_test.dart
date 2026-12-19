@@ -44,12 +44,13 @@ _Json _account(
   double? used,
   Duration read = Duration.zero,
   bool limited = false,
+  String? key,
 }) {
   final now = DateTime.now();
   int at(Duration from) => now.add(from).millisecondsSinceEpoch;
   return {
     'id': _id(folder, on: on, engine: engine),
-    'key': '$engine-$folder',
+    'key': key ?? '$engine-$folder',
     'number': number,
     'name': name,
     'email': '$folder@example.invalid',
@@ -275,6 +276,8 @@ class _Window {
         home: SwarmScreen(notifier: app, modelsMenu: readings),
       ),
     );
+    // As the app reads them when a computer connects.
+    unawaited(app.accounts.refreshAll());
     await settle();
   }
 
@@ -496,6 +499,21 @@ void main() {
       },
     );
 
+    testWidgets('it opens on the pane\'s own, or on the one in use', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio, account: 'work');
+      await window.show();
+      await window.openChip();
+      expect(window.search.selected?.title, 'Work');
+      await window.close();
+      await chord(tester, LogicalKeyboardKey.keyI);
+      await window.settle();
+      expect(window.search.selected?.title, 'System default · Personal');
+    });
+
     testWidgets('each row says what its account has used, as its page does', (
       tester,
     ) async {
@@ -534,7 +552,6 @@ void main() {
         final window = _Window(tester, [studio, book]);
         await window.openAgent(studio);
         await window.show();
-        await window.app.accounts.refreshAll();
         await window.openChip();
         expect(window.said('default').last, '61% used · resets in 3h 0m');
       },
@@ -545,7 +562,7 @@ void main() {
     ) async {
       final studio = _studio();
       final book = _Computer('book', [
-        _account('default', on: 'book', used: 40),
+        _account('default', on: 'book', used: 40, key: 'another'),
         _account('lab', on: 'book', number: 2, name: 'Lab', used: 12),
       ]);
       final window = _Window(tester, [studio, book]);
