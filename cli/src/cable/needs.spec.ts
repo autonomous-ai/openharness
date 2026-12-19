@@ -1204,7 +1204,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
   const STOP = 'd'.repeat(16), NEXT = 'e'.repeat(16)
   const LINE = 'Personal hit its limit (resets 3:45 PM)', TILL = 'Wait till 3:45 PM'
   const QUOTA = 'Usage limit reached · Resets 15:45'
-  const GO = { action: 'switch', to: 'b'.repeat(16), mayEnd: false } as const
+  const GO = { action: 'switch', to: 'b'.repeat(16), mayEnd: 0 } as const
   const MENU_QUESTION = { key: 'What do you want to do?', q: 'What do you want to do?', multi: false,
     options: ['Stop and wait for limit to reset', 'Wait here, then continue automatically at Dec 14 at 3:45pm', 'Upgrade your plan'] }
   const MENU: PaneMenu = {
@@ -1313,9 +1313,9 @@ describe("the row of an agent at its account's limit (#5661)", () => {
   describe('a press', () => {
     it('to switch names the stop, the account and whether commands may end, once', () => {
       const { needs } = plugged()
-      needs.choice('a1', ask({ go: { ...GO, mayEnd: true } }))
+      needs.choice('a1', ask({ go: { ...GO, mayEnd: 2 } }))
       const { id } = on(needs, true)[0]!
-      expect(needs.pick(id, 'stop')).toEqual({ ...PRESS, go: { ...GO, mayEnd: true } })
+      expect(needs.pick(id, 'stop')).toEqual({ ...PRESS, go: { ...GO, mayEnd: 2 } })
       expect(needs.pick(id, 'stop')).toBeUndefined()
       expect(needs.pick(id, 'wait')).toBeUndefined()
     })
@@ -1331,7 +1331,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
 
     it.each<[string, ChoiceGo]>([
       ['another account', { ...GO, to: 'c'.repeat(16) }],
-      ['commands that end with it', { ...GO, mayEnd: true }],
+      ['commands that end with it', { ...GO, mayEnd: 1 }],
       ['the way back', { ...GO, action: 'back' }],
     ])('on a row from before its choices did %s does nothing', (_, go) => {
       const { needs } = plugged()
