@@ -47,8 +47,8 @@ function readLinkedPaths(): Set<string> {
 }
 
 /** The paths a link starts from. Throws when another account could write the list, or it cannot be read now
- *  (StateFileUnreadable): read as none, the link would drop every other profile. */
-function linkedPathsToChange(): Set<string> {
+ *  (StateFileUnreadable): read as none, the link would drop every other profile, and the accounts would lose theirs. */
+export function linkedPathsToChange(): Set<string> {
   hardenPrivateStateFileIfPresent(LINKED_FILE, LIST_MAX_BYTES)
   return linkedIn(requireState(LINKED_FILE, jsonArray, 'cache') ?? [])
 }

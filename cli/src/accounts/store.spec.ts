@@ -58,9 +58,15 @@ afterEach(() => {
   vi.useRealTimers()
   silent.folder = ''; silent.looks = 0; unflushed.folder = ''
   rmSync(root, { recursive: true, force: true })
-  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { recursive: true, force: true })
 })
 
+/** What can't be read now, as a folder in its place can't be, until the answer is called. */
+const unreadable = (path: string): (() => void) => {
+  renameSync(path, `${path}.kept`)
+  mkdirSync(path)
+  return () => { rmSync(path, { recursive: true }); renameSync(`${path}.kept`, path) }
+}
 /** A folder there is. */
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
 const link = (engine: AccountEngine, path: string) => engine === 'claude' ? linkClaudeProfile(path, MACHINE) : linkCodexProfile(path)
@@ -266,6 +272,26 @@ describe('the folders', () => {
       await store.look()
       expect(store.inUse('claude').home).toBe(join(home, 'a'))
     })
+  })
+
+  // Another program holds the list open on Windows, or the process is out of file handles: nobody took the links away.
+  it.each([['claude', CLAUDE_LINKED], ['codex', CODEX_LINKED]] as const)('of %s are as they were while their list cannot be read, and the one in use stays so', async (engine, list) => {
+    link(engine, folder('a'))
+    const store = opened()
+    await store.look()
+    const a = id(store, 'a', engine)
+    await store.use(engine, a)
+    const before = store.list(engine)
+    const listed = unreadable(list)
+    for (const each of [store, opened()]) {
+      await each.look()
+      expect([each.list(engine), each.inUse(engine).id]).toEqual([before, a])
+    }
+    await expect(readAccountFolder(data, a, { home, env })).rejects.toMatchObject({ code: 'ETIMEDOUT' })
+    listed()
+    await store.look()
+    expect(store.list(engine)).toEqual(before)
+    expect(await readAccountFolder(data, a, { home, env })).toEqual({ engine, home: join(home, 'a') })
   })
 
   it("while System default's own does not answer, every folder is as it was, and a new one is not taken for another", async () => {
@@ -1152,6 +1178,14 @@ describe("an account's folder, read from the files for its sign-in", () => {
     writeFileSync(file(), '{"half')
     expect(await read(a)).toBeNull()
     expect(readFileSync(file(), 'utf8')).toBe('{"half')
+  })
+
+  it('is an error while the file of the accounts cannot be read now', async () => {
+    const a = id(await started('a'), 'a')
+    const kept = unreadable(file())
+    await expect(read(a)).rejects.toMatchObject({ code: 'ETIMEDOUT' })
+    kept()
+    expect(await read(a)).toEqual({ engine: 'claude', home: join(home, 'a') })
   })
 
   // A sign-in's screen asks every 2 s, and each question holds one of the process's few file threads.

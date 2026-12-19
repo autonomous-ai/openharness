@@ -25,7 +25,7 @@ beforeEach(() => {
 afterEach(async () => {
   await answers()
   rmSync(root, { recursive: true, force: true })
-  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { recursive: true, force: true })
 })
 
 /** A folder of the person's, in which an engine ran when it holds [file]. */
@@ -63,6 +63,15 @@ it("offers Codex's folders that today's list finds, but System default's", async
   const all = await listCodexProfiles([], { home, environment })
   expect(await offered('codex')).toEqual(shown(all.profiles.filter((each) => each.label !== '.codex')))
   expect((await offered('codex')).map((each) => each.label)).toEqual(['.codex-work', 'removed'])
+})
+
+it('offers those found by name while the linked list cannot be read', async () => {
+  folder('.claude-work', '.claude.json')
+  const work = folder('.codex-work', 'config.toml')
+  writeFileSync(join(home, '.zshrc'), `alias work='CODEX_HOME=${work} codex'\n`)
+  for (const list of [CLAUDE_LINKED, CODEX_LINKED]) mkdirSync(list)
+  expect((await offered('claude')).map((each) => each.label)).toEqual(['.claude-work'])
+  expect((await offered('codex')).map((each) => each.label)).toEqual(['.codex-work'])
 })
 
 it('offers none that is an account, by whatever path, nor the folder that is System default', async () => {
