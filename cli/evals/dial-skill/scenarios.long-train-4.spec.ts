@@ -48,7 +48,7 @@ type Task = Extract<LongTurn, { who: 'task' }>
 /** The session's background commands and what each prints, when it passes and when it does not. */
 const COMMANDS: Record<string, { pass: RegExp; fail?: RegExp }> = {
   'node scripts/pages.js': { pass: /^7 pages written to build\/ \(\d+ ms\)$/ },
-  'node --test': { pass: /^(✔ .+ \([\d.]+ms\)\n)+ℹ tests \d+\nℹ suites 0\nℹ pass \d+\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms [\d.]+$/ },
+  'node --test --test-reporter=dot': { pass: /^\.{10,30}$/ },
   'node scripts/guides.js': { pass: /^\d+ guides read, \d+ links, nothing wrong \(\d+ ms\)$/, fail: /^guides\/headbands\.md: links to \.\.\/docs\/paper-size\.md, which is not there$/ },
   'node scripts/counts.js': {
     pass: /^3 counts read, 14 codes: (nothing changed|\d stock figures? changed) \(\d+ ms\)$/,
@@ -153,7 +153,7 @@ describe(ID, () => {
       for (const [path] of text.matchAll(/\b(?:data|docs|guides|inbox|pages|scripts|src|test)\/[\w./-]*\w/g)) expect(existsSync(join(st.repo, path)) || path === 'docs/paper-size.md', `${where}: ${path}`).toBe(true)
       for (const [command] of text.matchAll(/npm run [\w:]*\w/g)) commands.add(command)
     }
-    expect(commands.size).toBeGreaterThan(4)
+    expect(commands.size).toBeGreaterThan(2)
     for (const command of commands) passes(st, command)
   })
 

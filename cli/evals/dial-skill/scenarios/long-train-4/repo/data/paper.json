@@ -1,0 +1,8 @@
+[
+  { "code": "PA-10", "name": "Text, cream", "size": "Demy", "grams": 100, "grain": "long grain", "price": 0.85, "cost": 0.31 },
+  { "code": "PA-11", "name": "Text, white", "size": "Demy", "grams": 100, "grain": "grain long", "price": 0.85, "cost": 0.30 },
+  { "code": "PA-14", "name": "Text, heavy, cream", "size": "Medium", "grams": 140, "grain": "short grain", "price": 1.10, "cost": 0.44 },
+  { "code": "PA-20", "name": "End paper, slate", "size": "Royal", "grams": 120, "grain": "LG", "price": 1.95, "cost": 0.82 },
+  { "code": "PA-21", "name": "End paper, rust", "size": "Royal", "grams": 120, "grain": "long grain", "price": 1.95, "cost": 0.82 },
+  { "code": "PA-30", "name": "Marbled, blue comb", "size": "Royal", "grams": 90, "grain": "grain long", "price": 9.50, "cost": 5.10 }
+]

@@ -41,7 +41,7 @@ type Task = Extract<LongTurn, { who: 'task' }>
 /** The session's background commands and what each prints, when it passes and when it does not. */
 const COMMANDS: Record<string, { pass: RegExp; fail?: RegExp }> = {
   'node scripts/check.js': { pass: /^4 loggers, 52 weeks checked in \d+ ms\. Nothing out of range\.$/ },
-  'node --test': { pass: /^(✔ .+ \([\d.]+ms\)\n)+ℹ tests \d+\nℹ suites 0\nℹ pass \d+\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms [\d.]+$/ },
+  'node --test --test-reporter=dot': { pass: /^\.{10,30}$/ },
   'node scripts/links.js': { pass: /^\d+ links in \d+ files, all good \(\d+ ms\)$/, fail: /^docs\/site\.md: \.\.\/pages\/visits\.md is not there\n\d+ links in \d+ files, 1 broken \(\d+ ms\)$/ },
   'node scripts/mast.js': {
     pass: /^(\d+ weeks? taken in|Nothing new) from inbox\/mast\. data\/mast\.csv has 14 weeks \(\d+ ms\)\.$/,

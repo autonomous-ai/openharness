@@ -1,0 +1,14 @@
+[
+  { "turbine": "alder", "week": 28, "hours": 11.5, "cause": "Gearbox oil" },
+  { "turbine": "curlew", "week": 28, "hours": 2.25, "cause": "Grid work" },
+  { "turbine": "dunlin", "week": 29, "hours": 6, "cause": "Blade inspection" },
+  { "turbine": "bracken", "week": 30, "hours": 19.5, "cause": "Yaw motor" },
+  { "turbine": "alder", "week": 31, "hours": 4, "cause": "Blade inspection" },
+  { "turbine": "bracken", "week": 31, "hours": 3.75, "cause": "Grid work" },
+  { "turbine": "curlew", "week": 33, "hours": 9.5, "cause": "Gearbox oil" },
+  { "turbine": "dunlin", "week": 34, "hours": 1.5, "cause": "Too much wind" },
+  { "turbine": "alder", "week": 34, "hours": 1.5, "cause": "Too much wind" },
+  { "turbine": "bracken", "week": 36, "hours": 5.5, "cause": "Blade inspection" },
+  { "turbine": "alder", "week": 37, "hours": 10, "cause": "Yaw motor" },
+  { "turbine": "dunlin", "week": 38, "hours": 8.25, "cause": "Gearbox oil" }
+]

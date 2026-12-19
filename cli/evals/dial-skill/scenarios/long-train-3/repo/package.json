@@ -1,0 +1,23 @@
+{
+  "name": "vanewhittle-reports",
+  "version": "3.4.0",
+  "private": true,
+  "description": "Vanewhittle Wind: what the five turbines made, the members' shares and the members' pages",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "report": "node scripts/report.js",
+    "check": "node scripts/check.js",
+    "pages": "node scripts/pages.js",
+    "links": "node scripts/links.js",
+    "mast": "node scripts/mast.js",
+    "wind": "node scripts/wind.js",
+    "stops": "node scripts/stops.js",
+    "shares": "node scripts/shares.js",
+    "members": "node scripts/members.js",
+    "visits": "node scripts/visits.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
