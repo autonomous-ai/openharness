@@ -331,19 +331,19 @@ export class RowsOut {
     return left.length > 0 ? Promise.all(left) : undefined
   }
 
-  /** A host's sync: every row, quiet, and those of [held], the rows it holds, that are gone. Its answer may be lost or
-   *  cross a post, so a host that holds anything else is posted every row once more; none from a CLI older than rows. A
-   *  host syncs as a dial comes to it, which rings no row made before it: one whose post was lost is told by it. */
+  /** A host's sync: every row, quiet, and those of [held], the rows it holds, that are gone. The host leaves them out when
+   *  a post or a close landed there since it asked (RemoteNotices.synced), and its answer may be lost, so it is posted every
+   *  row once more; not one on a CLI older than rows, which names none held. A host syncs as a dial comes to it, which rings
+   *  no row made before it: one whose post was lost is told by it. */
   synced(machineId: string, rows: readonly NeedRow[], held: readonly string[] | undefined): { rows: NoticeRowCard[]; gone: string[] } {
     const host = this.hosts.get(machineId)
-    if (held && host && !host.asking) for (const told of host.told.values()) told.heard = true
-    void this.changed(rows)
-    const { target } = this
-    if (held && host && !(held.length === target.size && held.every((id) => target.has(id) && host.took.get(id) === target.get(id)!.key))) {
+    if (held && host) {
       host.all = true
-      void this.bring(machineId, host)
+      if (!host.asking) for (const told of host.told.values()) told.heard = true
     }
-    return { rows: [...target.values()].map(({ card }) => card), gone: (held ?? []).filter((id) => !target.has(id)) }
+    void this.changed(rows)
+    if (held && host) void this.bring(machineId, host)
+    return { rows: [...this.target.values()].map(({ card }) => card), gone: (held ?? []).filter((id) => !this.target.has(id)) }
   }
 
   /** Asks [host] for what it is owed, and again for what changed meanwhile. */

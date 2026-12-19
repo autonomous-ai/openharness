@@ -32,8 +32,8 @@ export interface NoticeSyncsDeps {
    *  computer older than rows refuses a whole sync naming an id it does not know (#5683). */
   heldRows(machineId: string): string[]
   ask(machineId: string, payload: Record<string, unknown>, timeoutMs: number): Promise<Record<string, unknown>>
-  /** RemoteNotices.synced. */
-  apply(machineId: string, answer: NoticeSyncAnswer): void
+  /** RemoteNotices.synced: the answer to the sync asked at [asked], as `now` told it. */
+  apply(machineId: string, answer: NoticeSyncAnswer, asked: number): void
   /** This computer's machine id, which the other computer checks against the sealed session's. */
   self(): string
   /** Monotonic milliseconds. */
@@ -121,7 +121,7 @@ export class NoticeSyncs {
     this.deps.log('[device] notice · sync · ok')
     if (read.post.skipped) this.deps.log(ROWS_SKIPPED)
     // Back on a CLI older than rows, that computer posts and closes none: those named to it are gone.
-    this.deps.apply(machineId, { ...read, goneRows: read.goneRows ?? heldRows })
+    this.deps.apply(machineId, { ...read, goneRows: read.goneRows ?? heldRows }, sends.at(-1)!)
   }
 
   private owe(machineId: string, resend: boolean): void {

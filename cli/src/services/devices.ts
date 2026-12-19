@@ -3105,7 +3105,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     heldRows: (machineId) => remote.heldRows(machineId),
     ask: (machineId, payload, timeoutMs) => noticeAsk(machineId, 'notice_post', payload, timeoutMs),
     // An answer that lands after the last dial went shows nothing, as a post then takes nothing.
-    apply: (machineId, answer) => { if (dialOn) remote.synced(machineId, answer) },
+    apply: (machineId, answer, asked) => { if (dialOn) remote.synced(machineId, answer, asked) },
     self,
     now: monotonic,
     log,

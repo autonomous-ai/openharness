@@ -35262,8 +35262,9 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
           const after = again.map((dial) => ({ rows: rowsOn(dial).map(twin), rings: ringsOn(dial) }))
           expect(again.map((dial) => rowsOn(dial).map(({ id: row }) => row))).toEqual(came)
           expect(came[0].includes(id)).toBe(which === 'a' || !past)
-          // B heard that the dial was out by its second row's post: with none, it never let its lane go.
-          expect(told().map((n, k) => n - before[k])).toEqual([which === 'b' ? 1 : 0, 1])
+          // B posts every row after a sync, once: to a dial that came back to it as to one it never knew was out (with no
+          // row of its own to post, it never let its lane go).
+          expect(told().map((n, k) => n - before[k])).toEqual([1, 1])
           const closed = await countsOf(p.a, 'dial_remote_row_stopped_closed')
           await p.stop()
           return { rung, after, closed }

@@ -501,7 +501,7 @@ describe('RemoteNotices rows', () => {
     ['a post of rows', (remote) => remote.post(M1, rowPost(M1, [rowCard('s00000002', { line: 'New words' })])), ['s00000001', 's00000002']],
     ['a post of every row', (remote) => remote.post(M1, rowPost(M1, [], { all: true })), []],
     ['a close of a row', (remote) => remote.close(M1, ['s00000001']), ['s00000002']],
-    ['a ✕ on a row here', (remote) => remote.remoteRowDone('ra0000000'), ['s00000002']],
+    ['a ✕ on a row here', (remote) => remote.remoteRowDone('ra0000001'), ['s00000002']],
   ])('takes a sync\'s answer for the cards alone once %s landed since it was asked', (_, landed, left) => {
     const { remote } = desk()
     remote.post(M1, post(M1, [card('0000000a')]))
