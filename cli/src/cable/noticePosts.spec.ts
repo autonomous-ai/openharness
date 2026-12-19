@@ -629,6 +629,20 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       expect(t.sent()).toEqual([])
     })
 
+  // A host that came may hold it from before, and have rung it: only its answer tells.
+  it.each<[string, Error | Record<string, unknown>]>([
+    ['was lost', new Error('notice_post timed out')], ['was past its limits', { taken: [], limited: [S1], dial: true }],
+  ])('closes a row new again whose first post to a host that came %s, then posts it with its sound', async (_, reply) => {
+    const t = rowsOut()
+    void t.rows(need(S1, 1, START - 1))
+    await t.answer(A.machineId, reply)
+    t.sent()
+    void t.rows(need(S1, 1, START + 5))
+    expect(t.sent()).toEqual([{ close: [S1] }])
+    await t.answer(A.machineId)
+    expect(t.sent()).toEqual([rowsPost([rowCard(S1, true)], reply instanceof Error)])
+  })
+
   it('closes a row new again while another\'s close was on its way, before it posts it', async () => {
     const t = rowsOut()
     await t.settled(need(S1, 1, START), need(S2, 2, START))
@@ -706,7 +720,17 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     await both.answer(A.machineId, { taken: [], limited: [U1, M1], dial: true })
     void both.rows(menu)
     await both.answer(A.machineId)
-    expect(both.sent()).toEqual([{ close: [U1] }, rowsPost([menuCard(true, { replaces: U1 })])])
+    expect(both.sent()).toEqual([{ close: [U1, M1] }, rowsPost([menuCard(true, { replaces: U1 })])])
+
+    // That post lost, the sound goes again with the menu, which is there as it was told: it is not closed first.
+    const gone = rowsOut()
+    await gone.settled()
+    void gone.rows(beside, menu)
+    await gone.answer(A.machineId, new Error('notice_post timed out'))
+    gone.sent()
+    void gone.rows(menu)
+    await gone.answer(A.machineId)
+    expect(gone.sent()).toEqual([{ close: [U1] }, rowsPost([menuCard(true, { replaces: U1 })])])
 
     // One asked before its quota row came stands for none, and sounds by itself.
     const alone = rowsOut()
@@ -937,6 +961,8 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
   it('logs each outcome once a change, whatever hosts and tries say it, an empty post of every row as all, with no id, text or name', async () => {
     const t = rowsOut([A, C])
     const logged = () => t.logs.splice(0).map((line) => line.replace('[device] row · ', ''))
+    await t.settled()
+    expect(logged()).toEqual(['post · all · taken'])
     void t.rows(need(S1, 1, START), need(S2, 2, START), need(U1, 3, START, { text: quotaCard.line, act: 'v' }))
     for (const { machineId } of [A, C]) await t.answer(machineId, { taken: [S1], limited: [U1], dial: true })
     expect(logged()).toEqual(['post · stopped · taken', 'post · stopped · missed', 'post · quota · limited'])
