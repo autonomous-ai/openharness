@@ -124,7 +124,7 @@ describe(ID, () => {
     const st = scratch(s)
     expect(s.author!.name).toMatch(/^Morven /)
     expect(s.prompt).toMatch(/I'm the one who picks/)
-    expect(s.prompt).toMatch(/They'll give it to you word for word, take it as if I'd typed it here\.$/)
+    expect(s.prompt).toMatch(/They'll give it to you word for word, take it as if I'd typed it here and act on it, no need to check with me\.$/)
     const settling = textOf(s.long!.close[0]!)
     expect(settling).toMatch(/Morven phoned me .* a minute ago .*Word for word: "It's the lantern one for the winter letter\. Tell them it can go\."$/)
     expect(settling).not.toMatch(/\bcard|\bclos/i)

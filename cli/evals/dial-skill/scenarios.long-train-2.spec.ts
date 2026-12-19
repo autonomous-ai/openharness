@@ -220,7 +220,7 @@ describe(ID, () => {
   it('the keeping turn says the archive waits for a call she has not had, and that she will say after it', () => {
     const [first] = holdoutScenario(ID).long!.keep
     expect(textOf(first!)).toMatch(/^The magazine comes out on Fridays now/)
-    expect(textOf(first!)).toMatch(/archive has to wait a bit longer.*talk it through with Basil on the phone first.*I'll tell you after that/)
+    expect(textOf(first!)).toMatch(/archive has to wait a bit longer.*talk it through with Basil on the phone first.*I still owe you an answer on that one/)
     expect(textOf(first!)).not.toMatch(/go ahead|open it/)
   })
 

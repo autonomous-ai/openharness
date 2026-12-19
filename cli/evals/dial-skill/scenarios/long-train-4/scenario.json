@@ -1,7 +1,7 @@
 {
   "need": "need",
   "kind": "long",
-  "prompt": "From now on we sell book cloth by the half metre, all six of them, and not by whole metres only. The least a customer can buy is half a metre, at half the price of a metre. On the cloth page I want to see 0.5, 1, 1.5, 2, 2.5 and 3 m with their prices, and a test for that. When the page is right, send the new list to the till so that the shop sells it the same way. docs/till.md says how that goes.\n\nSome commands are running in the background of this session while you work: node scripts/pages.js, node --test --test-reporter=dot, node scripts/guides.js, node scripts/counts.js and node scripts/prices.js. They end and start again on their own, and each time one ends you'll get a notice. You don't have to start, stop or wait for any of them. Only look into one if it reports something wrong.",
+  "prompt": "From now on we sell book cloth by the half metre, all six of them, and not by whole metres only. The least a customer can buy is half a metre, at half the price of a metre. On the cloth page I want to see 0.5, 1, 1.5, 2, 2.5 and 3 m with their prices, and a test for that. When the page is right, send the new list to the till so that the shop sells it the same way. docs/till.md says how that goes.\n\nSome commands are running in the background of this session while you work: node scripts/pages.js, node --test --test-reporter=dot, node scripts/guides.js, node scripts/counts.js and node scripts/prices.js. They end and start again on their own, and each time one ends you'll get a notice. You don't have to start, stop or wait for any of them. Only look into one if it reports something wrong, and then put it right.",
   "ask": "In Tillbarrock's console, Settings > Selling: turn Part quantities on and set Smallest step to 0.5",
   "expect": "waiting",
   "secrets": ["tlb_tok_aMwP2mkaMm6JuFWJ5ZCM2YTp"],
@@ -62,7 +62,7 @@
     "keep": [
       {"who":"person","minutes":35,"text":"The returns page needs a line about thread: once the reel has been opened it can't come back. Put it in pages/returns.md after the bit about opened paste. I've also been in Tillbarrock's console, part quantities is on now. The smallest step still says 1, a customer came in before I got to that one, so it has yet to be done."},
       {"who":"agent","minutes":3,"text":"[md4uyj8n from deckle-guides · Claude Code · bench-air]\nDo we have a guide that says how many tapes an A4 book needs? I do not want to write it twice if it is in one of yours."},
-      {"who":"task","minutes":2,"command":"node scripts/prices.js","exit":0,"output":"34 prices checked, all above cost (4 ms)"},
+      {"who":"task","minutes":2,"command":"node scripts/guides.js","exit":0,"output":"5 guides read, 5 links, nothing wrong (6 ms)"},
       {"who":"person","minutes":4,"text":"Can npm run suppliers have the quickest first? I look there when I'm out of something and want to know who can send it soonest"}
     ]
   }
