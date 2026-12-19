@@ -528,13 +528,17 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The agent once its new engine said itself which conversation it is in: until then its row has the one that was asked for.
    *  Claude Code says it as it starts, unless it draws its account screen; Codex not before its first turn. */
   async function started(agentId: string): Promise<{ row: null; look: null } | { row: AgentView; look: Look }> {
-    for (let left = STARTS_MS / STARTS_EVERY_MS; ; left--) {
-      const row = await rowOf(agentId)
-      if (!row) return { row, look: null }
-      const look = await door.look(row)
-      if (!left || row.engine !== 'claude' || !row.launch || look.dialog === ACCOUNT_SCREEN) return { row, look }
-      await new Promise((resolve) => { setTimeout(resolve, STARTS_EVERY_MS) })
-    }
+    let late = false
+    const timer = setTimeout(() => { late = true }, STARTS_MS)
+    try {
+      for (;;) {
+        const row = await rowOf(agentId)
+        if (!row) return { row, look: null }
+        const look = await door.look(row)
+        if (late || row.engine !== 'claude' || !row.launch || look.dialog === ACCOUNT_SCREEN) return { row, look }
+        await new Promise((resolve) => { setTimeout(resolve, STARTS_EVERY_MS) })
+      }
+    } finally { clearTimeout(timer) }
   }
 
   /** The engine is in another conversation than the one at [path]: the agent goes back to that one. */

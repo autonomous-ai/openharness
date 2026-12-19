@@ -998,8 +998,12 @@ describe('the copy and the restart', () => {
     await start('b')
     agent()
     instead = [async (_, as) => { const ran = await as(); agents.get('agent-1')!.row = { ...rowOf(), launch: { state: 'ready' } } as unknown as AgentView; return ran }]
+    // A look at a busy computer takes its time, and is part of the 5 s.
+    const { look } = door
+    const looks = vi.spyOn(door, 'look').mockImplementation(async (row) => { await new Promise((resolve) => { setTimeout(resolve, SECOND) }); return look(row) })
     expect(await passing(switched())).toBe('done')
     expect(said).toHaveLength(1)
+    expect(looks.mock.calls.length).toBeLessThan(8)
   })
 
   it.each<[string, number, () => void]>([
