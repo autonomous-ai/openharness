@@ -663,29 +663,43 @@ void main() {
     },
   );
 
-  testWidgets('an old reading says its age, and one of over an hour is none', (
-    tester,
-  ) async {
-    final f = _Fixture(tester);
-    _Json ago(Duration ago) => {
-      ..._read(61),
-      'at': _now.subtract(ago).millisecondsSinceEpoch,
-    };
-    f.add(
-      'Mac Studio',
-      _Service([
-        _account('default', usage: [ago(const Duration(minutes: 12))]),
-        _account('work', number: 1, usage: [ago(const Duration(minutes: 61))]),
-      ]),
-      here: true,
-    );
-    await f.show();
-    f
-      ..has('default', '61% used · resets in 3h 11m\nRead 12 min ago')
-      ..has('work', 'Usage unavailable');
-    expect(f.within('default', find.byType(UsageBar)), findsOneWidget);
-    expect(f.within('work', find.byType(UsageBar)), findsNothing);
-  });
+  testWidgets(
+    'a reading says its age from an hour on, and is none once its window has reset',
+    (tester) async {
+      final f = _Fixture(tester);
+      _Json ago(Duration ago) => {
+        ..._read(61),
+        'at': _now.subtract(ago).millisecondsSinceEpoch,
+      };
+      f.add(
+        'Mac Studio',
+        _Service([
+          _account('default', usage: [ago(const Duration(minutes: 12))]),
+          _account(
+            'work',
+            number: 1,
+            usage: [ago(const Duration(minutes: 61))],
+          ),
+          _account(
+            'lab',
+            number: 2,
+            usage: [
+              {...ago(Duration.zero), 'resetsAt': _now.millisecondsSinceEpoch},
+            ],
+          ),
+        ]),
+        here: true,
+      );
+      await f.show();
+      f
+        ..has('default', '61% used · resets in 3h 11m')
+        ..has('work', '61% used · 1h ago')
+        ..has('lab', 'Usage unavailable');
+      expect(f.within('default', find.byType(UsageBar)), findsOneWidget);
+      expect(f.within('work', find.byType(UsageBar)), findsOneWidget);
+      expect(f.within('lab', find.byType(UsageBar)), findsNothing);
+    },
+  );
 
   group('opened for another computer', () {
     _Fixture fixture(WidgetTester tester) => _Fixture(tester)

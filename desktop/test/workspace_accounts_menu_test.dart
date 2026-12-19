@@ -297,7 +297,7 @@ void main() {
     ).accounts.single;
     expect((limited.figure, limited.tone), ('—', WorkspaceUsageTone.exhausted));
     expect(limited.detail, contains('Limited · resets in 9m'));
-    // An old figure says so, and one of over an hour is no figure.
+    // An old figure says so: in the tooltip alone, then from an hour on in the bar too.
     final old = of(claude, read(30, ago: const Duration(minutes: 12)));
     expect(old.accounts.single.figure, '30%');
     expect(old.detail.split('\n'), [
@@ -307,10 +307,22 @@ void main() {
       'Read 12 min ago',
       'Session — 30% used · resets in 2h 0m',
     ]);
-    const hours = Duration(hours: 1, seconds: 1);
-    final tooOld = of(claude, read(96, ago: hours)).accounts.single;
-    expect((tooOld.figure, tooOld.tone), ('—', WorkspaceUsageTone.normal));
-    expect(tooOld.detail.split('\n'), [
+    const hours = Duration(hours: 2, minutes: 5);
+    final older = of(claude, read(96, ago: hours)).accounts.single;
+    expect(
+      (older.figure, older.tone),
+      ('96% · 2h', WorkspaceUsageTone.exhausted),
+    );
+    expect(older.detail.split('\n'), [
+      'Claude Code',
+      'Account 1',
+      '96% used · 2h ago',
+      'Session — 96% used · resets in 2h 0m',
+    ]);
+    // At its reset it is none.
+    final over = of(claude, read(96, ago: hours, resets: now)).accounts.single;
+    expect((over.figure, over.tone), ('—', WorkspaceUsageTone.normal));
+    expect(over.detail.split('\n'), [
       'Claude Code',
       'Account 1',
       'Usage unavailable',
@@ -326,7 +338,11 @@ void main() {
         '100%',
         ['Read 12 min ago', 'Session — 100% used · resets in 2h 0m'],
       ),
-      (hours, '—', <String>[]),
+      (
+        hours,
+        '100% · 2h',
+        ['Read 2h ago', 'Session — 100% used · resets in 2h 0m'],
+      ),
     ]) {
       final shown = of(untilNine, read(100, ago: ago)).accounts.single;
       expect(
@@ -604,29 +620,133 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('an old reading says its age under its figure', (tester) async {
-    final old = {
-      ..._read(61),
-      'at': DateTime.now()
-          .subtract(const Duration(minutes: 12, seconds: 9))
-          .millisecondsSinceEpoch,
-    };
+  _Json old(Duration ago) => {
+    ..._read(61),
+    'at': DateTime.now().subtract(ago).millisecondsSinceEpoch,
+  };
+
+  testWidgets('an old reading says its age in the bar and in its row', (
+    tester,
+  ) async {
     final f = _Fixture(tester, [
       _Daemon(
         'studio',
         claude: [
-          _account('default', inUse: true, usage: [old]),
-          _account('work', number: 1, name: 'Work', usage: [_read(4)]),
+          _account(
+            'default',
+            inUse: true,
+            usage: [old(const Duration(hours: 2, minutes: 9))],
+          ),
+          _account(
+            'work',
+            number: 1,
+            name: 'Work',
+            usage: [old(const Duration(minutes: 12))],
+          ),
         ],
       ),
     ]);
     await f.show();
+    expect(
+      find.descendant(of: f.control('claude'), matching: find.text('61% · 2h')),
+      findsOneWidget,
+    );
     await f.tap(f.control('claude'));
-    final figure = tester.getRect(f.says('61% used · resets in 3h 11m'));
-    final age = tester.getRect(f.says('Read 12 min ago'));
-    expect(age.topLeft, figure.bottomLeft);
-    final next = tester.getRect(f.says('Use Work on this machine'));
-    expect(next.top, greaterThan(age.bottom));
+    expect(f.says('61% used · 2h ago'), findsOneWidget);
+    expect(f.says('61% used · resets in 3h 11m'), findsOneWidget);
+    expect(find.textContaining('12 min'), findsNothing);
+  });
+
+  testWidgets(
+    'the bar\'s age moves, and its figure goes at the reset, with nothing read',
+    (tester) async {
+      final f = _Fixture(tester, native: true, [
+        _Daemon(
+          'studio',
+          claude: [
+            _account(
+              'default',
+              inUse: true,
+              usage: [old(const Duration(hours: 2, minutes: 9))],
+            ),
+          ],
+        ),
+      ]);
+      await f.show();
+      String? figure() {
+        final usage = f.updates.last['subscriptionUsage'] as Map;
+        return ((usage['fields'] as List).single as Map)['text'] as String?;
+      }
+
+      expect(figure(), '61% · 2h');
+      await tester.pump(const Duration(hours: 1));
+      expect(figure(), '61% · 3h');
+      // Its reset is in 3h 11m 50s.
+      await tester.pump(const Duration(hours: 2, minutes: 10));
+      expect(figure(), '61% · 5h');
+      await tester.pump(const Duration(minutes: 3));
+      expect(figure(), '—');
+    },
+  );
+
+  testWidgets('figures with an age are whole in the bar, or under +N', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final usage = WorkspaceSubscriptionUsage.fromAccounts(
+      [
+        for (final engine in AccountEngine.values)
+          EngineAccounts(
+            engine: engine,
+            accounts: [
+              EngineAccount(
+                id: engine.name,
+                engine: engine,
+                isDefault: true,
+                state: AccountState.signedIn,
+                inUse: true,
+              ),
+            ],
+          ),
+      ],
+      usageOf: (_) => AccountUsage([
+        AccountWindow(
+          limit: AccountLimit.weekly,
+          label: 'Weekly',
+          usedPercent: 61,
+          at: now.subtract(const Duration(hours: 2)),
+          resetsAt: now.add(const Duration(days: 2)),
+        ),
+      ]),
+      now: now,
+    );
+    Future<void> show(double width) => tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: width,
+            child: WorkspaceSubscriptionStrip(
+              usage: usage,
+              foreground: Colors.white,
+              surface: Colors.black,
+              onOpen: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await show(600);
+    expect(find.text('61% · 2h'), findsNWidgets(2));
+    final whole = tester.getSize(find.text('61% · 2h').first);
+    final both = AccountEngine.values
+        .map(
+          (each) => find.byKey(ValueKey('workspace-subscription:${each.name}')),
+        )
+        .fold(0.0, (width, each) => width + tester.getSize(each).width);
+    await show(both - 1);
+    expect(find.text('61% · 2h'), findsOneWidget);
+    expect(find.text('+1'), findsOneWidget);
+    expect(tester.getSize(find.text('61% · 2h')), whole);
   });
 
   testWidgets('the keyboard picks too', (tester) async {

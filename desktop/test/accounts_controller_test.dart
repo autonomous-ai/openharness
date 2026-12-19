@@ -1390,15 +1390,19 @@ void main() {
       61,
     );
     expect(shown([_window(90, resetsAt: _now)]), isNull);
-    // With no reset named: 5 hours, or a week.
-    bool isOver(String window, int hours) => usage([
-      _window(90, window: window, resetsAt: null, at: _now - hours * _hour),
-    ]).windows.single.isOver(now);
-    expect(isOver('five_hour', 4), isFalse);
-    expect(isOver('five_hour', 5), isTrue);
-    expect(isOver('seven_day', 5), isFalse);
-    expect(isOver('seven_day', 7 * 24), isTrue);
-    expect(shown([_window(90, resetsAt: null)]), 90);
+    // However long ago it was read; with no reset named, an hour.
+    expect(shown([_window(90, at: _now - 4 * _hour)]), 90);
+    for (final window in ['five_hour', 'seven_day']) {
+      double? ago(int minutes) => shown([
+        _window(
+          90,
+          window: window,
+          resetsAt: null,
+          at: _now - minutes * _minute,
+        ),
+      ]);
+      expect((ago(0), ago(59), ago(60)), (90, 90, null));
+    }
     // One model's week leaves the account its others.
     expect(shown([_window(90, window: 'model', model: 'Opus')]), isNull);
   });

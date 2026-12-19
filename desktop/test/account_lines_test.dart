@@ -85,44 +85,55 @@ void main() {
     expect(identityLine(_account()), isNull);
   });
 
-  test('a figure says its age from two minutes on, and goes after an hour', () {
+  test('a figure stands until its reset, and from an hour on says its age', () {
     const threeHours = Duration(hours: 3, minutes: 11);
     for (final (ago, said) in const [
-      (Duration(seconds: 119), '61% used · resets in 3h 11m'),
-      (Duration(minutes: 2), '61% used · resets in 3h 11m\nRead 2 min ago'),
-      (Duration(minutes: 12), '61% used · resets in 3h 11m\nRead 12 min ago'),
-      (Duration(hours: 1), '61% used · resets in 3h 11m\nRead 60 min ago'),
-      (Duration(hours: 1, milliseconds: 1), 'Usage unavailable'),
-      (Duration(hours: 4), 'Usage unavailable'),
+      (Duration.zero, '61% used · resets in 3h 11m'),
+      (Duration(minutes: 59, seconds: 59), '61% used · resets in 3h 11m'),
+      (Duration(hours: 1), '61% used · 1h ago'),
+      (Duration(hours: 2, minutes: 59), '61% used · 2h ago'),
+      (Duration(hours: 23, minutes: 59), '61% used · 23h ago'),
+      (Duration(days: 3, hours: 5), '61% used · 3d ago'),
     ]) {
       final usage = _usage(61, resetsIn: threeHours, ago: ago);
       expect(usageLine(_account(), usage, _now), said);
-      // A limit lasts until it resets, however long ago it was read.
       expect(
         usageLine(_account(limitedUntil: _now.add(threeHours)), usage, _now),
         'Limited · resets in 3h 11m',
       );
+      // At its reset it is gone, however new.
+      expect(
+        usageLine(
+          _account(),
+          _usage(61, resetsIn: Duration.zero, ago: ago),
+          _now,
+        ),
+        'Usage unavailable',
+      );
     }
-    // One that has started over says nothing, however old.
-    expect(
-      usageLine(
-        _account(),
-        _usage(61, resetsIn: Duration.zero, ago: const Duration(hours: 4)),
-        _now,
-      ),
-      isNull,
+    // With no reset to go by, after an hour.
+    for (final (ago, said) in const [
+      (Duration(minutes: 59), '61% used'),
+      (Duration(hours: 1), 'Usage unavailable'),
+    ]) {
+      expect(usageLine(_account(), _usage(61, ago: ago), _now), said);
+    }
+    // Each limit goes at its own reset, and the fuller of those left is shown with its own age.
+    AccountWindow week({required Duration resetsIn}) => AccountWindow(
+      limit: AccountLimit.weekly,
+      label: 'Weekly',
+      usedPercent: 90,
+      at: _now.subtract(const Duration(hours: 2)),
+      resetsAt: _now.add(resetsIn),
     );
-    // The fuller limit of those that are not too old.
-    final both = AccountUsage([
-      ..._usage(10, ago: const Duration(minutes: 5)).windows,
-      AccountWindow(
-        limit: AccountLimit.weekly,
-        label: 'Weekly',
-        usedPercent: 90,
-        at: _now.subtract(const Duration(hours: 2)),
-      ),
-    ]);
-    expect(usageLine(_account(), both, _now), '10% used\nRead 5 min ago');
+    final session = _usage(10, resetsIn: threeHours).windows;
+    for (final (resetsIn, said) in const [
+      (Duration(days: 2), '90% used · 2h ago'),
+      (Duration.zero, '10% used · resets in 3h 11m'),
+    ]) {
+      final both = AccountUsage([...session, week(resetsIn: resetsIn)]);
+      expect(usageLine(_account(), both, _now), said);
+    }
   });
 
   test('its usage, or why it has none', () {
@@ -142,7 +153,7 @@ void main() {
     expect(line(_account()), isNull);
     expect(
       line(_account(), _usage(90, resetsIn: const Duration(seconds: -1))),
-      isNull,
+      'Usage unavailable',
     );
     expect(
       line(
