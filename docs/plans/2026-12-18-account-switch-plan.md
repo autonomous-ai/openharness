@@ -431,7 +431,7 @@ export function readAccountKeys(dataDir: string): Readonly<Record<string, string
 /** The last turn's stop in [lines], oldest first. `stop` null: one no switch answers (credits, spend, team). `model`:
  *  what that turn ran. */
 export interface FoundStop { quota: QuotaStop; at: number; stop: Stop | null; model: string | null }
-export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[], now: number): FoundStop | null
+export function stopIn(engine: AccountEngine, agentId: string, lines: readonly string[]): FoundStop | null
 /** Whether the person has written since [at]: their message carries the work on. */
 export function askedSince(engine: AccountEngine, lines: readonly string[], at: number): boolean
 export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' and 'claude-opus-5-5'
@@ -440,11 +440,16 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
 - **Code:** Claude's line, as 2.1.351 writes it: `rate_limit_info: { status: 'rejected', resetsAt: <epoch seconds>,
   rateLimitType: 'five_hour', overageStatus: 'rejected', overageDisabledReason: 'org_level_disabled', isUsingOverage:
   false }`. `resetsAt` becomes ms here, and nowhere else. `five_hour` and `seven_day` are the account's windows.
-- **A model's weekly window: this task settles its name.** The 2.1.351 program holds `seven_day_opus` and
-  `seven_day_sonnet`; no line with one has been seen. Before the red test, a capture with a made-up account on loopback
-  answers with each, and what Claude Code writes is the fixture. **A type the code doesn't know** is never the whole
-  account's: the stop's own words are read by `quotaStop`, and count when they name a model or a window. When they name
-  neither, `stop` is null, so it rings as today, and the log says `limit type not known`, without the type.
+- **As captured from 2.1.351** (a container with loopback alone, a made-up account): `rate_limit_info` is under
+  `apiErrorParams`, beside `apiError: "usage_limit_reached"`. The types are `five_hour`, `seven_day`, `seven_day_opus` and
+  `seven_day_sonnet`; `seven_day_overage_included` names no model, so its words do. The stop's own model is
+  `<synthetic>`: the turn's is on the `api-request` line before it. Words such as `resets 3:45pm` are read as of the
+  stop's own time, so `stopIn` takes no `now`.
+- **A type the code doesn't know** is never the whole account's: the stop's own words are read by `quotaStop`, and count
+  when they name a model or a window. When they name neither, `stop` is null and `quota.kind` is `usage`, so it rings as
+  today. `stopIn` is pure, so 2.6 logs `limit type not known`, without the type.
+- **A 5-hour limit whose words name a monthly spend limit** (extra usage at its cap) is a 5-hour stop, by its type:
+  another account can go on.
 - **Red:** Claude's line above is a `five_hour` stop with its reset in ms · the same line with `seven_day` is a
   `seven_day` stop with its own reset, days away · the model's from the capture · an unknown type with `You've hit your
   Opus limit` is Opus's, with `You've hit your limit` null · the `system`/`turn_duration` line and the lines without a
