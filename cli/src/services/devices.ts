@@ -5155,12 +5155,15 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const requestId of waits ?? []) {
       if (requestId === kept) continue
       count((usage) => usage.waitEnded(questionWait(agentId, requestId), end))
-      const row = questionRowId(requestId)
-      if (questionsRung.get(agentId) === row) questionsRung.delete(agentId)
-      if (end === 'answered') rung((rings) => rings.waitClosed(questionRing(agentId, row)))
+      if (end === 'answered') rung((rings) => rings.waitClosed(questionRing(agentId, questionRowId(requestId))))
       waits!.delete(requestId)
     }
     if (!waits?.size) questionWaits.delete(agentId)
+    // A dialog's ring too, which is no wait counted here.
+    const row = questionsRung.get(agentId)
+    if (row === undefined || (kept !== undefined && row === questionRowId(kept))) return
+    questionsRung.delete(agentId)
+    if (end === 'answered') rung((rings) => rings.waitClosed(questionRing(agentId, row)))
   }
   /** Its row, by its first question's words, or by those its frame has when it has none (cable/questionInbox.ts). None for a
    *  cloud agent, which has no pane here (P22). Told by its id, which the core gives to nothing else (lib/cloudAgents.ts
