@@ -25,12 +25,12 @@
  *      Deepgram is called and given back when Deepgram fails. Only PCM WAV is taken, so that length is
  *      known from the bytes (wavDurationMs).
  *
- * THE FALLBACK (#5574). Every answer's `fallback` says whether an empty transcript can be tried again by
- * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set. The
- * daemon's one retry of a heard clip then sends `fallback=1`, and that upload goes to the fallback as it came instead
- * of Deepgram, paid on OpenRouter's key and bounded by the same three checks, for a clip of at most FALLBACK_MAX_MS. Its
- * seconds are kept when the fallback answered, words or none. When it failed or timed out, the same upload goes on to
- * Deepgram as any other does.
+ * THE FALLBACK (#5574). Every answer's `fallback` says whether this clip, empty, can be tried again by
+ * gpt-4o-transcribe through OpenRouter (lib/fallbackStt.ts), in any language: JEV_OPENROUTER_API_KEY is set and the
+ * clip is within FALLBACK_MAX_MS and FALLBACK_MAX_BYTES. The daemon's one retry of a heard clip then sends
+ * `fallback=1`, and that upload goes to the fallback as it came instead of Deepgram, paid on OpenRouter's key and
+ * bounded by the same three checks. Its seconds are kept when the fallback answered, words or none. When it failed or
+ * timed out, the same upload goes on to Deepgram as any other does.
  *
  * WHAT IT COUNTS. Each transcribed clip adds to the day's voice totals (lib/voiceUsage.ts), the dial's apart: the
  * devices' upload alone sends DIAL_VOICE_SURFACE_HEADER. Counts only, under the account's sharing choice.
@@ -56,14 +56,21 @@ export const VOICE_STT_PATH = '/api/voice/stt'
 /** ~25 MB — far above any dictation clip this serves, while still bounding one request's buffer. */
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024
 
-/** The longest clip the fallback is asked: the daemon's single segment, at most 60 s. This bounds its length, and so
- *  the wait, as the clip's deadline grows with it, at 29 s; FALLBACK_MAX_BYTES bounds its size. */
-const FALLBACK_MAX_MS = 60_000
-/** The largest clip the fallback is asked: 60 s of mono 16-bit at 48 kHz, the highest rate the route takes, plus room
- *  for the header. The clip goes up whole, base64 in one JSON request, copies the voice budget does not count, so
- *  without this a stereo or 32-bit header would make a minute 2-4 times larger (23 MB at 48 kHz stereo 32-bit). A
- *  larger clip goes to Deepgram as any upload does. */
-const FALLBACK_MAX_BYTES = 60 * 48_000 * 2 + 64 * 1024
+/** The longest clip the fallback is asked: the phone's whole 5-minute take (maxTake, #5723), sent whole and never cut,
+ *  as cutting lost words (#5574). The daemon still asks only for its single segment, at most 60 s. The wait is bounded
+ *  by the fallback's own deadline, at most 90 s; FALLBACK_MAX_BYTES bounds its size. */
+const FALLBACK_MAX_MS = 300_000
+/** The largest clip the fallback is asked: 5 minutes of mono 16-bit at 48 kHz, the highest rate the route takes, plus
+ *  room for the header. The clip goes up whole, base64 in one JSON request, copies the voice budget does not count, so
+ *  this bounds them whatever the header says. MAX_AUDIO_BYTES, lower today, refuses a larger upload first. A larger
+ *  clip goes to Deepgram as any upload does. */
+const FALLBACK_MAX_BYTES = 300 * 48_000 * 2 + 64 * 1024
+
+/** Whether the fallback would take this clip: both the answer's `fallback` and a `fallback=1` upload ask this, so the
+ *  daemon or phone is never told of a retry the route would then send to Deepgram. Exported so a test pins it. */
+export function fallbackTakes(durationMs: number, bytes: number): boolean {
+  return sttFallback() && durationMs <= FALLBACK_MAX_MS && bytes <= FALLBACK_MAX_BYTES
+}
 
 function dailyLimitMessage(err: VoiceQuotaExceededError): string {
   const minutes = Math.round(err.snapshot.limitSeconds / 60)
@@ -163,10 +170,9 @@ export async function voiceRoutes(app: FastifyInstance): Promise<void> {
     const quotaMs = since(quotaStarted)
     const query = req.query as { lang?: unknown; fallback?: unknown } | undefined
     const lang = pickVoiceLang(query?.lang)
-    const offered = sttFallback()
+    const offered = fallbackTakes(durationMs, audio.length)
     // Exactly the one value: a repeated query parses to an array, and anything else is an ordinary upload.
-    const viaFallback = query?.fallback === '1' && offered && durationMs <= FALLBACK_MAX_MS
-      && audio.length <= FALLBACK_MAX_BYTES
+    const viaFallback = query?.fallback === '1' && offered
     const started = performance.now()
     const timed = (sttMs: number) => reply.header('server-timing',
       `read;dur=${readMs}, quota;dur=${quotaMs}, stt;dur=${sttMs}, total;dur=${Math.round(reply.elapsedTime)}`)

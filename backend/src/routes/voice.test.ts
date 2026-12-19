@@ -101,7 +101,8 @@ vi.mock('../lib/prisma.js', () => {
   return { prisma: db, machineAlive: { OR: [{ deletedAt: null }, { deletedAt: { isSet: false } }] } }
 })
 
-import { voiceRoutes, VOICE_STT_PATH } from './voice.js'
+import { fallbackTakes, voiceRoutes, VOICE_STT_PATH } from './voice.js'
+import { wavFile } from '../lib/wav.test-support.js'
 import { errorHandler } from '../middlewares/errorHandler.js'
 import { registerAuthMiddleware } from '../middlewares/authMiddleware.js'
 import { env } from '../config/env.js'
@@ -502,40 +503,55 @@ describe('POST /api/voice/stt', () => {
       expect(transcribeFallback).not.toHaveBeenCalled()
     })
 
-    it('a clip past the daemon\'s 60 s segment goes to Deepgram, even with fallback=1', async () => {
-      expect((await ask(app, 'lang=vi&fallback=1', 'user-1', {}, 61)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
-      expect(transcribeFallback).not.toHaveBeenCalled()
-      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
-      // 60 s itself is a whole segment, and still asks.
-      expect((await ask(app, 'lang=vi&fallback=1', 'user-1', {}, 60)).json().data.transcript).toBe('xin chào')
+    /** [file] posted with [query] as the whole query string. */
+    const post = (file: Buffer, query = 'lang=vi&fallback=1') => {
+      const { payload, headers } = multipart(file)
+      return app.inject({ method: 'POST', url: `${VOICE_STT_PATH}?${query}`, payload,
+        headers: { ...headers, authorization: 'Bearer token-of-user-1' } })
+    }
+
+    it('a 4-minute take with fallback=1 goes to the fallback whole, every byte (#5723)', async () => {
+      const clip = wavFile({ seconds: 240 })
+      expect((await post(clip)).json().data).toEqual({ transcript: 'xin chào', lang: 'vi', fallback: true })
+      expect(transcribeWavWithDeepgram).not.toHaveBeenCalled()
       expect(transcribeFallback).toHaveBeenCalledOnce()
+      const sent = transcribeFallback.mock.calls[0]![0] as Buffer
+      // Compared as bytes: toEqual walks megabytes element by element.
+      expect(sent.length).toBe(clip.length)
+      expect(Buffer.compare(sent, clip)).toBe(0)
+    })
+
+    it('a take past 5 minutes goes to Deepgram, even with fallback=1, and its answer says no fallback', async () => {
+      expect((await post(wav(360))).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
+      expect(transcribeFallback).not.toHaveBeenCalled()
       expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
     })
 
-    it('a clip larger than a minute of 48 kHz mono 16-bit goes to Deepgram, even with fallback=1', async () => {
-      /** A silent 16-bit WAV of `seconds` at `rate` over `channels`: only its size and header matter here. */
-      const wavOf = (seconds: number, rate: number, channels: number) => {
-        const file = wav(0, rate)
-        file.writeUInt16LE(channels, 22)
-        file.writeUInt32LE(rate * channels * 2, 28)
-        file.writeUInt16LE(channels * 2, 32)
-        const data = Buffer.alloc(seconds * rate * channels * 2)
-        file.writeUInt32LE(36 + data.length, 4)
-        file.writeUInt32LE(data.length, 40)
-        return Buffer.concat([file, data])
-      }
-      const post = (file: Buffer) => {
-        const { payload, headers } = multipart(file)
-        return app.inject({ method: 'POST', url: `${VOICE_STT_PATH}?lang=vi&fallback=1`, payload,
-          headers: { ...headers, authorization: 'Bearer token-of-user-1' } })
-      }
-      // 60 s of 48 kHz stereo is 11.5 MB, twice the most a mono minute takes.
-      expect((await post(wavOf(60, 48_000, 2))).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: true })
+    it('a 30 s clip\'s answer says the fallback would take it', async () => {
+      expect((await ask(app, 'lang=vi', 'user-1', {}, 30)).json().data.fallback).toBe(true)
+    })
+
+    it('the answer and the fallback agree at 5 minutes: 300 000 ms is taken, 300 001 ms is not', async () => {
+      const exactly = wav(300)
+      const past = wav(300 + 1 / 16_000) // one sample more: 300 000.0625 ms, read as 300 001
+      expect((await post(exactly, 'lang=vi')).json().data.fallback).toBe(true)
+      expect((await post(past, 'lang=vi')).json().data.fallback).toBe(false)
       expect(transcribeFallback).not.toHaveBeenCalled()
-      expect(transcribeWavWithDeepgram).toHaveBeenCalledOnce()
-      // A mono minute at 48 kHz still asks.
-      expect((await post(wavOf(60, 48_000, 1))).json().data.transcript).toBe('xin chào')
+      expect((await post(exactly)).json().data).toEqual({ transcript: 'xin chào', lang: 'vi', fallback: true })
       expect(transcribeFallback).toHaveBeenCalledOnce()
+      expect((await post(past)).json().data).toEqual({ transcript: 'hello there', lang: 'vi', fallback: false })
+      expect(transcribeFallback).toHaveBeenCalledOnce()
+    })
+
+    it('a clip larger than 5 minutes of 48 kHz mono 16-bit is not the fallback\'s, however short', () => {
+      // Out of the route's reach while its own 25 MB cap is lower, so pinned on the rule itself.
+      const most = 300 * 48_000 * 2 + 64 * 1024
+      expect(fallbackTakes(1_000, most)).toBe(true)
+      expect(fallbackTakes(1_000, most + 1)).toBe(false)
+      expect(fallbackTakes(300_000, 1_000)).toBe(true)
+      expect(fallbackTakes(300_001, 1_000)).toBe(false)
+      env.JEV_OPENROUTER_API_KEY = undefined
+      expect(fallbackTakes(1_000, 1_000)).toBe(false)
     })
 
     it('a failed or timed-out fallback goes on to Deepgram for the same upload, whose words answer and keep the seconds', async () => {

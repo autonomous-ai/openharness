@@ -30,9 +30,9 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers() })
 
-const fallback = (deadlineMs = 10_000, deadlineMsPerSecond = 0) =>
+const fallback = (deadlineMs = 10_000, deadlineMsPerSecond = 0, deadlineMaxMs = Infinity) =>
   createFallbackStt({ endpoint: ENDPOINT, key: () => env.JEV_OPENROUTER_API_KEY?.trim() || undefined, deadlineMs, deadlineMsPerSecond,
-    fetch: stubFetch as unknown as typeof fetch })
+    deadlineMaxMs, fetch: stubFetch as unknown as typeof fetch })
 
 /** A call that answers only when its signal aborts, and then by rejecting as fetch does. */
 const hang = (_index: number, signal: AbortSignal) => new Promise<Response>((_resolve, reject) => {
@@ -49,12 +49,13 @@ function expectBytes(actual: Buffer, expected: Buffer): void {
 }
 
 describe('the production client', () => {
-  it('asks OpenRouter on the trimmed key, in 5 s plus 400 ms a second of the clip', () => {
+  it('asks OpenRouter on the trimmed key, in 5 s plus 400 ms a second of the clip, at most 90 s', () => {
     expect(FALLBACK_TARGET).toStrictEqual({
       endpoint: 'https://openrouter.ai/api/v1/audio/transcriptions',
       key: expect.any(Function),
       deadlineMs: 5_000,
       deadlineMsPerSecond: 400,
+      deadlineMaxMs: 90_000,
     })
     env.JEV_OPENROUTER_API_KEY = ` ${KEY}\n`
     expect(FALLBACK_TARGET.key()).toBe(KEY)
@@ -155,6 +156,20 @@ describe('the fallback client', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(result).toStrictEqual({ transcript: '', outcome: 'timeout', ms: expect.any(Number) })
     expect(signals.map((signal) => signal.aborted)).toEqual([true])
+  })
+
+  it('the production deadline: 9 s for 10 s of audio, and 90 s, not 125 s, for a 5-minute take (#5723)', async () => {
+    vi.useFakeTimers()
+    answer = hang
+    const production = createFallbackStt({ ...FALLBACK_TARGET, fetch: stubFetch as unknown as typeof fetch })
+    for (const [seconds, deadline] of [[10, 9_000], [300, 90_000]] as const) {
+      let result: unknown
+      void production(wavFile({ seconds }), 'vi').then((r) => { result = r })
+      await vi.advanceTimersByTimeAsync(deadline - 1)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(result).toStrictEqual({ transcript: '', outcome: 'timeout', ms: expect.any(Number) })
+    }
   })
 
   it('a clip whose length cannot be read from its bytes is failed AUDIO, with no call', async () => {

@@ -14,12 +14,17 @@ import { wavDurationMs } from './wav.js'
 export const FALLBACK_MODEL = 'openai/gpt-4o-transcribe'
 const FALLBACK_ENDPOINT = 'https://openrouter.ai/api/v1/audio/transcriptions'
 /**
- * The clip's deadline grows with it (#5574): 5 s plus 400 ms a second of audio, so the route's longest clip, 60 s, gets
- * 29 s. On 12-17 whole 60 s clips took up to ~17 s. A clip past its deadline falls through to Deepgram, so the base
- * stays short rather than lengthening every failing wait.
+ * The clip's deadline grows with it (#5574): 5 s plus 400 ms a second of audio, so a 60 s clip gets 29 s. On 12-17
+ * whole 60 s clips took up to ~17 s. A clip past its deadline falls through to Deepgram, so the base stays short
+ * rather than lengthening every failing wait.
  */
 const FALLBACK_DEADLINE_MS = 5_000
 const FALLBACK_DEADLINE_MS_PER_SECOND = 400
+/**
+ * The longest wait, reached at 212.5 s of audio: the route's longest clip, the phone's 5-minute take (#5723), would
+ * otherwise wait 125 s. Real whole 5-minute calls took 18-21 s, one 82 s.
+ */
+const FALLBACK_DEADLINE_MAX_MS = 90_000
 
 /** Whether an empty answer can be tried again by the fallback: a key, in every language. */
 export function sttFallback(): boolean {
@@ -38,9 +43,10 @@ export type FallbackTranscriber = (audio: Buffer, lang: string) => Promise<Fallb
 export interface FallbackTarget {
   endpoint: string
   key: () => string | undefined
-  /** The clip's deadline: this, plus `deadlineMsPerSecond` for each second of it. */
+  /** The clip's deadline: this, plus `deadlineMsPerSecond` for each second of it, at most `deadlineMaxMs`. */
   deadlineMs: number
   deadlineMsPerSecond: number
+  deadlineMaxMs: number
   fetch?: typeof fetch
 }
 
@@ -61,7 +67,7 @@ export function createFallbackStt(target: FallbackTarget): FallbackTranscriber {
     const timer = setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, target.deadlineMs + Math.round((target.deadlineMsPerSecond * durationMs) / 1000))
+    }, Math.min(target.deadlineMs + Math.round((target.deadlineMsPerSecond * durationMs) / 1000), target.deadlineMaxMs))
     // Only the text, or a fixed status: an error's words can echo the request, the key included.
     try {
       let response: Response
@@ -104,6 +110,7 @@ export const FALLBACK_TARGET: FallbackTarget = {
   key: openRouterKey,
   deadlineMs: FALLBACK_DEADLINE_MS,
   deadlineMsPerSecond: FALLBACK_DEADLINE_MS_PER_SECOND,
+  deadlineMaxMs: FALLBACK_DEADLINE_MAX_MS,
 }
 
 export const transcribeFallback: FallbackTranscriber = createFallbackStt(FALLBACK_TARGET)
