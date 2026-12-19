@@ -507,6 +507,46 @@ void main() {
     expect(f.choice()!.signsIn, isFalse);
   });
 
+  test(
+    'a sign-in that is offered stands until the computer offers a switch',
+    () async {
+      final f = _Fixture();
+      await f.listed();
+      f.frame(
+        _state(AgentAccountShow.choice, why: SwitchWhy.signedOut, to: 'lab'),
+      );
+      // It would not take one before.
+      expect(f.choice()!.signsIn, isTrue);
+      f.frame(_choice);
+      expect(f.choice()!.signsIn, isFalse);
+    },
+  );
+
+  test('of two System defaults it is the one of the agent\'s engine', () async {
+    final f = _Fixture();
+    await f.listed(
+      list: {
+        'engines': [
+          {
+            'engine': 'codex',
+            'accounts': [_account('default')],
+          },
+          {
+            'engine': 'claude',
+            'accounts': [
+              _account('default', state: 'out'),
+              _account('work', number: 1, name: 'Work'),
+            ],
+          },
+        ],
+      },
+    );
+    f.frame(
+      _state(AgentAccountShow.refused, why: SwitchWhy.signedOut, to: 'default'),
+    );
+    expect(f.choice()!.signsIn, isTrue);
+  });
+
   test('an account picked for an agent by name is asked for once, and says why not', () async {
     final f = _Fixture();
     await f.listed();
