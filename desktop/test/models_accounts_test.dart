@@ -1,0 +1,581 @@
+/// ⌘K ▸ Models and the pane's model chip, on the person's accounts (#5661): from a pane's chip its agent goes on with
+/// another account of its computer; from anywhere else new agents on this computer start on one, and no pane changes.
+library;
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/screens/swarm_screen.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
+import 'package:harness/terminal/terminal_session.dart';
+import 'package:harness/state/terminal_pane.dart';
+import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/usage_account_key.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'swarm_interactions_test.dart' show chord;
+
+typedef _Json = Map<String, dynamic>;
+
+/// The folder of [name]'s account; System default has none.
+String _folder(String name) => '/made/up/$name';
+
+String _id(String name, {String on = 'studio', String engine = 'claude'}) =>
+    swarmProfileId(on, engine, name == 'default' ? name : _folder(name));
+
+_Json _account(
+  String folder, {
+  String on = 'studio',
+  String engine = 'claude',
+  int? number,
+  String? name,
+  String state = 'in',
+  double? used,
+  Duration read = Duration.zero,
+  bool limited = false,
+}) {
+  final now = DateTime.now();
+  int at(Duration from) => now.add(from).millisecondsSinceEpoch;
+  return {
+    'id': _id(folder, on: on, engine: engine),
+    'key': '$engine-$folder',
+    'number': number,
+    'name': name,
+    'email': '$folder@example.invalid',
+    'state': state,
+    if (limited) 'limitedUntil': at(const Duration(hours: 2, seconds: 30)),
+    'usage': [
+      if (used != null)
+        {
+          'window': 'five_hour',
+          'usedPercent': used,
+          'resetsAt': at(const Duration(hours: 3, seconds: 30)),
+          'at': at(-read),
+        },
+    ],
+  };
+}
+
+class _Computer extends WsConn {
+  _Computer(String id, this.claude, {this.codex = const [], this.owner})
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  List<_Json> claude, codex;
+
+  /// Whose it is, when it is shared with the person.
+  final String? owner;
+
+  /// What it answers about its accounts in place of them.
+  String? refuses;
+
+  /// What it answers a switch, and holds it until then.
+  _Json switched = const {'state': 'moving'};
+  Completer<void>? thinking;
+
+  /// Why it takes no pick.
+  String? refusesUse;
+
+  late final inUse = {
+    if (claude.isNotEmpty) 'claude': claude.first['id'],
+    if (codex.isNotEmpty) 'codex': codex.first['id'],
+  };
+
+  /// What it was asked to change.
+  final asked = <(String, _Json)>[];
+  final refreshed = <String>[];
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  Never _refuse(String type, _Json answer) => throw WsRequestFailure(
+    responseType: '${type}_result',
+    code: '${answer['error']}',
+    payload: answer,
+  );
+
+  @override
+  Future<_Json> request(
+    String type, {
+    _Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    if (type == 'agent_retarget') asked.add((type, payload));
+    if (type == 'grid_models_list') return _models;
+    if (!type.startsWith('accounts_')) return const {};
+    if (refuses case final error?) _refuse(type, {'error': error});
+    switch (type) {
+      case 'accounts_choices':
+        return const {'choices': <Object?>[]};
+      case 'accounts_switch':
+        asked.add((type, payload));
+        await thinking?.future;
+        if (switched['error'] != null) _refuse(type, switched);
+        return switched;
+      case 'accounts_update':
+        asked.add((type, payload));
+        await thinking?.future;
+        if (refusesUse case final error?) _refuse(type, {'error': error});
+        inUse['${payload['engine']}'] = payload['id'];
+      case 'accounts_list':
+        if (payload['refresh'] case final String id) refreshed.add(id);
+    }
+    return {
+      'engines': [
+        for (final (engine, accounts) in [('claude', claude), ('codex', codex)])
+          if (accounts.isNotEmpty)
+            {
+              'engine': engine,
+              'newAgents': inUse[engine],
+              'accounts': [
+                for (final each in accounts)
+                  {...each, 'inUse': each['id'] == inUse[engine]},
+              ],
+            },
+      ],
+    };
+  }
+}
+
+/// A model that a computer of the person's serves, and that any of its agents can run on.
+const _models = {
+  'reachable': true,
+  'gridName': 'home',
+  'grids': [
+    {
+      'name': 'home',
+      'own': true,
+      'models': [
+        {'id': 'qwen-local', 'node': 'box.lan'},
+      ],
+    },
+  ],
+};
+
+/// What each computer's `usage_read` came to, as these rows were before accounts.
+class _Readings extends ModelsMenuController {
+  @override
+  Future<void> refresh() async {}
+
+  @override
+  List<Map<String, Object?>> get rows => const [
+    {
+      'engine': 'claude',
+      'title': 'Anthropic',
+      'account': 'ada@example.invalid',
+      'accountKey': 'ada',
+      'status': '27% remaining',
+      'local': true,
+    },
+    {
+      'engine': 'codex',
+      'title': 'OpenAI',
+      'account': 'ada@example.invalid',
+      'accountKey': 'ada',
+      'status': '84% remaining',
+      'local': true,
+    },
+  ];
+
+  @override
+  Map<String, Object?>? subscriptionFor(
+    String engine, {
+    required bool local,
+    required String machineName,
+  }) => rows.where((row) => row['engine'] == engine).firstOrNull;
+}
+
+class _Window {
+  _Window(this.tester, this.computers) {
+    app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+      connectionForTest: (id) =>
+          computers.firstWhere((each) => each.machineId == id),
+    )..hasNavigationRail = false;
+    addTearDown(app.dispose);
+    addTearDown(readings.dispose);
+    for (final computer in computers) {
+      final machine = Machine(
+        machineId: computer.machineId,
+        name: {
+          'studio': 'Mac Studio',
+          'book': 'MacBook Pro',
+        }[computer.machineId],
+        authMode: MachineAuthMode.remote,
+        status: 'online',
+        ownerName: computer.owner,
+        isShared: computer.owner != null,
+      );
+      app.machines.add(machine);
+      app.machineStates[computer.machineId] = MachineState(machine)
+        ..nodeOnline = true
+        ..localEndpoint = computer == computers.first
+            ? LocalCliEndpoint(
+                computerId: computer.machineId,
+                wsUri: Uri.parse('ws://fixture.invalid'),
+                protocolVersion: 1,
+                terminalProtocolVersion: 3,
+              )
+            : null
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..connectionStatus = ConnectionStatus.connected;
+    }
+  }
+
+  final WidgetTester tester;
+  final List<_Computer> computers;
+  final readings = _Readings();
+  late final AppNotifier app;
+
+  Future<void> show() async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.reset);
+    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: SwarmScreen(notifier: app, modelsMenu: readings),
+      ),
+    );
+    await settle();
+  }
+
+  Future<void> settle() async {
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> tap(Finder what) async {
+    await tester.ensureVisible(what);
+    await tester.pump();
+    await tester.tap(what);
+    await settle();
+  }
+
+  /// A pane with the agent [id] of [on] in it, signed in as [account].
+  Future<TerminalPane> openAgent(
+    _Computer on, {
+    String id = 'a1',
+    String engine = 'claude',
+    String account = 'default',
+    String? model,
+  }) async {
+    final pane = app.adoptSessionForTest(
+      TerminalSession(
+          machineId: on.machineId,
+          agentId: id,
+          agentName: 'Builder $id',
+          engineId: engine,
+          send: (_, _) async => true,
+          sendBinary: (_) async => true,
+        )
+        ..status = TerminalSessionStatus.controlling
+        ..streamId = 'stream-$id',
+    );
+    await frame(on, id: id, engine: engine, account: account, model: model);
+    return pane;
+  }
+
+  Future<void> frame(
+    _Computer on, {
+    String id = 'a1',
+    String engine = 'claude',
+    String account = 'default',
+    String? model,
+    _Json? says,
+  }) async {
+    await app.handleEventForTest(on.machineId, {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': id,
+          'name': 'Builder $id',
+          'engine': engine,
+          'terminal': {'available': true},
+          if (account != 'default') '${engine}Home': _folder(account),
+          if (model != null)
+            'grid': {'model': model, 'baseUrl': 'http://localhost:1/v1'},
+          'accountState': ?says,
+        },
+      },
+    });
+    await settle();
+  }
+
+  Future<void> openChip({String on = 'studio', String agent = 'a1'}) =>
+      tap(find.byKey(ValueKey(('pane-model', on, agent))));
+
+  /// The picker, then Models in it.
+  Future<void> openModels() async {
+    await chord(tester, LogicalKeyboardKey.keyP);
+    await settle();
+    await tap(find.byKey(const ValueKey('search-category-Models')));
+    expect(open, isTrue);
+  }
+
+  bool get open => find
+      .byKey(const ValueKey('model-section:Subscriptions'))
+      .evaluate()
+      .isNotEmpty;
+
+  Finder row(
+    String account, {
+    String on = 'studio',
+    String engine = 'claude',
+  }) => find.byKey(
+    ValueKey('model:account:$engine:${_id(account, on: on, engine: engine)}'),
+  );
+
+  /// The words of a row, from left to right.
+  List<String> said(
+    String account, {
+    String on = 'studio',
+    String engine = 'claude',
+  }) => words(row(account, on: on, engine: engine));
+
+  List<String> words(Finder within) => [
+    for (final text in tester.widgetList<RichText>(
+      find.descendant(of: within, matching: find.byType(RichText)),
+    ))
+      text.text.toPlainText(),
+  ];
+
+  List<String> get heading =>
+      words(find.byKey(const ValueKey('model-section:Subscriptions')));
+
+  /// The rows of accounts that are listed, by name.
+  int get accountRows => tester
+      .widgetList(
+        find.byWidgetPredicate(
+          (each) => '${each.key}'.contains("'model:account:"),
+        ),
+      )
+      .length;
+
+  /// The words on the buttons of the row that is selected.
+  List<String> get buttons =>
+      words(find.byKey(const ValueKey('swarm-search-resource-actions')));
+
+  Finder button(String label) => find.descendant(
+    of: find.byKey(const ValueKey('swarm-search-resource-actions')),
+    matching: find.text(label),
+  );
+
+  Future<void> close() async {
+    for (var i = 0; i < 2 && open; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+    }
+    expect(open, isFalse);
+  }
+}
+
+/// Personal at 73% and in use, Work at 4%, and a Codex account.
+_Computer _studio() => _Computer(
+  'studio',
+  [
+    _account('default', name: 'Personal', used: 73),
+    _account('work', number: 1, name: 'Work', used: 4),
+  ],
+  codex: [_account('default', engine: 'codex', used: 16)],
+);
+
+void main() {
+  group('what is listed', () {
+    testWidgets(
+      'a pane\'s chip lists the accounts of its computer, and marks the pane\'s own',
+      (tester) async {
+        final studio = _studio();
+        final window = _Window(tester, [studio]);
+        await window.openAgent(studio, account: 'work');
+        await window.show();
+        await window.openChip();
+
+        expect(window.heading, [
+          'Subscriptions',
+          'pane: Builder a1 · Claude Code',
+        ]);
+        expect(window.said('default'), [
+          'System default · Personal',
+          'Anthropic',
+          '73% used · resets in 3h 0m',
+        ]);
+        expect(window.said('work'), [
+          '●',
+          'Work',
+          'Anthropic',
+          '4% used · resets in 3h 0m',
+        ]);
+        expect(window.said('default', engine: 'codex'), [
+          'System default',
+          'OpenAI',
+          '16% used · resets in 3h 0m',
+        ]);
+        expect(window.accountRows, 3);
+        // Nobody reads two figures for one account.
+        expect(find.textContaining('remaining'), findsNothing);
+        expect(find.textContaining('@example.invalid'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'Models alone lists this computer\'s, and marks the ones new agents start on',
+      (tester) async {
+        final studio = _studio();
+        final book = _Computer('book', [
+          _account('default', on: 'book', used: 40),
+        ]);
+        final window = _Window(tester, [studio, book]);
+        await window.openAgent(book, account: 'work');
+        await window.show();
+        await window.openModels();
+
+        expect(window.heading, ['New agents · Mac Studio']);
+        expect(window.said('default').first, '●');
+        expect(window.said('work').first, 'Work');
+        expect(window.said('default', engine: 'codex').first, '●');
+        expect(window.accountRows, 3);
+      },
+    );
+
+    testWidgets('each row says what its account has used, as its page does', (
+      tester,
+    ) async {
+      final studio = _Computer('studio', [
+        _account('default', used: 73, read: const Duration(hours: 2)),
+        _account('full', number: 1, name: 'Full', used: 100, limited: true),
+        _account('out', number: 2, name: 'Lab', state: 'out'),
+        _account('gone', number: 3, name: 'Old', state: 'missing'),
+        _account('unsure', number: 4, name: 'Far', state: 'unknown'),
+        _account('unread', number: 5),
+      ]);
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      for (final opens in [window.openChip, window.openModels]) {
+        await opens();
+        expect(window.said('default').last, '73% used · 2h ago');
+        expect(window.said('full').last, 'Limited · resets in 2h 0m');
+        expect(window.said('out').last, 'Sign in to see usage');
+        expect(window.said('gone').last, 'Folder not found');
+        expect(window.said('unsure').last, "Couldn't check the sign-in");
+        expect(window.said('unread'), ['Account 5', 'Anthropic']);
+        await window.close();
+      }
+    });
+
+    testWidgets(
+      'an account\'s newest reading counts, whichever computer took it',
+      (tester) async {
+        final studio = _Computer('studio', [
+          _account('default', used: 20, read: const Duration(hours: 1)),
+        ]);
+        final book = _Computer('book', [
+          _account('default', on: 'book', used: 61),
+        ]);
+        final window = _Window(tester, [studio, book]);
+        await window.openAgent(studio);
+        await window.show();
+        await window.app.accounts.refreshAll();
+        await window.openChip();
+        expect(window.said('default').last, '61% used · resets in 3h 0m');
+      },
+    );
+
+    testWidgets('the chip of a pane on another computer lists that one\'s', (
+      tester,
+    ) async {
+      final studio = _studio();
+      final book = _Computer('book', [
+        _account('default', on: 'book', used: 40),
+        _account('lab', on: 'book', number: 2, name: 'Lab', used: 12),
+      ]);
+      final window = _Window(tester, [studio, book]);
+      await window.openAgent(book, account: 'lab');
+      await window.show();
+      await window.openChip(on: 'book');
+      expect(
+        window.said('default', on: 'book').last,
+        '40% used · resets in 3h 0m',
+      );
+      expect(window.said('lab', on: 'book').first, '●');
+      expect(window.accountRows, 2);
+    });
+
+    testWidgets('someone else\'s pane lists no accounts', (tester) async {
+      final studio = _studio();
+      final grace = _Computer('book', [
+        _account('default', on: 'book', used: 40),
+      ], owner: 'Grace');
+      final window = _Window(tester, [studio, grace]);
+      await window.openAgent(grace);
+      await window.show();
+      await window.openChip(on: 'book');
+      expect(find.byKey(const ValueKey('model-section:APIs')), findsOneWidget);
+      expect(window.accountRows, 0);
+      expect(find.text('Subscriptions'), findsNothing);
+      expect(find.textContaining('remaining'), findsNothing);
+      expect(find.textContaining('used'), findsNothing);
+    });
+
+    testWidgets('a computer without accounts keeps the rows it had', (
+      tester,
+    ) async {
+      final studio = _studio()..refuses = 'UNSUPPORTED';
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      for (final opens in [window.openChip, window.openModels]) {
+        await opens();
+        expect(window.heading, ['Subscriptions']);
+        expect(window.accountRows, 0);
+        expect(find.text('27% remaining'), findsWidgets);
+        expect(find.text('84% remaining'), findsWidgets);
+        await window.close();
+      }
+    });
+
+    testWidgets('accounts that can\'t be read are not gone, nor signed out', (
+      tester,
+    ) async {
+      final studio = _studio()..refuses = 'TIMEOUT';
+      final window = _Window(tester, [studio]);
+      await window.openAgent(studio);
+      await window.show();
+      await window.openModels();
+      expect(find.text('27% remaining'), findsWidgets);
+      expect(find.textContaining('not found'), findsNothing);
+      expect(find.textContaining('Not signed in'), findsNothing);
+
+      // They come while the list is open.
+      studio.refuses = null;
+      await window.app.accounts.refresh('studio');
+      await window.settle();
+      expect(window.heading, ['New agents · Mac Studio']);
+      expect(window.accountRows, 3);
+      expect(find.textContaining('remaining'), findsNothing);
+    });
+  });
+}
