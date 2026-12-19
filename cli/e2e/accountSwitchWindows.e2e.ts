@@ -16,7 +16,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { TerminalBinaryKind } from '../src/lib/terminalBinary.js'
 import { runPowershellAsync } from '../src/lib/windows/powershell.js'
 import type { LocalClient } from './harness/client.js'
@@ -243,6 +243,9 @@ $file.Close()`, { HELD: transcript, READY: held, LET_GO: letGo }, 170_000)
     const ready = client.next((frame) => frame.type === 'terminal_ready' && frame.payload?.requestId === requestId, 30_000, 'terminal_ready')
     client.send('terminal_open', { requestId, protocolVersion: 3, agentId: other.id, cols: 100, rows: 30 })
     const streamId = (await ready).payload!.streamId as string
+    // As a window does: a stream whose window says nothing for 30 s is closed, and a switch under load takes longer.
+    const alive = setInterval(() => client.send('terminal_alive', { streamId }), 5_000)
+    onTestFinished(() => clearInterval(alive))
     const echoes: number[] = []
     let seq = 0
     const type = async (): Promise<void> => {
