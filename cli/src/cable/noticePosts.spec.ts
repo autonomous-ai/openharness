@@ -369,6 +369,20 @@ describe('NoticePosts: this computer\'s own rows (#5683)', () => {
     expect(nowhere.result).toEqual({ untaken: [S1], applied: false, lost: false })
   })
 
+  it('names each host that answers a post of rows it has no dial, as for a card (#5597)', async () => {
+    const t = setup([A, C, D])
+    t.postRows([rowCard(S1)])
+    t.to(A.machineId)[0].answer({ taken: [], limited: [], dial: false })
+    t.to(C.machineId)[0].answer(took(S1))
+    t.to(D.machineId)[0].fail(new Error('timed out'))
+    await flush()
+    expect(t.noDial).toEqual([A.machineId])
+    t.postRows([], true)
+    t.to(C.machineId)[1].answer({ taken: [], limited: [], dial: false })
+    await flush()
+    expect(t.noDial).toEqual([A.machineId, C.machineId])
+  })
+
   // A host may have applied a post whose answer never came, so its rows are closed there as a taken row is.
   it.each<[string, (ask: Ask) => void, boolean]>([
     ['timed out', (ask) => ask.fail(new Error('notice_post timed out')), true],
