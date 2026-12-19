@@ -68,7 +68,6 @@ cable/hosts/rex.spec.ts
 cable/hosts/scannedApp.spec.ts
 cable/hosts/vscodeTerminals.spec.ts
 cable/hosts/zellij.spec.ts
-cable/limitMenu.spec.ts
 cable/paneDelivery.spec.ts
 cliCommand.spec.ts
 cliSecretDelete.spec.ts
