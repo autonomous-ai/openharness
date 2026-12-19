@@ -16,13 +16,12 @@ import { createIdentities } from '../accounts/identity.js'
 import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest } from '../accounts/rules.js'
 import { isName } from '../accounts/shared.js'
-import { createAccountStore } from '../accounts/store.js'
+import { createAccountStore, launchEnv } from '../accounts/store.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import { openDaemon, whereFor } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
-import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { internalOnThrow } from './requestErrors.js'
 
 /** The requests the accounts service answers, declared in core/api.ts for the core to route. */
@@ -55,14 +54,16 @@ interface Seen { identity: Identity; windows: UsageWindow[] }
 /** [deps]: the real ones unless given. */
 export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): ServiceRequests {
   const {
-    now = Date.now, home = accountHome(), door = createCoreDoor(),
-    env = async () => ({ ...process.env, ...await warmLoginShellEnvironment() }),
+    now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv,
     identities = createIdentities({ readText: settingsThere, env }),
     rows = async () => core.agents.all(), connected = Promise.resolve(),
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
-  const store = createAccountStore(core.dataDir, { machineId: core.daemon.machineId(), now, home })
+  // Without the shell's own, the accounts still list, by what this process knows; whoever else asks for it says so.
+  const store = createAccountStore(core.dataDir, {
+    machineId: core.daemon.machineId(), now, home, env: () => env().catch(() => process.env),
+  })
   const folders = createFolders({ store, door, identities, dataDir: core.dataDir, env, home })
   const exchange = createExchange({ store, machines, linked, open, signedIn: async () => ENGINES.flatMap(signedIn), now })
   const seen = new Map<string, Seen>()

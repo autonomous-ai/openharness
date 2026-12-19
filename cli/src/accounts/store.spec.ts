@@ -45,6 +45,7 @@ const keyOf = (i: number) => i.toString(16).padStart(16, '0')
 
 let root = '', home = '', data = '', now = NOW
 let environment: NodeJS.ProcessEnv = {}
+const env = vi.fn(async () => environment)
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-')))
@@ -64,7 +65,7 @@ afterEach(() => {
 const folder = (name: string): string => { const path = join(home, name); mkdirSync(path, { recursive: true }); return path }
 const link = (engine: AccountEngine, path: string) => engine === 'claude' ? linkClaudeProfile(path, MACHINE) : linkCodexProfile(path)
 
-const opened = (machineId = MACHINE): AccountStore => createAccountStore(data, { machineId, now: () => now, home, environment })
+const opened = (machineId = MACHINE): AccountStore => createAccountStore(data, { machineId, now: () => now, home, env })
 /** The store as it starts, with [names] linked before: their folders, by name. */
 async function started(...names: string[]): Promise<AccountStore> {
   for (const name of names) link('claude', folder(name))
@@ -102,6 +103,15 @@ describe('the folders', () => {
       expect(store.inUse(engine)).toEqual(store.list(engine)[0])
     }
     expect(written()).toBeNull()
+  })
+
+  it('asks the shell for nothing while no folder is linked, and for where System default is once one is', async () => {
+    env.mockClear()
+    const store = await started()
+    expect(env).not.toHaveBeenCalled()
+    link('claude', folder('a'))
+    await store.look()
+    expect(env).toHaveBeenCalledTimes(1)
   })
 
   it('lists those linked before this release after it, in the order they were linked, each under its engine', async () => {
@@ -1066,7 +1076,7 @@ describe('the two files', () => {
 })
 
 describe("an account's folder, read from the files for its sign-in", () => {
-  const read = (account: string) => readAccountFolder(data, account, { home, environment })
+  const read = (account: string) => readAccountFolder(data, account, { home, env })
 
   it("is each added account's, with its engine, by the very text it was linked by", async () => {
     symlinkSync(folder('really'), join(home, 'a link'), 'junction')

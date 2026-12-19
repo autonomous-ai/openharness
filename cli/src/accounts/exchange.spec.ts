@@ -96,7 +96,7 @@ function computer(id: string, over: (self: Computer) => Partial<ExchangeDeps> = 
   const home = join(root, id, 'home'), data = join(root, id, 'data')
   mkdirSync(home, { recursive: true }); mkdirSync(data, { mode: 0o700 })
   const self = { id, signed: [], state: 'ready', skew: 0 } as unknown as Computer
-  self.store = createAccountStore(data, { machineId: id, now: () => now + self.skew, home, environment: {} })
+  self.store = createAccountStore(data, { machineId: id, now: () => now + self.skew, home, env: async () => ({}) })
   computers.set(id, self)
   pins.set(id, { machineId: id, pub: 'made-up', label: id, linkedAt: NOW })
   self.exchange = createExchange({ ...depsOf(self), ...over(self) })

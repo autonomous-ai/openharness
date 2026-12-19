@@ -18,6 +18,7 @@ import { ACCOUNT_MACHINES_MAX } from '../lib/accountDial.js'
 import { accountHome } from '../lib/accountHome.js'
 import { profileId, readLinkedPaths } from '../lib/claudeHomes.js'
 import { readLinkedCodexHomes } from '../lib/codexHomes.js'
+import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { AtomicWriteUnconfirmed, atomicWriteJsonAsync, jsonObject, probeState, requireState } from '../lib/secureState.js'
 import { answered } from './answered.js'
 import { newest } from './rules.js'
@@ -40,8 +41,11 @@ const ANY_TIME = Number.MAX_SAFE_INTEGER
 /** Where System default's folders are, and what names another. This computer's unless given. */
 export interface DefaultsDeps {
   home?: string
-  environment?: NodeJS.ProcessEnv
+  env?(): Promise<NodeJS.ProcessEnv>
 }
+
+/** What a session launches with. The shell may take 5 s to say its own, so no start waits for it. */
+export const launchEnv = async (): Promise<NodeJS.ProcessEnv> => ({ ...process.env, ...await warmLoginShellEnvironment() })
 
 export interface StoreDeps extends DefaultsDeps {
   machineId: string
@@ -161,7 +165,8 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
     if (adding !== undefined) paths.add(adding)
     const [harness, standards, linked] = await Promise.all([
       see(join(harnessRoot('data', deps.home ?? accountHome()), `${engine}-profiles`)),
-      Promise.all(defaultFolders(engine, deps).map(see)),
+      // With no folder linked there is none to tell from System default's, and no shell is started.
+      paths.size ? seeDefaults(engine, deps) : [],
       Promise.all([...paths].map(see)),
     ])
     const left = new Set(draft.folders.filter((folder) => folder.engine === engine && folder.home !== null))
@@ -356,7 +361,7 @@ export async function readAccountFolder(
   const folder = kept.find((each) => each.id === id)
   if (!folder || folder.home === null || folder.removed || !linkedFolders(folder.engine).has(folder.home)) return null
   const { engine, home, real } = folder
-  const [there, ...standards] = await Promise.all([home, ...defaultFolders(engine, deps)].map(see))
+  const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps)])
   return there?.real === real && !standards.some((each) => each?.real === real) ? { engine, home } : null
 }
 
@@ -418,8 +423,11 @@ export const linkedFolders = (engine: AccountEngine): Set<string> =>
 
 /** System default's own, which are no account's. Claude Code's login with no folder named also has a file in the home
  *  itself, which no launch takes as a folder. */
-export const defaultFolders = (engine: AccountEngine, { home = accountHome(), environment = process.env }: DefaultsDeps): string[] =>
-  engine === 'claude' ? [environment.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [environment.CODEX_HOME || join(home, '.codex')]
+export const defaultFolders = (engine: AccountEngine, home: string, env: NodeJS.ProcessEnv): string[] =>
+  engine === 'claude' ? [env.CLAUDE_CONFIG_DIR || join(home, '.claude'), home] : [env.CODEX_HOME || join(home, '.codex')]
+
+const seeDefaults = async (engine: AccountEngine, { home = accountHome(), env = launchEnv }: DefaultsDeps): Promise<(Seen | null)[]> =>
+  Promise.all(defaultFolders(engine, home, await env()).map(see))
 
 function isInside(folder: string, path: string): boolean {
   const rest = relative(folder, path)

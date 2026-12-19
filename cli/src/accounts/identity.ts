@@ -9,9 +9,8 @@ import { readCodexRateLimits, type CodexRateLimits } from '../lib/codexRateLimit
 import { CLAUDE_ENV, claudeStatus, codexSignedIn, type EngineStatusRun } from '../lib/engineAccount.js'
 import { launchCodexHome, launchHomeOf } from '../lib/engineHomes.js'
 import { errorKind } from '../lib/log.js'
-import { warmLoginShellEnvironment } from '../lib/loginShellEnv.js'
 import { accountKey } from '../lib/quotaReports.js'
-import { see } from './store.js'
+import { launchEnv, see } from './store.js'
 import type { Account, AccountEngine, Identity } from './types.js'
 
 export interface IdentityDeps {
@@ -42,8 +41,7 @@ class Unknown extends Error {
 }
 
 export function createIdentities({
-  readText, run, codex = readCodexRateLimits, now = Date.now,
-  env = async () => ({ ...process.env, ...await warmLoginShellEnvironment() }),
+  readText, run, codex = readCodexRateLimits, now = Date.now, env = launchEnv,
 }: IdentityDeps): { read(account: Account, fresh?: boolean): Promise<Identity> } {
   const folders = new Map<string, Folder>()
   /** The last ask of each engine, which the next one waits for: a fifth status command at once is refused

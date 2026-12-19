@@ -7,12 +7,11 @@
 import { readdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { harnessPath } from '../config/harnessHome.js'
-import { accountHome } from '../lib/accountHome.js'
 import { profileFor } from '../lib/claudeHomes.js'
 import { discoverCodexProfiles } from '../lib/codexProfileDiscovery.js'
 import { profileLabel } from '../lib/codexProfiles.js'
 import { answered } from './answered.js'
-import { defaultFolders, linkedFolders, see, type DefaultsDeps } from './store.js'
+import { defaultFolders, linkedFolders, see } from './store.js'
 import type { Account, AccountEngine } from './types.js'
 
 export interface Offered { path: string; label: string }
@@ -23,9 +22,9 @@ const ENTRIES_MAX = 512
 
 /** [added]: the engine's accounts. Neither one of theirs is offered, by whatever path, nor System default's folder. */
 export async function offeredFolders(
-  engine: AccountEngine, added: readonly Account[], { home = accountHome(), environment = process.env }: DefaultsDeps,
+  engine: AccountEngine, added: readonly Account[], { home, environment }: { home: string; environment: NodeJS.ProcessEnv },
 ): Promise<Offered[]> {
-  const taken = await Promise.all([...added.flatMap((account) => account.home ?? []), ...defaultFolders(engine, { home, environment })].map(see))
+  const taken = await Promise.all([...added.flatMap((account) => account.home ?? []), ...defaultFolders(engine, home, environment)].map(see))
   const reals = new Set(taken.flatMap((each) => each?.real ?? []))
   const named = engine === 'claude' ? await claudeFolders(home) : (await discoverCodexProfiles({ home, environment: defined(environment) })).paths
   const offered: Offered[] = []

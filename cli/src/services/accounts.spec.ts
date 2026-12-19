@@ -346,8 +346,8 @@ describe('its own parts', () => {
 
   it('that has settings no one can read is unknown, and no engine is asked', async () => {
     link('broken')
-    writeFileSync(join(home, 'broken', 'settings.json'), Buffer.from([0xff, 0xfe, 0x7b]))
-    real.shell = { CLAUDE_CONFIG_DIR: join(home, 'broken'), CODEX_HOME: join(home, 'codex') }
+    for (const name of ['broken', 'shell']) writeFileSync(join(folder(name), 'settings.json'), Buffer.from([0xff, 0xfe, 0x7b]))
+    real.shell = { CLAUDE_CONFIG_DIR: join(home, 'shell'), CODEX_HOME: join(home, 'codex') }
     real.status = 0
     mkdirSync(join(home, 'codex')); writeFileSync(join(home, 'codex', 'config.toml'), 'model_provider = "made-up"')
     const requests = startAccounts(fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => '' } }), { home })

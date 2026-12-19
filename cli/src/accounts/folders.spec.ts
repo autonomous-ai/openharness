@@ -91,7 +91,7 @@ function install(engine: AccountEngine, script: string): void {
   writeFileSync(join(root, 'bin', `${engine}.cmd`), shim.replace('node_modules\\@openai\\codex\\bin\\codex.js', `${engine}.js`))
 }
 
-const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHINE, now: Date.now, home, environment: {} })
+const newStore = (): AccountStore => createAccountStore(data, { machineId: MACHINE, now: Date.now, home, env: async () => ({}) })
 
 /** The core's answer to a link, by the code it links with. */
 async function link(engine: AccountEngine, path: string) {
@@ -101,7 +101,7 @@ async function link(engine: AccountEngine, path: string) {
 /** Ends the sign-ins into an account's folder, as the probe service does for the door. */
 async function endSignIn(id: string): Promise<void> {
   ended.push(id)
-  const account = await readAccountFolder(data, id, { home, environment: {} })
+  const account = await readAccountFolder(data, id, { home, env: async () => ({}) })
   if (!account) throw new Error('no such account')
   expect(await signIns.read({ account: id, cancel: true }, account)).toEqual({ ok: true, state: 'cancelled' })
 }
