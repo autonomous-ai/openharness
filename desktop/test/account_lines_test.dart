@@ -508,6 +508,7 @@ void main() {
 
     test('its buttons', () {
       expect(switchToLabel('Work'), 'Switch to Work');
+      expect(switchToLabel(null), 'Switch');
       expect(goBackLabel('Personal'), 'Go back to Personal');
       expect(goBackLabel(null), 'Go back');
       expect(

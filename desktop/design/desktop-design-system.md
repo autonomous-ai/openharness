@@ -1172,7 +1172,7 @@ Personal`. A Codex agent is offered no switch yet
 (`AccountEngine.switchesAgents`): its limit's line has `Wait` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`
 where Codex refused it: the way out of that one, not an offer. `Switch to Work`
-comes with the account's name, not before it. A tap dims the buttons until the
+comes once the account's name was read, not before. A tap dims the buttons until the
 agent's next frame, and one that was not taken says why in the line's place. An
 account is named as on the Accounts page, never by an email. On someone else's
 computer it says `Switched accounts` alone. The same limit is one row in Needs you

@@ -530,13 +530,15 @@ class AccountsController extends ChangeNotifier {
     if (agent == null || agent.isOver) return null;
     final _AgentAccount(:engine, :state) = agent;
     final to = _accountOf(machineId, engine, state.to);
+    final toName = _choiceName(machineId, engine, state.to, agent.to);
     return AccountChoice(
       machineId: machineId,
       agentId: agentId,
       engine: engine,
       state: state,
       from: _choiceName(machineId, engine, state.from, agent.from),
-      to: _choiceName(machineId, engine, state.to, agent.to),
+      to: toName,
+      isNaming: toName == null && agent.isOwed,
       codex: agent.codex,
       // An offer is its computer's: it takes no switch before it says so.
       signsIn:

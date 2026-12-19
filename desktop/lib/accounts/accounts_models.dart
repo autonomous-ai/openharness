@@ -149,6 +149,7 @@ class AccountChoice {
     required this.state,
     this.from,
     this.to,
+    this.isNaming = false,
     this.codex = false,
     this.signsIn = false,
     this.busy = false,
@@ -161,6 +162,9 @@ class AccountChoice {
 
   /// What the two accounts are called, or null for one that can't be named without an email.
   final String? from, to;
+
+  /// What [to] is called is still to be read.
+  final bool isNaming;
 
   /// Codex is signed in there with room, where no account of the agent's own engine is left.
   final bool codex;

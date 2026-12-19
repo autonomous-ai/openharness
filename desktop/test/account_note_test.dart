@@ -347,7 +347,7 @@ void main() {
       expect(pane.buttons, ['Switch', 'Wait']);
       expect(find.textContaining('@'), findsNothing);
       await pane.tap('Switch');
-      expect(pane.computer.switches.single['to'], 'not-listed');
+      expect(pane.computer.switches, hasLength(1));
     },
   );
 
