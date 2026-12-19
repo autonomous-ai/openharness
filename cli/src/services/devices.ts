@@ -374,6 +374,10 @@ const HERDR_SHELLS_MAX = 16
  *  (rule:present) and for whether a ring's clear was the person's (the ring counts), never to quiet a need (Ken,
  *  2026-12-15, #5489). */
 const PRESENT_MS = 120_000
+/** The longest a turn's start is taken to trail its failure (failedAhead). The core tells the failure as it reads it and
+ *  the recaps in the edge process that turn's start: a round trip between two processes of one computer, milliseconds but
+ *  under load, and another computer's two cards come by one ordered way. Longer, it would take the next turn's start. */
+const LATE_START_MS = 5_000
 /** The outside agents whose person's last prompt is kept: a bound on the ids hooks name, as a session a Harness agent
  *  holds is on no outside row and never goes as it leaves. */
 const PROMPTED_MAX = 64
@@ -2599,6 +2603,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     const starts = event.kind === 'processing' && !remoteTurns.has(event.agentId)
+    // Words that may not have arrived are no state of its agent's, and end no turn.
     if (!event.subagent && !event.undelivered) {
       // A turn told failed before its start, as this computer's (toCable): its late start, its first working card here, is no
       // next turn, and its working cards no work.
@@ -2612,8 +2617,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         remote.turnStarted(event.agentId)
         remoteStopOver(event.agentId)
       }
+      cableHost.harness.noteCard(event.agentId, event.kind)
     }
-    if (!event.subagent) cableHost.harness.noteCard(event.agentId, event.kind)
     if (starts) {
       remoteTurns.add(event.agentId)
       // Its queued question's place is kept through this start only when said again for it (farOpen).
@@ -2623,7 +2628,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       // Whose start it is only its own machine knows: the person's while its tile is on the window in front, as a Harness
       // agent's here (decided question 1).
       rung((rings) => rings.turnStarted(event.agentId, alreadyOnScreen(event.agentId)))
-    } else if (event.kind === 'done' || event.kind === 'error') remoteTurns.delete(event.agentId)
+    } else if (event.kind === 'done' || (event.kind === 'error' && !event.undelivered)) remoteTurns.delete(event.agentId)
     toDial({ ...event, subagent: event.subagent === true })
   }))
 
@@ -5158,7 +5163,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  failure as it reads it (core/turns/funnel.ts announceTurnAborted), and the recaps in the edge process tell that turn's
    *  start, its working cards and its end (services/recaps.ts), a round trip later: a turn whose start and failure the core
    *  read at once, as a Codex rollout written in one go, is told failed first. Its own start is then no next turn, and its
-   *  working cards no work. [at]: when the failure came (monotonic): within QUOTA_TURN_MS, as that round trip takes
+   *  working cards no work. [at]: when the failure came (monotonic): within LATE_START_MS, as that round trip takes
    *  milliseconds and the recaps may tell none of it. [heard]: its start came, and the next start is another turn's. */
   const startsBehind = new Map<string, { at: number; heard: boolean }>()
   /** That agent's turn failed: before its start was told, unless its last card was of a turn under way. */
@@ -5174,7 +5179,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const behindEnd = (agentId: string, kind: 'start' | 'working'): boolean => {
     const behind = startsBehind.get(agentId)
     if (!behind) return false
-    if (monotonic() - behind.at > QUOTA_TURN_MS || (kind === 'start' && behind.heard)) {
+    if (monotonic() - behind.at > LATE_START_MS || (kind === 'start' && behind.heard)) {
       startsBehind.delete(agentId)
       return false
     }
