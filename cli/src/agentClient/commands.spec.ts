@@ -1663,6 +1663,20 @@ describe('harness close: a harness that started harnesses (#5704)', () => {
       expect(await closeCommand(['Builder08'], late.h.deps)).toBe(EXIT.refused)
       expect(late.h.err).toEqual([`Builder08 started 2 harnesses here. Mac Studio did not answer: its harnesses close when it is back, unless you keep them there. ${ADD}`])
     }
+    // One is "it", wherever it runs; one beside a computer that did not answer may be more.
+    const ADD_ONE = 'Add --with-children to close it too, or --only to keep it.'
+    const studio = (count: number | null, more = {}) => ({ machineId: 'm2', name: 'Mac Studio', count, ...more })
+    const ones: [Record<string, unknown>, string][] = [
+      [{ here: 1, away: [], notAsked: [] }, `Builder08 started 1 harness here. ${ADD_ONE}`],
+      [{ here: 0, away: [studio(1)], notAsked: [] }, `Builder08 started 1 harness on Mac Studio. ${ADD_ONE}`],
+      [{ here: 1, away: [studio(0)], notAsked: [] }, `Builder08 started 1 harness here. ${ADD_ONE}`],
+      [{ ...LATE, here: 1 }, `Builder08 started 1 harness here. Mac Studio did not answer: its harnesses close when it is back, unless you keep them there. ${ADD}`],
+    ]
+    for (const [answer, line] of ones) {
+      const one = person({ children: answer, away: answer })
+      expect(await closeCommand(['Builder08'], one.h.deps)).toBe(EXIT.refused)
+      expect(one.h.err).toEqual([line])
+    }
     // --json is a program's: refused with its code, never a question.
     const json = person({ children: COUNTING, away: COUNTED }, { reply: 'a' })
     expect(await closeCommand(['Builder08', '--json'], json.h.deps)).toBe(EXIT.refused)
