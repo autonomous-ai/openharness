@@ -818,9 +818,7 @@ describe('other accounts\' harnesses as teammates', () => {
     new ConsentStore(join(stateDir, 'shared-tabs-consent.json')).grant(THEIRS, 'm1', 'lead', true)
     return stateDir
   }
-  let sends = 0
-  // A text of its own each time: the same again within SAME_SEND_MS is the same send (#5747).
-  const sent = (t: ReturnType<typeof setup>, to: string) => t.ask({ action: 'send', pane: '%1', to, text: `x ${++sends}` })
+  const sent = (t: ReturnType<typeof setup>, to: string) => t.ask({ action: 'send', pane: '%1', to, text: 'x' })
 
   it('another account\'s harness is <account>/<name>-<id4>', async () => {
     const t = setup({ stateDir: member([['u-bob', 'mb', 'b0b00001', 'api']]) })
@@ -2417,8 +2415,7 @@ describe('messages across accounts, through a shared tab\'s relay', () => {
       ['FILE_INCOMPLETE', 'Bob\'s computer did not take it: That message\'s file is not whole here yet. It is handed over again once it is.'],
     ]
     for (const [error, reason] of reasons) {
-      // A text of its own each time: the same again within SAME_SEND_MS is the same send (#5747).
-      const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: `x ${error}` })
+      const sending = t.ask({ action: 'send', pane: '%1', to: 'api', text: 'x' })
       await bob.answer('deliver', () => ({ error, detail: OUTSIDE }))
       expect(await sending, error).toMatchObject({ recipients: [{ name: 'bob/api-b0b0', state: 'queued', reason }] })
       expect(reason.match(/handed over again/g), error).toHaveLength(1)

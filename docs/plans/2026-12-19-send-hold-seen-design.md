@@ -20,9 +20,14 @@ core. The core already reports each refused attempt to the mailbox with its reas
 
 - In the target computer's mailbox (`messages/mailbox.ts`), where it records a refused attempt's reason code.
 - One line when a delivery's hold starts, and when its code changes, at most one line a minute per delivery, the
-  newest code winning. Never one line per retry.
-- One line when a held delivery ends: typed, taken by the hook, expired or stopped, with how long it was held.
+  newest code winning. Never one line per retry. A hold starts only at the core's refusal of a typed attempt: a
+  message parked behind a working agent's turn is normal traffic and logs nothing.
+- One line when a held delivery ends: typed, taken by the hook, read, expired or failed, with how long it was held.
+  The hold's start is kept with the delivery (`heldAt`, a time alone), so the length counts through a restart; after
+  one, the hold's next refusal logs one fresh `held` line.
 - The reason code and the engine only: no ids, names or text.
+- When the core cannot say whether a turn is closed, one line per failure streak, by the error's kind:
+  `[agent-messages] agent activity unavailable: <kind>`. The core is asked at most once a second per agent.
 
 ```
 [agent-messages] held · PANE_DIALOG · engine=claude
@@ -35,8 +40,10 @@ core. The core already reports each refused attempt to the mailbox with its reas
   it waits at most 3 s in all, ending at each recipient's first verdict (typed, or held with a reason, from the local
   mailbox or the target's status push), and answers with what it knows. Event-driven, no polling. `--fyi` does not
   wait.
-- The message is handed over before the wait: a send cut off or timed out during the wait has sent it, and a retry of
-  the same call must not send it twice.
+- The message is handed over before the wait. A repeat is sent as a new message: one someone means must go. The
+  CLI's own wait (30 s, as the core's for the service) stays above `send`'s worst (names 8 s, hand-over 10 s, wait
+  3 s), and a send it gives up on says `The daemon did not answer in time. The message may have been sent: run
+  harness send to see.`
 - The CLI's line is unchanged in form (`state · reason`); `--json` carries the code.
 - A new code, `PANE_NOT_READY`, for a pane that does not read as ready while the agent's turn is known to be closed:
   `queued · idle, but its pane isn't ready: arrives when it next runs`. When the turn is not known to be closed, the

@@ -49,6 +49,9 @@ export interface LocalDelivery {
   tries: number
   nextTryAt: number
   at: number
+  /** When the core first refused its typed attempt with a hold (mailbox.ts `held`): its hold-over log line counts from
+   *  here, through a restart (#5747). */
+  heldAt?: number
 }
 
 /** A message this machine sent, waiting to be handed to another machine. `sharedTabId`: the shared tab it goes through,

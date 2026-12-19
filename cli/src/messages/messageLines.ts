@@ -47,7 +47,7 @@ const CODE_OF = {
   reply_no_words: 'USAGE', reply_rate_limited: 'RATE_LIMITED', send_not_a_pane: 'NOT_A_HARNESS',
   send_unknown_pane: 'NOT_A_HARNESS', send_no_name: 'USAGE', send_no_text: 'USAGE', too_many_recipients: 'TOO_MANY_RECIPIENTS',
   messages_off_not_sent: 'MESSAGES_OFF', not_in_tab_not_sent: 'NOT_IN_TAB', too_old_not_sent: 'TOO_OLD', show_no_name: 'USAGE',
-  send_rate_limited: 'RATE_LIMITED', mailbox_full_here: 'MAILBOX_FULL', too_large_not_sent: 'TOO_LARGE',
+  send_rate_limited: 'RATE_LIMITED', send_unconfirmed: 'UNCONFIRMED', mailbox_full_here: 'MAILBOX_FULL', too_large_not_sent: 'TOO_LARGE',
   tab_rate_limited: 'RATE_LIMITED', file_budget: 'FILE_BUDGET', file_too_large: 'FILE_TOO_LARGE',
   invalid_file_not_sent: 'INVALID_FILE', shared_tabs_not_running: 'PEER_AWAY', no_shared_tab_with_id: 'NOT_SHARED',
   file_not_taken: 'INVALID_RESPONSE', file_damaged_twice: 'FILE_CORRUPT', not_file_progress: 'INVALID_RESPONSE',
@@ -259,6 +259,9 @@ Use --json for structured output.`,
   too_old_not_sent: 'Update Harness on {name}. Nothing was sent.',
   show_no_name: 'Name the harness to show.',
   send_rate_limited: 'This harness sent {count} messages in 10 minutes. Wait, or work on without its teammates for now.',
+  // command.ts: `send`'s own request not answered in time. The service hands the message over before it answers
+  // (service.ts `firstWords`), and `harness send` alone lists it with its state (#5747).
+  send_unconfirmed: 'The daemon did not answer in time. The message may have been sent: run harness send to see.',
   mailbox_full_here: 'Too many messages are waiting on this machine. Try again once some are delivered.',
   TOO_LARGE: 'This message is too large to send to another account\'s harness: shorten the message or send to fewer teammates.',
   too_large_not_sent: 'This message is too large to send to another account\'s harness: shorten the message or send to fewer teammates. Nothing was sent.',

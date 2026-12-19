@@ -18,7 +18,7 @@ import { codeOfKind, MESSAGE_LINES, type MessageLineKind } from './messageLines.
 import { LIMITS, MessageError } from './model.js'
 import { lineOf } from '../lib/knownLine.js'
 import { localSocketPath } from '../lib/localSocket.js'
-import { RefusedError, refusalOf, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
+import { NotSentError, RefusedError, refusalOf, type MessagesLine, type Rpc, type RpcTarget } from './rpc.js'
 import { writeExecutable } from '../testing/executableFixture.js'
 import { LARGE_INO, NEAR_INO, withIno } from '../testing/largeFileId.js'
 
@@ -34,6 +34,9 @@ vi.mock('node:fs', async (original) => {
 })
 
 const SEND_NEXT = 'Next: harness send  (alone: who is here, and any reply to you)'
+/** What `harness send` says when its daemon did not answer its message in time: the message goes before the answer, and
+ *  `harness send` alone lists it with its state (#5747). */
+const SEND_UNCONFIRMED = 'The daemon did not answer in time. The message may have been sent: run harness send to see.'
 
 let dir: string
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'send-')) })
@@ -203,6 +206,22 @@ describe('what harness send prints', () => {
     expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'FAILED', detail: 'plain' })
   })
 
+  it('says a message may have been sent when its daemon did not answer it in time, and nothing of the kind when nothing went (#5747)', async () => {
+    const out: string[] = [], err: string[] = []
+    const io = { out: (l: string) => out.push(l), err: (l: string) => err.push(l), pane: '%4', owner: () => ({ port: 19000, dataDir: '/d' }) }
+    // The request went and its answer did not come within SEND_TIMEOUT_MS (rpc.ts): it may be handed over already.
+    const late: Rpc = async () => { throw new MessageError('UNCONFIRMED') }
+    expect(await sendCommand(['api', 'hello'], { ...io, rpc: late })).toBe(1)
+    expect(err.at(-1)).toBe(SEND_UNCONFIRMED)
+    expect(await sendCommand(['api', 'hello', '--json'], { ...io, rpc: late })).toBe(1)
+    expect(JSON.parse(out.at(-1)!)).toEqual({ error: 'UNCONFIRMED', detail: SEND_UNCONFIRMED })
+    // `harness send` alone sends nothing; a line that never opened carried nothing.
+    expect(await sendCommand([], { ...io, rpc: late })).toBe(1)
+    expect(err.at(-1)).toBe(MESSAGE_LINES.UNCONFIRMED)
+    expect(await sendCommand(['api', 'hello'], { ...io, rpc: async () => { throw new NotSentError('UNCONFIRMED') } })).toBe(1)
+    expect(err.at(-1)).toBe(MESSAGE_LINES.UNCONFIRMED)
+  })
+
   // An agent reads --json's error: a code-shaped word a backend sent (a shared tab's refusal keeps any code that has a
   // code's shape) is still its words, so only a code Harness lists is passed on (#5366).
   it('says an unlisted code as FAILED in --json, and a listed one as it is', async () => {
@@ -234,7 +253,8 @@ describe('what harness send prints', () => {
     for (const kind of kinds) {
       const refusal = new MessageError(kind)
       expect(await sendCommand(['api', 'x', '--json'], { ...io, rpc: async () => { throw refusal } }), kind).toBe(1)
-      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: refusal.message })
+      // A request's own timeout is told by `harness send` in its own line (#5747).
+      expect(JSON.parse(out.at(-1)!), kind).toEqual({ error: codeOfKind(kind), detail: kind === 'UNCONFIRMED' ? SEND_UNCONFIRMED : refusal.message })
     }
   })
 
@@ -573,6 +593,17 @@ describe('a file sent with the message', () => {
     const cut = refusal(() => readSendFile(long, [temp]))
     expect(cut).toEqual({ code: 'FILE_UNREADABLE', message: `Harness could not read ${long.slice(0, 1023)}….` })
     expect(cut?.message).not.toContain(long.slice(0, 1024))
+  })
+
+  it('says the message may have been sent when its send, not a chunk, was not answered in time (#5747)', async () => {
+    const path = join(temp, 'build.zip')
+    writeFileSync(path, randomBytes(1000))
+    const late = (action: string) => (payload: Record<string, unknown>) => {
+      if (payload.action === action) throw new MessageError('UNCONFIRMED')
+      return service(payload)
+    }
+    expect((await send(['api', 'the build', '--file', path], late('send'))).err).toEqual([SEND_UNCONFIRMED])
+    expect((await send(['api', 'the build', '--file', path], late('file_chunk'))).err).toEqual([MESSAGE_LINES.UNCONFIRMED])
   })
 
   it('streams the file in 64 KiB chunks on one line, then sends the message naming its transfer, never a path', async () => {

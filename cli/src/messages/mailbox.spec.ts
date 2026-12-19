@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TERMINAL_LEASE_REFUSED } from '../lib/terminalTypes.js'
 import { PaneInbox } from './inbox.js'
-import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
+import { ATTEMPT_MS, deliveryKey, FINISHED_KEEP_MS, HOLD_LOG_MS, HOOKLESS_MS, Mailbox, MAX_BACKOFF_MS, PARK_MS, PARKED_MAX_MS, PUMP_MS, TURN_FRESH_MS, type MailboxAgent, type MailboxDeps } from './mailbox.js'
 import { deliveryLine, LIMITS, NOTICE_TEXT, paneNotice, type DeliveryStatus, type Message, type Why } from './model.js'
 import { MessageStore, type LocalDelivery } from './store.js'
 import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
@@ -808,15 +808,72 @@ describe('a held delivery is logged on the computer it waits on (#5747)', () => 
     expect(over(lines)).toEqual([`[agent-messages] hold over · expired · after ${LIMITS.expiry / 3600_000} h`])
   })
 
-  it('logs one line as a held delivery is stopped', () => {
+  it('logs one line as a held delivery fails, whatever failed it', () => {
+    // Refused by its tab, typed with its Enter held back, or its message no longer kept: failed, never "stopped".
     const { t, lines } = logged()
-    const delivery = t.accept()
-    refuse(t, delivery, 'team_waiting_user')
+    const refused = t.accept()
+    refuse(t, refused, 'team_waiting_user')
     t.tick(5 * 60_000)
     t.refuse('Agent Messages were turned off on its computer')
     t.mailbox.pump()
-    expect(delivery.state).toBe('failed')
-    expect(over(lines)).toEqual(['[agent-messages] hold over · stopped · after 5 min'])
+    expect(refused.state).toBe('failed')
+    t.refuse(null)
+    const withheld = t.accept(message('m0000002'))
+    refuse(t, withheld, 'team_waiting_draft')
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    t.event(withheld.attempt!.id, 'rejected', 'enter_withheld')
+    const forgotten = t.accept(message('m0000003'))
+    refuse(t, forgotten, 'team_waiting_draft')
+    t.store.state.history = t.store.state.history.filter((e) => e.message.id !== 'm0000003')
+    t.tick(MAX_BACKOFF_MS)
+    t.mailbox.pump()
+    expect([withheld.state, forgotten.state]).toEqual(['failed', 'failed'])
+    expect(over(lines)).toEqual(['[agent-messages] hold over · failed · after 5 min', '[agent-messages] hold over · failed · after 30 s',
+      '[agent-messages] hold over · failed · after 30 s'])
+  })
+
+  it('counts a hold\'s length from its first refusal through a restart, and starts its log again with one line', () => {
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    refuse(t, delivery, 'team_waiting_draft')
+    t.tick(11 * 3600_000)
+    t.store.saveNow()
+    // The edge host restarts: another mailbox on the same store, which knows of no hold but the delivery's own.
+    const after: string[] = []
+    const store = new MessageStore(join(root, 'state'))
+    const restarted = new Mailbox({ store, inbox: t.inbox, agent: () => ({ pane: '%3', session: 's1', available: true, engine: 'claude' }),
+      deliver: () => {}, refused: () => null, ready: () => true, text: () => '', changed: () => {}, now: t.now, log: (line) => { after.push(line) } })
+    restarted.start()
+    const [again] = store.state.local
+    t.tick(Math.max(0, again.nextTryAt - t.now()))
+    restarted.pump()
+    restarted.observe({ deliveryId: again.attempt!.id, sessionId: 'api', state: 'rejected', reason: 'team_waiting_draft' })
+    t.tick(42 * 60_000)
+    restarted.pump()
+    restarted.observe({ deliveryId: again.attempt!.id, sessionId: 'api', state: 'started' })
+    expect(lines).toEqual([HELD_DRAFT])
+    expect(after).toEqual([HELD_DRAFT, '[agent-messages] hold over · typed · after 11 h 42 min'])
+    restarted.stop()
+  })
+
+  it('logs nothing for a message parked behind a working agent\'s turn, however long it waits', () => {
+    // Normal traffic to a busy agent: the mailbox's own watch, never a hold of the core's.
+    const { t, lines } = logged()
+    const delivery = t.accept()
+    t.event(delivery.attempt!.id, 'queued')
+    t.tick(PARK_MS)
+    t.mailbox.pump()
+    expect(t.statuses.at(-1)).toMatchObject({ code: 'AGENT_WORKING' })
+    t.tick(HOOKLESS_MS)
+    t.mailbox.pump()
+    expect(t.statuses.at(-1)).toMatchObject({ code: 'NO_TOOL_CALL' })
+    // Its turn ends: the core asks to write it, is told no (the mailbox took it back), and the next attempt types it.
+    t.event(delivery.attempt!.id, 'rejected', 'team_waiting_control')
+    t.mailbox.pump()
+    t.event(delivery.attempt!.id, 'started')
+    expect(delivery.state).toBe('delivered')
+    expect(lines).toEqual([])
   })
 
   it('logs one line as the agent reads a held delivery itself (`harness send` alone)', () => {
@@ -867,5 +924,46 @@ describe('a held delivery is logged on the computer it waits on (#5747)', () => 
     const told = t.statuses.length
     await settled()
     expect(t.statuses).toHaveLength(told)
+  })
+
+  it('logs once that the core cannot say whether a turn is closed, until it says again', async () => {
+    let failing: Error | null = Object.assign(new Error('core away at /Users/someone'), { code: 'ECONNRESET' })
+    const { t, lines } = logged({ turnClosed: async () => { if (failing) throw failing; return true } })
+    const down = () => lines.filter((line) => line.startsWith('[agent-messages] agent activity unavailable'))
+    const deliveries = [t.accept(), t.accept(message('m0000002')), t.accept(message('m0000003'))]
+    // Every delivery refused, again and again: one line for the whole streak, by the error's kind alone.
+    for (let round = 0; round < 3; round++) {
+      for (const delivery of deliveries) refuse(t, delivery, 'team_waiting_idle')
+      await settled()
+      t.tick(TURN_FRESH_MS)
+    }
+    expect(down()).toEqual(['[agent-messages] agent activity unavailable: ECONNRESET'])
+    expect(t.statuses.at(-1)).toMatchObject({ code: 'AGENT_WORKING' })
+    // Answered again, then failing again: a new streak, a new line.
+    failing = null
+    refuse(t, deliveries[0], 'team_waiting_idle')
+    await settled()
+    expect(t.statuses.at(-1)).toMatchObject({ code: 'PANE_NOT_READY' })
+    t.tick(TURN_FRESH_MS)
+    failing = new TypeError('gone')
+    refuse(t, deliveries[1], 'team_waiting_idle')
+    await settled()
+    expect(down()).toEqual(['[agent-messages] agent activity unavailable: ECONNRESET', '[agent-messages] agent activity unavailable: TypeError'])
+    expect(lines.join('\n')).not.toContain('someone')
+  })
+
+  it('asks the core about an agent\'s turn once however many of its deliveries are refused at once', async () => {
+    const turnClosed = vi.fn(async () => true)
+    const { t } = logged({ turnClosed })
+    const deliveries = Array.from({ length: 20 }, (_, i) => t.accept(message(`m${String(i).padStart(7, '0')}`)))
+    for (const delivery of deliveries) t.event(delivery.attempt!.id, 'rejected', 'team_waiting_idle')
+    await settled()
+    expect(turnClosed).toHaveBeenCalledOnce()
+    expect(t.statuses.filter((s) => s.code === 'PANE_NOT_READY')).toHaveLength(20)
+    // Its word is taken as read for TURN_FRESH_MS, then asked again.
+    t.tick(TURN_FRESH_MS)
+    refuse(t, deliveries[0], 'team_waiting_idle')
+    await settled()
+    expect(turnClosed).toHaveBeenCalledTimes(2)
   })
 })

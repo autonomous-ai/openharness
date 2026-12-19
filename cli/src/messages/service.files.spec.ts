@@ -246,8 +246,7 @@ describe('a file sent with a message', () => {
     const first = await sendFile(t, '%1', remote.map((r) => r.agentId).join(','), big)
     expect(first.recipients).toHaveLength(8)
     expect(logged).toContain(`[agent-files] spooled · ${LIMITS.fileBytes} bytes · 8 machines`)
-    // A text of its own each time: the same file and text again within SAME_SEND_MS is the same send (#5747).
-    for (let i = 0; i < 3; i++) expect((await sendFile(t, '%1', 'r2', big, `the build ${i}`)).recipients).toMatchObject([{ name: 'r2-r2', state: 'queued' }])
+    for (let i = 0; i < 3; i++) expect((await sendFile(t, '%1', 'r2', big)).recipients).toMatchObject([{ name: 'r2-r2', state: 'queued' }])
     // Two at once both fit when they begin; only one fits when they are sent: the budget is looked at again.
     const a = await t.begin('%1', 'r2', big), b = await t.begin('%1', 'r2', big)
     expect(await t.chunks('%1', a.transfer, big)).toEqual({ ok: true })
@@ -272,24 +271,11 @@ describe('a file sent with a message', () => {
     // small files this computer let go were refused there FILE_BUDGET, each its own failed delivery.
     const t = setup([{ machineId: 'm2', agentId: 'r2' }])
     const queued = [{ name: 'r2-r2', state: 'queued' }]
-    // A text of its own each time: the same file and text again within SAME_SEND_MS is the same send (#5747).
-    for (let i = 0; i < 4; i++) expect((await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes), `the build ${i}`))).toMatchObject({ recipients: queued })
+    for (let i = 0; i < 4; i++) expect((await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes)))).toMatchObject({ recipients: queued })
     // 100 MB but two chunks: two small files take them, and a third fits no more.
     expect(await sendFile(t, '%1', 'r2', Buffer.alloc(LIMITS.fileBytes - 2 * CHUNK_BYTES))).toMatchObject({ recipients: queued })
     for (let i = 0; i < 2; i++) expect(await sendFile(t, '%1', 'r2', randomBytes(10))).toMatchObject({ recipients: queued })
     expect(await t.begin('%1', 'r2', randomBytes(10))).toMatchObject({ error: 'FILE_BUDGET' })
-  })
-
-  it('sends a file once when its send is run again, cut off as it waited: the second copy is dropped (#5747)', async () => {
-    const t = setup([{ machineId: 'm2', agentId: 'r2' }])
-    const bytes = randomBytes(1000)
-    const first = await sendFile(t, '%1', 'r2', bytes)
-    const again = await sendFile(t, '%1', 'r2', bytes)
-    expect(again.id).toBe(first.id)
-    expect(t.outgoing()).toHaveLength(1)
-    // Another file with the same text is a message of its own.
-    expect((await sendFile(t, '%1', 'r2', randomBytes(1000))).id).not.toBe(first.id)
-    expect(t.outgoing()).toHaveLength(2)
   })
 
   it('refuses a file once the spool holds 500 MB of files on their way, open ones included', async () => {

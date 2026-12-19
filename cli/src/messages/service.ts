@@ -250,9 +250,6 @@ export const TASKS_WAIT_MS = 4_000
  *  why it waits. A plain message waited 10-12 hours for an idle target on one reporter's computer while its sender read
  *  only `queued` (#5747). Well inside the command's own wait for its answer (command.ts SEND_TIMEOUT_MS, 30 s). */
 export const SEND_ANSWER_MS = 3_000
-/** How long a send the same as one its harness made is that send run again: past the command's own wait for its answer
- *  (command.ts SEND_TIMEOUT_MS, 30 s), and the time to run it again (#5747). */
-export const SAME_SEND_MS = 60_000
 
 /** How long the windows' `shared_tabs_changed` waits for more of the same change. */
 export const SHARES_COALESCE_MS = 250
@@ -739,7 +736,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
   }
 
   function tellWindows(id: string): void {
-    for (const heard of [...answerWaits.get(id) ?? []]) heard()
+    answerWaits.get(id)?.()
     const entry = store.entry(id)
     if (!entry) return
     const tabIds = store.tabsOf(entry)
@@ -1566,10 +1563,7 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
       : spool.seal(typeof payload.transfer === 'string' ? payload.transfer : '', paneHarness(payload).agentId, id)
     if (file) sealing.add(id)
     try {
-      const answer = await sendMessage(id, payload, text, file)
-      // Run again, the send answers the message it made the first time (`sameSend`): this run's copy of the file goes.
-      if (file && answer.id !== id) spool.drop(id)
-      return answer
+      return await sendMessage(id, payload, text, file)
     } catch (error) {
       if (file) spool.drop(id)
       throw error
@@ -1582,8 +1576,6 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
    *  this machine's recipients and handed to the others' machines. */
   async function sendMessage(id: string, payload: Record<string, unknown>, text: string, file?: FileHeader): Promise<Record<string, unknown>> {
     const { session, me, myName, recipients, tab } = await address(payload, text)
-    const same = sameSend(me, recipients, tab.id, text, payload.fyi === true, file)
-    if (same) return answerSend(same, tab.name)
     const times = (sent.get(session.agentId) ?? []).filter((t) => now() - t < LIMITS.window)
     if (times.length >= LIMITS.perSender) {
       core.clients.windows({ type: 'messages_changed', payload: { limited: { machineId: self(), agentId: session.agentId } } })
@@ -1655,29 +1647,24 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     saveQuietly()
     await handOver(id)
     tellWindows(id)
-    return answerSend(message, tab.name)
-  }
-
-  /** What `send` answers: each recipient's state and why, once each has said its first word (`firstWords`), news at once,
-   *  as it has its reason. */
-  async function answerSend(message: Message, tabName: string): Promise<Record<string, unknown>> {
-    if (!message.fyi) await firstWords(message.id)
-    const statuses = store.entry(message.id)?.statuses ?? []
+    // Each recipient's state and why, once each has said its first word (`firstWords`); news at once, as it has its reason.
+    if (!message.fyi) await firstWords(id)
+    const statuses = store.entry(id)?.statuses ?? []
     return {
-      id: message.id, tab: tabName,
-      recipients: message.to.map((r) => {
+      id, tab: tab.name,
+      recipients: recipients.map((r) => {
         const status = statuses.find((s) => s.machineId === r.machineId && s.agentId === r.agentId)
         const reason = shownReason(status)
         return { name: r.name, state: status?.state ?? 'queued', ...(status?.via ? { via: status.via } : {}), ...(reason ? { reason } : {}),
           ...(status?.code ? { code: status.code } : {}) }
       }),
-      ...(message.text.length > LONG_TEXT ? { advice: longAdvice(message.text.length) } : {}),
+      ...(text.length > LONG_TEXT ? { advice: longAdvice(text.length) } : {}),
     }
   }
 
   /** The sends waiting for their recipients' first words, by message id (`firstWords`): each heard as its message's
-   *  statuses change (`tellWindows`). At most one a send under way, each for answerWaitMs at most. */
-  const answerWaits = new Map<string, Set<() => void>>()
+   *  statuses change (`tellWindows`). One a send under way, each for answerWaitMs at most. */
+  const answerWaits = new Map<string, () => void>()
 
   /**
    * Waits until each recipient of a message just handed over has said its first word, or answerWaitMs in all (#5747):
@@ -1694,40 +1681,15 @@ export function startAgentMessages(core: CoreApi, options: MessagesOptions = {})
     }
     if (answerWaitMs <= 0 || told()) return Promise.resolve()
     return new Promise((done) => {
-      const hearing = answerWaits.get(id) ?? new Set()
       const end = (): void => {
         clearTimeout(timer)
-        hearing.delete(heard)
-        if (!hearing.size) answerWaits.delete(id)
+        answerWaits.delete(id)
         done()
       }
-      const heard = (): void => { if (told()) end() }
       const timer = setTimeout(end, answerWaitMs)
       timer.unref?.()
-      hearing.add(heard)
-      answerWaits.set(id, hearing)
+      answerWaits.set(id, () => { if (told()) end() })
     })
-  }
-
-  /**
-   * The message this send made already, or undefined (#5747). `send` answers once each recipient's first word is in, its
-   * message handed over before: a command cut off or timed out as it waited has sent it, and run again would send it
-   * twice. The same harness, tab, recipients, text, file and news mark within SAME_SEND_MS is that send again, unless the
-   * message failed for one of its recipients: then it is sent anew.
-   */
-  function sameSend(me: Member, recipients: readonly Member[], tabId: string, text: string, fyi: boolean, file?: FileHeader): Message | undefined {
-    if (!(sent.get(me.agentId) ?? []).some((t) => now() - t < SAME_SEND_MS)) return undefined
-    const wanted = new Set(recipients.map(key))
-    // Newest first: this harness's own messages are recorded as it sends them, by this computer's clock.
-    for (let i = store.state.history.length - 1; i >= 0; i--) {
-      const { message, statuses } = store.state.history[i]
-      if (message.from.machineId !== me.machineId || message.from.agentId !== me.agentId) continue
-      if (now() - message.at >= SAME_SEND_MS) return undefined
-      if (message.keys || message.tabId !== tabId || message.text !== text || !!message.fyi !== fyi || message.file?.sha256 !== file?.sha256
-        || message.to.length !== wanted.size || !message.to.every((r) => wanted.has(key(r)))) continue
-      return statuses.some((s) => s.state === 'failed') ? undefined : message
-    }
-    return undefined
   }
 
   /** Refuses a file over its harness's budget in the message's tab (call 7), saying when it fits: at `file_begin`, and

@@ -6,11 +6,12 @@ import type { Asker, BackendNotice, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
 import { HOUR_MS, HourlyCounts } from '../lib/hourlyCounts.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { SEND_TIMEOUT_MS } from './command.js'
 import { PaneInbox } from './inbox.js'
-import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS } from './mailbox.js'
+import { deliveryKey, HOOKLESS_MS, MAX_BACKOFF_MS, PUMP_MS, TURN_FRESH_MS } from './mailbox.js'
 import { deliveryLine, header, LIMITS, LONG_TEXT, longAdvice, MessageError, parseMessage, RULES, type Message } from './model.js'
 import { RefusedError, type Rpc } from './rpc.js'
-import { HELD_OUTSIDE_MS, SAME_SEND_MS, SEND_ANSWER_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
+import { HELD_OUTSIDE_MS, SEND_ANSWER_MS, SETTING_FRESH_MS, startAgentMessages, SWEEP_AFTER_MS, TICK_MS, WHO_MS } from './service.js'
 import { REMOTE_SAFETY_MS, REMOTE_STATUS_MS } from './statusAsks.js'
 import { MessageStore } from './store.js'
 import { PUSH_BATCH_MS, PUSH_LIMIT, PUSH_MAX, PUSH_REFUSED_MS } from './statusPush.js'
@@ -2440,10 +2441,8 @@ describe('a reason this computer writes on a status it sends back, by its code (
   const told = async (t: ReturnType<typeof setup>, id: string): Promise<Record<string, unknown>> =>
     ((await t.ask({ action: 'status', ids: [id] }, OWNER_LAPTOP)).statuses as Array<Record<string, unknown>>)[0]
   /** [status] as a sender hears it: m2 pushes it for m1's own message to its phone, and m1 shows what it shows. */
-  let pings = 0
   const heard = async (t: ReturnType<typeof setup>, status: Record<string, unknown>): Promise<Said> => {
-    // A message of its own each time: the same text again within SAME_SEND_MS is the same send (#5747).
-    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: `ping ${++pings}` }) as { id: string }
+    const { id } = await t.ask({ action: 'send', pane: '%1', to: 'phone', text: 'ping' }) as { id: string }
     expect(await t.ask({ action: 'status_changed', statuses: [{ ...status, messageId: id, agentId: 'phone' }] }, OWNER_LAPTOP)).toEqual({ ok: true })
     const [shown] = ((await t.ask({ action: 'history' })).messages as Array<{ id: string; statuses: Array<Record<string, unknown>> }>).find((m) => m.id === id)!.statuses
     return { state: shown.state, reason: shown.reason, code: shown.code }
@@ -2575,11 +2574,6 @@ describe('the sender is told why its message waits (#5747)', () => {
   }
   const send = (t: ReturnType<typeof setup>, to: string, text = 'Is the cleanup fix in?', more: Record<string, unknown> = {}) =>
     t.ask({ action: 'send', pane: '%1', to, text, ...more })
-  /** [pending]'s answer, its wait run out. */
-  async function late<T>(pending: Promise<T>): Promise<T> {
-    await vi.advanceTimersByTimeAsync(SEND_ANSWER_MS)
-    return pending
-  }
 
   it('answers with a local recipient\'s hold and its code as soon as the core refuses its first typed attempt', async () => {
     const t = waiting()
@@ -2608,7 +2602,9 @@ describe('the sender is told why its message waits (#5747)', () => {
     await vi.waitFor(() => expect(attempt('Is the cleanup fix in?')).toBeDefined())
     t.deliveryEvent({ deliveryId: attempt('Is the cleanup fix in?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
     expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: "idle, but its pane isn't ready: arrives when it next runs", code: 'PANE_NOT_READY' }])
+    // The core's word on its turn is taken as read for TURN_FRESH_MS (mailbox.ts).
     activity.api = 'unknown'
+    t.tick(TURN_FRESH_MS)
     const working = send(t, 'api', 'and now?')
     await vi.waitFor(() => expect(attempt('and now?')).toBeDefined())
     t.deliveryEvent({ deliveryId: attempt('and now?')!, sessionId: 'api', state: 'rejected', reason: 'team_waiting_idle' })
@@ -2638,33 +2634,35 @@ describe('the sender is told why its message waits (#5747)', () => {
     expect((await pending).recipients).toEqual([{ name: 'phone-phon', state: 'queued', reason: 'a dialog is open in its pane', code: 'PANE_DIALOG' }])
   })
 
+  // The message is handed over before the wait, and `harness send` gives up at SEND_TIMEOUT_MS: an answer after it reads as
+  // a send that may have failed. Its worst: every name asked of its computer for its whole bound, the hand-over to another
+  // computer for its whole bound, then a recipient that never says a word.
+  it('answers within the command\'s own wait at its worst: names and hand-over each taking their whole bound, a recipient silent', async () => {
+    const bounds: Record<string, number> = {}
+    const rpc: Rpc = (_target, payload, timeoutMs = 0) => new Promise((answered, failed) => {
+      bounds[String(payload.action)] = Math.max(bounds[String(payload.action)] ?? 0, timeoutMs)
+      // Its names answered as their bound ends; anything else never answered.
+      if (payload.action === 'who') setTimeout(() => answered({ agents: [{ agentId: 'phone', name: 'phone', engine: 'claude' }] }), timeoutMs)
+      else setTimeout(() => failed(new MessageError('UNCONFIRMED')), timeoutMs)
+    })
+    const t = waiting({ rpc })
+    const started = Date.now()
+    let took = -1
+    const pending = send(t, 'api,phone').then((answer) => { took = Date.now() - started; return answer })
+    await vi.advanceTimersByTimeAsync(SEND_TIMEOUT_MS)
+    expect((await pending).recipients).toMatchObject([{ name: 'api-api', state: 'queued' }, { name: 'phone-phon', state: 'queued' }])
+    const worst = bounds.who + bounds.deliver + SEND_ANSWER_MS
+    expect([bounds.who, bounds.deliver, worst]).toEqual([8_000, 10_000, 21_000])
+    expect(took).toBe(worst)
+    // 9 s to spare. Not counted here: the tab list read before it when it is over 2 s old, which the gateway bounds at
+    // 20 s (lib/controlPlane.ts PROXY_BACKEND_TIMEOUT_MS) and which, at its worst too, takes a send past the command's wait.
+    expect(worst).toBeLessThan(SEND_TIMEOUT_MS)
+  })
+
   it('answers news at once: it has its reason', async () => {
     const t = waiting()
     const pending = send(t, 'api,phone', 'quiet window', { fyi: true })
     expect(await answered(pending)).toBe(true)
     expect((await pending).recipients).toEqual([{ name: 'api-api', state: 'queued', reason: deliveryLine('NEWS_WAITS'), code: 'NEWS_WAITS' }, { name: 'phone-phon', state: 'queued' }])
-  })
-
-  it('sends a message once when its send is tried again, cut off while it waited, and anew once that one failed or is old', async () => {
-    const t = waiting()
-    const first = send(t, 'api,phone')
-    await vi.waitFor(() => expect(t.delivered).toHaveLength(1))
-    // The sender's command was cut off as it waited, and is run again: the same message, sent once.
-    const again = send(t, 'api,phone')
-    await vi.advanceTimersByTimeAsync(SEND_ANSWER_MS)
-    const [one, two] = await Promise.all([first, again])
-    expect(two.id).toBe(one.id)
-    expect(t.delivered).toHaveLength(1)
-    expect(t.rpcCalls.filter(([, p]) => p.action === 'deliver')).toHaveLength(1)
-    expect(((await t.ask({ action: 'history', tabId: 'app' })).messages as unknown[])).toHaveLength(1)
-    // Another text, another fyi, or other recipients: another message.
-    const others = [await late(send(t, 'api,phone', 'Is the cleanup fix in? Now?')), await late(send(t, 'api'))]
-    expect(new Set([one.id, ...others.map((o) => o.id)]).size).toBe(3)
-    // One that failed for a recipient is sent anew.
-    t.deliveryEvent({ deliveryId: t.delivered[0][2], sessionId: 'api', state: 'rejected', reason: 'enter_withheld' })
-    expect((await late(send(t, 'api,phone'))).id).not.toBe(one.id)
-    // And one sent SAME_SEND_MS ago or more is a message of its own.
-    t.tick(SAME_SEND_MS)
-    expect((await late(send(t, 'api'))).id).not.toBe(others[1].id)
   })
 })
