@@ -771,7 +771,8 @@ describe('a watch that ends', () => {
     watches[1].tell()
     await quiet()
     expect(stops).toHaveLength(2)
-    // It was found there, so its next end is the first one again.
+    // It stood for a minute, so its next end is the first one again.
+    await passed(MINUTE)
     watches[1].fail('EPERM')
     await passed(wait(1))
     expect([open(watches), lines]).toEqual([[path], Array(2).fill('transcript watch ended · EPERM')])
@@ -788,6 +789,59 @@ describe('a watch that ends', () => {
     await quiet()
     await sixTimes()
     expect(lines).toEqual(['transcript watch ended · EPERM'])
+  })
+
+  /** Each watch tells [event] ms after its start, and ends by an error [end] ms after it. */
+  const endsAfter = (event: number, end: number): void => {
+    const start = vi.mocked(watch).getMockImplementation()!
+    vi.mocked(watch).mockImplementation(((...args: Parameters<typeof watch>) => {
+      const its = start(...args), each = watches.at(-1)!
+      setTimeout(() => { if (each.open) each.tell() }, event)
+      setTimeout(() => { if (each.open) each.fail('EPERM') }, end)
+      return its
+    }) as typeof watch)
+  }
+  /** Every timer goes off, one after another, for an hour at most. */
+  const anHour = async (): Promise<void> => {
+    const from = Date.now()
+    for (await looked(); vi.getTimerCount() && Date.now() - from < HOUR; await looked()) await vi.advanceTimersToNextTimerAsync()
+  }
+
+  it('each time, after an event that finds it standing: six times as well, said once', async () => {
+    endsAfter(1, 500)
+    follow.row(row())
+    await anHour()
+    expect([starts(), vi.getTimerCount(), lines]).toEqual([7, 0, ['transcript watch ended · EPERM']])
+  })
+
+  /** It ended six times as it was started, and the sixth try's stands. */
+  const sixthStands = async (): Promise<void> => {
+    follow.row(row())
+    await quiet()
+    for (let nth = 1; nth <= 6; nth++) {
+      watches.at(-1)!.fail('EPERM')
+      await passed(wait(nth))
+    }
+  }
+
+  it('once it has stood for a minute, though no look came since: it has its six again, and is said again', async () => {
+    await sixthStands()
+    expect([open(watches), vi.getTimerCount(), lines.length]).toEqual([[path], 0, 1])
+    await passed(MINUTE)
+    watches.at(-1)!.fail('EPERM')
+    await passed(wait(1))
+    expect([open(watches), vi.getTimerCount(), lines.length]).toEqual([[path], 0, 2])
+  })
+
+  it('and a look that fails once it has stood so long is made again, though its tries were spent as it was started', async () => {
+    await sixthStands()
+    await passed(MINUTE)
+    failing()
+    appendFileSync(path, REFUSED)
+    watches.at(-1)!.tell()
+    await quiet()
+    await passed(wait(1))
+    expect([stops.length, vi.getTimerCount()]).toEqual([1, 0])
   })
 
   it('before it starts, with no more to be had: the same', async () => {
