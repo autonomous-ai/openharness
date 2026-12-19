@@ -337,6 +337,18 @@ describe('gradeCloseBetween', () => {
     expect(await of({ kind: 'answer', calls, seed: null })).toEqual({ ...alone, close_right: 1, close_wrong: 0, close_errors: 0 })
     expect(await of({ cut: true })).toEqual({ ...await of(), close_cut: 1 })
   })
+
+  // Only its words tell the answered ask rung again from a new need. A row's explanation stays on the Mac that ran it.
+  it('a run keeps the line of each card its last turn left open, beside the count', async () => {
+    const left = { ...shown(B, 2), line: 'Pick the units for the chart?' }
+    const of = (calls: Ring[], between = true) => gradeRun(need, run('Set WEATHER_API_KEY.'), [shown(A)], fakeJudge(), null, null, { kind: 'answer', calls, seed: null, ...(between && { between }) })
+    const one = await of([shown(A), done(2, [A]), left])
+    expect(one.grade.close_left).toBe(1)
+    expect(one.explanation.close_left).toBe('Pick the units for the chart?')
+    expect((await of([shown(A), done(2, [A]), left, { ...left, id: 'c', line: 'Send the key?' }])).explanation.close_left).toBe('Pick the units for the chart?\nSend the key?')
+    expect((await of([shown(A), done(2, [A]), left, done(2, [B])])).explanation).not.toHaveProperty('close_left')
+    expect((await of([shown(A), done(2, [A]), left], false)).explanation).not.toHaveProperty('close_left')
+  })
 })
 
 describe('gradeRun', () => {

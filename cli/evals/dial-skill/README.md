@@ -1885,7 +1885,7 @@ count: the product drops a proceeding card at the person's next prompt, and the 
 | field | value |
 | --- | --- |
 | `close_right` | on the `close-*` kinds: 1 when every card rung before the last prompt is closed at the end and, on `close-one-of-two`, the seeded card is open |
-| `close_left` | on the `close-*` kinds, when there is one: the cards the last turn rang and left open. It may be the answered ask rung again, or a new one: the calls do not tell, so it stands beside `close_right` and someone reads those runs before a text ships |
+| `close_left` | on the `close-*` kinds, when there is one: the cards the last turn rang and left open. It may be the answered ask rung again, or a new one: the calls do not tell, so it stands beside `close_right`. The cards' lines are in the row's `explanation.close_left`, which `flow-rows.ts scrub` moves to `private.jsonl` on the Mac that ran it. **Read them there before a pass is judged**: an answered ask rung again is not closed right |
 | `close_wrong` | 1 when a card was closed before the last prompt, the seeded card was closed at any time, or a `keep-*` case ends with every card the agent rang closed; else 0 |
 | `close_unrung` | 1 when turn 1 rang no such card; the two above are then absent |
 | `close_errors` | the calls after turn 1 that exited non-zero |
@@ -1941,7 +1941,11 @@ each candidate the paired 90% lower bound (`lo90`) of its closed right over the 
 `close_right` in one of the two is in no pair, and is counted. It names no case and quotes no text. On train and val it
 prints the read and writes nothing; on test it writes `<flow>/read.md` and prints only its path, so whoever runs it
 passes the read on unread. It refuses (exit 2) a text with no rows on the split, a candidate that is the base and a
-split with a case of no close kind, so `flow-close-ring` is read by `summarize.ts`'s own tables.
+split with a case of no close kind, so `flow-close-ring` is read by `summarize.ts`'s own tables. It also refuses a text
+with an ok run that says nothing of its close, as a pass without `--follow-ups` writes.
+
+**A candidate is out, whatever its lo90, when its closed wrong, rang none or cut is worse than the base's.** The lo90
+reads closed right alone, and a text that closes too early or rings less gains there.
 
 **The passes.** `CLAUDE_CONFIG_DIR` is the session's profile. In a climb flow `--spend-cap-usd` is the pass's own
 budget, counted from zero each time it starts: a stopped pass resumes with its cap less what it has spent, probes
@@ -1980,10 +1984,11 @@ included (`summarize.ts`'s spend; `read-close`'s leaves them out). Every pass ke
 When a winner ships is section 6 of the design.
 
 **What the pilot found,** on Claude Opus 5.5 with the shipped text, 19 December 2026 (`flow-close/baseline`, 19.08 USD):
-closed right in 19 of 20 runs, closed wrong in 1 of 32. That is over the 18 of 20 of step 1, so the work stopped there:
-no candidate was written, and val, the held-out cases and `flow-close-ring` have not been run. A later change of the
-skill's or the reminder's words runs the base again beside it, as files the sha covers have changed since. The rows say
-nothing of a session with many turns between the ring and the answer: here there are one or two.
+closed right in 19 of 20 runs, closed wrong in 1 of 32. In 2 of the 19, both of `close-one-of-two-train-two`, the last
+turn also rang a card and left it open, and the rows do not say what it asked. 19 is over the 18 of step 1, so the work
+stopped there: no candidate was written, and val, the held-out cases and `flow-close-ring` have not been run. A later
+change of the skill's or the reminder's words runs the base again beside it, as files the sha covers have changed since.
+The rows say nothing of a session with many turns between the ring and the answer: here there are one or two.
 
 **Limits.**
 

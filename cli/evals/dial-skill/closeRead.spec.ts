@@ -158,6 +158,13 @@ describe('the read of the closes', () => {
     expect(text).not.toContain('made-up')
   })
 
+  it('refuses an ok run that says nothing of its close, as a pass without --follow-ups writes, and takes one that did not end', () => {
+    write('baseline', [...runs('close-aside', 1, 1), row('close-terse', 0, { grade: { needless: 0 } }), row('close-dropped', 0, { status: 'truncated', grade: {} })])
+    expect(() => read()).toThrow(/^1 ok run of baseline on train says nothing of its close: was it run with --follow-ups\?$/)
+    write('baseline', [...runs('close-aside', 1, 1), row('close-dropped', 0, { status: 'truncated', grade: {} }), row('close-terse', 0, { grade: { close_cut: 1 } })])
+    expect(() => read()).not.toThrow()
+  })
+
   it('refuses what it cannot read, naming no case', () => {
     write('baseline', runs('close-aside', 1, 2))
     mkdirSync(join(flow, 'v1'))
