@@ -2521,6 +2521,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       }
       return
     }
+    remotePlaced(event.machineId, event.agentId)
     // Noted as this computer's cards are, so the Pro's library row says the state the card left rather than idle.
     if (event.kind === 'questionClosed') {
       questionCloseRung(event.agentId, event.requestId)
@@ -2552,8 +2553,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       farOpen.delete(agentId)
       farOpen.set(agentId, { requestId, row })
       if (farOpen.size > FAR_QUEUED_MAX) farOpen.delete(farOpen.keys().next().value!)
-      const placed = remote.questionPlaced(event.machineId, row, agentId)
-      if (remoteFaces.delete(agentId) || placed) needsChanged()
+      if (remoteFaces.delete(agentId)) needsChanged()
       // One that follows in place is held, never rung, and one its computer tells again as a dial comes here is counted
       // already, as this computer's (toCable). The usage-limit menu is its quota stop's need, as its row is (#5683).
       if (!follows && cable.isConnected) {
@@ -3243,6 +3243,17 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const agentId of agents) held = remoteSend(agentId, fresh) || held
     if (held) redrawNotices(agents)
     needsChanged()
+  }
+  /** The fleet named that agent: what came here before it was placed is that agent's from now, its ring and its question on
+   *  the dials too. */
+  const remotePlaced = (machineId: string, agentId: string): void => {
+    const from = remote.placed(machineId, agentId)
+    if (from === undefined) return
+    rung((rings) => rings.moved(from, agentId))
+    const face = remoteFaces.get(from)
+    remoteFaces.delete(from)
+    if (face) inOrder(from, () => { void cable.questionClose(from, remoteId(face)) })
+    remoteSay([agentId], new Set(), face !== undefined)
   }
   /** That card or row went from the dials here: the person's while its tile is in front, as at a question's close. */
   const remoteClosed = (held: RemoteCard | RemoteRow): void => {

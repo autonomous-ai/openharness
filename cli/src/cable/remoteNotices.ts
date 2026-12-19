@@ -281,13 +281,15 @@ export class RemoteNotices {
     for (const row of this.rowIds.values()) if (row.agentId === agentId) delete row.made
   }
 
-  /** The fleet asks [agentId]'s question on [machineId], whose row there is [id]: one that came before the fleet placed that
-   *  agent hangs on it from now, as its frame does, for the dials to read the question by its row. Whether it moved. */
-  questionPlaced(machineId: string, id: string, agentId: string): boolean {
-    const row = this.rowShelf.machines.get(machineId)?.get(id)
-    if (row?.kind !== 'question' || row.agent.id !== agentId || row.agentId === agentId) return false
-    row.agentId = agentId
-    return true
+  /** The fleet heard of [agentId] on [machineId]: its cards and rows that came before the fleet placed it hang on it from
+   *  now, where its turns and questions are told. The id of their own they leave (`agentOf`), if any did. */
+  placed(machineId: string, agentId: string): string | undefined {
+    const moved = [...this.cardsOf(machineId), ...this.rowsOf(machineId)]
+      .filter(({ agent, agentId: on }) => agent.id === agentId && agent.pane && on !== agentId)
+    if (moved.length === 0 || this.deps.machineOf(agentId) !== machineId) return undefined
+    const from = moved[0].agentId
+    for (const each of moved) each.agentId = agentId
+    return from
   }
 
   /** The person cleared that row on a dial, as `done` for a card: it goes at once and is given back for its ✕ to reach
