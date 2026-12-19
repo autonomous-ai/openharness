@@ -205,8 +205,8 @@ const INSPECT_MAX = 16
 /** How long `ps --machines` waits on each other machine: a read of every harness must not hang on one machine that is
  *  asleep. */
 const PS_MACHINES_ANSWER_MS = 5_000
-/** How many other machines `ps --machines` asks at once: the rest are listed as not asked. */
-const PS_MACHINES_MAX = 32
+/** How many other machines `ps --machines` and `harness accounts` ask at once: the rest are listed as not asked. */
+export const PS_MACHINES_MAX = 32
 /** A harness that never worked while waited on, with nothing in its transcript: nothing to wait for. */
 const QUIET_LOOKS = 3
 /** How long a new harness may take to start and have its task typed (a Codex start with its trust prompt is the
@@ -469,7 +469,7 @@ export const named = (frames: Frame[]) => frames.filter(isAgent).map((f) => ({ .
 export const exactly = (name: string) => (f: Frame) => f.name?.toLowerCase() === name.trim().toLowerCase() || f.id.toLowerCase() === name.trim().toLowerCase()
 
 /** The caller started it, as the ledger says. */
-const yoursOn = (o: Opened, machineId: string, agentId: string): boolean => {
+export const yoursOn = (o: Opened, machineId: string, agentId: string): boolean => {
   const parent = o.ledger.parentOf({ machineId, agentId })
   return !!o.caller && !!parent && parent.by.agentId === o.caller.agentId && parent.by.machineId === o.caller.machineId
 }

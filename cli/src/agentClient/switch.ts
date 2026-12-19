@@ -23,7 +23,7 @@ it happens when this turn ends. Labels: harness accounts
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
-const ANSWER_MS = 30_000
+export const ANSWER_MS = 30_000
 /** How long no agent may move one again that an agent moved (accounts/switcher.ts `HOLD_MS`). */
 const HELD_MINUTES = 10
 
@@ -53,14 +53,22 @@ interface Facts {
   back: string
 }
 
-const people = 'Settings ▸ Agents ▸ Accounts'
+export const people = 'Settings ▸ Agents ▸ Accounts'
 const notSwitched = (name: string, why: string): string => `${name} did not switch: ${why}`
 const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
-const positive = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
+export const positive = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
 
 /** When a limit ends, as a dial and the Desktop say it. */
 export const until = (at: number, now: number): string =>
   resetWhen(at, now, { h24: hour24(), offsetMin: localOffsetMin }).replace(/[AP]M$/, (half) => half.toLowerCase())
+
+/** What is said of an agent whose account can't be changed, also by `harness accounts --next`. */
+export const CANT_MOVE = {
+  NO_ACCOUNTS: (name: string) => `${name} does not run on an account Harness can switch.`,
+  NOT_YOURS: (name: string) => `${name} is not yours to switch.`,
+  // As `harness tell` says it.
+  NOT_RUNNING: (name: string) => `${name} is no longer running: it was closed or stopped. Start a new harness with the whole task.`,
+}
 
 /** The line of each refusal. Null: without what its line needs it is none of the service's. */
 const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'TOO_SOON' | 'ALREADY' | 'NO_ACCOUNTS' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED' | 'UNSUPPORTED',
@@ -84,10 +92,9 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
   },
   ALREADY: ({ name }) => `${name} is being switched already.`,
   TWO_PANES: ({ name }) => `${name} is open in another pane. Close that one first.`,
-  NO_ACCOUNTS: ({ name }) => `${name} does not run on an account Harness can switch.`,
-  NOT_YOURS: ({ name }) => `${name} is not yours to switch.`,
-  // As `harness tell` says it.
-  NOT_RUNNING: ({ name }) => `${name} is no longer running: it was closed or stopped. Start a new harness with the whole task.`,
+  NO_ACCOUNTS: ({ name }) => CANT_MOVE.NO_ACCOUNTS(name),
+  NOT_YOURS: ({ name }) => CANT_MOVE.NOT_YOURS(name),
+  NOT_RUNNING: ({ name }) => CANT_MOVE.NOT_RUNNING(name),
   WENT_BACK: ({ name, to, from }) => to && `${to} did not start. ${name} is still on ${from ?? 'the account it was on'}, same conversation.`,
   LAB_REFUSED: ({ engine, to, back }) => to && `${engine} can't continue this conversation on ${to}. Go back: ${back}`,
   BUSY: ({ name }) => notSwitched(name, 'still working. Try again.'),
@@ -101,7 +108,7 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
 }
 
 /** The answers that are said in another's words: whoever is no owner there is told so by the core or by the service. */
-const SAID_AS = new Map([['OWNER_REQUIRED', 'NOT_YOURS'], ['GUEST_NOT_ALLOWED', 'NOT_YOURS'], ['NOT_YOUR_HARNESS', 'NOT_YOURS'], ['NOT_FOUND', 'NOT_RUNNING']])
+export const SAID_AS = new Map([['OWNER_REQUIRED', 'NOT_YOURS'], ['GUEST_NOT_ALLOWED', 'NOT_YOURS'], ['NOT_YOUR_HARNESS', 'NOT_YOURS'], ['NOT_FOUND', 'NOT_RUNNING']])
 
 export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(SWITCH_USAGE, deps, wantsJson, argv, async (s) => {
@@ -139,7 +146,14 @@ function ownTarget({ caller, frames, daemon, where, machine }: Opened): Target |
 /** `target` gives every harness it finds a name. */
 const nameOf = (t: Target): string => t.frame.name!
 
-interface Command { flag: string; arg: string }
+/** An option of a verb, as a shell takes it and as a tool does. */
+export interface Command { flag: string; arg: string }
+
+/** [verb] about [address] with all of [options]. */
+export const optioned = (env: NodeJS.ProcessEnv, verb: Parameters<typeof step>[1], address: string, options: readonly Command[]): string =>
+  step(env, verb, address, { flag: options.map(({ flag }) => flag).join(' '), arg: options.map(({ arg }) => arg).join(', ') })
+
+export const onMachine = (word: string): Command => ({ flag: machineOption(word), arg: `machine: ${JSON.stringify(word)}` })
 
 /** A verb about [t] as it works from where it is printed: by the name every verb gives it, or by its id where it was named by
  *  that (another may have its name), and on its machine, whether that was typed or not. */
@@ -147,13 +161,10 @@ function commandsFor(s: Setup, t: Target, typed: string | undefined, away: Away 
   const { id } = t.frame, name = nameOf(t), isByName = typed === undefined || name.toLowerCase().startsWith(typed.trim().toLowerCase())
   const address = addressOf({ machineId: '', agentId: id, name: isByName ? name : '', engine: '' })
   const there = t.remote ? away?.word ?? t.machineId : null
-  return (verb, ...options) => {
-    const all = there === null ? options : [...options, { flag: machineOption(there), arg: `machine: ${JSON.stringify(there)}` }]
-    return step(s.env, verb, address, { flag: all.map(({ flag }) => flag).join(' '), arg: all.map(({ arg }) => arg).join(', ') })
-  }
+  return (verb, ...options) => optioned(s.env, verb, address, there === null ? options : [...options, onMachine(there)])
 }
 
-const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
+export const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
   : { flag: `--account ${shellWord(label)}`, arg: `account: ${JSON.stringify(label)}` }
 
 async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true }, command: ReturnType<typeof commandsFor>): Promise<Said> {
