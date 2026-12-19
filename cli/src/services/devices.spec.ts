@@ -35166,6 +35166,49 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual(['Pick a colour', 2])
     })
 
+    /** What A's lane hears of B. */
+    const laneOnA = (p: Pair, kind: 'gone' | 'alive') =>
+      (p.a.fleet.calls.find(([name]) => name === 'onLane') as [string, [(event: LaneEvent) => void]])[1][0]({ kind, machineId: B })
+    // A hears the fleet only while it has a dial and B is in reach, and B's core never says a close twice.
+    it.each<[string, (p: Pair) => unknown, (p: Pair) => Promise<Dial[]>]>([
+      ['B out of reach over a minute', async (p) => {
+        p.b.way = async () => LOST
+        p.b.crossing = () => {}
+        laneOnA(p, 'gone')
+        await vi.advanceTimersByTimeAsync(61_000)
+      }, async (p) => {
+        p.b.way = (_ask, go) => go()
+        laneOnA(p, 'alive')
+        return [p.pro, p.round]
+      }],
+      ['A with no dial, its row ignored on the Pro before', async (p) => {
+        await ignoredOnPro(p, p.b)
+        await settle()
+        await p.unplug(p.a, [p.pro, p.round])
+      }, (p) => p.plug(p.a, [PRO, ROUND])],
+      ['A with no dial, its row not ignored', (p) => p.unplug(p.a, [p.pro, p.round]), (p) => p.plug(p.a, [PRO, ROUND])],
+      ['A with no dial, an older one coming', (p) => p.unplug(p.a, [p.pro, p.round]), (p) => p.plug(p.a, [OLDER])],
+    ])('answered where A does not hear it, it holds back no later card of its agent: %s', async (_, away, back) => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      await away(p)
+      closesIt(p.b)
+      await settle()
+      const dials = await back(p)
+      await vi.advanceTimersByTimeAsync(65_000)
+      p.b.crossing = atOnce
+      card(p, p.b)
+      await settle()
+      // A dial that says `needs` draws the card as a row, an older one as a question.
+      for (const dial of dials) {
+        const rung = needsFrames(dial).at(-1)?.filter(({ ring }) => ring).map(({ text }) => text)
+          ?? (frames(dial).at(-1)?.questions as Array<{ q: string }> | undefined)?.map(({ q }) => q)
+        expect(rung).toEqual(['Pick a colour'])
+      }
+    })
+
     it('an answer to A\'s sync that left its computer before its frame\'s close does not bring its row back', async () => {
       const p = await pair()
       p.b.way = closeLost
