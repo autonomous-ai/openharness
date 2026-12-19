@@ -518,6 +518,28 @@ exec '${realGit}' "$@"
       expect(() => process.kill(hookPid, 0)).toThrow()
     })
 
+    // git did its work and exited, while a process its hook started outside git's group holds its stderr, as one started
+    // beside it at the same moment can on Windows (#5749): it was failed as still running once the timeout and the wait
+    // after it ran out. Real time, as the timeout must run out after git has exited: a 2-file checkout takes milliseconds.
+    it('takes a git that exited 0 for a worktree made, at the timeout, while another process holds its stderr', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const hooks = join(root, 'hooks'), holder = join(root, 'holder.cjs'), pidFile = join(root, 'holder.pid')
+      await mkdir(hooks)
+      // In a process group of its own, so the start's stop of git's group leaves it, as it leaves an unrelated process.
+      await writeFile(holder, "const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], "
+        + "{ detached: true, stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[2], String(c.pid)); c.unref()")
+      writeExecutable(join(hooks, 'post-checkout'), `#!/bin/sh\n'${process.execPath}' '${holder}' '${pidFile}'\n`)
+      await git('config', 'core.hooksPath', hooks)
+      try {
+        const path = await prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'held', worktreeTimeout: 3_000 })
+        expect(path).toBe(join(worktrees(), 'held'))
+        expect(await readFile(join(path, 'src', 'value'), 'utf8')).toBe('main')
+        expect(warn.mock.calls).toEqual([['[probe] git: output held open by another process']])
+      } finally {
+        try { process.kill(Number.parseInt(await readFile(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+      }
+    })
+
     it('removes the partial folder and its new branch when the checkout is cut off at the timeout', async () => {
       // git's group ends 2 s after the start stops it, longer than the start's own wait in real time, as on a loaded Mac.
       const kill = process.kill.bind(process)
@@ -615,26 +637,30 @@ exec '${realGit}' "$@"
       // taskkill is System32's, which is not here: it fails to stop git as it does where git's tree has moved on.
       beforeEach(() => { Object.defineProperty(process, 'platform', { value: 'win32', configurable: true }) })
       afterEach(() => { Object.defineProperty(process, 'platform', { value: platform, configurable: true }) })
-      /** git checks out and exits; its post-checkout hook touches `ran` and leaves a process behind, holding git's
-       *  stderr, that ends once [wait] (shell) returns by touching `ended`. */
+      /** The start's log, with a file written once it says it could not stop git. */
+      const hear = () => vi.spyOn(console, 'error').mockImplementation((...line: unknown[]) => {
+        if (String(line[0]).startsWith('[worktree] could not stop git')) writeFileSync(join(root, 'stop-failed'), '')
+      })
+      /** Shell that returns once the start has tried to stop git; bounded (30 s), so a test that fails first leaves nothing
+       *  running. */
+      const untilStopped = () => `n=0; while [ ! -e '${join(root, 'stop-failed')}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done`
+      /** git checks out; its post-checkout hook touches `ran` and leaves a process behind, holding git's stderr, that ends
+       *  once [wait] (shell) returns by touching `ended`. git itself stays in its hook until the start has tried to stop
+       *  it, so it is still running at the timeout: one that had exited is judged by its exit code. */
       const leftBehind = async (wait: string) => {
         const hooks = join(root, 'hooks')
         await mkdir(hooks)
         await writeFile(join(hooks, 'post-checkout'),
-          `#!/bin/sh\n: > '${join(root, 'ran')}'\n(${wait}; : > '${join(root, 'ended')}') &\nexit 0\n`, { mode: 0o755 })
+          `#!/bin/sh\n: > '${join(root, 'ran')}'\n(${wait}; : > '${join(root, 'ended')}') &\n${untilStopped()}\nexit 0\n`, { mode: 0o755 })
         await git('config', 'core.hooksPath', hooks)
       }
 
       it('waits for what git left running to end before it looks at the checkout, and says taskkill failed', async () => {
         // What git left ends 2 s after the start has given up on stopping it, longer than the start's own wait in real
         // time, as a loaded Mac takes; the timeout runs out once git has checked out, and the wait never in this case.
-        // Still after the timeout, so a start that stopped waiting for git's stderr would read it unfinished. Bounded
-        // (30 s), so a test that fails first leaves nothing running.
-        const stopped = join(root, 'stop-failed')
-        const said = vi.spyOn(console, 'error').mockImplementation((...line: unknown[]) => {
-          if (String(line[0]).startsWith('[worktree] could not stop git')) writeFileSync(stopped, '')
-        })
-        await leftBehind(`n=0; while [ ! -e '${stopped}' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n + 1)); done; sleep 2`)
+        // Still after the timeout, so a start that stopped waiting for git's stderr would read it unfinished.
+        const said = hear()
+        await leftBehind(`${untilStopped()}; sleep 2`)
         fakeTimeout()
         const started = prepareGitProject(repo, { root: harnesses(), worktree: true, branchName: 'outlived', worktreeTimeout: 1_500 })
         await written(join(root, 'ran'))
@@ -646,7 +672,7 @@ exec '${realGit}' "$@"
       })
 
       it('removes nothing while something git started may still be writing', async () => {
-        const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+        const said = hear()
         // The checkout takes longer than the timeout and the start's wait together in real time, as one on a loaded Mac
         // does, so both run out once git has checked out.
         await filtered('slow', 'sleep 4; cat')
