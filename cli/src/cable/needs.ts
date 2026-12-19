@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import { NOTICE_FULL_MAX_BYTES } from '../lib/dialNotice.js'
 import { dialText, noticeSummary } from './dialText.js'
 import { isMenuKey, MENU_LINES, type MenuKey, type MenuOpt } from './limitMenu.js'
+import type { RowKind } from './noticeFrames.js'
 import { clarifies, type NoticeRules } from './noticeRules.js'
 import { REPLY_SESSION, type NeedCard, type PinAnswer, type ReplyPin } from './notices.js'
 import type { ReviewQuestion } from './questionInbox.js'
@@ -21,6 +22,8 @@ export interface NeedRow {
   /** The wall clock it is from, in ms. */
   at: number
   kind: 'card' | 'wait' | 'pane'
+  /** What another computer's own row is there (#5683), as its id here names no kind (rowKindOf). No frame carries it. */
+  remote?: RowKind
   /** `m`: Claude Code's usage-limit menu, a row of [opts] to pick, then Send (`needs.pick`, #5326). */
   act: '' | 'v' | 'vc' | 'm'
   /** The menu's choices, on an `m` row alone. */
@@ -399,7 +402,7 @@ export class Needs {
       if (replaced) this.took.set(row.row, replaced.newAt)
       return {
         id: row.row, agentId: row.agentId, engine: row.agent.engine ?? '', text: row.line, at: row.at,
-        kind: row.kind === 'wait' ? 'wait' : 'pane', act: row.act, ...(row.opts && { opts: row.opts }),
+        kind: row.kind === 'wait' ? 'wait' : 'pane', remote: row.kind, act: row.act, ...(row.opts && { opts: row.opts }),
         ...(row.pick !== undefined && { pick: row.pick }), ...(row.replaces !== undefined && { replaces: row.replaces }),
         where: dialText(row.where ? `${row.where} · ${machine}` : machine, WHERE_MAX),
         newAt: this.took.has(row.row) ? this.took.get(row.row) : newAt, takes: true,
