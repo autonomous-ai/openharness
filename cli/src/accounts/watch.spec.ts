@@ -969,7 +969,7 @@ describe('a look that fails', () => {
     expect(stops).toHaveLength(1)
   })
 
-  it('is made again sooner by a row or an event, which takes none of its six, and one that succeeds begins them again', async () => {
+  it('is made again sooner by a row or an event, which takes none of its six, and one that succeeds begins them again once the watch stood for a minute', async () => {
     const fails = failing()
     fails.left = 4
     await refused()
@@ -982,6 +982,7 @@ describe('a look that fails', () => {
     expect([looks(), stops]).toEqual([4, []])
     await passed(wait(2))
     expect([looks(), stops.length, vi.getTimerCount()]).toEqual([5, 1, 0])
+    await passed(MINUTE)
     fails.left = 1
     await refused(refusedAt(AT + HOUR))
     await passed(wait(1))
@@ -1084,7 +1085,8 @@ describe('a disk that doesn\'t answer', () => {
     await quiet()
     expect(stops.map((each) => each.row.agentId)).toEqual(['agent-2', 'agent-1'])
     expect(lines).toHaveLength(1)
-    // A later one is another.
+    // One more than a minute later is another.
+    await passed(MINUTE)
     holding(ask, path)
     appendFileSync(path, AFTER)
     follow.row(row())

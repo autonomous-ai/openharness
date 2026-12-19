@@ -45,6 +45,9 @@ interface Transcript {
   /** When it was first followed: a stop from before is an old one. */
   readonly since: number
   watcher?: FSWatcher
+  /** When that was started, and whether all has been well since the last look: it was fine, and the watch stands. */
+  started: number
+  well: boolean
   timer?: NodeJS.Timeout
   /** Whether the timer's look is one made again by itself, and how many of those there were since all was well. */
   again?: boolean
@@ -120,7 +123,7 @@ export function createStopWatch({ onStop, log: write }: {
     if (agent.transcript !== transcript) return
     // With its birth: ext4 gives a new file the number of one just deleted.
     const file = `${there.dev}:${there.ino}:${there.birthtimeNs}`, same = file === transcript.file
-    const ended = same && !transcript.watcher, starts = !same || ended && again
+    const starts = !same || again && !transcript.watcher
     if (!same) {
       // A watch follows the file it was given, not the one that took its name.
       unwatch(transcript)
@@ -140,12 +143,8 @@ export function createStopWatch({ onStop, log: write }: {
       const found = stopIn(engine, agentId, read.lines)
       if (found) tell(agent, transcript, found)
     }
-    if (!transcript.watcher) later(agent, transcript)
-    // Not by the look that started it again: one that ends each time it starts would be started for ever.
-    else if (!ended) {
-      transcript.tries = 0
-      transcript.said = undefined
-    }
+    if (transcript.watcher) transcript.well = true
+    else later(agent, transcript)
   }
 
   function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
@@ -169,13 +168,13 @@ export function createStopWatch({ onStop, log: write }: {
       if (its === undefined) return
       const watcher = watch(its, { persistent: false }, () => soon(agent, transcript))
       transcript.watcher = watcher
+      transcript.started = Date.now()
       watcher.on('error', (error) => {
         if (transcript.watcher !== watcher) return
         unwatch(transcript)
-        say(transcript, `transcript watch ended · ${errorKind(error)}`)
-        later(agent, transcript)
+        trouble(agent, transcript, `transcript watch ended · ${errorKind(error)}`)
       })
-    } catch (error) { say(transcript, `transcript watch ended · ${errorKind(error)}`) }
+    } catch (error) { trouble(agent, transcript, `transcript watch ended · ${errorKind(error)}`) }
   }
 
   function unwatch(transcript: Transcript): void {
@@ -192,13 +191,20 @@ export function createStopWatch({ onStop, log: write }: {
       transcript.tries = 0
       return
     }
-    say(transcript, `transcript look failed · ${errorKind(error)}`)
-    later(agent, transcript)
+    trouble(agent, transcript, `transcript look failed · ${errorKind(error)}`)
   }
 
-  function say(transcript: Transcript, line: string): void {
+  function trouble(agent: Followed, transcript: Transcript, line: string): void {
+    // Its tries are given back here, not as a look finds a watch that stands: one that ends after each event would be
+    // started for ever.
+    if (transcript.well && Date.now() - transcript.started >= MINUTE) {
+      transcript.tries = 0
+      transcript.said = undefined
+    }
+    transcript.well = false
     if (line !== transcript.said) log(line)
     transcript.said = line
+    later(agent, transcript)
   }
 
   function drop(agent: Followed): void {
@@ -223,7 +229,7 @@ export function createStopWatch({ onStop, log: write }: {
       agent.row = row
       if (agent.transcript?.path !== its?.path) {
         drop(agent)
-        if (its) agent.transcript = { ...its, since: Date.now(), tries: 0, size: 0, next: 0 }
+        if (its) agent.transcript = { ...its, since: Date.now(), started: 0, well: false, tries: 0, size: 0, next: 0 }
       }
       // Rows can come faster than the quiet is long, so one doesn't begin it again.
       if (agent.transcript && (!agent.transcript.timer || agent.transcript.again)) soon(agent, agent.transcript)
