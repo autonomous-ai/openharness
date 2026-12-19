@@ -91,8 +91,8 @@ export interface AccountStore {
   held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
-  /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay: its
-   *  service has them in memory alone, so none after a restart. */
+  /** What a linked computer said, in place of all it said before. Of an account it still names the newest readings stay
+   *  until their reset: its service has them in memory alone, so none after a restart. */
   heard(entry: Heard): Promise<void>
   elsewhere(): Heard[]
   /** [machineIds]: the computers that are linked. What any other said goes. */
@@ -310,7 +310,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       const before = draft.heard.find((each) => each.machineId === said.machineId)?.accounts ?? []
       for (const each of said.accounts) {
         const kept = before.find((one) => one.engine === each.engine && one.key === each.key)?.windows
-          .filter(({ window, resetsAt, at }) => at <= said.at && (window !== 'model' || (resetsAt ?? 0) > said.at))
+          .filter(({ window, resetsAt, at }) => at <= said.at && (resetsAt ?? (window === 'model' ? 0 : Infinity)) > said.at)
         if (kept?.length) each.windows = newest([kept, each.windows]).slice(0, HEARD_WINDOWS_MAX)
       }
       draft.heard = [...draft.heard.filter((each) => each.machineId !== said.machineId), said]

@@ -197,7 +197,7 @@ export interface Heard { machineId: string; at: number; accounts: { engine: Acco
 ```
 
 - `AccountStore` gains `heard(entry: Heard): Promise<void>`, which replaces that computer's whole entry (of an account it
-  still names, the newest reading of each window stays), `elsewhere(): Heard[]`, and `unlinked(machineIds)`, which drops the others. `rules.ts` gains `newest(readings: readonly
+  still names, the newest reading of each window stays until its reset), `elsewhere(): Heard[]`, and `unlinked(machineIds)`, which drops the others. `rules.ts` gains `newest(readings: readonly
   UsageWindow[][]): UsageWindow[]`: for each window, and each model's, the one with the latest `at`.
 - `accounts_sync` answers with the answering computer's own `accounts` beside its `News`. A `put` carries none.
 - `accounts_list`: `usage` is the newest of this computer's reading and the heard ones; each engine gains `notHere: [{
