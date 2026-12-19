@@ -130,7 +130,8 @@ The approved design's section covers the rest. New is **what each linked compute
 - **Audience:** the owner's own linked computers, sealed. A key is a hash. `accounts_sync` carries no email,
   organization, folder or login, and what a guest may see has no name and no key. The PM allowed readings to cross by
   account key. `accounts_list` is another matter: it is the person's own screen, on whichever of their computers, so it
-  shows the email and organization, sealed too.
+  shows the email and organization, sealed too. `accounts_list { agentId }` answers the same people which of those
+  accounts an agent is on, by its id alone: nothing is stored for it, and no engine, usage or other computer is asked.
 
 ## On the person's other computers
 

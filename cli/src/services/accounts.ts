@@ -340,6 +340,23 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     }) }
   }
 
+  /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
+   *  engine that has none. On a local, shared or API model it is still the agent's own. */
+  async function accountOn(agentId: unknown): Promise<Record<string, unknown>> {
+    if (!isText(agentId)) return INVALID
+    const row = eachOnce(await rows()).find((each) => each.agentId === agentId)
+    if (!row) return { error: 'NOT_FOUND' }
+    const { engine } = row
+    if (!isEngine(engine)) return { agentId, account: null }
+    await store.look()
+    try {
+      return { agentId, account: (await accountOf(row, store.list(engine), { home, env }))?.id ?? null }
+    } catch (error) {
+      log(`an agent's account not told · ${errorKind(error)}`)
+      return { error: 'NOT_ANSWERING' }
+    }
+  }
+
   async function shown(failures: Failures): Promise<Record<string, unknown>> {
     const offered = await Promise.all(ENGINES.map((engine) => failures.of('folders to offer not found',
       env().then((environment) => offeredFolders(engine, store.list(engine), { home, environment })))))
@@ -499,7 +516,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     [type]: internalOnThrow(type, (payload, asker, closed) => ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' }),
   })
   return {
-    ...own('accounts_list', ({ newAgents: only, refresh }) => only === true ? newAgents() : list(refresh)),
+    ...own('accounts_list', ({ agentId, newAgents: only, refresh }) =>
+      agentId !== undefined ? accountOn(agentId) : only === true ? newAgents() : list(refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
     ...own('accounts_remove', remove),

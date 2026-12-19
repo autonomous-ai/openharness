@@ -989,6 +989,7 @@ export function createChoices(deps: ChoiceDeps): {
 |---|---|---|
 | `accounts_list` | `{ refresh?: id }` | `{ engines: [{ engine, accounts: [{ id, key, number, name, email, organization, plan, state, inUse, limitedUntil, usage, sameAs?: id }], newAgents: id, offered: [{ path, label }], sameAsDefault?: id, left? }] }`; with `labels: true`, 6.1's and 6.10's, and nothing of this one |
 | `accounts_list`, for an app about to start an agent | `{ newAgents: true }` | `{ engines: [{ engine, newAgents: id, newAgentsHome: path \| null }] }`, null for System default, from the store alone; a picked folder that is gone: `{ engine, newAgents: id, missing: true, name, number }` |
+| `accounts_list`, for an app that marks the account an agent is on | `{ agentId }`, without `labels` | `{ agentId, account: id \| null }`, null for none of those listed and for an engine that has none; `NOT_FOUND`: no such agent; `NOT_ANSWERING`: it can't be told now |
 | `accounts_update` | `{ engine, action: 'order' \| 'rename' \| 'use' \| 'dismiss', … }` | the list |
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
