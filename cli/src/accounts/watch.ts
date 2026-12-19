@@ -166,12 +166,13 @@ export function createStopWatch({ onStop, log: write }: {
   }
 
   function tell(agent: Followed, { engine, since }: Transcript, found: FoundStop): void {
-    const { at, quota, stop } = found, which = whichStop(engine, at), { forkedFrom, registeredAt } = agent.row
+    const { at, quota, stop } = found, which = whichStop(engine, at), { forkedFrom, registeredAt, boundAt } = agent.row
     if (agent.told.includes(which)) return
     // What a fork's file holds from before the fork is its source's, as for its tokens (lib/agentTokenUsage.ts).
     if (forkedFrom && at < registeredAt) return
-    // A new agent's first prompt can be refused before the core says which file is its own.
-    const grace = registeredAt > since - MINUTE ? MINUTE : 0
+    // A new conversation's first prompt can be refused before the core says which file is its own, also in an agent opened
+    // long ago. One that comes back has its old conversation, with no time until its engine has started.
+    const grace = (boundAt ?? registeredAt) > since - MINUTE ? MINUTE : 0
     if (at < since - grace && !(stop ? counts(stop, { pickedAt: 0, handled: false, now: Date.now() }) : (quota.resets ?? 0) > Date.now())) return
     agent.told = [which, ...agent.told].slice(0, TOLD_MAX)
     if (!stop && quota.kind === 'usage') log('limit type not known')
