@@ -14,7 +14,7 @@ import type { AccountEngine, LimitWindow, Stop } from './types.js'
 type Json = Record<string, unknown>
 
 /** The last turn's stop. `stop` null: one no switch answers (credits, spend, team), or, with the quota `usage`, a limit
- *  whose type isn't known here and whose words name neither a window nor a model. `model`: what that turn ran. Null when
+ *  whose type isn't known here and whose words name neither a window nor the model. `model`: what that turn ran. Null when
  *  the turn began before the lines that were read, or they don't say: the caller then takes the row's.
  *
  *  Which account was signed in when the stop was written isn't in the lines. Before a caller cools one, it compares `at`
@@ -137,8 +137,11 @@ function codexStop(lines: readonly string[]): Read | null {
   // Credits and spend are no window's, so a window's reset is not theirs.
   if (limit.kind !== 'usage' && limit.kind !== 'model') return { quota: limit, at, model, usage: null }
   const limits = object(turn.map((each) => object(each?.payload)).findLast((each) => each?.type === 'token_count')?.rate_limits)
-  const spent = spentOf(limits), named = limit.limit ?? modelNamed(limits, words)
-  const quota = until(named && QUOTA_LIMIT.test(named) ? { kind: 'model', limit: named } : limit, spent?.resets ?? limit.resets)
+  // Windows with room left aren't this stop's, nor is the name beside them.
+  const spent = spentOf(limits), name = limit.limit ?? modelNamed(spent ? limits : null, words)
+  // A name that isn't the model's which the turn ran may be the account's own, under a word not known here.
+  const named = name && !(model && modelIs(name, model)) ? null : name
+  const quota = until(named && QUOTA_LIMIT.test(named) ? { kind: 'model', limit: named } : { kind: 'usage' }, spent?.resets ?? limit.resets)
   if (named !== undefined) return { quota, at, model, usage: named === null ? null : 'model', named }
   return { quota, at, model, usage: spent?.window ?? (spent || said ? byReset(quota, at) : null) }
 }
