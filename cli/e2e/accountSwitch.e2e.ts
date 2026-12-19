@@ -169,16 +169,15 @@ describe.each<HomeEngine>(['claude', 'codex'])('%s: an agent goes on under anoth
   it('another conversation resumed there after the copy: the switch is over, with nothing closed', async () => {
     const { b, agent } = await pair(engine), running = agent.engines(), [first] = [agent.sessionId]
     agent.send('!clear')
-    // Codex says it only with the first message there. Claude Code is waited for: a message typed as it changes its conversation
-    // can be joined with the next one (#5748).
-    if (engine === 'codex') agent.send('in the new conversation')
+    // Codex says it only with the first message there.
+    agent.send('in the new conversation')
     agent.sessionId = (await until('the new conversation', async () => { const row = await agent.row(); return row.sessionId !== first && row }, 30_000, 50)).sessionId
     await agent.turn('once more there')
     const { stop } = await agent.limit('five_hour'), { mark } = await agent.tap({ stop, action: 'switch' })
     await agent.shows('moving', mark)
     await copied(agent, b)
     agent.send(`!resume ${first}`)
-    if (engine === 'codex') agent.send('back in the first one')
+    agent.send('back in the first one')
     await until('the first conversation again', async () => (await agent.row()).sessionId === first, 30_000, 50)
     await until('the switch to be over', () => !agent.shown(mark).at(-1), 60_000, 20)
     expect(await agent.choice()).toBeUndefined()
