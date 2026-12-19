@@ -244,7 +244,7 @@ export function createChoices(deps: ChoiceDeps): Choices {
       if (before && at === before.stop.at) return
       // Its turn ended again since.
       if (before && at > before.stop.at) end(before)
-      if (!stop || !counts(stop, { pickedAt: store.pickedAt(stop.engine, agentId), handled: store.handled(stop.id), now: now() })) return
+      if (!stop || !counts(stop, { pickedAt: store.pickedAt(agentId), handled: store.handled(stop.id), now: now() })) return
       const its: Open = { row, stop, model: found.model ?? row.model, shown: null, again: Infinity }
       // One that is over already is still a limit of its account.
       if (at > Math.max(open.get(agentId)?.stop.at ?? 0, done.get(agentId) ?? 0)) open.set(agentId, its)

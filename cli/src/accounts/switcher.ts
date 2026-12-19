@@ -30,7 +30,7 @@ import { TAIL_BYTES } from './watch.js'
 
 export interface SwitchDeps {
   store: AccountStore
-  door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued' | 'usage'>
+  door: Pick<CoreDoor, 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'usage'>
   identities: { read(account: Account, fresh?: boolean): Promise<Identity> }
   /** Every agent of this computer, the stopped ones too, as the core itself says now: what it told before may be from before a
    *  restart. Rejects when it can't be asked. */
@@ -554,7 +554,10 @@ export function createSwitcher(deps: SwitchDeps): {
   async function tell(job: Job, look: Look, way: Way): Promise<Over> {
     const { record: { agentId, engine, inputId, stop, said: before, at }, row } = job
     const moved = new Over('done', shown(job, 'moved')), unsure = new Over('done', shown(job, 'moved', { why: 'unsure' }))
-    if (!isTold(job) || look.state === 'working' || await door.queued(agentId)) return moved
+    if (!isTold(job) || look.state === 'working') return moved
+    // Before its conversation is read, which shows a message only once the engine has taken it.
+    const { state, coming } = await door.look(row)
+    if (state === 'working' || coming) return moved
     const lines = await tailOf(row.transcriptPath!)
     // Once it went on, its last turn is another, also when nobody wrote.
     if (stop === null ? askedSince(engine, lines, at) : stopIn(engine, agentId, lines, row.model)?.stop?.id !== stop) return moved
@@ -702,7 +705,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (!key) throw refused(job, 'busy')
     const last = await lastTurn(job.row), stop = last?.stop
     // Back on an account at its limit there is nothing to go on with.
-    if (!job.back && !job.stop && stop && counts(stop, { pickedAt: store.pickedAt(engine, stop.agentId), handled: store.handled(stop.id), now: now() })) {
+    if (!job.back && !job.stop && stop && counts(stop, { pickedAt: store.pickedAt(stop.agentId), handled: store.handled(stop.id), now: now() })) {
       job.stop = stop
       job.record.stop = stop.id
     }

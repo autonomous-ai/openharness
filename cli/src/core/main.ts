@@ -3076,6 +3076,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
   backend.purgeAgentService = lifecycle.purgeAgentService
   backend.purgeProvider = createPurgeRequest({ purgeAgentService: () => lifecycle.purgeAgentService, invalidateStorage: () => { void (ports.monitor ?? MONITOR_OFF).storage([], true) } })
   // Closing agents no window shows, and the cleanup preview (core/agents/close.ts).
+  const inputUnderWay = (agentId: string): boolean => inputs.underWay(agentId) || terminalStreams.writesUnderWay(agentId)
   const closing = createAgentClosing({
     readScreen: screens.read,
     registry,
@@ -3091,6 +3092,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     engineReady: (engine, ms) => engineLinks.ready(engine, ms),
     stoppedAgents,
     backgroundCommands: (s) => backgroundCommands(s),
+    inputUnderWay,
   })
   backend.closeAgentService = closing.closeAgentService
   backend.closeAgentService.start()
@@ -3113,7 +3115,7 @@ async function runForeground(session: AuthSession | null): Promise<void> {
     agentReconciler,
     gate: moveGate,
     idle: closing.idle,
-    inputUnderWay: (agentId) => inputs.underWay(agentId) || terminalStreams.writesUnderWay(agentId),
+    inputUnderWay,
     checkpoints: sessionCheckpoints,
     attachSession: (session) => attachSession(session),
     retainExitedSession,

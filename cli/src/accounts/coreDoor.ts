@@ -9,8 +9,8 @@ import type { AccountEngine, UsageWindow } from './types.js'
 
 /** What an agent does now. `asks`: it waits on the person, at the dialog of that code when it has one. `unreadable`: the core
  *  can't read it, as for a second after its own start. `unknown`: it is no longer the agent of that row. `commands`: how many
- *  background commands an idle one runs. */
-export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unreadable' | 'unknown'; dialog: string | null; commands: number }
+ *  background commands an idle one runs. `coming`: a message is on its way to it, and may not show in its conversation yet. */
+export interface Look { state: 'idle' | 'working' | 'asks' | 'draft' | 'unreadable' | 'unknown'; dialog: string | null; commands: number; coming?: true }
 
 /** What runs after a restart was asked for. `none`: no engine, as last seen; the core may start the old one again by itself.
  *  `refused`: nothing was closed. `changed`: the conversation is not the one that was copied, or the agent was used or
@@ -38,8 +38,6 @@ export interface CoreDoor {
   /** [inputId]: `program:` and a UUID. `rejected`: the agent has none of it. `unsure`: it may have, so it is never sent
    *  again. Rejects only when nothing was sent. */
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>
-  /** Whether a message to the agent waits for its engine to start. */
-  queued(agentId: string): Promise<boolean>
   /** `path`: as it is linked now. */
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
   /** The last report's windows, and whose they are: null when there is none, or nobody is known. It starts no Claude Code. */
@@ -93,7 +91,7 @@ async function until<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
 }
 
 async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentView): Promise<Look> {
-  const { activity, dialog, backgroundCommands } = await line.request('agent_close', {
+  const { activity, dialog, backgroundCommands, inputUnderWay } = await line.request('agent_close', {
     agentId, sessionId, createdAt: new Date(registeredAt).toISOString(), mode: 'inspect',
   })
   const state = STATES.get(activity) ?? 'unknown'
@@ -101,6 +99,7 @@ async function lookOn(line: Daemon, { agentId, sessionId, registeredAt }: AgentV
     state, dialog: state === 'asks' && typeof dialog === 'string' ? dialog : null,
     // Null: the engine can't say. The restart then goes ahead too.
     commands: typeof backgroundCommands === 'number' ? backgroundCommands : 0,
+    ...(inputUnderWay === true ? { coming: true as const } : {}),
   }
 }
 
@@ -250,11 +249,6 @@ export function createCoreDoor(open: () => Promise<Daemon> = () => openDaemon(wh
         if (state === 'taken') return 'taken'
         return NOT_TAKEN.has(error) || (state === 'rejected' && !IN_ITS_BOX.has(reason)) ? 'rejected' : 'unsure'
       } catch { return 'unsure' } finally { line.close() }
-    },
-    async queued(agentId) {
-      const { error, agents } = await ask('agents_list', {})
-      if (!Array.isArray(agents)) throw refusal(error, 'Harness did not list its agents.')
-      return (agents as { id?: unknown; waitingFor?: unknown }[]).some(({ id, waitingFor }) => id === agentId && waitingFor === 'engine')
     },
     async link(engine, path) {
       const { error, profile } = await ask(`${engine}_profile_link`, { path })

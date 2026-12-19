@@ -348,7 +348,7 @@ interface AccountStore {
   /** A mark here: the profile files are the models service's to write. */
   remove(id: string): Promise<void>
   /** The later of the machine's pick and that agent's hand switch. */
-  pickedAt(engine: AccountEngine, agentId: string): number
+  pickedAt(agentId: string): number
   cooldowns(now: number): Cooldown[]                           // what is chosen by: none ended, none set aside here
   limits(now: number): Cooldown[]                              // what is shown: none ended
   cool(entries: Cooldown[], now: number): Promise<Cooldown[]>  // the ones that changed anything
@@ -692,7 +692,6 @@ export interface CoreDoor {
     creationId: string }): Promise<Restarted>
   say(agentId: string, text: string, inputId: string): Promise<'taken' | 'rejected' | 'unsure'>   // input_ack
   usage(engine: AccountEngine, id: string): Promise<UsageWindow[] | null>   // usage_read's `windows` (2.4)
-  queued(agentId: string): Promise<boolean>                             // agents_list: waitingFor 'engine'
   /** `claude_profile_link`, `codex_profile_link`. */
   link(engine: AccountEngine, path: string): Promise<{ path: string } | { error: 'INVALID_PATH' | 'NOT_FOUND' }>
 }
@@ -759,7 +758,7 @@ export function createSwitcher(deps: SwitchDeps): {
     session by then (a resume inside the engine): no second copy, the switch and its choice end, nothing closed;
   - `ran: 'old'`: `went_back`; `ran: 'new'` in another conversation: one restart back with the old home, then
     `went_back`; `ran: 'none'`: `stopped`;
-  - the person's message held or sent since the stop (the new engine works, `queued`, or `askedSince`): `say` is not
+  - the person's message held or sent since the stop (the new engine works, `coming` on a last look, or `askedSince`): `say` is not
     called;
   - `unsure`: never sent again;
   - Claude's account dialog (`look().dialog === 'account'`) after the restart or the message: `lab_refused`, message not
@@ -1043,6 +1042,10 @@ export function createChoices(deps: ChoiceDeps): {
   - **`accounts_remove`** answers `IN_USE` for an account that an agent is on its way to. An account that is being taken
     off, or was signed out while the conversation was copied, is none to go to: who is signed in there is asked again
     before the agent is closed.
+  - **A message on its way:** a look (`agent_close`, `inspect`) says `inputUnderWay`, by what the core asks before it stops
+    an engine too. The agent is looked at once more right before it is told to go on: its conversation shows a message only
+    once the engine has taken it.
+  - **A pick of the account in use** ends no agent's choice. Only a pick for that agent does.
   - **The continue message** is sent within 30 minutes of the restart, or not at all: an agent that was closed meanwhile
     and is opened the next day doesn't start to work by itself.
 - **Depends on:** 2.2 to 2.15, 2.23. **Effort:** xhigh (concurrency, security).
@@ -2263,7 +2266,7 @@ list again on each final diff.
 
 | Case (spec) | Test |
 |---|---|
-| A limit before the person's last pick | 2.7, 2.23 |
+| A limit before the person's last pick for that agent | 2.7, 2.23 |
 | A hand switch or pick while an automatic one waits | 2.13, 5.3, 5.6 |
 | API key, token or unknown identity | 2.3, 2.7, 3.4 |
 | A key, a token, another address or another service in the account folder | 2.3, 2.7, 2.19, 2.23 |
@@ -2279,7 +2282,7 @@ list again on each final diff.
 | Two agents on one account stop together | 2.23, 5.3, 5.6 |
 | Unsent text in the box | 2.13, 2.19 |
 | Background commands running | 2.23, 2.13, 2.19, 4.6, 5.3 |
-| A message of the person's already queued | 2.13, 2.19 |
+| A message of the person's already on its way | 2.13, 2.19 |
 | The engine's limit menu open | 2.12, 2.13, 2.19 |
 | A turn that starts between the copy and the stop | 2.13, 2.19 (the refusal is part 1's) |
 | A message sent during the restart | Part 1; seen in 2.19 |
