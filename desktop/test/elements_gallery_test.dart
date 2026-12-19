@@ -292,8 +292,23 @@ Future<Future<void> Function()> _show(
   ];
   // A failed result and a finished one, unread: the inbox's header offers
   // Mark read before its ×.
-  final inboxApp = createApp(connected: true);
+  final inboxApp = createApp(
+    connected: true,
+    connectionForTest: _AccountsDaemon.new,
+  );
   addTearDown(inboxApp.dispose);
+  await inboxApp.handleEventForTest('m', {
+    'type': 'agent_synced',
+    'payload': {
+      'agent': {
+        'id': 'a2',
+        'name': 'Agent 2',
+        'engine': 'claude',
+        'terminal': {'available': true},
+        'accountState': _accountStates['choice'],
+      },
+    },
+  });
   inboxApp.agentUnread.mark('m', 'a0', AlertKind.failed);
   inboxApp.agentUnread.mark('m', 'a1', AlertKind.done);
   final paneApp = createApp();
@@ -424,7 +439,7 @@ Future<Future<void> Function()> _show(
   tester.view.devicePixelRatio = 1;
   await _decodePictures(tester, rootBundle);
   // Taller than the gallery needs: each section is its own image, so the page's height is in none of them.
-  tester.view.physicalSize = const Size(760, 16000);
+  tester.view.physicalSize = const Size(760, 16400);
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
@@ -1296,7 +1311,8 @@ class _Gallery extends StatelessWidget {
           ),
           section(
             'notification-inbox',
-            'Notifications: two unread, and Mark read before the ×',
+            'Notifications: an account at its limit and two unread, and Mark '
+                'read before the ×',
             [
               NotificationInbox(
                 app: inboxApp,
