@@ -22,7 +22,8 @@ export interface AccountsServiceOptions {
 }
 
 export function runAccountsService(options: AccountsServiceOptions): ServiceProcess {
-  let core: CoreConnection | undefined
+  let core: CoreConnection | undefined, isFirst = true
+  const reconnected: (() => void)[] = []
   let connect!: () => void
   const connected = new Promise<void>((resolve) => { connect = resolve })
   const lifecycle = followLink({ each: true, frames: true })
@@ -36,6 +37,7 @@ export function runAccountsService(options: AccountsServiceOptions): ServiceProc
     token: options.token,
     requests: (options.start ?? startAccounts)(publisher.scope(api), {
       connected,
+      reconnected: (listener) => { reconnected.push(listener) },
       rows: async () => {
         const agents = agentsIn(await core?.query('agents'))
         // None said is not none there: an account that one of them uses would be signed out under it.
@@ -49,6 +51,8 @@ export function runAccountsService(options: AccountsServiceOptions): ServiceProc
       publisher.connected(connection)
       void lifecycle.connected((query, payload) => connection.query(query, payload))
       connect()
+      if (!isFirst) for (const listener of reconnected) listener()
+      isFirst = false
     },
     onDisconnected: () => {
       publisher.disconnected()

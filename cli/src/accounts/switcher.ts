@@ -135,7 +135,7 @@ async function inTime<T>(ms: number, ask: (signal: AbortSignal) => Promise<T>, g
 }
 
 /** The last lines of the conversation at [path]: what its last turn came to is in them. */
-async function tailOf(path: string): Promise<string[]> {
+export async function tailOf(path: string): Promise<string[]> {
   const place = await leadsTo(path), { size } = await answered(place, () => stat(place))
   const lines: string[] = []
   for await (const line of linesFrom(place, Math.max(0, size - TAIL_BYTES))) if (line !== null) lines.push(line)
@@ -593,7 +593,8 @@ export function createSwitcher(deps: SwitchDeps): {
     const { engine } = from, key = await keyOf(from)
     if (!key) throw refused(job, 'busy')
     const last = await lastTurn(job.row), stop = last?.stop
-    if (!job.stop && stop && counts(stop, { pickedAt: store.pickedAt(engine, stop.agentId), handled: store.handled(stop.id), now: now() })) {
+    // Back on an account at its limit there is nothing to go on with.
+    if (!job.back && !job.stop && stop && counts(stop, { pickedAt: store.pickedAt(engine, stop.agentId), handled: store.handled(stop.id), now: now() })) {
       job.stop = stop
       job.record.stop = stop.id
     }

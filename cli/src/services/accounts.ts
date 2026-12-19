@@ -8,9 +8,9 @@
  * timer, and with no account added nothing but the watch of each agent's transcript (accounts/watch.ts).
  *
  * An agent that stops at its account's limit is offered the next account on its own row (`accountState`), by ids alone, as
- * a guest may see that row.
+ * a guest may see that row, and the same row says how its switch goes (accounts/switcher.ts).
  */
-import { createChoices, type Choice } from '../accounts/choices.js'
+import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
 import { createCoreDoor, type CoreDoor } from '../accounts/coreDoor.js'
 import { createExchange, type ExchangeDeps } from '../accounts/exchange.js'
@@ -20,11 +20,13 @@ import { createIdentities } from '../accounts/identity.js'
 import { offeredFolders, type Offered } from '../accounts/offered.js'
 import { newest, untilOf } from '../accounts/rules.js'
 import { isName } from '../accounts/shared.js'
-import type { FoundStop } from '../accounts/stops.js'
+import { endedInError, type FoundStop } from '../accounts/stops.js'
 import { createAccountStore, launchEnv, readAccountKeys } from '../accounts/store.js'
-import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
+import { createSwitcher, tailOf } from '../accounts/switcher.js'
+import { createTurnWatch } from '../accounts/turns.js'
+import type { Account, AccountEngine, AccountState, Cooldown, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import { createStopWatch } from '../accounts/watch.js'
-import { openDaemon, whereFor } from '../agentClient/daemon.js'
+import { openDaemon, whereFor, type Daemon } from '../agentClient/daemon.js'
 import type { AgentView, Asker, CoreApi, ServiceRequest, ServiceRequests } from '../core/api.js'
 import { accountHome } from '../lib/accountHome.js'
 import { errorKind } from '../lib/log.js'
@@ -52,7 +54,11 @@ export interface AccountsDeps extends Pick<ExchangeDeps, 'machines' | 'linked' |
   rows(): Promise<readonly AgentView[]>
   /** Once the daemon takes requests. */
   connected: Promise<void>
-  door: Pick<CoreDoor, 'link' | 'usage' | 'endSignIn' | 'moves' | 'look'>
+  /** Each time after that. */
+  reconnected(listener: () => void): void
+  door: CoreDoor
+  /** This computer's own daemon. */
+  local(): Promise<Daemon>
   home: string
   now(): number
 }
@@ -65,7 +71,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const {
     now = Date.now, home = accountHome(), door = createCoreDoor(), env = launchEnv, shellAnswers = loginShellAnswers,
     identities = createIdentities({ readText: settingsThere, env }),
-    rows = async () => core.agents.all(), connected = Promise.resolve(),
+    rows = async () => core.agents.all(), connected = Promise.resolve(), reconnected = () => {},
+    local = () => openDaemon(whereFor(undefined)),
     machines = () => accountMachines(), linked = isLinked, open = (machineId: string) => openDaemon(whereFor(undefined), machineId),
   } = deps
   // The core's own id, as the usage service has it: an account by another id is one that usage_read doesn't know.
@@ -86,21 +93,34 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const choices = createChoices({
     store, home, env, now,
     keys: () => readAccountKeys(core.dataDir),
-    identity: async (account) => {
-      const failures = createFailures()
-      const { identity, changed } = await whoIs(account, false, failures)
-      failures.log()
-      exchange.send({ shared: changed })
-      return identity
-    },
-    reading: async (engine, key) => {
-      const windows = [...signedIn(engine), ...elsewhere(engine)].filter((each) => each.key === key).map((each) => each.windows)
-      return windows.some((each) => each.length) ? newest(windows) : null
-    },
+    identity: (account) => identityOf(account), reading,
     commands: async (row) => (await door.look(row)).commands,
     changed: mark,
-    cooled: (cooldowns) => { exchange.send({ cooldowns: [...cooldowns] }) },
+    cooled,
     allLimited: (engine) => { log(`no account left · ${engine}`) },
+  })
+  const switcher = createSwitcher({
+    store, door, rows, reading, cooled, home, env, now, dataDir: core.dataDir,
+    identities: { read: identityOf },
+    log: (line) => { console.log(line) },
+    changed: (agentId) => {
+      const state = switcher.state(agentId)
+      // One that the lab refuses there is not offered again.
+      if (state?.stop && (state.show === 'moved' || state.why === 'lab_refused')) choices.answered(agentId, state.stop)
+      if (state) switched.add(agentId)
+      else switched.delete(agentId)
+      turns.follow([...switched])
+      mark(agentId)
+    },
+    // Counted with the dials' part (3.2).
+    ended: () => {},
+  })
+  /** The agents whose switch has something to say, and may hear the end of a turn. */
+  const switched = new Set<string>()
+  const turns = createTurnWatch({
+    open: local, log: (line) => { console.log(line) },
+    ended: (agentId) => { void turnEnded(agentId) },
+    caughtUp: () => { void goOn() },
   })
   const watch = createStopWatch({ onStop: stopped, onAsked: choices.asked, log })
 
@@ -139,6 +159,23 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     seen.set(id, { identity, windows: before === key ? kept : [] })
     return { identity, changed: await failures.of('key not kept', store.setKey(id, key)) ?? [] }
   }
+
+  /** The same for a choice or a switch, which need no more than that. */
+  async function identityOf(account: Account, fresh = false): Promise<Identity> {
+    const failures = createFailures()
+    const { identity, changed } = await whoIs(account, fresh, failures)
+    failures.log()
+    exchange.send({ shared: changed })
+    return identity
+  }
+
+  /** The newest reading of an account, wherever it was taken. Null: none. */
+  async function reading(engine: AccountEngine, key: string): Promise<UsageWindow[] | null> {
+    const windows = [...signedIn(engine), ...elsewhere(engine)].filter((each) => each.key === key).map((each) => each.windows)
+    return windows.some((each) => each.length) ? newest(windows) : null
+  }
+
+  function cooled(cooldowns: readonly Cooldown[]): void { exchange.send({ cooldowns: [...cooldowns] }) }
 
   /** Answers the records it changed, for the other computers. */
   async function read(account: Account, fresh: boolean, failures: Failures): Promise<SharedAccount[]> {
@@ -188,9 +225,28 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     await asked
   }
 
-  /** Puts what that agent is offered on its row, or takes it off. */
+  /** A turn ended of an agent that was switched, or waits to be. */
+  async function turnEnded(agentId: string): Promise<void> {
+    const row = running.get(agentId)
+    if (!row) return
+    const { engine, transcriptPath } = row
+    // One that can't be read is taken for a turn that went well: the row's line goes, and nothing else.
+    const error = transcriptPath !== null && await tailOf(transcriptPath).then((lines) => endedInError(engine as AccountEngine, lines), () => false)
+    switcher.turnEnded(row, error)
+  }
+
+  /** Goes on with the switches that were under way. */
+  const goOn = (): Promise<void> => rows().then(switcher.resume).catch((error: unknown) => { log(`switches not gone on with · ${errorKind(error)}`) })
+
+  /** What the row says: how its switch goes or ended, before the choice it was for. A later stop's choice is news again. */
+  function stateOf(agentId: string): AccountState | undefined {
+    const its = switcher.state(agentId), choice = choices.at(agentId)?.state
+    return its && (!choice || its.stop === choice.stop || isUnderWay(its)) ? its : choice
+  }
+
+  /** Puts what is to be said of that agent's account on its row, or takes it off. */
   function mark(agentId: string): void {
-    const row = running.get(agentId), state = choices.at(agentId)?.state
+    const row = running.get(agentId), state = stateOf(agentId)
     if (!row || !state && !marked.has(agentId)) return
     if (state) marked.add(agentId)
     else marked.delete(agentId)
@@ -206,7 +262,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       running.delete(event.agentId)
       marked.delete(event.agentId)
       watch.ended(event.agentId)
-      choices.asked(event.agentId)
+      switcher.cancel(event.agentId)
+      // The switch itself ends its engine, and its choice is there again if it goes back.
+      if (switcher.state(event.agentId)?.show !== 'moving') choices.asked(event.agentId)
     }
   }, { each: true, frames: true })
 
@@ -214,9 +272,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   const nameOf = (its: { name: string | null; number: number | null } | null | undefined): string | null =>
     its ? its.name ?? (its.number === null ? 'System default' : `Account ${its.number}`) : null
 
-  function choiceShown({ agentId, stop: { engine }, state, codex, elsewhere: key }: Choice): Record<string, unknown> {
+  function choiceShown({ agentId, stop: { engine }, state, codex, elsewhere: key }: Choice): Record<string, unknown>[] {
+    const shown = stateOf(agentId)!
+    if (isUnderWay(shown)) return []
     const named = (id: string | undefined) => nameOf(store.list(engine).find((account) => account.id === id))
-    return { agentId, state, from: named(state.from), to: key ? nameOf(store.known(engine, key)) : named(state.to), codex }
+    return [{ agentId, state: shown, from: named(state.from), to: key ? nameOf(store.known(engine, key)) : named(state.to), codex }]
   }
 
   const all = (): Account[] => ENGINES.flatMap((engine) => store.list(engine))
@@ -313,13 +373,73 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     return answer
   }
 
+  /** Whether the core can bring an agent back on another account. One that doesn't say may be able to: the switch asks again. */
+  const canMove = (): Promise<boolean> => door.moves().catch(() => true)
+
+  /** One tap on a row: go, wait, go back, or cancel; or an account picked by name for that agent. */
+  async function switchAgent({ agentId, stop, action, to, mayEnd = false }: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!isText(agentId) || typeof mayEnd !== 'boolean') return INVALID
+    if (action === 'cancel') return switcher.cancel(agentId) ? { ok: true } : { error: 'NOT_FOUND' }
+    if (isText(to) && stop === undefined && action === undefined) return pick(agentId, to, mayEnd)
+    if (!isText(stop)) return INVALID
+    if (action === 'wait') {
+      // Both: what became of the switch, and the choice that is still there.
+      const read = switcher.dismiss(agentId, stop)
+      return choices.wait(agentId, stop) || read ? { ok: true } : { error: 'STALE_STOP' }
+    }
+    if (action !== 'switch' && action !== 'back') return INVALID
+    const row = running.get(agentId), choice = choices.at(agentId)
+    if (action === 'back') {
+      const was = switcher.state(agentId)
+      const from = was?.why === 'lab_refused' && was.stop === stop && row && store.list(row.engine as AccountEngine).find(({ id }) => id === was.from)
+      return from ? ask({ row, stop: null, to: from, mayEnd, named: true }) : { error: 'STALE_STOP' }
+    }
+    if (!row || !choice || choice.stop.id !== stop || choice.state.show !== 'choice' || choice.state.why) return { error: 'STALE_STOP' }
+    if (!await canMove()) return { error: 'UNSUPPORTED' }
+    return ask({ row, stop: choice.stop, to: null, mayEnd })
+  }
+
+  /** The person's. What it comes to is on the agent's row. */
+  function ask(want: Omit<Parameters<typeof switcher.ask>[0], 'by'>): { ok: true } | { error: 'ALREADY' } {
+    const taken = switcher.ask({ ...want, by: 'tap' })
+    return 'error' in taken ? taken : { ok: true }
+  }
+
+  /** An account the person picked by name for that agent: that one, or why not. */
+  async function pick(agentId: string, to: string, mayEnd: boolean): Promise<Record<string, unknown>> {
+    const row = (await rows()).find((each) => each.agentId === agentId && each.active)
+    if (!row) return { error: 'NOT_FOUND' }
+    if (row.guest) return { error: 'NOT_YOURS' }
+    const { engine } = row
+    // On a local, shared or API model it runs on no account.
+    if (!isEngine(engine) || row.grid) return { error: 'NO_ACCOUNTS' }
+    await store.look()
+    const accounts = store.list(engine), account = accounts.find(({ id }) => id === to)
+    if (!account) return { error: 'NOT_FOUND' }
+    const from = await accountOf(row, accounts, { home, env })
+    if (from?.id === to) return { error: 'ALREADY_ON' }
+    if (from && (await identityOf(from)).state === 'apiKey') return { error: 'NO_ACCOUNTS' }
+    if (!await canMove()) return { error: 'UNSUPPORTED' }
+    const no = await switcher.check(row, account, mayEnd)
+    if (no) return { error: 'REFUSED', why: no.why, ...(no.until === undefined ? {} : { resetsAt: no.until }), ...(no.commands ? { commands: no.commands } : {}) }
+    const taken = switcher.ask({ row, stop: null, to: account, by: 'tap', mayEnd, named: true })
+    return 'error' in taken ? taken : { state: taken.state }
+  }
+
   void (async () => {
     await store.look()
     await connected
     if (ENGINES.some((engine) => store.list(engine).length > 1)) await askOthers()
   })().catch((error) => log(`folders not looked at · ${errorKind(error)}`))
-  void connected.then(async () => { await store.onlyAgents((await rows()).map(({ agentId }) => agentId)) })
-    .catch((error) => log(`agents not looked at · ${errorKind(error)}`))
+  void connected.then(async () => {
+    const there = await rows()
+    await store.onlyAgents(there.map(({ agentId }) => agentId))
+    await switcher.resume(there)
+  }).catch((error) => log(`agents not looked at · ${errorKind(error)}`))
+  reconnected(() => {
+    turns.again()
+    void goOn()
+  })
 
   const own = (type: string, answer: ServiceRequest): ServiceRequests => ({
     [type]: internalOnThrow(type, (payload, asker, closed) => ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' }),
@@ -334,11 +454,13 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       if (payload.cooldowns !== undefined) choices.again()
       return { ...answer }
     }),
-    ...own('accounts_choices', () => ({ choices: choices.all().map(choiceShown) })),
+    ...own('accounts_choices', () => ({ choices: choices.all().flatMap(choiceShown) })),
+    ...own('accounts_switch', switchAgent),
   }
 }
 
 const log = (line: string): void => console.log(`[accounts] ${line}`)
+const isUnderWay = ({ show }: AccountState): boolean => show === 'moving' || show === 'waiting'
 const isEngine = (value: unknown): value is AccountEngine => ENGINES.includes(value as AccountEngine)
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== ''
 

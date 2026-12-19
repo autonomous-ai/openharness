@@ -51,8 +51,14 @@ describe('the accounts in their own process', () => {
     void deps.connected!.then(() => { connected = true })
     await new Promise((resolve) => setImmediate(resolve))
     expect(connected).toBe(false)
+    let again = 0
+    deps.reconnected!(() => { again++ })
     options.onConnected!({ query: vi.fn(async () => ({})) } as never)
     await deps.connected
+    expect(again).toBe(0)
+    options.onDisconnected!()
+    options.onConnected!({ query: vi.fn(async () => ({})) } as never)
+    expect(again).toBe(1)
   })
 
   it("follow the core's agents, and publish on the run they were told of", async () => {

@@ -778,6 +778,7 @@ describe('an agent that stops at its limit', () => {
       instead = [async () => { moves(join(home, 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }, async () => ({ refused: 'asks' })]
       await pick({ stop: id, action: 'switch' })
       await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'lab_refused', from: idOf('work') }))
+      expect(await choices(service)).toEqual([])
       doing = IDLE
       expect(await pick({ stop: id, action: 'back' })).toEqual({ ok: true })
       await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('spare'), to: idOf('work') }))
@@ -801,6 +802,7 @@ describe('an agent that stops at its limit', () => {
     })
 
     it('picked by name at work: it waits for the turn\'s end, and can be cancelled', async () => {
+      writeFileSync(path, '')
       doing = { ...IDLE, state: 'working' }
       begin().tell({ kind: 'running', session: agent })
       await pick({ to: idOf('spare') })
@@ -817,6 +819,7 @@ describe('an agent that stops at its limit', () => {
     })
 
     it('one that waits is over when its agent has ended', async () => {
+      writeFileSync(path, '')
       doing = { ...IDLE, state: 'working' }
       begin().tell({ kind: 'running', session: agent })
       await pick({ to: idOf('spare') })
@@ -837,6 +840,7 @@ describe('an agent that stops at its limit', () => {
       ['one with background commands', () => { doing = { ...IDLE, commands: 2 } }, {}, { error: 'REFUSED', why: 'commands', commands: 2 }],
       ['an account that is signed out', () => { people.spare = { state: 'out' } }, {}, { error: 'REFUSED', why: 'signed_out' }],
     ])('picked by name, %s: says so, and nothing is started', async (_, given, payload, answer) => {
+      writeFileSync(path, refused(at))
       given()
       const its = begin()
       await isUp(its)
@@ -844,7 +848,48 @@ describe('an agent that stops at its limit', () => {
       expect([restarts, its.published]).toEqual([[], []])
     })
 
+    it('picked by name twice is one switch', async () => {
+      writeFileSync(path, '')
+      doing = { ...IDLE, state: 'working' }
+      begin().tell({ kind: 'running', session: agent })
+      await pick({ to: idOf('spare') })
+      expect(await pick({ to: idOf('spare') })).toEqual({ error: 'ALREADY' })
+    })
+
+    it('a core that does not say whether it can is asked to, and answers then', async () => {
+      const id = await offeredOne({ door: door({
+        moves: async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) }, restart: async () => ({ refused: 'unsupported' }),
+      }) })
+      expect(await pick({ stop: id, action: 'switch' })).toEqual({ ok: true })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'went_back' }))
+    })
+
+    it('the line goes at the end of a turn whose conversation can\'t be read, and with its agent', async () => {
+      const id = await offeredOne()
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['moved', ['one']]))
+      rmSync(agent.transcriptPath!)
+      turns.end('one')
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      const said = service.published.length
+      service.tell({ kind: 'ended', agentId: 'one' })
+      turns.end('one')
+      await settled()
+      expect(service.published).toHaveLength(said)
+    })
+
+    it('a daemon that follows no agent, or lists none, is one line each, and the switch is made', async () => {
+      const id = await offeredOne({ local: undefined })
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+      await soon(() => expect(logged.filter((line) => line.includes('turns not followed'))).toHaveLength(1))
+      begin({ rows: async () => { throw Object.assign(new Error('x'), { code: 'EMADEUP' }) } })
+      reconnect()
+      await soon(() => expect(logged.filter((line) => line.includes('switches not gone on with'))).toHaveLength(1))
+    })
+
     it('picked by name, an account at its limit: says until when', async () => {
+      writeFileSync(path, refused(at))
       usage.spare = { key: Y, windows: [room(100)] }
       begin({ door: door({ usage: async () => usage.spare }) })
       await isUp(service)
