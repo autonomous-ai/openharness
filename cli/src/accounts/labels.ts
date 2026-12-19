@@ -71,7 +71,7 @@ export interface LabelDeps extends DefaultsDeps {
 
 /** What a tool calls an account: never an email. A name with an `@` in it counts as none, and so does one that no computer
  *  would keep. */
-export function labelOf({ home, name, number }: Account): string {
+export function labelOf({ home, name, number }: Pick<Account, 'home' | 'name' | 'number'>): string {
   if (home === null) return 'System default'
   return name !== null && isName(name) && !name.includes('@') ? name : `Account ${number}`
 }

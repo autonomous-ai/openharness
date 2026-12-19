@@ -290,6 +290,21 @@ an agent's shell that is on another, and `harness ensure`'s new one too. The mac
 answer, or a Harness from before accounts, it starts on System default. When the folder of the account in use is gone,
 nothing is started: `Work's folder is gone. Choose another account.` The folder is in nothing either command prints.
 
+`--account <label>` starts it on that account instead, by the label `harness accounts` gives on the machine it starts on
+(`System default`, the name you gave it, or `Account 2`); `harness_start` takes it as `account`. The machine reads the account
+as it is now, 30 s at most. No other account takes its place: refused, nothing is started, and `--json` has the `code`.
+
+| `code` | When | Exit |
+|---|---|---|
+| `UNKNOWN_ACCOUNT` | No account has that label, or it has an `@`: an email is never sent, nor said again | 1 |
+| `SAME_LABEL` | Two accounts have it | 5 |
+| `SIGNED_OUT` | Signed out, on an API key, its folder is gone, or it is being removed | 5 |
+| `NO_ROOM` | At its limit | 5 |
+| `NO_ACCOUNTS` | The agent is not Claude Code or Codex | 5 |
+| `NOT_YOURS` | The machine is another account's, shared with you | 5 |
+| `UNSUPPORTED` | The machine's Harness is too old | 1 |
+| `BUSY`, `SERVICE_UNAVAILABLE`, `SERVICE_FAILED`, `INTERNAL` | The account could not be read: try again | 1 |
+
 `harness ps`, `show`, `wait`, `watch` and `close` take `--machine <name>` too, to read, wait for or close a
 harness on another of your machines: `harness new claude --machine office --name check -- …`, then
 `harness wait --machine office check` and `harness show --machine office check`.

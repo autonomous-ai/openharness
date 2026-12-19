@@ -23,7 +23,7 @@ it happens when this turn ends. Labels: harness accounts
 Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an account.`
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
-const ANSWER_MS = 30_000
+export const ANSWER_MS = 30_000
 
 interface Said {
   /** The agent's name; null when nobody was looked for. */
@@ -37,16 +37,19 @@ interface Said {
   next?: NextStep[]
 }
 
-/** What a line is made of: [name] is the agent's, [to] and [from] are labels, or null where the answer has none. */
-interface Facts {
+/** What a line is made of: [name] is the agent's, [to] a label, or null where the answer has none. */
+interface LabelFacts {
   name: string
   engine: string
   machine: string
   to: string | null
-  from: string | null
   answer: Record<string, unknown>
   now: number
   env: NodeJS.ProcessEnv
+}
+interface Facts extends LabelFacts {
+  /** A label too. */
+  from: string | null
   /** The command that moves it back. */
   back: string
 }
@@ -60,9 +63,11 @@ const positive = (value: unknown): number | null => Number.isSafeInteger(value) 
 const until = (at: number, now: number): string =>
   resetWhen(at, now, { h24: hour24(), offsetMin: localOffsetMin }).replace(/[AP]M$/, (half) => half.toLowerCase())
 
-/** The line of each refusal. Null: without what its line needs it is none of the service's. */
-const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'TOO_SOON' | 'ALREADY' | 'NO_ACCOUNTS' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED' | 'UNSUPPORTED',
-  (facts: Facts) => string | null> = {
+export const neverEmail = (env: NodeJS.ProcessEnv): string => `Use the account's label, never its email. Run: ${step(env, 'accounts')}`
+
+/** The refusals of a label, which a new agent has too (accountInUse.ts), and their lines. Null: without what its line needs it is
+ *  none of the service's. */
+export const LABEL_REFUSALS: Record<'UNKNOWN_ACCOUNT' | 'SAME_LABEL' | 'SIGNED_OUT' | 'NO_ROOM' | 'NO_ACCOUNTS' | 'UNSUPPORTED', (facts: LabelFacts) => string | null> = {
   UNKNOWN_ACCOUNT: ({ engine, machine, env }) => `No ${engine} account has that name on ${machine}. Run: ${step(env, 'accounts')}`,
   SAME_LABEL: ({ engine, machine }) => `Two ${engine} accounts have that name on ${machine}. Ask the person to rename one: ${people}.`,
   SIGNED_OUT: ({ to, machine }) => to && `${to} is not signed in with a subscription on ${machine}. Ask the person: ${people}.`,
@@ -70,6 +75,14 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
     const at = positive(resetsAt)
     return to && `${to} is at its limit${at === null ? '' : ` until ${until(at, now)}`}.`
   },
+  NO_ACCOUNTS: ({ name }) => `${name} does not run on an account Harness can switch.`,
+  UNSUPPORTED: ({ machine }) => `Update Harness on ${machine} to switch accounts.`,
+}
+
+/** The line of each refusal, as above. */
+const REFUSALS: Record<Uppercase<SwitchWhy> | keyof typeof LABEL_REFUSALS | 'TOO_SOON' | 'ALREADY' | 'NOT_YOURS' | 'NOT_RUNNING' | 'CANCELLED',
+  (facts: Facts) => string | null> = {
+  ...LABEL_REFUSALS,
   DRAFT: ({ name }) => `${name} has unsent text. Ask the person to send or clear it.`,
   COMMANDS({ answer: { commands } }) {
     const n = positive(commands)
@@ -82,7 +95,6 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
   },
   ALREADY: ({ name }) => `${name} is being switched already.`,
   TWO_PANES: ({ name }) => `${name} is open in another pane. Close that one first.`,
-  NO_ACCOUNTS: ({ name }) => `${name} does not run on an account Harness can switch.`,
   NOT_YOURS: ({ name }) => `${name} is not yours to switch.`,
   // As `harness tell` says it.
   NOT_RUNNING: ({ name }) => `${name} is no longer running: it was closed or stopped. Start a new harness with the whole task.`,
@@ -95,11 +107,10 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
   // It may be on either.
   UNSURE: ({ name, to }) => to && `Couldn't switch ${name} to ${to}. Check the agent.`,
   STOPPED: ({ name, to }) => to && `${name} stopped during the switch to ${to}. Its conversation is kept; the person can resume it.`,
-  UNSUPPORTED: ({ machine }) => `Update Harness on ${machine} to switch accounts.`,
 }
 
 /** The answers that are said in another's words: whoever is no owner there is told so by the core or by the service. */
-const SAID_AS = new Map([['OWNER_REQUIRED', 'NOT_YOURS'], ['GUEST_NOT_ALLOWED', 'NOT_YOURS'], ['NOT_YOUR_HARNESS', 'NOT_YOURS'], ['NOT_FOUND', 'NOT_RUNNING']])
+export const SAID_AS = new Map([['OWNER_REQUIRED', 'NOT_YOURS'], ['GUEST_NOT_ALLOWED', 'NOT_YOURS'], ['NOT_YOUR_HARNESS', 'NOT_YOURS'], ['NOT_FOUND', 'NOT_RUNNING']])
 
 export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): Promise<number> {
   return run(SWITCH_USAGE, deps, wantsJson, argv, async (s) => {
@@ -108,7 +119,7 @@ export function switchCommand(argv: readonly string[], deps: ClientDeps = {}): P
     if (names.length > 1) throw new UsageError('Switch one harness at a time.')
     if (!label) throw new UsageError('Name the account: --account <label>.')
     if (label.includes('@')) {
-      return say(s, json, { agent: null, result: 'refused', code: 'UNKNOWN_ACCOUNT', line: `Use the account's label, never its email. Run: ${step(s.env, 'accounts')}` })
+      return say(s, json, { agent: null, result: 'refused', code: 'UNKNOWN_ACCOUNT', line: neverEmail(s.env) })
     }
     const away = await machineOf(s, s.where(), machine)
     if (away && !names.length) throw new UsageError(`Name the harness to switch on ${away.label}.`)
@@ -151,7 +162,7 @@ function commandsFor(s: Setup, t: Target, typed: string | undefined, away: Away 
   }
 }
 
-const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
+export const accountOption = (label: string | null): Command => label === null ? { flag: '--account <label>', arg: 'account: "<label>"' }
   : { flag: `--account ${shellWord(label)}`, arg: `account: ${JSON.stringify(label)}` }
 
 async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | 'tap'; self?: true }, command: ReturnType<typeof commandsFor>): Promise<Said> {
@@ -189,7 +200,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
 const isRefusal = (code: string): code is keyof typeof REFUSALS => Object.hasOwn(REFUSALS, code)
 
 /** Another machine's word is taken for a label only where it can be one. */
-const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
+export const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
 
 function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next }: Said): number {
   if (json) s.out(JSON.stringify({ agent, result, from, account, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))

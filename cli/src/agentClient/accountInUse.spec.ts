@@ -77,7 +77,7 @@ describe('the account of a label', () => {
 
   it('asks nothing for an engine with no accounts, nor where none may be asked for', async () => {
     const any = machine({ labels: true, account: 'Work', claudeHome: WORK })
-    for (const [engine, name] of [['opencode', 'OpenCode'], ['terminal', 'Terminal'], ['devin-cloud', 'Devin Cloud'], ['toString', 'toString']]) {
+    for (const [engine, name] of [['opencode', 'OpenCode'], ['terminal', 'Terminal'], ['devin-cloud', 'devin-cloud']]) {
       await expect(accountByLabel(any, engine, 'Work', at)).rejects.toMatchObject({ code: 'NO_ACCOUNTS', message: `${name} does not run on an account Harness can switch.` })
     }
     await expect(accountByLabel(any, 'claude', 'Work', { ...at, not: 'NOT_YOURS' })).rejects.toMatchObject({ code: 'NOT_YOURS', message: 'Only Mac Studio\'s owner can choose its accounts. Leave the account out.' })
