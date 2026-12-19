@@ -401,6 +401,14 @@ class AgentCreationAttempt {
   /// New Harness runs, is not needed to prove it.
   bool _codexHomeTrusted = false;
 
+  /// Its account was picked for it, also when that is the default one, which has no folder. Else a Claude or Codex agent
+  /// on its own models starts on the account in use on its machine.
+  bool accountPicked = false;
+
+  /// The folder of the account in use as this attempt was sent, or none. The same for every try of one attempt.
+  ({String? folder})? _accountInUse;
+  bool _onAccountInUse = false;
+
   bool get awaitingConfirmation => _awaitingConfirmation;
 
   /// What the machine answered a create, for a test's fake `createAgent`: the harness it made, or that the
@@ -4729,11 +4737,6 @@ class AppNotifier extends ChangeNotifier {
 
   /// The first workspace on a computer new to Harness opens with agents already in it.
   final FirstArrival firstArrival;
-
-  /// How this app finds Harness's folders: this computer's look, or a test's,
-  /// so a folder a test pins does not depend on the computer running it.
-  @visibleForTesting
-  HomeLook? homeLook;
 
   /// Whether this computer had the Harness CLI before this launch's setup: `~/.harness/cli`
   /// exists. Tests answer no, as on a fresh computer.
@@ -15145,8 +15148,6 @@ class AppNotifier extends ChangeNotifier {
     }
   }
 
-  final _addingClaude = <String>{};
-
   /// What `usage_read` last said per account, kept so opening the picker again does not call the vendors again.
   final _usageCache = <(String, String, String), ({DateTime at, int? left})>{};
   static const _usageFresh = Duration(minutes: 5);
@@ -15258,55 +15259,6 @@ class AppNotifier extends ChangeNotifier {
     ]);
   }
 
-  /// Opens a Claude that is signed out in a new account folder beside the others on [machineId]:
-  /// the picker lists it once the person has run /login there. A pane cannot be given an
-  /// environment, so Claude is started with `claudeHome` instead of `CLAUDE_CONFIG_DIR`.
-  Future<String?> addClaudeAccount(String machineId, String agentId) async {
-    if (stateOf(machineId)?.isLocalMachine != true) {
-      return 'A Claude account can be added on this computer only.';
-    }
-    final source = stateOf(machineId)?.agents
-        .where((a) => a.id == agentId)
-        .firstOrNull;
-    final folder =
-        source?.project?.cwd ??
-        (source == null ? null : stateOf(machineId)?.projectOf(source)?.cwd);
-    if (folder == null) {
-      return 'This harness has no project folder to open Claude in.';
-    }
-    // One add at a time per machine: a second click would pick the same folder.
-    if (!_addingClaude.add(machineId)) {
-      return 'A Claude account is already being added.';
-    }
-    try {
-      final listed = await listClaudeProfiles(machineId);
-      final rows =
-          (listed['profiles'] as List?)?.whereType<Map>().toList() ?? [];
-      final home = rows.isEmpty ? null : rows.first['path'] as String?;
-      if (home == null) return 'Could not reach this machine.';
-      // A folder is free when the machine does not list it and no agent here runs in it.
-      final taken = {
-        for (final r in rows) r['path'],
-        for (final a in stateOf(machineId)?.agents ?? const <Agent>[])
-          a.claudeHome,
-      };
-      final path = newClaudeAccountFolder(home, taken, look: homeLook);
-      // The folder only exists once Claude has signed in there; the machine finds it by itself then.
-      final error = await createAgent(
-        machineId,
-        engine: 'claude',
-        folder: folder,
-        claudeHome: path,
-      );
-      if (error == null) {
-        agentChangeNotice?.call('Run /login, then pick it again');
-      }
-      return error;
-    } finally {
-      _addingClaude.remove(machineId);
-    }
-  }
-
   /// Starts an agent, or recovers this form's earlier request after a lost reply.
   /// Returns null on success, or an inline message; [attempt] tells the form
   /// whether to offer Check status instead of inviting another creation.
@@ -15351,6 +15303,12 @@ class AppNotifier extends ChangeNotifier {
     HarnessPlacement? placement,
   }) async {
     final creation = attempt ?? AgentCreationAttempt();
+    creation._onAccountInUse =
+        !creation.accountPicked &&
+        codexHome == null &&
+        claudeHome == null &&
+        model == null &&
+        (engine == 'claude' || engine == 'codex');
     final choices = <String, dynamic>{
       'engine': engine,
       if (projectFolder == null && folder != null) 'cwd': folder,
@@ -15969,6 +15927,24 @@ class AppNotifier extends ChangeNotifier {
         }
       }
     }
+    if (!creation.awaitingConfirmation && creation._onAccountInUse) {
+      final engine = choices['engine'] as String;
+      final known = creation._accountInUse ??= (
+        folder: await accounts.folderForNewAgents(machineId, engine),
+      );
+      final moved = creation.background
+          ? null
+          : _creationPlacementError(targetId, split, placement: placement);
+      if (moved != null) return creation._complete(moved);
+      if (_disposed || machineStates[machineId] != machine) {
+        return creation._complete(
+          'The selected machine changed. Choose the machine again.',
+        );
+      }
+      if (known.folder case final folder?) {
+        launchChoices = {...launchChoices, '${engine}Home': folder};
+      }
+    }
     // Start closes the form at once: the tile follows the clone and the
     // start, however long the clone takes (#5664).
     if (!creation.awaitingConfirmation &&
@@ -16033,6 +16009,7 @@ class AppNotifier extends ChangeNotifier {
         'INVALID_GRID',
         'GRID_UNAVAILABLE',
         'INVALID_CODEX_HOME',
+        'INVALID_CLAUDE_HOME',
         'INVALID_DSH',
         'PROMPT_UNSUPPORTED',
         'PROMPT_TOO_LONG',
@@ -17754,7 +17731,10 @@ class AppNotifier extends ChangeNotifier {
       folder: cwd,
       dsh: source.dsh,
       codexHome: source.codexHome,
-      attempt: AgentCreationAttempt().._codexHomeTrusted = true,
+      claudeHome: source.claudeHome,
+      attempt: AgentCreationAttempt()
+        ..accountPicked = true
+        .._codexHomeTrusted = true,
       agent: source.namedAgent,
       permissionMode: source.permissionMode,
       // Unrecorded is not "off": an older daemon's agent clones the way a new
@@ -18149,7 +18129,7 @@ class AppNotifier extends ChangeNotifier {
         permissionMode: mode,
         bypassPermission: mode == 'auto' || mode == 'full',
         prompt: change.handoff,
-        attempt: change.creation,
+        attempt: change.creation..accountPicked = change.profile != null,
       );
       if (error != null) return error;
       nextId = change.creation.agentId;
@@ -23752,26 +23732,6 @@ String machineSelectErrorText(String code, String machine) => switch (code) {
 String startupLogLine(Map<String, int> timings) => timings.entries
     .map((step) => '${step.key} after ${step.value} ms')
     .join(', ');
-
-/// The first folder among [home]'s Claude profiles that is not [taken]: where
-/// "Add Claude account" opens a new Claude. [home] is only ever this
-/// computer's, so this computer's look finds the root; [look] is for tests.
-String newClaudeAccountFolder(
-  String home,
-  Set<Object?> taken, {
-  HomeLook? look,
-}) {
-  final profiles = HarnessHome.of(
-    home,
-    join: separatorJoin('/'),
-    look: look,
-  ).path(HarnessEntry.claudeProfiles);
-  var n = 1;
-  while (taken.contains('$profiles/$n')) {
-    n++;
-  }
-  return '$profiles/$n';
-}
 
 /// A background re-read that counts from its last read, run only while the window is in sight
 /// (#5298). Paused, its last read is kept; resumed, it reads at once if [interval] has passed since

@@ -6673,6 +6673,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
       });
       return;
     }
+    if (choice.destination.addsClaudeAccount) {
+      _closeSearch(restoreFocus: false);
+      await _settings(SettingsSection.accounts);
+      return;
+    }
     if (choice.destination.agentEngine case final engine?) {
       final search = _search!;
       final machineId = search.agentSelectionMachineId,
@@ -6682,13 +6687,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
       // A switch that goes on stops the old run, and with it what that run
       // started; one that does nothing or is refused stops nothing.
       var notKept = const <String>[];
-      if (!choice.destination.addsClaudeAccount &&
-          app.changeAgentStops(
-            machineId,
-            agentId,
-            engine,
-            profile: choice.destination.agentProfile,
-          )) {
+      if (app.changeAgentStops(
+        machineId,
+        agentId,
+        engine,
+        profile: choice.destination.agentProfile,
+      )) {
         final agent = app
             .stateOf(machineId)
             ?.agents
@@ -6701,14 +6705,12 @@ class _SwarmScreenState extends State<SwarmScreen> {
         }
         if (!mounted) return;
       }
-      final error = choice.destination.addsClaudeAccount
-          ? await app.addClaudeAccount(machineId, agentId)
-          : await app.changeAgent(
-              machineId,
-              agentId,
-              engine,
-              profile: choice.destination.agentProfile,
-            );
+      final error = await app.changeAgent(
+        machineId,
+        agentId,
+        engine,
+        profile: choice.destination.agentProfile,
+      );
       // The computers that did not keep its harnesses are said once it
       // switched, where a refusal is said.
       final said = error ?? (notKept.isEmpty ? null : notKept.join(' '));

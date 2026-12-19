@@ -54,6 +54,9 @@ class AccountsController extends ChangeNotifier {
     Duration(seconds: 5),
   ];
 
+  /// How long a new agent waits to be told its account's folder.
+  static const folderWait = Duration(seconds: 2);
+
   /// Back in front sooner than this after the last list, the app does not ask again.
   static const freshFor = Duration(minutes: 5);
 
@@ -121,6 +124,51 @@ class AccountsController extends ChangeNotifier {
       for (final machine in _machines.values)
         ?machine.usage[(account.engine, key)],
     ]);
+  }
+
+  /// The account new agents of [engine] start on at [machineId], or null while that isn't known.
+  EngineAccount? forNewAgents(String machineId, String engine) {
+    for (final each in of(machineId)) {
+      if (each.engine.name != engine) continue;
+      return each.accounts
+          .where((account) => account.id == each.newAgents)
+          .firstOrNull;
+    }
+    return null;
+  }
+
+  /// The folder a new agent of [engine] starts in at [machineId]: that of the account in use there. Null for System
+  /// default, which needs none, and where that computer doesn't say in [folderWait], or no longer has the folder.
+  Future<String?> folderForNewAgents(String machineId, String engine) async {
+    final wait = Completer<String?>();
+    final timer = Timer(folderWait, () => wait.complete());
+    unawaited(
+      _folderForNewAgents(
+        machineId,
+        engine,
+      ).then((folder) => wait.isCompleted ? null : wait.complete(folder)),
+    );
+    final folder = await wait.future;
+    timer.cancel();
+    return folder;
+  }
+
+  Future<String?> _folderForNewAgents(String machineId, String engine) async {
+    if (!_canAsk(machineId)) return null;
+    if (statusOf(machineId) == AccountsStatus.reading) await refresh(machineId);
+    final account = forNewAgents(machineId, engine);
+    if (account == null || account.isDefault) return null;
+    final answer = await _ask(machineId, '${engine}_profiles_list', const {
+      'observedPaths': <String>[],
+    });
+    final profiles = answer['profiles'];
+    if (profiles is! List) return null;
+    for (final profile in profiles.whereType<Map<Object?, Object?>>()) {
+      if (profile['id'] != account.id) continue;
+      final path = profile['path'];
+      return path is String && profile['default'] != true ? path : null;
+    }
+    return null;
   }
 
   /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.

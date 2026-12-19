@@ -10,6 +10,9 @@ import 'package:collection/collection.dart' show compareNatural;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../core/home_dir.dart';
 import '../core/codex_profiles.dart';
 import '../core/launch_setup.dart';
@@ -563,6 +566,8 @@ class NewHarnessController extends ChangeNotifier {
           '“${_short(this.task)}” will not be sent. Choose another agent to send it.';
     }
     app.addListener(_onApp);
+    app.accounts.addListener(_accountsChanged);
+    unawaited(app.accounts.refresh(_machineId));
     _refresh();
     unawaited(
       app.agentPreference.load().then((_) {
@@ -1257,7 +1262,8 @@ class NewHarnessController extends ChangeNotifier {
 
   List<NewHarnessOption> _modelOptions() {
     final catalog = _modelCatalog;
-    final subscription = _profile == null
+    // It reads the default account.
+    final subscription = _accountLabel == null
         ? _modelUsage?.subscriptionFor(
             _engine,
             local: _machine?.isLocalMachine == true,
@@ -1269,7 +1275,7 @@ class NewHarnessController extends ChangeNotifier {
         NewHarnessOption(
           id: defaultModelId,
           title: subscriptionLabel,
-          detail: '${_profile?.label ?? 'Default account'} on $machineLabel',
+          detail: '${_accountLabel ?? 'Default account'} on $machineLabel',
           meta: switch (subscription?['status']) {
             final String status => status,
             _ => null,
@@ -1331,10 +1337,39 @@ class NewHarnessController extends ChangeNotifier {
 
   LocalCodexProfile? _profile;
   bool _profileChosen = false;
-  String? get profileLabel =>
-      _base == 'codex' && (_profileChosen || _profile != null)
-      ? _profile?.label ?? (_desktopChoices ? 'Default account' : 'Default')
-      : null;
+  String? get profileLabel => _base != 'codex'
+      ? null
+      : _accountLabel ??
+            (_profileChosen
+                ? (_desktopChoices ? 'Default account' : 'Default')
+                : null);
+
+  /// The account this harness starts on when nobody picks one, or null for the default one.
+  EngineAccount? get _accountInUse {
+    final account = _profileChosen || asGuest
+        ? null
+        : app.accounts.forNewAgents(_machineId, _base);
+    return account == null || account.isDefault ? null : account;
+  }
+
+  String? get _accountLabel =>
+      _profile?.label ??
+      switch (_accountInUse) {
+        final account? => accountName(account),
+        null => null,
+      };
+
+  /// An account list here says which account is for new agents, so the last start's is not asked for again.
+  bool get _hasAccounts => switch (app.accounts.statusOf(_machineId)) {
+    AccountsStatus.read || AccountsStatus.reading => true,
+    _ => false,
+  };
+
+  void _accountsChanged() {
+    if (_disposed || locked) return;
+    if (_desktopChoices) _restoreProfile();
+    _refresh();
+  }
 
   NewHarnessDraft get draft => NewHarnessDraft(
     machineId: _machineId,
@@ -1460,6 +1495,13 @@ class NewHarnessController extends ChangeNotifier {
   String get _settingsEngine => _agentPreview ?? _engine;
   LocalCodexProfile? get _settingsProfile =>
       _settingsEngine == _engine ? _profile : null;
+  LocalCodexProfile? get _profileInUse {
+    final id = _settingsEngine == _engine ? _accountInUse?.id : null;
+    return id == null
+        ? null
+        : _profiles.where((each) => each.id == id).firstOrNull;
+  }
+
   List<PermissionMode> get _settingsModes =>
       permissionModesOf(_baseOf(_settingsEngine));
   String get _settingsMode =>
@@ -2074,9 +2116,10 @@ class NewHarnessController extends ChangeNotifier {
     NewHarnessField.mode => option.id == _settingsMode,
     NewHarnessField.profile =>
       option.id ==
-          (_settingsProfile == null
-              ? defaultProfileId
-              : 'profile:${_settingsProfile!.path}'),
+          switch (_settingsProfile ?? _profileInUse) {
+            final profile? => 'profile:${profile.path}',
+            null => defaultProfileId,
+          },
   };
   bool _isCurrent(NewHarnessOption option) => isCurrent(option);
 
@@ -2156,14 +2199,25 @@ class NewHarnessController extends ChangeNotifier {
       _model = saved.model;
       if (_model != null) unawaited(refreshModels());
     }
-    if (!_profileChosen &&
-        saved.profileMachineId == _machineId &&
-        _engine == 'codex' &&
-        _model == null) {
-      _profile = saved.profile;
-      _profileChosen = true;
-      if (_profile != null) unawaited(refreshProfiles());
+    _restoreProfile();
+  }
+
+  void _restoreProfile() {
+    final saved = app.agentPreference.successfulLaunch;
+    if (saved?.profile == null ||
+        _restoringDraft ||
+        _noAgentSetup ||
+        _hasAccounts ||
+        _profileChosen ||
+        saved!.engine != _engine ||
+        saved.profileMachineId != _machineId ||
+        _engine != 'codex' ||
+        _model != null) {
+      return;
     }
+    _profile = saved.profile;
+    _profileChosen = true;
+    unawaited(refreshProfiles());
   }
 
   List<NewHarnessOption> _projectMenu() {
@@ -2479,6 +2533,7 @@ class NewHarnessController extends ChangeNotifier {
     _profileChosen = false;
     _agentPreview = null;
     _resetProfiles();
+    unawaited(app.accounts.refresh(id));
     _machineRevision++;
     _listDebounce?.cancel();
     _hiddenFolderDebounce?.cancel();
@@ -4298,6 +4353,7 @@ class NewHarnessController extends ChangeNotifier {
       return null;
     }
 
+    attempt.accountPicked = base == 'codex' && _profileChosen;
     final form = attempt.form = NewHarnessStart(
       draft: draft.forAnotherStart,
       attachments: attachments?.copy(),
@@ -4431,6 +4487,7 @@ class NewHarnessController extends ChangeNotifier {
     _listDebounce?.cancel();
     _hiddenFolderDebounce?.cancel();
     app.removeListener(_onApp);
+    app.accounts.removeListener(_accountsChanged);
     _modelUsage?.removeListener(_refresh);
     if (_ownsModelUsage) _modelUsage?.dispose();
     super.dispose();

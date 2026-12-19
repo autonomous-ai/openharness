@@ -1858,7 +1858,7 @@ class SwarmSearchController extends ChangeNotifier {
                 row(engine, profile: profile, several: true)
             else
               row(engine),
-        // Only a machine that listed its Claude accounts can open another folder.
+        // Only for a machine that listed its Claude accounts.
         if (_agentProfiles['claude'] != null &&
             'add claude account'.contains(matchQuery.toLowerCase()) &&
             canSelectAgent('claude'))
@@ -1868,7 +1868,7 @@ class SwarmSearchController extends ChangeNotifier {
             addsClaudeAccount: true,
             engine: 'claude',
             title: 'Add Claude account…',
-            detail: 'Opens Claude to sign in',
+            detail: 'Opens your accounts',
             swarmId: null,
             current: false,
           ),
