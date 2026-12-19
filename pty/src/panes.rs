@@ -482,11 +482,8 @@ impl Panes {
     fn start_next(&self, id: &str, pane: &Arc<Pane>, prepared: Prepared) -> std::io::Result<()> {
         let last = prepared.last();
         let starting = pane.clone();
-        let started = self.start(id, move || starting.start(prepared));
-        if started.is_err() {
-            pane.give_up(last);
-        }
-        started
+        self.start(id, move || starting.start(prepared))
+            .or_else(|why| pane.give_up(last, why))
     }
 
     /// A start is over. With `failed`, what the pane ran before, it did not start, and the pane is that

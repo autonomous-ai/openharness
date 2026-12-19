@@ -525,12 +525,13 @@ impl Pane {
     }
 
     /// The start of the next child takes too long: the pane is again its last child's.
-    pub fn give_up(&self, last: Last) {
+    pub fn give_up(&self, last: Last, why: io::Error) -> io::Result<()> {
         let mut current = lock(&self.attachment);
         // Not once it has started after all.
         if current.generation == last.0.generation && current.pid.is_none() {
             *current = last.0;
         }
+        Err(why)
     }
 
     /// Draw [bytes] into the grid as if the child had written them: parsed, given the next sequence
@@ -1899,6 +1900,37 @@ mod tests {
         // What is drawn next starts at the top left, as a new console's first line does.
         pane.draw_from_host(b"second");
         assert!(pane.capture(None, false).0.starts_with("second"));
+    }
+
+    /// Its start ends as the wait for it does: one of the two has the process, never neither.
+    #[test]
+    fn a_process_that_starts_as_its_pane_gives_up_is_the_panes() {
+        let (tx, _rx) = channel();
+        let pane = Pane::spawn("%9".into(), sh("exit 3"), 1000, tx).unwrap();
+        assert!(pane.wait_exit(Duration::from_secs(5)));
+        let late = || io::Error::other("late");
+
+        let prepared = pane.prepare(sh("sleep 30")).unwrap();
+        let (last, next) = (prepared.last(), prepared.generation());
+        pane.start(prepared).unwrap();
+        pane.give_up(last, late()).unwrap();
+        assert_eq!((pane.generation(), pane.exit_status()), (next, None));
+        pane.kill(Duration::ZERO);
+        assert!(pane.wait_exit(Duration::from_secs(5)));
+
+        // One that failed, or never came, leaves the pane its last child's.
+        let ended = pane.exit_status();
+        let prepared = pane.prepare(sh("sleep 30")).unwrap();
+        let last = prepared.last();
+        assert!(pane.give_up(last, late()).is_err());
+        assert_eq!(pane.exit_status(), ended);
+        let mut nothing = sh("");
+        nothing.command = vec!["/nowhere/at/all".into()];
+        let prepared = pane.prepare(nothing).unwrap();
+        let last = prepared.last();
+        assert!(pane.start(prepared).is_err());
+        assert!(pane.give_up(last, late()).is_err());
+        assert_eq!(pane.exit_status(), ended);
     }
 
     #[test]
