@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { constants, tmpdir } from 'node:os'
@@ -63,6 +63,7 @@ import { MIN_OPEN_FILES, RAISE_OPEN_FILES_SH } from './openFiles.js'
 import { browserPrelude } from './browserShim.js'
 import { DSH_SESSION_ENV, harnessEnvToClear } from '../dsh/launch.js'
 import { launchScriptOf } from '../testing/launchScript.js'
+import { alive } from '../testing/spawnedRuns.js'
 import { shellSingleQuote } from './shellQuote.js'
 
 // A write that stops part way, as on a full disk.
@@ -1315,6 +1316,13 @@ describe('commandAvailableInInteractiveShell', () => {
     writeExecutable(shell, '#!/bin/sh\nexit 9\n')
     const result = await commandAvailableInInteractiveShell('git', shell, undefined, true)
     expect(result).toMatchObject({ status: 'unverified', detail: expect.stringContaining('9') })
+    // Named as execFile's error named them: the signal that ended the shell, and output past its limit.
+    writeFileSync(shell, '#!/bin/sh\nkill -9 $$\n')
+    await expect(commandAvailableInInteractiveShell('git', shell, undefined, true))
+      .resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe failed (SIGKILL).' })
+    writeFileSync(shell, '#!/bin/sh\nwhile :; do echo 0123456789abcdef; done\n')
+    await expect(commandAvailableInInteractiveShell('git', shell, undefined, true))
+      .resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe failed (ERR_CHILD_PROCESS_STDIO_MAXBUFFER).' })
   })
   it('bounds a hung shell probe and reports a timeout as unverified', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-slow-probe-'))
@@ -1355,8 +1363,37 @@ describe('commandAvailableInInteractiveShell', () => {
       await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
     } finally {
       vi.useRealTimers()
-      if (pid) process.kill(pid)
+      // Ended with the shell's group by the cut (lib/askShell.ts) unless the case failed first.
+      if (pid) try { process.kill(pid) } catch { /* gone */ }
     }
+  })
+  // An interactive bash ignores SIGTERM: the 5 s kill reached the shell alone, and the probe waited on its exit with no
+  // bound, holding the create or restart that asked (#5677). The 5 s is on the test's clock.
+  it('cuts a shell that ignores SIGTERM at 5 seconds, with all it started, and reports it unverified', { timeout: 10_000 }, async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'harness-deaf-probe-'))
+    dirs.push(dir)
+    const shell = join(dir, 'bash'), pids = join(dir, 'pids')
+    writeExecutable(shell, `#!/bin/sh\ntrap '' TERM\n/bin/sleep 600 &\necho "$$ $!" > '${pids}'\nexec /bin/sleep 600\n`)
+    let started: number[] = []
+    vi.useFakeTimers()
+    try {
+      const result = commandAvailableInInteractiveShell('git', shell, undefined, true)
+      for (let tries = 0; started.length < 2 && tries < 500; tries++) {
+        await delay(20)
+        started = (existsSync(pids) ? readFileSync(pids, 'utf8') : '').split(/\s+/).filter(Boolean).map(Number)
+      }
+      expect(started).toHaveLength(2)
+      // A failing run must not leave them on the machine.
+      onTestFinished(() => { for (const pid of started) try { process.kill(pid, 'SIGKILL') } catch { /* gone */ } })
+      await vi.advanceTimersByTimeAsync(5_000)
+      await expect(result).resolves.toEqual({ status: 'unverified', detail: 'Interactive shell tool probe timed out after 5 seconds.' })
+    } finally {
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => {
+      expect(started.filter(alive)).toEqual([])
+      expect(() => process.kill(-started[0]!, 0)).toThrow(/ESRCH/)
+    }, { timeout: 2_000, interval: 20 })
   })
   it('uses the same bash interactive PATH that launches a new engine', async () => {
     const binDir = mkdtempSync(join(tmpdir(), 'harness-engine-bin-'))

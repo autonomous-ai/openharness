@@ -4,7 +4,8 @@
  * Why (#5677): tmuxOnPath's probe relied on execFile's timeout, which sends SIGTERM to the shell alone and then waits
  * for its output to close. An interactive bash ignores SIGTERM, and a child its rc files start can hold the output open
  * after the shell is gone, so the probe, and the first send to a Zellij or kitty agent that waited on it, hung with no
- * bound. engineBin's PATH probe and loginShellEnv's capture each bounded the wait with a copy of the same timer, but
+ * bound; so did engineLaunch's probes (is the engine installed, its output, its flags), which held the create or restart
+ * that asked. engineBin's PATH probe and loginShellEnv's capture each bounded the wait with a copy of the same timer, but
  * killed only the shell: what its rc files started stayed on the person's computer.
  *
  * So the shell leads a process group of its own, with stdin closed and stderr dropped, and its stdout is kept up to a
@@ -18,15 +19,16 @@
  * detached (lib/windows/noWindow.ts), and is killed alone.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
+import { errorKind } from './log.js'
 import { ownProcessGroup } from './windows/noWindow.js'
 
 export type ShellAnswer =
-  /** It exited 0 and closed its output. */
-  | { ended: 'answered'; stdout: string }
+  /** It exited by itself, with this code, and closed its output: a probe's own exit codes are answers too. */
+  | { ended: 'exited'; code: number; stdout: string }
   /** Cut with its group: at the deadline, or past the byte cap. */
   | { ended: 'deadline' | 'limit' }
-  /** It could not start, or it exited non-zero or by a signal. */
-  | { ended: 'failed' }
+  /** It could not start (`why`: the error's kind), or a signal from elsewhere ended it (`why`: the signal). */
+  | { ended: 'failed'; why: string }
 
 export interface AskShellOptions {
   deadlineMs: number
@@ -45,9 +47,9 @@ export function askShell(
     let child: ChildProcess
     try {
       child = spawn(shell, args, { ...ownProcessGroup(platform), stdio: ['ignore', 'pipe', 'ignore'] })
-    } catch {
+    } catch (error) {
       // Refused at once (a NUL in an argument): every other failure to start is an `error`.
-      done({ ended: 'failed' })
+      done({ ended: 'failed', why: errorKind(error) })
       return
     }
     let settled = false
@@ -72,9 +74,9 @@ export function askShell(
       else chunks.push(chunk)
     })
     // Its `close` follows, and finds the question settled.
-    child.once('error', () => finish({ ended: 'failed' }))
-    child.once('close', (code: number | null) => {
-      finish(code === 0 ? { ended: 'answered', stdout: Buffer.concat(chunks).toString('utf8') } : { ended: 'failed' })
+    child.once('error', (error) => finish({ ended: 'failed', why: errorKind(error) }))
+    child.once('close', (code: number | null, signal: NodeJS.Signals | null) => {
+      finish(code === null ? { ended: 'failed', why: String(signal) } : { ended: 'exited', code, stdout: Buffer.concat(chunks).toString('utf8') })
     })
   })
 }

@@ -52,10 +52,10 @@ function parse(stdout: string): NodeJS.ProcessEnv {
   return parsed
 }
 
-/** The code a capture that gave no environment is logged by, for each way the shell ended: one that answered with
- *  nothing to parse failed. */
+/** The code a capture that gave no environment is logged by, for each way the shell ended: one that exited with
+ *  nothing to parse, or not 0, failed. */
 const FAILURES = {
-  answered: 'LOGIN_SHELL_FAILED', failed: 'LOGIN_SHELL_FAILED', deadline: 'LOGIN_SHELL_TIMEOUT', limit: 'LOGIN_SHELL_OUTPUT_LIMIT',
+  exited: 'LOGIN_SHELL_FAILED', failed: 'LOGIN_SHELL_FAILED', deadline: 'LOGIN_SHELL_TIMEOUT', limit: 'LOGIN_SHELL_OUTPUT_LIMIT',
 } as const
 
 async function capture(shell: string): Promise<NodeJS.ProcessEnv> {
@@ -63,7 +63,7 @@ async function capture(shell: string): Promise<NodeJS.ProcessEnv> {
   const answer = await askShell(shell, ['-lic', `printf %s ${SENTINEL}; env -0`], {
     deadlineMs: CAPTURE_TIMEOUT_MS, maxBytes: CAPTURE_MAX_BYTES,
   })
-  const value = answer.ended === 'answered' ? parse(answer.stdout) : {}
+  const value = answer.ended === 'exited' && answer.code === 0 ? parse(answer.stdout) : {}
   if (!Object.keys(value).length) {
     console.error(`[env] ${FAILURES[answer.ended]}: login shell environment unavailable; using daemon environment`)
   }

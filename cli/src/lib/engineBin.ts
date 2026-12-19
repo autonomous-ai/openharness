@@ -120,11 +120,10 @@ function warmInteractivePath(): Promise<string[]> {
     const marker = '__HARNESS_ENGINE_PATH__='
     // A shell that does not answer in 5 s, or prints past 64 KiB, is cut with all it started (lib/askShell.ts).
     const answer = await askShell(shell, [flag, `printf '\\n${marker}%s\\n' "$PATH"`], { deadlineMs: 5_000, maxBytes: 64 * 1024 })
-    const value = answer.ended === 'answered'
-      ? answer.stdout.split('\n').reverse().find(line => line.startsWith(marker))?.slice(marker.length)
-      : undefined
+    const answered = answer.ended === 'exited' && answer.code === 0
+    const value = answered ? answer.stdout.split('\n').reverse().find(line => line.startsWith(marker))?.slice(marker.length) : undefined
     const failure = answer.ended === 'deadline' ? 'ENGINE_PATH_TIMEOUT'
-      : answer.ended !== 'answered' ? 'ENGINE_PATH_FAILED'
+      : !answered ? 'ENGINE_PATH_FAILED'
       : value === undefined ? 'ENGINE_PATH_INVALID' : undefined
     if (failure) console.error(`[engine] ${failure}: interactive PATH unavailable; using daemon PATH`)
     const entries = localEntries(value)

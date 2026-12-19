@@ -140,7 +140,7 @@ export async function probe(
   })
   // No path, command or id: the shell's path names the person's home.
   if (answer.ended === 'deadline') console.error(`[tmux] login shell probe cut at ${deadlineMs} ms`)
-  if (answer.ended !== 'answered') return null
+  if (answer.ended !== 'exited' || answer.code !== 0) return null
   // Login rc files are allowed to be chatty. In particular, nvm commonly prints a
   // "Now using node …" banner before `command -v` writes the actual path. Looking only at
   // stdout's first line then made a perfectly installed Homebrew tmux appear absent whenever

@@ -6,7 +6,7 @@ import type { ShellAnswer } from './askShell.js'
 const subprocess = vi.hoisted(() => ({ ask: vi.fn() }))
 vi.mock('./askShell.js', () => ({ askShell: subprocess.ask }))
 let answer: (value: ShellAnswer) => void
-const answered = (stdout: string) => answer({ ended: 'answered', stdout })
+const answered = (stdout: string) => answer({ ended: 'exited', code: 0, stdout })
 const roots: string[] = []
 beforeEach(() => {
  vi.resetModules(); subprocess.ask.mockReset()

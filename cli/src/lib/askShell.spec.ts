@@ -39,20 +39,25 @@ const groupGone = (pids: number[]) => vi.waitFor(() => {
 describe.skipIf(process.platform === 'win32')('askShell', () => {
   it('answers with what a healthy shell printed', async () => {
     const { path } = shell(() => 'printf "%s" "$1"')
-    expect(await askShell(path, ['café'], ROOMY)).toEqual({ ended: 'answered', stdout: 'café' })
+    expect(await askShell(path, ['café'], ROOMY)).toEqual({ ended: 'exited', code: 0, stdout: 'café' })
   })
 
   it('waits for a slow shell that answers inside the bound', async () => {
     // A loaded Mac starts a shell in seconds: 5 s is the bound so that one is still heard.
     const { path } = shell(() => 'sleep 0.3\nprintf found')
-    expect(await askShell(path, [], ROOMY)).toEqual({ ended: 'answered', stdout: 'found' })
+    expect(await askShell(path, [], ROOMY)).toEqual({ ended: 'exited', code: 0, stdout: 'found' })
   })
 
-  it('fails a shell that exits non-zero, and one that cannot start', async () => {
-    const { path } = shell(() => 'printf partial\nexit 3')
-    expect(await askShell(path, [], ROOMY)).toEqual({ ended: 'failed' })
-    expect(await askShell(join(scratch, 'no-such-shell'), [], ROOMY)).toEqual({ ended: 'failed' })
-    expect(await askShell(path, ['nul\0byte'], ROOMY)).toEqual({ ended: 'failed' })
+  it('gives a non-zero exit its code: a probe answers with it', async () => {
+    const { path } = shell(() => 'printf partial\nexit 42')
+    expect(await askShell(path, [], ROOMY)).toEqual({ ended: 'exited', code: 42, stdout: 'partial' })
+  })
+
+  it('fails a shell that cannot start, or that a signal from elsewhere ends, and says why', async () => {
+    expect(await askShell(join(scratch, 'no-such-shell'), [], ROOMY)).toEqual({ ended: 'failed', why: 'ENOENT' })
+    const { path } = shell(() => 'kill -9 $$')
+    expect(await askShell(path, [], ROOMY)).toEqual({ ended: 'failed', why: 'SIGKILL' })
+    expect(await askShell(path, ['nul\0byte'], ROOMY)).toEqual({ ended: 'failed', why: expect.stringContaining('ERR_INVALID_ARG_VALUE') })
   })
 
   // An interactive bash ignores SIGTERM: execFile's timeout sent only that, and waited on (#5677).

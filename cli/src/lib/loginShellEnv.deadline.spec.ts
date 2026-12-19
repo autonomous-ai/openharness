@@ -25,25 +25,28 @@ it('asks within 5 s and 1 MiB, and uses the daemon environment when the shell is
   expect(log).toHaveBeenCalledWith(expect.stringContaining('LOGIN_SHELL_TIMEOUT'))
 })
 it('names each way a capture gives nothing', async () => {
-  for (const [ended, code] of [['limit', 'LOGIN_SHELL_OUTPUT_LIMIT'], ['failed', 'LOGIN_SHELL_FAILED']] as const) {
-    resetLoginShellEnvironmentCache(); shell()({ ended })
+  const ways: [ShellAnswer, string][] = [
+    [{ ended: 'limit' }, 'LOGIN_SHELL_OUTPUT_LIMIT'],
+    [{ ended: 'failed', why: 'ENOENT' }, 'LOGIN_SHELL_FAILED'],
+    [{ ended: 'exited', code: 1, stdout: '__HARNESS_ENV_BEGIN__PATH=/partial\0' }, 'LOGIN_SHELL_FAILED'],
+    [{ ended: 'exited', code: 0, stdout: 'rc chatter, no sentinel' }, 'LOGIN_SHELL_FAILED'],
+  ]
+  for (const [answer, code] of ways) {
+    resetLoginShellEnvironmentCache(); shell()(answer)
     expect(await warmLoginShellEnvironment()).toEqual({})
     expect(log).toHaveBeenLastCalledWith(expect.stringContaining(code))
   }
-  resetLoginShellEnvironmentCache(); shell()({ ended: 'answered', stdout: 'rc chatter, no sentinel' })
-  expect(await warmLoginShellEnvironment()).toEqual({})
-  expect(log).toHaveBeenLastCalledWith(expect.stringContaining('LOGIN_SHELL_FAILED'))
 })
 it('recaptures a changed PATH once and shares the pending shell', async () => {
   let answer = shell()
   const first = warmLoginShellEnvironment()
   expect(warmLoginShellEnvironment()).toBe(first)
-  answer({ ended: 'answered', stdout: '__HARNESS_ENV_BEGIN__PATH=/old\0' })
+  answer({ ended: 'exited', code: 0, stdout: '__HARNESS_ENV_BEGIN__PATH=/old\0' })
   expect((await first).PATH).toBe('/old')
   vi.stubEnv('PATH', '/second'); answer = shell()
   const second = warmLoginShellEnvironment()
   expect(fake.askShell).toHaveBeenCalledTimes(2)
-  answer({ ended: 'answered', stdout: '__HARNESS_ENV_BEGIN__PATH=/new\0' })
+  answer({ ended: 'exited', code: 0, stdout: '__HARNESS_ENV_BEGIN__PATH=/new\0' })
   expect((await second).PATH).toBe('/new')
   expect(loginShellEnvironment().PATH).toBe('/new')
   expect(log).not.toHaveBeenCalled()
@@ -52,7 +55,7 @@ it.skipIf(process.platform === 'win32')('asks a shell that said nothing again af
   vi.useFakeTimers()
   let answer = shell()
   const first = warmLoginShellEnvironment()
-  answer({ ended: 'failed' })
+  answer({ ended: 'exited', code: 1, stdout: '' })
   expect(await first).toEqual({})
   await vi.advanceTimersByTimeAsync(59_000)
   expect(await warmLoginShellEnvironment()).toEqual({})
@@ -62,7 +65,7 @@ it.skipIf(process.platform === 'win32')('asks a shell that said nothing again af
   const next = warmLoginShellEnvironment()
   expect(fake.askShell).toHaveBeenCalledTimes(2)
   expect(warmLoginShellEnvironment()).toBe(next)
-  answer({ ended: 'answered', stdout: '__HARNESS_ENV_BEGIN__PATH=/now\0' })
+  answer({ ended: 'exited', code: 0, stdout: '__HARNESS_ENV_BEGIN__PATH=/now\0' })
   expect((await next).PATH).toBe('/now')
   await vi.advanceTimersByTimeAsync(3_600_000)
   expect((await warmLoginShellEnvironment()).PATH).toBe('/now')
@@ -72,12 +75,12 @@ it.skipIf(process.platform === 'win32')('a shell that said nothing is asked agai
   vi.useFakeTimers()
   let answer = shell()
   const first = loginShellAnswers()
-  answer({ ended: 'failed' })
+  answer({ ended: 'exited', code: 1, stdout: '' })
   expect(await first).toBe(false)
   expect(fake.askShell).toHaveBeenCalledTimes(1)
   answer = shell()
   const again = loginShellAnswers()
-  answer({ ended: 'answered', stdout: '__HARNESS_ENV_BEGIN__PATH=/now\0' })
+  answer({ ended: 'exited', code: 0, stdout: '__HARNESS_ENV_BEGIN__PATH=/now\0' })
   expect(await again).toBe(true)
   expect(await loginShellAnswers()).toBe(true)
   expect(fake.askShell).toHaveBeenCalledTimes(2)
