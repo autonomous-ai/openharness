@@ -59,7 +59,7 @@ const counted = (n: number, what: string): string => `${n} ${what}${n === 1 ? ''
 const positive = (value: unknown): number | null => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
 
 /** When a limit ends, as a dial and the Desktop say it. */
-const until = (at: number, now: number): string =>
+export const until = (at: number, now: number): string =>
   resetWhen(at, now, { h24: hour24(), offsetMin: localOffsetMin }).replace(/[AP]M$/, (half) => half.toLowerCase())
 
 /** The line of each refusal. Null: without what its line needs it is none of the service's. */
@@ -191,7 +191,7 @@ async function asked(s: Setup, t: Target, want: { label: string; by: 'agent' | '
 const isRefusal = (code: string): code is keyof typeof REFUSALS => Object.hasOwn(REFUSALS, code)
 
 /** Another machine's word is taken for a label only where it can be one. */
-const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
+export const labelIn = (value: unknown): string | null => typeof value === 'string' && isName(value) && !value.includes('@') ? value : null
 
 function say(s: Setup, json: boolean, { agent, result, line, from = null, account = null, code, next }: Said): number {
   if (json) s.out(JSON.stringify({ agent, result, from, account, ...(code ? { code, detail: line } : {}), ...(next ? { next } : {}) }))
