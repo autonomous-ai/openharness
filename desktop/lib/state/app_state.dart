@@ -493,6 +493,13 @@ class _AccountStop {
 
   final String id;
   bool isOpen = true, isRead;
+
+  /// Whether the engine's question would be about this limit, until a switch was asked for or a turn began. Then the
+  /// agent has gone on, though the stop has no answer, and asks for itself.
+  bool takesQuestions = true;
+
+  /// Whether the question that is open, or was last, is about it.
+  bool hasQuestion = true;
 }
 
 class MachineState {
@@ -12355,13 +12362,15 @@ class AppNotifier extends ChangeNotifier {
     final known = machine._accountStops[agent.id];
     if (state != null && state.asks) {
       if (known?.id == state.stop) {
-        known!.isOpen = true;
+        known!
+          ..isOpen = true
+          ..takesQuestions &= state.isOffer;
         return;
       }
       machine._accountStops[agent.id] = _AccountStop(
         state.stop!,
         isRead: questionNotificationRead(machineId, agent.id),
-      );
+      )..takesQuestions = state.isOffer;
       // The engine may have asked about this same limit already.
       if (questionFor(machineId, agent.id) == null) {
         _raiseAlert(machine, agent.id, AlertKind.needsYou);
@@ -12372,9 +12381,11 @@ class AppNotifier extends ChangeNotifier {
     known.isOpen = false;
     // It was answered: should that come to nothing, it is asked again.
     if (state != null) known.isRead = false;
-    // And so was the engine's own question, which can stay on its screen.
-    _readQuestion(machineId, agent.id);
-    if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou) {
+    // And so was the engine's question about it, which can stay on its screen.
+    if (known.hasQuestion) _readQuestion(machineId, agent.id);
+    if (agentUnread.kindFor(machineId, agent.id) == AlertKind.needsYou &&
+        (questionFor(machineId, agent.id) == null ||
+            questionNotificationRead(machineId, agent.id))) {
       _forgetUnread(machineId, agent.id);
     }
   }
@@ -23484,9 +23495,11 @@ class AppNotifier extends ChangeNotifier {
               _readQuestionNotifications.remove(
                 AgentUnread.keyFor(machineId, agentId),
               );
-              // At a limit it is about that one, which has alerted already.
               final stop = machine._accountStops[agentId];
-              if (stop == null || !stop.isOpen) {
+              final ofStop = stop != null && stop.isOpen && stop.takesQuestions;
+              stop?.hasQuestion = ofStop;
+              // That limit has alerted already.
+              if (!ofStop) {
                 _raiseAlert(machine, agentId, AlertKind.needsYou);
               } else if (stop.isRead) {
                 _readQuestion(machineId, agentId);
@@ -23523,6 +23536,7 @@ class AppNotifier extends ChangeNotifier {
         if (agentId != null) {
           if (type == 'turn_started' && event['replay'] != true) {
             machine.liveTurnAgents.add(agentId);
+            machine._accountStops[agentId]?.takesQuestions = false;
             productMeasurement.milestone(ProductHealthMeasure.funnelFirstWork);
             productMeasurement.firstRunWork(machineId, agentId);
             _measurementResumes
