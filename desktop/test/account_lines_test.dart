@@ -314,4 +314,189 @@ void main() {
       );
     });
   });
+
+  group("an agent's account", () {
+    // A Monday, at 1:40 in the afternoon where this runs.
+    final now = DateTime(2026, 12, 21, 13, 40);
+    final resets = DateTime(2026, 12, 21, 15, 45);
+
+    String? line(
+      AgentAccountShow show, {
+      String? stop,
+      SwitchWhy? why,
+      String? from = 'Personal',
+      String? to = 'Work',
+      DateTime? resetsAt,
+      int commands = 0,
+      AccountEngine engine = AccountEngine.claude,
+      bool h24 = false,
+    }) => agentAccountLine(
+      AgentAccountState(
+        show: show,
+        stop: stop,
+        why: why,
+        resetsAt: resetsAt,
+        commands: commands,
+      ),
+      engine: engine,
+      from: from,
+      to: to,
+      now: now,
+      h24: h24,
+    );
+
+    test('when a limit resets, in 12 and 24 hours', () {
+      for (final (at, h12, h24) in [
+        (resets, '3:45 pm', '15:45'),
+        (DateTime(2026, 12, 22, 0, 5), '12:05 am', '00:05'),
+        (DateTime(2026, 12, 22, 12), '12:00 pm', '12:00'),
+        (DateTime(2026, 12, 23, 9), 'Wed 9:00 am', 'Wed 09:00'),
+        (DateTime(2026, 12, 31, 9, 30), 'Dec 31 9:30 am', 'Dec 31 09:30'),
+      ]) {
+        expect(resetTime(at, now, h24: false), h12);
+        expect(resetTime(at, now, h24: true), h24);
+        expect(resetTime(at.toUtc(), now, h24: false), h12);
+      }
+    });
+
+    test('a limit, with a switch', () {
+      const choice = AgentAccountShow.choice;
+      expect(
+        line(choice, resetsAt: resets),
+        'Personal hit its limit (resets 3:45 pm)',
+      );
+      expect(
+        line(choice, resetsAt: resets, h24: true),
+        'Personal hit its limit (resets 15:45)',
+      );
+      expect(line(choice), 'Personal hit its limit');
+      expect(
+        line(choice, resetsAt: resets, commands: 2),
+        'Personal hit its limit (resets 3:45 pm) · 2 background commands will stop',
+      );
+      expect(
+        line(choice, commands: 1),
+        'Personal hit its limit · 1 background command will stop',
+      );
+      expect(line(choice, why: SwitchWhy.signedOut), 'Sign in to Work first');
+    });
+
+    test('every account at its limit', () {
+      const none = AgentAccountShow.none;
+      expect(
+        line(none, resetsAt: resets),
+        'Every Claude Code account is at its limit · first reset 3:45 pm (Work)',
+      );
+      expect(
+        line(none, to: null, engine: AccountEngine.codex),
+        'Every Codex account is at its limit',
+      );
+    });
+
+    test('a switch that waits, goes on, and is done', () {
+      expect(
+        line(AgentAccountShow.waiting),
+        'Switches to Work when this turn ends',
+      );
+      expect(line(AgentAccountShow.moving), 'Switching to Work…');
+      expect(
+        line(AgentAccountShow.moved, stop: 'stop'),
+        'Switched from Personal (limit) to Work · same conversation',
+      );
+      expect(
+        line(AgentAccountShow.moved),
+        'Switched from Personal to Work · same conversation',
+      );
+      expect(
+        line(AgentAccountShow.moved, why: SwitchWhy.unsure),
+        'Switched to Work. Check that it went on.',
+      );
+    });
+
+    test('why it was not made', () {
+      String? refused(
+        SwitchWhy why, {
+        AccountEngine engine = AccountEngine.claude,
+      }) => line(
+        AgentAccountShow.refused,
+        why: why,
+        resetsAt: why == SwitchWhy.noRoom ? resets : null,
+        commands: why == SwitchWhy.commands ? 2 : 0,
+        engine: engine,
+      );
+      expect(
+        {for (final why in SwitchWhy.values) why: refused(why)},
+        {
+          SwitchWhy.draft: 'Send or clear your text first',
+          SwitchWhy.commands: '2 background commands will stop',
+          SwitchWhy.otherCopy:
+              'Work already has another copy of this conversation',
+          SwitchWhy.twoPanes: 'Open in another pane. Close that one first.',
+          SwitchWhy.signedOut: 'Sign in to Work first',
+          SwitchWhy.busy: 'Still working. Try again.',
+          SwitchWhy.disk: 'Not enough disk space to switch',
+          SwitchWhy.wentBack: 'Work did not start. Still on Personal.',
+          SwitchWhy.labRefused:
+              "Claude Code can't continue this conversation on Work",
+          SwitchWhy.unsure: 'Switched to Work. Check that it went on.',
+          // The pane of a stopped agent says that itself.
+          SwitchWhy.stopped: null,
+          SwitchWhy.noRoom: 'Work is at its limit (resets 3:45 pm)',
+        },
+      );
+      expect(
+        refused(SwitchWhy.labRefused, engine: AccountEngine.codex),
+        "Codex can't continue this conversation on Work",
+      );
+      expect(line(AgentAccountShow.refused), isNull);
+    });
+
+    test('an account nobody can name is said without one', () {
+      String? nameless(AgentAccountShow show, [SwitchWhy? why]) =>
+          line(show, why: why, from: null, to: null, resetsAt: resets);
+      expect(
+        nameless(AgentAccountShow.choice),
+        'This account hit its limit (resets 3:45 pm)',
+      );
+      expect(
+        nameless(AgentAccountShow.none),
+        'Every Claude Code account is at its limit · first reset 3:45 pm',
+      );
+      expect(
+        nameless(AgentAccountShow.waiting),
+        'Switches when this turn ends',
+      );
+      expect(nameless(AgentAccountShow.moving), 'Switching…');
+      expect(
+        nameless(AgentAccountShow.moved),
+        'Switched accounts · same conversation',
+      );
+      expect(
+        nameless(AgentAccountShow.refused, SwitchWhy.wentBack),
+        'The next account did not start. Still on this account.',
+      );
+      expect(
+        nameless(AgentAccountShow.refused, SwitchWhy.signedOut),
+        'Sign in to the next account first',
+      );
+    });
+
+    test('its buttons', () {
+      expect(switchToLabel('Work'), 'Switch to Work');
+      expect(switchToLabel(null), 'Switch');
+      expect(goBackLabel('Personal'), 'Go back to Personal');
+      expect(goBackLabel(null), 'Go back');
+      expect(
+        (kWait, kUseCodex, kCancelSwitch, kSwitchedAccounts),
+        ('Wait', 'Use Codex', 'Cancel', 'Switched accounts'),
+      );
+    });
+
+    test('why a tap was not taken', () {
+      String? error(Object? code) => switchError({'error': code}, 'Mac Studio');
+      expect(error('UNREACHABLE'), "Mac Studio isn't reachable.");
+      expect(error('UNSUPPORTED'), 'Update Harness on Mac Studio.');
+      expect(error('INTERNAL'), "Couldn't switch the account. Try again.");
+    });
+  });
 }
