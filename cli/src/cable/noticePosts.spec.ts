@@ -502,26 +502,46 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
   it.each<[string, Error | Record<string, unknown>]>([
     ['timed out', new Error('notice_post timed out')], ['lost the lane\'s session', new Error('E2EE_SESSION_GONE')],
     ['answered something else', { taken: 'all' }],
-  ])('names every row again to a host that may hold what it was sent: it %s', async (_, reply) => {
+  ])('takes it that a host may hold what it was sent: it %s', async (_, reply) => {
     const t = rowsOut()
     await t.settled(need(S1, 1, START))
-    void t.rows(need(S1, 1, START), need(S2, 2, START), need(S3, 3, START))
+    void t.rows(need(S1, 1, START, { text: 'Stopped again' }), need(S2, 2, START), need(S3, 3, START))
     await t.answer(A.machineId, reply)
     t.sent()
-    // S2 went meanwhile: the host closes it, as any row it is not named. S3 keeps its sound, and S1 rang.
+    // S2 went meanwhile: its close goes. S3 keeps its sound, and S1 rang, though it is back as the host took it.
     void t.rows(need(S1, 1, START), need(S3, 3, START))
-    expect(t.sent()).toEqual([rowsPost([rowCard(S1, false), rowCard(S3, true)], true)])
-    // Until a host took every one of them.
-    await t.answer(A.machineId, { taken: [S1], limited: [S3], dial: true })
-    void t.rows(need(S3, 3, START))
-    expect(t.sent()).toEqual([rowsPost([rowCard(S3, true)], true)])
     await t.answer(A.machineId)
+    expect(t.sent()).toEqual([{ close: [S2] }, rowsPost([rowCard(S1, false), rowCard(S3, true)])])
+    // Until it took each of them, or answered the close.
+    await t.answer(A.machineId, { taken: [S1], limited: [S3], dial: true })
     void t.rows()
-    expect(t.sent()).toEqual([{ close: [S3] }])
-    // A close that may not have arrived is paid the same way.
+    expect(t.sent()).toEqual([{ close: [S1, S3] }])
     await t.answer(A.machineId, reply instanceof Error ? reply : new Error('notice_close timed out'))
-    void t.rows(need(S1, 1, START, { text: 'Stopped again' }))
-    expect(t.sent()).toEqual([rowsPost([{ ...rowCard(S1, false), line: 'Stopped again' }], true)])
+    void t.rows(need(S1, 1, START))
+    await t.answer(A.machineId)
+    expect(t.sent()).toEqual([{ close: [S3] }])
+    await t.answer(A.machineId)
+    void t.rows(need(S1, 1, START), need(S2, 2, START - 1))
+    expect(t.sent()).toEqual([rowsPost([rowCard(S2, false)])])
+  })
+
+  // It closed what the post did not name, whatever it took of the rest.
+  it('owes a host every row but once, though it limited some of them, which it may hold from before', async () => {
+    const t = rowsOut()
+    void t.rows(need(S1, 1, START), need(S2, 2, START))
+    await t.answer(A.machineId, { taken: [S1], limited: [S2], dial: true })
+    void t.rows(need(S1, 1, START))
+    await t.answer(A.machineId)
+    void t.rows(need(S1, 1, START), need(S3, 3, START))
+    expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), rowCard(S2, true)], true), { close: [S2] }, rowsPost([rowCard(S3, true)])])
+    // One lost is owed whole again.
+    const lost = rowsOut()
+    void lost.rows(need(S1, 1, START), need(S2, 2, START))
+    await lost.answer(A.machineId, new Error('notice_post timed out'))
+    lost.sent()
+    void lost.rows(need(S2, 2, START))
+    await lost.answer(A.machineId)
+    expect(lost.sent()).toEqual([rowsPost([rowCard(S2, true)], true)])
   })
 
   // `NOT_READY`: its devices are starting, and its first dial syncs.
@@ -591,25 +611,31 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
 
   // Its id is a hash of what asks: a prompt asked again, a wait a tab gave back. The host rings a row it holds no more, nor
   // one it may hold, its answer lost.
-  it.each<[string, (t: ReturnType<typeof rowsOut>) => Promise<void>, string[]]>([
-    ['a host holds it', (t) => t.settled(need(S1, 1, START), need(S2, 2, START)), []],
-    ['its post was lost', async (t) => {
+  it.each<[string, Error | undefined]>([['a host holds it', undefined], ['its post was lost', new Error('notice_post timed out')]])(
+    'closes a row new again under its id, then posts it with its sound, once: %s', async (_, lost) => {
+      const t = rowsOut()
       await t.settled(need(S2, 2, START))
       void t.rows(need(S1, 1, START), need(S2, 2, START))
-      await t.answer(A.machineId, new Error('notice_post timed out'))
+      await t.answer(A.machineId, lost)
       t.sent()
-    }, [S2]],
-  ])('closes a row new again under its id, then posts it with its sound, once: %s', async (_, before, beside) => {
+      const again = [need(S1, 1, START + 5), need(S2, 2, START)]
+      void t.rows(...again)
+      expect(t.sent()).toEqual([{ close: [S1] }])
+      await t.answer(A.machineId)
+      expect(t.sent()).toEqual([rowsPost([rowCard(S1, true)])])
+      await t.answer(A.machineId)
+      void t.rows(...again)
+      expect(t.sent()).toEqual([])
+    })
+
+  it('closes a row new again while another\'s close was on its way, before it posts it', async () => {
     const t = rowsOut()
-    await before(t)
-    const again = [need(S1, 1, START + 5), need(S2, 2, START)]
-    void t.rows(...again)
-    expect(t.sent()).toEqual([{ close: [S1] }])
+    await t.settled(need(S1, 1, START), need(S2, 2, START))
+    void t.rows(need(S2, 2, START))
+    void t.rows(need(S2, 2, START + 5))
     await t.answer(A.machineId)
-    expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), ...beside.map((id) => rowCard(id, false))], ...(beside.length > 0 ? [true] as const : []))])
     await t.answer(A.machineId)
-    void t.rows(...again)
-    expect(t.sent()).toEqual([])
+    expect(t.sent()).toEqual([{ close: [S1] }, { close: [S2] }, rowsPost([rowCard(S2, true)])])
   })
 
   it('rings a row closed and asked again while a post of it was on its way', async () => {
@@ -668,7 +694,8 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     // And its sound is the menu's, gone before any host took it.
     await both.answer(A.machineId, { taken: [], limited: [U1, M1], dial: true })
     void both.rows(menu)
-    expect(both.sent()).toEqual([rowsPost([menuCard(true, { replaces: U1 })], true)])
+    await both.answer(A.machineId)
+    expect(both.sent()).toEqual([{ close: [U1] }, rowsPost([menuCard(true, { replaces: U1 })])])
 
     // One asked before its quota row came stands for none, and sounds by itself.
     const alone = rowsOut()
@@ -777,18 +804,22 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S3, true)])])
     })
 
-    it('every row as all, after a post or a close whose answer never came', async () => {
+    it('a post, a close and a post of every row whose answer never came', async () => {
       const t = rowsOut()
-      await t.settled(need(S1, 1, START))
-      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      void t.rows()
       await t.answer(A.machineId, LOST)
       t.sent()
-      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S1, false), rowCard(S2, true)], true)])
+      expect(await after(t, 1_000)).toEqual([rowsPost([], true)])
       await t.answer(A.machineId)
-      void t.rows(need(S2, 2, START))
+      void t.rows(need(S1, 1, START))
       await t.answer(A.machineId, LOST)
       t.sent()
-      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S2, false)], true)])
+      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S1, true)])])
+      await t.answer(A.machineId)
+      void t.rows()
+      await t.answer(A.machineId, LOST)
+      t.sent()
+      expect(await after(t, 1_000)).toEqual([{ close: [S1] }])
       await t.answer(A.machineId)
       expect(await after(t, 3_600_000)).toEqual([])
     })
@@ -843,7 +874,7 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
         t.sent()
         expect(await after(t, 3_600_000)).toEqual([])
         t.out.link(A.machineId, true)
-        expect(t.sent()).toEqual([rowsPost([rowCard(S1, true)], true)])
+        expect(t.sent()).toEqual([rowsPost([rowCard(S1, true)])])
         // Each answer of it says it is up.
         t.out.link(A.machineId, true)
       }
@@ -876,7 +907,7 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       expect(await after(t, 3_600_000)).toEqual([])
       t.offline.clear()
       t.out.link(A.machineId, true)
-      expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), rowCard(S2, true)], true)])
+      expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), rowCard(S2, true)])])
     })
 
     it('never to a host that left, with no timer kept', async () => {
@@ -908,14 +939,18 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     expect(logged()).toEqual(['stopped · error', 'quota · error', 'stopped · UNSUPPORTED', 'quota · UNSUPPORTED'].map((line) => `post · ${line}`))
     t.state.hosts = [A]
     void t.rows()
+    await t.answer(A.machineId, new Error('DEPLOY_TO_ACME'))
+    expect(logged()).toEqual(['close · error'])
+    t.state.hosts = []
+    void t.rows()
+    t.state.hosts = [A]
+    void t.rows()
     await t.answer(A.machineId, { taken: 'all' })
-    await vi.advanceTimersByTimeAsync(16_000)
+    await vi.advanceTimersByTimeAsync(1_000)
     await t.answer(A.machineId, { taken: [], limited: [], dial: false })
     void t.rows(need(S1, 1, START))
     await t.answer(A.machineId)
-    void t.rows()
-    await t.answer(A.machineId, new Error('DEPLOY_TO_ACME'))
-    expect(logged()).toEqual(['post · all · malformed', 'post · all · no dial', 'post · stopped · taken', 'close · error'])
+    expect(logged()).toEqual(['post · all · malformed', 'post · all · no dial', 'post · stopped · taken'])
   })
 
   it('counts a row as it is new or changed, however many hosts it goes to, however often and in a post of every row', async () => {

@@ -459,6 +459,23 @@ describe('RemoteNotices rows', () => {
     expect(again()).toBe(1)
   })
 
+  // Its computer sounds it once its quota row went with no answer to say that one rang.
+  it('never rings a menu in the place of a quota row that rang, held still or closed', () => {
+    const menu = rowCard('q00000001', { kind: 'menu', line: 'Usage limit', act: 'm', opts: OPTS, pick: true, replaces: 'u00000001' })
+    for (const gone of [undefined, 'close', 'all'] as const) {
+      const { remote, rowChanges } = desk()
+      remote.post(M1, rowPost(M1, [rowCard('u00000001', { kind: 'quota' })]))
+      if (gone === 'close') remote.close(M1, ['u00000001'])
+      remote.post(M1, rowPost(M1, [menu], { ...(gone === 'all' && { all: true }) }))
+      expect(rowChanges.at(-1)).toMatchObject({ added: [{ id: 'q00000001' }], rang: [] })
+    }
+    // One whose quota row rang none rings, once for both.
+    const { remote, rowChanges } = desk()
+    remote.post(M1, rowPost(M1, [menu]))
+    remote.post(M1, rowPost(M1, [menu, rowCard('u00000001', { kind: 'quota' })]))
+    expect(rowChanges.map(({ rang }) => rang.map(({ id }) => id))).toEqual([['q00000001'], []])
+  })
+
   it('remembers the newest eighty rows it rang of a machine', () => {
     const { remote, rowChanges } = desk()
     const lose = () => { remote.lost(M1); vi.advanceTimersByTime(60_000) }
