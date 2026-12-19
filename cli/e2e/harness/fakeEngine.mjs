@@ -897,6 +897,9 @@ export async function run(engine, config = {}, { native = false } = {}) {
     writeFileSync(draftRecord, JSON.stringify(row))
     renameSync(draftRecord, processRecord)
   }
+  // Every start on a conversation and every `!resume` of one, for a test to count the engines on it: Codex's hook says it
+  // only with the first prompt there (`lazySessionStart`).
+  const noteStart = () => { if (config.root) appendFileSync(join(config.root, 'engine-starts'), `${process.pid} ${sessionId}\n`) }
   const announceProcess = () => {
     if (engine === 'codex') {
       if (config.holdsRollout === false) return
@@ -1329,15 +1332,14 @@ export async function run(engine, config = {}, { native = false } = {}) {
   // `lazySessionStart` (Codex): the source the next prompt's SessionStart names, until that prompt runs it.
   const lazySessionStart = engine === 'codex' && config.lazySessionStart === true
   let lazyStart = lazySessionStart ? (resumed ? 'resume' : 'startup') : null
-  if (!lazySessionStart) {
-    if (config.firstHookDelayMs && !resumed) await new Promise((resolve) => setTimeout(resolve, config.firstHookDelayMs))
-    if (config.firstHookGate) {
-      if (!within(config.root, config.firstHookGate)) throw new Error('first hook gate outside its throwaway home')
-      writeFileSync(`${config.firstHookGate}.waiting`, String(process.pid))
-      await released(`${config.firstHookGate}.release`)
-    }
-    await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
+  if (!lazySessionStart && config.firstHookDelayMs && !resumed) await new Promise((resolve) => setTimeout(resolve, config.firstHookDelayMs))
+  if (config.firstHookGate) {
+    if (!within(config.root, config.firstHookGate)) throw new Error('first hook gate outside its throwaway home')
+    writeFileSync(`${config.firstHookGate}.waiting`, String(process.pid))
+    await released(`${config.firstHookGate}.release`)
   }
+  noteStart()
+  if (!lazySessionStart) await runHooks('SessionStart', { source: resumed ? 'resume' : 'startup' })
 
   let turn = 0
   let open = null
@@ -2215,6 +2217,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
       announceProcess()
       say(other ? `(resumed ${other})\r\n` : '(new conversation)\r\n')
       const source = other ? 'resume' : 'clear'
+      if (other) noteStart()
       if (lazySessionStart) lazyStart = source
       else await runHooks('SessionStart', { source })
       return
