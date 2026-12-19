@@ -1,3 +1,4 @@
+import '../accounts/account_lines.dart';
 import '../notify/alert_sounds.dart';
 import 'app_state.dart';
 import 'harness_activity.dart';
@@ -11,11 +12,16 @@ class InboxNotification {
     required this.agentId,
     required this.title,
     required this.detail,
+    this.need,
     required this.kind,
     required this.unavailable,
   });
 
   final String machineId, agentId, title, detail;
+
+  /// What it needs of the person, before [detail], which says where it is.
+  final String? need;
+  String get line => [?need, detail].join(' · ');
   final AlertKind kind;
   final String? unavailable;
   String get id => '$machineId/$agentId';
@@ -62,9 +68,8 @@ InboxNotification? _notification(
 ) {
   final machine = app.stateOf(machineId);
   final agent = machine?.agents.where((a) => a.id == agentId).firstOrNull;
-  final asks =
-      app.questionFor(machineId, agentId) != null ||
-      app.unreadAccountStop(machineId, agentId) != null;
+  final atLimit = app.unreadAccountStop(machineId, agentId) != null;
+  final asks = app.questionFor(machineId, agentId) != null || atLimit;
   // A question that closed is no longer a notification to answer.
   if (kind == AlertKind.needsYou && !asks) return null;
   final current = asks ? AlertKind.needsYou : kind;
@@ -79,6 +84,7 @@ InboxNotification? _notification(
       if (project?.label case final name? when name.isNotEmpty) name,
       if (branch != null && branch.isNotEmpty) branch,
     ].join('  '),
+    need: atLimit ? limitNeed(app.accounts.choice(machineId, agentId)) : null,
     kind: current,
     unavailable: harnessSessionUnavailable(machine, agent),
   );

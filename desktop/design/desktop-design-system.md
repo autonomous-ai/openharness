@@ -678,7 +678,10 @@ row stays live over it and a click there leaves Settings, then acts. Only a
 real modal dialog holds the titlebar. The bell's empty inbox is its heading
 and × (Type and language, rule 7); while it lists something, `Mark read`, a
 quiet compact `DesktopPill`, stands before the × and reads every row (gallery
-`notification-inbox`). The inbox opens from View → Notifications… on every
+`notification-inbox`). An entry says where its agent is, `Mac Studio  harness  main`. One of an agent
+at its account's limit says that first, `Personal hit its limit · Mac Studio`, or `Every Claude Code
+account is at its limit · Mac Studio`, until the limit is answered. The line is cut at its end; the tooltip
+and VoiceOver have all of it. The inbox opens from View → Notifications… on every
 system, in the Mac's menu bar and in the in-window menu on Windows and Linux
 (Windows' ☰ has no Window menu): Harness has no menu-bar or tray icon of its
 own; the Harness Device app's is the one (#5341).

@@ -254,7 +254,7 @@ String? agentAccountLine(
 }) {
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
-  final limit = _atLimit('${from ?? 'This account'} hit its limit', reset);
+  final limit = _atLimit(_hitLimit(from), reset);
   if (state.show == AgentAccountShow.choice && !engine.switchesAgents) {
     return limit;
   }
@@ -281,7 +281,7 @@ String? agentAccountLine(
       if (state.commands > 0) _commandsLine(state.commands),
     ].join(' · '),
     AgentAccountShow.none => [
-      'Every ${engine.label} account is at its limit',
+      _everyLimited(engine),
       if (reset != null)
         ['first reset $reset', if (to != null) '($to)'].join(' '),
     ].join(' · '),
@@ -334,6 +334,17 @@ String? switchWhyLine(
     SwitchWhy.noRoom => _atLimit('$first is at its limit', reset),
   };
 }
+
+/// What Needs you says of an agent at a limit that has no answer yet: the same through a switch that was not made.
+String limitNeed(AccountChoice? choice) =>
+    choice?.state.show == AgentAccountShow.none
+    ? _everyLimited(choice!.engine)
+    : _hitLimit(choice?.from);
+
+String _hitLimit(String? name) => '${name ?? 'This account'} hit its limit';
+
+String _everyLimited(AccountEngine engine) =>
+    'Every ${engine.label} account is at its limit';
 
 String _atLimit(String line, String? reset) =>
     reset == null ? line : '$line (resets $reset)';
