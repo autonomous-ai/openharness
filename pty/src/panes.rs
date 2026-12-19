@@ -9,8 +9,12 @@
 //!   then it stays `dead` with its last grid until `respawn`, `releaseHold` or `kill`;
 //! - `kill` removes the pane whether or not it is held (tmux `kill-pane`).
 //!
-//! `create` and `respawn` spawn under the table lock, so the new child's exit (handled under the
-//! same lock) always finds its entry.
+//! A process start takes Windows up to 400 ms, and it holds its own pane alone (#5765): `create`,
+//! `respawn` and the hand-off start theirs without the table lock, and the dispatcher starts none. A
+//! pane's entry is the new child's before it starts (`PaneEntry::starting`), so its exit always finds
+//! it; a new pane has none yet, so an exit that comes before its entry waits for it (`creating`). One
+//! process starts at a time (`starts`), as it was under the table lock: what a start opens must not
+//! reach a child of another.
 //!
 //! A child started with an `afterExit` does not end its pane by exiting: its status becomes the pane's
 //! `engineExit` and the pane runs that command next, held or not (`Panes::hand_off`). That is a Unix
@@ -31,14 +35,14 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use alacritty_terminal::term::TermMode;
 use base64::Engine;
 use serde_json::{Map, Value, json};
 
-use crate::pane::{Pane, PaneEvent, PaneSpec};
+use crate::pane::{Pane, PaneEvent, PaneSpec, Prepared};
 use crate::pane_ids::PaneIds;
 use crate::protocol::{AfterExit, Op};
 use crate::stream::{Registry, Subscriber};
@@ -53,6 +57,14 @@ const EXIT_REPORT: Duration = Duration::from_secs(1);
 /// How long `respawn` gives a running child after SIGHUP before it is killed outright: the
 /// daemon's own kill grace (ptyHostBackend.ts). tmux's `respawn-pane -k` gives none.
 const RESPAWN_GRACE: Duration = Duration::from_secs(2);
+
+/// How long a process may take to start before its pane stops waiting for it. The slowest seen is a
+/// cold start of seconds (cli/src/lib/ptyHost/client.ts `COLD_START_MS`); one past this never comes.
+const START_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long `respawn` waits for what follows the pane's last child to have started. The daemon gives
+/// the whole respawn 15 s (cli/src/lib/ptyHost/client.ts `PANE_START_TIMEOUT_MS`), then reads no reply.
+const START_WAIT: Duration = Duration::from_secs(10);
 
 /// What a native launch's start command carries (cli/src/lib/nativePaneHold.ts
 /// `NATIVE_LAUNCH_MARKER`): such a pane is not a held one.
@@ -138,14 +150,22 @@ struct PaneEntry {
     /// `respawn-pane` inherits. A respawn adds its own on top for that child only, and takes out
     /// only the names it clears.
     env: HashMap<String, String>,
-    /// The argv of the current (or last) child.
+    run: Run,
+    hold: bool,
+    /// The generation of the pane's current (or last) child.
+    generation: u64,
+    /// The current child is being started.
+    starting: Option<Starting>,
+}
+
+/// The current (or last) child of a pane: what it is, and how it ended. One that can't start gives the
+/// pane back to the one before it.
+struct Run {
+    /// Its argv.
     command: Vec<String>,
     /// That argv joined by single spaces: tmux's `#{pane_start_command}`, which `respawn`'s
     /// `expectedHeldToken` is checked against.
     start_command: String,
-    hold: bool,
-    /// The generation of the pane's current (or last) child.
-    generation: u64,
     /// The process exited and the pane is held.
     dead: bool,
     exit_status: Option<i32>,
@@ -157,6 +177,32 @@ struct PaneEntry {
     /// Unix launch script unsets them for its own launch: each create and respawn replaces it, so an
     /// agent moved off a grid gets the person's own variables back.
     clear_inherited: Vec<String>,
+}
+
+impl Run {
+    fn new(
+        command: Vec<String>,
+        after_exit: Option<AfterExit>,
+        clear_inherited: Vec<String>,
+    ) -> Run {
+        Run {
+            start_command: command.join(" "),
+            command,
+            dead: false,
+            exit_status: None,
+            engine_exit: None,
+            after_exit,
+            clear_inherited,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Starting {
+    /// What follows the child that exited.
+    HandOff,
+    /// A `respawn`'s, from the kill of the child before it.
+    Respawn,
 }
 
 pub struct Panes {
@@ -176,6 +222,14 @@ pub struct Panes {
     /// Any other exit of a pane no longer in the table was told already (a failed respawn's stand-in
     /// goes first when it wins the race with the killed child's own).
     killed: Mutex<HashSet<String>>,
+    /// The panes `create` is making, each with its child's exit when that comes before the pane is in
+    /// the table. The table's lock goes first where both are taken.
+    creating: Mutex<HashMap<String, Option<PaneEvent>>>,
+    /// Held while a process starts, `start_limit` at most.
+    starts: Mutex<()>,
+    start_limit: Duration,
+    /// With the table's lock: a pane's start is over.
+    started: Condvar,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -275,13 +329,17 @@ impl Panes {
             streams: Registry::default(),
             closing: AtomicBool::new(false),
             killed: Mutex::default(),
+            creating: Mutex::default(),
+            starts: Mutex::default(),
+            start_limit: START_LIMIT,
+            started: Condvar::new(),
         };
         (panes, events)
     }
 
     /// Apply one pane event to the table and its streams; what to tell the control connections,
     /// if anything.
-    pub fn event(&self, id: &str, event: &PaneEvent) -> Option<Notice> {
+    pub fn event(self: &Arc<Self>, id: &str, event: &PaneEvent) -> Option<Notice> {
         match event {
             PaneEvent::Output { seq, bytes } => {
                 self.streams.deliver(id, *seq, bytes);
@@ -303,15 +361,21 @@ impl Panes {
                                 return None;
                             }
                             if entry.hold {
-                                entry.dead = true;
-                                entry.exit_status = *status;
+                                entry.run.dead = true;
+                                entry.run.exit_status = *status;
                                 None
                             } else {
                                 table.remove(id)
                             }
                         }
                         None if lock(&self.killed).remove(id) => None,
-                        None => return None,
+                        None => {
+                            // `create` sends it again once the pane is in the table.
+                            if let Some(early) = lock(&self.creating).get_mut(id) {
+                                *early = Some(event.clone());
+                            }
+                            return None;
+                        }
                     }
                 };
                 if removed.is_some() {
@@ -328,40 +392,140 @@ impl Panes {
     }
 
     /// Start the exited child's `afterExit` in its pane, recording its status as the pane's
-    /// `engineExit`; whether the pane runs it. A spawn that fails leaves the exit to end the pane as
-    /// any other: held, it stays dead with the child's status; otherwise it goes.
-    fn hand_off(&self, id: &str, entry: &mut PaneEntry, status: Option<i32>) -> bool {
-        let Some(after) = entry.after_exit.take() else {
+    /// `engineExit`; whether the pane goes on to it. Called by the dispatcher, which every pane's
+    /// output waits for, so the start is on a thread of its own, one a pane at most. A start that fails
+    /// leaves the exit to end the pane as any other: held, it stays dead with the child's status;
+    /// otherwise it goes.
+    fn hand_off(
+        self: &Arc<Self>,
+        id: &str,
+        entry: &mut PaneEntry,
+        status: Option<i32>,
+    ) -> bool {
+        let Some(after) = entry.run.after_exit.take() else {
             return false;
         };
+        let (work, begin) = mpsc::channel::<(Prepared, Run)>();
+        let starter = {
+            let (panes, pane, id) = (self.clone(), entry.pane.clone(), id.to_owned());
+            move || {
+                // None comes when there is nothing to start after all.
+                let Ok((prepared, last)) = begin.recv() else {
+                    return;
+                };
+                let generation = prepared.generation();
+                let started = timed("start after an exit", || {
+                    panes.start_next(&id, &pane, prepared)
+                });
+                if let Err(e) = &started {
+                    log::error!("pane {id}: could not start what follows its command: {e}");
+                }
+                panes.settle(&id, &pane, generation, started.err().map(|_| last), true);
+            }
+        };
+        let thread = std::thread::Builder::new().name(format!("pty-start {id}"));
+        if let Err(e) = thread.spawn(starter) {
+            log::error!("pane {id}: no thread to start what follows its command: {e}");
+            return false;
+        }
         // A Windows exit code is always read (GetExitCodeProcess); -1 stands for one never learned.
         let code = status.unwrap_or(-1);
         let mut env = entry.env.clone();
         env.extend(after.env);
         env.insert("HARNESS_ENGINE_EXIT".into(), code.to_string());
         let env = self.child_env(id, env);
-        match entry.pane.respawn(spec(
+        let cleared = entry.run.clear_inherited.clone();
+        let prepared = match entry.pane.prepare(spec(
             after.command.clone(),
             None,
             env,
             0,
             0,
-            &entry.clear_inherited,
+            &cleared,
         )) {
-            Ok(generation) => {
-                entry.generation = generation;
-                entry.start_command = after.command.join(" ");
-                entry.command = after.command;
-                entry.dead = false;
-                entry.exit_status = None;
-                entry.engine_exit = Some(code);
-                true
-            }
+            Ok(prepared) => prepared,
             Err(e) => {
-                log::error!("pane {id}: could not start what follows its command: {e}");
-                // The generation the failed spawn used up: the exit below is the pane's own.
-                entry.generation = entry.pane.generation();
-                false
+                log::error!("pane {id}: could not prepare what follows its command: {e}");
+                return false;
+            }
+        };
+        entry.generation = prepared.generation();
+        entry.starting = Some(Starting::HandOff);
+        let mut run = Run::new(after.command, None, cleared);
+        run.engine_exit = Some(code);
+        let last = std::mem::replace(&mut entry.run, run);
+        let _ = work.send((prepared, last));
+        true
+    }
+
+    /// Start a process with `f`, after any other that is starting, and wait for it `start_limit` at
+    /// most: Windows can hold a start for good, and neither the pane nor the starts after it wait for
+    /// that. Never with the table's lock.
+    fn start<T: Send + 'static>(
+        &self,
+        id: &str,
+        f: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+    ) -> std::io::Result<T> {
+        let _one = lock(&self.starts);
+        let (done, result) = mpsc::channel();
+        std::thread::Builder::new()
+            .name(format!("pty-spawn {id}"))
+            .spawn(move || {
+                let _ = done.send(f());
+            })?;
+        result.recv_timeout(self.start_limit).unwrap_or_else(|_| {
+            log::error!("pane {id}: its process did not start in time");
+            Err(std::io::Error::other("the process did not start in time"))
+        })
+    }
+
+    /// Start the next child of a pane.
+    fn start_next(&self, id: &str, pane: &Arc<Pane>, prepared: Prepared) -> std::io::Result<()> {
+        let last = prepared.last();
+        let starting = pane.clone();
+        self.start(id, move || starting.start(prepared))
+            .or_else(|why| pane.give_up(last, why))
+    }
+
+    /// A start is over. With `failed`, what the pane ran before, it did not start, and the pane is that
+    /// again. `ends`: nobody was told yet that the child before it exited, so that exit is now the pane's.
+    fn settle(
+        &self,
+        id: &str,
+        pane: &Arc<Pane>,
+        generation: u64,
+        failed: Option<Run>,
+        ends: bool,
+    ) {
+        let mut table = lock(&self.table);
+        let exit = failed.is_some().then(|| PaneEvent::Exited {
+            generation,
+            status: pane.exit_status().flatten(),
+        });
+        match table.get_mut(id).filter(|e| Arc::ptr_eq(&e.pane, pane)) {
+            Some(entry) => {
+                // Not if it has ended already, and what follows it is starting.
+                if entry.generation == generation {
+                    entry.starting = None;
+                    if let Some(last) = failed {
+                        entry.run = last;
+                    }
+                }
+                // One whose hold was released meanwhile goes too.
+                if let Some(exit) = exit.filter(|_| ends || !entry.hold) {
+                    let _ = self.sink.send((id.to_owned(), exit));
+                }
+                self.started.notify_all();
+            }
+            // Killed as it started: there was no process to signal yet, and an exit is owed.
+            None => {
+                drop(table);
+                match exit {
+                    Some(exit) => {
+                        let _ = self.sink.send((id.to_owned(), exit));
+                    }
+                    None => pane.kill(Duration::ZERO),
+                }
             }
         }
     }
@@ -384,7 +548,7 @@ impl Panes {
     pub(crate) fn live_pane(&self, id: &str) -> Result<Arc<Pane>, OpError> {
         let table = lock(&self.table);
         let entry = table.get(id).ok_or_else(|| OpError::no_pane(id))?;
-        if entry.dead {
+        if entry.run.dead {
             return Err(OpError::new("bad_request", format!("pane {id} has exited")));
         }
         Ok(entry.pane.clone())
@@ -427,35 +591,52 @@ impl Panes {
         clear_inherited: Vec<String>,
         after_exit: Option<AfterExit>,
     ) -> Result<Reply, OpError> {
-        let held = |entry: &PaneEntry| match &expected_held_token {
-            Some(expected) if !held_by(&entry.start_command, expected) => Err(OpError::new(
-                "held_mismatch",
-                format!("pane {pane} is not held under that token"),
-            )),
-            _ => Ok(()),
-        };
-        let (handle, current, running) = {
-            let mut table = lock(&self.table);
+        let (handle, running) = {
+            // What follows the pane's last child is let start first, as under the table's lock before.
+            let (mut table, _) = self
+                .started
+                .wait_timeout_while(lock(&self.table), START_WAIT, |table| {
+                    table
+                        .get(&pane)
+                        .is_some_and(|e| e.starting == Some(Starting::HandOff))
+                })
+                .unwrap_or_else(|e| e.into_inner());
             let entry = table
                 .get_mut(&pane)
                 .ok_or_else(|| OpError::no_pane(&pane))?;
-            held(entry)?;
-            let current = entry.pane.generation();
-            // The table already looks past the pane's child: another respawn is replacing it.
-            if entry.generation != current {
+            if let Some(expected) = &expected_held_token
+                && !held_by(&entry.run.start_command, expected)
+            {
                 return Err(OpError::new(
-                    "bad_request",
-                    format!("pane {pane} is already being respawned"),
+                    "held_mismatch",
+                    format!("pane {pane} is not held under that token"),
                 ));
             }
-            let running = !entry.dead;
+            match entry.starting {
+                None => {}
+                Some(Starting::Respawn) => {
+                    return Err(OpError::new(
+                        "bad_request",
+                        format!("pane {pane} is already being respawned"),
+                    ));
+                }
+                Some(Starting::HandOff) => {
+                    return Err(OpError::new(
+                        "bad_request",
+                        format!("pane {pane} is still starting what follows its command"),
+                    ));
+                }
+            }
+            // It is this request's until `settle`: no other respawn gets in, and the guard holds.
+            entry.starting = Some(Starting::Respawn);
+            let running = !entry.run.dead;
             // The child about to be killed is retired now, before its exit can be dispatched:
             // from here only the next generation's exit applies, so the pane is neither removed
             // nor marked dead by the kill.
             if running {
-                entry.generation = current + 1;
+                entry.generation = entry.pane.generation() + 1;
             }
-            (entry.pane.clone(), current, running)
+            (entry.pane.clone(), running)
         };
         // Outside the lock: the grace must not stop every other op.
         if running {
@@ -464,65 +645,53 @@ impl Panes {
             }
             handle.wait_exit(EXIT_REPORT);
         }
-        let mut table = lock(&self.table);
-        // Killed meanwhile: `kill` took the entry, and its exit is announced.
-        let entry = table
-            .get_mut(&pane)
-            .filter(|e| Arc::ptr_eq(&e.pane, &handle))
-            .ok_or_else(|| OpError::no_pane(&pane))?;
-        // A dead pane was not marked: another respawn (another connection's) may have got to it
-        // while the lock was free. Its child is not the one this request saw, and the guard must
-        // hold for the pane as it is now, right before the spawn. A running pane's retired
-        // generation kept every other respawn out.
-        if !running {
-            if entry.generation != current {
-                return Err(OpError::new(
-                    "bad_request",
-                    format!("pane {pane} was respawned meanwhile"),
-                ));
+        let (prepared, last) = {
+            let mut table = lock(&self.table);
+            // Killed meanwhile: `kill` took the entry, and its exit is announced.
+            let entry = table
+                .get_mut(&pane)
+                .filter(|e| Arc::ptr_eq(&e.pane, &handle))
+                .ok_or_else(|| OpError::no_pane(&pane))?;
+            // As tmux builds a respawned child's: the session's (the create env, less what this asks
+            // cleared, which stays cleared), then the request's own, which wins.
+            for name in clearable(clear_env) {
+                entry.env.retain(|key, _| !same_name(key, &name));
             }
-            held(entry)?;
-        }
-        // As tmux builds a respawned child's: the session's (the create env, less what this asks
-        // cleared, which stays cleared), then the request's own, which wins.
-        for name in clearable(clear_env) {
-            entry.env.retain(|key, _| !same_name(key, &name));
-        }
-        let mut child = entry.env.clone();
-        child.extend(env);
-        let env = self.child_env(&pane, child);
-        // What the host inherited, less this launch's own names: never the last launch's.
-        let clear_inherited = clearable(clear_inherited);
-        let generation =
-            match handle.respawn(spec(command.clone(), cwd, env, 0, 0, &clear_inherited)) {
-                Ok(generation) => generation,
-                Err(e) => {
-                    // The table follows the pane: a generation used up by the failed spawn, or the
-                    // current one when the child would not die.
-                    entry.generation = handle.generation();
-                    // Killed, and nothing replaced it: its exit applies after all, once, under that
-                    // generation (its own exit, of the retired one, is ignored whenever it comes).
-                    if running && let Some(status) = handle.exit_status() {
-                        let _ = self.sink.send((
-                            pane.clone(),
-                            PaneEvent::Exited {
-                                generation: entry.generation,
-                                status,
-                            },
-                        ));
+            let mut child = entry.env.clone();
+            child.extend(env);
+            let env = self.child_env(&pane, child);
+            // What the host inherited, less this launch's own names: never the last launch's.
+            let clear_inherited = clearable(clear_inherited);
+            let prepared =
+                match handle.prepare(spec(command.clone(), cwd, env, 0, 0, &clear_inherited)) {
+                    Ok(prepared) => prepared,
+                    // The child would not die, and is the pane's again; or it died, and its exit is.
+                    Err(e) => {
+                        entry.generation = handle.generation();
+                        entry.starting = None;
+                        if running && let Some(status) = handle.exit_status() {
+                            let generation = entry.generation;
+                            let exit = PaneEvent::Exited { generation, status };
+                            let _ = self.sink.send((pane.clone(), exit));
+                        }
+                        return Err(OpError::new("spawn_failed", e.to_string()));
                     }
-                    return Err(OpError::new("spawn_failed", e.to_string()));
-                }
-            };
-        entry.generation = generation;
-        entry.start_command = command.join(" ");
-        entry.command = command;
-        entry.dead = false;
-        entry.exit_status = None;
-        entry.engine_exit = None;
-        entry.after_exit = after_exit;
-        entry.clear_inherited = clear_inherited;
-        Ok(Reply::new())
+                };
+            entry.generation = prepared.generation();
+            let run = Run::new(command, after_exit, clear_inherited);
+            (prepared, std::mem::replace(&mut entry.run, run))
+        };
+        let generation = prepared.generation();
+        match self.start_next(&pane, &handle, prepared) {
+            Ok(()) => {
+                self.settle(&pane, &handle, generation, None, running);
+                Ok(Reply::new())
+            }
+            Err(e) => {
+                self.settle(&pane, &handle, generation, Some(last), running);
+                Err(OpError::new("spawn_failed", e.to_string()))
+            }
+        }
     }
 
     pub fn handle(&self, op: Op) -> Result<Reply, OpError> {
@@ -546,9 +715,12 @@ impl Panes {
                     .take()
                     .map_err(|e| OpError::new("spawn_failed", format!("pane ids: {e}")))?;
                 let id = format!("%{number}");
-                let mut table = lock(&self.table);
-                if self.closing.load(Ordering::SeqCst) {
-                    return Err(OpError::new("bad_request", "the host is shutting down"));
+                {
+                    let _table = lock(&self.table);
+                    if self.closing.load(Ordering::SeqCst) {
+                        return Err(OpError::new("bad_request", "the host is shutting down"));
+                    }
+                    lock(&self.creating).insert(id.clone(), None);
                 }
                 let mut pane_spec = spec(
                     command.clone(),
@@ -559,28 +731,28 @@ impl Panes {
                     &cleared,
                 );
                 pane_spec.seed = seed.map(String::into_bytes);
-                let pane =
-                    Pane::spawn(id.clone(), pane_spec, self.history_limit, self.sink.clone())
-                        .map_err(|e| OpError::new("spawn_failed", e.to_string()))?;
-                let generation = pane.generation();
+                let (name, limit, sink) = (id.clone(), self.history_limit, self.sink.clone());
+                let spawned = self.start(&id, move || Pane::spawn(name, pane_spec, limit, sink));
+                let mut table = lock(&self.table);
+                let early = lock(&self.creating).remove(&id).flatten();
+                let pane = spawned.map_err(|e| OpError::new("spawn_failed", e.to_string()))?;
                 table.insert(
                     id.clone(),
                     PaneEntry {
+                        generation: pane.generation(),
                         pane: Arc::new(pane),
                         owner,
                         label,
                         env,
-                        start_command: command.join(" "),
-                        command,
+                        run: Run::new(command, after_exit, cleared),
                         hold,
-                        generation,
-                        dead: false,
-                        exit_status: None,
-                        engine_exit: None,
-                        after_exit,
-                        clear_inherited: cleared,
+                        starting: None,
                     },
                 );
+                // It exited before the pane was in the table.
+                if let Some(exit) = early {
+                    let _ = self.sink.send((id.clone(), exit));
+                }
                 reply(json!({ "pane": id }))
             }),
             Op::Kill { pane, grace_ms } => {
@@ -588,7 +760,7 @@ impl Panes {
                     let mut table = lock(&self.table);
                     let entry = table.remove(&pane).ok_or_else(|| OpError::no_pane(&pane))?;
                     // Under the table's lock, so the exit cannot be dispatched before it is owed.
-                    if !entry.dead {
+                    if !entry.run.dead {
                         lock(&self.killed).insert(pane.clone());
                     }
                     entry
@@ -624,7 +796,7 @@ impl Panes {
                             "rootPid": e.pane.last_pid(),
                             "cwd": e.pane.cwd().unwrap_or_default(),
                             "title": e.pane.title(),
-                            "dead": e.dead,
+                            "dead": e.run.dead,
                             "owner": e.owner,
                             "label": e.label,
                         })
@@ -644,11 +816,11 @@ impl Panes {
                 let state = match table.get(&pane) {
                     None => json!("gone"),
                     Some(e) => json!({
-                        "dead": e.dead,
-                        "exitStatus": e.exit_status,
-                        "command": e.command,
-                        "engineExit": e.engine_exit,
-                        "startCommand": e.start_command,
+                        "dead": e.run.dead,
+                        "exitStatus": e.run.exit_status,
+                        "command": e.run.command,
+                        "engineExit": e.run.engine_exit,
+                        "startCommand": e.run.start_command,
                     }),
                 };
                 reply(json!({ "state": state }))
@@ -657,7 +829,7 @@ impl Panes {
                 let (p, command) = {
                     let table = lock(&self.table);
                     let e = table.get(&pane).ok_or_else(|| OpError::no_pane(&pane))?;
-                    (e.pane.clone(), e.command.clone())
+                    (e.pane.clone(), e.run.command.clone())
                 };
                 let pid = p.root_pid();
                 let fallback = || {
@@ -739,7 +911,7 @@ impl Panes {
                         .get_mut(&pane)
                         .ok_or_else(|| OpError::no_pane(&pane))?;
                     entry.hold = false;
-                    if entry.dead {
+                    if entry.run.dead {
                         table.remove(&pane)
                     } else {
                         None
@@ -777,7 +949,7 @@ impl Panes {
                 let entry = table
                     .get_mut(&pane)
                     .ok_or_else(|| OpError::no_pane(&pane))?;
-                entry.engine_exit = Some(status);
+                entry.run.engine_exit = Some(status);
                 Ok(Reply::new())
             }
             // The processes in the pane's current (or last) child's job (Windows): what a
@@ -804,10 +976,11 @@ impl Panes {
             // The caller (server.rs) exits the host once the reply is written.
             Op::Shutdown => {
                 let table = lock(&self.table);
-                if !table.is_empty() {
+                let panes = table.len() + lock(&self.creating).len();
+                if panes > 0 {
                     return Err(OpError::new(
                         "bad_request",
-                        format!("host still has panes ({})", table.len()),
+                        format!("host still has panes ({panes})"),
                     ));
                 }
                 self.closing.store(true, Ordering::SeqCst);
@@ -1240,7 +1413,7 @@ mod tests {
 
     /// Feed the table its events by hand until `exits` exits have gone in; the exit notices.
     fn dispatch_exits(
-        panes: &Panes,
+        panes: &Arc<Panes>,
         events: &Receiver<(String, PaneEvent)>,
         exits: usize,
     ) -> Vec<Notice> {
@@ -1677,6 +1850,351 @@ mod tests {
         panes
             .handle(op(json!({"op": "kill", "pane": pane})))
             .unwrap();
+    }
+
+    // A process start takes 50 to 400 ms on Windows. It holds its own pane, and no other (#5765).
+
+    /// A table whose dispatcher says each event it has been through with, and another pane that echoes its keys.
+    fn beside() -> (
+        Arc<Panes>,
+        Receiver<(String, PaneEvent)>,
+        String,
+        tempfile::TempDir,
+    ) {
+        let (panes, events) = Panes::new(1000, "p9");
+        let panes = Arc::new(panes);
+        let (tx, seen) = mpsc::channel();
+        let p = panes.clone();
+        std::thread::spawn(move || {
+            for (id, event) in events {
+                p.event(&id, &event);
+                let _ = tx.send((id, event));
+            }
+        });
+        let other = create(&panes, "cat", false);
+        (panes, seen, other, tempfile::tempdir().unwrap())
+    }
+
+    /// The environment of a child whose start waits for `go`.
+    fn held(dir: &tempfile::TempDir) -> Value {
+        json!({crate::pane::held_start::ENV: dir.path()})
+    }
+
+    fn at(dir: &tempfile::TempDir) {
+        until("the start has come", || dir.path().join("at").exists());
+    }
+
+    fn go(dir: &tempfile::TempDir) {
+        std::fs::write(dir.path().join("go"), b"").unwrap();
+    }
+
+    /// `f`'s answer, which must not wait for a start that is held.
+    fn at_once<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(2))
+            .unwrap_or_else(|_| panic!("{what} waited for another pane's start"))
+    }
+
+    fn type_into(panes: &Arc<Panes>, pane: &str, text: &str) -> Result<Reply, OpError> {
+        let data = base64::engine::general_purpose::STANDARD.encode(text);
+        let (panes, pane) = (panes.clone(), pane.to_owned());
+        at_once("a key", move || {
+            panes.handle(op(json!({"op": "write", "pane": pane, "data": data})))
+        })
+    }
+
+    /// A key typed in `other` is taken and its echo is out, and the panes can be listed, while a start is held.
+    fn goes_on(panes: &Arc<Panes>, seen: &Receiver<(String, PaneEvent)>, other: &str) {
+        type_into(panes, other, "k").unwrap();
+        let end = Instant::now() + Duration::from_secs(2);
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let (id, event) = seen
+                .recv_timeout(left)
+                .expect("another pane's output waited for the start");
+            if let PaneEvent::Output { bytes, .. } = &event
+                && id == other
+                && bytes.contains(&b'k')
+            {
+                break;
+            }
+        }
+        let p = panes.clone();
+        let listed = at_once("the list", move || p.handle(Op::Inventory).unwrap());
+        assert!(
+            listed["panes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|pane| pane["rootPid"].is_u64()),
+            "{listed:?}"
+        );
+    }
+
+    #[test]
+    fn what_follows_an_engine_starts_while_the_other_panes_go_on() {
+        let (panes, seen, other, dir) = beside();
+        let pane = create_handing_off(
+            &panes,
+            "echo last; exit 3",
+            json!({"command": ["/bin/sh", "-c", "echo first; cat"], "env": held(&dir)}),
+            false,
+        );
+        at(&dir);
+        goes_on(&panes, &seen, &other);
+        // A key typed in the pane meanwhile is the shell's.
+        type_into(&panes, &pane, "typed\n").unwrap();
+        go(&dir);
+        until("the shell has the key", || {
+            capture(&panes, &pane).unwrap().matches("typed").count() >= 2
+        });
+        let drawn = capture(&panes, &pane).unwrap();
+        let order = ["last", "first", "typed"].map(|word| drawn.find(word).unwrap());
+        assert!(order[0] < order[1], "{drawn}");
+        assert_eq!(state(&panes, &pane)["engineExit"], json!(3));
+    }
+
+    #[test]
+    fn a_new_pane_starts_while_the_other_panes_go_on() {
+        let (panes, seen, other, dir) = beside();
+        let (p, env) = (panes.clone(), held(&dir));
+        let made = std::thread::spawn(move || {
+            p.handle(op(
+                json!({"op": "create", "command": ["/bin/sh", "-c", "echo up; cat"], "env": env,
+                "cols": 40, "rows": 10, "owner": "o", "hold": false}),
+            ))
+        });
+        at(&dir);
+        goes_on(&panes, &seen, &other);
+        // The host does not go while a pane is being made.
+        let p = panes.clone();
+        let refused = at_once("a shutdown", move || p.handle(Op::Shutdown)).unwrap_err();
+        assert!(
+            refused.reason.contains("host still has panes"),
+            "{}",
+            refused.reason
+        );
+        go(&dir);
+        let made = made.join().unwrap().unwrap();
+        let pane = made["pane"].as_str().unwrap();
+        until("it is up", || capture(&panes, pane).unwrap().contains("up"));
+    }
+
+    #[test]
+    fn a_pane_starts_again_while_the_other_panes_go_on() {
+        let (panes, seen, other, dir) = beside();
+        let pane = create(&panes, "cat", false);
+        let (p, id, env) = (panes.clone(), pane.clone(), held(&dir));
+        let again = std::thread::spawn(move || {
+            p.handle(op(json!({"op": "respawn", "pane": id, "command": ["/bin/sh", "-c", "echo again; cat"], "env": env})))
+        });
+        at(&dir);
+        goes_on(&panes, &seen, &other);
+        // One at a time, as ever.
+        let (p, id) = (panes.clone(), pane.clone());
+        let second = at_once("a second respawn", move || respawn_sh(&p, &id, "cat")).unwrap_err();
+        assert_eq!(second.code, "bad_request");
+        go(&dir);
+        again.join().unwrap().unwrap();
+        until("it runs again", || {
+            capture(&panes, &pane).unwrap().contains("again")
+        });
+    }
+
+    #[test]
+    fn a_pane_killed_as_it_starts_is_told_once_and_leaves_nothing_running() {
+        let (panes, seen, _other, dir) = beside();
+        let pane = create_handing_off(
+            &panes,
+            "exit 3",
+            json!({"command": ["/bin/sh", "-c", "echo $$ > \"$HARNESS_TEST_HELD_START/pid\"; exec sleep 30"], "env": held(&dir)}),
+            false,
+        );
+        at(&dir);
+        let (p, id) = (panes.clone(), pane.clone());
+        at_once("a kill", move || {
+            p.handle(op(json!({"op": "kill", "pane": id, "graceMs": 0})))
+        })
+        .unwrap();
+        assert_eq!(state(&panes, &pane), json!("gone"));
+        go(&dir);
+        let exits = |within: Duration| {
+            let end = Instant::now() + within;
+            let mut exits = 0;
+            while let Ok((id, event)) =
+                seen.recv_timeout(end.saturating_duration_since(Instant::now()))
+            {
+                exits += usize::from(
+                    id == pane && matches!(event, PaneEvent::Exited { generation: 2, .. }),
+                );
+                if exits == 1 {
+                    break;
+                }
+            }
+            exits
+        };
+        assert_eq!(exits(Duration::from_secs(5)), 1);
+        // It may have been ended before it wrote its pid, or any of it.
+        let pid = std::fs::read_to_string(dir.path().join("pid")).unwrap_or_default();
+        if let Ok(pid) = pid.trim().parse::<libc::pid_t>() {
+            until("its process is gone", || unsafe { libc::kill(pid, 0) } != 0);
+        }
+    }
+
+    #[test]
+    fn a_new_pane_whose_process_ends_before_it_is_made_goes_too() {
+        let (panes, seen, _other, dir) = beside();
+        let (p, env) = (
+            panes.clone(),
+            json!({crate::pane::held_start::AFTER: dir.path()}),
+        );
+        let made = std::thread::spawn(move || {
+            p.handle(op(json!({"op": "create", "command": ["/bin/sh", "-c", "exit 7"], "env": env,
+                "cols": 40, "rows": 10, "owner": "o", "hold": true})))
+        });
+        let exit = || {
+            while let Ok((id, event)) = seen.recv_timeout(Duration::from_secs(5)) {
+                if let PaneEvent::Exited { status, .. } = event {
+                    return Some((id, status));
+                }
+            }
+            None
+        };
+        let (pane, status) = exit().expect("no exit");
+        assert_eq!(status, Some(7));
+        assert_eq!(state(&panes, &pane), json!("gone"));
+        go(&dir);
+        assert_eq!(made.join().unwrap().unwrap()["pane"], json!(pane));
+        // The same exit again, for the pane now made.
+        assert_eq!(exit(), Some((pane.clone(), Some(7))));
+        let st = state(&panes, &pane);
+        assert_eq!((&st["dead"], &st["exitStatus"]), (&json!(true), &json!(7)));
+    }
+
+    #[test]
+    fn a_respawn_waits_for_what_follows_the_engine_and_takes_its_place() {
+        let (panes, _seen, _other, dir) = beside();
+        let pane = create_handing_off(
+            &panes,
+            "exit 3",
+            json!({"command": ["/bin/sh", "-c", "echo shell; cat"], "env": held(&dir)}),
+            false,
+        );
+        at(&dir);
+        let (p, id) = (panes.clone(), pane.clone());
+        let again = std::thread::spawn(move || respawn_sh(&p, &id, "echo again; cat"));
+        go(&dir);
+        again.join().unwrap().unwrap();
+        until("it runs again", || {
+            capture(&panes, &pane).unwrap().contains("again")
+        });
+        assert_eq!(state(&panes, &pane)["engineExit"], Value::Null);
+    }
+
+    /// Each of the three starts held for good: its pane stops waiting, the next start goes on, and the
+    /// process that comes after all is ended.
+    #[test]
+    fn a_process_that_never_starts_holds_its_pane_for_a_while_and_no_other() {
+        let (mut panes, events) = Panes::new(1000, "p9");
+        panes.start_limit = Duration::from_millis(300);
+        let panes = Arc::new(panes);
+        let p = panes.clone();
+        std::thread::spawn(move || {
+            for (id, event) in events {
+                p.event(&id, &event);
+            }
+        });
+        let never = json!(["/bin/sh", "-c", "exec sleep 5765"]);
+        let dirs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        // Each says in a folder of its own that its process runs after all, and goes on at once.
+        let runs = [(); 3].map(|_| tempfile::tempdir().unwrap());
+        runs.iter().for_each(go);
+        let held = |i: usize| {
+            json!({crate::pane::held_start::ENV: dirs[i].path(),
+                crate::pane::held_start::AFTER: runs[i].path()})
+        };
+
+        let after = json!({"command": never, "env": held(0)});
+        let engine = create_handing_off(&panes, "exit 3", after, true);
+        at(&dirs[0]);
+        type_into(&panes, &engine, "k").unwrap();
+        until("the pane has ended", || {
+            state(&panes, &engine)["dead"] == json!(true)
+        });
+        assert_eq!(state(&panes, &engine)["exitStatus"], json!(3));
+        assert!(type_into(&panes, &engine, "k").is_err());
+
+        let again = json!({"op": "respawn", "pane": engine, "command": never, "env": held(1)});
+        let new = json!({"op": "create", "command": never, "env": held(2),
+            "cols": 40, "rows": 10, "owner": "o", "hold": false});
+        for ask in [again, new] {
+            let failed = panes.handle(op(ask)).unwrap_err();
+            assert_eq!(failed.code, "spawn_failed");
+            assert!(failed.reason.contains("in time"), "{}", failed.reason);
+        }
+        respawn_sh(&panes, &engine, "echo back; cat").unwrap();
+        until("it is back", || {
+            capture(&panes, &engine).unwrap().contains("back")
+        });
+
+        // They start after all.
+        dirs.iter().for_each(go);
+        runs.iter().for_each(at);
+        until("none of them runs on", || {
+            let out = std::process::Command::new("ps")
+                .args(["-A", "-o", "command="])
+                .output()
+                .unwrap();
+            let listed = String::from_utf8_lossy(&out.stdout).into_owned();
+            !listed.lines().any(|line| line.trim() == "sleep 5765")
+        });
+        assert!(capture(&panes, &engine).unwrap().contains("back"));
+        assert_eq!(state(&panes, &engine)["dead"], json!(false));
+    }
+
+    #[test]
+    fn a_dead_pane_released_as_its_respawn_fails_goes() {
+        let (panes, _seen, _other, dir) = beside();
+        let pane = create(&panes, "exit 5", true);
+        until("it is dead", || state(&panes, &pane)["dead"] == json!(true));
+        let (p, id, env) = (panes.clone(), pane.clone(), held(&dir));
+        let again = std::thread::spawn(move || {
+            p.handle(op(json!({"op": "respawn", "pane": id, "command": ["/bin/sh", "a\0b"], "env": env})))
+        });
+        at(&dir);
+        panes
+            .handle(op(json!({"op": "releaseHold", "pane": pane})))
+            .unwrap();
+        go(&dir);
+        assert_eq!(again.join().unwrap().unwrap_err().code, "spawn_failed");
+        until("it left the table", || state(&panes, &pane) == json!("gone"));
+    }
+
+    #[test]
+    fn a_pane_killed_as_its_start_fails_is_told_once() {
+        let (panes, seen, _other, dir) = beside();
+        // An argument no process can be given.
+        let pane = create_handing_off(
+            &panes,
+            "exit 3",
+            json!({"command": ["/bin/sh", "a\0b"], "env": held(&dir)}),
+            true,
+        );
+        at(&dir);
+        panes
+            .handle(op(json!({"op": "kill", "pane": pane})))
+            .unwrap();
+        go(&dir);
+        let told = std::iter::from_fn(|| seen.recv_timeout(Duration::from_secs(5)).ok())
+            .find(|(id, e)| *id == pane && matches!(e, PaneEvent::Exited { generation: 2, .. }));
+        assert!(
+            matches!(told, Some((_, PaneEvent::Exited { status: Some(3), .. }))),
+            "{told:?}"
+        );
+        assert!(lock(&panes.killed).is_empty());
     }
 
     #[test]
