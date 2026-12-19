@@ -33732,16 +33732,20 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     ['its engine typed into a terminal, and its row is made as it lands', true, () => {}, 1],
     ['and no row once its place closed', false, (p) => closePlace(p.b), 0],
   ])('a turn stopped before the read its start asked for lands waits for it, %s', async (_, typed, meanwhile, rows) => {
-    const { p, land } = await unviewed('b', typed)
-    ofAgent(p.b, 1, { kind: 'turn_started' })
-    stopTurn(p.b)
-    meanwhile(p)
-    await settle()
-    expect(rowsOn(p.pro)).toEqual([])
-    land()
-    await settle()
-    for (const dial of [p.pro, p.round]) {
-      expect([rowsOn(dial).map(({ text }) => text), ringsOn(dial)]).toEqual([Array(rows).fill(STOPPED_LINE), rows])
+    // A dial streams the one computer it draws, so B's start is most often told as one no device streams (lib/commander.ts).
+    for (const start of [{ kind: 'turn_started' }, { kind: 'turn_started', unstreamed: true }]) {
+      const { p, land } = await unviewed('b', typed)
+      ofAgent(p.b, 1, start)
+      stopTurn(p.b)
+      meanwhile(p)
+      await settle()
+      expect(rowsOn(p.pro)).toEqual([])
+      land()
+      await settle()
+      for (const dial of [p.pro, p.round]) {
+        expect([rowsOn(dial).map(({ text }) => text), ringsOn(dial)]).toEqual([Array(rows).fill(STOPPED_LINE), rows])
+      }
+      await p.stop()
     }
   })
 
