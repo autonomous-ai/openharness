@@ -459,6 +459,11 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   stops have `quota` and `stop: null` · the sentence inside an answer, a tool result, or an earlier turn is null · a
   user line after the stop makes `stopIn` null and `askedSince` true · a stop with no reset keeps `resetsAt: null` · the
   id is the same on a second read and holds no agent id.
+- **As built:** `model` is null when the turn began before the lines that were read: the caller then takes the row's.
+  A stop doesn't say which account was signed in: its time is compared with the sign-in's before an account is cooled.
+  Codex's time is the turn's `completed_at`, as a fork writes its history again with the time of the copy. A limit that
+  names a model is never the account's window: Codex's `limit_name` gives the model, else `stop` is null. `modelIs` goes
+  by the family, and by the version when the limit names one; `opusplan` is no Opus agent.
 - **Depends on:** 2.1. **Effort:** high.
 
 ### Task 2.6: When a transcript is read
@@ -479,6 +484,13 @@ export function modelIs(limit: string, model: string): boolean  // 'Opus 5.5' an
   no file · a watch that errors (its folder deleted, no more watches to be had) is closed with one log line, and the
   row's looks go on · a disk that doesn't answer is given up, and the next agent has its turn · `close` leaves no watch
   and no timer.
+- **As built:** a look that failed, or a watch that ended, is tried again by itself, six times in 27 minutes; then a row
+  or a change brings the next. `onStop` may answer a promise: it isn't waited for, a failure is logged by kind, and the
+  stop is not told again. Old is from over a minute before the path was first followed. A fork isn't told a stop from
+  before its `registeredAt`. One first seen after its reset is told, and the caller asks `counts`. `limit type not known`
+  is logged for Codex too.
+- **The caller (2.23)** looks whether a stop was `handled`, by its id, before it cools an account: the copy of a
+  conversation brings the old stop along, and a restart of the service tells it again.
 - **Depends on:** 2.5. **Effort:** xhigh (concurrency).
 
 ### Task 2.7: Cooldowns and the next account (pure)
