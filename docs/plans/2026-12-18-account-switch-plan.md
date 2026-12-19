@@ -196,8 +196,8 @@ A type, a method or a request lands with the pull request that uses it, so neith
 export interface Heard { machineId: string; at: number; accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[] }
 ```
 
-- `AccountStore` gains `heard(entry: Heard): Promise<void>`, which replaces that computer's whole entry, `elsewhere():
-  Heard[]`, and `unlinked(machineIds)`, which drops the others. `rules.ts` gains `newest(readings: readonly
+- `AccountStore` gains `heard(entry: Heard): Promise<void>`, which replaces that computer's whole entry (of an account it
+  still names, the newest reading of each window stays), `elsewhere(): Heard[]`, and `unlinked(machineIds)`, which drops the others. `rules.ts` gains `newest(readings: readonly
   UsageWindow[][]): UsageWindow[]`: for each window, and each model's, the one with the latest `at`.
 - `accounts_sync` answers with the answering computer's own `accounts` beside its `News`. A `put` carries none.
 - `accounts_list`: `usage` is the newest of this computer's reading and the heard ones; each engine gains `notHere: [{

@@ -117,7 +117,8 @@ If the resume fails, 2B doesn't merge until it is fixed.
 The approved design's section covers the rest. New is **what each linked computer last said**, in this computer's
 `accounts.json`: the keys it is signed in to, each with its last reading (percent, reset and time by window), and when.
 
-- **Growth:** 16 computers at most, 32 accounts an engine each. Each answer replaces that computer's whole list. It goes
+- **Growth:** 16 computers at most, 32 accounts an engine each. Each answer replaces that computer's whole list; of
+  an account it still names, the newest reading of each window stays, as a service that starts again has none. It goes
   when the computer is no longer linked. If the file is lost, the others are asked again.
 - **A computer that is off** keeps its last list, so its accounts don't vanish from the screen while it sleeps.
 - **Concurrency:** one writer, the service. A computer writes only its own list and is the only one to say it.
