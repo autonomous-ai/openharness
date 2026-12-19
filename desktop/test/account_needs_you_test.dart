@@ -124,7 +124,10 @@ class _Window {
         },
       });
 
-  Future<void> question(String id) => app.handleEventForTest('m', {
+  Future<void> question(
+    String id, {
+    String words = 'What do you want to do?',
+  }) => app.handleEventForTest('m', {
     'type': 'commander_question',
     'agentId': 'a1',
     'payload': {
@@ -132,7 +135,7 @@ class _Window {
       'questions': [
         {
           'key': 'k',
-          'q': 'What do you want to do?',
+          'q': words,
           'options': ['Stop and wait', 'Upgrade'],
         },
       ],
@@ -534,12 +537,85 @@ void main() {
       expect(drawn.overflow, TextOverflow.ellipsis);
     });
 
-    testWidgets('a question at no limit says where alone', (tester) async {
+    testWidgets('a question at no limit says its own words', (tester) async {
       final w = _Window(daemon: _Daemon());
       await w.account(null);
       await w.question('q');
       await w.open(tester);
-      expect(await w.said(tester), 'Test host');
+      expect(await w.said(tester), 'What do you want to do? · Test host');
+    });
+  });
+
+  group('with a question of the agent\'s own as well, its entry says', () {
+    const limit = 'System default hit its limit · Test host';
+    const question = 'May it edit login.ts? · Test host';
+    final notMade = {..._choice, 'show': 'refused', 'why': 'went_back'};
+    _Window window() =>
+        _Window(daemon: _Daemon()..accounts = {'default': null});
+
+    testWidgets('the question, and the limit once that is answered', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), limit);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      expect(await w.said(tester), limit);
+      await w.question('edit', words: 'May it edit login.ts?');
+      expect(await w.said(tester), question);
+      await w.account({...notMade, 'commands': 1});
+      expect(await w.said(tester), question);
+      await w.closed('edit');
+      expect(await w.said(tester), limit);
+      await w.question('run', words: 'May it run the tests?');
+      expect(await w.said(tester), 'May it run the tests? · Test host');
+      // The limit is answered: that says nothing of this.
+      await w.account(null);
+      expect(await w.said(tester), 'May it run the tests? · Test host');
+    });
+
+    testWidgets('the question also where a window hears of that first', (
+      tester,
+    ) async {
+      final w = window();
+      await w.question('edit', words: 'May it edit login.ts?');
+      await w.account(notMade);
+      await w.open(tester);
+      expect(await w.said(tester), question);
+      expect(w.alerts, 1);
+      await w.account(null);
+      expect(await w.said(tester), question);
+    });
+
+    testWidgets('the limit, where the question is the limit\'s own', (
+      tester,
+    ) async {
+      final w = window();
+      await w.question('q');
+      await w.account(_choice);
+      await w.open(tester);
+      expect(await w.said(tester), limit);
+      await w.account(notMade);
+      expect(await w.said(tester), limit);
+    });
+
+    testWidgets('the limit, where the question was read already', (
+      tester,
+    ) async {
+      final w = window();
+      await w.account(_choice);
+      await w.account({..._choice, 'show': 'moving'});
+      await w.account(notMade);
+      await w.question('edit', words: 'May it edit login.ts?');
+      w.app.readAgentNotification('m', 'a1');
+      await w.account({..._choice, 'show': 'moving'});
+      expect(w.inbox, isEmpty);
+      await w.account(notMade);
+      await w.open(tester);
+      expect(w.app.questionFor('m', 'a1'), isNotNull);
+      expect(await w.said(tester), limit);
     });
   });
 

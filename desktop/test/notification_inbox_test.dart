@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness/core/agent_git_context.dart';
 import 'package:harness/core/models.dart';
 import 'package:harness/notify/alert_sounds.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
 import 'package:harness/state/notification_inbox.dart';
 import 'package:harness/terminal/terminal_text.dart';
 import 'package:harness/terminal/terminal_theme_store.dart';
@@ -274,6 +277,279 @@ void main() {
     );
   }
 
+  // What an agent's entry needs of the person, in one line before where it is
+  // (#5745), on this computer, `m`, or on another.
+  group('an entry says what it needs', () {
+    Future<void> ask(
+      AppNotifier app,
+      String agent, {
+      String machine = 'm',
+      String id = 'q',
+      String? words,
+      String? dialog,
+      String? line,
+    }) => app.handleMachineEventForTest(machine, {
+      'type': 'commander_question',
+      'agentId': agent,
+      'payload': {
+        'requestId': id,
+        'questions': [
+          if (words != null)
+            {
+              'q': words,
+              'options': ['Yes', 'No'],
+            },
+        ],
+        'dialog': ?dialog,
+        'line': ?line,
+      },
+    });
+
+    Future<void> close(
+      AppNotifier app,
+      String agent, {
+      String machine = 'm',
+      String id = 'q',
+    }) => app.handleMachineEventForTest(machine, {
+      'type': 'commander_question_close',
+      'agentId': agent,
+      'payload': {'requestId': id},
+    });
+
+    void addComputer(AppNotifier app, Machine machine) {
+      app.machines = [...app.machines, machine];
+      app.machineStates[machine.machineId] = MachineState(machine)
+        ..nodeOnline = true
+        ..connectionStatus = ConnectionStatus.connected
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..agents = const [
+          Agent(
+            id: 'b0',
+            name: 'Over there',
+            engine: 'claude',
+            terminalAvailable: true,
+          ),
+        ];
+    }
+
+    /// The open list's entry of [agent]: its second line, which its tooltip
+    /// and a screen reader have whole.
+    String said(WidgetTester tester, String agent, {String machine = 'm'}) {
+      final entry = find.byKey(ValueKey('notification:$machine/$agent'));
+      final [title, line, ..._] = tester
+          .widgetList<Text>(
+            find.descendant(of: entry, matching: find.byType(Text)),
+          )
+          .map((text) => text.data!)
+          .toList();
+      expect(
+        tester
+            .widget<Tooltip>(
+              find.descendant(of: entry, matching: find.byType(Tooltip)).first,
+            )
+            .message,
+        '$title\n$line',
+      );
+      expect(
+        tester
+            .widget<Semantics>(
+              find.ancestor(of: entry, matching: find.byType(Semantics)).first,
+            )
+            .properties
+            .label,
+        allOf(startsWith('$title, '), endsWith(', $line')),
+      );
+      return line;
+    }
+
+    testWidgets('clicked through: an agent asks, the bell\'s list says what, '
+        'and a click opens its pane', (tester) async {
+      final app = createApp(connected: true);
+      app.adoptSessionForTest(terminal('a0', []));
+      await mount(tester, app);
+      await ask(app, 'a9', words: 'Which port should the server use?');
+      await tester.pumpAndSettle();
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: row('a9'),
+          matching: find.text('Which port should the server use? · Test host'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.text('Which port should the server use? · Test host'),
+      );
+      await tester.pumpAndSettle();
+      expect(inbox, findsNothing);
+      expect(app.focusedPane?.agentId, 'a9');
+      // Looking is not answering.
+      expect(app.questionFor('m', 'a9'), isNotNull);
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    testWidgets('each need, wherever its agent is, and for as long as it is '
+        'open', (tester) async {
+      final app = createApp(connected: true);
+      app.stateOf('m')!.localProjects = const {
+        'a0': AgentProject(name: 'harness', cwd: '/work/h', branch: 'main'),
+      };
+      addComputer(
+        app,
+        const Machine(
+          machineId: 'b',
+          authMode: MachineAuthMode.remote,
+          name: 'MacBook Pro',
+        ),
+      );
+      addComputer(
+        app,
+        const Machine(
+          machineId: 'c',
+          authMode: MachineAuthMode.remote,
+          name: 'Dell',
+          machineShare: MachineShare(
+            ownerName: 'Grace',
+            ownerEmail: 'grace@example.invalid',
+            via: 'email',
+            added: true,
+          ),
+        ),
+      );
+      await ask(app, 'a0', words: 'Which port should the server use?');
+      await ask(app, 'a1', dialog: 'trust', line: 'Trust this folder?');
+      await ask(app, 'a2', dialog: 'trust');
+      app.agentUnread.mark('m', 'a3', AlertKind.done);
+      app.agentUnread.mark('m', 'a4', AlertKind.failed);
+      await ask(app, 'b0', machine: 'b', words: 'Delete the old table?');
+      await ask(app, 'b0', machine: 'c', words: 'Publish the notes?');
+      await mount(tester, app);
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      expect(
+        said(tester, 'a0'),
+        'Which port should the server use? · Test host  harness  main',
+      );
+      expect(said(tester, 'a1'), 'Trust this folder? · Test host');
+      expect(said(tester, 'a2'), 'Needs you · Test host');
+      expect(said(tester, 'a3'), 'Test host');
+      expect(said(tester, 'a4'), 'Test host');
+      expect(
+        said(tester, 'b0', machine: 'b'),
+        startsWith('Delete the old table? · MacBook Pro'),
+      );
+      expect(
+        said(tester, 'b0', machine: 'c'),
+        startsWith('Publish the notes? · Dell'),
+      );
+
+      // The next question takes its place; one answered on another device
+      // leaves with its entry.
+      await close(app, 'a0');
+      await ask(app, 'a0', id: 'next', words: 'Run the tests now?');
+      await close(app, 'b0', machine: 'b');
+      await tester.pumpAndSettle();
+      expect(
+        said(tester, 'a0'),
+        'Run the tests now? · Test host  harness  main',
+      );
+      expect(find.byKey(const ValueKey('notification:b/b0')), findsNothing);
+      expect(find.textContaining('Delete the old table?'), findsNothing);
+      // A result that came after the question leaves where alone.
+      app.agentUnread.mark('m', 'a1', AlertKind.done);
+      await close(app, 'a1');
+      await tester.pumpAndSettle();
+      expect(said(tester, 'a1'), 'Test host');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    testWidgets('in one line, cut at its end', (tester) async {
+      final app = createApp(connected: true);
+      await ask(
+        app,
+        'a0',
+        words: 'Two ways to go:\n\n  1.  Keep the cache\r\n\t2. Drop it\u2028Which?',
+      );
+      final long = 'Should the server keep the old sessions? ' * 8;
+      await ask(app, 'a1', words: long);
+      await mount(tester, app);
+      await tester.tap(bell);
+      await tester.pumpAndSettle();
+      expect(
+        said(tester, 'a0'),
+        'Two ways to go: 1. Keep the cache 2. Drop it Which? · Test host',
+      );
+      final line = said(tester, 'a1');
+      expect(line, '${long.trim()} · Test host');
+      final drawn = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(line), matching: find.byType(RichText)),
+      );
+      expect(drawn.didExceedMaxLines, isTrue);
+      expect(drawn.overflow, TextOverflow.ellipsis);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+
+    // The pane has the rest; a screen reader is told all of it.
+    testWidgets('a very long one leaves its tooltip inside the window', (
+      tester,
+    ) async {
+      final app = createApp(connected: true);
+      app.adoptSessionForTest(terminal('a9', []));
+      final long = '長い質問です👩‍💻' * 2000;
+      await ask(app, 'a0', words: long);
+      await mount(tester, app);
+      for (final size in const [Size(1280, 800), Size(640, 480)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        await tester.tap(bell);
+        await tester.pumpAndSettle();
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(tester.getCenter(row('a0')));
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        final tip = find.textContaining('Agent 0\n', findRichText: true);
+        expect(tip, findsOneWidget);
+        final words = tester.widget<RichText>(tip).text.toPlainText();
+        // Cut between whole characters, and still where its agent is.
+        expect(
+          words,
+          matches(RegExp(r'^Agent 0\n(長い質問です👩‍💻)+.{0,6}… · Test host$')),
+        );
+        final box = tester.getRect(
+          find.ancestor(of: tip, matching: find.byType(DecoratedBox)).first,
+        );
+        expect(box.top, greaterThanOrEqualTo(0));
+        expect(box.bottom, lessThanOrEqualTo(size.height));
+        expect(tester.takeException(), isNull);
+        expect(
+          tester
+              .widget<Semantics>(
+                find
+                    .ancestor(of: row('a0'), matching: find.byType(Semantics))
+                    .first,
+              )
+              .properties
+              .label,
+          contains(long),
+        );
+        await mouse.removePointer();
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      }
+      await tester.pumpWidget(const SizedBox());
+      app.dispose();
+    });
+  });
+
   // The menu bar's Mark all read, moved into the view (#5341): opening the
   // inbox or reading one row clears only that row.
   testWidgets('Mark read reads every row, and an empty list offers none', (
@@ -508,8 +784,12 @@ void main() {
     expect(tester.getSize(inbox).width, 440);
     expect(find.byTooltip('Needs input'), findsWidgets);
     expect(find.byTooltip('Failed'), findsWidgets);
-    expect(find.text('Test host  openharness  release-notes'), findsOneWidget);
-    expect(find.text('Which approach should I use?'), findsNothing);
+    expect(
+      find.text(
+        'Which approach should I use? · Test host  openharness  release-notes',
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     if (capture != null) {
       await tester.runAsync(() => Directory(capture).create(recursive: true));
