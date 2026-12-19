@@ -86,7 +86,7 @@ InboxNotification? _notification(
       if (branch != null && branch.isNotEmpty) branch,
     ].join('  '),
     need:
-        question?.line.replaceAll(RegExp(r'\s+'), ' ') ??
+        question?.oneLine ??
         (atLimit ? limitNeed(app.accounts.choice(machineId, agentId)) : null),
     kind: current,
     unavailable: harnessSessionUnavailable(machine, agent),
