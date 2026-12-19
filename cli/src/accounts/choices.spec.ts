@@ -1,0 +1,790 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { AgentView } from '../core/api.js'
+import { LINKED_FILE as CLAUDE_LINKED } from '../lib/claudeHomes.js'
+import { linkClaudeProfile } from '../lib/claudeProfiles.js'
+import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
+import { linkCodexProfile } from '../lib/codexProfiles.js'
+import { createChoices, type ChoiceDeps, type Choices } from './choices.js'
+import { createIdentities } from './identity.js'
+import type { FoundStop } from './stops.js'
+import { createAccountStore, readAccountKeys, type AccountStore } from './store.js'
+import type { Account, AccountEngine, Cooldown, Identity, Stop, UsageWindow } from './types.js'
+
+/** Folders that don't answer, as on a network volume whose computer is off. */
+const silent = vi.hoisted(() => new Set<string>())
+vi.mock('./store.js', async (original) => {
+  const actual = await original<typeof import('./store.js')>()
+  return { ...actual, see: async (path: string) => {
+    if (silent.has(path)) throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })
+    return actual.see(path)
+  } }
+})
+
+const NOW = 1_790_000_000_000
+const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR
+const D = 'd'.repeat(16), A = 'a'.repeat(16), B = 'b'.repeat(16), C = 'c'.repeat(16)
+
+let root = '', home = '', data = '', now = NOW
+let store: AccountStore, choices: Choices
+/** By folder name, or `default` and `codex default`. */
+let people: Record<string, Identity | Error>
+let readings: Record<string, UsageWindow[] | Error>
+let running: number | Error
+let changed: string[], cooled: Cooldown[][], allLimited: AccountEngine[], logged: string[]
+/** Holds who is signed in to the folder of that name until it is called. */
+let hold: { name: string; until: Promise<void> } | null
+
+const nameOf = (account: Account): string => account.home === null ? account.engine === 'codex' ? 'codex default' : 'default' : basename(account.home)
+const given = <T>(value: T | Error): T => { if (value instanceof Error) throw value; return value }
+const deps = (over: Partial<ChoiceDeps> = {}): ChoiceDeps => ({
+  store, home, env: async () => ({}), now: () => now,
+  keys: () => readAccountKeys(data),
+  identity: async (account) => {
+    if (hold?.name === nameOf(account)) await hold.until
+    return given(people[nameOf(account)] ?? { state: 'out' })
+  },
+  reading: async (_engine, key) => given(readings[key] ?? null as unknown as UsageWindow[]),
+  commands: async () => given(running),
+  changed: (agentId) => { changed.push(agentId) },
+  cooled: (entries) => { cooled.push([...entries]) },
+  allLimited: (engine) => { allLimited.push(engine) },
+  ...over,
+})
+const opened = (over: Partial<ChoiceDeps> = {}): Choices => choices = createChoices(deps(over))
+
+beforeEach(async () => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'choices-')))
+  home = join(root, 'home'); data = join(root, 'data')
+  mkdirSync(join(home, '.claude'), { recursive: true }); mkdirSync(join(home, '.codex')); mkdirSync(data, { mode: 0o700 })
+  now = NOW
+  people = {}; readings = {}; running = 0; hold = null
+  changed = []; cooled = []; allLimited = []; logged = []
+  vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logged.push(String(line)) })
+  store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+  await store.look()
+  opened()
+})
+afterEach(() => {
+  choices.close()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  silent.clear()
+  rmSync(root, { recursive: true, force: true })
+  for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
+})
+
+const engineOf = (name: string): AccountEngine => name.startsWith('codex') ? 'codex' : 'claude'
+const account = (name: string): Account => store.list(engineOf(name)).find((each) => nameOf(each) === name)!
+const idOf = (name: string): string => account(name).id
+const signedIn = (key: string): Identity => ({ state: 'in', key, email: 'ada@example.invalid', organization: 'Example Org', plan: 'max' })
+/** The folder [name], linked, with the account [key] signed in to it; null: nobody. */
+async function signIn(name: string, key: string | null): Promise<void> {
+  if (!name.endsWith('default') && !account(name)) {
+    const path = join(home, name)
+    mkdirSync(path, { recursive: true })
+    if (engineOf(name) === 'codex') linkCodexProfile(path); else linkClaudeProfile(path, 'machine-1')
+    // Each later than the one before, so they are in the order they are added in.
+    now++
+    await store.look()
+  }
+  people[name] = key === null ? { state: 'out' } : signedIn(key)
+  if (key !== null) await store.setKey(idOf(name), key)
+}
+const five = (usedPercent: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: NOW + 3 * HOUR, at: now, ...over })
+const cooling = (key: string, over: Partial<Cooldown> = {}): Cooldown => ({ engine: 'claude', key, window: 'five_hour', until: NOW + 2 * HOUR, hitAt: now, ...over })
+
+const row = (agentId: string, over: Partial<AgentView> = {}): AgentView => ({
+  agentId, engine: 'claude', claudeHome: join(home, 'a'), codexHome: null, model: 'claude-opus-5-5',
+  transcriptPath: join(home, 'a', 'projects', 'p', `${agentId}.jsonl`), ...over,
+}) as AgentView
+const found = (agentId: string, over: Partial<Stop> = {}, model: string | null = 'claude-opus-5-5'): FoundStop => {
+  const at = over.at ?? now
+  return {
+    quota: { kind: 'session' }, at, model,
+    stop: { id: `${agentId}-${at}`, agentId, engine: 'claude', window: 'five_hour', model: null, resetsAt: NOW + 3 * HOUR, at, ...over },
+  }
+}
+const stopped = (agentId: string, over: Partial<Stop> = {}, where: Partial<AgentView> = {}): Promise<void> =>
+  choices.stopped(found(agentId, over), row(agentId, where))
+/** What was read is worked once this is. */
+const read = async (name: string, windows: UsageWindow[] = []): Promise<void> => {
+  choices.read(windows, account(name))
+  await settled()
+}
+/** Once all that was asked before is worked: a stop of an agent on no account, which leaves nothing, has its turn after it.
+ *  The second time for what the first turn brought. */
+const settled = async (): Promise<void> => {
+  const nowhere = join(home, 'nowhere')
+  for (let turn = 0; turn < 2; turn++) {
+    await Promise.all((['claude', 'codex'] as const).map((engine) =>
+      stopped(`nobody-${engine}`, { engine, at: now + 1, resetsAt: now + HOUR }, { engine, claudeHome: nowhere, codexHome: nowhere })))
+  }
+}
+const state = (agentId: string) => choices.at(agentId)?.state
+const cooldowns = () => store.cooldowns(now).map(({ key, window }) => [key, window])
+
+describe('a stop that counts', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
+
+  it('makes one limit and one choice, with the next account', async () => {
+    readings = { [D]: [five(100)], [B]: [five(20)] }
+    await stopped('one')
+    expect(store.cooldowns(now)).toEqual([cooling(A, { until: NOW + 3 * HOUR })])
+    expect(cooled).toEqual([[cooling(A, { until: NOW + 3 * HOUR })]])
+    expect(choices.all()).toEqual([{
+      agentId: 'one', stop: found('one').stop, model: 'claude-opus-5-5', codex: false,
+      state: { show: 'choice', stop: `one-${now}`, from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR },
+    }])
+    expect(choices.at('one')).toEqual(choices.all()[0])
+    expect(changed).toEqual(['one'])
+    expect(allLimited).toEqual([])
+  })
+
+  it('holds no key, email or folder in what a guest may see', async () => {
+    await stopped('one')
+    const said = JSON.stringify(state('one'))
+    for (const each of [A, B, D, 'example', home]) expect(said).not.toContain(each)
+  })
+
+  it('of two agents on one account: one limit, two choices', async () => {
+    await Promise.all([stopped('one'), stopped('two', { at: now + 1 })])
+    expect(cooldowns()).toEqual([[A, 'five_hour']])
+    expect(choices.all().map(({ agentId, state: its }) => [agentId, its.from, its.to])).toEqual([
+      ['one', idOf('a'), idOf('default')], ['two', idOf('a'), idOf('default')],
+    ])
+  })
+
+  it('is of the account in the home of its agent, not of the one in use', async () => {
+    await store.use('claude', idOf('b'))
+    now += MINUTE
+    await stopped('one')
+    expect(cooldowns()).toEqual([[A, 'five_hour']])
+    expect(state('one')).toMatchObject({ from: idOf('a'), to: idOf('default') })
+  })
+
+  it('says how many background commands a switch would end', async () => {
+    running = 2
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', commands: 2 })
+  })
+
+  it('names no reset when the stop names none, and lasts 5 hours', async () => {
+    await stopped('one', { resetsAt: null })
+    expect(state('one')).toEqual({ show: 'choice', stop: `one-${now}`, from: idOf('a'), to: idOf('default') })
+    now += 5 * HOUR
+    expect(choices.at('one')).toBeNull()
+  })
+
+  it('takes the model of the row when the lines don\'t say it, and a model\'s week keeps only its agents off an account', async () => {
+    await store.cool([cooling(D, { window: 'model', model: 'Opus' })], now)
+    await choices.stopped(found('one', {}, null), row('one'))
+    await choices.stopped(found('two', {}, null), row('two', { model: 'claude-sonnet-5-5' }))
+    expect(choices.at('one')).toMatchObject({ model: 'claude-opus-5-5', state: { to: idOf('b') } })
+    expect(choices.at('two')).toMatchObject({ model: 'claude-sonnet-5-5', state: { to: idOf('default') } })
+  })
+
+  it('never goes to the same account in another folder', async () => {
+    await signIn('again', A)
+    people.default = { state: 'apiKey' }; people.b = { state: 'missing' }
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'none', stop: `one-${now}`, from: idOf('a'), to: idOf('a'), resetsAt: NOW + 3 * HOUR })
+  })
+})
+
+describe('a stop that does not count makes no limit and no choice', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A) })
+  const nothing = () => {
+    expect(choices.all()).toEqual([])
+    expect(store.held(now)).toEqual([])
+    expect([changed, cooled, allLimited]).toEqual([[], [], []])
+  }
+
+  it('credits, spend, a team\'s or a guest\'s: one with no typed stop', async () => {
+    await choices.stopped({ ...found('one'), stop: null }, row('one'))
+    nothing()
+  })
+
+  it('before the person\'s last pick, here or for that agent', async () => {
+    const at = now
+    now += MINUTE
+    await store.pickFor('one', now)
+    await stopped('one', { at })
+    await store.use('claude', idOf('default'))
+    await stopped('two', { at })
+    nothing()
+  })
+
+  it('its reset is past', async () => {
+    await stopped('one', { at: now - 4 * HOUR, resetsAt: now })
+    nothing()
+  })
+
+  it('it was answered before: the copy of a conversation and a restart of the service bring it along', async () => {
+    await store.handle(found('one').stop!)
+    await stopped('one')
+    nothing()
+  })
+})
+
+describe('whose account it is', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
+  const nothing = () => {
+    expect(choices.all()).toEqual([])
+    expect(store.held(now)).toEqual([])
+  }
+
+  it.each(['apiKey', 'out', 'missing'] as const)('%s: no limit and no choice, and not later either', async (its) => {
+    people.a = { state: its }
+    await stopped('one')
+    nothing()
+    people.a = signedIn(A)
+    await read('a')
+    nothing()
+  })
+
+  it('an API key in the environment, and in the folder\'s own settings', async () => {
+    const run = async () => ({ code: 0, stdout: JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'ada@example.invalid', orgId: 'o' }) })
+    for (const [environment, settings] of [[{ ANTHROPIC_API_KEY: 'made-up' }, '{}'], [{}, JSON.stringify({ env: { ANTHROPIC_API_KEY: 'made-up' } })]] as const) {
+      const identities = createIdentities({
+        readText: async (path) => path === join(home, 'a', 'settings.json') ? settings : null,
+        run: run as never, env: async () => environment,
+      })
+      opened({ identity: (its) => identities.read(its) })
+      await stopped('one')
+      nothing()
+    }
+  })
+
+  it('a home that is no known account: none, and never another\'s', async () => {
+    mkdirSync(join(home, 'stranger'))
+    for (const claudeHome of [join(home, 'stranger'), join(home, 'gone')]) await stopped('one', {}, { claudeHome })
+    nothing()
+  })
+
+  it('one reached by another path is the same account', async () => {
+    symlinkSync(join(home, 'a'), join(home, 'link'))
+    await stopped('one', {}, { claudeHome: join(home, 'link') })
+    expect(state('one')).toMatchObject({ from: idOf('a') })
+  })
+
+  it.each(['link', 'a'])('a folder that doesn\'t answer is none of the others, and is asked again: %s', async (name) => {
+    symlinkSync(join(home, 'a'), join(home, 'link'))
+    silent.add(join(home, name))
+    await stopped('one', {}, { claudeHome: join(home, 'link') })
+    nothing()
+    silent.clear()
+    await read('b')
+    expect(state('one')).toMatchObject({ from: idOf('a') })
+  })
+
+  it('no home: System default, whose folder Codex\'s row may name', async () => {
+    await signIn('codex default', C)
+    await stopped('one', {}, { claudeHome: null, transcriptPath: join(home, '.claude', 'projects', 'p', 'one.jsonl') })
+    await stopped('two', { engine: 'codex' }, { engine: 'codex', claudeHome: null, codexHome: join(home, '.codex'), transcriptPath: null })
+    expect(choices.all().map((each) => each.state.from)).toEqual([idOf('default'), idOf('codex default')])
+  })
+
+  it('no home, as of an agent started by hand: the account whose folder its conversation is in, or none', async () => {
+    await stopped('one', {}, { claudeHome: null })
+    expect(state('one')).toMatchObject({ from: idOf('a') })
+    await stopped('two', {}, { claudeHome: null, transcriptPath: join(home, 'stranger', 'projects', 'p', 'two.jsonl') })
+    await stopped('three', {}, { claudeHome: null, transcriptPath: null })
+    expect(choices.all().map(({ agentId }) => agentId)).toEqual(['one'])
+  })
+
+  it('that can\'t be told: no choice until something new comes, and no timer asks', async () => {
+    people.a = { state: 'unknown' }
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    await stopped('one')
+    nothing()
+    expect(changed).toEqual([])
+    expect(timers.mock.results.filter(({ value }) => (value as NodeJS.Timeout).hasRef?.() === false)).toEqual([])
+    people.a = signedIn(A)
+    await read('b')
+    expect(state('one')).toMatchObject({ show: 'choice', from: idOf('a') })
+    expect(cooldowns()).toEqual([[A, 'five_hour']])
+  })
+
+  it('once known, it stays while nobody can tell who is signed in', async () => {
+    await stopped('one')
+    people.a = { state: 'unknown' }
+    readings[B] = [five(10)]
+    await read('b', readings[B])
+    expect(state('one')).toMatchObject({ show: 'choice', from: idOf('a'), to: idOf('b') })
+  })
+
+  it('another account has signed in there since the stop: neither it nor the one before has a limit by it', async () => {
+    const at = now
+    now += MINUTE
+    await signIn('a', C)
+    await stopped('one', { at })
+    nothing()
+    now += MINUTE
+    await stopped('one')
+    expect(cooldowns()).toEqual([[C, 'five_hour']])
+  })
+
+  it('a sign-in from ahead of the clock, which was set back since, says nothing of the stop', async () => {
+    now += DAY
+    await signIn('a', C)
+    now -= DAY
+    await stopped('one')
+    expect(cooldowns()).toEqual([[C, 'five_hour']])
+  })
+
+  it('it signs in while the choice is open: the choice is gone', async () => {
+    await stopped('one')
+    now += MINUTE
+    await signIn('a', C)
+    await read('a')
+    expect(choices.all()).toEqual([])
+    expect(changed).toEqual(['one', 'one'])
+  })
+
+  it('it has signed in and the store has not heard it yet: not known', async () => {
+    people.a = signedIn(C)
+    await stopped('one')
+    nothing()
+  })
+})
+
+describe('a reading', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
+
+  it('that is spent is a limit, one with room ends it, and the others hear of both', async () => {
+    await read('b', [five(100)])
+    expect(store.cooldowns(now)).toEqual([cooling(B, { until: NOW + 3 * HOUR })])
+    const hitAt = now
+    now += MINUTE
+    await read('b', [five(4)])
+    expect(store.cooldowns(now)).toEqual([])
+    expect(cooled).toEqual([[cooling(B, { until: NOW + 3 * HOUR, hitAt })], [cooling(B, { until: NOW + 3 * HOUR, hitAt, ended: now })]])
+    await read('b', [five(5)])
+    expect(cooled).toHaveLength(2)
+  })
+
+  it('with room gives an open choice the account that has it now', async () => {
+    await store.cool([cooling(D), cooling(B)], now)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+    now += MINUTE
+    readings[B] = [five(3)]
+    await read('b', readings[B])
+    expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR })
+    expect(changed).toEqual(['one', 'one'])
+  })
+
+  it('that is spent takes an open choice to the one after', async () => {
+    await stopped('one')
+    expect(state('one')).toMatchObject({ to: idOf('default') })
+    await read('default', [five(100)])
+    expect(state('one')).toMatchObject({ to: idOf('b') })
+  })
+
+  it('that changes nothing tells nobody', async () => {
+    await stopped('one')
+    await read('b', [five(30)])
+    expect(changed).toEqual(['one'])
+  })
+
+  it('that is old is not room, and goes behind one that shows it', async () => {
+    readings = { [D]: [five(10, { at: now - 61 * MINUTE })], [B]: [five(90)] }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ to: idOf('b') })
+  })
+
+  it('with room on the agent\'s own account: its limit has reset early, and the choice is gone', async () => {
+    await stopped('one')
+    now += MINUTE
+    await read('a', [five(0)])
+    expect(choices.all()).toEqual([])
+    expect(changed).toEqual(['one', 'one'])
+  })
+
+  it('from before the stop says nothing of it', async () => {
+    const before = five(80)
+    now += MINUTE
+    await stopped('one')
+    await read('a', [before])
+    expect(state('one')).toMatchObject({ show: 'choice' })
+    expect(cooldowns()).toEqual([[A, 'five_hour']])
+  })
+})
+
+describe('no account is left', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A) })
+  const defaultLimited = (until = NOW + 2 * HOUR) => store.cool([cooling(D, { until })], now)
+
+  it('none, with the first reset, and that is counted once a stop', async () => {
+    await defaultLimited()
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({
+      codex: false, state: { show: 'none', stop: `one-${now}`, from: idOf('a'), to: idOf('default'), resetsAt: NOW + 2 * HOUR },
+    })
+    await read('a')
+    expect(allLimited).toEqual(['claude'])
+  })
+
+  it.each<[string, string | null, () => UsageWindow[] | null, boolean]>([
+    ['signed in with room', C, () => [five(10)], true],
+    ['at its limit', C, () => [five(100)], false],
+    ['with no reading', C, () => null, false],
+    ['with an old reading', C, () => [five(10, { at: now - 2 * HOUR })], false],
+    ['signed out', null, () => [five(10)], false],
+  ])('Codex %s', async (_what, key, windows, codex) => {
+    await defaultLimited()
+    await signIn('codex default', key)
+    const its = windows()
+    if (its) readings[C] = its
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ codex, state: { show: 'none' } })
+  })
+
+  it('Codex is offered once it has room, and never where another account of the agent\'s own engine is left', async () => {
+    await signIn('codex default', C)
+    readings[C] = [five(10)]
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'choice' } })
+    await defaultLimited()
+    readings[C] = [five(100)]
+    await read('codex default', readings[C])
+    expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'none' } })
+    now += MINUTE
+    readings[C] = [five(1)]
+    await read('codex default', readings[C])
+    expect(choices.at('one')).toMatchObject({ codex: true, state: { show: 'none' } })
+  })
+
+  it('a Codex agent is offered no Codex', async () => {
+    await signIn('codex default', C)
+    readings[C] = [five(10)]
+    await stopped('one', { engine: 'codex' }, { engine: 'codex', claudeHome: null, codexHome: join(home, '.codex') })
+    expect(choices.at('one')).toMatchObject({ codex: false, state: { show: 'none', from: idOf('codex default') } })
+    expect(allLimited).toEqual(['codex'])
+  })
+
+  it('the first of them to reset is offered then', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await defaultLimited()
+    await stopped('one')
+    now = NOW + 2 * HOUR
+    vi.advanceTimersByTime(2 * HOUR)
+    await settled()
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('who is signed in to one can\'t be told: not that all are at their limit, and the agent rings as it does today', async () => {
+    people.default = new Error('no answer')
+    await stopped('one')
+    expect(choices.all()).toEqual([])
+    expect(cooldowns()).toEqual([[A, 'five_hour']])
+    people.default = signedIn(D)
+    await read('default')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+    // The next ask fails: what is offered stays.
+    people.default = { state: 'unknown' }
+    await read('a')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+  })
+
+  it('one that can\'t be told, known to be at its limit: none', async () => {
+    await defaultLimited()
+    people.default = { state: 'unknown' }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none', to: idOf('a'), resetsAt: NOW + 3 * HOUR })
+  })
+})
+
+describe('an account that is not signed in here', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await store.cool([cooling(D)], now) })
+  /** Signed in on another computer, which says so, and named there. */
+  const elsewhere = async (key: string, place: number, named = true): Promise<void> => {
+    await store.heard({ machineId: 'studio', at: now, accounts: [...store.elsewhere().flatMap(({ accounts }) => accounts), { engine: 'claude', key, windows: [] }] })
+    if (named) await store.hear([{ engine: 'claude', key, place: { value: place, at: 1 }, number: { value: 9, at: 1 } }], now)
+  }
+
+  it('in a folder here: its sign-in, and the switch once the person has signed in', async () => {
+    await signIn('b', null)
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ state: { show: 'choice', why: 'signed_out', from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR } })
+    expect(allLimited).toEqual([])
+    await signIn('b', B)
+    await read('b')
+    expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('b'), resetsAt: NOW + 3 * HOUR })
+  })
+
+  it('on another computer alone: by its key, which is not in what a guest may see', async () => {
+    await elsewhere(C, 200); await elsewhere(B, 100)
+    await stopped('one')
+    expect(choices.at('one')).toMatchObject({ elsewhere: B, state: { show: 'choice', why: 'signed_out', from: idOf('a') } })
+    expect(state('one')).not.toHaveProperty('to')
+    expect(JSON.stringify(state('one'))).not.toContain(B)
+  })
+
+  it('known to be at its limit, wherever: none', async () => {
+    await elsewhere(B, 100)
+    await store.cool([cooling(B)], now)
+    await signIn('c', C)
+    people.c = { state: 'out' }
+    await store.cool([cooling(C)], now)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+  })
+
+  it('System default signed out is no account the person added: none', async () => {
+    people.default = { state: 'out' }
+    // Its limit is over, so that isn't what leaves it out.
+    now = NOW + 2 * HOUR
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+  })
+
+  it('the agent\'s own account on another computer, and one never added anywhere, are none to sign in to', async () => {
+    await elsewhere(A, 100); await elsewhere(B, 100, false)
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'none' })
+  })
+
+  it('another account here that is free goes before it', async () => {
+    await elsewhere(B, 1)
+    await signIn('c', C)
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('c'), resetsAt: NOW + 3 * HOUR })
+  })
+})
+
+describe('a choice is gone', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A) })
+
+  it('by Wait, which asks nothing of the engine, and the same stop makes none again, after a restart neither', async () => {
+    await stopped('one')
+    const id = choices.at('one')!.stop.id
+    running = new Error('asked'); people = { default: new Error('asked'), a: new Error('asked') }
+    expect(choices.wait('one', 'another')).toBe(false)
+    expect(choices.wait('one', id)).toBe(true)
+    expect(choices.wait('one', id)).toBe(false)
+    expect(choices.at('one')).toBeNull()
+    expect(changed).toEqual(['one', 'one'])
+    people = { default: signedIn(D), a: signedIn(A) }; running = 0
+    await stopped('one')
+    expect(choices.at('one')).toBeNull()
+    await vi.waitFor(() => expect(store.handled(id)).toBe(true))
+    store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+    choices.close()
+    opened()
+    await stopped('one')
+    expect(choices.all()).toEqual([])
+    expect(logged).toEqual([])
+  })
+
+  it('by a switch that took it, and by that of another stop not', async () => {
+    await stopped('one')
+    const id = choices.at('one')!.stop.id
+    choices.answered('one', 'another')
+    expect(choices.at('one')).not.toBeNull()
+    choices.answered('one', id)
+    expect(choices.at('one')).toBeNull()
+    await vi.waitFor(() => expect(store.handled(id)).toBe(true))
+  })
+
+  it('by the person\'s next message, also one written just before the stop was told', async () => {
+    await stopped('one')
+    choices.asked('one')
+    expect(choices.all()).toEqual([])
+    const at = now
+    now += 200
+    choices.asked('two')
+    await stopped('two', { at })
+    expect(choices.all()).toEqual([])
+    now += 200
+    await stopped('two')
+    expect(choices.all()).toHaveLength(1)
+  })
+
+  it('by a message while it is being made', async () => {
+    let go = (): void => {}
+    hold = { name: 'a', until: new Promise((resolve) => { go = resolve }) }
+    const made = stopped('one')
+    choices.asked('one')
+    go()
+    await made
+    expect(choices.all()).toEqual([])
+    expect(changed).toEqual([])
+    expect(cooldowns()).toEqual([[A, 'five_hour']])
+  })
+
+  it('by a later turn that ended in no stop of an account', async () => {
+    await stopped('one')
+    now += MINUTE
+    await choices.stopped({ ...found('one'), stop: null }, row('one'))
+    expect(choices.all()).toEqual([])
+  })
+
+  it('not by a restart: one nobody answered is made again from the transcript', async () => {
+    await stopped('one')
+    const before = choices.at('one')
+    choices.close()
+    store = createAccountStore(data, { machineId: 'machine-1', now: () => now, home, env: async () => ({}) })
+    opened()
+    await choices.stopped(found('one'), row('one'))
+    expect(choices.at('one')).toEqual(before)
+  })
+
+  it('at the reset, by one timer for the first, which keeps no process up; without a choice there is none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    await stopped('one', { resetsAt: NOW + 3 * HOUR })
+    await stopped('two', { resetsAt: NOW + HOUR })
+    expect(vi.getTimerCount()).toBe(1)
+    expect((timers.mock.results.at(-1)!.value as NodeJS.Timeout).hasRef()).toBe(false)
+    now = NOW + HOUR
+    vi.advanceTimersByTime(HOUR)
+    expect(changed).toEqual(['one', 'two', 'two'])
+    expect(vi.getTimerCount()).toBe(1)
+    now = NOW + 3 * HOUR
+    vi.advanceTimersByTime(2 * HOUR)
+    expect(changed).toEqual(['one', 'two', 'two', 'one'])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a reset further ahead than a timer can run is not taken for now', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const timers = vi.spyOn(globalThis, 'setTimeout')
+    await stopped('one', { window: 'seven_day', resetsAt: NOW + 30 * DAY })
+    expect(timers.mock.lastCall![1]).toBeLessThan(2 ** 31)
+    vi.advanceTimersByTime(HOUR)
+    expect(changed).toEqual(['one'])
+    now = NOW + 25 * DAY
+    vi.advanceTimersByTime(25 * DAY)
+    expect(vi.getTimerCount()).toBe(1)
+    expect(choices.all()).toHaveLength(1)
+  })
+
+  it.each([
+    ['at', () => choices.at('one')],
+    ['all', () => choices.all()[0] ?? null],
+    ['wait', () => choices.wait('one', `one-${NOW + 1}`) || null],
+  ])('at the first call after the computer slept past it: %s', async (_what, call) => {
+    await stopped('one', { id: `one-${NOW + 1}` })
+    now = NOW + 4 * HOUR
+    expect(call()).toBeNull()
+    expect(changed).toEqual(['one', 'one'])
+  })
+
+  it('close leaves no choice and no timer, and nothing under way is told', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await stopped('one')
+    now += MINUTE
+    const made = stopped('two')
+    choices.close()
+    await made
+    expect(cooled).toHaveLength(1)
+    expect(vi.getTimerCount()).toBe(0)
+    expect(choices.all()).toEqual([])
+    expect(changed).toEqual(['one'])
+  })
+})
+
+describe('at once for one agent', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A) })
+
+  it('two stops: both limits, and the later one\'s choice, whichever is told first', async () => {
+    const weekly = { window: 'seven_day', resetsAt: NOW + 4 * DAY, at: now + 1000 } as const
+    now += 1000
+    for (const [agentId, order] of [['one', [{ at: now - 1000 }, weekly]], ['two', [weekly, { at: now - 1000 }]]] as const) {
+      await Promise.all(order.map((each) => stopped(agentId, each)))
+      expect(choices.at(agentId)?.stop).toMatchObject({ window: 'seven_day', at: now })
+    }
+    expect(cooldowns().sort()).toEqual([[A, 'five_hour'], [A, 'seven_day']])
+    expect(changed).toEqual(['one', 'two'])
+  })
+
+  it('a stop and the Wait of the one before: the later stop\'s choice', async () => {
+    await stopped('one')
+    const { id } = choices.at('one')!.stop
+    now += MINUTE
+    const made = stopped('one')
+    expect(choices.wait('one', id)).toBe(false)
+    await made
+    expect(choices.at('one')?.stop.at).toBe(now)
+  })
+
+  it('a Wait, then a later stop', async () => {
+    await stopped('one')
+    expect(choices.wait('one', choices.at('one')!.stop.id)).toBe(true)
+    now += 1
+    await stopped('one')
+    expect(choices.at('one')?.stop.at).toBe(now)
+  })
+})
+
+describe('something given fails: one line by its kind, and the choices go on', () => {
+  beforeEach(async () => { await signIn('default', D); await signIn('a', A); await signIn('b', B) })
+  const failure = () => Object.assign(new Error('ada@example.invalid'), { code: 'EIO' })
+
+  it('the identity of others, and the readings', async () => {
+    people.default = failure(); readings = { [B]: failure() }
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('b') })
+    expect(logged).toEqual(['[accounts] identity not read · EIO', '[accounts] usage not read · EIO'])
+  })
+
+  it('the background commands', async () => {
+    running = failure()
+    await stopped('one')
+    expect(state('one')).toEqual({ show: 'choice', stop: expect.any(String), from: idOf('a'), to: idOf('default'), resetsAt: NOW + 3 * HOUR })
+    expect(logged).toEqual(['[accounts] commands not counted · EIO'])
+  })
+
+  it('whose the folders are, and the environment', async () => {
+    opened({ keys: () => { throw failure() } })
+    await stopped('one')
+    opened({ env: async () => { throw failure() } })
+    await stopped('one', {}, { claudeHome: null, transcriptPath: join(home, '.claude', 'projects', 'p', 'one.jsonl') })
+    expect(choices.all()).toEqual([])
+    expect(store.held(now)).toEqual([])
+    expect(logged).toEqual(['[accounts] keys not read · EIO', '[accounts] account not found · EIO'])
+  })
+
+  it('the store, which still has the end of an earlier limit', async () => {
+    await read('a', [five(100)])
+    await read('a', [five(50)])
+    now += MINUTE
+    for (const name of ['look', 'cool', 'endCooldown', 'handle'] as const) vi.spyOn(store, name).mockRejectedValue(failure())
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice', to: idOf('default') })
+    choices.read([five(10), five(100, { window: 'seven_day' })], account('b'))
+    await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] limit not ended'))).toHaveLength(1))
+    expect(choices.wait('one', choices.at('one')!.stop.id)).toBe(true)
+    await vi.waitFor(() => expect(logged.filter((line) => line.startsWith('[accounts] answer not kept'))).toHaveLength(1))
+    expect(choices.at('one')).toBeNull()
+  })
+
+  it('who is told', async () => {
+    opened({ changed: () => { throw failure() }, cooled: (async () => { throw failure() }) as () => void })
+    await stopped('one')
+    expect(state('one')).toMatchObject({ show: 'choice' })
+    await vi.waitFor(() => expect(logged).toEqual(Array(2).fill('[accounts] choice not told · EIO')))
+  })
+
+  it('and no line holds an email, a key or a folder', async () => {
+    people.default = failure(); running = failure()
+    await stopped('one')
+    expect(logged.length).toBeGreaterThan(0)
+    for (const each of ['example', A, B, D, home]) expect(logged.join('\n')).not.toContain(each)
+  })
+})
+
+it('many readings at once ask who is signed in a few times, not once for each', async () => {
+  await signIn('default', D); await signIn('a', A)
+  let asks = 0
+  opened({ identity: async (its) => { asks++; return given(people[nameOf(its)]) } })
+  for (let i = 0; i < 20; i++) await stopped(`agent-${i}`)
+  asks = 0
+  for (let i = 0; i < 32; i++) choices.read([], account('a'))
+  await settled()
+  expect(asks).toBeLessThanOrEqual(4)
+})
