@@ -1,8 +1,9 @@
 /// The accounts (#5661) from one end to the other, through the window as a person uses it: an account added to another
 /// computer and signed in from the browser here, then on this computer one added, named, moved, used for new agents,
-/// gone, and removed; one of another computer used for the new agents there; and an agent at its limit switched to
-/// another account from its pane. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
-/// (cli/src/lib/engineSignIn.ts) do, and keep what they are told.
+/// gone, and removed; one of another computer used for the new agents there; an agent at its limit switched to another
+/// account from its pane; and another from its model chip, with new agents' account set from Models. The computers answer
+/// as their accounts service (cli/src/services/accounts.ts) and sign-in (cli/src/lib/engineSignIn.ts) do, and keep what
+/// they are told.
 library;
 
 import 'dart:async';
@@ -27,8 +28,10 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/usage/usage_account_key.dart';
 import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/widgets/pane_note.dart';
+import 'package:harness/ws/local_cli_discovery.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'swarm_interactions_test.dart' show chord;
@@ -165,7 +168,9 @@ class _Computer extends WsConn {
                   } =>
                     {'missing': true, 'name': name, 'number': number},
                   _ => {
-                    'newAgentsHome': id.endsWith('default') ? null : _home(id),
+                    'newAgentsHome': id == of(engine).first['id']
+                        ? null
+                        : _home(id),
                   },
                 },
               },
@@ -934,6 +939,75 @@ void main() {
       await window.frame(studio);
       expect(find.byType(PaneNote), findsNothing);
       expect(studio.switches, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'a pane goes on with another account from its model chip, and new agents from Models',
+    (tester) async {
+      final own = swarmProfileId('studio', 'claude', 'default');
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account(own, used: 73),
+          _account('work', number: 1, name: 'Work', used: 4),
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      window.app.machineStates['studio']!.localEndpoint = LocalCliEndpoint(
+        computerId: 'studio',
+        wsUri: Uri.parse('ws://fixture.invalid'),
+        protocolVersion: 1,
+        terminalProtocolVersion: 3,
+      );
+      window.openAgent(studio);
+      await window.frame(studio);
+      await window.show();
+      final row = find.byKey(const ValueKey('model:account:claude:work'));
+      Finder button(String label) => find.descendant(
+        of: find.byKey(const ValueKey('swarm-search-resource-actions')),
+        matching: find.text(label),
+      );
+
+      await window.tap(
+        find.byKey(const ValueKey(('pane-model', 'studio', 'a1'))),
+      );
+      expect(find.text('pane: Fix the login · Claude Code'), findsOneWidget);
+      await window.tap(row);
+      await window.tap(button('Switch this pane'));
+      expect(row, findsNothing);
+      expect(studio.switches, [
+        {'agentId': 'a1', 'to': 'work'},
+      ]);
+      final move = {'from': own, 'to': 'work'};
+      await window.frame(studio, {...move, 'show': 'waiting'});
+      expect(find.text('Switches to Work when this turn ends'), findsOneWidget);
+      await window.frame(studio, {...move, 'show': 'moving'});
+      expect(find.text('Switching to Work…'), findsOneWidget);
+      await window.frame(studio, {...move, 'show': 'moved'});
+      expect(
+        find.text('Switched from System default to Work · same conversation'),
+        findsOneWidget,
+      );
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+
+      // New agents still start where they did: that is for Models alone, which leaves the pane as it is.
+      expect(window.onStrip('73%'), findsOneWidget);
+      await chord(tester, LogicalKeyboardKey.keyP);
+      await window.settle();
+      await window.tap(find.byKey(const ValueKey('search-category-Models')));
+      expect(find.text('New agents · studio'), findsOneWidget);
+      await window.tap(row);
+      await window.tap(button('Use'));
+      for (var i = 0; i < 2 && row.evaluate().isNotEmpty; i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await window.settle();
+      }
+      expect(window.onStrip('4%'), findsOneWidget);
+      expect(studio.switches, hasLength(1));
+      await window.newAgent('Try the other one');
+      expect(studio.started.single['claudeHome'], _home('work'));
     },
   );
 
