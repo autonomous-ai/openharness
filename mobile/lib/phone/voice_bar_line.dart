@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'tty.dart';
 import 'voice_mic_face.dart' show VoiceMicCore;
 import 'voice_input_controller.dart';
+import 'voice_notice.dart';
 
 /// What the mic is doing — shown by the mic itself, not said beside it.
 ///
@@ -24,8 +25,25 @@ abstract final class VoiceLine {
 /// start or heard nothing, or a take is kept unsent. Null the rest of the time, the mic's own
 /// face saying the rest.
 ({String text, Color color})? voiceStatus(VoiceInputController voice, Tty tty) {
+  // While the take records: said at once, gone when it stops being true (#5723).
+  if (voice.liveLine case final line?) {
+    return (
+      text: line.toLowerCase(),
+      color: line == VoiceNotice.livePaused ? tty.red : tty.yellow,
+    );
+  }
   if (voice.notice case final notice?) {
-    return (text: notice.toLowerCase(), color: tty.yellow);
+    // The second transcriber's wait is said on the captions card, with how long it has run.
+    if (notice == VoiceNotice.tryingAgain) return null;
+    final kept = voice.kept;
+    final color = kept == null || kept.line != notice
+        ? tty.yellow
+        : switch (kept.why) {
+            VoiceKeptWhy.failed => tty.red,
+            VoiceKeptWhy.cancelled || VoiceKeptWhy.back => tty.faint,
+            _ => tty.yellow,
+          };
+    return (text: notice.toLowerCase(), color: color);
   }
   final idle =
       !voice.isSending &&
