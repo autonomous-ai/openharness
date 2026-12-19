@@ -898,8 +898,7 @@ describe('an agent that stops at its limit', () => {
       people[basename(account.home)] = signedIn('e'.repeat(64))
       const removed = service.ask('accounts_remove', { id: account.id })
       await leaving
-      expect(await pick({ to: account.id })).toEqual({ state: 'moving' })
-      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'signed_out' }))
+      expect(await pick({ to: account.id })).toEqual({ error: 'REFUSED', why: 'signed_out' })
       expect(restarts).toEqual([])
       go()
       await removed
