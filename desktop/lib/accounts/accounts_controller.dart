@@ -490,22 +490,27 @@ class AccountsController extends ChangeNotifier {
 
   /// [agentId]'s frame came, with [state] of its account. Each one counts, also one that says the same again: it is later
   /// than an answer that never came.
-  void agentRead(String machineId, String agentId, AgentAccountState? state) {
+  void agentRead(
+    String machineId,
+    String agentId,
+    AccountEngine engine,
+    AgentAccountState state,
+  ) {
     final id = (machine: machineId, agent: agentId), known = _agents[id];
-    if (state == null) return agentGone(machineId, agentId);
     if (known?.said == state) {
       if (!known!.held) return;
       known.held = false;
       return _changed();
     }
-    final agent = _agents[id] = known != null && known.said.stop == state.stop
+    _agents[id] = known != null && known.said.stop == state.stop
         ? known.then(state)
-        : _AgentAccount(state);
+        : _AgentAccount(engine, state);
     _switching.remove(id);
     _changed();
-    if ([state.from, state.to].nonNulls.any(
-      (each) => _accountOf(machineId, each, agent.state) == null,
-    )) {
+    if ([
+      state.from,
+      state.to,
+    ].nonNulls.any((each) => _accountOf(machineId, engine, each) == null)) {
       unawaited(refresh(machineId));
     }
     unawaited(_readChoices(machineId));
@@ -523,16 +528,15 @@ class AccountsController extends ChangeNotifier {
   AccountChoice? choice(String machineId, String agentId) {
     final id = (machine: machineId, agent: agentId), agent = _agents[id];
     if (agent == null || agent.isOver) return null;
-    final state = agent.state;
-    final to = state.to == null
-        ? null
-        : _accountOf(machineId, state.to!, state);
+    final _AgentAccount(:engine, :state) = agent;
+    final to = _accountOf(machineId, engine, state.to);
     return AccountChoice(
       machineId: machineId,
       agentId: agentId,
+      engine: engine,
       state: state,
-      from: _choiceName(machineId, state, state.from, agent.from),
-      to: _choiceName(machineId, state, state.to, agent.to),
+      from: _choiceName(machineId, engine, state.from, agent.from),
+      to: _choiceName(machineId, engine, state.to, agent.to),
       codex: agent.codex,
       // An offer is its computer's: it takes no switch before it says so.
       signsIn:
@@ -567,15 +571,15 @@ class AccountsController extends ChangeNotifier {
     _changed();
   }
 
-  /// Switches [agentId] to the account [to]. [mayEnd]: the person was told that its background commands will stop.
+  /// Switches [agentId] to the account [to] of its computer. [mayEnd]: the person was told that its background commands will stop.
   Future<SwitchAnswer> switchAgent(
     String machineId,
     String agentId, {
-    required String to,
+    required EngineAccount to,
     bool mayEnd = false,
   }) => _switch(
     (machine: machineId, agent: agentId),
-    {'to': to, if (mayEnd) 'mayEnd': true},
+    {'to': to.id, if (mayEnd) 'mayEnd': true},
   );
 
   Future<SwitchAnswer> _switch(_AgentId id, Map<String, dynamic> payload) {
@@ -856,37 +860,26 @@ class AccountsController extends ChangeNotifier {
     _readingChoices.remove(machineId);
   }
 
-  /// The account [id] on [machineId]. Both engines have a System default: it is the one with the state's other account.
+  /// The account [id] of [engine] on [machineId].
   EngineAccount? _accountOf(
     String machineId,
-    String id,
-    AgentAccountState state,
-  ) {
-    final found = [
-      for (final engine in of(machineId))
-        if (engine.accounts.where((each) => each.id == id).firstOrNull
-            case final account?)
-          (
-            account,
-            engine.accounts.any(
-              (each) =>
-                  !each.isDefault &&
-                  (each.id == state.from || each.id == state.to),
-            ),
-          ),
-    ];
-    return (found.where((each) => each.$2).firstOrNull ?? found.firstOrNull)
-        ?.$1;
-  }
+    AccountEngine engine,
+    String? id,
+  ) =>
+      of(machineId)
+          .where((each) => each.engine == engine)
+          .expand((each) => each.accounts)
+          .where((each) => each.id == id)
+          .firstOrNull;
 
   /// What the account [id] is called, or with no id one that only another computer has, which the choices [said] to be so.
   String? _choiceName(
     String machineId,
-    AgentAccountState state,
+    AccountEngine engine,
     String? id,
     String? said,
   ) {
-    final account = id == null ? null : _accountOf(machineId, id, state);
+    final account = _accountOf(machineId, engine, id);
     if (account != null) return accountName(account);
     if (said == null || !said.contains('@')) return said;
     final elsewhere = of(machineId)
@@ -1007,7 +1000,9 @@ typedef _AgentId = ({String machine, String agent});
 
 /// What an agent's frames say of its account, from one limit to the next.
 class _AgentAccount {
-  _AgentAccount(this.said) : state = said;
+  _AgentAccount(this.engine, this.said) : state = said;
+
+  final AccountEngine engine;
 
   /// What its frame says, and what is shown: that, or a refusal of the person's answer to it.
   AgentAccountState said, state;
@@ -1029,7 +1024,7 @@ class _AgentAccount {
   /// [next], later at the same limit. While a switch goes on, and where it was refused, a frame doesn't always say where
   /// to: it is still the account that was offered.
   _AgentAccount then(AgentAccountState next) {
-    final now = _AgentAccount(next);
+    final now = _AgentAccount(engine, next);
     if (!next.isOffer) now.state = next.withTo(state.to);
     return now
       ..from = from

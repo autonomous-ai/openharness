@@ -12343,9 +12343,14 @@ class AppNotifier extends ChangeNotifier {
   /// [agent]'s frame came, with what it says of its account.
   void _agentAccountRead(MachineState machine, Agent agent) {
     if (!machine.isOwnComputer) return;
-    final machineId = machine.machine.machineId, state = agent.accountState;
-    if (state != null || _accounts != null) {
-      accounts.agentRead(machineId, agent.id, state);
+    final machineId = machine.machine.machineId;
+    final engine = AccountEngine.values.asNameMap()[agent.engine];
+    // No other engine has accounts.
+    final state = engine == null ? null : agent.accountState;
+    if (state == null) {
+      _accounts?.agentGone(machineId, agent.id);
+    } else {
+      accounts.agentRead(machineId, agent.id, engine!, state);
     }
     final known = machine._accountStops[agent.id];
     if (state != null && state.asks) {

@@ -119,7 +119,9 @@ class _Fixture {
   }
 
   void frame(AgentAccountState? state, {String machine = 'studio'}) =>
-      controller.agentRead(machine, 'a1', state);
+      state == null
+      ? controller.agentGone(machine, 'a1')
+      : controller.agentRead(machine, 'a1', AccountEngine.claude, state);
 
   AccountChoice? choice([String machine = 'studio']) =>
       controller.choice(machine, 'a1');
@@ -182,7 +184,12 @@ void main() {
         final f = _Fixture();
         await f.listed();
         for (var i = 0; i < 20; i++) {
-          f.controller.agentRead('studio', 'a$i', _choice);
+          f.controller.agentRead(
+            'studio',
+            'a$i',
+            AccountEngine.claude,
+            _choice,
+          );
         }
         await f.answer('accounts_choices', _choices(codex: true));
         expect(f.sent('accounts_choices'), hasLength(2));
@@ -550,8 +557,9 @@ void main() {
   test('an account picked for an agent by name is asked for once, and says why not', () async {
     final f = _Fixture();
     await f.listed();
+    final lab = f.controller.of('studio').single.accounts.last;
     Future<SwitchAnswer> pick() =>
-        f.controller.switchAgent('studio', 'a1', to: 'lab');
+        f.controller.switchAgent('studio', 'a1', to: lab);
     final first = pick(), second = pick();
     await pumpEventQueue();
     expect(f.sent('accounts_switch'), [
@@ -572,7 +580,7 @@ void main() {
     await pumpEventQueue();
     await f.answer('accounts_switch', const {'state': 'moving'});
     expect(await third, (refused: null, error: null));
-    final fourth = f.controller.switchAgent('studio', 'a2', to: 'lab');
+    final fourth = f.controller.switchAgent('studio', 'a2', to: lab);
     await pumpEventQueue();
     await f.answer('accounts_switch', const {'error': 'NO_ACCOUNTS'});
     expect((await fourth).error, "Couldn't switch the account. Try again.");

@@ -136,6 +136,7 @@ class AccountChoice {
   const AccountChoice({
     required this.machineId,
     required this.agentId,
+    required this.engine,
     required this.state,
     this.from,
     this.to,
@@ -146,6 +147,7 @@ class AccountChoice {
   });
 
   final String machineId, agentId;
+  final AccountEngine engine;
   final AgentAccountState state;
 
   /// What the two accounts are called, or null for one that can't be named without an email.

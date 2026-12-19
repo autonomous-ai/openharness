@@ -52,17 +52,16 @@ class AccountNote extends StatelessWidget {
       );
 
   Widget _ownersLine(BuildContext context) {
-    final engine = AccountEngine.values.asNameMap()[agent.engine];
     final choice = notifier.accounts.choice(
       machine.machine.machineId,
       agent.id,
     );
-    if (engine == null || choice == null) return const SizedBox.shrink();
+    if (choice == null) return const SizedBox.shrink();
     final line =
         choice.error ??
         agentAccountLine(
           choice.state,
-          engine: engine,
+          engine: choice.engine,
           from: choice.from,
           to: choice.to,
           now: clock.now(),
