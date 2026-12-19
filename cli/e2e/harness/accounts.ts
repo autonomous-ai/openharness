@@ -209,6 +209,22 @@ export class AccountAgent {
     return agent
   }
 
+  /** One the person starts by hand on that account, in a terminal of Harness: the variable typed before Claude Code's name. */
+  static async typed(on: AccountsDaemon, a: TestAccount): Promise<AccountAgent> {
+    const { d, client } = on, from = d.log().length
+    const cwd = join(d.projectsDir, `typed-${a.id}-${from}`)
+    mkdirSync(cwd)
+    const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
+    if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)
+    const agent = new AccountAgent(on, a, opened.agent.id, cwd)
+    const { tmuxPane } = await until('the terminal', async () => { const its = await agent.row(); return its.status === 'active' && its.tmuxPane ? its : null }, 60_000, 50)
+    await d.tmux.run('send-keys', '-t', tmuxPane, '-l', `CLAUDE_CONFIG_DIR='${a.home}' claude`)
+    await d.tmux.run('send-keys', '-t', tmuxPane, 'Enter')
+    await agent.bound(from)
+    await agent.turn('before the limit')
+    return agent
+  }
+
   /** On its conversation, which the daemon reads: launched when its log was [from] long. */
   async bound(from: number): Promise<void> {
     const row = await until('the harness on its conversation', async () => {

@@ -97,10 +97,12 @@ async function signIn(name: string, key: string | null): Promise<void> {
 const five = (usedPercent: number, over: Partial<UsageWindow> = {}): UsageWindow => ({ window: 'five_hour', usedPercent, resetsAt: NOW + 3 * HOUR, at: now, ...over })
 const cooling = (key: string, over: Partial<Cooldown> = {}): Cooldown => ({ engine: 'claude', key, window: 'five_hour', until: NOW + 2 * HOUR, hitAt: now, ...over })
 
-const row = (agentId: string, over: Partial<AgentView> = {}): AgentView => ({
-  agentId, engine: 'claude', claudeHome: join(home, 'a'), codexHome: null, model: 'claude-opus-5-5',
-  transcriptPath: join(home, 'a', 'projects', 'p', `${agentId}.jsonl`), ...over,
-}) as AgentView
+/** Its conversation is in the home it names, or else in [a]'s. */
+const row = (agentId: string, over: Partial<AgentView> = {}): AgentView => {
+  const its = { agentId, engine: 'claude', claudeHome: join(home, 'a'), codexHome: null, model: 'claude-opus-5-5', ...over }
+  const [at, folder] = its.engine === 'codex' ? [its.codexHome, 'sessions'] : [its.claudeHome, 'projects']
+  return { transcriptPath: join(at ?? join(home, 'a'), folder, 'p', `${agentId}.jsonl`), ...its } as AgentView
+}
 const found = (agentId: string, over: Partial<Stop> = {}, model: string | null = 'claude-opus-5-5'): FoundStop => {
   const at = over.at ?? now
   return {
@@ -291,6 +293,33 @@ describe('whose account it is', () => {
     expect(choices.all().map(({ agentId }) => agentId)).toEqual(['one'])
   })
 
+  // The core takes no agent to another account from any of these, so nothing is offered.
+  it('a conversation in a home inside an account\'s folder is none of that account\'s', async () => {
+    mkdirSync(join(home, 'a', 'nested', 'projects', 'p'), { recursive: true })
+    await stopped('one', {}, { claudeHome: null, transcriptPath: join(home, 'a', 'nested', 'projects', 'p', 'one.jsonl') })
+    nothing()
+  })
+
+  it('a conversation in another home than its row names: none', async () => {
+    for (const at of [join(home, 'b', 'projects', 'p'), join(home, 'gone', 'projects', 'p'), home]) await stopped('one', {}, { transcriptPath: join(at, 'one.jsonl') })
+    nothing()
+  })
+
+  it('Codex with no home in its row: its conversation says it for System default alone', async () => {
+    await signIn('codex default', C); await signIn('codex work', B)
+    const at = (folder: string, its: string) => stopped(its, { engine: 'codex' }, { engine: 'codex', claudeHome: null, transcriptPath: join(home, folder, 'sessions', '2026', `${its}.jsonl`) })
+    await at('codex work', 'one')
+    nothing()
+    await at('.codex', 'two')
+    expect(state('two')).toMatchObject({ from: idOf('codex default') })
+  })
+
+  it('a conversation that Codex put away: none', async () => {
+    await signIn('codex default', C); await signIn('codex work', B)
+    await stopped('one', { engine: 'codex' }, { engine: 'codex', claudeHome: null, codexHome: join(home, 'codex work'), transcriptPath: join(home, 'codex work', 'archived_sessions', 'one.jsonl') })
+    nothing()
+  })
+
   it.for(SPELLINGS)('no home, and its conversation is named by %s of the folder: the same account', async (way, { skip }) => {
     const [own, standard] = [spelled(join(home, 'a'), way), spelled(join(home, '.claude'), way)]
     if (own === null || standard === null) return skip('this disk has no such name')
@@ -406,7 +435,7 @@ describe('a later reading', () => {
 describe('a person with one account', () => {
   it.each<[AccountEngine, string]>([['claude', 'default'], ['codex', 'codex default']])('of %s is shown nothing: the agent rings as it always did', async (engine, name) => {
     await signIn(name, A)
-    await stopped('one', { engine }, { engine, claudeHome: null, codexHome: null, transcriptPath: join(home, `.${engine}`, 'sessions', 'one.jsonl') })
+    await stopped('one', { engine }, { engine, claudeHome: null, codexHome: null, transcriptPath: join(home, `.${engine}`, engine === 'codex' ? 'sessions' : 'projects', 'one.jsonl') })
     expect([choices.all(), allLimited, changed]).toEqual([[], [], []])
     // Their other computers are told of the limit all the same.
     expect(cooled).toEqual([[cooling(A, { engine, until: NOW + 3 * HOUR })]])
