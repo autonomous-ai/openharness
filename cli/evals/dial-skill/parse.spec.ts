@@ -132,6 +132,12 @@ describe('parseClaudeStream', () => {
     expect(run.limited).toBe(true)
   })
 
+  // Claude Code's words at the weekly limit, as a judge gave them on 2026-12-20 (#5788).
+  it('marks a run that hit the weekly limit limited', () => {
+    const run = parseClaudeStream(withResult({ subtype: 'success', is_error: true, result: "You've hit your weekly limit · resets Dec 22 at 6pm (Asia/Saigon)", usage: { input_tokens: 0, output_tokens: 0 } }))
+    expect(run.limited).toBe(true)
+  })
+
   it('marks a run limited when a rate-limit event rejects it, and makes no turn of rate-limit events', () => {
     const lines = sample.trimEnd().split('\n')
     const withEvent = (info: Record<string, unknown>) =>
