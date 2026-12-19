@@ -9909,7 +9909,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(entry.key);
         _stopLinkRetry(entry.key);
         _stopAgentSyncTimer(entry.key);
-        _usageMachineGone(entry.key);
+        _usageMachineGone(entry.key, removed: true);
         // The socket goes too, as on mobile: left in the pool it kept selecting a machine the
         // backend refuses (roadmap Phase 1.1, 2026-10-28), and nothing here looked at it again.
         unawaited(_pool?.closeMachine(entry.key));
@@ -12309,9 +12309,9 @@ class AppNotifier extends ChangeNotifier {
     _accounts?.machineConnected(machineId);
   }
 
-  void _usageMachineGone(String machineId) {
+  void _usageMachineGone(String machineId, {bool removed = false}) {
     _modelsMenu?.forgetMachine(machineId);
-    _accounts?.machineGone(machineId);
+    _accounts?.machineGone(machineId, removed: removed);
   }
 
   /// This machine's local models. [setup] makes it Grid's first use there too: `grid` installed,
@@ -16673,7 +16673,7 @@ class AppNotifier extends ChangeNotifier {
         _stopOfflineRetry(machineId);
         _stopLinkRetry(machineId);
         _stopAgentSyncTimer(machineId);
-        _usageMachineGone(machineId);
+        _usageMachineGone(machineId, removed: true);
         machineStates.remove(machineId);
         machines.removeWhere((machine) => machine.machineId == machineId);
         _confirmedMachineEdits[machineId] = (++_machineEditRevision, null);

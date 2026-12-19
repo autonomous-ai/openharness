@@ -425,7 +425,6 @@ class AccountsController extends ChangeNotifier {
   /// Takes [account] out of Harness, signed out first when Harness made its folder. New agents start on System default
   /// when it was theirs.
   Future<String?> remove(String machineId, EngineAccount account) async {
-    final machine = _machines[machineId];
     final answer = await _ask(machineId, 'accounts_remove', {'id': account.id});
     // One that is gone already is what was asked for.
     if (answer['ok'] != true && answer['error'] != 'NOT_FOUND') {
@@ -436,7 +435,8 @@ class AccountsController extends ChangeNotifier {
         (id) => _agentName?.call(machineId, id),
       );
     }
-    if (machine != null && identical(machine, _machines[machineId])) {
+    final machine = _machines[machineId];
+    if (machine != null) {
       machine
         // A list asked for until now may have it still.
         ..asked = ++_asked
@@ -459,11 +459,17 @@ class AccountsController extends ChangeNotifier {
     _readConnected(machineId);
   }
 
-  /// [machineId] went off or was removed. An answer of its that is still on its way says nothing.
-  void machineGone(String machineId) {
-    _connects[machineId]?.waitsNoMore();
+  /// [machineId] went off, or was [removed]. An answer of its that is still on its way says nothing.
+  void machineGone(String machineId, {bool removed = false}) {
+    final machine = _machines.remove(machineId);
+    final connect = _connects[machineId]?..waitsNoMore();
+    if (removed) {
+      connect?.last = null;
+    } else if (machine?.readAt != null) {
+      connect?.last = machine;
+    }
     _letSignInsGo(machineId);
-    if (_machines.remove(machineId) != null) _changed();
+    if (machine != null) _changed();
   }
 
   /// The person signed out: nothing of their accounts stays.
@@ -509,9 +515,16 @@ class AccountsController extends ChangeNotifier {
         next.difference(now),
         () => _readConnected(machineId),
       );
+      final last = connect.last;
+      if (last == null) return;
+      connect.last = null;
+      _machines.putIfAbsent(machineId, () => _Machine.back(last));
+      _changed();
       return;
     }
-    connect.readAt = now;
+    connect
+      ..readAt = now
+      ..last = null;
     unawaited(refresh(machineId));
   }
 
@@ -692,6 +705,21 @@ class AccountsController extends ChangeNotifier {
 }
 
 class _Machine {
+  _Machine();
+
+  /// [last] as it was when its computer went, without the answers that were on their way.
+  _Machine.back(_Machine last)
+    : engines = last.engines,
+      status = last.status,
+      asked = last.asked,
+      listAsked = last.listAsked,
+      changed = last.changed,
+      readAt = last.readAt,
+      usageAt = last.usageAt,
+      spent = last.spent {
+    usage.addAll(last.usage);
+  }
+
   List<EngineAccounts> engines = const [];
   AccountsStatus status = AccountsStatus.reading;
 
@@ -723,6 +751,9 @@ class _Connect {
 
   /// One has to be read once the window is in sight.
   bool owed = false;
+
+  /// The computer as it was when it went: shown again when it is back before the next one may be read.
+  _Machine? last;
 
   void waitsNoMore() {
     timer?.cancel();
