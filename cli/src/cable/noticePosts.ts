@@ -326,9 +326,11 @@ export class RowsOut {
   /** The rows the wire refused at the last look, each told once. */
   private refusedIds = new Set<string>()
   /** Says each outcome once until the rows or the hosts change, whatever is tried again meanwhile. */
-  private log = (_kind: string): void => {}
+  private log: (kind: string) => void
 
-  constructor(private readonly deps: RowsOutDeps) {}
+  constructor(private readonly deps: RowsOutDeps) {
+    this.log = logger(deps, 'row')
+  }
 
   /** This computer's rows ([rows], as Needs gives them) or its dial hosts may have changed. A host that left is told a last
    *  time what went; resolves once each such host answered, undefined with none. */
@@ -477,7 +479,7 @@ export class RowsOut {
       }
       // A post of every row closes none it names, taken or not.
       if (lost || (all && dial)) host.took.set(id, '')
-      if (lost && (sound || !host.told.has(id))) this.tell(host, id, newAt, false)
+      if (lost && sound) this.tell(host, id, newAt, false)
     }
     if (news && rows.length > 0 && taken.length === 0) this.deps.postFailed()
     if (all && dial) for (const id of host.took.keys()) if (!rows.some(({ card }) => card.id === id)) host.took.delete(id)
