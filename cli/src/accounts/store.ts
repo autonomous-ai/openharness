@@ -172,7 +172,7 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       return found
     }
     const seen = linked.filter((each) => each !== null)
-    const reals = [...new Set(seen.map((each) => each.real))].filter((real) => !standards.some((each) => each?.real === real))
+    const reals = [...new Set(seen.filter((each) => !standards.some((own) => own && isOne(own, each))).map((each) => each.real))]
     // First by the folder itself, so that a path that now leads elsewhere takes no other folder's name with it.
     const known = reals.map((real) => take((folder) => folder.real === real))
     reals.forEach((real, i) => {
@@ -357,7 +357,7 @@ export async function readAccountFolder(
   if (!folder) return null
   const { engine, home, real } = folder
   const [there, standards] = await Promise.all([see(home), seeDefaults(engine, deps, ask).catch(() => null)])
-  return there?.real === real && standards && !standards.some((each) => each?.real === real) ? { engine, home } : null
+  return there?.real === real && standards && !standards.some((own) => own && isOne(own, there)) ? { engine, home } : null
 }
 
 interface StateFile<T> {
@@ -391,8 +391,13 @@ function stateFile<T>(file: string, from: (value: Record<string, unknown>) => T)
 }
 
 /** [home]: as it was linked. [path]: its real path, in the letter case it was given, which `profileId` is of everywhere.
- *  [real]: the same in the folder's own case, one for all the paths to it. */
-interface Seen { home: string; path: string; real: string }
+ *  [real]: the same in the folder's own case, one for all the links to it. [disk]: the folder on its disk, null where that
+ *  has no number for it. */
+interface Seen { home: string; path: string; real: string; disk: string | null }
+
+/** Whether both are one folder, which can have two real paths: a Mac's data volume, a Windows computer's own share, a bind
+ *  mount. */
+const isOne = (a: Seen, b: Seen): boolean => a.real === b.real || a.disk !== null && a.disk === b.disk
 
 /** Looks at one folder: null when it isn't there. One on a volume that doesn't answer counts as gone (answered.ts): every
  *  change waits for the look before it. */
@@ -405,10 +410,11 @@ const realPathAsGiven = promisify(realpathAsGiven)
 
 async function seenAt(home: string): Promise<Seen | null> {
   try {
-    if (!(await stat(home)).isDirectory()) return null
+    const there = await stat(home, { bigint: true })
+    if (!there.isDirectory()) return null
     const path = await realPathAsGiven(home)
     // Some Windows drives can't say a folder's own case.
-    return { home, path, real: await realpath(home).catch(() => path) }
+    return { home, path, real: await realpath(home).catch(() => path), disk: there.ino ? `${there.dev}:${there.ino}` : null }
   } catch (error) {
     // Windows remembers for a while that a computer didn't answer, and says so at once.
     if (NETWORK_ERRORS.has((error as NodeJS.ErrnoException).code ?? '')) throw error
