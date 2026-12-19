@@ -412,8 +412,9 @@ export function createSwitcher(deps: SwitchDeps): {
       return { on: await settledOn(there, [from, to], launch), gone: !there }
     }
     let end = await settled()
-    if (step === 'restarting' && said) throw refused(job, end.on === from ? 'went_back' : 'unsure')
-    if (step === 'restarting' && end.on !== to && !end.gone && now() - at < WAIT_MS) {
+    // It was being sent back.
+    if (step === 'restarting' && said && end.on === to) throw refused(job, 'unsure')
+    if (step === 'restarting' && !said && end.on !== to && !end.gone && now() - at < WAIT_MS) {
       // The core answers an id it knows with that one's end. One it was never asked for is made now.
       const { size } = await answered(row.transcriptPath!, () => stat(row.transcriptPath!)), asked = await restart(job, to, way, size)
       end = 'on' in asked ? asked : await settled()
