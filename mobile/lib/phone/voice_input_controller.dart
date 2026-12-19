@@ -81,13 +81,20 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   /// The kept take goes, and with it a Retry or a transcription on its way: its words must not be
   /// sent, nor the take kept again, once the session that said them is gone.
+  ///
+  /// ⚠️ **The take is bumped whatever it is doing, idle included**: a take called off a moment ago
+  /// may still be leaving the mic ([_keepFromMic]), and must keep nothing of the old session when
+  /// it lands. Words held from a send that failed go too.
   void _forgetKept() {
-    if (_status == VoiceInputStatus.transcribing) {
-      _abandonTake();
-      _words = _noWords;
+    _abandonTake();
+    _heard = '';
+    _words = _noWords;
+    if (_status != VoiceInputStatus.idle &&
+        _status != VoiceInputStatus.unavailable) {
       _setStatus(VoiceInputStatus.idle);
     }
     _dropKept();
+    _notify();
   }
 
   /// How long voice must run with no new word before the card says so, and then that the audio is
@@ -438,6 +445,8 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         },
         onError: (Object error) {
           appLog.warn('voice', 'kept take lost', error: error);
+          // A stop that failed may have left the mic on.
+          unawaited(_recorder.cancel());
         },
       ),
     );
@@ -549,8 +558,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
         // New words: the "no words" lines are timed from here. Counted as text that grows, not as
         // words between spaces, which Japanese is written without.
         final length = _wordsSoFar.length;
+        // The longest heard, not the last: a partial revised shorter that grows back is no new word.
         if (length > _heardLength) _voicedSinceWord = 0;
-        _heardLength = length;
+        _heardLength = max(_heardLength, length);
         _notify();
       },
     );
@@ -779,7 +789,14 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final stream = _stream;
     _stall?.cancel();
     try {
-      final recording = await _recorder.stop();
+      final VoiceTake? recording;
+      try {
+        recording = await _recorder.stop();
+      } catch (_) {
+        // A stop that failed may have left the mic on.
+        unawaited(_recorder.cancel());
+        rethrow;
+      }
       // Again once the mic has let go: a late buffer must not arm it for a take that is over.
       _stall?.cancel();
       if (take != _take) return _Take.failed;
@@ -831,7 +848,6 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     } catch (error) {
       _againClock = null;
       final recording = _recording;
-      _recording = null;
       // A take called off stopped its own upload: no failure, and no notice below.
       if (error is DioException && CancelToken.isCancel(error)) {
         return _Take.failed;
@@ -843,7 +859,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       // fails as a TypeError, and one that escaped would leave the status on
       // `transcribing` — the mic busy, for good, until the pager is closed.
       appLog.warn('voice', 'stt[${_language.value}] failed', error: error);
+      // Below the check: a take started since owns what is in hand now.
       if (take != _take) return _Take.failed;
+      _recording = null;
       if (recording == null) {
         _setStatus(VoiceInputStatus.idle, notice: VoiceNotice.notTranscribed);
       } else {
@@ -1142,10 +1160,11 @@ enum VoiceKeptWhy {
   const VoiceKeptWhy(this.line);
   final String line;
 
-  /// A tap on the mic tries it again: its words were lost on the way, not missing from it. After
-  /// no words or a limit, a tap is a new take, as tap-to-talk always is; Retry stays on the card.
-  bool get retriesOnTap =>
-      this == failed || this == offline || this == interrupted;
+  /// A tap on the mic sends it: tries again a take whose words were lost on the way, as Retry does,
+  /// or sends one brought back with Undo, as Send does. After no words or a limit, a tap is a new
+  /// take, as tap-to-talk always is; Retry stays on the card.
+  bool get sendsOnTap =>
+      this == failed || this == offline || this == interrupted || this == back;
 }
 
 /// The one take kept on this phone: what was heard of it and, private to the controller, its

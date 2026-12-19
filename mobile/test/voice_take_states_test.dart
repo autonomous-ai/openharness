@@ -320,6 +320,57 @@ void main() {
       });
     });
 
+    test('signing out while a called-off take is still leaving the mic '
+        'keeps nothing of it', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        final gate = recorder.stopGate = Completer<void>();
+        voice.cancel();
+        async.flushMicrotasks();
+
+        VoiceInputController.forgetKeptTakes();
+        gate.complete();
+        async.flushMicrotasks();
+        expect(voice.kept, isNull);
+        expect(voice.notice, isNull);
+      });
+    });
+
+    test('signing out during a transcription sends nothing', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        backend.socket.drop();
+        final answer = batch.pending = Completer<String>();
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+
+        VoiceInputController.forgetKeptTakes();
+        answer.complete('không gửi');
+        async.flushMicrotasks();
+        expect(delivered, isEmpty);
+        expect(voice.kept, isNull);
+        expect(voice.transcript, isEmpty);
+      });
+    });
+
+    test('signing out forgets words held from a send that failed', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        backend.socket.partial('giữ lại', isFinal: true, end: 0.6);
+        async.flushMicrotasks();
+        unawaited(voice.submit((_) async => false));
+        backend.socket.done('giữ lại');
+        async.flushMicrotasks();
+        expect(voice.transcript, 'giữ lại');
+
+        VoiceInputController.forgetKeptTakes();
+        expect(voice.transcript, isEmpty);
+      });
+    });
+
     test('signing out forgets every kept take', () {
       fakeAsync((async) {
         start(async);
@@ -485,6 +536,49 @@ void main() {
         expect(voice.kept!.length, const Duration(milliseconds: 700));
         expect(voice.liveLine, isNull);
       });
+    });
+  });
+
+  group('a microphone whose stop throws is cancelled', () {
+    test('on a cancel while it records', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        recorder.stopThrows = true;
+        voice.cancel();
+        async.flushMicrotasks();
+        expect(recorder.cancels, 1);
+        expect(voice.kept, isNull);
+      });
+    });
+
+    test('at the stop of a take', () {
+      fakeAsync((async) {
+        start(async);
+        speak(async, 600);
+        recorder.stopThrows = true;
+        unawaited(voice.submit(deliver));
+        async.flushMicrotasks();
+        expect(recorder.cancels, 1);
+        expect(delivered, isEmpty);
+      });
+    });
+  });
+
+  test('a partial revised shorter, then grown back, is no new word', () {
+    fakeAsync((async) {
+      start(async);
+      speak(async, 500);
+      backend.socket.partial('một hai ba');
+      async.flushMicrotasks();
+      speak(async, 2000);
+      backend.socket.partial('một hai');
+      async.flushMicrotasks();
+      backend.socket.partial('một hai bà');
+      async.flushMicrotasks();
+      speak(async, 1100);
+      expect(voice.liveLine, VoiceNotice.noWordsYet);
+      voice.clear();
     });
   });
 

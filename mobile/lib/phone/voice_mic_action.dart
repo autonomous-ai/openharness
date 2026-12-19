@@ -66,9 +66,10 @@ VoiceMicAction _tapAction(VoiceInputController voice, TerminalSession session) {
       VoiceMicFace.retry,
       onPressed: canSend ? send : null,
     ),
-    // A take kept after its words were lost on the way: the tap is its Retry, as the card's button
-    // is. After no words or a limit, the tap starts a new take, which replaces the kept one.
-    _ when voice.kept?.why.retriesOnTap ?? false => _face(
+    // A take kept after its words were lost on the way, or brought back with Undo: the tap sends
+    // it, as the card's Retry or Send does. After no words or a limit, the tap starts a new take,
+    // which replaces the kept one.
+    _ when voice.kept?.why.sendsOnTap ?? false => _face(
       VoiceMicFace.retry,
       onPressed: canSend
           ? () => unawaited(

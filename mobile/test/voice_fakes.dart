@@ -64,12 +64,19 @@ class FakeVoiceRecorder implements VoiceRecorder {
   /// Holds the next [stop] open until completed: the microphone letting go.
   Completer<void>? stopGate;
 
+  /// The next [stop] throws, as the plugin can.
+  bool stopThrows = false;
+
   @override
   Future<VoiceTake?> stop() async {
     stops++;
     if (stopGate case final gate?) {
       stopGate = null;
       await gate.future;
+    }
+    if (stopThrows) {
+      stopThrows = false;
+      throw Exception('the audio engine failed');
     }
     recording = false;
     _onPcm = null;

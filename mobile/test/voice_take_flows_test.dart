@@ -261,6 +261,26 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
   });
 
+  testWidgets('8 · after Undo, a tap on the mic sends the take, once', (
+    tester,
+  ) async {
+    await open(tester);
+    await startSaying(tester, 'chạy lại các test');
+    await tester.drag(mic, const Offset(0, 60));
+    await tester.pump();
+    await tester.pump();
+    await tester.tap(button('Undo'));
+    await tester.pump();
+    expect(find.text('back · not sent'), findsOneWidget);
+
+    batch.replies.add('chạy lại các test');
+    await tester.tap(mic);
+    await settle(tester);
+    expect(messages(), ['chạy lại các test']);
+    expect(recorder.starts, 1, reason: 'no new take was started');
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('8 · without Undo, the take goes after 5 s', (tester) async {
     await open(tester);
     await startSaying(tester, 'không gửi');
