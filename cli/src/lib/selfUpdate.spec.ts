@@ -869,7 +869,7 @@ describe('the canary\'s verdicts', () => {
 
   // A build that answered while a process it started holds its output, as one started beside it at the same moment can on
   // Windows (#5749): the check waited as long as that process lived, and every later check with it (`checking`). What it
-  // said may not all have been read, so at the deadline it is no answer.
+  // said may not all have been read, and a plain version cut short is still a version, so at the deadline it is no answer.
   it('gives up at its deadline on a build whose output another process holds', async () => {
     const pidFile = join(tempDir(), 'holder')
     const holding = Buffer.from(`import { spawn } from 'node:child_process'\nimport { writeFileSync } from 'node:fs'
@@ -886,6 +886,27 @@ writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); console.log
       clearTimeout(bound)
       warn.mockRestore()
       try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
+    }
+  })
+
+  // An answer that proves it is whole is taken from such a build: `version --json`'s line, which one cut short never parses,
+  // and the follower's `{"off":true}`. Thrown away on a new Node, the build went in on the old one, recorded as one the new
+  // Node does not run.
+  it('takes an answer that proves it is whole from a build whose output another process holds', async () => {
+    const pidFiles = [join(tempDir(), 'holder'), join(tempDir(), 'holder')]
+    const holding = (pidFile: string, said: string) => Buffer.from(`import { spawn } from 'node:child_process'\nimport { writeFileSync } from 'node:fs'
+const c = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: ['ignore', 'inherit', 'inherit'] })
+writeFileSync(${JSON.stringify(pidFile)}, String(c.pid)); c.unref(); console.log(${JSON.stringify(said)})\n`)
+    const version = JSON.stringify({ version: '9.9.9', ptyProtocol: 3 })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(await Promise.all([
+        runCanary(holding(pidFiles[0]!, version), tempDir(), '9.9.9', 3_000),
+        runCanary(Buffer.from(`console.log(${JSON.stringify(version)})\n`), tempDir(), '9.9.9', 3_000, undefined, holding(pidFiles[1]!, '{"off":true}')),
+      ])).toEqual([{ ok: true, ptyProtocol: 3 }, { ok: true, ptyProtocol: 3 }])
+    } finally {
+      warn.mockRestore()
+      for (const pidFile of pidFiles) try { process.kill(Number.parseInt(readFileSync(pidFile, 'utf8'), 10)) } catch { /* not started, or gone */ }
     }
   })
 
