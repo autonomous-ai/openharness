@@ -87,6 +87,7 @@ import 'tty.dart';
 import 'tty_controls.dart';
 import 'question_keys.dart';
 import 'voice_bar_line.dart';
+import 'voice_captions.dart';
 import 'voice_mic_button.dart';
 import 'phone_navigation.dart';
 import 'phone_shell_scope.dart';
@@ -1745,6 +1746,9 @@ class _TerminalPageState extends State<TerminalPage>
   /// that question, as its answer or not at all. Nothing is echoed when it lands: the words appear
   /// in the prompt, and a tap is felt. Only what went wrong is said (see [_flash]).
   Future<bool> _deliverVoice(String text) async {
+    // ⚠️ **A take's words go to this page's agent, or nowhere** (#5734): a Retry tapped here and
+    // answered after the page went is not taken over by whatever is on screen by then.
+    if (!mounted) return _deliverWithoutPage(text);
     final session = await _sessionForInput();
     if (session == null) return false;
     if (_questionWatcher?.view != null) return _answerByVoice(session, text);
@@ -1755,6 +1759,28 @@ class _TerminalPageState extends State<TerminalPage>
     // After the send is acknowledged, never before: a tap felt first would be a promise.
     if (sent && mounted) HapticFeedback.lightImpact();
     return sent;
+  }
+
+  /// This page's words, arriving after the page is gone: the pager keeps only the pages beside the
+  /// one on screen, so a swipe or two away is enough. They go to its agent only as the page would
+  /// send them: through its terminal's session here, while the agent is open and that terminal
+  /// takes input from this phone. Held by another client (the Desktop), or with no terminal open
+  /// here to say who holds it, they are held, as a failed send's words are: "not sent", and the
+  /// next tap of the mic.
+  Future<bool> _deliverWithoutPage(String text) async {
+    final notifier = widget.notifier;
+    final machineId = widget.machineId;
+    final agentId = widget.agentId;
+    final open =
+        notifier
+            .stateOf(machineId)
+            ?.agents
+            .any((agent) => agent.id == agentId) ??
+        false;
+    if (!open) return false;
+    final session = notifier.paneOfAgent(machineId, agentId)?.session;
+    if (session == null || !session.acceptsInput) return false;
+    return session.sendComposerText(text);
   }
 
   /// The pane's session, able to take input — taken back first when another client took the
@@ -3685,7 +3711,7 @@ class _TerminalPageState extends State<TerminalPage>
                                 // Off while the engine is signed out or its first-run screens are up: words
                                 // would go into them.
                                 final blocked = signInNow() != null;
-                                return ChatComposer(
+                                final composer = ChatComposer(
                                   working: chat.working,
                                   enabled: !blocked,
                                   // A terminal another app holds is taken back by the send
@@ -3732,6 +3758,28 @@ class _TerminalPageState extends State<TerminalPage>
                                   ),
                                   sheetCommands:
                                       _sheetCommands[agent?.engine] ?? const {},
+                                );
+                                if (session == null || blocked) return composer;
+                                // Chat's mic is the same take as the terminal's: its words and its
+                                // line stand over the composer (#5723).
+                                return Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 14,
+                                      ),
+                                      child: VoiceCaptions(
+                                        voice: widget.voice,
+                                        sendTo: () =>
+                                            session.voiceDeliver ??
+                                            session.sendComposerText,
+                                      ),
+                                    ),
+                                    composer,
+                                  ],
                                 );
                               },
                             )
@@ -3872,6 +3920,11 @@ class _TerminalPageState extends State<TerminalPage>
                     // scrolls like any list; scrolling down is the way back to the stream.
                     // The line above the mic: what is going on, in a few words — see [_statusLine]. Not over a chat, nor
                     // over what stands in a shared one's place.
+                    //
+                    // ⚠️ **The take's captions card stands on it, in the same column** (#5723): a line that
+                    // wraps, or larger text, lifts the card rather than running into it. While the card
+                    // shows, the line keeps its one-line height when it says nothing, so the card does not
+                    // drop onto the mic as a line comes and goes.
                     if (!_ownsInput &&
                         _find == null &&
                         chat == null &&
@@ -3890,12 +3943,45 @@ class _TerminalPageState extends State<TerminalPage>
                           ]),
                           builder: (context, _) {
                             final line = _statusLine();
-                            if (line == null) return const SizedBox.shrink();
                             // Only the first session's suggestion takes taps; every other line
                             // lies over the terminal and lets them through.
-                            return line is _FirstSessionSuggestion
+                            final said = line == null
+                                ? null
+                                : line is _FirstSessionSuggestion
                                 ? line
                                 : IgnorePointer(child: line);
+                            if (shared) return said ?? const SizedBox.shrink();
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    14,
+                                    0,
+                                    14,
+                                    4,
+                                  ),
+                                  child: VoiceCaptionsCard(
+                                    voice: widget.voice,
+                                    sendTo: session == null
+                                        ? null
+                                        : () =>
+                                              session.voiceDeliver ??
+                                              session.sendComposerText,
+                                  ),
+                                ),
+                                ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    minHeight:
+                                        VoiceCaptionsCard.shows(widget.voice)
+                                        ? _StatusLine.oneLine(context)
+                                        : 0,
+                                  ),
+                                  child: said,
+                                ),
+                              ],
+                            );
                           },
                         ),
                       ),
@@ -5979,6 +6065,10 @@ class _StatusLine extends StatelessWidget {
   final Color? color;
   final bool dot;
   static const double below = 6;
+
+  /// How tall the line is with one line of words, at the reader's text size.
+  static double oneLine(BuildContext context) =>
+      8 + MediaQuery.textScalerOf(context).scale(TtySize.meta) * 1.2 + below;
 
   @override
   Widget build(BuildContext context) {

@@ -31,6 +31,7 @@ import 'new_agent_chooser.dart';
 import 'settings_page.dart' show PhoneSettingsButton;
 import 'tty.dart';
 import 'tty_controls.dart';
+import 'voice_captions.dart';
 import 'voice_input_controller.dart';
 
 /// Starting an agent from the phone: a folder on that machine, and an engine to
@@ -311,28 +312,30 @@ class _NewAgentPageState extends State<NewAgentPage> {
                 fallback: fallback,
                 cancel: cancel,
               ),
+          stream: widget.notifier.voiceStream,
         ));
     if (widget.voice == null) setState(() {});
     if (voice.status == VoiceInputStatus.listening) {
-      unawaited(
-        voice.submit((text) async {
-          if (!mounted) return false;
-          final said = text.trim();
-          final before = _task.text.trimRight();
-          final next = before.isEmpty ? said : '$before $said';
-          _task.value = TextEditingValue(
-            text: next,
-            selection: TextSelection.collapsed(offset: next.length),
-          );
-          _taskEdited(next);
-          return true;
-        }),
-      );
+      unawaited(voice.submit(_addToTask));
       return;
     }
     if (voice.status == VoiceInputStatus.idle) {
       unawaited(voice.startListening());
     }
+  }
+
+  /// What was said goes on the end of the task.
+  Future<bool> _addToTask(String text) async {
+    if (!mounted) return false;
+    final said = text.trim();
+    final before = _task.text.trimRight();
+    final next = before.isEmpty ? said : '$before $said';
+    _task.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
+    _taskEdited(next);
+    return true;
   }
 
   /// Takes back what the form was left holding — see [NewAgentDraft].
@@ -1532,6 +1535,15 @@ class _NewAgentPageState extends State<NewAgentPage> {
                                           ),
                                       ],
                                     ),
+                                    // The take's words as they are spoken, and its line, above the
+                                    // field and its mic, as above the terminal's (#5723).
+                                    if (_voiceIfAny case final voice?) ...[
+                                      const SizedBox(height: 8),
+                                      VoiceCaptions(
+                                        voice: voice,
+                                        sendTo: () => _addToTask,
+                                      ),
+                                    ],
                                     const SizedBox(height: 6),
                                     TtyField(
                                       controller: _task,
