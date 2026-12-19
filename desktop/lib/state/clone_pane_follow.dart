@@ -29,6 +29,7 @@ class ClonePaneFollow extends ChangeNotifier {
     required this.request,
     required this.onCreated,
     required this.onCancelled,
+    this.askAccount,
     this.onHeld,
     this.retryAfter = const Duration(seconds: 10),
   });
@@ -41,6 +42,10 @@ class ClonePaneFollow extends ChangeNotifier {
 
   /// The start ended cancelled, by this tile's Cancel or from anywhere else.
   final VoidCallback onCancelled;
+
+  /// Where the account in use is, or why a start is held for it
+  /// (`AccountsController.startOfNewAgent`). Null for a start that has its own.
+  final Future<({String? folder, String? held})> Function()? askAccount;
 
   /// The machine said it holds this start, so its tile may go on the desk
   /// ([CloneOnDesk.ready]). Not called for one its answer ends.
@@ -118,7 +123,7 @@ class ClonePaneFollow extends ChangeNotifier {
   bool get waiting => !_started && !_disposed;
 
   /// Starts again after a failure, in the same tile: a new start
-  /// ([creationId]) with the same choices.
+  /// ([creationId]) with the same choices, on the account in use by now.
   void retry(String creationId) {
     _end();
     clone.retry(creationId);
@@ -131,9 +136,29 @@ class ClonePaneFollow extends ChangeNotifier {
     _lost = false;
     _statusAsked = 0;
     _cancelling = false;
+    final ask = askAccount;
+    _askingAccount = ask != null;
     notifyListeners();
+    if (ask == null) return start();
+    unawaited(_startOnAccount(ask(), _epoch));
+  }
+
+  Future<void> _startOnAccount(
+    Future<({String? folder, String? held})> asked,
+    int epoch,
+  ) async {
+    final account = await asked;
+    if (!_current(epoch)) return;
+    _askingAccount = false;
+    if (account.held case final held?) {
+      return _fail('ACCOUNT_HELD', held);
+    }
+    clone.startIn(account.folder);
     start();
   }
+
+  /// A Retry waits to be told its account: nothing is started yet.
+  bool _askingAccount = false;
 
   /// Whether a Cancel was sent and the start has not ended yet.
   bool get cancelling => _cancelling;
@@ -142,7 +167,11 @@ class ClonePaneFollow extends ChangeNotifier {
   /// Whether the start can still be stopped from here: it has not ended (its
   /// agent made, cancelled, or failed), on a machine that can cancel it.
   bool get stoppable =>
-      !_disposed && !_settled && supportsCancel && failure == null;
+      !_disposed &&
+      !_settled &&
+      !_askingAccount &&
+      supportsCancel &&
+      failure == null;
   bool _settled = false;
 
   /// Stops the clone on its machine. The tile goes once the start ends

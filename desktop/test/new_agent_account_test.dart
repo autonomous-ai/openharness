@@ -661,7 +661,7 @@ void main() {
         ..gone.add('work');
       await press(tester);
       expect(find.text(_goneLine), findsOneWidget);
-      expect(f.daemon.all('accounts_list'), contains({'newAgents': true}));
+      expect(f.daemon.all('accounts_list').first, {'newAgents': true});
       expect(f.daemon.all('agent_create'), isEmpty);
 
       f.daemon.inUse['claude'] = 'default';

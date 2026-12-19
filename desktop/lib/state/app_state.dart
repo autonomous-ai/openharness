@@ -16301,6 +16301,7 @@ class AppNotifier extends ChangeNotifier {
         split: split,
         placement: placement,
         startedHere: true,
+        onAccountInUse: creation._onAccountInUse,
         form: creation.form,
       ),
     );
@@ -16329,7 +16330,7 @@ class AppNotifier extends ChangeNotifier {
   }
 
   /// Retry on a failed clone tile this window started: a new start with the
-  /// same choices, in the same tile.
+  /// same choices, in the same tile, on the account in use by now.
   void retryClonePane(int paneId) {
     final follow = _cloneFollows[paneId];
     if (follow == null) return;
@@ -16439,6 +16440,9 @@ class AppNotifier extends ChangeNotifier {
       request: (type, payload, timeout) =>
           _conn(pane.machineId)
               .request(type, payload: payload, timeout: timeout),
+      askAccount: clone.onAccountInUse
+          ? () => accounts.startOfNewAgent(pane.machineId, clone.engine)
+          : null,
       // The desk takes the tile now: an add, or a Retry's change of start.
       onHeld: _persistLayout,
       onCreated: (answer) {

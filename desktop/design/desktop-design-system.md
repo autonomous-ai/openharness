@@ -545,7 +545,8 @@ this computer included. The rest of the app is used while it clones.
   most (`No access to owner/big-repo on Studio.`, `Could not reach GitHub from
   Studio. Check the connection, then retry.`), then **Choose folder** (neutral)
   and **Retry** (blue). Retry starts again in the same tile on the computer that
-  pressed Start; elsewhere, and after a restart, it opens New Harness on the same
+  pressed Start, on the account in use by then (`Work's folder is gone. Choose
+  another account.` in place of the line while that can't be); elsewhere, and after a restart, it opens New Harness on the same
   machine, repository and agent, and the tile goes once that starts. Choose
   folder closes it and opens New Harness on Existing folder, with the same
   machine and agent.
