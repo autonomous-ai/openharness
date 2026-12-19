@@ -1,11 +1,11 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { HELD_MS, MAX_WINDOWS, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
+import { HELD_MS, MAX_WINDOWS, endHeldOutput, patientDeadline, patientExec, type ExecDone } from './patientExec.js'
 import { enableOffThreadExec, resetOffThreadExec } from './offThreadExec.js'
 
 const hold = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
@@ -15,20 +15,24 @@ const answer = (file: string, args: string[], timeout: number) =>
     run(file, args, { timeout }, (error, stdout) => resolve({ error, stdout }))
   })
 
-// A child that answers and then exits, or hangs, while a process it started holds its output pipes open, as a program
-// spawned beside it at the same moment can inherit them on Windows (#5749). The holder lives 10 s, then ends by itself.
-// Its pid goes to a file, since what the child printed is never read.
-const heldPipe = (run: ReturnType<typeof patientExec>, then: 'exits' | 'hangs') => {
+// A child that answers and then exits with [code], or hangs, while a process it started holds its output pipes open, as a
+// program spawned beside it at the same moment can inherit them on Windows (#5749). The holder lives 10 s, then ends by
+// itself. Its pid goes to a file, since what the child printed is never read.
+const holder = (then: 'exits' | 'hangs', code = 0) => {
   const pidFile = join(mkdtempSync(join(tmpdir(), 'held-')), 'holder')
-  const script = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[1], String(c.pid)); c.unref(); console.log('answer')${then === 'hangs' ? '; setInterval(() => {}, 1000)' : ''}`
-  const answered = new Promise<{ error: (Error & { code?: unknown }) | null; stdout: string; stderr: string }>((resolve) => {
-    run(process.execPath, ['-e', script, pidFile], { timeout: 1_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }))
-  })
+  const script = `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 10000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); require('node:fs').writeFileSync(process.argv[1], String(c.pid)); c.unref(); console.log('answer')${then === 'hangs' ? '; setInterval(() => {}, 1000)' : `; process.exitCode = ${code}`}`
   const endHolder = (): void => {
     let pid = 0
     try { pid = Number.parseInt(readFileSync(pidFile, 'utf8'), 10) } catch {}
     if (pid > 0) try { process.kill(pid) } catch {}
   }
+  return { args: ['-e', script, pidFile], endHolder }
+}
+const heldPipe = (run: ReturnType<typeof patientExec>, then: 'exits' | 'hangs') => {
+  const { args, endHolder } = holder(then)
+  const answered = new Promise<{ error: (Error & { code?: unknown }) | null; stdout: string; stderr: string }>((resolve) => {
+    run(process.execPath, args, { timeout: 1_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }))
+  })
   return { answered, endHolder }
 }
 // Settles with the call's answer, or rejects once the bound has passed with the call still waiting.
@@ -128,6 +132,69 @@ describe('execFile whose timeout a held event loop cannot fool', () => {
     callback!(new Error('killed'), undefined as never, undefined as never)
     expect(done.mock.calls[0][0]).toMatchObject({ code: 'ETIMEDOUT' })
     expect(done.mock.calls[0].slice(1)).toEqual(['', ''])
+  })
+})
+
+// The step every wait on a short child takes past its deadline, whether it reads the child's output or acts (#5749).
+describe('the end of a wait whose output another process holds', () => {
+  const said = `[probe] ${basename(process.execPath)}: output held open by another process`
+  const spawned = (then: 'exits' | 'hangs', code = 0) => {
+    const { args, endHolder } = holder(then, code)
+    const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+      child.once('close', (code, signal) => resolve({ code, signal }))
+    })
+    return { child, closed, endHolder }
+  }
+
+  it('closes the output of a child that exited, so its close comes with its exit code, and says so once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { child, closed, endHolder } = spawned('exits', 3)
+    try {
+      await once(child, 'exit')
+      const held = vi.fn()
+      endHeldOutput(process.execPath, child, held)
+      expect(await within(3_000, closed)).toEqual({ code: 3, signal: null })
+      expect(held).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls).toEqual([[said]])
+    } finally {
+      endHolder()
+      warn.mockRestore()
+    }
+  })
+
+  it('waits for a child told to end to exit, then closes what is still held', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { child, closed, endHolder } = spawned('hangs')
+    try {
+      // Its answer comes once the holder has started.
+      await once(child.stdout, 'data')
+      const held = vi.fn()
+      child.kill()
+      endHeldOutput(process.execPath, child, held)
+      expect(await within(3_000, closed)).toEqual({ code: null, signal: 'SIGTERM' })
+      expect(held).toHaveBeenCalledTimes(1)
+      expect(warn.mock.calls).toEqual([[said]])
+    } finally {
+      endHolder()
+      warn.mockRestore()
+    }
+  })
+
+  it('leaves an output that ended alone: nothing held, nothing said', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const stdout = new PassThrough(), stderr = new PassThrough()
+    for (const output of [stdout, stderr]) { output.resume(); output.end() }
+    await Promise.all([once(stdout, 'end'), once(stderr, 'end')])
+    const held = vi.fn()
+    try {
+      endHeldOutput('x', Object.assign(new EventEmitter(), { stdout, stderr, exitCode: 0, signalCode: null }), held)
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(held).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
   })
 })
 
