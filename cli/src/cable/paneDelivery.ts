@@ -81,7 +81,8 @@ function refusal(reason?: string): string {
   if (reason && isMessageHold(reason) && reason !== 'screen_unreadable') return heldBy(reason)
   // Typed, its Enter withheld: a screen opened between the two, and the words wait in the prompt box (lib/sessionInput.ts).
   // A press again cannot pass them: the core types into no box with words in it (core/input.ts `deliveryHold`).
-  if (reason === 'enter_withheld') return HELD_LINES.withheld
+  // Nor can it pass words that may be there while the prompt cannot be read (`LEFT_UNREADABLE`).
+  if (reason === 'enter_withheld' || reason === 'left_in_box_unreadable') return HELD_LINES.withheld
   return 'Not sent. Try again.'
 }
 

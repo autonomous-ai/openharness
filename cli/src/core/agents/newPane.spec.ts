@@ -195,12 +195,24 @@ describe('watching a new pane', () => {
     if (change === 'unpublished') vi.mocked(deps.registry.confirmLaunch).mockResolvedValue({ state: 'not-published' })
     if (change === 'release') releaseHold.mockImplementationOnce(async (_runtime, current) => {
       expect(current?.()).toBe(true)
-      rows.get('a1')!.sessionId = 'replacement'
+      Object.assign(rows.get('a1')!, { sessionId: 'replacement', processIdentity: { ...identity, startMarker: 'other' } })
       expect(current?.()).toBe(false)
     })
     await watch('claude', pending, spawned, ['claude'], undefined)
     expect(deps.announceSession).not.toHaveBeenCalled()
     expect(deps.triggerHint).not.toHaveBeenCalled()
+  })
+
+  it('says ready, with its conversation, an engine whose first hook binds it while its pane is handed back (#5716)', async () => {
+    const { deps, rows, watch } = setup()
+    vi.mocked(resolvePaneEngineProcess).mockResolvedValue(identity)
+    releaseHold.mockImplementationOnce(async (_runtime, current) => {
+      Object.assign(rows.get('a1')!, { sessionId: 's1', transcriptPath: '/t/s1', evidenceRevision: 9 })
+      expect(current?.()).toBe(true)
+    })
+    await watch('claude', pending, spawned, ['claude'], undefined)
+    expect(deps.announceSession).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sessionId: 's1', launch: { state: 'ready' } }))
+    expect(deps.triggerHint).toHaveBeenCalledOnce()
   })
 
   it.each(['same', 'gone', 'unknown', 'dead', 'exit', 'process'] as const)('refreshes the exited pane before shell publication: %s', async proof => {
