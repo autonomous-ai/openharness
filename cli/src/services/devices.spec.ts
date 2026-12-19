@@ -33279,7 +33279,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
   /** What the lane says of a request that may have arrived. */
   const LOST: LaneAnswer = { ok: false, error: 'E2EE_SESSION_GONE' }
   type Item = { id: string; agentId: string; kind: string; act: string; text: string; where: string; opts?: unknown; ring?: true; take?: true }
-  type Card = { id: string; kind: string; sound: boolean; agent: { name: string } }
+  type Card = { id: string; kind: string; line: string; sound: boolean; agent: { name: string } }
 
   /** One computer: its core, which outlives its devices, and its devices now. */
   interface Side {
@@ -33625,6 +33625,16 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       const needs = (seen: readonly Seen[]) => seen.map(({ pro, round }) => [pro, round].map(({ rows: each, rings }) => ({ rows: each, rings })))
       expect(needs(remote)).toEqual(needs(local))
       expect(remote.flatMap(({ pro, round }) => [...pro.cards, ...round.cards])).toEqual([])
+    })
+
+    it('is the one kind a window\'s tab on A covers, as on one computer: a stopped turn beside it rings at once', async () => {
+      const { local, remote } = await parity([working, windowOnA(true), (_p, on) => { asks(on); stopTurn(on) }, windowOnA(false)])
+      const kinds = (seen: readonly Seen[]) => seen.slice(2).map(({ pro, round }) => [pro, round]
+        .map(({ rows, rings }) => [rows.map(({ kind, ring }) => [kind, ring === true]), rings]))
+      const under = [[['pane', true]], 1]
+      const after = [[['pane', false], ['wait', true]], 1]
+      expect(kinds(local)).toEqual([[under, under], [after, after]])
+      expect(kinds(remote)).toEqual(kinds(local))
     })
 
     it('names the place and the computer its agent is in', async () => {

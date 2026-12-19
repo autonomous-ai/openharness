@@ -109,6 +109,8 @@ export interface QuotaNew { id: string; newAt?: number; line: string }
 export const QUESTION_ROW_ID = /^q[0-9a-f]{8}$/
 /** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
 export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
+/** An outside agent's wait's row (Needs.waits). */
+export const WAIT_ROW_ID = /^w[0-9a-f]{8}$/
 /** A stopped turn's row text, and the older dials' `turn.error` words for it. */
 export const STOPPED_LINE = 'Stopped mid-turn'
 /** The stopped rows kept, as the devices keep failed turns (FAILED_KEPT): a row outlives its agent, so this bounds them. */
@@ -139,8 +141,9 @@ type Routes = Map<string, { at: number; takes: boolean }>
 /** [hidden]: the person cleared its row from a dial (needs.ignore), until its prompt is over. */
 interface Asked { id: string; text: string; at: number; newAt?: number; hidden?: true }
 /** [prompt]: how many prompts its hook asked. The entry lives while its agent waits, through prompts with the same words
- *  too, so this tells the next prompt, which ends the mark. */
-interface Wait extends Asked { prompt: number }
+ *  too, so this tells the next prompt, which ends the mark. [came]: its [newAt] on the account's dials elsewhere, which no
+ *  window here covers. */
+interface Wait extends Asked { prompt: number; came?: number }
 /** The mark goes with the entry: another request is another entry. [picked]: a pick of stop or wait is on its way, or came
  *  back: the pane types once, so the row takes none after it. */
 interface Pane extends Asked { request: string; menu?: PaneMenu; picked?: 'sending' | 'done'; replaces?: string }
@@ -187,7 +190,10 @@ export class Needs {
       if (wait.prompt !== prompt) delete wait.hidden
       wait.text = text
       wait.prompt = prompt
-      if (!quiet.has(agentId) && (shown || unheard)) wait.newAt ??= this.deps.now()
+      if (!quiet.has(agentId)) {
+        wait.came ??= this.deps.now()
+        if (shown || unheard) wait.newAt ??= this.deps.now()
+      }
       this.open.set(agentId, wait)
     }
     this.shown = shown
@@ -364,8 +370,9 @@ export class Needs {
     return false
   }
 
-  /** Every row, oldest first. */
-  rows(): NeedRow[] {
+  /** Every row, oldest first. [elsewhere]: as the account's dials on other computers are told this computer's own (#5683):
+   *  each wait, though a window's tab covers it here. */
+  rows(elsewhere = false): NeedRow[] {
     const { deps } = this
     const now = deps.now()
     for (const routes of [this.voices, this.clarifies]) {
@@ -373,16 +380,17 @@ export class Needs {
     }
     const cards = deps.cards().filter((card) => deps.listed(card)).map((card) => this.cardRow(card))
     const remote = deps.remote().map((need) => remoteRow(need))
-    return [...cards, ...remote, ...this.remoteRows(), ...this.waitRows(), ...this.paneRows()].sort((a, b) => a.at - b.at)
+    return [...cards, ...remote, ...this.remoteRows(), ...this.waitRows(elsewhere), ...this.paneRows()].sort((a, b) => a.at - b.at)
   }
 
   /** Another computer's own rows (#5683), each the row it is there, with the buttons it has there: only where it is
-   *  names that computer. Its line is drawn as that computer holds it, already as a dial keeps it. */
+   *  names that computer. Its line is drawn as that computer holds it, already as a dial keeps it. A window's tab here
+   *  covers a wait of its as one of this computer's. */
   private remoteRows(): NeedRow[] {
     const needs = this.deps.remoteRows()
     const held = new Map(needs.map((need) => [need.row.row, need]))
     for (const id of this.took.keys()) if (!held.has(id)) this.took.delete(id)
-    return needs.map(({ row, machine, newAt }): NeedRow => {
+    return needs.filter(({ row }) => this.shown || row.kind !== 'wait').map(({ row, machine, newAt }): NeedRow => {
       // The row it took the place of is named until it goes, and held only until then (remoteNotices.ts).
       const replaced = row.replaces === undefined ? undefined : held.get(row.replaces)
       if (replaced) this.took.set(row.row, replaced.newAt)
@@ -412,10 +420,10 @@ export class Needs {
     }
   }
 
-  private waitRows(): NeedRow[] {
-    if (!this.shown) return []
+  private waitRows(elsewhere: boolean): NeedRow[] {
+    if (!this.shown && !elsewhere) return []
     return [...this.open].filter(([, { hidden }]) => !hidden).map(([agentId, wait]) =>
-      this.prompt('wait', agentId, '', { ...wait, text: roundDrawable(wait.text) }))
+      this.prompt('wait', agentId, '', { ...wait, text: roundDrawable(wait.text), newAt: elsewhere ? wait.came : wait.newAt }))
   }
 
   private paneRows(): NeedRow[] {

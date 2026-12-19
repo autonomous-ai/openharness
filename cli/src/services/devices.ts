@@ -2633,6 +2633,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     needs.waits(new Map(waits.map(({ agent }) => [agent.id, {
       text: observed!.waitingOn(agent.id) || 'Waiting for you', prompt: observed!.promptsAsked(agent.id),
     }])), !covered, !cable.wantsNeeds(), quiet)
+    remoteWaitsShown()
     needsChanged()
     const want = new Map(covered ? [] : waits.map((entry) => [entry.agent.id, entry]))
     const closed: string[] = []
@@ -2754,9 +2755,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     uuid: randomUUID,
     rules: NOTICE_RULES,
   })
-  const needRows = (): NeedRow[] => {
+  const needRows = (elsewhere = false): NeedRow[] => {
     rowEntries = new Map(outsideEntries().map((entry) => [entry.agent.id, entry]))
-    return needs.rows()
+    return needs.rows(elsewhere)
   }
   let needsSaying = false
   /** The rows changed: every dial that holds them is told at once, and the account's dials elsewhere, once for all that one
@@ -2901,7 +2902,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     now: monotonic,
     setTimer: noticeTimer,
     log,
-    syncRows: (held) => rowsOut.synced(needRows(), held),
+    syncRows: (held) => rowsOut.synced(needRows(true), held),
     rowsPosted: (kinds, taken) => count((usage) => {
       for (const kind of kinds) usage.rowPosted(kind)
       if (!taken) usage.rowPostFailed()
@@ -2923,7 +2924,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** What changed of this computer's rows, to its dial hosts. */
   const postRows = (): Promise<void> | undefined => {
     if (!posting || everyRowAsked) return undefined
-    const rows = needRows()
+    const rows = needRows(true)
     const now = JSON.stringify(rows.filter((row) => rowKindOf(row) !== undefined).map((row) => [row, rowAgent(row)]))
     if (now === lastRows) return undefined
     lastRows = now
@@ -2941,7 +2942,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** A dial host's press on one of this computer's rows, as a press here is. */
   const rowPresses: RowPresses = {
     open: (id) => {
-      const row = needRows().find((each) => each.id === id)
+      const row = needRows(true).find((each) => each.id === id)
       const kind = row && rowKindOf(row)
       return kind && { kind, agentId: row.agentId }
     },
@@ -3123,7 +3124,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     if (posting && !away) {
       posting = false
       // The dialog look's rows went with the lane. It is let go once their closes are answered, as its end would take them.
-      const { close } = rowsOut.changed(needRows())
+      const { close } = rowsOut.changed(needRows(true))
       rowsOut.end()
       if (close.length > 0) return void posts.rowsClosed(close).then(() => part.call('dial', holdLane))
     }
@@ -3148,7 +3149,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
 
   // Another computer's cards on the dials here: each agent's newest as its question, rung once, and every one a row of the
   // dials that say `needs`. Named by that computer's name on this one's list, never the card's.
-  /** The rows still to ring: one behind its agent's open question rings once that closes, if it is that agent's newest. */
+  /** The rows still to ring: a card behind its agent's open question rings once that closes, if it is that agent's newest,
+   *  and a wait under a window's tab here as the tab goes (remoteWaitsShown). */
   const remoteRings = new Set<string>()
   /** When each rang here, monotonic, by row, that computer's own rows (#5683) among them: a dial that says `needs` rings its
    *  row by it. */
@@ -3221,6 +3223,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   }
   /** That card or row went from the dials here: the person's while its tile is in front, as at a question's close. */
   const remoteClosed = (held: RemoteCard | RemoteRow): void => {
+    remoteRings.delete(held.row)
     remoteNewAt.delete(held.row)
     if (alreadyOnScreen(held.agentId)) rung((rings) => rings.acted(held.agentId))
     if (!ofStop(held)) rung((rings) => rings.waitClosed(remoteWait(held)))
@@ -3232,7 +3235,6 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   const remoteChanged = ({ rang, shown, closed }: RemoteChange): void => {
     for (const card of rang) remoteRings.add(card.row)
     for (const card of closed) {
-      remoteRings.delete(card.row)
       remoteClosed(card)
       if (remoteFaces.get(card.agentId)?.row !== card.row) continue
       remoteFaces.delete(card.agentId)
@@ -3243,10 +3245,33 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     for (const card of rang) remoteTaken(card, !remoteRings.has(card.row))
     for (const card of shown) remoteTaken(card, false)
   }
+  /** Another computer's row rings here: counted, and as its turn's failure where [card], that turn's card, rang. */
+  const remoteRowRang = (row: RemoteRow, card = false): void => {
+    count((usage) => usage.remoteRow(row.kind, 'rang'))
+    if (ofStop(row)) remoteStopRang(row.agent.id, row.agentId, card)
+    else rung((rings) => rings.waitRang(remoteWait(row), row.agentId, 'remote', alreadyOnScreen(row.agentId)))
+  }
+  /** A wait of theirs that came under a window's tab here rings as the tab goes, as this computer's own does (showWaits),
+   *  and never once the dials that say `needs` went meanwhile: one that comes later is told it quiet. */
+  const remoteWaitsShown = (): void => {
+    const needed = cable.wantsNeeds()
+    if (needed && heldOnTab()) return
+    for (const row of remote.remoteRows()) {
+      if (!remoteRings.delete(row.row) || !needed) continue
+      remoteNewAt.set(row.row, monotonic())
+      remoteRowRang(row)
+    }
+  }
   /** Another computer's own rows here changed (#5683): drawn by the dials that say `needs` alone, so none rings without one. */
   const remoteRowsChanged = ({ added, rang, changed, closed }: RemoteRowChange): void => {
     const rings = new Set(cable.wantsNeeds() ? rang : [])
-    for (const row of rings) remoteNewAt.set(row.row, monotonic())
+    const covered = heldOnTab()
+    for (const row of rings) {
+      if (covered && row.kind === 'wait') {
+        rings.delete(row)
+        remoteRings.add(row.row)
+      } else remoteNewAt.set(row.row, monotonic())
+    }
     for (const row of added) {
       const { agentId, agent, kind, made } = row
       count((usage) => usage.remoteRow(kind, 'shown'))
@@ -3261,10 +3286,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
         if (rang.includes(row)) remoteStopRang(agent.id, agentId, true)
         else rung((counts) => counts.failedKind(agentId, 'quota'))
       }
-      if (!rings.has(row)) continue
-      count((usage) => usage.remoteRow(kind, 'rang'))
-      if (ofStop(row)) remoteStopRang(agent.id, agentId, end?.rang === true)
-      else rung((counts) => counts.waitRang(remoteWait(row), agentId, 'remote', alreadyOnScreen(agentId)))
+      if (rings.has(row)) remoteRowRang(row, end?.rang === true)
     }
     for (const row of closed) {
       remoteClosed(row)
