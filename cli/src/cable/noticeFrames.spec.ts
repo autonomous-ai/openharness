@@ -362,7 +362,8 @@ describe('parseNoticePostAnswer', () => {
 describe('parseNoticeSyncAnswer', () => {
   const card = { id: ID, kind: 'plain', line: 'Look at the build', sound: false, agent: { id: AGENT, name: 'api', pane: false } }
   const restored = (over: Record<string, unknown> = {}) => ({ kind: 'post', machineId: B, restored: true, cards: [card], ...over })
-  const read = (cards: unknown[], gone: string[], rows: unknown[] = [], goneRows: string[] = []) =>
+  // `goneRows` undefined: an answer that left it out, from a computer older than rows.
+  const read = (cards: unknown[], gone: string[], rows: unknown[] = [], goneRows?: string[]) =>
     ({ post: { kind: 'post', machineId: B, restored: true, cards, rows }, gone, goneRows })
 
   it.each<{ name: string; payload: Record<string, unknown>; want: unknown }>([
@@ -374,6 +375,8 @@ describe('parseNoticeSyncAnswer', () => {
       want: read([], ids(40)) },
     { name: 'reads the open rows and the gone row ids', payload: { ok: true, post: restored({ rows: [ROW] }), gone: [], goneRows: ['s0a1b2c3d'] },
       want: read([card], [], [ROW], ['s0a1b2c3d']) },
+    { name: 'reads no row gone, which is not an answer that knows no rows', payload: { ok: true, post: restored({ rows: [ROW] }), gone: [], goneRows: [] },
+      want: read([card], [], [ROW], []) },
     { name: 'reads forty rows gone', payload: { ok: true, post: restored({ cards: [], rows: [] }), gone: [], goneRows: rowIds(40) },
       want: read([], [], [], rowIds(40)) },
     { name: 'refuses an all in its post, which gone rows stand for', payload: { ok: true, post: restored({ cards: [], rows: [], all: true }), gone: [] },

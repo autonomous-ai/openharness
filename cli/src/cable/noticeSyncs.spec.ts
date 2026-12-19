@@ -128,6 +128,20 @@ describe('NoticeSyncs', () => {
     expect(h.log.mock.calls).toEqual([['[device] notice · sync · ok']])
   })
 
+  // B back within a minute on a CLI older than rows: it posts and closes none, so nothing else would take its rows here.
+  it('closes every row the sync named when the answer knows no rows, and none when it says none is gone', async () => {
+    const heldRows = ['s0000000a', 'w0000000b']
+    const h = host([machine(B), machine(C)], { heldRows: { [B]: [...heldRows], [C]: ['s0000000c'] } })
+    h.syncs.attached()
+    h.asks[0].answer({ ok: true, post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')] }, gone: [] })
+    h.asks[1].answer({ ok: true, post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] })
+    await settled()
+    expect(h.apply.mock.calls).toEqual([
+      [B, { post: { kind: 'post', machineId: B, restored: true, cards: [card('0000000b')], rows: [] }, gone: [], goneRows: heldRows }],
+      [C, { post: { kind: 'post', machineId: C, restored: true, cards: [], rows: [] }, gone: [], goneRows: [] }],
+    ])
+  })
+
   it('ignores an answer it cannot read, and an older CLI\'s, logging each by its kind', async () => {
     const names = ['b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j']
     const h = host(names.map((n) => machine(`machine-${n}`)))
