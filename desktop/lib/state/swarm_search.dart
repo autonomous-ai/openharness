@@ -667,7 +667,7 @@ class SwarmSearchController extends ChangeNotifier {
     }
     if (modelSelectionEngine == null) return 'No active harness';
     if (entry.subscription case final subscription?) {
-      if (_accountsUnknown) return null;
+      if (awaitsAccounts(row)) return null;
       if (subscription['engine'] != modelSelectionEngine) {
         return subscription['engine'] == 'claude'
             ? 'Claude only'
@@ -804,8 +804,12 @@ class SwarmSearchController extends ChangeNotifier {
     return null;
   }
 
-  /// Whether a subscription picked here may be one of this computer's accounts, for new agents: no pane changes then.
-  bool get _accountsUnknown => modelsPane == null && !models!.hasNoAccounts;
+  /// Whether [row] is a subscription that may be one of this computer's accounts, for new agents, or a pane's login, which
+  /// its computer hasn't said yet: nothing is offered for it until then.
+  bool awaitsAccounts(SwarmDestination? row) =>
+      modelsPane == null &&
+      models?.entries[row?.modelId]?.subscription != null &&
+      !models!.hasNoAccounts;
 
   bool canSelectModel(SwarmDestination? row) {
     if (isAccountRow(row)) return accountPick(row) != null;
@@ -813,7 +817,7 @@ class SwarmSearchController extends ChangeNotifier {
       return false;
     }
     if (models?.entries[row?.modelId]?.subscription != null) {
-      return !_accountsUnknown && isFocusedLogin(row!);
+      return !awaitsAccounts(row) && isFocusedLogin(row!);
     }
     return selectableGridModel(row) != null ||
         selectableApiModel(row) != null ||

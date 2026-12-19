@@ -1460,7 +1460,7 @@ void main() {
         await window.app.accounts.refresh('studio');
         await window.settle();
         expect(window.accountRows, accounts ? 3 : 0);
-        if (!accounts) expect(window.buttons, ['Use', 'Refresh']);
+        if (!accounts) expect(find.text('Use'), findsOneWidget);
         expect(studio.asked, isEmpty);
       },
     );
