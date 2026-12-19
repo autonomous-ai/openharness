@@ -100,8 +100,13 @@ class _Computer extends WsConn {
   /// Why it takes no pick.
   String? refusesUse;
 
-  /// The account it says an agent runs on, by the agent. Null: it answers that with its list, as a Harness from before has it.
+  /// The account it says an agent runs on, by the agent, in place of the one it was opened on; one that isn't here has
+  /// neither a home nor a conversation yet.
   Map<String, String?>? runsOn;
+  final openedOn = <String, String?>{};
+
+  /// Not for a Harness from before, which answers that with its list.
+  bool says = true;
 
   /// The agents it was asked that of.
   final located = <Object?>[];
@@ -156,9 +161,12 @@ class _Computer extends WsConn {
       case 'accounts_list' when payload.containsKey('agentId'):
         located.add(payload['agentId']);
         await locating?.future;
-        if (runsOn case final runsOn?) {
+        if (says) {
+          final runsOn = this.runsOn ?? openedOn;
           final agent = '${payload['agentId']}';
-          if (!runsOn.containsKey(agent)) _refuse(type, {'error': 'NOT_FOUND'});
+          if (!runsOn.containsKey(agent)) {
+            _refuse(type, {'error': 'NOT_KNOWN_YET'});
+          }
           return {'agentId': agent, 'account': runsOn[agent]};
         }
       case 'accounts_list':
@@ -346,8 +354,14 @@ class _Window {
     String engine = 'claude',
     String account = 'default',
     String? model,
+    String? session,
     _Json? says,
   }) async {
+    final its = _id(account, on: on.machineId, engine: engine);
+    on.openedOn[id] =
+        [...on.claude, ...on.codex].any((each) => each['id'] == its)
+        ? its
+        : null;
     await app.handleEventForTest(on.machineId, {
       'type': 'agent_synced',
       'payload': {
@@ -362,6 +376,7 @@ class _Window {
             'codexHome': _codexHome,
           if (model != null)
             'grid': {'model': model, 'baseUrl': 'http://localhost:1/v1'},
+          'sessionId': ?session,
           'accountState': ?says,
         },
       },
@@ -1270,7 +1285,9 @@ void main() {
       testWidgets(
         'a pane in the folder of an account, where its computer says ${said ?? 'nothing'}',
         (tester) async {
-          final studio = _studio()..runsOn = said == null ? null : {'a1': null};
+          final studio = _studio()
+            ..says = said != null
+            ..runsOn = {'a1': null};
           final window = _Window(tester, [studio]);
           await window.openAgent(studio, account: 'work');
           await window.show();
@@ -1282,10 +1299,34 @@ void main() {
           expect(window.accountRows, byFolder ? 3 : 4);
           await window.close();
 
-          // A new agent with no folder of its own is in none yet: that is System default.
+          // With no folder on its row either, it is not taken for System default's.
           await window.frame(studio);
           await window.openChip();
-          expect(window.said('default').first, '●');
+          expect(find.text('●'), findsNothing);
+        },
+      );
+    }
+
+    for (final account in ['default', 'work']) {
+      testWidgets(
+        'a new agent is on no account until its conversation tells which: $account',
+        (tester) async {
+          final studio = _studio()..runsOn = {};
+          final (_, window) = await opened(tester, computer: studio);
+          expect(find.text('●'), findsNothing);
+          final selected = window.search.selected?.id;
+          await window.frame(studio);
+          expect(studio.located, ['a1']);
+
+          studio.runsOn = {'a1': _id(account)};
+          for (var i = 0; i < 2; i++) {
+            await window.frame(studio, session: 'conversation-1');
+          }
+          expect(studio.located, ['a1', 'a1']);
+          expect(window.said(account).first, '●');
+          expect(find.text('●'), findsOneWidget);
+          expect(window.search.selected?.id, selected);
+          expect(studio.asked, isEmpty);
         },
       );
     }
@@ -1314,21 +1355,27 @@ void main() {
       expect(studio.located, hasLength(2));
     });
 
-    for (final (engine, runsOn) in [
-      for (final engine in ['claude', 'codex'])
+    for (final (engine, account, runsOn) in [
+      for (final (engine, account) in [
+        ('claude', 'link'),
+        ('claude', 'default'),
+        ('codex', 'link'),
+      ])
         for (final said in <Map<String, String?>?>[
           null,
           {'a1': null},
           {},
         ])
-          (engine, said),
+          (engine, account, said),
     ]) {
       testWidgets(
-        'a $engine pane whose account is answered $runsOn goes back to its own all the same',
+        'a $engine pane ($account) whose account is answered $runsOn goes back to its own all the same',
         (tester) async {
-          final studio = _studio()..runsOn = runsOn;
+          final studio = _studio()
+            ..says = runsOn != null
+            ..runsOn = runsOn;
           final window = _Window(tester, [studio]);
-          await window.openAgent(studio, engine: engine, account: 'link');
+          await window.openAgent(studio, engine: engine, account: account);
           await window.show();
           await window.openChip();
           expect(find.text('●'), findsNothing);
@@ -1338,7 +1385,7 @@ void main() {
           await window.frame(
             studio,
             engine: engine,
-            account: 'link',
+            account: account,
             model: 'qwen-local',
           );
           await window.openChip();
