@@ -220,3 +220,138 @@ String? _computerError(Map<String, dynamic> answer, String computer) =>
       'UNSUPPORTED' => updateLine(computer),
       _ => null,
     };
+
+const kWait = 'Wait';
+const kUseCodex = 'Use Codex';
+const kCancelSwitch = 'Cancel';
+
+/// All that is said of a switch to someone the agent is shared with.
+const kSwitchedAccounts = 'Switched accounts';
+
+/// [to]: the account's name, or null for one nobody can name.
+String switchToLabel(String? to) =>
+    ['Switch', if (to != null) 'to $to'].join(' ');
+
+String goBackLabel(String? from) =>
+    ['Go back', if (from != null) 'to $from'].join(' ');
+
+/// What the pane of an agent of [engine] says of its account, to its owner. [from], [to]: what the state's two accounts are
+/// called, or null for one nobody can name. Null: nothing.
+String? agentAccountLine(
+  AgentAccountState state, {
+  required AccountEngine engine,
+  required String? from,
+  required String? to,
+  required DateTime now,
+  required bool h24,
+}) {
+  final resetsAt = state.resetsAt, why = state.why;
+  final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
+  if (why != null) {
+    return switchWhyLine(
+      why,
+      engine: engine,
+      from: from,
+      to: to,
+      reset: reset,
+      commands: state.commands,
+    );
+  }
+  return switch (state.show) {
+    AgentAccountShow.choice => [
+      _atLimit('${from ?? 'This account'} hit its limit', reset),
+      if (state.commands > 0) _commandsLine(state.commands),
+    ].join(' · '),
+    AgentAccountShow.none => [
+      'Every ${engine.label} account is at its limit',
+      if (reset != null)
+        ['first reset $reset', if (to != null) '($to)'].join(' '),
+    ].join(' · '),
+    AgentAccountShow.waiting => [
+      'Switches',
+      if (to != null) 'to $to',
+      'when this turn ends',
+    ].join(' '),
+    AgentAccountShow.moving =>
+      '${['Switching', if (to != null) 'to $to'].join(' ')}…',
+    AgentAccountShow.moved =>
+      '${switch ((from, to)) {
+        (final from?, final to?) => 'Switched from $from${state.stop == null ? '' : ' (limit)'} to $to',
+        (null, final to?) => 'Switched to $to',
+        _ => kSwitchedAccounts,
+      }} · same conversation',
+    AgentAccountShow.refused => null,
+  };
+}
+
+/// Why an agent was not switched to [to]. [reset]: when that one's limit ends, as [resetTime] says it.
+String? switchWhyLine(
+  SwitchWhy why, {
+  required AccountEngine engine,
+  String? from,
+  String? to,
+  String? reset,
+  int commands = 0,
+}) {
+  final name = to ?? 'the next account', first = to ?? 'The next account';
+  return switch (why) {
+    SwitchWhy.draft => 'Send or clear your text first',
+    SwitchWhy.commands => _commandsLine(commands),
+    SwitchWhy.otherCopy =>
+      '$first already has another copy of this conversation',
+    SwitchWhy.twoPanes => 'Open in another pane. Close that one first.',
+    SwitchWhy.signedOut => 'Sign in to $name first',
+    SwitchWhy.busy => 'Still working. Try again.',
+    SwitchWhy.disk => 'Not enough disk space to switch',
+    SwitchWhy.wentBack =>
+      '$first did not start. Still on ${from ?? 'this account'}.',
+    SwitchWhy.labRefused =>
+      "${engine.label} can't continue this conversation on $name",
+    SwitchWhy.unsure => 'Switched to $name. Check that it went on.',
+    // The pane of a stopped agent says that itself.
+    SwitchWhy.stopped => null,
+    SwitchWhy.noRoom => _atLimit('$first is at its limit', reset),
+  };
+}
+
+String _atLimit(String line, String? reset) =>
+    reset == null ? line : '$line (resets $reset)';
+
+String _commandsLine(int count) =>
+    '$count background ${count == 1 ? 'command' : 'commands'} will stop';
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+/// When a limit resets, where this computer is: the time alone within a day, the weekday with it within a week, else the
+/// date, as a dial says it (cli/src/cable/quotaStop.ts `resetWhen`).
+String resetTime(DateTime at, DateTime now, {required bool h24}) {
+  final local = at.toLocal(), ahead = at.difference(now);
+  final hour = local.hour, minute = '${local.minute}'.padLeft(2, '0');
+  final time = h24
+      ? '${'$hour'.padLeft(2, '0')}:$minute'
+      : '${hour % 12 == 0 ? 12 : hour % 12}:$minute ${hour < 12 ? 'am' : 'pm'}';
+  if (ahead < const Duration(days: 1)) return time;
+  if (ahead < const Duration(days: 7)) {
+    return '${_weekdays[local.weekday - 1]} $time';
+  }
+  return '${_months[local.month - 1]} ${local.day} $time';
+}
+
+/// Why a tap on an agent's account was not taken, where its [answer] gives no [SwitchWhy].
+String switchError(Map<String, dynamic> answer, String computer) =>
+    _computerError(answer, computer) ??
+    "Couldn't switch the account. Try again.";
