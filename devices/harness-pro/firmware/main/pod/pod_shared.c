@@ -48,7 +48,8 @@ void pod_fmt_age(char *out, size_t n, uint32_t secs)
 
 uint32_t pod_age_next_ms(uint64_t age_ms)
 {
-    if (age_ms >= (uint64_t)POD_AGE_DAYS_MAX * 86400000u) return UINT32_MAX;   // past the cap the words never change
+    // Past the cap the words never change: a day, as a wake the glue adds to its clock (UINT32_MAX would wrap it to now).
+    if (age_ms >= (uint64_t)POD_AGE_DAYS_MAX * 86400000u) return 86400000u;
     const uint32_t unit = age_ms < 3600000u ? 60000u : age_ms < 86400000u ? 3600000u : 86400000u;
     return unit - (uint32_t)(age_ms % unit);
 }

@@ -321,8 +321,8 @@ void pod_model_wall(pod_model_t *, uint32_t epoch_s, int offset_min, uint32_t no
 // "now", "3m", "1h", "2d" for an age in seconds (pod_shared.c), at most "99d": never more than 3 characters.
 enum { POD_AGE_DAYS_MAX = 99 };
 void pod_fmt_age(char *out, size_t n, uint32_t secs);
-// The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; UINT32_MAX past
-// 99 days. The one turnover every age on the glass redraws at.
+// The ms until pod_fmt_age's words for an age of age_ms next change: its next whole minute, hour or day; a day past 99
+// days (they never change; a finite wake). The one turnover every age on the glass redraws at.
 uint32_t pod_age_next_ms(uint64_t age_ms);
 // The agents working now (pod_model_eff): Home's pill and its Working card's pages.
 int pod_home_working(const pod_model_t *);

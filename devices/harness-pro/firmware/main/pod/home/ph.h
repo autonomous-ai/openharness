@@ -137,7 +137,7 @@ void ph_view_ota(pod_out_frame_t *, const char *from, const char *to, int pct, b
 void ph_view_rest(pod_out_frame_t *, const pod_model_t *, uint32_t now_ms);
 // Scroll geometry (rows) for the Inbox.
 // Ms to the next change of what Notices shows: the earliest age text among the visible rows turning over
-// (pod_age_next_ms; UINT32_MAX when each is past 99 days), else a minute.
+// (pod_age_next_ms; a day when each is past 99 days), else a minute.
 uint32_t ph_inbox_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 int ph_inbox_pitch(void);
 int ph_inbox_max_row(const pod_model_t *);
@@ -183,7 +183,7 @@ int ph_need_letter(ht_scene_t *, int top, int window, const char *text, const ht
 // (POD_A_NEED_IGNORE; no row: arg 0, no id). Writes m->needs_lines. While
 // card.replying: ph_talk_scene for the kept engine and name alone.
 void ph_view_need(pod_out_frame_t *, const pod_nav_t *, pod_model_t *, uint32_t now_ms);
-// The scene's while replying, else the age's next turnover (pod_age_next_ms; UINT32_MAX past 99 days), with no page a
+// The scene's while replying, else the age's next turnover (pod_age_next_ms; a day past 99 days), with no page a
 // minute.
 uint32_t ph_need_next_ms(const pod_nav_t *, const pod_model_t *, uint32_t now_ms);
 // The card's body for the page's row, all of the above from the daemon's line down (none: nothing, needs_lines 0). Hits: the
