@@ -391,6 +391,41 @@ describe('small files, four at once', () => {
     expect([...pieces].sort()).toEqual([0, 262144, 524288, 786432].map((at) => `${at} of ${MiB}`).sort())
   })
 
+  // Its part of the buffer is given up with it. With room for more than four since, some were copied with another's bytes.
+  it('are still four at most, and none beside a larger one, once one came to no answer', async () => {
+    const silent = small('silent')
+    const never = meeting(2)
+    let waits = false
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const given = copyFile(join(dir, silent.name), to, { size: 1000, io: handles({ from: (handle) => through(handle, 'read', async () => {
+      waits = true
+      await never()
+      return { bytesRead: 0 }
+    }) }).io }).catch((error) => error)
+    await vi.waitFor(() => expect(waits).toBe(true))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    expect(await given).toMatchObject({ code: 'ETIMEDOUT' })
+    open()
+    vi.useRealTimers()
+
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'large', 'g', 'h'].map((name) => small(name, name === 'large' ? MiB : 1000))
+    let [under, most, beside] = [0, 0, 0]
+    await Promise.all(files.map(({ name, content }) => copyFile(join(dir, name), join(dir, `${name}2`), {
+      size: content.length,
+      io: {
+        openFrom: (path) => {
+          if (name === 'large') beside = under
+          most = Math.max(most, ++under)
+          return openTranscript(path)
+        },
+        rename: async (a, b) => { await rename(a, b); under-- },
+      },
+    })))
+    for (const { name, content } of files) expect(arrived(name).equals(content), name).toBe(true)
+    expect(most).toBeLessThanOrEqual(4)
+    expect(beside).toBe(0)
+  })
+
   it('a slow one holds none of the others', async () => {
     const files = ['slow', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((name) => small(name))
     const never = meeting(2)
