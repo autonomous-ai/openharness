@@ -2,8 +2,9 @@
  * The accounts as the tools of the person's agents see them: by their labels, with what is left of each and who runs on it.
  * An answer is built field by field, and has nothing else of an account: no email, organization, plan, folder, id or key.
  *
- * The list is of what is known already: it starts no engine and asks for no usage. The next account is the switch's own
- * choice, which does both.
+ * What was never read, or over a minute ago, is read first, as the apps' list does it, and waited for a little: else there is
+ * nothing to show just after the service started, for a person who never opens the app, and the next account is picked by
+ * readings that nobody took. The next account is the switch's own choice.
  */
 import type { AgentView } from '../core/api.js'
 import { errorKind } from '../lib/log.js'
@@ -27,8 +28,7 @@ export interface LabelledWindow { usedPercent: number; resetsAt: number | null }
 /** The only shape of an account a tool is given. */
 export interface LabelledAccount {
   label: string
-  /** `limited`: at its limit or cooling down, which are one thing here. `unknown`: nobody has asked since the service started,
-   *  or its engine didn't say. */
+  /** `limited`: at its limit or cooling down, which are one thing here. `unknown`: its engine didn't say, or not yet. */
   state: 'ready' | 'limited' | 'signed_out' | 'no_subscription' | 'missing' | 'unknown'
   fiveHour: LabelledWindow | null
   week: LabelledWindow | null
@@ -58,6 +58,9 @@ export interface LabelDeps extends DefaultsDeps {
   reading(engine: AccountEngine, key: string): Promise<readonly UsageWindow[] | null>
   /** Whether an account is being taken off now. */
   leaving(id: string): boolean
+  /** Reads each account that `identity` and `reading` have nothing of, or nothing of the last minute. It waits 5 s at most, and
+   *  never rejects. */
+  renew(): Promise<void>
   /** These two ask the engine, and what they find is in `identity` and `reading` from then on. */
   readNow(account: Account): Promise<Identity>
   read(account: Account): Promise<void>
@@ -94,6 +97,8 @@ export function createLabels(deps: LabelDeps): {
   /** Answers `accounts_list { labels: true, agentId? }` with every account, and with `next` the account an agent of that engine
    *  would be switched to now. Rejects when the accounts or the agents can't be read. */
   answer(payload: Record<string, unknown>): Promise<Record<string, unknown>>
+  /** The accounts there are to go to, each with whose it was when last read. Asks nobody. */
+  candidates(engine: AccountEngine): Promise<Candidate[]>
 } {
   const { store, now, log } = deps
 
@@ -149,6 +154,7 @@ export function createLabels(deps: LabelDeps): {
 
   async function list(agentId: string | undefined): Promise<Record<string, unknown>> {
     await store.look()
+    await deps.renew()
     const on = await agentsOn(await deps.rows())
     return { labels: true, engines: await Promise.all(ENGINES.map(async (engine) => {
       const accounts = store.list(engine), firsts = accounts.filter((account, i) => accounts.findIndex((each) => isSame(each, account)) === i)
@@ -180,6 +186,7 @@ export function createLabels(deps: LabelDeps): {
       return key === null ? { error: 'BUSY' } : { key, model: leaves!.model }
     }
     const afresh = async () => {
+      await deps.renew()
       const left = whose(leaves && await deps.readNow(leaves.account))
       if ('error' in left) return left
       const next = await deps.next(engine, left)
@@ -193,7 +200,6 @@ export function createLabels(deps: LabelDeps): {
     return await Promise.race([afresh(), late]) ?? known()
   }
 
-  /** The accounts there are to go to, each with whose it was when last read. */
   const candidates = (engine: AccountEngine): Promise<Candidate[]> =>
     Promise.all(store.list(engine).filter(({ id }) => !deps.leaving(id)).map(async (account): Promise<Candidate> => {
       const key = lastKey(account)
@@ -225,6 +231,7 @@ export function createLabels(deps: LabelDeps): {
       if (engine === undefined) return list(agentId)
       return isEngine(engine) ? next(engine, agentId) : INVALID
     },
+    candidates,
   }
 }
 

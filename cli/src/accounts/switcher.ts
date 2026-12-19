@@ -219,6 +219,8 @@ export function createSwitcher(deps: SwitchDeps): {
    *  is back. [rows]: the agents there are. One that doesn't run may only not be found yet (`back`). */
   resume(rows: readonly AgentView[]): Promise<void>
   state(agentId: string): AccountState | null
+  /** Who asked for the switch that its `state` is of. */
+  by(agentId: string): SwitchBy | null
 } {
   const { store, door, identities, home, now, log } = deps
   const jobs = new Map<string, Job>()
@@ -966,5 +968,6 @@ export function createSwitcher(deps: SwitchDeps): {
       return true
     },
     state: (agentId) => states.get(agentId)?.state ?? null,
+    by: (agentId) => states.get(agentId)?.by ?? null,
   }
 }
