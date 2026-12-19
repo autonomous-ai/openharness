@@ -657,10 +657,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  were deleted, since it came. */
   const unlistedNeeds = new Set<Set<string>>()
   /** A need of an agent the view does not list yet (#5683): [made] runs once that view is read, by the one read all who ask
-   *  share, unless that takes longer than QUOTA_TURN_MS. Nothing else waits for it. [made] is given the agents whose turn
+   *  share, unless that takes longer than QUOTA_TURN_MS. Read only while its row has somewhere to go, a dial here or
+   *  elsewhere: the first to come reads it (holdLane). Nothing else waits for it. [made] is given the agents whose turn
    *  started, or who were deleted, meanwhile: a stop from before then gets no row, as a row it had would be gone. */
   const onceListed = (made: (over: ReadonlySet<string>) => void): void => {
-    if (!deps.refresh) return
+    if (!deps.refresh || !rowsDial) return
     const [over, since] = [new Set<string>(), monotonic()]
     unlistedNeeds.add(over)
     if (unlistedNeeds.size > FAILED_KEPT) unlistedNeeds.delete(unlistedNeeds.values().next().value!)
@@ -3179,6 +3180,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       rowsDial = on
       needs.attached(on)
       readOutside()
+      if (needRows(true).some(({ kind, agentId }) => kind === 'pane' && listedEngine(agentId) === undefined)) onceListed(needsChanged)
     }
     const last = posting && !away
     posting = away
@@ -4729,7 +4731,12 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     const herdrRead = partEnd('herdr', () => apps.platform === 'win32' || apps.onPath('herdr') !== null ? herdr.start() : herdr.stop())
     // Agents already running are listed now, idle until their next hook event.
     const scanned = partEnd('observed', () => scanOpen(observed))
-    scanning = every(OPEN_SCAN_MS, () => scanOpen(observed))
+    scanning = every(OPEN_SCAN_MS, () => {
+      // An engine that runs again in the shell a stop left (#5545) is told by no card, only by the view, which is read for
+      // the lists of a dial here: its row posted elsewhere would stay (#5683).
+      if (posting && needs.stoppedKeys().length > 0) void refresh()
+      return scanOpen(observed)
+    })
     // With what it waits for already: the lane may have asked herdr a moment before the dial came.
     outsideRead = Promise.all([outsideRead, herdrRead, scanned]).then(() => {})
   }
@@ -5207,7 +5214,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     }
     const question = cableQuestionFor(frame as Parameters<typeof cableQuestionFor>[0])
     // Its row is made at once, and told its agent's name and engine as the view lists it (#5683).
-    if (question && listedEngine(question.agentId) === undefined) onceListed(needsChanged)
+    if (question && !question.agentId.startsWith('cloud_') && listedEngine(question.agentId) === undefined) onceListed(needsChanged)
     // A dialog the engine waits on (#5479): the core says it again as a dial comes and after a repaint's miss, which is the
     // row already held ('same').
     if (question?.dialog) {
