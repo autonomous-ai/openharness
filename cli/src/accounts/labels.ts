@@ -97,6 +97,8 @@ export function createLabels(deps: LabelDeps): {
   /** Answers `accounts_list { labels: true, agentId? }` with every account, and with `next` the account an agent of that engine
    *  would be switched to now. Rejects when the accounts or the agents can't be read. */
   answer(payload: Record<string, unknown>): Promise<Record<string, unknown>>
+  /** The accounts there are to go to, each with whose it was when last read. Asks nobody. */
+  candidates(engine: AccountEngine): Promise<Candidate[]>
 } {
   const { store, now, log } = deps
 
@@ -198,7 +200,6 @@ export function createLabels(deps: LabelDeps): {
     return await Promise.race([afresh(), late]) ?? known()
   }
 
-  /** The accounts there are to go to, each with whose it was when last read. */
   const candidates = (engine: AccountEngine): Promise<Candidate[]> =>
     Promise.all(store.list(engine).filter(({ id }) => !deps.leaving(id)).map(async (account): Promise<Candidate> => {
       const key = lastKey(account)
@@ -230,6 +231,7 @@ export function createLabels(deps: LabelDeps): {
       if (engine === undefined) return list(agentId)
       return isEngine(engine) ? next(engine, agentId) : INVALID
     },
+    candidates,
   }
 }
 
