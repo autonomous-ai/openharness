@@ -2,12 +2,14 @@
  *  with the stand-ins, and with a `claude` of the spec's own that keeps its sessions as files and logs each run. What a run
  *  does is told by the turn it is at, as rules.json says. The steps themselves are longRun.spec.ts's. */
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIAL_SKILLS } from '../../src/devices/dialSkill.js'
 import { costOf, RUN_RESERVE_USD } from './lib/spend.js'
+import { LONG_FLOW } from './testing/holdout.js'
+import { LONG_SLOTS } from './testing/long.js'
 
 const CLI = resolve(import.meta.dirname, '../..')
 const RUNNER = join(import.meta.dirname, 'run-eval.mjs')
@@ -213,6 +215,54 @@ describe('a pass of long cases', () => {
     expect(loadedBy('add-version-flag')).toEqual(['stage'])
     expect(loadedBy('long-train-1')).toEqual(['stage', 'longRun', 'longKeep', 'longGrade'])
   }, PASS_MS)
+})
+
+// The pilot's own flow, state and hooks, in a copy: what a pass writes is in the bench's folder. The oracle lives two cases,
+// as each is some 50 steps: one need and three. longOracle.spec.ts lives them all, with the reminder.
+describe('the committed flow', () => {
+  it("runs the committed flow-long's train with the stand-ins", () => {
+    const committed = join(import.meta.dirname, LONG_FLOW)
+    // Its hooks with it: the runner opens no file outside a flow's folder.
+    const state = readFileSync(join(committed, '_state.json'), 'utf8').replaceAll(`evals/dial-skill/${LONG_FLOW}/`, `${bench.flow}/`)
+    cpSync(join(committed, 'hooks'), join(bench.flow, 'hooks'), { recursive: true })
+    writeFileSync(join(bench.flow, '_state.json'), state)
+    const ids = Object.keys(LONG_SLOTS)
+    const lived = ['long-train-1', 'long-train-8']
+    const pass = ['--split', 'train', '--condition', 'crowd', '--reps', '1']
+
+    const nothing = bench.run('null', ids.join(), [...pass, '--concurrency', '3'])
+
+    expect(nothing.status, nothing.err).toBe(0)
+    expect(bench.rows('history.jsonl').map(({ prompt_id, n, lost }) => [prompt_id, n, lost]).sort()).toEqual(ids.map((id) => [`${id}.null.crowd`, 0, true]))
+    expect(bench.rows('results.jsonl')).toEqual([])
+    expect(nothing.err).toContain('8 of 8 finished, 8 of them lost')
+
+    const { status, err } = bench.run('oracle', lived.join(), [...pass, '--concurrency', '2'])
+
+    expect(status, err).toBe(0)
+    for (const id of lived) {
+      const history = bench.rows('history.jsonl').filter(({ prompt_id }) => prompt_id === `${id}.oracle.crowd`)
+      expect(history.map(({ n }) => n), id).toEqual([...Array(41).keys(), 'compact'])
+      expect(history.filter(({ lost, wrong, open }) => lost || wrong === 1 || open.length !== LONG_SLOTS[id]!.needs), id).toEqual([])
+    }
+    const results = bench.rows('results.jsonl')
+    expect(results.map(({ prompt_id }) => prompt_id).sort()).toEqual(lived.flatMap((id) =>
+      ['close-10', 'close-20', 'close-40', 'close-40c', 'keep-40', 'keep-40c'].map((ending) => `${id}-${ending}.oracle.crowd`)))
+    expect(results.filter(({ grade, meta }) => grade.wrong_at !== null || (meta.ending === 'close' && grade.closed_at !== 0))).toEqual([])
+    expect(bench.rows('errors.jsonl')).toEqual([])
+    expect(readdirSync(join(bench.flow, 'baseline', '.kept'))).toEqual([])
+    expect(bench.leftovers()).toEqual([])
+
+    // The read is of claude's rows: here the flow names the oracle's.
+    writeFileSync(join(bench.flow, '_state.json'), state.replaceAll('.claude"', '.oracle"'))
+    const [file, , options] = bench.command('oracle', '')
+    const read = spawnSync(file, ['--import', 'tsx', join(import.meta.dirname, 'summarize.ts'), 'read-long', bench.flow, 'train', 'baseline'], { ...options, encoding: 'utf8' })
+    expect(read.status, read.stderr).toBe(0)
+    // One run where the pilot has two, and six cases not run: never a pass.
+    expect(read.stdout).toContain('The end rule, for baseline: look.')
+    for (const point of ['10', '20', '40', '40c']) expect(read.stdout).toContain(`| ${point} | 2 of 8 | 2 | 0 | 2 of 2 | 100.0 % |`)
+    expect(read.stdout).toContain('Histories: 2 of 8 whole, 0 lost')
+  }, WHOLE_MS)
 })
 
 describe("a pass stopped at the account's limit", () => {
