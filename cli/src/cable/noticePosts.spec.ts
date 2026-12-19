@@ -365,11 +365,13 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     const w = wire(hosts)
     const refused: RowKind[] = []
     const counted: Array<[readonly RowKind[], boolean]> = []
+    const offline = new Set<string>()
     const out = new RowsOut({
       ...w.deps,
       agent: ({ agentId }) => ({ id: agentId, name: 'api', engine: 'claude', pane: true }),
       refused: (kind) => refused.push(kind),
       rowsPosted: (kinds, taken) => { counted.push([kinds, taken]) },
+      offline: (machineId) => offline.has(machineId),
     })
     /** The rows as they are from now, told to the hosts. */
     const rows = (...now: NeedRow[]) => out.changed(now)
@@ -395,7 +397,7 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       return mine.map(({ type, payload }) => type === 'notice_close' ? { close: payload.ids } : payload)
     }
     const seen = new Set<Ask>()
-    return { ...w, out, refused, counted, rows, answer, settled, sent }
+    return { ...w, out, refused, counted, offline, rows, answer, settled, sent }
   }
 
   it('posts every row as a host comes, then only what changed, and closes what went', async () => {
@@ -740,6 +742,152 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
     void t.rows(need(S1, 1, START, { where: 'Moved' }), need(S2, 2, START))
     await t.answer(A.machineId)
     expect(t.sent()).toEqual([rowsPost([{ ...rowCard(S1, false), where: 'Moved' }, rowCard(S2, true)])])
+  })
+
+  describe('what a host is owed goes again by itself (the leader, 2026-12-19)', () => {
+    const LOST = new Error('notice_post timed out')
+    /** Advances [ms], and what went to A then. */
+    const after = async (t: ReturnType<typeof rowsOut>, ms: number) => {
+      await vi.advanceTimersByTimeAsync(ms)
+      return t.sent()
+    }
+
+    it('after a second, then each time twice as long, a minute at most, as one post, until it is paid', async () => {
+      const t = rowsOut()
+      await t.settled()
+      void t.rows(need(S1, 1, START))
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      await t.answer(A.machineId, { taken: [], limited: [S1], dial: true })
+      await t.answer(A.machineId, { taken: [], limited: [S1, S2], dial: true })
+      t.sent()
+      const owed = rowsPost([rowCard(S1, true), rowCard(S2, true)])
+      for (const s of [1, 2, 4, 8, 16, 32, 60, 60]) {
+        expect(await after(t, s * 1_000 - 1)).toEqual([])
+        expect(await after(t, 1)).toEqual([owed])
+        await t.answer(A.machineId, { taken: [], limited: [S1, S2], dial: true })
+      }
+      await after(t, 60_000)
+      await t.answer(A.machineId)
+      expect(await after(t, 3_600_000)).toEqual([])
+      // Paid, the next that is owed goes after a second again.
+      void t.rows(need(S1, 1, START), need(S2, 2, START), need(S3, 3, START))
+      await t.answer(A.machineId, { taken: [], limited: [S3], dial: true })
+      t.sent()
+      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S3, true)])])
+    })
+
+    it('every row as all, after a post or a close whose answer never came', async () => {
+      const t = rowsOut()
+      await t.settled(need(S1, 1, START))
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      await t.answer(A.machineId, LOST)
+      t.sent()
+      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S1, false), rowCard(S2, true)], true)])
+      await t.answer(A.machineId)
+      void t.rows(need(S2, 2, START))
+      await t.answer(A.machineId, LOST)
+      t.sent()
+      expect(await after(t, 1_000)).toEqual([rowsPost([rowCard(S2, false)], true)])
+      await t.answer(A.machineId)
+      expect(await after(t, 3_600_000)).toEqual([])
+    })
+
+    it('not a row whose need ended first, nor a close of one never taken', async () => {
+      const t = rowsOut()
+      await t.settled()
+      void t.rows(need(S1, 1, START))
+      await t.answer(A.machineId, { taken: [], limited: [S1], dial: true })
+      t.sent()
+      void t.rows()
+      expect(await after(t, 3_600_000)).toEqual([])
+    })
+
+    it('a change goes at once with what is owed, and starts no second timer', async () => {
+      const t = rowsOut()
+      await t.settled()
+      void t.rows(need(S1, 1, START))
+      await t.answer(A.machineId, { taken: [], limited: [S1], dial: true })
+      t.sent()
+      expect(await after(t, 500)).toEqual([])
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), rowCard(S2, true)])])
+      await t.answer(A.machineId, { taken: [], limited: [S1, S2], dial: true })
+      expect(await after(t, 999)).toEqual([])
+      expect(await after(t, 1)).toHaveLength(1)
+    })
+
+    it.each<[string, Error | Record<string, unknown>]>([
+      ...['BAD_REQUEST', 'NOT_ALLOWED', 'NOT_READY', 'NOT_LINKED', 'UNSUPPORTED'].map((code): [string, Error] => [`says ${code}`, new Error(code)]),
+      ['has no dial', { taken: [], limited: [], dial: false }],
+    ])('never to a host that refused, but with the next change: one that %s', async (_, reply) => {
+      const t = rowsOut()
+      void t.rows(need(S1, 1, START))
+      await t.answer(A.machineId, reply)
+      t.sent()
+      expect(await after(t, 3_600_000)).toEqual([])
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), rowCard(S2, true)], true)])
+    })
+
+    it('never while the link to the host is down: once as it is back, and by the timer again from there', async () => {
+      const t = rowsOut([A, C])
+      await t.settled()
+      void t.rows(need(S1, 1, START))
+      await t.answer(C.machineId)
+      // Down before the post fails, or after, its timer running.
+      for (const first of [true, false]) {
+        if (first) t.out.link(A.machineId, false)
+        await t.answer(A.machineId, LOST)
+        t.out.link(A.machineId, false)
+        t.sent()
+        expect(await after(t, 3_600_000)).toEqual([])
+        t.out.link(A.machineId, true)
+        expect(t.sent()).toEqual([rowsPost([rowCard(S1, true)], true)])
+        // Each answer of it says it is up.
+        t.out.link(A.machineId, true)
+      }
+      await t.answer(A.machineId, LOST)
+      t.sent()
+      expect(await after(t, 1_000)).toHaveLength(1)
+      t.out.link(A.machineId, true)
+      await t.answer(A.machineId)
+      for (const up of [false, true]) t.out.link(A.machineId, up)
+      t.out.link('machine-gone', false)
+      expect(await after(t, 3_600_000)).toEqual([])
+      expect(t.asks.filter(({ machineId }) => machineId === C.machineId)).toHaveLength(1)
+    })
+
+    // The lane tells only of a machine it had a session with.
+    it('never while the live list says the host is offline, until its link is back', async () => {
+      const t = rowsOut()
+      await t.settled()
+      void t.rows(need(S1, 1, START))
+      await t.answer(A.machineId, LOST)
+      t.sent()
+      // Its timer runs, then finds it so.
+      t.offline.add(A.machineId)
+      expect(await after(t, 3_600_000)).toEqual([])
+      // A change is told it all the same: the list may be behind.
+      void t.rows(need(S1, 1, START), need(S2, 2, START))
+      expect(t.sent()).toHaveLength(1)
+      await t.answer(A.machineId, LOST)
+      expect(await after(t, 3_600_000)).toEqual([])
+      t.offline.clear()
+      t.out.link(A.machineId, true)
+      expect(t.sent()).toEqual([rowsPost([rowCard(S1, true), rowCard(S2, true)], true)])
+    })
+
+    it('never to a host that left, with no timer kept', async () => {
+      const t = rowsOut()
+      await t.settled()
+      void t.rows(need(S1, 1, START))
+      await t.answer(A.machineId, LOST)
+      t.sent()
+      t.state.hosts = []
+      void t.rows(need(S1, 1, START))
+      expect(vi.getTimerCount()).toBe(0)
+      expect(await after(t, 3_600_000)).toEqual([])
+    })
   })
 
   it('logs each outcome once a kind, an empty post of every row as all, with no id, text or name', async () => {

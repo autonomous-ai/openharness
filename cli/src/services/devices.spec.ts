@@ -35588,59 +35588,100 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     })
   })
 
-  it('a row past the host\'s burst goes with the next post, and rings once', async () => {
-    const p = await pair()
-    for (const n of [1, 2, 3, 4, 5, 6]) {
-      stopTurn(p.b, n)
-      await vi.advanceTimersByTimeAsync(0)
+  // The burst is five (remoteNotices.ts): the other two go again by themselves (the leader, 2026-12-19).
+  it('seven agents stopped at once by the account\'s usage limit are seven rows, each rung once, as if they ran on A', async () => {
+    const run = async (which: 'a' | 'b') => {
+      const p = await pair()
+      const on = p[which]
+      for (const n of [1, 2, 3, 4, 5, 6, 7]) {
+        on.listener.quota({ engine: n === 7 ? 'codex' : 'claude', sessionId: `s-${on.machineId}-${n}`, kind: 'weekly' })
+        await vi.advanceTimersByTimeAsync(50)
+      }
+      await vi.advanceTimersByTimeAsync(10_000)
+      const seen = [p.pro, p.round].map((dial) => rowsOn(dial).map(({ id, kind, text }) => [kind, text, ringsOn(dial, id)]))
+      await p.stop()
+      return seen
     }
-    expect(rowPosts(p.b).map((rows) => rows.length)).toEqual([1, 1, 1, 1, 1, 1])
-    expect(said(p.b, '[device] row · post · stopped').at(-1)).toBe('[device] row · post · stopped · limited')
-    await settle()
-    expect(rowsOn(p.pro)).toHaveLength(5)
-    closePlace(p.b)
-    await settle()
-    expect(rowPosts(p.b).at(-1)).toEqual([expect.objectContaining({ id: rowPosts(p.b)[5][0].id, sound: true })])
-    expect(rowsOn(p.pro)).toHaveLength(5)
-    expect(ringsOn(p.pro)).toBe(6)
+    const local = await run('a')
+    expect(local.map((rows) => [rows.length, ...rows.map(([, , rings]) => rings)])).toEqual([[7, 1, 1, 1, 1, 1, 1, 1], [7, 1, 1, 1, 1, 1, 1, 1]])
+    expect(await run('b')).toEqual(local)
   })
 
-  // The host took it, and its answer never came: this computer knows no taker of it.
-  it('a row whose post was answered too late to hear is closed on the host as it goes here, and posted again only with the next change', async () => {
-    const p = await pair()
-    p.b.way = async (ask, go) => {
-      const answer = await go()
-      return (ask.payload.rows as Card[] | undefined)?.length ? { ok: false, error: 'notice_post timed out' } : answer
-    }
-    stopTurn(p.b)
-    await settle()
-    expect(said(p.b, '[device] row · post · stopped')).toEqual(['[device] row · post · stopped · error'])
-    expect(rowsOn(p.pro)).toHaveLength(1)
-    // Looks with no change of its rows: an agent's card, and a minute of the rest.
-    expect(await p.b.listener.notice({ text: 'Waiting · Deploy?', engine: 'claude', sessionId: 's-machine-b-2' })).toMatchObject({ result: 'shown' })
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(rowPosts(p.b)).toHaveLength(1)
-    closePlace(p.b)
-    await settle()
-    // All its computer knows is that the host may hold it: every row is named, and that one is not.
-    expect(posts(p.b).at(-1)).toMatchObject({ rows: [], all: true })
-    for (const dial of [p.pro, p.round]) expect(rowsOn(dial).filter(({ kind }) => kind === 'pane')).toEqual([])
-  })
+  describe('what never came goes again by itself', () => {
+    it('a row whose post was lost, which rings once, its answers lost too', async () => {
+      const p = await pair()
+      p.b.way = async () => LOST
+      stopTurn(p.b)
+      await vi.advanceTimersByTimeAsync(500)
+      expect(rowsOn(p.pro)).toEqual([])
+      p.b.way = async (_ask, go) => { await go(); return LOST }
+      await vi.advanceTimersByTimeAsync(10_000)
+      p.b.way = (_ask, go) => go()
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 1])
+      // Paid, it goes no more.
+      expect(rowPosts(p.b).length).toBeLessThan(8)
+    })
 
-  it('a row whose post was lost before the host goes with the next post, and rings once', async () => {
-    const p = await pair()
-    p.b.way = async () => ({ ok: false, error: 'E2EE_SESSION_GONE' })
-    stopTurn(p.b)
-    await settle()
-    expect(rowsOn(p.pro)).toEqual([])
-    p.b.way = async (_ask, go) => go()
-    stopTurn(p.b, 2)
-    await settle()
-    expect(rowPosts(p.b).map((rows) => rows.map(({ sound }) => sound))).toEqual([[true], [true, true]])
-    for (const dial of [p.pro, p.round]) {
-      expect(rowsOn(dial)).toHaveLength(2)
-      expect(ringsOn(dial)).toBe(2)
-    }
+    // The host may hold it, the answer to its post lost.
+    it.each([['the host took', false], ['no answer says the host took', true]])('the close of a row %s', async (_, unsure) => {
+      const p = await pair()
+      if (unsure) p.b.way = async (_ask, go) => { await go(); return LOST }
+      stopTurn(p.b)
+      await vi.advanceTimersByTimeAsync(500)
+      p.b.way = async () => LOST
+      closePlace(p.b)
+      await settle()
+      expect(rowsOn(p.pro)).toHaveLength(1)
+      p.b.way = (_ask, go) => go()
+      await vi.advanceTimersByTimeAsync(10_000)
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+    })
+
+    it('the post of every row of a computer started again', async () => {
+      const p = await pair()
+      stopTurn(p.b)
+      await settle()
+      await p.b.started.port.stop()
+      p.b.way = async () => LOST
+      await p.boot(p.b)
+      await settle()
+      expect(rowsOn(p.pro)).toHaveLength(1)
+      p.b.way = (_ask, go) => go()
+      await vi.advanceTimersByTimeAsync(10_000)
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+    })
+
+    // As the lane tells it, or the live list.
+    it.each<[string, (tell: (event: LaneEvent) => void, p: Pair) => void, (tell: (event: LaneEvent) => void, p: Pair) => void]>([
+      ['the lane hears it again', (tell) => tell({ kind: 'gone', machineId: A }), (tell) => tell({ kind: 'alive', machineId: A })],
+      ['the lane\'s socket is open again', (tell) => tell({ kind: 'gone', machineId: A }), (tell) => tell({ kind: 'open' })],
+      ['the list shows it online', (_, p) => p.b.fleet.deps.machines.applyLive([{ machineId: A, online: false }]),
+        (_, p) => p.b.fleet.deps.machines.applyLive([{ machineId: A, online: true }])],
+    ])('once as the link to A is back, and not while it is down: %s', async (_, down, up) => {
+      const p = await pair()
+      const [[, [onLane]]] = p.b.fleet.calls.filter(([name]) => name === 'onLane') as Array<[string, [(event: LaneEvent) => void]]>
+      p.b.way = async () => LOST
+      down(onLane, p)
+      stopTurn(p.b)
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(rowPosts(p.b)).toHaveLength(1)
+      p.b.way = (_ask, go) => go()
+      up(onLane, p)
+      await settle()
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([STOPPED_LINE, 1])
+      const sent = p.b.asked.length
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(p.b.asked).toHaveLength(sent)
+    })
+
+    it('never to a host that refused it', async () => {
+      const p = await pair()
+      p.b.way = async () => ({ ok: false, error: 'BAD_REQUEST' })
+      stopTurn(p.b)
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(rowPosts(p.b)).toHaveLength(1)
+    })
   })
 
   // What crossed on the way, or never came, leaves no row missing or wrong at the host (the review, 2026-12-19).
