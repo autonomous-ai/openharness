@@ -135,6 +135,12 @@ class _Window {
     },
   });
 
+  Future<void> turnStarted() => app.handleEventForTest('m', {
+    'type': 'turn_started',
+    'agentId': 'a1',
+    'payload': const <String, dynamic>{},
+  });
+
   static final _row = find.byKey(const ValueKey('notification:m/a1'));
 
   /// Opens Needs you.
@@ -318,6 +324,50 @@ void main() {
       expect(w.inbox, isEmpty);
       expect(w.alerts, 1);
     });
+  });
+
+  group('a question of the agent\'s own, at a limit with no answer yet', () {
+    for (final (what, goesOn) in [
+      for (final why in ['went_back', 'unsure', 'draft'])
+        (
+          'while a switch that was not made is said ($why)',
+          (_Window w) async {
+            await w.account({..._choice, 'show': 'moving'});
+            await w.account({..._choice, 'show': 'refused', 'why': why});
+          },
+        ),
+      (
+        'once the agent has gone on by hand',
+        (_Window w) async {
+          await w.turnStarted();
+          await w.account({..._choice, 'commands': 1});
+        },
+      ),
+    ]) {
+      test('$what: each alerts, and stays until it is answered', () async {
+        for (final isRead in [false, true]) {
+          final w = _Window();
+          await w.account(_choice);
+          await goesOn(w);
+          if (isRead) w.app.readAgentNotification('m', 'a1');
+          await w.question('may it edit');
+          expect(w.inbox, _entry);
+          expect(w.alerts, 2);
+          await w.closed('may it edit');
+          expect(w.inbox, isRead ? isEmpty : _entry);
+          await w.question('may it run');
+          expect(w.inbox, _entry);
+          expect(w.alerts, 3);
+          // The limit is answered: that says nothing of this.
+          await w.account(null);
+          expect(w.inbox, _entry);
+          expect(w.app.agentUnread.count, 1);
+          await w.closed('may it run');
+          expect(w.inbox, isEmpty);
+          expect(w.app.agentUnread.count, 0);
+        }
+      });
+    }
   });
 
   group('its entry says the limit first, then where', () {
