@@ -14,6 +14,7 @@ import { lstartMs } from '../../lstart.js'
 import { startMarkerMs } from '../../processProof.js'
 import { processRows } from '../../processTable.js'
 import { tmuxFeatures } from '../../tmuxVersion.js'
+import { type AgentCommandOwnershipSnapshot, agentCommandOwnershipSnapshot, agentCommandOwnershipSnapshotAsync } from '../../engineBin.js'
 import { WINDOWS_FILES_MAX_PIDS, windowsOpenFiles, type WindowsFilesRead, type WindowsOpenFiles } from '../../windows/openFiles.js'
 import { windowsStartTime } from '../../windows/treeKill.js'
 import { type ProcessView, type RunningProcess, type ScanContext, UNSETTLED } from './types.js'
@@ -410,6 +411,21 @@ export function processView(
     cwds: cwds ?? ((pids) => processCwds(pids, exec, platform, readlink, read)),
     alive,
   }
+}
+
+const ownerships = new WeakMap<ProcessView, Promise<AgentCommandOwnershipSnapshot>>()
+
+/**
+ * Which files each engine's commands are, for one look: every engine's reader of [view] shares one read. It walks PATH,
+ * and each reader walked it again, in line: five to nine walks a look, which held a Windows daemon's loop for 0.2 to
+ * 0.3 s once a minute (2026-12-19, #5683). The shared read is off the loop; only when it fails is PATH walked in line.
+ */
+export function ownershipOf(view: ProcessView): Promise<AgentCommandOwnershipSnapshot> {
+  const known = ownerships.get(view)
+  if (known) return known
+  const read = agentCommandOwnershipSnapshotAsync().catch(() => agentCommandOwnershipSnapshot())
+  ownerships.set(view, read)
+  return read
 }
 
 /** Each of [pids]' terminal, or null for a process with none (an app, a server). Windows has no tty column, and

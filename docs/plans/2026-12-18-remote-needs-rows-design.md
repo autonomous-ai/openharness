@@ -111,7 +111,13 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    the closes of those rows are answered, 30 s at most (15 s, and 15 s more for a new session's hello). The PR measures B's
    idle cost (CPU and memory of the devices process) with and without a lane, and the open scan's and herdr's watch's
    cost apart. If herdr's watch costs more than the scan, the leader is told with the numbers before anything
-   changes. Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.
+   changes. The bar is 0.25 % of a core at idle (PO, 2026-12-19), and no look holds the loop, which on Windows is the
+   core's. So a look reads this computer once:
+   - on macOS one `ps` lists every process with its terminal and whole path (`lib/macProcessRows.ts`), where a look ran
+     two, and one more for each terminal it asked (`cable/hosts/scanView.ts`, `dialogLook.ts`);
+   - `lsof` runs only while a process names the engine whose files it lists;
+   - every engine's reader shares one read of PATH, off the loop (`ownershipOf`, `externals/support.ts`).
+   Outside waits (`w`) are unaffected: they come from hooks alone, here and on B.
 3. **Posting.** At each change of its rows (`needsChanged`), B posts each dial host its own rows which that host has
    not taken as they are: not a `notify` card, which already crosses, and not another computer's row. A row changes
    when its line, buttons or options change under the same id: a wait's new prompt, a queued question taking the open
@@ -185,7 +191,8 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
 ### On A (the dial host)
 
 1. **Showing.** `RemoteNotices` keeps B's rows beside its cards, under limits of their own: 40 rows per sending machine
-   and a burst of 5 posts refilled 1 a second. A burst of rows never makes a `notify` card `limited` (builder's
+   and a burst of 5 posts refilled 1 a second; posts that say they are restored have a burst of 40 of their own, and a
+   sync's answer, which A asked for, none. A burst of rows never makes a `notify` card `limited` (builder's
    call). Each is
    rung once by its id until B closes it, when `sound` is set, and never when restored. A menu and the quota row it
    stands for are one ring. `Needs` draws each as the row kind B named, with
@@ -211,7 +218,9 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    - a tap toasts `On <computer>`.
 4. **Losses.** B lost for a minute closes its rows, as its cards close today (`REMOTE_LOSS_MS`). B back brings them
    again by the sync, restored, also when the list never said it came online. The fleet says a question's close once: one
-   with no row here as B is lost, or as a dial comes to A, is forgotten, so it holds back no card of its agent.
+   with no row here as B is lost, or as a dial comes to A, is forgotten, so it holds back no card of its agent. A
+   computer that left the account has its cards and rows closed at once, as A reads the list without it: its own closes
+   are refused from then on.
 
 ### Measures and logs
 
