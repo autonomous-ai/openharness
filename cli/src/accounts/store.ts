@@ -106,11 +106,6 @@ export interface AccountStore {
   held(now: number): Cooldown[]
   /** The ones that changed anything. */
   cool(entries: readonly Cooldown[], now: number): Promise<Cooldown[]>
-  /** A reading taken [at] shows room: the cooldown with its `ended`, for the other computers. Null when none is older.
-   *  [model]: whose week it is, for `model`. One model's room ends no other's. */
-  endCooldown(
-    engine: AccountEngine, key: string, window: LimitWindow, model: string | undefined, at: number,
-  ): Promise<Cooldown | null>
   /** When the person last picked for that agent: the account in use here, or one for it alone. 0: never. */
   pickedAt(engine: AccountEngine, agentId: string): number
   pickFor(agentId: string, at: number): Promise<void>
@@ -358,13 +353,6 @@ export function createAccountStore(dataDir: string, deps: StoreDeps): AccountSto
       }
       draft.cooldowns = lastEnding(after)
       return draft.cooldowns.filter((each) => !before.some((one) => isDeepStrictEqual(one, each)))
-    }),
-    endCooldown: (engine, key, window, model, at) => change(state, (draft) => {
-      const cooling = draft.cooldowns.find((each) => isSameLimit(each, { engine, key, window, model })
-        && each.until > deps.now() && each.ended === undefined && each.hitAt <= at)
-      if (!cooling) return null
-      cooling.ended = at
-      return cooling
     }),
     pickedAt: (engine, agentId) =>
       Math.max(accounts.kept().picked[engine] ?? 0, state.kept().picks.find((each) => each.agentId === agentId)?.at ?? 0),
