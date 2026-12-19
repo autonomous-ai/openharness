@@ -573,6 +573,7 @@ void main() {
     for (final (code, line) in const [
       ('NOT_FOUND', "That isn't a folder."),
       ('INVALID_PATH', "Harness can't use that folder."),
+      ('NOT_ANSWERING', "Couldn't reach that folder. Try again."),
       ('TOO_MANY', 'Claude Code has 32 accounts already.'),
       ('FAILED', "Couldn't add the account. Try again."),
     ]) {
@@ -753,6 +754,43 @@ void main() {
       await desk.tap(find.text('Close'));
       expect(desk.row('work'), findsNothing);
       expect(service.cancels, 0);
+    });
+
+    both("whose folder or shell can't be read says so, and is tried again", (
+      tester,
+      here,
+    ) async {
+      final service = _Service();
+      final desk = _Desk(tester, service, here: here);
+      await desk.show();
+      for (final (code, line) in [
+        ('NOT_ANSWERING', "Couldn't reach Work's folder. Try again."),
+        (
+          'SHELL_NOT_READ',
+          here
+              ? "Couldn't read your shell's setup. Try again."
+              : "Couldn't read your shell's setup on $_computer. Try again.",
+        ),
+      ]) {
+        service.signIn = (_) => {
+          'error': code,
+          'detail': 'What the computer itself calls it.',
+        };
+        await desk.choose('work', 'Work', 'Sign in again');
+        expect(find.text(line), findsOneWidget);
+        service.signIn = (_) => _starting;
+        await desk.tap(find.text('Try again'));
+        expect(find.text(line), findsNothing);
+        expect(find.text('Opening the sign-in page…'), findsOneWidget);
+        await desk.tap(find.text('Cancel'));
+      }
+      // One just added has no name yet.
+      service.signIn = (_) => const {'error': 'NOT_ANSWERING'};
+      await desk.add('Sign in');
+      expect(
+        find.text("Couldn't reach that folder. Try again."),
+        findsOneWidget,
+      );
     });
 
     both('to an account of another computer adds it here once', (

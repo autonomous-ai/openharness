@@ -287,6 +287,10 @@ void main() {
 
       expect(await line('NOT_FOUND'), "That isn't a folder.");
       expect(await line('INVALID_PATH'), "Harness can't use that folder.");
+      expect(
+        await line('NOT_ANSWERING'),
+        "Couldn't reach that folder. Try again.",
+      );
       expect(await line('TOO_MANY'), 'Claude Code has 32 accounts already.');
       expect(
         await line('TOO_MANY', engine: AccountEngine.codex),
