@@ -98,6 +98,23 @@ describe('what the elevated removal deletes of the Team account\'s', () => {
     expect(text.indexOf('try { Load-Helper }')).toBeLessThan(text.indexOf('# 1. The team daemon'))
   })
 
+  it('compiles its helper in a folder of its own, SYSTEM\'s and Administrators\'', () => {
+    // Add-Type writes the source and the compiled helper to the temporary folder, then loads it.
+    const text = script()
+    const made = text.indexOf("$build = Join-Path $env:SystemRoot ('Temp\\harness-team-build-' + [guid]::NewGuid().ToString('N'))")
+    expect(made).toBeGreaterThan(-1)
+    expect(text).toContain('Set-Folder $build "O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"')
+    expect(text).toContain('$tempWas = $env:TEMP, $env:TMP; $env:TEMP = $build; $env:TMP = $build')
+    expect(made).toBeLessThan(text.indexOf('try { Load-Helper }'))
+    expect(text).toContain('finally { $env:TEMP, $env:TMP = $tempWas; Remove-Tree $build }')
+  })
+
+  it('uses no TEMP, profile or app data folder', () => {
+    // But what the two TEMP lines keep and put back for the rest of the run.
+    const text = script().replace('$tempWas = $env:TEMP, $env:TMP; $env:TEMP = $build; $env:TMP = $build', '').replace('$env:TEMP, $env:TMP = $tempWas', '')
+    expect(text).not.toMatch(/\$env:(TEMP|TMP)\b|GetTempPath|\$env:(USERPROFILE|LOCALAPPDATA|APPDATA)\b/)
+  })
+
   it('never walks them by path', () => {
     const text = script()
     for (const path of ['$TEAM_HOME', '$STATUS_DIR', '$relay.FullName']) {
@@ -201,6 +218,6 @@ describe('the Windows remove script\'s values', () => {
   })
 
   it('stops with exit 1, not 9, when its safe delete cannot be compiled: nothing kept the account', () => {
-    expect(buildWindowsRemoveScript(removeInput())).toMatch(/try \{ Load-Helper \} catch \{ die "[^"]*nothing was removed" 1 \}/)
+    expect(buildWindowsRemoveScript(removeInput())).toMatch(/try \{ Load-Helper \} catch \{ die "[^"]*nothing was removed" 1 \} finally/)
   })
 })
