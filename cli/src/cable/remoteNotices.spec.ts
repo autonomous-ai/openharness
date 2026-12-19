@@ -655,6 +655,24 @@ describe('RemoteNotices rows', () => {
     expect(rowAgentOf(M1, 'w00000002')).not.toBe(outside)
   })
 
+  it('hangs a question\'s row that came before its agent was placed on that agent once the fleet asks it, and no other row', () => {
+    const { remote, rowChanges, rowAgentOf } = desk(counter(), {})
+    const question = rowCard('q00000001', { kind: 'question' })
+    remote.post(M1, rowPost(M1, [question, rowCard('s00000001'), rowCard('q00000002', { kind: 'menu', act: 'm', opts: OPTS, pick: true })]))
+    const minted = rowAgentOf(M1, 'q00000001')!
+    expect(minted).toMatch(/^n/)
+    const told = rowChanges.length
+    for (const [machineId, id, agentId] of [[M2, 'q00000001', PANE.id], [M1, 'q00000003', PANE.id], [M1, 'q00000001', OUTSIDE.id],
+      [M1, 'q00000002', PANE.id], [M1, 's00000001', PANE.id]]) expect(remote.questionPlaced(machineId, id, agentId)).toBe(false)
+    expect(remote.questionPlaced(M1, 'q00000001', PANE.id)).toBe(true)
+    expect(['q00000001', 's00000001', 'q00000002'].map((id) => rowAgentOf(M1, id))).toEqual([PANE.id, minted, minted])
+    // It stays there, posted again, and is not moved twice.
+    remote.post(M1, rowPost(M1, [question]))
+    expect(rowAgentOf(M1, 'q00000001')).toBe(PANE.id)
+    expect(remote.questionPlaced(M1, 'q00000001', PANE.id)).toBe(false)
+    expect(rowChanges).toHaveLength(told + 1)
+  })
+
   it('mints row ids no card has, and card row ids no row has', () => {
     // Every other draw is the same, so each new id draws one taken already.
     const fresh = counter(0xb0000000)

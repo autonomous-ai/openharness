@@ -34640,6 +34640,32 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       expect(await countsOf(p.a, 'dial_needs_ignored_')).toEqual({ dial_needs_ignored_pane: 1 })
     })
 
+    // The fleet knows where an agent is by its list or its first card (services/fleet.ts), and the row may come before both.
+    it('come before A\'s fleet placed its agent, its row is one need with its frame: read by it, and its ✕ the person\'s', async () => {
+      const p = await pair()
+      const placed = new Set<string>()
+      p.a.fleet.answers.machineOf = ((agentId: string) => agentId.startsWith('a') ? A : placed.has(agentId) ? B : '') as never
+      p.b.crossing = (go) => { setTimeout(() => { placed.add(agentOf(p.b, 1)); go() }, 1_500) }
+      await past5s()
+      asks(p.b)
+      await settle()
+      const { id, agentId } = onlyRow(p.pro)
+      expect(agentId).toMatch(/^n/)
+      await settle()
+      for (const dial of [p.pro, p.round]) {
+        expect([onlyRow(dial), ringsOn(dial, id), frames(dial).length]).toEqual([row({ id, agentId: agentOf(p.b, 1) }), 1, 1])
+      }
+      // The round dial opens a pane's row by its agent's open question (cableSession.ts question.read).
+      p.round.say({ t: 'question.read', agentId: onlyRow(p.round).agentId, requestId: 'read-1' })
+      await settle()
+      expect(p.round.heard.filter(({ t }) => t === 'question.state')).toEqual([expect.objectContaining({ ok: true, id: 'r_1' })])
+      p.pro.say({ t: 'needs.ignore', id })
+      await settle()
+      closesIt(p.b)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(await countsOf(p.a, 'dial_ring_')).toEqual(WAIT)
+    })
+
     it('answered on A\'s dial through its frame, it goes from every dial with its close, as the person\'s', async () => {
       const p = await pair()
       const told: unknown[][] = []
