@@ -341,7 +341,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   }
 
   /** The account that agent is on, for an app that marks it: as light as [newAgents]. Null: none of those listed, as for an
-   *  engine that has none. On a local, shared or API model it is still the agent's own. */
+   *  engine that has none. Not known yet: a new agent's row has neither a folder nor a conversation, also where it was
+   *  started by hand in an added account. On a local, shared or API model it is still the agent's own. */
   async function accountOn(agentId: unknown): Promise<Record<string, unknown>> {
     if (!isText(agentId)) return INVALID
     const row = eachOnce(await rows()).find((each) => each.agentId === agentId)
@@ -349,6 +350,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     const { engine } = row
     if (!isEngine(engine)) return { agentId, account: null }
     await store.look()
+    if (((engine === 'codex' ? row.codexHome : row.claudeHome) ?? null) === null && !row.transcriptPath) return { error: 'NOT_KNOWN_YET' }
     try {
       return { agentId, account: (await accountOf(row, store.list(engine), { home, env }))?.id ?? null }
     } catch (error) {
