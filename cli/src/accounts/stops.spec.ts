@@ -407,10 +407,10 @@ describe('a file\'s last lines', () => {
   it('a cut first line, a broken one and one that is no record are skipped', () => {
     const broken = ['t":"cut"}', '{"type":"assis', '', 'null', '7', '[]', '{}']
     for (const [engine, lines] of [['claude', CLAUDE], ['codex', CODEX]] as const) {
-      expect(stopIn(engine, 'agent-1', [...broken, ...lines, ...broken])).toEqual(stopIn(engine, 'agent-1', lines))
+      expect(stopIn(engine, 'agent-1', [...broken, ...lines, ...broken], null)).toEqual(stopIn(engine, 'agent-1', lines, null))
       expect(askedSince(engine, broken, 0)).toBe(false)
-      expect(stopIn(engine, 'agent-1', broken)).toBeNull()
-      expect(stopIn(engine, 'agent-1', [])).toBeNull()
+      expect(stopIn(engine, 'agent-1', broken, null)).toBeNull()
+      expect(stopIn(engine, 'agent-1', [], null)).toBeNull()
     }
   })
 
@@ -423,7 +423,7 @@ describe('a file\'s last lines', () => {
     const id = claude(CLAUDE)!.stop!.id
     expect(claude([...CLAUDE, '{"type":"cost-state"}'])!.stop!.id).toBe(id)
     expect(id).not.toContain('agent-1')
-    expect(stopIn('claude', 'agent-2', CLAUDE)!.stop!.id).not.toBe(id)
+    expect(stopIn('claude', 'agent-2', CLAUDE, null)!.stop!.id).not.toBe(id)
     expect(claude(edited(CLAUDE, refusal, (row) => { row.timestamp = iso(CLAUDE_AT + 1) }))!.stop!.id).not.toBe(id)
   })
 })

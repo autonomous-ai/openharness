@@ -153,11 +153,11 @@ export function createStopWatch({ onStop, log: write }: {
     if (starts || Number(there.size) !== transcript.size) {
       let read = await answeredAt(path, () => tail(path, transcript.next))
       // What the turn wrote before its stop names its model and, for Codex, its window.
-      if (read.start > 0 && stopIn(engine, agentId, read.lines)) read = await answeredAt(path, () => tail(path, 0))
+      if (read.start > 0 && stopIn(engine, agentId, read.lines, agent.row.model)) read = await answeredAt(path, () => tail(path, 0))
       if (agent.transcript !== transcript) return
       transcript.size = read.size
       transcript.next = read.next
-      const found = stopIn(engine, agentId, read.lines)
+      const found = stopIn(engine, agentId, read.lines, agent.row.model)
       if (found) tell(agent, transcript, found)
     }
     if (!transcript.watcher) return later(agent, transcript)
