@@ -32714,6 +32714,24 @@ describe('the cards between computers of one account', () => {
     expect(await seen.host.sendReply!(pinned.pin, 'Go')).toEqual({ ok: false, message: 'Answered elsewhere.' })
   })
 
+  it('says a Reply did not go to a computer that left the account meanwhile, whose name went with it', async () => {
+    const list = structuredClone(listed)
+    const { requests } = await linked({}, list)
+    let fail!: (error: Error) => void
+    lane((type) => type === 'notice_post' ? synced() : new Promise((_, reject) => { fail = reject }))
+    seen.host.watching!(true)
+    await post(requests, [farCard()])
+    const [{ id, agentId }] = remoteRows()
+    const pinned = seen.host.replyPin!(id, agentId)
+    if (!pinned.ok) throw new Error(pinned.why)
+    const sent = seen.host.sendReply!(pinned.pin, 'Go')
+    list.body.data.machines = list.body.data.machines.filter(({ machineId }) => machineId !== B)
+    await seen.fleet!.deps.machines.refresh()
+    expect(remoteRows()).toEqual([])
+    fail(new Error('gone'))
+    expect(await sent).toEqual({ ok: false, message: 'Not sent: that computer did not answer.' })
+  })
+
   // Its computer holds the card no more (answered there, or closed): the row goes, and is never tried again (final review).
   it('drops the row when its computer answers a Reply that the card is closed', async () => {
     const { requests } = await linked()
