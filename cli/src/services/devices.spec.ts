@@ -34872,6 +34872,70 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(await countsOf(p.a, 'dial_remote_row_question_closed')).toEqual({ dial_remote_row_question_closed: 1 })
       })
 
+    // B's row keeps the id of its turn's first queued question, and A may not have heard that one, or B no more.
+    it.each<[string, (p: Pair) => unknown]>([
+      ['A never heard the first', async (p) => {
+        const { crossing } = p.b
+        p.b.crossing = () => {}
+        asks(p.b, 'qu_1', FIRST, true)
+        await settle()
+        p.b.crossing = crossing
+      }],
+      ['its computer\'s devices started again since the first', async (p) => {
+        asks(p.b, 'qu_1', FIRST, true)
+        await settle()
+        await p.b.started.port.stop()
+        await p.boot(p.b)
+      }],
+    ])('the second queued question\'s close takes its row from A, whichever of the two ids it has, its computer\'s close lost: %s', async (_, first) => {
+      const p = await pair()
+      await past5s()
+      await first(p)
+      asks(p.b, 'qu_2', NEXT, true)
+      await settle()
+      expect(onlyRow(p.pro).text).toBe(NEXT.q)
+      p.b.way = closeLost
+      closesIt(p.b, 'qu_2')
+      await settle()
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+    })
+
+    it('takes another\'s place as if its agent ran on A, though its computer\'s close of that one is lost: that row goes at once, and its own rings', async () => {
+      const { local, remote } = await parity([ready, asked(), asked('r_2', NEXT)])
+      expect(linesOf(local).slice(1)).toEqual([[FIRST.q, 1], [NEXT.q, 1]])
+      expect(remote).toEqual(local)
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      p.b.way = closeLost
+      asks(p.b, 'r_2', NEXT)
+      await settle()
+      for (const dial of [p.pro, p.round]) expect(rowsOn(dial)).toEqual([])
+      p.b.way = (_ask, go) => go()
+      await past5s()
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([NEXT.q, 2])
+    })
+
+    // The fleet's word takes another way than the rows: it may come after the row of a question asked since.
+    it.each<[string, readonly Step[], number]>([
+      ['closed and asked again', [answered(), asked()], 2],
+      ['another in its place, and asked again', [asked('r_2', NEXT), asked()], 3],
+    ])('a late word of the fleet\'s leaves the row of a question still open: %s', async (_, meanwhile, rings) => {
+      const p = await pair()
+      await past5s()
+      asks(p.b)
+      await settle()
+      p.b.crossing = (go) => { setTimeout(go, 10_000) }
+      for (const step of meanwhile) {
+        await step(p, p.b)
+        await settle()
+      }
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([FIRST.q, rings])
+      await vi.advanceTimersByTimeAsync(15_000)
+      for (const dial of [p.pro, p.round]) expect([onlyRow(dial).text, ringsOn(dial)]).toEqual([FIRST.q, rings])
+    })
+
     it('an answer to A\'s sync that left its computer before its frame\'s close does not bring its row back', async () => {
       const p = await pair()
       p.b.way = closeLost
