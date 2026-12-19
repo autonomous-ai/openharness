@@ -1,0 +1,625 @@
+/// The accounts (#5661) from one end to the other, through the window as a person uses it: an account added to another
+/// computer and signed in from the browser here, then on this computer one added, named, moved, used for new agents,
+/// gone, and removed. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
+/// (cli/src/lib/engineSignIn.ts) do, and keep what they are told.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:harness/accounts/account_lines.dart';
+import 'package:harness/accounts/account_sign_in.dart';
+import 'package:harness/auth/auth_session.dart';
+import 'package:harness/core/config.dart';
+import 'package:harness/core/models.dart';
+import 'package:harness/core/open_in_browser.dart';
+import 'package:harness/screens/swarm_screen.dart';
+import 'package:harness/settings/sections/accounts/accounts_section.dart';
+import 'package:harness/shared/theme/app_icons.dart';
+import 'package:harness/shared/theme/app_theme.dart' as grid;
+import 'package:harness/state/app_state.dart';
+import 'package:harness/state/new_harness.dart';
+import 'package:harness/usage/models_menu_controller.dart';
+import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/ws/ws_conn.dart';
+
+import 'swarm_interactions_test.dart' show chord;
+
+typedef _Json = Map<String, dynamic>;
+
+const _state = 'the-state';
+const _oneTimeCode = 'ABCD-12345';
+
+_Json _account(String id, {int? number, String? name, double? used}) => {
+  'id': id,
+  'key': id,
+  'number': number,
+  'name': name,
+  'email': '$id@example.invalid',
+  'state': 'in',
+  'usage': [
+    if (used != null)
+      {
+        'window': 'five_hour',
+        'usedPercent': used,
+        'at': DateTime.now().millisecondsSinceEpoch,
+      },
+  ],
+};
+
+/// A folder nobody has signed in to yet.
+_Json _empty(String id) => {
+  'id': id,
+  'key': null,
+  'number': null,
+  'name': null,
+  'email': null,
+  'state': 'out',
+  'usage': const <Object?>[],
+};
+
+class _Computer extends WsConn {
+  _Computer(String id, {required this.claude, this.port = 0})
+    : super(
+        wsBaseUrl: 'ws://fixture.invalid',
+        autonomousEnv: 'test',
+        machineId: id,
+        accessTokenProvider: (_, _) async => '',
+        onAuthFailure: (_) {},
+        onEvent: (_) {},
+        onStatus: (_) {},
+      );
+
+  List<_Json> claude;
+  List<_Json> codex = [_account('codex-default')];
+
+  /// Where its logins wait for the page to return to.
+  final int port;
+  late final inUse = {
+    for (final engine in ['claude', 'codex'])
+      engine: '${of(engine).first['id']}',
+  };
+
+  /// The starts it was asked for.
+  final started = <_Json>[];
+
+  /// Every page its logins answered, and what one was handed.
+  final pages = <Uri>[];
+  String? handed;
+
+  /// The login is done: its page was finished.
+  bool finished = false;
+
+  String get redirect => 'http://localhost:$port/callback';
+
+  List<_Json> of(String engine) => engine == 'claude' ? claude : codex;
+  void _keep(String engine, List<_Json> accounts) =>
+      engine == 'claude' ? claude = accounts : codex = accounts;
+
+  void change(String id, _Json now) {
+    for (final engine in ['claude', 'codex']) {
+      _keep(engine, [
+        for (final each in of(engine))
+          if (each['id'] == id) {...each, ...now} else each,
+      ]);
+    }
+  }
+
+  @override
+  bool get isReady => true;
+
+  @override
+  Future<void> waitUntilReady({required Duration timeout}) async {}
+
+  @override
+  Future<_Json> request(
+    String type, {
+    _Json payload = const {},
+    Duration timeout = const Duration(seconds: 20),
+  }) async {
+    final engine = '${payload['engine']}';
+    switch (type) {
+      case 'accounts_list' when payload['newAgents'] == true:
+        return {
+          'engines': [
+            for (final MapEntry(key: engine, value: id) in inUse.entries)
+              {
+                'engine': engine,
+                'newAgents': id,
+                ...switch (of(engine).firstWhere((each) => each['id'] == id)) {
+                  {
+                    'state': 'missing',
+                    'name': final name,
+                    'number': final number,
+                  } =>
+                    {'missing': true, 'name': name, 'number': number},
+                  _ => {
+                    'newAgentsHome': id.endsWith('default') ? null : _home(id),
+                  },
+                },
+              },
+          ],
+        };
+      case 'accounts_add':
+        final account = _empty('new-$engine');
+        _keep(engine, [...of(engine), account]);
+        return {'account': account};
+      case 'accounts_update':
+        final id = '${payload['id']}';
+        switch (payload['action']) {
+          case 'use':
+            inUse[engine] = id;
+          case 'rename':
+            change(id, {'name': payload['name']});
+          case 'order':
+            final ids = [...payload['ids'] as List];
+            _keep(engine, [
+              of(engine).first,
+              for (final id in ids)
+                of(engine).firstWhere((each) => each['id'] == id),
+            ]);
+        }
+      case 'accounts_remove':
+        for (final engine in ['claude', 'codex']) {
+          if (inUse[engine] == payload['id']) {
+            inUse[engine] = '${of(engine).first['id']}';
+          }
+          _keep(engine, [
+            for (final each in of(engine))
+              if (each['id'] != payload['id']) each,
+          ]);
+        }
+        return {'ok': true};
+      case 'engine_sign_in':
+        return _signIn(payload);
+      case 'engines_probe':
+        return {
+          'engines': [
+            for (final engine in ['claude', 'codex'])
+              {'engine': engine, 'installed': true},
+          ],
+        };
+      case 'dsh_list':
+        return {'dsh': const <Object?>[]};
+      case 'agent_create':
+        started.add({...payload});
+        return {
+          'creationId': payload['creationId'],
+          'state': 'created',
+          'agent': {
+            'id': 'agent-${started.length}',
+            'name': 'Agent ${started.length}',
+            'engine': engine,
+            'project': {'cwd': '/made/up/project'},
+          },
+        };
+    }
+    if (!type.startsWith('accounts_')) return const {};
+    return {
+      'engines': [
+        for (final MapEntry(key: engine, value: id) in inUse.entries)
+          {
+            'engine': engine,
+            'newAgents': id,
+            'accounts': [
+              for (final each in of(engine))
+                {...each, 'inUse': each['id'] == id},
+            ],
+          },
+      ],
+    };
+  }
+
+  /// The engine's own login: it hands out its page once, waits, and is done once that page was finished.
+  _Json _signIn(_Json payload) {
+    if (payload['cancel'] == true) return const {'state': 'cancelled'};
+    final id = '${payload['account']}';
+    if (payload['start'] == true) finished = false;
+    if (payload['callback'] case final String redirect) {
+      handed = redirect;
+      finished = redirect == '${this.redirect}?code=the-code&state=$_state';
+      if (!finished) return const {'error': 'SIGN_IN_FAILED'};
+    }
+    if (finished) {
+      change(id, {..._account(id, number: 2, used: 12)});
+      return const {'state': 'done'};
+    }
+    if (payload['device'] == true || payload['start'] != true) {
+      if (payload['device'] != true) return const {'state': 'waiting'};
+      return const {
+        'state': 'page',
+        'url': 'https://auth.openai.com/codex/device',
+        'userCode': _oneTimeCode,
+      };
+    }
+    final page = Uri.parse(
+      id.endsWith('codex')
+          ? 'https://auth.openai.com/oauth/authorize'
+          : 'https://claude.com/cai/oauth/authorize',
+    ).replace(queryParameters: {'state': _state, 'redirect_uri': redirect});
+    pages.add(page);
+    return {
+      'state': 'page',
+      'url': '$page',
+      'codeUrl': 'https://claude.ai/oauth/authorize?by=code',
+    };
+  }
+}
+
+String _home(String id) => '/made/up/folders/$id';
+
+class _Rows extends ModelsMenuController {
+  @override
+  Future<void> refresh() async {}
+}
+
+/// The window, with this computer and another.
+class _Window {
+  _Window(this.tester, this.computers) {
+    final opensInBox = newHarnessOpensInBox;
+    newHarnessOpensInBox = true;
+    addTearDown(() => newHarnessOpensInBox = opensInBox);
+    app = AppNotifier(
+      config: AppConfig.dev,
+      authSession: AuthSession(),
+      configStore: null,
+      connectionForTest: (id) =>
+          computers.firstWhere((each) => each.machineId == id),
+    )..hasNavigationRail = false;
+    addTearDown(app.dispose);
+    addTearDown(rows.dispose);
+    for (final computer in computers) {
+      final machine = Machine(
+        machineId: computer.machineId,
+        name: computer.machineId,
+        authMode: MachineAuthMode.remote,
+        status: 'online',
+      );
+      app.machines.add(machine);
+      app.machineStates[computer.machineId] = MachineState(machine)
+        ..nodeOnline = true
+        ..localOnly = computer == computers.first
+        ..agentLoadStatus = AgentLoadStatus.loaded
+        ..connectionStatus = ConnectionStatus.connected;
+    }
+    app.gitProjectReaderForTest = (_, _) async => {'isGit': false};
+    final browser = browserOpener;
+    browserOpener = (page) async {
+      opened.add(page);
+      return true;
+    };
+    addTearDown(() => browserOpener = browser);
+  }
+
+  final WidgetTester tester;
+  final List<_Computer> computers;
+  final rows = _Rows();
+  final opened = <Uri>[];
+  late final AppNotifier app;
+
+  Future<void> show() async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1280, 900);
+    addTearDown(tester.view.reset);
+    addTearDown(() => tester.pumpWidget(const SizedBox()));
+    await app.agentPreference.remember('claude');
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.dark),
+        home: SwarmScreen(notifier: app, nativeTabs: false, modelsMenu: rows),
+      ),
+    );
+    await settle();
+  }
+
+  /// Not `pumpAndSettle`: an open sign-in looks every 2 s, and a field's caret blinks.
+  Future<void> settle() async {
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  Future<void> tap(Finder what) async {
+    await tester.ensureVisible(what);
+    await tester.pump();
+    await tester.tap(what);
+    await settle();
+  }
+
+  /// Turns the real event loop, which the ports and the browser are on, until [met].
+  Future<void> until(bool Function() met, String what) async {
+    final since = Stopwatch()..start();
+    while (!met()) {
+      if (since.elapsed > const Duration(seconds: 20)) fail('Never: $what');
+      await tester.runAsync(() => Future<void>(() {}));
+      await tester.pump();
+    }
+  }
+
+  Future<void> openAccounts() async {
+    await chord(tester, LogicalKeyboardKey.comma);
+    await settle();
+    await tap(find.text('Accounts').first);
+    expect(find.byType(AccountsSection), findsOneWidget);
+  }
+
+  Future<void> leaveSettings() =>
+      tap(find.byKey(const Key('settings-back-button')));
+
+  Finder row(String id) => find.byKey(ValueKey('account:$id'));
+  Finder inRow(String id, String text) =>
+      find.descendant(of: row(id), matching: find.textContaining(text));
+
+  /// [engine]'s own `Add account` on [computer], then `Sign in`.
+  Future<void> add(String engine, {required String on}) async {
+    await tap(
+      find
+          .descendant(
+            of: find.byKey(ValueKey('accounts-of:$on')),
+            matching: find.text('Add account'),
+          )
+          .at(engine == 'claude' ? 0 : 1),
+    );
+    await tap(
+      find
+          .descendant(
+            of: find.byWidgetPredicate(
+              (each) => '${each.runtimeType}' == 'AppMenuItem',
+            ),
+            matching: find.text('Sign in'),
+          )
+          .first,
+    );
+  }
+
+  Future<void> choose(String id, String name, String item) async {
+    await tap(
+      find.descendant(of: row(id), matching: find.byTooltip('More for $name')),
+    );
+    await tap(find.text(item));
+  }
+
+  /// Drags [id] by its handle over [to].
+  Future<void> drag(String id, {required String over}) async {
+    final drag = await tester.startGesture(
+      tester.getCenter(
+        find.descendant(
+          of: row(id),
+          matching: find.byIcon(AppIcons.gripVertical),
+        ),
+      ),
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump(kPressTimeout);
+    final way = tester.getCenter(row(over)) - tester.getCenter(row(id));
+    for (var i = 0; i < 10; i++) {
+      await drag.moveBy(Offset(0, way.dy * 1.2 / 10));
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await drag.up();
+    await settle();
+  }
+
+  Finder get strip =>
+      find.byKey(const ValueKey('workspace-subscription:claude'));
+  Finder onStrip(String text) =>
+      find.descendant(of: strip, matching: find.text(text));
+
+  Future<void> useFromTheBar(String name) async {
+    await tap(strip);
+    await tap(find.text('Use $name on this machine'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    expect(find.byKey(const ValueKey('accounts-menu')), findsNothing);
+  }
+
+  /// A new agent in a tab of its own, where the status bar stays in reach.
+  Future<void> newAgent(String task) async {
+    await chord(tester, LogicalKeyboardKey.keyT);
+    await settle();
+    // A folder of their own: a new one would be made in this computer's home.
+    tester
+        .widget<NewHarnessForm>(find.byType(NewHarnessForm))
+        .controller
+        .setFolder('/made/up/project');
+    await settle();
+    await tester.enterText(
+      find.byKey(const ValueKey('new-harness-task')),
+      task,
+    );
+    await startAgain();
+  }
+
+  Future<void> startAgain() =>
+      tap(find.byKey(const ValueKey('new-harness-field-start')));
+}
+
+/// A port nobody has.
+Future<int> _freePort() async {
+  final held = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final port = held.port;
+  await held.close();
+  return port;
+}
+
+/// The person finished [page] in their browser, which follows its redirect to this computer: what it then shows.
+Future<String> _finish(Uri page) async {
+  final back = Uri.parse(page.queryParameters['redirect_uri']!).replace(
+    queryParameters: {
+      'code': 'the-code',
+      'state': page.queryParameters['state']!,
+    },
+  );
+  final socket = await Socket.connect(back.host, back.port);
+  socket.write(
+    'GET ${back.path}?${back.query} HTTP/1.1\r\nHost: ${back.authority}\r\n\r\n',
+  );
+  final shown = await utf8.decodeStream(socket);
+  socket.destroy();
+  return shown;
+}
+
+void main() {
+  testWidgets(
+    'an account is added to another computer, and signed in from the browser here',
+    (tester) async {
+      final port = (await tester.runAsync(_freePort))!;
+      final book = _Computer(
+        'book',
+        claude: [_account('book-default', used: 40)],
+        port: port,
+      );
+      final window = _Window(tester, [
+        _Computer('studio', claude: [_account('default', used: 73)]),
+        book,
+      ]);
+      await window.show();
+      await window.openAccounts();
+      expect(window.inRow('default', '73%'), findsOneWidget);
+      await window.tap(find.byKey(const ValueKey('accounts-other-machines')));
+      expect(window.inRow('book-default', '40%'), findsOneWidget);
+
+      // Claude Code: its page returns to this computer, at the port it names.
+      await window.add('claude', on: 'book');
+      await window.until(
+        () => window.opened.isNotEmpty,
+        'Claude\'s page opens',
+      );
+      expect(window.opened, [book.pages.single]);
+      expect(find.text('Add Claude Code account · book'), findsOneWidget);
+      String? shown;
+      await tester.runAsync(() async {
+        unawaited(_finish(window.opened.single).then((page) => shown = page));
+      });
+      await window.until(
+        () =>
+            shown != null &&
+            window.inRow('new-claude', '12%').evaluate().isNotEmpty,
+        'the browser is answered, and the row is signed in',
+      );
+      expect(shown, contains('Signed in.'));
+      expect(book.handed, startsWith(book.redirect));
+      await window.settle();
+      expect(find.text('Add Claude Code account · book'), findsNothing);
+      expect(
+        window.inRow('new-claude', 'new-claude@example.invalid'),
+        findsOneWidget,
+      );
+      expect(window.row('new-claude'), findsOneWidget);
+
+      // Codex: something here has that port, so its page could not return. It is finished by its one-time code.
+      final taken = (await tester.runAsync(
+        () => ServerSocket.bind(InternetAddress.loopbackIPv4, port),
+      ))!;
+      await window.add('codex', on: 'book');
+      await window.until(
+        () => find.text(_oneTimeCode).evaluate().isNotEmpty,
+        'the one-time code is shown',
+      );
+      await window.settle();
+      // Nothing opened yet: the person is shown the code first.
+      expect(window.opened, hasLength(1));
+      await window.tap(find.text('Open page'));
+      expect('${window.opened.last}', 'https://auth.openai.com/codex/device');
+      // Entered on that page.
+      book.finished = true;
+      await tester.pump(AccountSignIn.lookEvery);
+      await window.settle();
+      expect(find.text(_oneTimeCode), findsNothing);
+      expect(
+        window.inRow('new-codex', 'new-codex@example.invalid'),
+        findsOneWidget,
+      );
+      await tester.runAsync(taken.close);
+    },
+  );
+
+  testWidgets(
+    'an account is added here, named, moved, used for new agents, and removed',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account('default', used: 73),
+          _account('work', number: 1, name: 'Work', used: 4),
+        ],
+        port: 1,
+      );
+      final window = _Window(tester, [studio]);
+      await window.show();
+      await window.openAccounts();
+
+      await window.add('claude', on: 'studio');
+      // The login is on this computer and waits on its own port.
+      expect(window.opened, [studio.pages.single]);
+      expect(find.text('Use the account you want to add.'), findsOneWidget);
+      studio.finished = true;
+      await tester.pump(AccountSignIn.lookEvery);
+      await window.settle();
+      expect(window.inRow('new-claude', '12%'), findsOneWidget);
+
+      await window.choose('new-claude', 'Account 2', 'Rename');
+      await tester.enterText(
+        find.byKey(const Key('account-rename-input')),
+        'Lab',
+      );
+      await window.tap(find.text('Save'));
+      expect(window.inRow('new-claude', 'Lab'), findsOneWidget);
+
+      await window.drag('new-claude', over: 'work');
+      expect(
+        tester.getTopLeft(window.row('new-claude')).dy,
+        lessThan(tester.getTopLeft(window.row('work')).dy),
+      );
+      expect(studio.claude.map((each) => each['id']), [
+        'default',
+        'new-claude',
+        'work',
+      ]);
+
+      // From the status bar, new agents start on it.
+      await window.leaveSettings();
+      expect(window.onStrip('73%'), findsOneWidget);
+      await window.useFromTheBar('Lab');
+      expect(window.onStrip('12%'), findsOneWidget);
+      await window.newAgent('First');
+      expect(
+        studio.started.single,
+        containsPair('claudeHome', _home('new-claude')),
+      );
+
+      // Its folder is deleted: the next one is held, and nothing is started elsewhere.
+      studio.change('new-claude', {'state': 'missing'});
+      await window.newAgent('Second');
+      final held = find.text(startGoneLine('Lab', 2));
+      expect(held, findsOneWidget);
+      expect(studio.started, hasLength(1));
+      expect(window.onStrip('—'), findsOneWidget);
+      expect(
+        find.byTooltip("Claude Code\n${folderGoneLine('Lab', 2)}"),
+        findsOneWidget,
+      );
+
+      // Another is picked, and what was typed starts on it.
+      await window.useFromTheBar('Work');
+      expect(window.onStrip('4%'), findsOneWidget);
+      await window.startAgain();
+      expect(studio.started, hasLength(2));
+      expect(studio.started.last, containsPair('claudeHome', _home('work')));
+      expect(studio.started.last, containsPair('prompt', 'Second'));
+
+      await window.openAccounts();
+      expect(window.inRow('new-claude', 'Missing'), findsOneWidget);
+      await window.choose('new-claude', 'Lab', 'Remove…');
+      await window.tap(find.widgetWithText(FilledButton, 'Remove'));
+      expect(window.row('new-claude'), findsNothing);
+      expect(studio.claude.map((each) => each['id']), ['default', 'work']);
+    },
+  );
+}
