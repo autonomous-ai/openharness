@@ -4,7 +4,7 @@
  * throwaway folder, that folder the whole search path and the home, which notes what it is given and ends by itself.
  * engineSignIn.spec.ts has the rest, on the clock.
  */
-import { appendFileSync, chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
@@ -252,6 +252,49 @@ describe.skipIf(process.platform === 'win32')('a sign-in beside another, on real
     refuseStart.next = true
     expect(() => startEngineLogin(engine, 'linux')).toThrow('refused')
     expect(readdirSync(dir).filter((name) => name.startsWith('harness-'))).toEqual([])
+  })
+
+  // All as the product starts and ends it, but for Codex's port.
+  it.each([['claude', 'CLAUDE_CONFIG_DIR'], ['codex', 'CODEX_HOME']] as const)(
+    "an account's login of %s runs with its folder as it was linked, and System default's stays as it was", async (engine, variable) => {
+      const folder = join(dir, 'really'), home = join(dir, 'a link'), own = join(dir, 'own')
+      for (const path of [folder, own]) mkdirSync(path)
+      symlinkSync(folder, home)
+      // Short of the first run's marks, which one recorded here would add.
+      const text = '{"theme":"light"}\n'
+      for (const path of [dir, own]) writeFileSync(join(path, '.claude.json'), text)
+      vi.stubEnv(variable, own)
+      const fake = readFileSync(join(dir, engine), 'utf8')
+      writeExecutable(join(dir, engine), fake.replace('\n', `\nrequire('node:fs').writeFileSync(${q(dir)} + '/' + process.pid + '.home', String(process.env.${variable}))\n`))
+      signIns = new EngineSignIns(undefined, undefined, undefined, undefined, undefined, undefined, [codexPort])
+      const asks = (sent: Record<string, unknown> = {}) => signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine, home })
+      const pids = () => readdirSync(dir).filter((name) => name.endsWith('.home')).map((name) => Number(name.split('.')[0]))
+      try {
+        let answer = await asks({ start: true })
+        expect(answer).toEqual({ ok: true, state: 'starting' })
+        await soon(async () => {
+          answer = await asks()
+          expect(answer).toMatchObject({ state: 'page' })
+        })
+        expect(answer.opened).toBe(engine === 'codex' && process.platform === 'darwin' ? true : undefined)
+        expect(pids().map((pid) => noted({ pid }, 'home'))).toEqual([home])
+      } finally {
+        // Each ends with 0 on its `go`: no handle of it is here.
+        for (const pid of pids()) appendFileSync(join(dir, `${pid}.go`), '')
+      }
+      await soon(async () => expect(await asks()).toEqual({ ok: true, state: 'done' }))
+      expect(readdirSync(folder)).toEqual(engine === 'claude' ? ['.claude.json'] : [])
+      if (engine === 'claude') expect(JSON.parse(readFileSync(join(folder, '.claude.json'), 'utf8'))).toMatchObject({ hasCompletedOnboarding: true })
+      expect([dir, own].map((path) => readFileSync(join(path, '.claude.json'), 'utf8'))).toEqual([text, text])
+    })
+
+  it.each<[SignInEngine, NodeJS.Platform, true | undefined]>([
+    ['codex', 'darwin', true], ['codex', 'win32', true], ['codex', 'linux', undefined],
+    ['claude', 'darwin', undefined], ['claude', 'win32', undefined], ['claude', 'linux', undefined],
+  ])('a login of %s on %s opens its own page: %s', (engine, platform, opens) => {
+    const login = startEngineLogin(engine, platform)
+    logins.push(login)
+    expect(login.opens).toBe(opens)
   })
 
   it('the first is ended at 60 s', async () => {

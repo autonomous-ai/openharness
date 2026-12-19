@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { removeRoot } from '../testing/removeRoot.js'
-import { EngineSignIns, loopbackRedirectOf, signInPage, startEngineLogin, type EngineLogin } from './engineSignIn.js'
+import { EngineSignIns, loopbackRedirectOf, signInPage, startEngineLogin, type EngineLogin, type SignInEngine } from './engineSignIn.js'
 import { processExists } from './processLiveness.js'
 import { windowsProcessRows } from './windows/processTable.js'
 
@@ -59,6 +59,20 @@ server.listen(PORT, '127.0.0.1', () => {
     + 'authenticate:\n\n' + page + '\n\nOn a remote or headless machine? Use \x60codex login --device-auth\x60 instead.\n')
   setInterval(() => { if (existsSync(at('go'))) process.exit(0) }, 20)
 })
+`
+
+/** `codex login --device-auth` as Codex 0.178.0 prints it: on stdout, its page, its note and a made-up code each in a colour of
+ *  its own. It ends as the fake above does. */
+const DEVICE_FAKE = String.raw`
+const { existsSync } = require('node:fs')
+const { join } = require('node:path')
+const dir = DIR
+setTimeout(() => process.exit(1), 60000)
+process.stdout.write('Follow these steps to sign in with ChatGPT using device code authorization:\n\n'
+  + '1. Open this link in your browser and sign in to your account\n   \x1b[94mhttps://auth.openai.com/codex/device\x1b[0m\n\n'
+  + '2. Enter this one-time code \x1b[90m(expires in 15 minutes)\x1b[0m\n   \x1b[94mABCD-12345\x1b[0m\n\n'
+  + '\x1b[90mContinue only if you started this login in Codex. If a website or another person gave you this code, cancel.\x1b[0m\n')
+setInterval(() => { if (existsSync(join(dir, process.pid + '.go'))) process.exit(0) }, 20)
 `
 
 /** `claude auth login --claudeai` on Windows as Claude Code 2.1.347 is online (#5460): it hands BROWSER its localhost page
@@ -190,6 +204,72 @@ describe.runIf(process.platform === 'win32')('Codex and Claude Code signed in on
       expect(noted(child.pid!, 'code')).toBe('abc#def\n')
       expect(logins).toHaveLength(1)
     })
+
+  // Each under a folder named as a person may name one, which the shim's script is given whole.
+  describe("into an account's folder", () => {
+    /** [script], which first notes the folder [variable] names it. */
+    const notesFolder = (script: string, variable: string): string =>
+      `require('node:fs').writeFileSync(${JSON.stringify(dir)} + '\\\\' + process.pid + '.home', String(process.env.${variable}))\n${script}`
+    const accountSignIns = (): EngineSignIns => new EngineSignIns((engine, at) => {
+      const login = startEngineLogin(engine, undefined, at)
+      logins.push(login)
+      return login
+    }, undefined, undefined, undefined, undefined, undefined, [codexPort])
+    const asksFor = (signIns: EngineSignIns, engine: SignInEngine, home: string) => (sent: Record<string, unknown> = {}) =>
+      signIns.read({ operationId: 'op1', account: 'a1', ...sent }, { engine, home })
+    const page = (ask: () => Promise<Record<string, unknown>>) => soon(async () => {
+      const answer = await ask()
+      expect(answer).toMatchObject({ state: 'page' })
+      return answer
+    })
+
+    it("Codex starts its login from npm's shim, and says that it opened the page itself", async () => {
+      const home = at('work folder')
+      mkdirSync(home)
+      vi.stubEnv('CODEX_HOME', at('own'))
+      writeFileSync(at('.local', SCRIPT), notesFolder(readFileSync(at('.local', SCRIPT), 'utf8'), 'CODEX_HOME'))
+      const ask = asksFor(accountSignIns(), 'codex', home)
+      expect(await ask({ start: true })).toEqual({ ok: true, state: 'starting' })
+      const answer = await page(ask)
+      const pid = logins[0]!.child.pid!
+      expect(answer).toEqual({ ok: true, state: 'page', url: noted(pid, 'printed'), codeUrl: null, opened: true })
+      expect(noted(pid, 'home')).toBe(home)
+      writeFileSync(at(`${pid}.go`), '')
+      await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+    })
+
+    it("Codex starts its login by a one-time code from npm's shim, and gives its page and code", async () => {
+      const home = at('work folder')
+      mkdirSync(home)
+      vi.stubEnv('CODEX_HOME', at('own'))
+      writeFileSync(at('.local', SCRIPT), notesFolder(DEVICE_FAKE.replace('DIR', () => JSON.stringify(dir)), 'CODEX_HOME'))
+      const ask = asksFor(accountSignIns(), 'codex', home)
+      expect(await ask({ start: true, device: true })).toEqual({ ok: true, state: 'starting' })
+      expect(await page(ask)).toEqual({ ok: true, state: 'page', url: 'https://auth.openai.com/codex/device', codeUrl: null, userCode: 'ABCD-12345' })
+      const { child } = logins[0]!
+      expect([child.spawnfile.toLowerCase(), ...child.spawnargs.slice(1)]).toEqual([NODE.toLowerCase(), at('.local', SCRIPT), 'login', '--device-auth'])
+      expect(noted(child.pid!, 'home')).toBe(home)
+      writeFileSync(at(`${child.pid}.go`), '')
+      await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+    })
+
+    it("Claude Code starts its login from npm's shim, and its first run is recorded there alone", async () => {
+      const home = at('work folder'), own = at('own')
+      for (const folder of [home, own]) mkdirSync(folder)
+      vi.stubEnv('CLAUDE_CONFIG_DIR', own)
+      mkdirSync(dirname(at('.local', CLAUDE_SCRIPT)), { recursive: true })
+      writeFileSync(at('.local', 'claude.cmd'), readFileSync(at('.local', 'codex.cmd'), 'utf8').replace(SCRIPT, CLAUDE_SCRIPT))
+      writeFileSync(at('.local', CLAUDE_SCRIPT), notesFolder(CLAUDE_FAKE.replace('DIR', () => JSON.stringify(dir)), 'CLAUDE_CONFIG_DIR'))
+      const ask = asksFor(accountSignIns(), 'claude', home)
+      expect(await ask({ start: true })).toEqual({ ok: true, state: 'starting' })
+      expect(await page(ask)).not.toHaveProperty('opened')
+      expect(noted(logins[0]!.child.pid!, 'home')).toBe(home)
+      expect(await ask({ code: 'abc#def' })).toEqual({ ok: true, state: 'checking' })
+      await soon(async () => expect(await ask()).toEqual({ ok: true, state: 'done' }))
+      expect(JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))).toMatchObject({ hasCompletedOnboarding: true })
+      expect([existsSync(join(own, '.claude.json')), existsSync(at('.claude.json'))]).toEqual([false, false])
+    })
+  })
 
   // #5460: today's Claude Code itself, taken as the weekly guard takes it (#5454): its own Windows package from npm, with
   // no install script (the main package's only places this same claude.exe), on the search path where Harness finds it

@@ -33,7 +33,7 @@ const LIMITS = {
   accountId: 'acct-codex',
 }
 const ANSWER: CodexRateLimits = {
-  ok: true, accountId: 'acct-codex',
+  ok: true, at: expect.any(Number) as number, account: 'a@example.invalid:acct-codex',
   primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: 1_762_500_000 },
   secondary: { usedPercent: 7, windowDurationMins: 10_080, resetsAt: 1_763_000_000 },
 }
@@ -43,6 +43,7 @@ const busy = (since: number): CodexRateLimits => ({ ok: false, reason: 'busy', s
 
 const INITIALIZED = { id: 1, result: { userAgent: 'codex/0.166.0' } }
 const ANSWERED = { id: 2, result: LIMITS }
+const WHO = { id: 3, result: { account: { type: 'chatgpt', email: 'A@example.invalid', planType: 'team' }, requiresOpenaiAuth: true } }
 const NEEDS_LOGIN = { id: 2, error: { code: -32600, message: 'codex account authentication required to read rate limits' } }
 const UNSUPPORTED = { id: 1, error: { code: -32600, message: 'unsupported client' } }
 /** A server that answers `initialize`, then [reply] to the read. */
@@ -51,8 +52,8 @@ const answering = (reply: unknown = ANSWERED) => ({ method }: Message): unknown 
 const refusing = (): unknown => UNSUPPORTED
 
 /** A `codex app-server` over stdio, one JSON object a line each way, for one start. [answer] replies to each request; with none
- *  the case says what it says. It ends only when the case ends it. */
-function fakeStart(answer: (message: Message) => unknown = () => undefined, pid = 4242) {
+ *  the case says what it says. It says [who] is signed in by itself, unless that is null. It ends only when the case ends it. */
+function fakeStart(answer: (message: Message) => unknown = () => undefined, pid = 4242, who: unknown = WHO) {
   const stdin = new PassThrough(), stdout = new PassThrough()
   const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr: null })
   const writes = vi.spyOn(stdin, 'write')
@@ -65,7 +66,7 @@ function fakeStart(answer: (message: Message) => unknown = () => undefined, pid 
     for (const line of chunk.toString().split('\n').filter(Boolean)) {
       const message = JSON.parse(line) as Message
       requests.push(message)
-      const reply = answer(message)
+      const reply = message.method === 'account/read' ? who ?? undefined : answer(message)
       if (reply !== undefined) say(reply)
     }
   })
@@ -124,12 +125,13 @@ afterEach(() => {
 })
 
 describe('what a read asks, and what it makes of the answer', () => {
-  it('asks codex app-server for its own rate limits: initialize, initialized, then account/rateLimits/read', async () => {
+  it('asks codex app-server for its own rate limits: initialize, initialized, then who is signed in and account/rateLimits/read', async () => {
     const codex = fakeStart(answering())
     expect(await read(codex)).toEqual(ANSWER)
     expect(codex.requests).toEqual([
       { id: 1, method: 'initialize', params: { clientInfo: { name: 'harness', title: 'Harness', version: expect.any(String) }, capabilities: null } },
       { method: 'initialized' },
+      { id: 3, method: 'account/read', params: {} },
       { id: 2, method: 'account/rateLimits/read', params: { excludeResetCreditDetails: true } },
     ])
   })
@@ -149,13 +151,49 @@ describe('what a read asks, and what it makes of the answer', () => {
   it.each<[string, unknown, CodexRateLimits]>([
     ['a window it does not report as null, and an account it does not name as null',
       { rateLimits: { primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }, accountId: null },
-      { ok: true, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }],
+      { ok: true, at: expect.any(Number) as number, account: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }],
     ['a window that is not a measured percentage as none',
       { rateLimits: { primary: { usedPercent: 'lots' }, secondary: { usedPercent: 150 } }, accountId: 7 },
-      { ok: true, accountId: null, primary: null, secondary: null }],
+      { ok: true, at: expect.any(Number) as number, account: null, primary: null, secondary: null }],
     ['a reply with no rate limits as a failure', { accountId: 'a' }, FAILED],
   ])('reads %s', async (_, result, expected) => {
     expect(await read(fakeStart(answering({ id: 2, result })))).toEqual(expected)
+  })
+
+  // Codex's id is the workspace's, and each of its users has limits of their own.
+  it('two users of one workspace are two accounts, and one is the same however Codex writes the email', async () => {
+    const as = (account: unknown, home: string) => read(fakeStart(answering(), 4242, { id: 3, result: { account } }), home)
+    expect(await as({ type: 'chatgpt', email: 'b@example.invalid' }, '/fixture/b')).toEqual({ ...ANSWER, account: 'b@example.invalid:acct-codex' })
+    expect(await as({ type: 'chatgpt', email: 'a@EXAMPLE.invalid' }, '/fixture/a')).toEqual(ANSWER)
+  })
+
+  it.each<[string, unknown]>([
+    ['refuses to say who', { id: 3, error: { code: -32601, message: 'method not found' } }],
+    ['names no user', { id: 3, result: { account: { type: 'chatgpt', email: null } } }],
+    ['is signed in with a key', { id: 3, result: { account: { type: 'apiKey' } } }],
+  ])('a Codex that %s: its limits all the same, and no account', async (_, who) => {
+    expect(await read(fakeStart(answering(), 4242, who))).toEqual({ ...ANSWER, account: null })
+  })
+
+  it('who is signed in is waited for 2 s after the limits, and no longer', async () => {
+    const codex = fakeStart(answering(), 4242, null), first = outcome(read(codex))
+    await advance(1_900)
+    expect(first.value).toBeUndefined()
+    await advance(100)
+    expect(first.value).toEqual({ ...ANSWER, account: null })
+    expect(codex.inputEnded()).toBe(true)
+    const late = fakeStart(answering(), 4242, null), second = outcome(read(late, '/fixture/two'))
+    await advance(SECOND)
+    late.say(WHO)
+    await advance(0)
+    expect(second.value).toEqual(ANSWER)
+  })
+
+  it('one that ends after its limits and before it said who: the limits, and no account', async () => {
+    const codex = fakeStart(answering(), 4242, null), first = outcome(read(codex))
+    await advance(0)
+    await codex.end()
+    expect(first.value).toEqual({ ...ANSWER, account: null })
   })
 
   it.each(['codex account authentication required to read rate limits', 'Not logged in: run codex login'])('says signed out when codex answers that it needs a login: %s', async (message) => {
@@ -206,7 +244,7 @@ describe('what a read asks, and what it makes of the answer', () => {
 
   it.each<[string, unknown[], number, string[]]>([
     ['initialize', [], 1, ['initialize']],
-    ['the read', [INITIALIZED], 2, ['initialize', 'initialized', 'account/rateLimits/read']],
+    ['the read', [INITIALIZED], 2, ['initialize', 'initialized', 'account/read', 'account/rateLimits/read']],
   ])('takes no message of codex\'s own for its answer to %s, whatever its id', async (_, before, id, requests) => {
     const codex = fakeStart()
     const first = outcome(read(codex))
@@ -438,10 +476,10 @@ describe('how a read ends', () => {
   })
 
   it('an answer after 1 MiB, no more, is still taken', async () => {
-    const codex = fakeStart()
+    const codex = fakeStart(undefined, 4242, null)
     const first = outcome(read(codex))
     await writes(codex, 1024 * 1024)
-    codex.say(ANSWERED)
+    codex.stdout.write(`${JSON.stringify(WHO)}\n${JSON.stringify(ANSWERED)}\n`)
     await advance(0)
     expect(first.value).toEqual(ANSWER)
   })
@@ -532,6 +570,15 @@ describe('how many readers there are', () => {
     expect(second.starts).toHaveLength(1)
   })
 
+  it('an answer says when Codex gave it, however late it is asked for', async () => {
+    const first = fakeStart(answering()), second = fakeStart(answering())
+    expect(await read(first)).toMatchObject({ at: T0 })
+    await first.end()
+    await advance(30 * SECOND)
+    expect(await read(second)).toMatchObject({ at: T0 })
+    expect(second.starts).toEqual([])
+  })
+
   it('an answer is as old as it is, the clock set back', async () => {
     const first = fakeStart(answering()), second = fakeStart(answering())
     await read(first)
@@ -565,6 +612,43 @@ describe('how many readers there are', () => {
     await advance(MINUTE)
     expect(await read(fourth)).toEqual(busy(T0 + MINUTE))
     expect(fourth.starts).toEqual([])
+  })
+
+  describe('asked afresh, after a sign-in', () => {
+    const OTHER = { ...ANSWER, account: 'a@example.invalid:acct-other' }
+    const asOther = { id: 2, result: { ...LIMITS, accountId: 'acct-other' } }
+    const fresh = (codex: { start: (options: EngineStart) => EngineProcess }) =>
+      readCodexRateLimits({ codexHome: '/fixture/one', start: codex.start, codexPath: CODEX, fresh: true })
+
+    it('an answer kept from before is not given, and the new one is kept', async () => {
+      const first = fakeStart(answering()), second = fakeStart(answering(asOther)), third = fakeStart(answering())
+      await read(first)
+      await first.end()
+      expect(await fresh(second)).toEqual(OTHER)
+      expect(await read(third)).toEqual(OTHER)
+      expect(third.starts).toEqual([])
+    })
+
+    it('a read already under way may be the old account\'s: another starts, and the old one\'s late answer is not kept', async () => {
+      const first = fakeStart(), second = fakeStart(answering(asOther)), third = fakeStart(answering())
+      const old = read(first)
+      await advance(SECOND)
+      expect(await fresh(second)).toEqual(OTHER)
+      first.say(INITIALIZED)
+      first.say(ANSWERED)
+      expect(await old).toEqual(ANSWER)
+      expect(await read(third)).toEqual(OTHER)
+      expect(third.starts).toEqual([])
+    })
+
+    it('with two in the home already, it is busy and starts none', async () => {
+      const first = fakeStart(answering()), second = fakeStart(), third = fakeStart(answering(asOther))
+      await read(first)
+      await advance(MINUTE)
+      void read(second)
+      expect(await fresh(third)).toEqual(busy(T0))
+      expect(third.starts).toEqual([])
+    })
   })
 
   it('at most 8 are left, and each is said', async () => {
@@ -664,6 +748,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const { method } = JSON.parse(line)
   if (!${answers}) return
   if (method === 'initialize') say(${JSON.stringify(INITIALIZED)})
+  if (method === 'account/read') say(${JSON.stringify(WHO)})
   if (method !== 'account/rateLimits/read') return
   say(${JSON.stringify(ANSWERED)})
   for (let line = 0; line < 1024; line++) writeSync(1, 'x'.repeat(1023) + '\\n')

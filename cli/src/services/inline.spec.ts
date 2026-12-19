@@ -23,6 +23,7 @@ import { databaseHistory } from '../engines/storeHistory.js'
 import { liveFor } from '../engines/live.js'
 import { runtimeFor } from '../engines/runtime.js'
 import { startGateway } from '../gateway/start.js'
+import { startAccounts } from './accounts.js'
 import { startAgentBrowser } from './agentBrowser.js'
 import { startAgentCleanup } from './agentCleanup.js'
 import { startMemory } from './memory.js'
@@ -62,7 +63,7 @@ vi.mock('../lib/windows/pipeAuth.js', async (importOriginal) => ({ ...await impo
 describe('the services the core runs in its own process only when they do not run in theirs', () => {
   it('are their own starts, unchanged: the same services either way, the devices aside', () => {
     const { startDevices: _devices, ...rest } = inline
-    expect(rest).toEqual({ otherEngineRequests, engineTranscriptFor, databaseHistory, liveFor, runtimeFor, screenFor, submissionFor, nativeControlFor, backgroundJobFor, providerMoveFor, prepareResume, modelControlFor, questionControlFor, startAgentBrowser, startAgentCleanup, startCloud, startConnectors, startEngineProbe, startHandoff, startHomeBridgeInCore, startGateway, startMemory, startModels, startMonitor, startOrchestrator, startOsDevice, startMachineAddons, startProjects, startRecaps, startRouter, startSearch, startSharedMachines, startSharing, startShell, startStoreInCore, startMessagesInCore, startUsageInCore, startViewers, startWifi, startWindowNames, startWorkspaces })
+    expect(rest).toEqual({ otherEngineRequests, engineTranscriptFor, databaseHistory, liveFor, runtimeFor, screenFor, submissionFor, nativeControlFor, backgroundJobFor, providerMoveFor, prepareResume, modelControlFor, questionControlFor, startAccounts, startAgentBrowser, startAgentCleanup, startCloud, startConnectors, startEngineProbe, startHandoff, startHomeBridgeInCore, startGateway, startMemory, startModels, startMonitor, startOrchestrator, startOsDevice, startMachineAddons, startProjects, startRecaps, startRouter, startSearch, startSharedMachines, startSharing, startShell, startStoreInCore, startMessagesInCore, startUsageInCore, startViewers, startWifi, startWindowNames, startWorkspaces })
   })
 })
 

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeCore } from '../testing/fakeCore.js'
+import { createAccountStore, readAccountFolder } from '../accounts/store.js'
 import { startUsage, startUsageInCore, USAGE_REQUESTS, type UsageDeps } from './usage.js'
 import { emptyPorts } from '../core/api.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
@@ -37,11 +38,27 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return { ...fs, default: fs }
 })
 
+/** The real one, which a test has fail. */
+vi.mock('../accounts/store.js', async (original) => {
+  const actual = await original<typeof import('../accounts/store.js')>()
+  return { ...actual, readAccountFolder: vi.fn(actual.readAccountFolder) }
+})
+/** Each list made of the linked and the found folders: it looks at every one, and waits for a disk that does not answer. */
+const lists = vi.hoisted(() => ({ made: [] as string[] }))
+vi.mock('../lib/claudeHomes.js', async (original) => {
+  const actual = await original<typeof import('../lib/claudeHomes.js')>()
+  return { ...actual, listClaudeProfiles: (...given: Parameters<typeof actual.listClaudeProfiles>) => { lists.made.push('claude'); return actual.listClaudeProfiles(...given) } }
+})
+vi.mock('../lib/codexProfiles.js', async (original) => {
+  const actual = await original<typeof import('../lib/codexProfiles.js')>()
+  return { ...actual, listCodexProfiles: (...given: Parameters<typeof actual.listCodexProfiles>) => { lists.made.push('codex'); return actual.listCodexProfiles(...given) } }
+})
+
 const ASKER = { local: false, owner: true }
 const NOW = Date.parse('2026-11-07T01:00:00Z')
 const s = (iso: string) => Date.parse(iso) / 1000
 const CODEX: CodexRateLimits = {
-  ok: true, accountId: 'acct-codex',
+  ok: true, at: NOW - 1_000, account: 'acct-codex',
   primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: s('2026-11-07T03:00:00Z') },
   secondary: { usedPercent: 7, windowDurationMins: 10_080, resetsAt: s('2026-11-12T00:00:00Z') },
 }
@@ -120,12 +137,20 @@ describe('the usage service', () => {
     const reply = await requests.usage_read!({}, ASKER) as Record<string, unknown>
     expect(reply).toEqual({ providers: [
       { provider: 'claude', account: null, outcome: 'answered', httpStatus: 200, source: 'cli',
-        body: { five_hour: { utilization: 23.5, resets_at: '2026-11-07T04:00:00.000Z' }, seven_day: { utilization: 41, resets_at: null } } },
+        body: { five_hour: { utilization: 23.5, resets_at: '2026-11-07T04:00:00.000Z' }, seven_day: { utilization: 41, resets_at: null } },
+        windows: [
+          { window: 'five_hour', usedPercent: 23.5, resetsAt: Date.parse('2026-11-07T04:00:00Z'), at: NOW - 60_000 },
+          { window: 'seven_day', usedPercent: 41, resetsAt: null, at: NOW - 60_000 },
+        ] },
       { provider: 'codex', account: accountKey('codex', 'acct-codex'), outcome: 'answered', httpStatus: 200, source: 'cli',
         body: { rate_limit: {
           primary_window: { used_percent: 42, limit_window_seconds: 18_000, reset_at: s('2026-11-07T03:00:00Z') },
           secondary_window: { used_percent: 7, limit_window_seconds: 604_800, reset_at: s('2026-11-12T00:00:00Z') },
-        } } },
+        } },
+        windows: [
+          { window: 'five_hour', usedPercent: 42, resetsAt: Date.parse('2026-11-07T03:00:00Z'), at: NOW - 1_000 },
+          { window: 'seven_day', usedPercent: 7, resetsAt: Date.parse('2026-11-12T00:00:00Z'), at: NOW - 1_000 },
+        ] },
     ] })
     // The default accounts: the CODEX_HOME a session launches with, none moved.
     expect(deps.codex).toHaveBeenCalledWith({ codexHome: env.CODEX_HOME })
@@ -133,7 +158,7 @@ describe('the usage service', () => {
 
   it('usage_read: the default accounts are the folders a session launches with, and a window Codex leaves out is left out', async () => {
     report({ seven_day: { used_percentage: 12, resets_at: null } }, '/fixture/claude-own')
-    const codex = vi.fn(async () => ({ ok: true as const, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }))
+    const codex = vi.fn(async () => ({ ok: true as const, at: NOW, account: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }))
     const { requests } = usage({ env: async () => ({ CLAUDE_CONFIG_DIR: '/fixture/claude-own/', CODEX_HOME: '/fixture/codex-own' }), codex })
     expect(await requests.usage_read!({}, ASKER)).toEqual({ providers: [
       expect.objectContaining({ provider: 'claude', body: { seven_day: { utilization: 12, resets_at: null } } }),
@@ -165,7 +190,7 @@ describe('the usage service', () => {
     expect(reply.providers[0]!.body).not.toHaveProperty('five_hour')
     report({ five_hour: { used_percentage: 98, resets_at: s('2026-11-07T00:30:00Z') } })
     const passed = await usage().requests.usage_read!({}, ASKER) as Record<string, unknown>
-    expect((passed.providers as unknown[])[0]).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: RESET_SINCE })
+    expect((passed.providers as unknown[])[0]).toMatchObject({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: RESET_SINCE })
   })
 
   it('usage_read: a report more than an hour old is unknown, with why, however its windows read (task #4217)', async () => {
@@ -174,7 +199,68 @@ describe('the usage service', () => {
     expect(((await usage().requests.usage_read!({}, ASKER)) as { providers: Array<Record<string, unknown>> }).providers[0]).toMatchObject({ outcome: 'answered' })
     report(windows, undefined, NOW - 3_600_001)
     const stale = await usage().requests.usage_read!({}, ASKER) as Record<string, unknown>
-    expect((stale.providers as unknown[])[0]).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT })
+    expect((stale.providers as unknown[])[0]).toMatchObject({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT })
+  })
+
+  describe('usage_read: each window of the last report, for the accounts', () => {
+    const W = 'a'.repeat(16), X = 'b'.repeat(16)
+    const defaultOf = (engine: 'claude' | 'codex') => profileId('machine-1', engine, 'default')
+    /** What the accounts keep (accounts/store.ts) of who each folder is signed in as. */
+    const keys = (folders: Array<{ id: string; key: string; keySince?: number }>) =>
+      writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ folders }))
+    const first = async (requests: ReturnType<typeof startUsage>, engine: 'claude' | 'codex') =>
+      ((await requests.usage_read!({ profile: { engine, id: 'default' } }, ASKER)) as { providers: unknown[] }).providers[0]
+
+    it('however old: a week spent two hours ago, its reset ahead', async () => {
+      report({ seven_day: { used_percentage: 100, resets_at: s('2026-11-10T00:00:00Z') } }, undefined, NOW - 2 * HOUR)
+      expect(await first(usage().requests, 'claude')).toEqual({ provider: 'claude', account: null, outcome: 'unreachable', source: 'cli', message: STALE_REPORT,
+        windows: [{ window: 'seven_day', usedPercent: 100, resetsAt: Date.parse('2026-11-10T00:00:00Z'), at: NOW - 2 * HOUR }] })
+    })
+
+    it('one of Codex\'s that names no reset', async () => {
+      const codex = async (): Promise<CodexRateLimits> => ({ ...CODEX, primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: null }, secondary: null })
+      expect(await first(usage({ codex }).requests, 'codex')).toMatchObject({ windows: [{ window: 'five_hour', usedPercent: 1, resetsAt: null }] })
+    })
+
+    it('a Claude reading names the account its folder is signed in as, and no engine is asked', async () => {
+      report({ five_hour: { used_percentage: 5, resets_at: null } })
+      keys([{ id: defaultOf('claude'), key: W }])
+      const { requests, deps } = usage()
+      expect(await first(requests, 'claude')).toMatchObject({ account: W, outcome: 'answered', windows: [{ window: 'five_hour' }] })
+      expect(deps.codex).not.toHaveBeenCalled()
+    })
+
+    it('a Claude report from before another account signed in is nobody\'s; the next one is the new account\'s', async () => {
+      const spent = { seven_day: { used_percentage: 100, resets_at: s('2026-11-10T00:00:00Z') } }
+      keys([{ id: defaultOf('claude'), key: X, keySince: NOW - MINUTE }])
+      report(spent, undefined, NOW - MINUTE - 1)
+      const before = await first(usage().requests, 'claude')
+      expect(before).toMatchObject({ account: null, outcome: 'answered' })
+      expect(before).not.toHaveProperty('windows')
+      report(spent, undefined, NOW - MINUTE)
+      expect(await first(usage().requests, 'claude')).toMatchObject({ account: X, windows: [{ usedPercent: 100 }] })
+      // The clock set back since: a time ahead of it says nothing.
+      keys([{ id: defaultOf('claude'), key: X, keySince: NOW + HOUR }])
+      expect(await first(usage().requests, 'claude')).toMatchObject({ account: X, windows: [{ usedPercent: 100 }] })
+    })
+
+    it('a Codex window of any other length is in none', async () => {
+      const codex = async () => ({ ...CODEX, primary: { usedPercent: 1, windowDurationMins: 60, resetsAt: null }, secondary: { usedPercent: 2, windowDurationMins: null, resetsAt: null } } as CodexRateLimits)
+      expect(await first(usage({ codex }).requests, 'codex')).toMatchObject({ outcome: 'answered', windows: [] })
+    })
+
+    it('a kept Codex answer of the account before is passed by, and the new account\'s is kept', async () => {
+      const other: CodexRateLimits = { ...CODEX, account: 'acct-other' } as CodexRateLimits
+      const codex = vi.fn(async (): Promise<CodexRateLimits> => other).mockResolvedValueOnce(CODEX)
+      const { requests } = usage({ codex })
+      keys([{ id: defaultOf('codex'), key: accountKey('codex', 'acct-codex') }])
+      await first(requests, 'codex')
+      await first(requests, 'codex')
+      expect(codex).toHaveBeenCalledTimes(1)
+      keys([{ id: defaultOf('codex'), key: accountKey('codex', 'acct-other'), keySince: NOW }])
+      for (let i = 0; i < 2; i++) expect(await first(requests, 'codex')).toMatchObject({ account: accountKey('codex', 'acct-other') })
+      expect(codex).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('usage_read: no report yet is unreachable, with the reason the route shows', async () => {
@@ -450,5 +536,45 @@ describe('the usage service', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+
+  // One linked folder led to a share whose computer was off: each of these held the daemon's thread 18 s on Windows, where
+  // it is the terminals' too.
+  it('usage_read for an account looks at its folder alone, and one whose folder is gone is unknown as fast', async () => {
+    const real = realpathSync(dataDir), folders = { claude: join(real, 'work'), codex: join(real, 'codex-work') }
+    for (const folder of Object.values(folders)) mkdirSync(folder)
+    expect(linkClaudeProfile(folders.claude, 'machine-1')).toHaveProperty('profile')
+    linkCodexProfile(folders.codex)
+    const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+    const ids = { claude: (await store.add('claude', folders.claude)).id, codex: (await store.add('codex', folders.codex)).id }
+    report({ five_hour: { used_percentage: 64, resets_at: null } }, folders.claude)
+    const codex = vi.fn(async () => CODEX)
+    const { requests } = usage({ codex })
+    const ask = (engine: 'claude' | 'codex') => requests.usage_read!({ profile: { engine, id: ids[engine] } }, ASKER)
+    lists.made = []
+    expect(await ask('claude')).toEqual({ providers: [expect.objectContaining({ body: { five_hour: { utilization: 64, resets_at: null } } })] })
+    expect(await ask('codex')).toEqual({ providers: [expect.objectContaining({ provider: 'codex', outcome: 'answered' })] })
+    expect(codex.mock.calls).toEqual([[{ codexHome: folders.codex }]])
+    // Its disk doesn't answer, which says nothing of whether it is there.
+    vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
+    expect(await ask('claude')).toEqual({ error: 'NOT_ANSWERING' })
+    vi.mocked(readAccountFolder).mockRejectedValueOnce(new Error('fixture'))
+    expect(await ask('claude')).toEqual({ error: 'INTERNAL' })
+    for (const engine of ['claude', 'codex'] as const) {
+      rmSync(folders[engine], { recursive: true })
+      expect(await ask(engine)).toEqual({ error: 'PROFILE_UNKNOWN' })
+    }
+    expect(lists.made).toEqual([])
+  })
+
+  it('usage_read for an account that was removed finds its folder as any other', async () => {
+    const work = join(dataDir, 'work')
+    mkdirSync(work)
+    linkClaudeProfile(work, 'machine-1')
+    const store = createAccountStore(dataDir, { machineId: 'machine-1', now: () => NOW, home: emptyHome, env: async () => ({}) })
+    const { id } = await store.add('claude', work)
+    await store.remove(id)
+    report({ five_hour: { used_percentage: 64, resets_at: null } }, work)
+    expect(await usage().requests.usage_read!({ profile: { engine: 'claude', id } }, ASKER)).toEqual({ providers: [expect.objectContaining({ outcome: 'answered' })] })
   })
 })

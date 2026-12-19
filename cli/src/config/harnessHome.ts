@@ -18,6 +18,7 @@ export const HARNESS_ENTRIES = {
   bin: 'data',
   dsh: 'data',
   'claude-profiles': 'data',
+  'codex-profiles': 'data',
   'desktop-app-v2': 'data',
   'viewer-app-v2': 'data',
   tui: 'data',
