@@ -31,6 +31,9 @@ export const ROW_CARD_ID = /^[wqdus][0-9a-f]{8}$/
 export const ROW_OPTS_MAX = 3
 /** A choice's label a dial keeps (firmware HT_NEED_LABEL, 42 with its end). */
 export const ROW_LABEL_MAX_BYTES = 41
+/** A menu row's line and choices together, as JSON writes them: the widest line of any other row alone (dialText.ts), so
+ *  eight menus fit a dial's frame as eight other rows do (needs.ts NeedsDial.frame). A computer's own take half of it. */
+const MENU_JSON_MAX_BYTES = 2 * NOTICE_LINE_MAX_BYTES
 /** A computer's own Needs you row as its post carries it to a dial host (#5683): its line and place as the row holds
  *  them, its buttons, and for the usage-limit menu its choices and the quota row it took the place of (#5326). */
 export interface NoticeRowCard {
@@ -179,6 +182,7 @@ export function parseRowCard(value: unknown): NoticeRowCard | null {
   const opts = menu ? optsOf(value.opts) : undefined
   const agent = agentOf(value.agent)
   if (opts === null || (!menu && value.opts !== undefined) || agent === null) return null
+  if (opts && Buffer.byteLength(JSON.stringify(line) + JSON.stringify(opts)) > MENU_JSON_MAX_BYTES) return null
   return {
     id, kind: kind as RowKind, line, where, act: act as NoticeRowCard['act'], ...(opts && { opts }),
     ...(pick !== undefined && { pick: pick as boolean }), ...(replaces !== undefined && { replaces: replaces as string }), sound, agent,
