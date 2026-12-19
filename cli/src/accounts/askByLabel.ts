@@ -7,6 +7,9 @@
  * (switcher.ts), and its end is told by what the agent's row says then. Nobody is held here for longer than the core waits for a
  * service: `harness wait` is for that.
  *
+ * The start that a tool asks for by a label, `accounts_list { labels: true, engine, start }`, is looked up and judged the same way
+ * (`start` below). Its answer alone holds a folder, for that computer's own `agent_create`: no tool prints it.
+ *
  * `by` is the client's own word. It decides who goes first and whether the switch counts for `heldUntil`, and allows nothing: one
  * that says `tap` can do what the person at that terminal can.
  */
@@ -17,11 +20,11 @@ import { byLabel, labelOf } from './labels.js'
 import { isName } from './shared.js'
 import type { AccountStore, DefaultsDeps } from './store.js'
 import { HOLD_MS, inTime, type createSwitcher } from './switcher.js'
-import type { Account, Identity, SwitchWhy } from './types.js'
+import type { Account, AccountEngine, Identity, SwitchWhy } from './types.js'
 
 export interface AskByLabelDeps extends DefaultsDeps {
   store: Pick<AccountStore, 'look' | 'list'>
-  switcher: Pick<ReturnType<typeof createSwitcher>, 'meets' | 'heldUntil' | 'check' | 'ask' | 'state'>
+  switcher: Pick<ReturnType<typeof createSwitcher>, 'meets' | 'heldUntil' | 'check' | 'takesNew' | 'ask' | 'state'>
   door: Pick<CoreDoor, 'look'>
   rows(): Promise<readonly AgentView[]>
   /** Who was signed in when last read. Asks nobody. */
@@ -47,6 +50,9 @@ const labelled = ({ to, from }: Going): Answer => ({ account: labelOf(to), ...(f
 export function createAskByLabel({ store, switcher, door, rows, identity, readNow, canMove, now, ...defaults }: AskByLabelDeps): {
   /** It never waits longer than HELD_MS, nor past [closed], when the connection that asked is gone. */
   answer(payload: Record<string, unknown>, closed?: AbortSignal): Promise<Answer>
+  /** The folder of the account a new agent is to start on, as it is read now, or why it can't: never another account, nor System
+   *  default in its place. `account` is its label, and System default has no folder. It waits no longer than `answer` does. */
+  start(payload: Record<string, unknown>, closed?: AbortSignal): Promise<Answer>
   /** That agent's `state` is another. */
   changed(agentId: string): void
 } {
@@ -64,6 +70,17 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
     return mine
   }
 
+  /** The account of [engine] that is called [label], or why none is. */
+  async function meant(engine: AccountEngine, label: string): Promise<Account | { error: 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' }> {
+    await store.look()
+    const accounts = store.list(engine)
+    // Of an account's folders the one that is signed in is meant, and since the service started nobody may have asked which is.
+    const isTwin = ({ id, key }: Account): boolean => key !== null && accounts.some((each) => each.id !== id && each.key === key)
+    for (const each of accounts) if (identity(each.id).state === 'unknown' && isTwin(each)) await readNow(each)
+    const to = byLabel(accounts, label, ({ id }) => identity(id).state === 'in')
+    return to === 'none' ? { error: 'UNKNOWN_ACCOUNT' } : to === 'several' ? { error: 'SAME_LABEL' } : to
+  }
+
   /** Refuses it, or has it [going]. It isn't asked for any more once [signal] is over. */
   async function ask({ agentId, label, by, self }: Asked, going: (its: Going) => void, signal: AbortSignal): Promise<Answer | null> {
     // One that is being restarted just then doesn't run.
@@ -72,14 +89,9 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
     if (row.guest) return { error: 'NOT_YOURS' }
     const { engine } = row
     if (engine !== 'claude' && engine !== 'codex' || row.grid || row.gateway) return { error: 'NO_ACCOUNTS' }
-    await store.look()
+    const to = await meant(engine, label)
+    if ('error' in to) return to
     const accounts = store.list(engine)
-    // Of an account's folders the one that is signed in is meant, and since the service started nobody may have asked which is.
-    const isTwin = ({ id, key }: Account): boolean => key !== null && accounts.some((each) => each.id !== id && each.key === key)
-    for (const each of accounts) if (identity(each.id).state === 'unknown' && isTwin(each)) await readNow(each)
-    const to = byLabel(accounts, label, ({ id }) => identity(id).state === 'in')
-    if (to === 'none') return { error: 'UNKNOWN_ACCOUNT' }
-    if (to === 'several') return { error: 'SAME_LABEL' }
     const want = { to, by, self, named: true, mayEnd: false }, met = switcher.meets(agentId, want)
     // One that is being restarted is on neither of the two: its row says which it left. Where nobody can tell, the check says so.
     const left = met && switcher.state(agentId)?.from
@@ -156,7 +168,7 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
       if (typeof agentId !== 'string' || !agentId || typeof label !== 'string' || typeof self !== 'boolean') return INVALID
       // Only an agent asks for itself. The others are of a person's tap, by an account's id.
       if (by !== 'agent' && (by !== 'tap' || self) || [to, stop, action, mayEnd].some((each) => each !== undefined)) return INVALID
-      if (!isName(label.trim()) || /\p{Cc}/u.test(label) || label.includes('@')) return { error: 'UNKNOWN_ACCOUNT' }
+      if (!canBeLabel(label)) return { error: 'UNKNOWN_ACCOUNT' }
       // Set as it is queued: the time can be over, or the connection closed, at that very moment.
       let its = null as Going | null
       const answer = await inTime(HELD_MS, async (signal) =>
@@ -164,11 +176,23 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
           ?? (its && !signal.aborted ? heard(agentId, its, signal) : null), closed)
       return answer ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
     },
+    async start({ engine, start: label }, closed) {
+      if (engine !== 'claude' && engine !== 'codex' || typeof label !== 'string') return INVALID
+      if (!canBeLabel(label)) return { error: 'UNKNOWN_ACCOUNT' }
+      return await inTime(HELD_MS, async (): Promise<Answer> => {
+        const to = await meant(engine, label)
+        if ('error' in to) return to
+        const no = await switcher.takesNew(to)
+        if (no) return refusal({ to, from: undefined }, no.why, { resetsAt: no.until })
+        return { labels: true, account: labelOf(to), ...(to.home === null ? {} : { [engine === 'claude' ? 'claudeHome' : 'codexHome']: to.home }) }
+      }, closed) ?? { error: 'BUSY' }
+    },
     changed(agentId) { for (const hear of [...held]) hear(agentId) },
   }
 }
 
 const INVALID = { error: 'INVALID_REQUEST' }
+const canBeLabel = (typed: string): boolean => isName(typed.trim()) && !/\p{Cc}/u.test(typed) && !typed.includes('@')
 
 /** Why it stays, as far as that is said to an agent: [to] is the label of where it was to go. None where it has unsent text,
  *  which nothing is typed behind, nor where it isn't known to stand where it was. */

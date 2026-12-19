@@ -526,7 +526,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
   })
 
-  /** The switch that a tool asks for, by an account's label. */
+  /** The switch that a tool asks for, and the start of a new agent, by an account's label. */
   const asks = createAskByLabel({
     store, switcher, door, home, env, now, identity: identityOf, readNow, canMove, rows: async () => eachOnce(await rows()),
   })
@@ -553,7 +553,8 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   })
   return {
     ...own('accounts_list', (payload, _, closed) => payload.labels === true
-      ? payload.agents === undefined ? labels.answer(payload) : events.answer(payload, closed)
+      ? payload.start !== undefined ? asks.start(payload, closed)
+        : payload.agents === undefined ? labels.answer(payload) : events.answer(payload, closed)
       : payload.newAgents === true ? newAgents() : list(payload.refresh)),
     ...own('accounts_update', update),
     ...own('accounts_add', add),
