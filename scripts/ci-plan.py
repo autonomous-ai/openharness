@@ -750,9 +750,11 @@ NOT_READ = {"cli": ("cli/e2e/",)}
 # test data, or a script run only by hand. {source: (why, {path the scan reports, or a folder "dir/" covering it})}.
 # A folder covers the paths under it named from the repository root. A string that names no file (the scan reports its
 # folder) is covered by itself, as the scan reads it ("desktop/My" of "desktop/My Harness.lnk"): an entry for the
-# whole folder would hide every real read there. A relative read ("../../cli/x.ts") is always a
-# read, but one that also names a path inside its file's own directory, which the scan then fails closed on: there an
-# entry naming exactly the outside path covers it (the setup action's `../backend`, also beside it in .github/actions/).
+# whole folder would hide every real read there. A relative read ("../../cli/x.ts") is a read whatever folder an entry
+# names, but for two kinds. One that an entry names exactly as it is written ("../docs/station.md") is data while the
+# path it may resolve to is no file or folder here: once it is, the scan finds it again. One that also names a path
+# inside its file's own directory, which the scan then fails closed on, is covered by an entry naming exactly the
+# outside path (the setup action's `../backend`, also beside it in .github/actions/).
 NOT_READS = {
     ".github/actions/cli-e2e-setup/action.yml": ("the real backend, set up only for a job that asks (linux-e2e, which "
                                                  "declares backend/); dial-hosts does not", {"backend/"}),
@@ -769,20 +771,26 @@ NOT_READS = {
            "scenarios.close-did-it-train-two.spec.ts",
            "scenarios.held-close-dropped-one.spec.ts",
            "scenarios.keep-partial-val-one.spec.ts",
-           "scenarios.long-train-1.spec.ts",
            "scenarios.long-train-2.spec.ts",
            "scenarios.long-train-3.spec.ts",
-           "scenarios.long-train-4.spec.ts",
            "scenarios.long-train-6.spec.ts",
            "scenarios.long-train-7.spec.ts",
            "scenarios.long-train-8.spec.ts",
            "scenarios/close-aside-val-one/scenario.json",
-           "scenarios/long-train-1/scenario.json",
            "scenarios/long-train-2/scenario.json",
            "scenarios/long-train-3/scenario.json",
            "scenarios/long-train-1/repo/scripts/links.js",
            "scenarios/long-train-8/repo/scripts/platform.js",
        )},
+    # These also hold a link between two pages of that repository, named here exactly.
+    **{f"cli/evals/dial-skill/{source}": ("test data: a file in the scenario's own repo", {"docs/", *links})
+       for source, links in (
+           ("scenarios.long-train-1.spec.ts", ("../docs/station.md", "../docs/stations.md")),
+           ("scenarios.long-train-4.spec.ts", ("../docs/paper-size.md", "../docs/paper-sizes.md")),
+           ("scenarios/long-train-1/scenario.json", ("../docs/station.md",)),
+       )},
+    "cli/evals/dial-skill/scenarios/long-train-4/scenario.json": ("test data: a file in the scenario's own repo",
+                                                                  {"../docs/paper-size.md"}),
     "cli/src/engines/__fixtures__/other-runtime.golden.json": ("test data: a model name", {"provider/"}),
     "cli/src/lib/connectors/call.spec.ts": ("test data: files in a temporary home", {"docs/"}),
     "cli/src/lib/sessionSearch/turns.spec.ts": ("test data: a tool call's file path", {"desktop/"}),
@@ -1380,6 +1388,9 @@ def undeclared_reads(root, suite, known_paths=(), inputs=None):
                         probe = known + "x" if known.endswith("/") else known
                         if known not in data and not shared_input(probe) and not reads(suite, probe, inputs):
                             found.append((source, known))
+                continue
+            # A string an entry names exactly is data only while nothing here has the path it may resolve to.
+            if relative in data and not any(target in tracked or target in folders for target in targets):
                 continue
             for target in targets:
                 if target.split("/", 1)[0] == top:
