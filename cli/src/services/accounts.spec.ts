@@ -214,6 +214,52 @@ describe('the list', () => {
   })
 })
 
+describe('where new agents start', () => {
+  const start = (service: Service): Promise<Json> => service.ask('accounts_list', { newAgents: true })
+
+  it("is each engine's account in use with its folder, with no sign-in, usage or other computer asked", async () => {
+    link('work')
+    other.answer = holds([there(X)])
+    const service = started()
+    await isUp(service)
+    other.sent = []; asked = []; now += 2 * MINUTE
+    expect(await start(service)).toEqual({ engines: [
+      { engine: 'claude', newAgents: idOf('claude default'), newAgentsHome: null }, { engine: 'codex', newAgents: idOf('codex default'), newAgentsHome: null },
+    ] })
+    // One picked just before is in it.
+    const picked = service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('work'), newAgentsHome: join(home, 'work') })
+    expect(asked).toEqual([])
+    await picked
+    expect(other.sent).toEqual([])
+  })
+
+  it('says a picked one whose folder is gone, in place of System default, until it is back or another is picked', async () => {
+    link('work')
+    const service = started()
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('work') })
+    await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('work'), name: 'Work' })
+    const id = idOf('work')
+    renameSync(join(home, 'work'), join(home, 'elsewhere'))
+    expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: id, missing: true, name: 'Work', number: 1 })
+    expect((await list(service)).newAgents).toBe(idOf('claude default'))
+    renameSync(join(home, 'elsewhere'), join(home, 'work'))
+    expect(claude(await start(service))).toMatchObject({ newAgents: id, newAgentsHome: join(home, 'work') })
+    rmSync(join(home, 'work'), { recursive: true })
+    await service.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf('claude default') })
+    expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: idOf('claude default'), newAgentsHome: null })
+  })
+
+  it('is an error while the accounts cannot be read, never System default', async () => {
+    const file = join(root, 'data', 'accounts.json')
+    mkdirSync(file)
+    const service = started()
+    expect(await start(service)).toEqual({ error: 'INTERNAL' })
+    rmSync(file, { recursive: true })
+    expect(claude(await start(service))).toMatchObject({ newAgentsHome: null })
+  })
+})
+
 describe('what the other computers hold', () => {
   it('an account signed in there alone is a row of its own, over a restart with that computer off, until it says otherwise', async () => {
     other.answer = holds([there(X), there(Y)], record(X, 'Work'), record(Y, null, { number: { value: 3, at: 200 } }))
@@ -443,6 +489,7 @@ describe("the account's own people alone", () => {
     other.answer = holds([])
     const service = started()
     expect(await service.ask(type, { engine: 'claude', action: 'dismiss', path: folder('x'), id: idOf('work') }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
+    expect(await service.ask(type, { newAgents: true }, asker)).toEqual({ error: 'OWNER_REQUIRED' })
     expect(asked).toEqual([])
   })
 })

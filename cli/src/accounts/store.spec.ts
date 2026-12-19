@@ -255,6 +255,7 @@ describe('the folders', () => {
     await vi.advanceTimersByTimeAsync(LOOK_MS)
     await look
     expect(store.inUse('claude').home).toBeNull()
+    expect(store.picked('claude')).toEqual({ account: store.list('claude')[1], there: false })
     expect(names(store)).toEqual(['default', 'a', 'b'])
     await store.look()
     expect([silent.looks, vi.getTimerCount()]).toEqual([1, 0])
