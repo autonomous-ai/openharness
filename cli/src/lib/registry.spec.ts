@@ -3606,10 +3606,10 @@ describe('fork origin record — persistence edges', () => {
     const { registry } = await loadRegistryModule()
     registry.load()
     const { agentId } = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%14' }], cwd: '/tmp/w', forkedFrom: origin }))!
-    const bind = (sessionId: string, tmuxPane = '%14') => {
+    const bind = (sessionId: string, hook: Partial<RegisterInput> = {}) => {
       const transcriptPath = join(dataDir, `${sessionId}.jsonl`)
       writeFileSync(transcriptPath, '{}\n')
-      return registry.register({ sessionId, transcriptPath, tmuxPane, cwd: '/tmp/w' })
+      return registry.register({ sessionId, transcriptPath, tmuxPane: '%14', cwd: '/tmp/w', ...hook })
     }
     return { registry, agentId, bind }
   }
@@ -3623,6 +3623,38 @@ describe('fork origin record — persistence edges', () => {
     expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'after-clear' })
     expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
     expect(onDisk().find(r => r.agentId === agentId)).not.toHaveProperty('forkedFrom')
+  })
+
+  // Nothing is replaced then, as the row has no conversation: only the hook's own word says it was cleared.
+  it('drops the fork origin at a /clear that is the first hook to bind the fork', async () => {
+    const { registry, agentId, bind } = await boundFork()
+    await bind('after-clear', { source: 'clear' })
+    expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'after-clear' })
+    expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
+  })
+
+  describe('a fork whose copy\'s transcript is gone is let go', () => {
+    async function letGo() {
+      const fork = await boundFork()
+      await fork.bind('the-copy', { source: 'fork' })
+      rmSync(join(dataDir, 'the-copy.jsonl'))
+      await fork.registry.revalidateBinding(fork.agentId)
+      expect(fork.registry.byAgent(fork.agentId)).toMatchObject({ sessionId: '', forkedFrom: origin })
+      return fork
+    }
+
+    it('drops the fork origin at a /clear', async () => {
+      const { registry, agentId, bind } = await letGo()
+      await bind('after-clear', { source: 'clear' })
+      expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'after-clear' })
+      expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
+    })
+
+    it('keeps it when the copy comes back', async () => {
+      const { registry, agentId, bind } = await letGo()
+      await bind('the-copy', { source: 'resume' })
+      expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'the-copy', forkedFrom: origin })
+    })
   })
 
   it('drops the fork origin when the first conversation it opens is the source\'s own', async () => {
@@ -3640,7 +3672,7 @@ describe('fork origin record — persistence edges', () => {
     expect(registry.byAgent(agentId)).not.toHaveProperty('forkedFrom')
 
     const second = (await registry.openPendingAgent({ engine: 'claude', runtimes: [{ backend: 'tmux', paneId: '%15' }], cwd: '/tmp/w', forkedFrom: origin }))!
-    await bind('second-copy', '%15')
+    await bind('second-copy', { tmuxPane: '%15' })
     await bind('second-copy')
     expect(registry.byAgent(agentId)).toMatchObject({ sessionId: 'second-copy' })
     expect(registry.byAgent(second.agentId)).toMatchObject({ sessionId: '', active: true })

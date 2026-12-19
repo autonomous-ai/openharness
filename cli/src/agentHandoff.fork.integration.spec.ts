@@ -178,6 +178,18 @@ describe('fork record → registry → stopped copy → inheritance (real module
     }
   })
 
+  it('a fork cleared before any hook had bound it hands over nothing of its source', async () => {
+    const m = await modules()
+    const { parent, fork } = await forkOfParent(m)
+    const transcriptPath = join(projects, '-ws', `${FOUND_SESSION}.jsonl`)
+    writeFileSync(transcriptPath, JSON.stringify({ sessionId: FOUND_SESSION, type: 'system', cwd: ws, timestamp: iso(Date.now()) }) + '\n')
+    await m.registry.register({ sessionId: FOUND_SESSION, transcriptPath, tmuxPane: '%7', cwd: ws, source: 'clear' })
+    const cleared = m.registry.byAgent(fork.agentId)!
+    expect(cleared.sessionId).toBe(FOUND_SESSION)
+    const { file } = await m.prepareAgentHandoff(cliDeps(m, [parent, cleared]), { agentId: fork.agentId, changeId: CHANGE, targetEngine: 'codex' })
+    expect(file ? handoffMd(fork.agentId) : '').not.toContain('PRE-FORK ask')
+  })
+
   it('a recorded transcript that moved is found again by session id through the real lookup', async () => {
     const m = await modules()
     const { parent, parentFile, fork } = await forkOfParent(m)
