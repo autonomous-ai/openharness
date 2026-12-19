@@ -1,5 +1,5 @@
 import { randomFillSync } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, sep } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -12,19 +12,29 @@ import { codexFiles } from './codexFiles.js'
 import { copySession } from './copy.js'
 
 /** Each folder read, how many more names than it has the year's has, each compressed file opened, and the file whose copy has no
- *  room. */
-const disk = vi.hoisted(() => ({ read: [] as string[], more: 0, opened: [] as { fd: number }[], full: '' }))
+ *  room. `held`: files that are in memory alone, by their paths: a thousand take half a minute to write and remove on a busy Mac.
+ *  `fd`: of a real one, as what opens a file asks the system whether it is one. */
+const disk = vi.hoisted(() => ({ read: [] as string[], more: 0, opened: [] as { fd: number }[], full: '', held: new Map<string, Buffer>(), fd: -1 }))
 vi.mock('node:fs/promises', async (real) => {
+  const { basename, dirname } = await import('node:path')
   const fs = (await import('../testing/silentDisk.js')).withSilentDisk(await real())
   const readdir = async (path: string, options: object) => {
     disk.read.push(path)
     const inside = await (fs.readdir as unknown as (path: string, options: object) => Promise<object[]>)(path, options)
     if (path.endsWith('2026')) return [...inside, ...Array.from({ length: disk.more }, () => ({ name: 'x', isDirectory: () => false, isFile: () => false }))]
+    for (const held of disk.held.keys()) if (dirname(held) === path) inside.push({ name: basename(held), isDirectory: () => false, isFile: () => true })
     // Some disks give names in any order.
     return [...inside.filter((_, i) => i % 2), ...inside.filter((_, i) => !(i % 2))]
   }
   const open = async (...args: Parameters<typeof fs.open>) => {
     if (disk.full && String(args[0]).endsWith(`${disk.full}.harness-part`)) throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' })
+    const held = disk.held.get(String(args[0]))
+    if (held !== undefined) {
+      return {
+        fd: disk.fd, stat: async () => ({ size: held.length }), close: async () => {},
+        read: async (into: Buffer, offset: number, length: number, at: number) => ({ bytesRead: held.copy(into, offset, at, at + length) }),
+      } as unknown as Awaited<ReturnType<typeof fs.open>>
+    }
     const file = await fs.open(...args)
     if (String(args[0]).endsWith('.zst')) disk.opened.push(file)
     return file
@@ -46,7 +56,7 @@ beforeEach(() => {
   home = join(root, 'Công ty của tôi', '.codex')
   into = join(root, 'tài khoản hai')
   for (const folder of [home, into]) mkdirSync(folder, { recursive: true })
-  Object.assign(disk, { read: [], more: 0, opened: [], full: '' })
+  Object.assign(disk, { read: [], more: 0, opened: [], full: '', held: new Map() })
   logged = []
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -147,11 +157,15 @@ describe('a conversation that begins in another rollout', () => {
   // Each edit of the newest prompt begins another.
   it('1,000 come, and one more is refused: it would go on without its beginning', async () => {
     const chain = Array.from({ length: 1002 }, (_, i) => i ? idOf(i) : ID)
-    for (const [i, id] of chain.entries()) put(at(id), lines(meta(id, i >= 1000 ? {} : { from: [chain[i + 1], ''] })))
+    const hold = (i: number, parent?: string): void => { disk.held.set(join(home, at(chain[i])), Buffer.from(lines(meta(chain[i], parent ? { from: [parent, ''] } : {})))) }
+    mkdirSync(join(home, DAY), { recursive: true })
+    disk.fd = openSync(process.execPath, 'r')
+    for (const i of chain.keys()) hold(i, i < 1000 ? chain[i + 1] : undefined)
     const { others } = await files()
     expect(others.map(({ from }) => relative(home, from).split(sep).join('/'))).toEqual(chain.slice(1, 1001).map((id) => at(id)))
-    put(at(chain[1000]), lines(meta(chain[1000], { from: [chain[1001], ''] })))
+    hold(1000, chain[1001])
     await expect(files()).rejects.toMatchObject({ code: 'TOO_MANY_PARENTS' })
+    closeSync(disk.fd)
   })
 
   it('a circle ends', async () => {
