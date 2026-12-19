@@ -112,6 +112,7 @@ import '../widgets/workspace_account_button.dart';
 import '../widgets/grid_model_picker.dart';
 import '../widgets/workspace_subscription_usage.dart';
 import '../widgets/workspace_accounts_menu.dart';
+import '../widgets/pane_list.dart' show paneListClock;
 import '../widgets/pane_menu.dart';
 import '../store/store_mark.dart';
 import '../store/store_screen.dart';
@@ -838,6 +839,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     _modelsMenu = widget.modelsMenu ?? app.modelsMenu;
     _modelsMenu!.addListener(_subscriptionUsageChanged);
     app.accounts.addListener(_subscriptionUsageChanged);
+    paneListClock.addListener(_usageAged);
     _pickerModels = ModelSearchCatalog(
       app.modelManager,
       _modelsMenu!,
@@ -1002,6 +1004,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     app.modelManager.removeListener(_modelManagerChanged);
     _modelsMenu?.removeListener(_subscriptionUsageChanged);
     app.accounts.removeListener(_subscriptionUsageChanged);
+    paneListClock.removeListener(_usageAged);
     app.modelManager.setPanelVisible(false);
     _modelsRequests?.cancel();
     _keymap.removeListener(_keymapChanged);
@@ -1682,8 +1685,19 @@ class _SwarmScreenState extends State<SwarmScreen> {
       WorkspaceSubscriptionUsage.of(
         app.accounts,
         _modelsMenu?.rows ?? const [],
-        DateTime.now(),
+        paneListClock.now(),
       );
+
+  /// What the bar said of the subscriptions at the last minute.
+  String? _usageSaid;
+
+  /// Its ages move, and a figure goes at its reset, with nothing read.
+  void _usageAged() {
+    final said = _subscriptionUsage.text;
+    if (said == _usageSaid) return;
+    _usageSaid = said;
+    _subscriptionUsageChanged();
+  }
 
   List<MachineState> get _footerMachines => app.machineStates.values
       .where(

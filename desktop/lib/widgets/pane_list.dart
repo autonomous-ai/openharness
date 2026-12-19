@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -29,7 +30,7 @@ const double kPaneListWidth = 280;
 /// One clock for the List's ages, ticking at each whole minute while
 /// something listens and the app is in front. No listeners means no timer.
 class MinuteClock extends ChangeNotifier with WidgetsBindingObserver {
-  MinuteClock({DateTime Function()? now}) : now = now ?? DateTime.now;
+  MinuteClock({DateTime Function()? now}) : now = now ?? (() => clock.now());
   final DateTime Function() now;
   Timer? _timer;
   int? _minute;

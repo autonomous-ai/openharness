@@ -263,7 +263,7 @@ class AccountsController extends ChangeNotifier {
   void turnEnded(String machineId) => _machines[machineId]?.spent = true;
 
   /// The accounts in use on [machineId] to read beside its plain `usage_read`, which answers for System default alone:
-  /// once a turn may have spent of them, and before what was read of them gets too old to show.
+  /// once a turn may have spent of them, and before what was read of them is an old figure.
   List<EngineAccount> takeSpent(String machineId) {
     final machine = _machines[machineId];
     if (machine == null || !(machine.spent || _isDue(machine))) return const [];

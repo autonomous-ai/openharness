@@ -154,21 +154,23 @@ class WorkspaceSubscriptionUsage {
       final signedIn = account.state == AccountState.signedIn;
       final usage = signedIn ? usageOf(account) : null;
       final shown = usage?.shown(now), used = shown?.usedPercent;
+      final age = shown == null ? null : oldAge(shown.at, now);
       final limited = signedIn && isLimited(account, now);
       accounts.add(
         WorkspaceSubscriptionAccount(
           id: engine.engine.name,
           engine: engine.engine.name,
           name: engine.engine.label,
-          figure: _figure(used),
+          figure: [_figure(used), ?age].join(' · '),
           tone: limited ? WorkspaceUsageTone.exhausted : _tone(used),
           about: [if (!gone) accountName(account)],
           note: gone
               ? folderGoneLine(account.name, account.number)
               : usageLine(account, usage, now) ?? kUsageUnavailable,
           limits: [
-            // Any other line says its age itself.
-            if (limited && shown != null) ?readAgeLine(shown.at, now),
+            // An old figure's line says it itself.
+            if (shown != null && (limited || age == null))
+              ?readAgeLine(shown.at, now),
             for (final window in usage?.current(now) ?? const <AccountWindow>[])
               windowUsedLine(window, now),
           ],

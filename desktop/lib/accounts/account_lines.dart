@@ -64,8 +64,8 @@ String? identityLine(EngineAccount account) {
   return said.isEmpty ? null : said;
 }
 
-/// What is used of [account], by [usage], with its age on a line of its own once it is not fresh, or why it isn't known.
-/// Null: nothing has read it yet, or not since it reset.
+/// What is used of [account], by [usage], with its reset, or with its age once it is an old figure; or why it isn't
+/// known. Null: nothing has read it yet.
 String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   switch (account.state) {
     case AccountState.signedOut:
@@ -83,12 +83,13 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
   }
   final shown = usage?.shown(now);
   if (shown == null) {
-    return usage?.isTooOld(now) ?? false ? kUsageUnavailable : null;
+    return usage?.isOfAccount ?? false ? kUsageUnavailable : null;
   }
-  return [
-    withReset('${percentUsed(shown.usedPercent)} used', shown.resetsAt, now),
-    ?readAgeLine(shown.at, now),
-  ].join('\n');
+  final used = '${percentUsed(shown.usedPercent)} used';
+  return switch (oldAge(shown.at, now)) {
+    final age? => '$used · $age ago',
+    null => withReset(used, shown.resetsAt, now),
+  };
 }
 
 bool isLimited(EngineAccount account, DateTime now) =>

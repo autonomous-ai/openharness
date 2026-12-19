@@ -98,13 +98,21 @@ String withReset(String line, DateTime? resetsAt, DateTime now) {
   return left == null ? line : '$line · resets in $left';
 }
 
-/// How long a figure is shown before it is too old to trust.
+/// How long a figure passes for a live one. An older one is shown with its [oldAge], or where nothing says when its
+/// window starts over, not at all.
 const kUsageMaxAge = Duration(hours: 1);
 
-/// How old a figure of [at] is, so that an hour-old one never passes for a live one. Null while it is fresh.
+/// The age of a figure of [at] that is no live one, `2h` or `3d`. Null for one that is.
+String? oldAge(DateTime at, DateTime now) {
+  final age = now.difference(at);
+  if (age < kUsageMaxAge) return null;
+  return age.inDays < 1 ? '${age.inHours}h' : '${age.inDays}d';
+}
+
+/// When a figure of [at] was read, for a tooltip. Null while it is fresh.
 String? readAgeLine(DateTime at, DateTime now) {
   final age = now.difference(at).inMinutes;
-  return age < 2 ? null : 'Read $age min ago';
+  return age < 2 ? null : 'Read ${oldAge(at, now) ?? '$age min'} ago';
 }
 
 /// One limit as a line of a tooltip.
