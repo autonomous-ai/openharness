@@ -1428,7 +1428,7 @@ class _Gallery extends StatelessWidget {
             'accounts',
             'Accounts: System default in use, one with its usage, one signed '
                 'out, one at its limit, one that is System default\'s too, and '
-                'one signed in on another computer only; the sign-in panel\'s '
+                'one signed in on another computer only; an old figure; the sign-in panel\'s '
                 'steps; the status bar\'s subscriptions and the menu a click '
                 'opens',
             [
@@ -1607,7 +1607,14 @@ class _AccountsDaemon extends WsConn {
         {
           'engine': 'codex',
           'newAgents': 'default',
-          'accounts': [_account('default', email: 'ada', used: 84)],
+          'accounts': [
+            _account(
+              'default',
+              email: 'ada',
+              used: 84,
+              read: const Duration(hours: 2, minutes: 10),
+            ),
+          ],
         },
       ],
     ],
@@ -1622,9 +1629,10 @@ class _AccountsDaemon extends WsConn {
     double? used,
     bool limited = false,
     String? sameAs,
+    Duration read = Duration.zero,
   }) {
     final now = DateTime.now();
-    // Not a whole minute ahead, so that a slow run reads the same.
+    // Not a whole minute ahead, nor [read] a whole hour ago, so that a slow run reads the same.
     final resets = now
         .add(const Duration(hours: 3, minutes: 11, seconds: 50))
         .millisecondsSinceEpoch;
@@ -1646,7 +1654,7 @@ class _AccountsDaemon extends WsConn {
             'window': 'five_hour',
             'usedPercent': used,
             'resetsAt': resets,
-            'at': now.millisecondsSinceEpoch,
+            'at': now.subtract(read).millisecondsSinceEpoch,
           },
       ],
     };
@@ -1658,8 +1666,10 @@ class _AccountsDaemon extends WsConn {
 List<(AccountSignIn, String?, double)> _signIns() {
   const claude = {
     'state': 'page',
-    'url': 'https://claude.com/cai/oauth/authorize?state=made-up',
-    'codeUrl': 'https://claude.ai/oauth/authorize?made-up',
+    'url':
+        'https://claude.com/cai/oauth/authorize?client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e'
+        '&redirect_uri=http%3A%2F%2Flocalhost%3A4567%2Fcallback&state=made-up',
+    'codeUrl': 'https://claude.ai/oauth/authorize?z-made-up_page_that_ends_on_a_code-0123456789',
   };
   AccountSignIn signIn(
     Map<String, dynamic> answer, {
@@ -1687,7 +1697,9 @@ List<(AccountSignIn, String?, double)> _signIns() {
       signIn(
         const {
           'state': 'page',
-          'url': 'https://auth.openai.com/oauth/authorize?state=made-up',
+          'url':
+              'https://auth.openai.com/oauth/authorize?client_id=app_EMoamEEZ73f0CkXaXp7hrann'
+              '&redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback&state=made-up',
         },
         engine: 'codex',
         portTaken: true,
