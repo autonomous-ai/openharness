@@ -122,6 +122,12 @@ describe('Claude Code\'s stop', () => {
     expect(claude(typed('constructor', 'Words nobody has seen.'))).toMatchObject({ quota: { kind: 'usage' }, stop: null })
   })
 
+  it('its fields count under their own error alone: another error that holds them is no stop', () => {
+    const other = (error: string): string[] => edited(typed('five_hour', 'Overloaded.'), refusal, (row) => { row.apiError = error })
+    expect(claude(other('usage_limit_reached'))?.stop).toMatchObject({ window: 'five_hour' })
+    expect(claude(other('overloaded'))).toBeNull()
+  })
+
   it('credits and spend limits have their quota and no stop', () => {
     expect(claude(fixture('claude-spend'))).toMatchObject({ quota: { kind: 'monthly' }, stop: null })
     expect(claude(fixture('claude-credits'))).toMatchObject({ quota: { kind: 'credits' }, stop: null })
@@ -254,6 +260,20 @@ describe('Codex\'s stop', () => {
     })
     expect(said(`${HIT} Try again at ${codexTime(later)}.`)?.stop).toMatchObject({ window: 'seven_day', resetsAt: later })
     expect(said('Selected model is at capacity. Please try a different model.')).toBeNull()
+  })
+
+  it('5 hours to the minute is the 5-hour one, and a minute more the weekly', () => {
+    const inMinutes = (minutes: number): FoundStop | null => codex(edited(
+      codexStop(`${HIT} Try again at ${codexTime(wholeMinute + minutes * MINUTE)}.`, null, null), ends, (row) => { row.timestamp = iso(wholeMinute) }))
+    expect(inMinutes(300)?.stop).toMatchObject({ window: 'five_hour', resetsAt: wholeMinute + 5 * HOUR })
+    expect(inMinutes(301)?.stop).toMatchObject({ window: 'seven_day', resetsAt: wholeMinute + 5 * HOUR + MINUTE })
+  })
+
+  it('a window at 99% is not spent', () => {
+    const nearly = { ...spent(300, CODEX_AT + HOUR), used_percent: 99.9 }, week = CODEX_AT + 4 * DAY + 889
+    expect(codex(codexStop('New words.', { primary: nearly, secondary: room(10_080) }))).toMatchObject({ quota: { kind: 'usage' }, stop: null })
+    expect(codex(codexStop(HIT, { primary: spent(10_080, week), secondary: nearly }))?.stop).toMatchObject({ window: 'seven_day', resetsAt: week })
+    expect(codex(codexStop(HIT, { primary: { ...nearly, resets_at: week / 1000 + 1 }, secondary: spent(10_080, week) }))?.stop).toMatchObject({ window: 'seven_day' })
   })
 
   it('a spent window of another length counts by how far its reset is', () => {
