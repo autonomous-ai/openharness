@@ -555,6 +555,24 @@ describe('RemoteNotices rows', () => {
     expect(rowChanges).toHaveLength(told)
   })
 
+  // The forty are read after what is gone went, or what took its place would be refused.
+  it('closes what a sync\'s answer says is gone before it shows what it brings, cards and rows alike', () => {
+    const { remote, changes, rowChanges } = desk()
+    remote.post(M1, post(M1, ids(40).map((id) => card(id))))
+    remote.post(M1, rowPost(M1, rowIds(40).map((id) => rowCard(id))))
+    remote.synced(M1, {
+      post: { ...rowPost(M1, [rowCard('s000000ff')], { restored: true }), cards: [card('000000ff')] }, gone: ['00000000'], goneRows: ['s00000000'],
+    })
+    expect(remote.held(M1)).toEqual([...ids(39, 1), '000000ff'])
+    expect(remote.heldRows(M1)).toEqual([...rowIds(39, 1), 's000000ff'])
+    expect(changes.slice(-2)).toEqual([
+      { rang: [], shown: [], closed: [shown({ id: '00000000' })] }, { rang: [], shown: [shown({ id: '000000ff' })], closed: [] },
+    ])
+    expect(rowChanges.slice(-2)).toEqual([
+      { added: [], rang: [], changed: [], closed: [held({ id: 's00000000' })] }, { added: [held({ id: 's000000ff' })], rang: [], changed: [], closed: [] },
+    ])
+  })
+
   // Closing costs nothing: the all is applied before the burst is read.
   it('closes the sender\'s other rows with an all post past the burst, its own rows limited', () => {
     const { remote, rowChanges } = desk()
