@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { askedSince, modelIs, stopIn, type FoundStop } from '../accounts/stops.js'
-import { LIMIT_MENU_STOP, limitMenu } from '../cable/limitMenu.js'
+import { limitMenu, limitMenuAnswer } from '../cable/limitMenu.js'
 import { screen } from '../engines/claude/screen.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { readCodexRateLimits } from '../lib/codexRateLimits.js'
@@ -363,8 +363,7 @@ describe('the fake engines\' `!limit`', () => {
     it.each(['weekly', 'model', 'old'])('`!limit %s` draws the menu the dial knows, with that reset', async (limit) => {
       const { engine, found } = await limited('claude', home('a', FIRST), limit)
       const menu = await menuOf(engine)
-      expect(Object.keys(LIMIT_MENU_STOP)).toEqual([menu.q])
-      expect(menu.options[0]).toMatch(new RegExp(`^${LIMIT_MENU_STOP[menu.q]}`))
+      expect(limitMenuAnswer(menu.options, 'stop')?.answers).toEqual({ [menu.q]: menu.options[0] })
       expect(limitMenu(menu, Date.now())?.resets).toBe(Math.floor(found.stop!.resetsAt! / 60_000) * 60_000)
       // The rows of the real one.
       const real = screen.inspect(readFileSync(new URL('../engines/claude/__fixtures__/usage-limit-menu-2.1.351-80x24.txt', import.meta.url), 'utf8')).question

@@ -412,6 +412,23 @@ describe('claude: an agent goes on under another account', () => {
     expect(agent.said(b, GO_ON)).toBe(1)
   })
 
+  it("with a question of its own in that menu's words: nothing is pressed, and it moves once the person has answered", async () => {
+    const { a, b, agent } = await pair('claude'), before = await agent.row(), { d } = on!
+    const keys = join(d.root, 'question-keys-claude'), pressed = () => existsSync(keys) ? readFileSync(keys, 'utf8') : ''
+    rmSync(keys, { force: true })
+    agent.send('!askmenu')
+    await on!.client.waitFor((frame) => frame.type === 'commander_question' && frame.agentId === agent.id, 30_000, 'its question')
+    const { answer, mark } = await agent.tap({ to: b.id })
+    expect(answer.error).toBeUndefined()
+    await agent.shows('waiting', mark)
+    expect([pressed(), agent.transcript(b)]).toEqual(['', undefined])
+    await d.tmux.run('send-keys', '-t', agent.pane, '2')
+    expect(await agent.shows(/moved|refused|none/, mark, 120_000)).toEqual({ show: 'moved', from: a.id, to: b.id })
+    expect(pressed()).toBe('2\n')
+    await runsOn(agent, b, before)
+    expect(readFileSync(agent.transcript(b)!, 'utf8')).toContain('you chose Go on')
+  })
+
   it('with the limit menu open, a wait waits there too: by its own second row, once, and never into anything else', async () => {
     const { agent } = await pair('claude'), running = agent.engines(), { d } = on!
     const keys = join(d.root, 'question-keys-claude'), pressed = () => existsSync(keys) ? readFileSync(keys, 'utf8') : ''
