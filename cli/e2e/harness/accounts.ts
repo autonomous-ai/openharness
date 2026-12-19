@@ -43,6 +43,8 @@ export class AccountsDaemon {
   /** Nobody is signed in to either System default. */
   static async start(): Promise<AccountsDaemon> {
     const d = await IsolatedDaemon.create({ submissionGate: true })
+    // Codex runs a conversation's SessionStart inside its first turn.
+    d.engineConfig.lazySessionStart = true
     // Where System default really keeps Claude Code's conversations: an account's folder has them in it.
     d.engineConfig.claudeProjectsDir = d.env.CLAUDE_PROJECTS_DIR = join(d.env.HOME!, '.claude', 'projects')
     mkdirSync(d.engineConfig.claudeProjectsDir, { recursive: true, mode: 0o700 })

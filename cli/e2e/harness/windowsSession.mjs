@@ -2,10 +2,11 @@
 // Windows this runs beside it, in its process (windowsAccounts.ts):
 // - Claude Code runs its SessionStart hooks as it starts, each a program with its arguments and no shell, and keeps a record
 //   of its process, which says there when it started as a FILETIME (2.1.332);
-// - Codex runs its own through PowerShell: with its first prompt when it resumes, as the real one does.
+// - Codex runs its own through PowerShell: with its first prompt when it resumes, as the real one does. It names its
+//   transcript by the real path of a CODEX_HOME it was given, however that was typed (codex-rs/utils/home-dir).
 // Its transcript is known by the folder it works in, so two agents never share one.
 import { execFile, spawn } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const cwd = process.cwd()
@@ -63,5 +64,5 @@ function codex(home) {
 export function tellSession(engine, home) {
   if (!process.stdin.isTTY) return
   if (engine === 'claude') claude(process.env.CLAUDE_CONFIG_DIR || home)
-  else codex(process.env.CODEX_HOME || home)
+  else codex(process.env.CODEX_HOME ? realpathSync.native(process.env.CODEX_HOME) : home)
 }
