@@ -652,9 +652,9 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** For each need that waits for the core's view (onceListed), at most FAILED_KEPT: the agents whose turn started, or who
    *  were deleted, since it came. */
   const unlistedNeeds = new Set<Set<string>>()
-  /** A need of an agent the view does not list yet (#5683): [made] once that view is read, by the one read all who ask
-   *  share, unless that takes longer than QUOTA_TURN_MS. Nothing else waits for it. It is told whose stop of before is over
-   *  by then, as their row would have gone. */
+  /** A need of an agent the view does not list yet (#5683): [made] runs once that view is read, by the one read all who ask
+   *  share, unless that takes longer than QUOTA_TURN_MS. Nothing else waits for it. [made] is given the agents whose turn
+   *  started, or who were deleted, meanwhile: a stop from before then gets no row, as a row it had would be gone. */
   const onceListed = (made: (over: ReadonlySet<string>) => void): void => {
     if (!deps.refresh) return
     const [over, since] = [new Set<string>(), monotonic()]
