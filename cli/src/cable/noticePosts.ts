@@ -15,7 +15,7 @@ export const NOTICE_TAKE_MS = 3_000
 /** How long a post or a close waits for its answer: the lane's own bound (deviceLink RPC_TIMEOUT_MS). A take that comes
  *  after NOTICE_TAKE_MS is still heard, so a card no dial took in time is closed at the host that took it late. */
 export const NOTICE_POST_WAIT_MS = 15_000
-/** The rows a host is remembered to have been told of, past their leaving: the oldest it holds no more go first. */
+/** The rows remembered of a host past their leaving, those it was told and those it may hold: the oldest go first. */
 export const ROWS_TOLD_MAX = 64
 
 /** What a host is owed of this computer's rows goes again after this long, twice as long each time, at most the second. */
@@ -251,6 +251,14 @@ function rowOutcome(answer: NoticePostAnswer | string, id: string): string {
   if (answer.taken.includes(id)) return 'taken'
   if (answer.limited.includes(id)) return 'limited'
   return answer.dial ? 'missed' : 'no dial'
+}
+
+/** Forgets the oldest rows of [kept] past ROWS_TOLD_MAX, but those still [needed]. */
+function forget(kept: Map<string, unknown>, needed: (id: string) => boolean): void {
+  for (const id of kept.keys()) {
+    if (kept.size <= ROWS_TOLD_MAX) return
+    if (!needed(id)) kept.delete(id)
+  }
 }
 
 /** The wire kind of one of this computer's own rows; none for any other row (a card, another computer's). */
@@ -494,18 +502,17 @@ export class RowsOut {
     if (news && rows.length > 0 && taken.length === 0) this.deps.postFailed()
     if (all && dial) for (const id of host.took.keys()) if (!rows.some(({ card }) => card.id === id)) host.took.delete(id)
     if (all && !dial) host.all = true
+    // Owed every row, it closes what is forgotten here as it takes them.
+    if (host.all) forget(host.took, (id) => this.target.has(id))
+    forget(host.told, (id) => host.took.has(id))
     if (dial === false) this.deps.noDial(machineId)
     return dial ? 'taken' : lost ? 'lost' : 'refused'
   }
 
-  private tell({ told, took }: RowHost, id: string, newAt: number | undefined, heard: boolean): void {
+  private tell({ told }: RowHost, id: string, newAt: number | undefined, heard: boolean): void {
     if (newAt === undefined) return
     told.delete(id)
     told.set(id, { newAt, heard })
-    for (const old of told.keys()) {
-      if (told.size <= ROWS_TOLD_MAX) break
-      if (!took.has(old)) told.delete(old)
-    }
   }
 
   /** The rows to post, oldest first, each with its card, quiet: this computer's own that the wire takes, the newest
