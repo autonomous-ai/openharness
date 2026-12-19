@@ -976,6 +976,22 @@ describe('a watch that ends', () => {
     expect([watches, lines]).toEqual([[], []])
   })
 
+  it('and then can\'t be started, in a file replaced each second after it stood for a minute: six looks in ten minutes', async () => {
+    follow.row(row())
+    await quiet()
+    await passed(MINUTE)
+    vi.mocked(pathToWatch).mockReturnValue(undefined)
+    const before = asked().length
+    watches[0].tell()
+    for (let second = 0; second < 600; second++) {
+      writeFileSync(`${path}.new`, BEFORE)
+      renameSync(`${path}.new`, path)
+      await passed(1_000)
+    }
+    // The event's, and five made again by themselves: the sixth comes 27 minutes after it.
+    expect([asked().length - before, open(watches)]).toEqual([6, []])
+  })
+
   /** [written] comes once the file was asked its size, and before the watch that look starts. */
   const asItStarts = (written: string): void => {
     vi.mocked(pathToWatch).mockImplementationOnce((at) => { appendFileSync(at, written); return at })
