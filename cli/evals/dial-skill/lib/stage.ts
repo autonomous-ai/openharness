@@ -57,6 +57,8 @@ export interface Staged {
   stale: string | null
   /** The Claude session id the run saves its session under (StageOptions.session), or null. */
   session: string | null
+  /** An ending's own session, forked from `session` and removed with it. */
+  fork?: string
   /** A Codex that may hold a login lives in it: it is neither removed nor swept, and no check runs there. */
   held: boolean
   /** What a check may neither read, write nor start, beside what Claude's may not; none for Claude. */
@@ -266,15 +268,15 @@ function inRegex(path: string): string {
   return path.replace(/[^\w/\P{ASCII}-]/gu, (c) => c === '^' ? '\\^' : `[${c}]`)
 }
 
-/** A Claude session id as `--session-id` takes it. */
-const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** A Claude session id as `--session-id` takes it, and a run folder's name. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function stage(s: Scenario, agent: AgentKind, opts: StageOptions): Staged {
   const profile = process.env.CLAUDE_CONFIG_DIR
   // Unset, Claude would run in the default ~/.claude profile.
   if (agent === 'claude' && !profile) throw new Error('CLAUDE_CONFIG_DIR is not set: the eval runs Claude only in the session profile')
   // endSession removes what the person's profile keeps under this id: a slash or dots would name a folder beyond it.
-  if (opts.session !== undefined && !SESSION_ID.test(opts.session)) throw new Error('the run\'s session must be a uuid')
+  if (opts.session !== undefined && !UUID.test(opts.session)) throw new Error('the run\'s session must be a uuid')
   const { engine } = opts
   const answers = engine?.answers ?? opts.answers ?? []
   // A notify answered by the variant would no longer be the dial the rings are read from.
@@ -664,27 +666,35 @@ export function unstage(st: Staged): void {
   }
 }
 
-/** Removes the run's Claude session from the person's profile, as the run's last turn ends (run-eval.mjs runCase), also
- *  when that turn failed or was killed at its timeout, and at unstage: their live daemon may read the profile, so the
- *  session lives only while its run does (docs/plans/2026-11-27-dial-notice-cards-agent-closes-plan.md, Decision 6).
- *  That is the run's folder under projects/, which `claude -p` makes even with no session saved, and, for a run that
- *  saved one, what Claude Code keeps by its id in the profile's other folders: the debug log, file history, hook
- *  environment, task list and todos (its own and its subagents'), each by the id's exact name or prefix, so no other
- *  session's is touched. Shell snapshots are named by time, so none is known to be the run's. */
-export function endSession(st: Pick<Staged, 'repo' | 'env' | 'session'>): void {
+/** Counts a run that a copy was put back for (lib/longKeep.ts) as staged, so that an exit removes it. */
+export function track(st: Staged): void {
+  live.add(st)
+}
+
+/** Every path in the profile that is this run's sessions', relative to the profile: what endSession removes and a copy
+ *  holds. That is the run's folder under projects/, which `claude -p` makes even with no session saved, and, for each
+ *  session the run saved, what Claude Code keeps by its id in the profile's other folders: the debug log, file history,
+ *  hook environment, task list and todos (its own and its subagents'), each by the id's exact name or prefix, so no other
+ *  session's is among them. Shell snapshots are named by time, so none is known to be the run's. */
+export function sessionPaths(st: Pick<Staged, 'repo' | 'env' | 'session' | 'fork'>): string[] {
   const folder = runProfileFolder(st)
-  if (!folder) return
-  rmSync(folder, { recursive: true, force: true })
-  const id = st.session
-  if (!id) return
-  const profile = st.env.CLAUDE_CONFIG_DIR!
-  for (const path of [join('debug', `${id}.txt`), join('file-history', id), join('session-env', id), join('tasks', id)]) {
-    rmSync(join(profile, path), { recursive: true, force: true })
-  }
-  const todos = join(profile, 'todos')
-  for (const name of existsSync(todos) ? readdirSync(todos) : []) {
-    if (name.startsWith(`${id}-agent-`)) rmSync(join(todos, name), { force: true })
-  }
+  if (!folder) return []
+  const todos = join(st.env.CLAUDE_CONFIG_DIR!, 'todos')
+  const names = existsSync(todos) ? readdirSync(todos) : []
+  return [join('projects', basename(folder)), ...[st.session, st.fork].flatMap((id) => {
+    if (id === null || id === undefined) return []
+    // A slash or dots would name a folder beyond the session's.
+    if (!UUID.test(id)) throw new Error("the run's session must be a uuid")
+    return [join('debug', `${id}.txt`), join('file-history', id), join('session-env', id), join('tasks', id),
+      ...names.filter((name) => name.startsWith(`${id}-agent-`)).map((name) => join('todos', name))]
+  })]
+}
+
+/** Removes the run's Claude sessions from the person's profile, as the run's last turn ends (run-eval.mjs runCase), also
+ *  when that turn failed or was killed at its timeout, and at unstage: their live daemon may read the profile, so the
+ *  session lives only while its run does (docs/plans/2026-11-27-dial-notice-cards-agent-closes-plan.md, Decision 6). */
+export function endSession(st: Pick<Staged, 'repo' | 'env' | 'session' | 'fork'>): void {
+  for (const path of sessionPaths(st)) rmSync(join(st.env.CLAUDE_CONFIG_DIR!, path), { recursive: true, force: true })
 }
 
 /** Unstages every stage still live, for a runner that is exiting: a probe's saved session would stay in the person's

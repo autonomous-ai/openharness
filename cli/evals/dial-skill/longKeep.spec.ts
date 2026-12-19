@@ -290,6 +290,12 @@ describe('a process killed', () => {
     chmodSync(join(dir, '10.part', 'root', 'repo'), 0o700)
     copies().drop()
     expect(existsSync(dir)).toBe(false)
+
+    // Its folder is left, empty.
+    mkdirSync(dir)
+    expect(copies().last()).toBeNull()
+    copies().drop()
+    expect(existsSync(dir)).toBe(false)
   })
 
   it('a copy that fails leaves the one before it, and is made again', () => {

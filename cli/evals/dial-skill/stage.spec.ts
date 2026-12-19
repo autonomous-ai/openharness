@@ -635,10 +635,13 @@ describe('stage', () => {
       const folder = (repo: string) => join('projects', repo.replace(/[^a-zA-Z0-9]/g, '-'))
       const entries = (id: string) => [join('debug', `${id}.txt`), join('file-history', id), join('session-env', id), join('tasks', id), join('todos', `${id}-agent-${id}.json`)]
       const all = [folder(st.repo), ...entries(session), ...entries(fork), folder(`${st.repo}-2`), ...entries(other)]
-      for (const path of all) {
-        mkdirSync(dirname(join(profile, path)), { recursive: true })
-        writeFileSync(join(profile, path), '')
+      const save = () => {
+        for (const path of all) {
+          mkdirSync(dirname(join(profile, path)), { recursive: true })
+          writeFileSync(join(profile, path), '')
+        }
       }
+      save()
       const there = () => all.filter((path) => existsSync(join(profile, path)))
 
       for (const bad of [{ session: '../debug' }, { fork: '../debug' }, { session: '' }]) {
@@ -646,13 +649,12 @@ describe('stage', () => {
         expect(there()).toEqual(all)
       }
       for (const run of [st, { ...st, fork }]) {
+        save()
         const paths = sessionPaths(run)
         expect(paths).toEqual([folder(st.repo), ...entries(session), ...(run === st ? [] : entries(fork))])
-        const before = there()
         endSession(run)
-        expect(there()).toEqual(before.filter((path) => !paths.includes(path)))
+        expect(there()).toEqual(all.filter((path) => !paths.includes(path)))
       }
-      expect(there()).toEqual([folder(`${st.repo}-2`), ...entries(other)])
       expect(sessionPaths(staging('oracle', { skill: false }))).toEqual([])
     } finally {
       rmSync(profile, { recursive: true, force: true })
