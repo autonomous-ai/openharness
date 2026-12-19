@@ -17,12 +17,16 @@ export async function replicaSetOf(priorities: number[]): Promise<MongoMemoryRep
   return set
 }
 
-/** The first member stands for election as soon as the set is made, which would else wait out those 10 s first. */
+/** The first member stands for election as soon as the set is made, which would else wait out those 10 s first. Nothing is
+ *  asked of it before every member runs: on a slow computer that would hold up their start. */
 async function standAtOnce(set: MongoMemoryReplSet, done: () => boolean): Promise<void> {
-  while (!done()) {
-    const port = set.servers[0]?.instanceInfo?.port
-    const client = port ? new MongoClient(`mongodb://127.0.0.1:${port}`, { directConnection: true, serverSelectionTimeoutMS: 1_000 }) : undefined
-    try { if (await client?.db('admin').command({ replSetStepUp: 1 })) return } catch { /* The set is not made yet. */ } finally { await client?.close() }
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
+  const pause = () => new Promise(resolve => setTimeout(resolve, 50))
+  while (!done() && !(set.servers.length && set.servers.every(server => server.instanceInfo))) await pause()
+  if (done()) return
+  const client = new MongoClient(`mongodb://127.0.0.1:${set.servers[0]!.instanceInfo!.port}`, { directConnection: true })
+  try {
+    while (!done()) {
+      try { await client.db('admin').command({ replSetStepUp: 1 }); return } catch { await pause() } // The set is not made yet.
+    }
+  } finally { await client.close() }
 }
