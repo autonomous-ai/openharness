@@ -271,6 +271,24 @@ export const PRODUCT_USAGE_CLONE_METRICS = ['clone_started', 'clone_ok', 'clone_
   'clone_ok_under_1m', 'clone_ok_1m_to_5m', 'clone_ok_5m_to_15m', 'clone_ok_over_15m',
   ...CLONE_FAILURE_KINDS.map(kind => `clone_failed_${kind}` as const),
   'clone_via_https', 'clone_via_ssh', 'clone_via_alias', 'clone_waited', 'clone_joined'] as const
+/** Switches between the person's own accounts (#5661), counted by the accounts service: each switch once, by engine, by who
+ * asked (the person's tap, an agent, the automatic setting) and by how it ended: `refused` before the agent was restarted,
+ * `went_back` after it, `server_refused` by the lab in the new account, `no_account` with none to go to. And each stop at a
+ * limit with every account at its own. Never an id, a name, an email or a path. */
+export const PRODUCT_USAGE_ACCOUNT_METRICS = [
+  'account_switch_claude_tap_done', 'account_switch_claude_tap_went_back', 'account_switch_claude_tap_refused',
+  'account_switch_claude_tap_server_refused', 'account_switch_claude_tap_no_account',
+  'account_switch_claude_agent_done', 'account_switch_claude_agent_went_back', 'account_switch_claude_agent_refused',
+  'account_switch_claude_agent_server_refused', 'account_switch_claude_agent_no_account',
+  'account_switch_claude_auto_done', 'account_switch_claude_auto_went_back', 'account_switch_claude_auto_refused',
+  'account_switch_claude_auto_server_refused', 'account_switch_claude_auto_no_account',
+  'account_switch_codex_tap_done', 'account_switch_codex_tap_went_back', 'account_switch_codex_tap_refused',
+  'account_switch_codex_tap_server_refused', 'account_switch_codex_tap_no_account',
+  'account_switch_codex_agent_done', 'account_switch_codex_agent_went_back', 'account_switch_codex_agent_refused',
+  'account_switch_codex_agent_server_refused', 'account_switch_codex_agent_no_account',
+  'account_switch_codex_auto_done', 'account_switch_codex_auto_went_back', 'account_switch_codex_auto_refused',
+  'account_switch_codex_auto_server_refused', 'account_switch_codex_auto_no_account',
+  'account_all_limited_claude', 'account_all_limited_codex'] as const
 /** The Layout palette's choice (docs/plans/2026-12-11-desktop-list-layout-design.md, Design): one count per choice
  * applied, List or a grid shape. Names only: never a pane count, a tab or a shape. */
 export const PRODUCT_USAGE_LAYOUT_METRICS = ['ui_desktop_layout_chosen_list', 'ui_desktop_layout_chosen_grid'] as const
@@ -317,6 +335,7 @@ export const PRODUCT_USAGE_METRICS = [
   ...PRODUCT_USAGE_AGENT_MESSAGES_METRICS,
   ...PRODUCT_USAGE_LAYOUT_METRICS,
   ...PRODUCT_USAGE_CLONE_METRICS,
+  ...PRODUCT_USAGE_ACCOUNT_METRICS,
   // Written by the backend itself: a report that named counters this backend does not know yet, which
   // it kept without them (routes/productUsage.ts). One per report, never the names.
   'health_cli_report_unknown_metric', 'health_desktop_report_unknown_metric', 'health_phone_report_unknown_metric',

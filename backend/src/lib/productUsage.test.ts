@@ -168,8 +168,8 @@ it('names the clone\'s measures', () => {
 })
 
 it('keeps a report naming the account switch\'s counters, before any CLI sends one', async () => {
-  // docs/plans/2026-12-18-account-switch-plan.md, Task 3.1 (#5661): how each switch ended, by engine and by who asked, and
-  // a stop with every account at its limit. The backend deploys first: an older one drops these from a report.
+  // #5661: how each switch ended, by engine and by who asked, and a stop with every account at its limit. The backend
+  // deploys first: an older one drops these from a report.
   const names = [...['claude', 'codex'].flatMap(engine => ['tap', 'agent', 'auto'].flatMap(by =>
     ['done', 'went_back', 'refused', 'server_refused', 'no_account'].map(end => `account_switch_${engine}_${by}_${end}`))),
     'account_all_limited_claude', 'account_all_limited_codex']
