@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
-import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, copyFile, mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -190,6 +190,21 @@ describe('owning-machine token cache', () => {
     now += 30_000
     await appendFile(target.transcriptPath!, claude('three'))
     expect((await read())?.totalTokens).toBe(630)
+  })
+
+  it('counts a line written while the file is looked at, with nothing written after it', async () => {
+    await writeFile(target.transcriptPath!, claude('one'))
+    const handle = await open(target.transcriptPath!), files = Object.getPrototypeOf(handle) as typeof handle, look = files.stat
+    await handle.close()
+    let looks = 0
+    const spy = vi.spyOn(files, 'stat').mockImplementation(async function (this: typeof handle, ...args: Parameters<typeof look>) {
+      const seen = await look.apply(this, args)
+      if (++looks === 1) appendFileSync(target.transcriptPath!, claude('two'))
+      return seen
+    } as typeof look)
+    try { await read() } finally { spy.mockRestore() }
+    expect(looks).toBeGreaterThan(1)
+    expect((await read())?.totalTokens).toBe(420)
   })
 
   it('waits for a complete JSONL record without double counting its prefix', async () => {
