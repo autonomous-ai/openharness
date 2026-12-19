@@ -302,7 +302,6 @@ A second failure is a real failure. A recorded flaky test is still a bug: its ow
 | --- | --- | --- | --- |
 | `hosts_started_together_serve_once` (`pty/tests/control.rs`): one of eight hosts started together exited with status 1 (`tests/control.rs:383`), on a PR that changed nothing under `pty/`; not seen in the 25 failed CI runs before it | `pty-checks` | 2026-11-24 | [45326642430](https://github.com/autonomous-ai/openharness/actions/runs/45326642430) |
 | `stops the start with one line naming it, and nothing is made` (`cli/src/lib/windows/localPath.windows.real.spec.ts`): one of 11 `harness version` started at once printed its line and had not ended after 120 s, on a PR that changed nothing near it (#5775) | `windows-e2e / windows-pty` (x64) | 2026-12-20 | [50527614074](https://github.com/autonomous-ai/openharness/actions/runs/50527614074) |
-| `codex at its limit, one tap` (`cli/e2e/accountSwitchWindows.e2e.ts`, #5740): the watch for console windows saw `ConsoleWindowClass of wsl.exe < gone`, which nothing of ours starts (#5779) | `windows-e2e / windows-pty` (arm64) | 2026-12-20 | [50527753785](https://github.com/autonomous-ai/openharness/actions/runs/50527753785) |
 
 ### Suite details
 
