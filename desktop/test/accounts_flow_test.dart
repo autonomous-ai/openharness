@@ -1,6 +1,7 @@
 /// The accounts (#5661) from one end to the other, through the window as a person uses it: an account added to another
 /// computer and signed in from the browser here, then on this computer one added, named, moved, used for new agents,
-/// gone, and removed; and one of another computer used for the new agents there. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
+/// gone, and removed; one of another computer used for the new agents there; and an agent at its limit switched to
+/// another account from its pane. The computers answer as their accounts service (cli/src/services/accounts.ts) and sign-in
 /// (cli/src/lib/engineSignIn.ts) do, and keep what they are told.
 library;
 
@@ -24,8 +25,10 @@ import 'package:harness/shared/theme/app_icons.dart';
 import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
+import 'package:harness/terminal/terminal_session.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/widgets/new_harness_form.dart';
+import 'package:harness/widgets/pane_note.dart';
 import 'package:harness/ws/ws_conn.dart';
 
 import 'swarm_interactions_test.dart' show chord;
@@ -90,6 +93,9 @@ class _Computer extends WsConn {
 
   /// The starts it was asked for.
   final started = <_Json>[];
+
+  /// What its agents' panes asked for.
+  final switches = <_Json>[];
 
   /// The folders it made for an account.
   int added = 0;
@@ -196,6 +202,11 @@ class _Computer extends WsConn {
           ]);
         }
         return {'ok': true};
+      case 'accounts_choices':
+        return const {'choices': <Object?>[]};
+      case 'accounts_switch':
+        switches.add({...payload});
+        return const {'ok': true};
       case 'engine_sign_in':
         return _signIn(payload);
       case 'engines_probe':
@@ -402,6 +413,50 @@ class _Window {
     await settle();
     await tap(find.text('Accounts').first);
     expect(find.byType(AccountsSection), findsOneWidget);
+  }
+
+  /// A pane with the agent `a1` of [computer] in it.
+  void openAgent(_Computer computer) {
+    final session =
+        TerminalSession(
+            machineId: computer.machineId,
+            agentId: 'a1',
+            agentName: 'Fix the login',
+            engineId: 'claude',
+            send: (_, _) async => true,
+            sendBinary: (_) async => true,
+          )
+          ..status = TerminalSessionStatus.controlling
+          ..streamId = 'a-stream';
+    app.adoptSessionForTest(session);
+  }
+
+  /// [computer] sends `a1`'s frame, with what it says of its account.
+  Future<void> frame(_Computer computer, [_Json? account]) async {
+    await app.handleEventForTest(computer.machineId, {
+      'type': 'agent_synced',
+      'payload': {
+        'agent': {
+          'id': 'a1',
+          'name': 'Fix the login',
+          'engine': 'claude',
+          'terminal': {'available': true},
+          'accountState': ?account,
+        },
+      },
+    });
+    await settle();
+  }
+
+  final needsYou = find.byKey(const ValueKey('notification:studio/a1'));
+
+  /// Whether the bell's list has `a1`.
+  Future<bool> isInNeedsYou() async {
+    await tap(find.byKey(const ValueKey('workspace-notifications-button')));
+    final found = needsYou.evaluate().isNotEmpty;
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await settle();
+    return found;
   }
 
   Future<void> leaveSettings() =>
@@ -819,6 +874,66 @@ void main() {
       expect(studio.started, isEmpty);
       expect(studio.inUse['claude'], 'default');
       expect(window.onStrip('73%'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'an agent at its limit goes on with another account, from its pane',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [
+          _account('default', used: 100),
+          {..._empty('work'), 'key': 'work', 'number': 1, 'name': 'Work'},
+        ],
+      );
+      final window = _Window(tester, [studio]);
+      window.openAgent(studio);
+      await window.frame(studio);
+      await window.show();
+      expect(find.byType(PaneNote), findsNothing);
+
+      // Nobody is signed in to the other account yet.
+      const choice = {
+        'show': 'choice',
+        'stop': 'a-stop',
+        'from': 'default',
+        'to': 'work',
+      };
+      await window.frame(studio, {...choice, 'why': 'signed_out'});
+      expect(find.text('Sign in to Work first'), findsOneWidget);
+      expect(await window.isInNeedsYou(), isTrue);
+      await window.tap(
+        find.descendant(
+          of: find.byType(PaneNote),
+          matching: find.text('Sign in'),
+        ),
+      );
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(window.row('work'), findsOneWidget);
+      await window.leaveSettings();
+
+      studio.change('work', {'state': 'in'});
+      await window.frame(studio, choice);
+      expect(find.text('System default hit its limit'), findsOneWidget);
+      await window.tap(find.text('Switch to Work'));
+      expect(studio.switches, [
+        {'agentId': 'a1', 'stop': 'a-stop', 'action': 'switch'},
+      ]);
+
+      await window.frame(studio, {...choice, 'show': 'moving'}..remove('to'));
+      expect(find.text('Switching to Work…'), findsOneWidget);
+      expect(await window.isInNeedsYou(), isFalse);
+      await window.frame(studio, {...choice, 'show': 'moved'});
+      expect(
+        find.text(
+          'Switched from System default (limit) to Work · same conversation',
+        ),
+        findsOneWidget,
+      );
+      await window.frame(studio);
+      expect(find.byType(PaneNote), findsNothing);
+      expect(studio.switches, hasLength(1));
     },
   );
 
