@@ -56,16 +56,21 @@ class _AccountsSectionState extends State<AccountsSection> {
   late final AccountsController _accounts = widget.notifier.accounts;
   late final MinuteClock _clock = widget.clock ?? paneListClock;
   late List<AccountsComputer> _computers = _accounts.computers;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
     widget.notifier.addListener(_appChanged);
+    _lifecycle = AppLifecycleListener(
+      onResume: () => unawaited(_accounts.refreshAll()),
+    );
     unawaited(_accounts.refreshAll());
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     widget.notifier.removeListener(_appChanged);
     super.dispose();
   }

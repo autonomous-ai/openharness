@@ -1,4 +1,5 @@
 import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../browser/browser_availability.dart';
 import '../browser/browser_settings.dart';
 import '../browser/browser_stream.dart';
@@ -14614,12 +14615,20 @@ class AppNotifier extends ChangeNotifier {
   /// opens a vendor credential or usage endpoint. A CLI that predates
   /// `usage_read` goes silent rather than refusing, hence the timeout; any
   /// failure is [MachineUsageRead.failed], never this computer's problem.
+  ///
+  /// The accounts take the same answer. After a turn, an added account in use is read too: the plain answer has only
+  /// the default ones'.
   Future<MachineUsageRead> readMachineUsage(String machineId) async {
     final machine = machineStates[machineId];
     if (machine == null) return const MachineUsageRead.failed();
     try {
       final reply = await _conn(machineId)
           .request('usage_read', timeout: const Duration(seconds: 10));
+      _accounts?.usageRead(machineId, reply);
+      for (final account
+          in _accounts?.takeSpent(machineId) ?? const <EngineAccount>[]) {
+        unawaited(_readAccountUsage(machineId, account));
+      }
       return machineUsageReadFrom(
         reply,
         machineName: machine.machine.displayName,
@@ -14627,6 +14636,24 @@ class AppNotifier extends ChangeNotifier {
       );
     } catch (_) {
       return const MachineUsageRead.failed();
+    }
+  }
+
+  Future<void> _readAccountUsage(
+    String machineId,
+    EngineAccount account,
+  ) async {
+    try {
+      final reply = await _conn(machineId).request(
+        'usage_read',
+        payload: {
+          'profile': {'engine': account.engine.name, 'id': account.id},
+        },
+        timeout: const Duration(seconds: 10),
+      );
+      _accounts?.usageRead(machineId, reply);
+    } catch (_) {
+      // Its last reading stands, with its own time.
     }
   }
 
@@ -23424,6 +23451,7 @@ class AppNotifier extends ChangeNotifier {
         break;
       case 'turn_ended':
         // The turn spent some of the machine's allowance.
+        _accounts?.turnEnded(machineId);
         _modelsMenu?.turnEnded(machineId);
         final agentId = _eventAgentId(machine, event, payload);
         if (agentId != null) {

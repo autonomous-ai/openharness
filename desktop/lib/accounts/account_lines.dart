@@ -21,6 +21,7 @@ const kRemoving = 'Removing…';
 const kRenameAccount = 'Rename Account';
 const kAccountName = 'Account name';
 const kNoAccountsMatch = 'No accounts match';
+const kManageAccounts = 'Manage accounts…';
 
 const _systemDefault = 'System default';
 
@@ -73,27 +74,23 @@ String? usageLine(EngineAccount account, AccountUsage? usage, DateTime now) {
     case AccountState.signedIn:
   }
   if (isLimited(account, now)) {
-    return _resets('Limited', account.limitedUntil, now);
+    return withReset('Limited', account.limitedUntil, now);
   }
   final shown = usage?.shown(now);
   return shown == null
       ? null
-      : _resets('${_percent(shown.usedPercent)} used', shown.resetsAt, now);
+      : withReset(
+          '${percentUsed(shown.usedPercent)} used',
+          shown.resetsAt,
+          now,
+        );
 }
 
 bool isLimited(EngineAccount account, DateTime now) =>
     account.limitedUntil?.isAfter(now) ?? false;
 
-String _resets(String line, DateTime? at, DateTime now) {
-  final left = countdownLabel(at, now);
-  return left == null ? line : '$line · resets in $left';
-}
-
-/// Neither 0% nor 100% for what is only close to it.
-String _percent(double used) {
-  if (used > 0 && used < 1) return '<1%';
-  return '${used > 99 && used < 100 ? 99 : used.round()}%';
-}
+String useHereLine(EngineAccount account) =>
+    'Use ${accountName(account)} on this machine';
 
 String signInOnLine(AccountElsewhere account, String computer) =>
     'Sign in to ${elsewhereName(account)} on $computer';

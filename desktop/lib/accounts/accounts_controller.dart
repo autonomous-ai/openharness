@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 
 import 'account_lines.dart';
@@ -24,7 +25,8 @@ enum AccountsStatus { reading, read, failed, unsupported, away }
 ///
 /// The computer an account is on holds the truth. Its newest answer is shown, a change is shown at once and taken back
 /// when it is refused, and nothing is asked on a timer: a list is read when a screen asks, and, while somebody listens,
-/// when a computer connects and when the app is back in front.
+/// when a computer connects and, for this one, when the app is back in front. Between lists, the usage that is read for
+/// the Models menu anyway counts too.
 ///
 /// Every change answers the error to show, or null.
 class AccountsController extends ChangeNotifier {
@@ -52,11 +54,14 @@ class AccountsController extends ChangeNotifier {
     Duration(seconds: 5),
   ];
 
+  /// Back in front sooner than this after the last list, the app does not ask again.
+  static const freshFor = Duration(minutes: 5);
+
   static const _unreachable = <String, dynamic>{'error': 'UNREACHABLE'};
 
   final _machines = <String, _Machine>{};
 
-  /// Renames and drags, until every computer has answered a question asked after them.
+  /// Renames, drags and picks, until every computer has answered a question asked after them.
   final _changes = <_Change>[];
 
   /// The id of an add that has not answered an account yet, so that asking again goes on with the same folder.
@@ -73,6 +78,16 @@ class AccountsController extends ChangeNotifier {
 
   /// The person's own linked computers, this one first. Never one that is shared with them.
   List<AccountsComputer> get computers => _computers();
+
+  /// This computer, while it is one of the person's own.
+  AccountsComputer? get thisComputer =>
+      computers.where((each) => each.here).firstOrNull;
+
+  /// This computer's engines with their accounts; empty until it has answered, and where it has none.
+  List<EngineAccounts> get here => switch (thisComputer) {
+    final computer? => of(computer.id),
+    null => const [],
+  };
 
   AccountsStatus statusOf(String machineId) =>
       _machines[machineId]?.status ??
@@ -103,7 +118,54 @@ class AccountsController extends ChangeNotifier {
           if (engine.engine == account.engine)
             for (final each in engine.accounts)
               if (each.key == key) ?each.usage,
+      for (final machine in _machines.values)
+        ?machine.usage[(account.engine, key)],
     ]);
+  }
+
+  /// [report]: what [machineId] answered to a `usage_read`, which says whose each reading is.
+  void usageRead(String machineId, Map<String, dynamic> report) {
+    final machine = _machines[machineId];
+    final providers = report['providers'];
+    if (machine == null || providers is! List) return;
+    var changed = false;
+    for (final provider in providers.whereType<Map<Object?, Object?>>()) {
+      final usage = AccountUsage.listFrom(provider['windows']);
+      if (usage == null) continue;
+      for (final engine in machine.engines) {
+        final account = engine.accounts
+            .where(
+              (each) => each.key != null && each.key == provider['account'],
+            )
+            .firstOrNull;
+        if (engine.engine.name != provider['provider'] || account == null) {
+          continue;
+        }
+        machine.usage.update(
+          (engine.engine, account.key!),
+          (known) => AccountUsage.newest([known, usage])!,
+          ifAbsent: () => usage,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _changed();
+  }
+
+  /// A turn ended on [machineId], and spent some of an account in use there.
+  void turnEnded(String machineId) => _machines[machineId]?.spent = true;
+
+  /// The accounts a turn may have spent on [machineId] since this was last asked. Not System default: a plain
+  /// `usage_read` answers for it.
+  List<EngineAccount> takeSpent(String machineId) {
+    final machine = _machines[machineId];
+    if (machine == null || !machine.spent) return const [];
+    machine.spent = false;
+    return [
+      for (final engine in machine.engines)
+        for (final account in engine.accounts)
+          if (account.inUse && !account.isDefault && account.canUse) account,
+    ];
   }
 
   /// Reads [machineId]'s list. [id]: that account's sign-in and usage afresh, not as last known.
@@ -140,8 +202,12 @@ class AccountsController extends ChangeNotifier {
   }, (asked) => _Order(machineId, engine, ids, _keysOf(machineId), asked));
 
   /// New agents on [machineId] start on [account].
-  Future<String?> use(String machineId, EngineAccount account) =>
-      _update(machineId, account.engine, {'action': 'use', 'id': account.id});
+  Future<String?> use(String machineId, EngineAccount account) => _update(
+    machineId,
+    account.engine,
+    {'action': 'use', 'id': account.id},
+    (asked) => _Use(machineId, account, asked),
+  );
 
   /// The person has read that an added account is System default's too.
   Future<String?> dismiss(String machineId, AccountEngine engine) =>
@@ -282,7 +348,13 @@ class AccountsController extends ChangeNotifier {
   }
 
   void _foregroundChanged() {
-    if (_foreground!.value && hasListeners) unawaited(refreshAll());
+    if (!_foreground!.value || !hasListeners) return;
+    for (final computer in computers.where((each) => each.here)) {
+      final readAt = _machines[computer.id]?.readAt;
+      if (readAt == null || clock.now().difference(readAt) >= freshFor) {
+        unawaited(refresh(computer.id));
+      }
+    }
   }
 
   void _changed() {
@@ -331,6 +403,7 @@ class AccountsController extends ChangeNotifier {
     if (engines != null) {
       machine
         ..status = AccountsStatus.read
+        ..readAt = clock.now()
         ..engines = engines
         ..asked = asked;
     } else if (answer['error'] == 'UNSUPPORTED') {
@@ -411,11 +484,20 @@ class _Machine {
   /// When the list shown was asked for.
   int asked = 0;
 
+  /// When it last told its list.
+  DateTime? readAt;
+
   /// The plain reading on its way.
   Future<void>? reading;
+
+  /// What it has read of an account, by whose it is, outside its lists.
+  final usage = <(AccountEngine, String), AccountUsage>{};
+
+  /// A turn has ended there since its accounts in use were last read.
+  bool spent = false;
 }
 
-/// A rename or a drag, shown on every computer that has the account until that computer has said it itself.
+/// A rename, a drag or a pick, shown on every computer that has the account until that computer has said it itself.
 sealed class _Change {
   _Change(this.machineId, this.engine, this.asked);
 
@@ -453,6 +535,30 @@ class _Rename extends _Change {
       notHere: [
         for (final each in engine.notHere)
           isIt(each.key) ? each.named(name) : each,
+      ],
+    );
+  }
+}
+
+class _Use extends _Change {
+  _Use(String machineId, this.account, int asked)
+    : super(machineId, account.engine, asked);
+
+  final EngineAccount account;
+
+  @override
+  Object get target => (machineId, engine, 'use');
+
+  @override
+  EngineAccounts shownIn(EngineAccounts engine, String machineId) {
+    if (machineId != this.machineId ||
+        !engine.accounts.any((each) => each.id == account.id)) {
+      return engine;
+    }
+    return engine.copyWith(
+      newAgents: account.id,
+      accounts: [
+        for (final each in engine.accounts) each.used(each.id == account.id),
       ],
     );
   }

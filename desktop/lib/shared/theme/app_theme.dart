@@ -353,7 +353,7 @@ abstract final class AppPalette {
   static Color get usageLow =>
       AppTheme.pick(const Color(0xFF87632A), const Color(0xFFC4A46C));
 
-  /// Remaining subscription capacity is nearly exhausted (5% or less).
+  /// A subscription is nearly used up (95% or more).
   static Color get usageCritical =>
       AppTheme.pick(const Color(0xFFB3261E), const Color(0xFFFF7068));
 

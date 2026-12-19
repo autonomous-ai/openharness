@@ -86,6 +86,25 @@ String? countdownLabel(DateTime? at, DateTime now) {
   return '${left.inDays}d ${left.inHours % 24}h';
 }
 
+/// What is used of a limit. Neither 0% nor 100% for what is only close to it.
+String percentUsed(double used) {
+  if (used > 0 && used < 1) return '<1%';
+  return '${used > 99 && used < 100 ? 99 : used.clamp(0, 100).round()}%';
+}
+
+/// [line], with when it starts over while that is ahead.
+String withReset(String line, DateTime? resetsAt, DateTime now) {
+  final left = countdownLabel(resetsAt, now);
+  return left == null ? line : '$line · resets in $left';
+}
+
+/// One limit as a line of a tooltip.
+String windowUsedLine(UsageWindow window, DateTime now) => withReset(
+  '${window.label} — ${percentUsed(window.usedPercent)} used',
+  window.resetsAt,
+  now,
+);
+
 /// One account's reading: every window it reports, or why there is none.
 class ProviderUsage {
   const ProviderUsage({

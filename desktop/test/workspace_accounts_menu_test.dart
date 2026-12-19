@@ -17,6 +17,8 @@ import 'package:harness/shared/theme/app_theme.dart' as grid;
 import 'package:harness/state/app_state.dart';
 import 'package:harness/usage/models_menu_controller.dart';
 import 'package:harness/widgets/desktop_search_panel.dart';
+import 'package:harness/widgets/pane_menu.dart';
+import 'package:harness/widgets/workspace_accounts_menu.dart';
 import 'package:harness/widgets/workspace_subscription_usage.dart';
 import 'package:harness/ws/ws_conn.dart';
 
@@ -175,7 +177,7 @@ class _Fixture {
 
   static const _channel = MethodChannel('harness/swarm_tabs');
 
-  Future<void> show({Size size = const Size(1280, 800)}) async {
+  Future<void> show() async {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(_channel, (call) async {
       if (call.method == 'update') updates.add(call.arguments as Map);
@@ -184,7 +186,7 @@ class _Fixture {
     addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
     tester.view
       ..devicePixelRatio = 1
-      ..physicalSize = size;
+      ..physicalSize = const Size(1280, 800);
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
@@ -540,16 +542,54 @@ void main() {
     );
   });
 
-  testWidgets('a small window with large text scrolls the menu', (
+  testWidgets('lays out with large text, and scrolls where it is too long', (
     tester,
   ) async {
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final f = _Fixture(tester, [_Daemon('studio', claude: _claude())]);
-    await f.show(size: const Size(700, 480));
-    await f.tap(f.control('claude'));
+    await f.app.accounts.refreshAll();
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(500, 500);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: grid.buildAppTheme(brightness: Brightness.light),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => unawaited(
+                showPaneMenu<void>(
+                  context: context,
+                  above: true,
+                  position: const RelativeRect.fromLTRB(40, 0, 140, 60),
+                  minWidth: WorkspaceAccountsMenu.width,
+                  maxWidth: WorkspaceAccountsMenu.width,
+                  body: (close) => WorkspaceAccountsMenu(
+                    accounts: f.app.accounts,
+                    subscriptions: f.rows,
+                    engine: null,
+                    onManage: () => close(null),
+                    onRefused: (_) {},
+                  ),
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await f.tap(find.text('Open'));
     expect(tester.takeException(), isNull);
-    expect(tester.getRect(f.menu).top, greaterThanOrEqualTo(0));
+    expect(
+      tester.getRect(f.menu),
+      rectMoreOrLessEquals(const Rect.fromLTRB(40, 8, 360, 440), epsilon: 2),
+    );
     await tester.scrollUntilVisible(
       f.says('Manage accounts…'),
       80,
@@ -558,6 +598,6 @@ void main() {
           .first,
     );
     await f.tap(f.says('Manage accounts…'));
-    expect(f.overTheScreen, findsOneWidget);
+    expect(f.menu, findsNothing);
   });
 }

@@ -351,24 +351,27 @@ class ModelsMenuController extends ChangeNotifier {
         reading.hasFigures &&
         windows.every((w) => w.usedPercent.isFinite);
     final String status;
-    final details = <String>[];
+    final details = <String>[], usedDetails = <String>[];
     // The figure behind the sentence, for a meter the words alone cannot draw. Null whenever the
     // sentence is not a figure ("Usage unavailable", "Checking usage…"), so a caller cannot mistake
     // "we could not read it" for "nothing left".
-    double? remainingPercent;
+    double? remainingPercent, usedPercent;
     if (valid) {
       // Show the limit that will stop work first. Weekly-only summaries can
       // look healthy while a shorter window is already exhausted.
       final limiting = reading.tightest!;
       status = '${_remaining(limiting)} remaining';
-      remainingPercent = (100 - limiting.usedPercent).clamp(0, 100).toDouble();
+      usedPercent = limiting.usedPercent.clamp(0, 100).toDouble();
+      remainingPercent = 100 - usedPercent;
       details.add('Limiting window: ${limiting.label}');
       // A cached figure says how old it is, so an hour-old reading never passes for a live one.
       final age = reading.fetchedAt == null
           ? null
           : now.difference(reading.fetchedAt!).inMinutes;
       if (age != null && age >= 2) details.add('Read $age min ago');
+      usedDetails.addAll(details);
       for (final window in windows) {
+        usedDetails.add(windowUsedLine(window, now));
         final reset = window.resetsInLabel(now: now);
         details.add(
           '${window.label} — ${_remaining(window)} remaining'
@@ -391,6 +394,7 @@ class ModelsMenuController extends ChangeNotifier {
             ? 'The last reading has expired. Reopen Models to refresh.'
             : reading.message ?? status,
       );
+      usedDetails.addAll(details);
     }
     return {
       'title': provider,
@@ -401,6 +405,9 @@ class ModelsMenuController extends ChangeNotifier {
       'status': status,
       'remainingPercent': remainingPercent,
       'details': details,
+      // The status bar and the browser's Usage page say what is used, not what is left.
+      'usedPercent': usedPercent,
+      'usedDetails': usedDetails,
       'engine': reading.provider.engineId,
       'iconAsset': engineIdentity(reading.provider.engineId).asset,
     };

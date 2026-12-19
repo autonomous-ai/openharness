@@ -111,6 +111,8 @@ import '../widgets/workspace_share_button.dart';
 import '../widgets/workspace_account_button.dart';
 import '../widgets/grid_model_picker.dart';
 import '../widgets/workspace_subscription_usage.dart';
+import '../widgets/workspace_accounts_menu.dart';
+import '../widgets/pane_menu.dart';
 import '../store/store_mark.dart';
 import '../store/store_screen.dart';
 import '../devices/devices_screen.dart';
@@ -491,6 +493,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
   /// titlebar action of its button, and its closer. That button closes it.
   (String, void Function())? _titlebarDropdown;
   final _accountButtonKey = GlobalKey();
+  final _subscriptionsKey = GlobalKey();
   final _notificationsButtonKey = GlobalKey();
   bool _footerPreviewCurrent = false;
   String? _linkDialogMachineId;
@@ -834,6 +837,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     // The app's shared controller, so this menu and every pane's model picker show one reading.
     _modelsMenu = widget.modelsMenu ?? app.modelsMenu;
     _modelsMenu!.addListener(_subscriptionUsageChanged);
+    app.accounts.addListener(_subscriptionUsageChanged);
     _pickerModels = ModelSearchCatalog(
       app.modelManager,
       _modelsMenu!,
@@ -852,6 +856,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
         _pickerModels!.watchInstalled();
         // Subscription usage is read ahead, so opening a menu shows it without waiting.
         _modelsMenu!.start();
+        unawaited(app.accounts.refreshAll());
         _harnessMonitor.start();
         // Agent Messages between harnesses on other machines, which their
         // daemons tell only their own computer's windows.
@@ -996,6 +1001,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     if (widget.onboarding == null) _onboarding.dispose();
     app.modelManager.removeListener(_modelManagerChanged);
     _modelsMenu?.removeListener(_subscriptionUsageChanged);
+    app.accounts.removeListener(_subscriptionUsageChanged);
     app.modelManager.setPanelVisible(false);
     _modelsRequests?.cancel();
     _keymap.removeListener(_keymapChanged);
@@ -1673,7 +1679,11 @@ class _SwarmScreenState extends State<SwarmScreen> {
   }
 
   WorkspaceSubscriptionUsage get _subscriptionUsage =>
-      WorkspaceSubscriptionUsage.fromRows(_modelsMenu?.rows ?? const []);
+      WorkspaceSubscriptionUsage.of(
+        app.accounts,
+        _modelsMenu?.rows ?? const [],
+        DateTime.now(),
+      );
 
   List<MachineState> get _footerMachines => app.machineStates.values
       .where(
@@ -2446,7 +2456,9 @@ class _SwarmScreenState extends State<SwarmScreen> {
       }
     }
     if (call.method == 'subscriptions') {
-      if (_shortcutsEnabled) _openSubscription(args['id'] as String?);
+      if (_shortcutsEnabled) {
+        unawaited(_openSubscriptions(args['id'] as String?));
+      }
       return;
     }
     if (call.method == 'focusedContext') {
@@ -6049,13 +6061,50 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
-  void _openSubscription(String? searchId) {
-    _toggleModels(initialTab: ModelsTab.subscriptions);
-    final search = _search;
-    if (search == null || !search.isModelMode || searchId == null) return;
-    final index = search.rows.indexWhere((row) => row.id == searchId);
-    if (index >= 0) search.move(index - search.cursor);
-    if (!search.previewVisible) search.togglePreview();
+  /// The accounts of the engine whose control [id] is, or with none of every engine: what is used of each, and which one
+  /// new agents use. [control] is unknown for the native bar's, which says only that it was clicked.
+  Future<void> _openSubscriptions(String? id, [BuildContext? control]) async {
+    if (_closeTitlebarDropdown('subscriptions')) return;
+    final engine = _subscriptionUsage.accounts
+        .where((each) => each.id == id)
+        .firstOrNull
+        ?.engine;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final box = control?.findRenderObject() as RenderBox?;
+    final at = box == null
+        ? Offset(0, overlay.size.height - _statusBarHeight)
+        : box.localToGlobal(Offset.zero, ancestor: overlay);
+    // What the list says may be from before a sign-in made outside Harness.
+    if (app.accounts.thisComputer case final computer?) {
+      unawaited(app.accounts.refresh(computer.id));
+    }
+    final manage = await _titlebarDropdownFor<bool>(
+      'subscriptions',
+      (onOpen) => showPaneMenu<bool>(
+        context: context,
+        position: RelativeRect.fromLTRB(
+          at.dx,
+          0,
+          overlay.size.width - at.dx - WorkspaceAccountsMenu.width,
+          overlay.size.height - at.dy + 4,
+        ),
+        above: true,
+        focusFirst: false,
+        minWidth: WorkspaceAccountsMenu.width,
+        maxWidth: WorkspaceAccountsMenu.width,
+        onOpen: (_, close) => onOpen(close),
+        ownsPointer: (position) => _owns(_subscriptionsKey, position),
+        body: (close) => WorkspaceAccountsMenu(
+          accounts: app.accounts,
+          subscriptions: _modelsMenu!,
+          engine: engine,
+          onManage: () => close(true),
+          onRefused: _showPaneActionHint,
+        ),
+      ),
+    );
+    if (manage == true && mounted) await _settings(SettingsSection.accounts);
   }
 
   void _togglePaneModels() => _toggleModels();
@@ -8312,14 +8361,14 @@ class _SwarmScreenState extends State<SwarmScreen> {
               title: '${account.name} ${account.figure}',
               detail: account.detail,
               onPressed: _shortcutsEnabled
-                  ? () => _openSubscription(account.searchId)
+                  ? () => unawaited(_openSubscriptions(account.id))
                   : null,
             ),
           WorkspaceFooterItem(
             title: 'Subscriptions',
             detail: _subscriptionUsage.text,
             onPressed: _shortcutsEnabled
-                ? () => _toggleModels(initialTab: ModelsTab.subscriptions)
+                ? () => unawaited(_openSubscriptions(null))
                 : null,
           ),
         ],
@@ -8535,13 +8584,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
                 ),
                 if (usage.accounts.isNotEmpty && usageWidth > 0)
                   SizedBox(
+                    key: _subscriptionsKey,
                     width: usageWidth,
                     child: WorkspaceSubscriptionStrip(
                       key: const ValueKey('workspace-subscription-usage'),
                       usage: usage,
                       foreground: theme.foreground,
                       surface: grid.AppTheme.palette.value.workspace,
-                      onOpen: _shortcutsEnabled ? _openSubscription : null,
+                      onOpen: _shortcutsEnabled
+                          ? (id, control) =>
+                                unawaited(_openSubscriptions(id, control))
+                          : null,
                     ),
                   ),
                 if (hasFooterDaemon) ...[

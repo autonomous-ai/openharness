@@ -1,27 +1,55 @@
 import 'package:flutter/material.dart';
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart';
+import '../accounts/accounts_models.dart';
 import '../shared/theme/app_theme.dart' as grid;
 import '../shared/theme/status_line_style.dart';
 import '../shared/theme/workspace_bar_style.dart';
-import '../usage/models_menu_controller.dart' show subscriptionSearchId;
+import '../usage/usage_window.dart';
 import 'engine_identity.dart';
 import 'workspace_bar_control.dart';
 
 enum WorkspaceUsageTone { normal, low, exhausted }
 
-/// One account, already deduplicated across machines by ModelsMenuController.
+/// One control of the strip: an engine's account in use here, or one account of the computers' reports.
 class WorkspaceSubscriptionAccount {
   const WorkspaceSubscriptionAccount({
     required this.id,
     required this.engine,
-    required this.searchId,
     required this.name,
     required this.figure,
-    required this.detail,
     required this.tone,
+    this.email,
+    this.about = const [],
+    this.used,
+    this.note,
+    this.limits = const [],
   });
-  final String id, engine, searchId, name, figure, detail;
+
+  /// Names nobody: it is a key and goes to the native bar.
+  final String id;
+  final String engine, name, figure;
   final WorkspaceUsageTone tone;
+
+  /// For the account's owner alone.
+  final String? email;
+
+  /// Whose it is and where it was read.
+  final List<String> about;
+
+  /// `73% used`, or null when that is not known.
+  final String? used;
+
+  /// What else there is to say of it, or why its usage is not known.
+  final String? note;
+
+  /// Each limit with its reset.
+  final List<String> limits;
+
+  String get said => [?used, ?note].join(' · ');
+  String get detail =>
+      [name, ...about, if (said.isNotEmpty) said, ...limits].join('\n');
 
   Color ink(Color foreground, Color surface) =>
       statusLineInkOnSurface(switch (tone) {
@@ -35,7 +63,7 @@ class WorkspaceSubscriptionAccount {
         'text': figure,
         'label': detail,
         'detail': detail,
-        'field': searchId,
+        'field': id,
         'paneId': 0,
         'iconEngine': engine,
         'iconAsset': engineIdentity(engine).asset,
@@ -52,10 +80,26 @@ class WorkspaceSubscriptionAccount {
       };
 }
 
-/// Shared remaining allowance, windows, freshness and account identity.
-/// Unknown readings never become zero.
+/// What is used of the subscriptions. Unknown readings never become 0% or 100%.
 class WorkspaceSubscriptionUsage {
   const WorkspaceSubscriptionUsage._(this.accounts);
+
+  /// What is used of the accounts in use on this computer, or, while it has told none, of every one in [rows].
+  factory WorkspaceSubscriptionUsage.of(
+    AccountsController accounts,
+    List<Map<String, Object?>> rows,
+    DateTime now,
+  ) {
+    final here = accounts.here;
+    return here.isEmpty
+        ? WorkspaceSubscriptionUsage.fromRows(rows)
+        : WorkspaceSubscriptionUsage.fromAccounts(
+            here,
+            usageOf: accounts.usageOf,
+            now: now,
+          );
+  }
+
   final List<WorkspaceSubscriptionAccount> accounts;
 
   String get text => accounts.isEmpty
@@ -63,9 +107,7 @@ class WorkspaceSubscriptionUsage {
       : accounts
             .map((a) => '${a.name} ${a.figure}')
             .join(workspaceBarGroupSeparator);
-  String get detail => accounts.isEmpty
-      ? 'View subscription allowance and reset times'
-      : accounts.map((a) => a.detail).join('\n\n');
+  String get detail => accounts.map((a) => a.detail).join('\n\n');
 
   List<({String text, WorkspaceUsageTone tone})> get segments => [
     for (final (index, account) in accounts.indexed) ...[
@@ -95,76 +137,111 @@ class WorkspaceSubscriptionUsage {
     ],
   ];
 
-  factory WorkspaceSubscriptionUsage.fromRows(List<Map<String, Object?>> rows) {
+  factory WorkspaceSubscriptionUsage.fromAccounts(
+    List<EngineAccounts> engines, {
+    required AccountUsage? Function(EngineAccount account) usageOf,
+    required DateTime now,
+  }) {
     final accounts = <WorkspaceSubscriptionAccount>[];
-    final occurrences = <String, int>{};
-    for (final row in rows) {
-      if (row['status'] == 'Not signed in') continue;
-      final engine = row['engine'] as String? ?? '';
-      final provider = engine == 'claude'
-          ? 'Claude Code'
-          : engine == 'codex'
-          ? 'Codex'
-          : row['title'] as String? ?? 'Subscription';
-      final account = row['account'] as String? ?? '';
-      final key = row['accountKey'] as String? ?? account;
-      final base = '$engine:$key';
-      final position = occurrences.update(
-        base,
-        (n) => n + 1,
-        ifAbsent: () => 0,
-      );
-      final remaining = row['remainingPercent'];
-      final left = remaining is num && remaining.isFinite
-          ? remaining.clamp(0, 100)
-          : null;
-      final figure = left == null
-          ? '—'
-          : left > 0 && left < 1
-          ? '<1%'
-          : '${left.floor()}%';
-      final status = left == null
-          ? row['status'] as String? ?? 'Usage unavailable'
-          : '$figure remaining${left == 0
-                ? ' · Limit reached'
-                : left.floor() <= 5
-                ? ' · Nearly at limit'
-                : left.floor() <= 20
-                ? ' · Running low'
-                : ''}';
-      final machines =
-          (row['machines'] as List?)?.whereType<String>().toList() ??
-          const <String>[];
-      final locations = [
-        if (row['local'] == true) 'This computer',
-        ...machines,
-      ];
+    for (final engine in engines) {
+      final account = engine.accounts.where((each) => each.inUse).firstOrNull;
+      // Nobody is signed in to it here.
+      if (account == null || !engine.accounts.any((each) => each.canUse)) {
+        continue;
+      }
+      final usage = usageOf(account);
+      final used = usage?.shown(now)?.usedPercent;
       accounts.add(
         WorkspaceSubscriptionAccount(
-          id: '$base:$position',
-          engine: engine,
-          searchId: subscriptionSearchId(row),
-          name: provider,
-          figure: figure,
-          detail: [
-            provider,
-            if (account.isNotEmpty) 'Account: $account',
-            if (locations.isNotEmpty) 'On: ${locations.join(', ')}',
-            status,
-            if (row['details'] case final List details)
-              ...details.whereType<String>(),
-            'View subscription details.',
-          ].join('\n'),
-          tone: left == null || left.floor() > 20
-              ? WorkspaceUsageTone.normal
-              : left.floor() <= 5
+          id: engine.engine.name,
+          engine: engine.engine.name,
+          name: engine.engine.label,
+          figure: _figure(used),
+          tone: isLimited(account, now)
               ? WorkspaceUsageTone.exhausted
-              : WorkspaceUsageTone.low,
+              : _tone(used),
+          about: [accountName(account)],
+          note: usageLine(account, usage, now) ?? _unknown,
+          limits: [
+            for (final window in usage?.windows ?? const <AccountWindow>[])
+              if (!window.isOver(now)) windowUsedLine(window, now),
+          ],
         ),
       );
     }
     return WorkspaceSubscriptionUsage._(List.unmodifiable(accounts));
   }
+
+  factory WorkspaceSubscriptionUsage.fromRows(List<Map<String, Object?>> rows) {
+    final accounts = <WorkspaceSubscriptionAccount>[];
+    final positions = <String, int>{};
+    for (final row in rows) {
+      if (row['status'] == 'Not signed in') continue;
+      final engine = row['engine'] as String? ?? '';
+      final email = row['account'] as String? ?? '';
+      final position = positions.update(
+        engine,
+        (position) => position + 1,
+        ifAbsent: () => 0,
+      );
+      final percent = row['usedPercent'];
+      final used = percent is num && percent.isFinite
+          ? percent.clamp(0, 100).toDouble()
+          : null;
+      final tone = _tone(used);
+      final locations = [
+        if (row['local'] == true) 'This computer',
+        if (row['machines'] case final List machines)
+          ...machines.whereType<String>(),
+      ];
+      accounts.add(
+        WorkspaceSubscriptionAccount(
+          id: '$engine:$position',
+          engine: engine,
+          name:
+              AccountEngine.values
+                  .where((each) => each.name == engine)
+                  .firstOrNull
+                  ?.label ??
+              row['title'] as String? ??
+              'Subscription',
+          figure: _figure(used),
+          tone: tone,
+          email: email.isEmpty ? null : email,
+          about: [
+            if (email.isNotEmpty) 'Account: $email',
+            if (locations.isNotEmpty) 'On: ${locations.join(', ')}',
+          ],
+          used: used == null ? null : '${_figure(used)} used',
+          note: used == null
+              ? row['status'] as String? ?? _unknown
+              : used >= 100
+              ? 'Limit reached'
+              : switch (tone) {
+                  WorkspaceUsageTone.exhausted => 'Nearly at limit',
+                  WorkspaceUsageTone.low => 'Running low',
+                  WorkspaceUsageTone.normal => null,
+                },
+          limits: [
+            if (row['usedDetails'] case final List details)
+              ...details.whereType<String>(),
+          ],
+        ),
+      );
+    }
+    return WorkspaceSubscriptionUsage._(List.unmodifiable(accounts));
+  }
+
+  static const _unknown = 'Usage unavailable';
+
+  static String _figure(double? used) => used == null ? '—' : percentUsed(used);
+
+  /// By the percent as it is said, so that one figure has one colour.
+  static WorkspaceUsageTone _tone(double? used) => switch (used?.round()) {
+    null || < 80 => WorkspaceUsageTone.normal,
+    < 95 => WorkspaceUsageTone.low,
+    _ => WorkspaceUsageTone.exhausted,
+  };
 }
 
 /// Whole account controls, with +N for overflow instead of clipped percentages.
@@ -178,7 +255,9 @@ class WorkspaceSubscriptionStrip extends StatelessWidget {
   });
   final WorkspaceSubscriptionUsage usage;
   final Color foreground, surface;
-  final void Function(String? searchId)? onOpen;
+
+  /// [id]: the account of [control], or null for the ones that don't fit.
+  final void Function(String? id, BuildContext control)? onOpen;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -209,56 +288,64 @@ class WorkspaceSubscriptionStrip extends StatelessWidget {
             SizedBox(
               width: widths[i],
               height: height,
-              child: WorkspaceBarControl(
-                key: ValueKey('workspace-subscription:${usage.accounts[i].id}'),
-                label: usage.accounts[i].detail,
-                tooltip: usage.accounts[i].detail,
-                onPressed: onOpen == null
-                    ? null
-                    : () => onOpen!(usage.accounts[i].searchId),
-                builder: (context, emphasized) => Padding(
-                  padding: EdgeInsets.symmetric(horizontal: cell.width),
-                  child: Row(
-                    children: [
-                      EngineMark(
-                        engine: usage.accounts[i].engine,
-                        size: iconSize,
-                      ),
-                      SizedBox(width: cell.width),
-                      Text(
-                        usage.accounts[i].figure,
-                        style: workspaceBarTextStyle(
-                          color: usage.accounts[i].ink(foreground, surface),
-                          emphasized: emphasized,
+              child: Builder(
+                builder: (control) => WorkspaceBarControl(
+                  key: ValueKey(
+                    'workspace-subscription:${usage.accounts[i].id}',
+                  ),
+                  label: usage.accounts[i].detail,
+                  tooltip: usage.accounts[i].detail,
+                  onPressed: onOpen == null
+                      ? null
+                      : () => onOpen!(usage.accounts[i].id, control),
+                  builder: (context, emphasized) => Padding(
+                    padding: EdgeInsets.symmetric(horizontal: cell.width),
+                    child: Row(
+                      children: [
+                        EngineMark(
+                          engine: usage.accounts[i].engine,
+                          size: iconSize,
                         ),
-                      ),
-                    ],
+                        SizedBox(width: cell.width),
+                        Text(
+                          usage.accounts[i].figure,
+                          style: workspaceBarTextStyle(
+                            color: usage.accounts[i].ink(foreground, surface),
+                            emphasized: emphasized,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
             ),
           if (count < widths.length)
             Flexible(
-              child: WorkspaceBarControl(
-                key: const ValueKey('workspace-subscriptions-overflow'),
-                label: '${widths.length - count} more subscriptions',
-                tooltip: usage.accounts
-                    .skip(count)
-                    .map((a) => a.detail)
-                    .join('\n\n'),
-                onPressed: onOpen == null ? null : () => onOpen!(null),
-                builder: (context, emphasized) => Padding(
-                  padding: EdgeInsets.symmetric(horizontal: cell.width),
-                  child: SizedBox(
-                    height: height,
-                    child: Center(
-                      widthFactor: 1,
-                      child: Text(
-                        '+${widths.length - count}',
-                        maxLines: 1,
-                        style: workspaceBarTextStyle(
-                          color: foreground,
-                          emphasized: emphasized,
+              child: Builder(
+                builder: (control) => WorkspaceBarControl(
+                  key: const ValueKey('workspace-subscriptions-overflow'),
+                  label: '${widths.length - count} more subscriptions',
+                  tooltip: usage.accounts
+                      .skip(count)
+                      .map((a) => a.detail)
+                      .join('\n\n'),
+                  onPressed: onOpen == null
+                      ? null
+                      : () => onOpen!(null, control),
+                  builder: (context, emphasized) => Padding(
+                    padding: EdgeInsets.symmetric(horizontal: cell.width),
+                    child: SizedBox(
+                      height: height,
+                      child: Center(
+                        widthFactor: 1,
+                        child: Text(
+                          '+${widths.length - count}',
+                          maxLines: 1,
+                          style: workspaceBarTextStyle(
+                            color: foreground,
+                            emphasized: emphasized,
+                          ),
                         ),
                       ),
                     ),

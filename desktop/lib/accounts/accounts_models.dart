@@ -76,6 +76,11 @@ class AccountWindow extends UsageWindow {
 class AccountUsage {
   const AccountUsage(this.windows);
 
+  /// The readings in [value] that can be read, or null for none.
+  static AccountUsage? listFrom(Object? value) => newest([
+    AccountUsage([for (final each in _list(value)) ?AccountWindow._from(each)]),
+  ]);
+
   /// The 5-hour one, the weekly one, then the models'.
   final List<AccountWindow> windows;
 
@@ -152,6 +157,10 @@ class EngineAccount {
   /// New agents on that computer start on it.
   final bool inUse;
 
+  /// Whether a person can pick it there: not while nobody is signed in, or its folder is gone.
+  bool get canUse =>
+      state != AccountState.signedOut && state != AccountState.missing;
+
   /// When it has room again, while it is at its limit.
   final DateTime? limitedUntil;
 
@@ -161,22 +170,26 @@ class EngineAccount {
   /// The first account in the list that is the same one.
   final String? sameAs;
 
-  EngineAccount named(String? name) => EngineAccount(
-    id: id,
-    engine: engine,
-    isDefault: isDefault,
-    key: key,
-    number: number,
-    name: name,
-    email: email,
-    organization: organization,
-    plan: plan,
-    state: state,
-    inUse: inUse,
-    limitedUntil: limitedUntil,
-    usage: usage,
-    sameAs: sameAs,
-  );
+  EngineAccount named(String? name) => _with(name: name, inUse: inUse);
+  EngineAccount used(bool inUse) => _with(name: name, inUse: inUse);
+
+  EngineAccount _with({required String? name, required bool inUse}) =>
+      EngineAccount(
+        id: id,
+        engine: engine,
+        isDefault: isDefault,
+        key: key,
+        number: number,
+        name: name,
+        email: email,
+        organization: organization,
+        plan: plan,
+        state: state,
+        inUse: inUse,
+        limitedUntil: limitedUntil,
+        usage: usage,
+        sameAs: sameAs,
+      );
 
   static EngineAccount? _from(
     Object? value,
@@ -205,12 +218,7 @@ class EngineAccount {
       },
       inUse: value['inUse'] == true,
       limitedUntil: _time(value['limitedUntil']),
-      usage: AccountUsage.newest([
-        AccountUsage([
-          for (final window in _list(value['usage']))
-            ?AccountWindow._from(window),
-        ]),
-      ]),
+      usage: AccountUsage.listFrom(value['usage']),
       sameAs: _text(value['sameAs']),
     );
   }
@@ -310,10 +318,11 @@ class EngineAccounts {
   EngineAccounts copyWith({
     List<EngineAccount>? accounts,
     List<AccountElsewhere>? notHere,
+    String? newAgents,
   }) => EngineAccounts(
     engine: engine,
     accounts: accounts ?? this.accounts,
-    newAgents: newAgents,
+    newAgents: newAgents ?? this.newAgents,
     offered: offered,
     sameAsDefault: sameAsDefault,
     notHere: notHere ?? this.notHere,

@@ -34,6 +34,8 @@ import 'transient_menus.dart';
 /// it. A menu a click opened passes false — the pointer picks the row, and arrows still start at
 /// the first one.
 ///
+/// [above] puts its bottom edge at [position]'s bottom, for a button at the window's foot.
+///
 /// [ownsPointer] names the button that opened the menu: a press there is left to that button,
 /// which closes the menu itself, rather than closing it here and opening it again on release.
 Future<T?> showPaneMenu<T>({
@@ -46,6 +48,7 @@ Future<T?> showPaneMenu<T>({
   bool Function()? shouldRestoreFocus,
   bool Function(Offset position)? ownsPointer,
   bool focusFirst = true,
+  bool above = false,
   double minWidth = 240,
   double maxWidth = 320,
 }) {
@@ -92,7 +95,7 @@ Future<T?> showPaneMenu<T>({
           ),
         ),
         CustomSingleChildLayout(
-          delegate: _PaneMenuPosition(position, minWidth, maxWidth),
+          delegate: _PaneMenuPosition(position, minWidth, maxWidth, above),
           child: _PaneMenuFocus(
             close: () => close(null),
             onDispose: deregister,
@@ -160,9 +163,18 @@ class _PaneMenuSurface extends StatelessWidget {
 /// Position against the actual overlay, including panes beside the left edge
 /// and short windows. Long model catalogs scroll inside the available height.
 class _PaneMenuPosition extends SingleChildLayoutDelegate {
-  const _PaneMenuPosition(this.position, this.minWidth, this.maxWidth);
+  const _PaneMenuPosition(
+    this.position,
+    this.minWidth,
+    this.maxWidth,
+    this.above,
+  );
   final RelativeRect position;
   final double minWidth, maxWidth;
+  final bool above;
+
+  /// What is left free under it.
+  double get _foot => above ? math.max(8, position.bottom) : 8;
 
   @override
   BoxConstraints getConstraintsForChild(BoxConstraints constraints) {
@@ -170,7 +182,7 @@ class _PaneMenuPosition extends SingleChildLayoutDelegate {
     return BoxConstraints(
       minWidth: math.min(minWidth, width),
       maxWidth: math.min(maxWidth, width),
-      maxHeight: math.max(0, constraints.maxHeight - 16),
+      maxHeight: math.max(0, constraints.maxHeight - 8 - _foot),
     );
   }
 
@@ -180,14 +192,18 @@ class _PaneMenuPosition extends SingleChildLayoutDelegate {
       8,
       math.max(8, size.width - childSize.width - 8),
     ),
-    position.top.clamp(8, math.max(8, size.height - childSize.height - 8)),
+    (above ? double.infinity : position.top).clamp(
+      8,
+      math.max(8, size.height - childSize.height - _foot),
+    ),
   );
 
   @override
   bool shouldRelayout(_PaneMenuPosition oldDelegate) =>
       position != oldDelegate.position ||
       minWidth != oldDelegate.minWidth ||
-      maxWidth != oldDelegate.maxWidth;
+      maxWidth != oldDelegate.maxWidth ||
+      above != oldDelegate.above;
 }
 
 class _PaneMenuFocus extends StatefulWidget {
