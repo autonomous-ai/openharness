@@ -811,6 +811,28 @@ void main() {
     expect(f.picks(studio).map((each) => each['id']), ['work']);
   });
 
+  testWidgets('the keyboard signs in to one that is not here too', (
+    tester,
+  ) async {
+    final studio = _Daemon('studio', claude: [_account('default', inUse: true)])
+      ..notHere = [
+        {'key': 't', 'number': 6, 'name': 'Team'},
+      ];
+    final f = _Fixture(tester, [studio]);
+    await f.show();
+    await f.tap(f.control('claude'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(f.menu, findsNothing);
+    expect(f.overTheScreen, findsOneWidget);
+    expect(
+      studio.asked.where((each) => each['type'] == 'accounts_add'),
+      hasLength(1),
+    );
+  });
+
   testWidgets(
     'a computer whose Harness has no accounts still answers a click',
     (tester) async {

@@ -78,6 +78,9 @@ class _Computer extends WsConn {
   List<_Json> claude;
   List<_Json> codex = [_account('codex-default')];
 
+  /// Claude Code's accounts that only other computers have: a sign-in here is to the first.
+  final notHere = <_Json>[];
+
   /// Where its logins wait for the page to return to.
   final int port;
   late final inUse = {
@@ -87,6 +90,9 @@ class _Computer extends WsConn {
 
   /// The starts it was asked for.
   final started = <_Json>[];
+
+  /// The folders it made for an account.
+  int added = 0;
 
   /// Holds its word on where a new agent starts, when set.
   Completer<void>? thinking;
@@ -160,6 +166,7 @@ class _Computer extends WsConn {
           ],
         };
       case 'accounts_add':
+        added++;
         final account = _empty('new-$engine');
         _keep(engine, [...of(engine), account]);
         return {'account': account};
@@ -225,6 +232,7 @@ class _Computer extends WsConn {
               for (final each in of(engine))
                 {...each, 'inUse': each['id'] == id},
             ],
+            'notHere': engine == 'claude' ? notHere : const <Object?>[],
           },
       ],
     };
@@ -241,7 +249,8 @@ class _Computer extends WsConn {
       if (!finished) return const {'error': 'SIGN_IN_FAILED'};
     }
     if (finished) {
-      change(id, {..._account(id, number: 2, used: 12)});
+      change(id, _account(id, number: 2, used: 12));
+      if (notHere.isNotEmpty) change(id, notHere.removeAt(0));
       return const {'state': 'done'};
     }
     if (payload['device'] == true || payload['start'] != true) {
@@ -721,6 +730,53 @@ void main() {
       await window.tap(find.widgetWithText(FilledButton, 'Remove'));
       expect(window.row('new-claude'), findsNothing);
       expect(studio.claude.map((each) => each['id']), ['default', 'work']);
+    },
+  );
+
+  testWidgets(
+    'an account of another computer is signed in to here from the status bar',
+    (tester) async {
+      final studio = _Computer(
+        'studio',
+        claude: [_account('default', used: 73)],
+        port: 1,
+      )..notHere.add({'key': 'team', 'number': 3, 'name': 'Team'});
+      final window = _Window(tester, [studio]);
+      await window.show();
+      await window.tap(window.strip);
+      final line = tester.getCenter(find.text('Sign in to Team on studio'));
+      // A double click: the second comes once the menu has gone.
+      await tester.tapAt(line);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(line);
+      await window.settle();
+
+      expect(find.byKey(const ValueKey('accounts-menu')), findsNothing);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      expect(find.text('Sign in to Team · studio'), findsOneWidget);
+      expect(find.text('Use Team.'), findsOneWidget);
+      expect(studio.added, 1);
+      expect(window.opened, [studio.pages.single]);
+
+      studio.finished = true;
+      await tester.pump(AccountSignIn.lookEvery);
+      await window.settle();
+      expect(find.text('Sign in to Team · studio'), findsNothing);
+      expect(window.inRow('new-claude', 'Team'), findsOneWidget);
+      expect(window.inRow('new-claude', '12%'), findsOneWidget);
+      expect(find.text('Sign in to Team on studio'), findsNothing);
+
+      // It was asked for once: the page opened again begins nothing.
+      await window.tap(find.text('Usage'));
+      await window.tap(find.text('Accounts').first);
+      expect(find.byType(AccountsSection), findsOneWidget);
+      await window.leaveSettings();
+      await window.openAccounts();
+      expect(studio.added, 1);
+      expect(window.opened, hasLength(1));
+      await window.leaveSettings();
+      await window.useFromTheBar('Team');
+      expect(window.onStrip('12%'), findsOneWidget);
     },
   );
 
