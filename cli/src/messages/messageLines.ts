@@ -77,9 +77,6 @@ const CODE_OF = {
 export type MessageVariantKind = keyof typeof CODE_OF
 export type MessageLineKind = MessageCodeKind | MessageVariantKind
 
-/** What `harness send` adds to a failure that may come after the daemon heard it (#5747). */
-const MAY_HAVE_BEEN_SENT = 'The message may have been sent: run harness send to see.'
-
 export const MESSAGE_LINES: KnownLines<MessageLineKind> = {
   // lib/unreachable.ts: daemon_not_running, daemon_sandboxed, daemon_start_outside
   ...UNREACHABLE_LINES,
@@ -266,9 +263,9 @@ Use --json for structured output.`,
   // command.ts: `send`'s own request not answered in time, or its line closed or cancelled once it had opened: each its
   // own line, then one sentence. The service hands the message over before it answers (service.ts `firstWords`), and
   // `harness send` alone lists it with its state (#5747).
-  send_unconfirmed: `The daemon did not answer in time. ${MAY_HAVE_BEEN_SENT}`,
-  send_disconnected: `The daemon connection closed. ${MAY_HAVE_BEEN_SENT}`,
-  send_cancelled: `Cancelled. ${MAY_HAVE_BEEN_SENT}`,
+  send_unconfirmed: 'The daemon did not answer in time. The message may have been sent: run harness send to see.',
+  send_disconnected: 'The daemon connection closed. The message may have been sent: run harness send to see.',
+  send_cancelled: 'Cancelled. The message may have been sent: run harness send to see.',
   mailbox_full_here: 'Too many messages are waiting on this machine. Try again once some are delivered.',
   TOO_LARGE: 'This message is too large to send to another account\'s harness: shorten the message or send to fewer teammates.',
   too_large_not_sent: 'This message is too large to send to another account\'s harness: shorten the message or send to fewer teammates. Nothing was sent.',
