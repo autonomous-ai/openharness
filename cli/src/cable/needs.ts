@@ -449,6 +449,9 @@ const WHERE_MAX = 23
 const NEEDS_ROWS = 8
 const TOTAL_MAX = 999
 const DAY_S = 86_400
+/** The oldest age told to a dial that says `needsAge` (#5735): 99 days, seven digits, which keep eight rows within the
+ *  frame's bytes as a day's five did. */
+const AGE_MAX_S = 99 * DAY_S
 /** The rows a dial is remembered to have been told of, those that left among them. */
 const TOLD_MAX = 64
 
@@ -504,9 +507,10 @@ export class NeedsDial {
    *  them. A row just made new counts as of now, or it would leave again with the frame after its ring. The fields'
    *  bounds keep eight rows within the 7,936 bytes a frame has for them, so none is left out for its bytes. [who] answers
    *  names as the dial keeps them. [picks]: the dial picks a usage-limit menu's row (#5326): it is shown the rows for such
-   *  a dial, and one that does not those for it (NeedRow.pick). */
+   *  a dial, and one that does not those for it (NeedRow.pick). [ages]: the dial draws an age past a day (`needsAge`,
+   *  #5735): it is told each row's own, up to AGE_MAX_S, and one that does not a day at most, as before. */
   frame(rows: readonly NeedRow[], who: (id: string) => { name: string; machine: string }, now: number, clock: number,
-    always = false, picks = false): { t: 'needs'; total: number; items: object[] } | undefined {
+    always = false, picks = false, ages = false): { t: 'needs'; total: number; items: object[] } | undefined {
     const kept = rows.filter(({ id, agentId, text, pick }) =>
       (pick === undefined || pick === picks) && keeps(id, ID_MAX) && keeps(agentId, AGENT_MAX) && text)
     // A row that took another's place as the same need (a usage-limit menu, a quota row's, #5326) was told as that one
@@ -522,7 +526,7 @@ export class NeedsDial {
       const { name, machine } = who(row.agentId)
       return {
         id: row.id, agentId: row.agentId, name, machine, engine: dialText(row.engine, ENGINE_MAX), text: row.text,
-        ageS: Math.min(DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
+        ageS: Math.min(ages ? AGE_MAX_S : DAY_S, Math.max(0, Math.floor((clock - row.at) / 1000))), kind: row.kind, act: row.act,
         ...(row.opts && { opts: row.opts }),
         where: row.where, ...(this.rings(row) && { ring: true }), ...(this.takes(row) && { take: true }),
       }
