@@ -983,7 +983,7 @@ void main() {
         'Work already has another copy of this conversation',
       ),
       (_refused('two_panes'), 'Open in another pane. Close that one first.'),
-      (_refused('signed_out'), 'Sign in to Work first'),
+      (_refused('signed_out'), 'Sign in to Work on Mac Studio'),
       (_refused('busy'), 'Still working. Try again.'),
       (_refused('disk'), 'Not enough disk space to switch'),
       (

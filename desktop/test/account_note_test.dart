@@ -427,7 +427,7 @@ void main() {
       ),
       (
         _refused('signed_out', stop: 'stop-1'),
-        'Sign in to Work first',
+        'Sign in to Work on Mac Studio',
         ['Sign in', 'Wait'],
       ),
       (
@@ -474,7 +474,10 @@ void main() {
       final opened = <String>[];
       pane.app.openAccounts = opened.add;
       await pane.open(_choice(why: 'signed_out', to: null));
-      expect(pane.line, 'Sign in to Work first');
+      expect(
+        pane.line,
+        'System default hit its limit (resets 3:45 pm) · Sign in to Work on Ada’s MacBook',
+      );
       expect(pane.buttons, ['Sign in', 'Wait']);
       await pane.tap('Sign in');
       expect(opened, ['book']);
@@ -585,7 +588,10 @@ void main() {
               _refused('draft', stop: 'stop-1'),
               'Send or clear your text first | Wait',
             ),
-            (_refused('signed_out'), 'Sign in to Work first | Dismiss'),
+            (
+              _refused('signed_out'),
+              'Sign in to Work on ${on == 'studio' ? 'Mac Studio' : 'Ada’s MacBook'} | Dismiss',
+            ),
             (
               _refused('lab_refused'),
               "Codex can't continue this conversation on Work | Go back to System default",
