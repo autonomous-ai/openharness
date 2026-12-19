@@ -65,7 +65,8 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
   | `signed_out`; `busy` | `Sign in to <B> first`; `Still working. Try again.` |
   | `disk`; `went_back` | `Not enough disk space to switch`; `<B> did not start. Still on <A>.` |
   | `lab_refused` | `<Claude Code or Codex> can't continue this conversation on <B>`, with `Go back to <A>`: the agent is on B |
-  | `unsure` | `Switched to <B>. Check that it went on.` |
+  | `moved` with `unsure` | `Switched to <B>. Check that it went on.` |
+  | `refused` with `unsure`: Harness ended in the middle, or the engine came back in another conversation | `Couldn't switch to <B>. Check the agent.` |
   | `stopped` | None: today's row of a stopped agent, which can be resumed |
   | To the agent; a shared pane; outside a pane | `Continue where you left off. Use the same models as before, subagents too.`; `Switched accounts`; `<B> has room` |
   | The screen, beyond the spec | `Folder not found` (a folder that is gone); `3 left to move`; `Same account as <A>` |

@@ -299,7 +299,9 @@ async function open(): Promise<void> {
     } },
     rows: async () => {
       if (broken === 'rows') throw failure('DISCONNECTED')
-      return [...agents.values()].map(({ row }) => row)
+      const rows = [...agents.values()].map(({ row }) => row)
+      // As the core lists them: after those that run, the saved record of each, one of a running agent too, from before its switch.
+      return [...rows, ...rows.map((row) => ({ ...row, active: false, claudeHome: null, codexHome: null, transcriptPath: null }) as AgentView)]
     },
     reading: async (_, key) => readings.get(key) ?? null,
     leaving: (account) => leaving.has(account),
