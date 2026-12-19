@@ -817,6 +817,51 @@ void main() {
       expect(window.open, isFalse);
     });
 
+    for (final closes in [true, false]) {
+      testWidgets(
+        'another one picked while the first has no answer is asked for too, ${closes ? 'with the list opened again' : 'in the same list'}',
+        (tester) async {
+          final (studio, window) = await opened(
+            tester,
+            computer: _Computer('studio', [
+              _account('default', used: 73),
+              _account('work', number: 1, name: 'Work', used: 4),
+              _account('third', number: 2, name: 'Third', used: 5),
+            ]),
+          );
+          final first = studio.thinking = Completer();
+          await window.tap(window.row('work'));
+          await window.tap(window.button('Switch this pane'));
+          if (closes) {
+            await window.close();
+            await window.openChip();
+          }
+          studio
+            ..thinking = Completer()
+            ..switched = _refused('draft');
+          await window.tap(window.row('third'));
+          await window.tap(window.button('Switch this pane'));
+          expect(studio.asked, [
+            for (final to in ['work', 'third'])
+              [
+                'accounts_switch',
+                {'agentId': 'a1', 'to': _id(to)},
+              ],
+          ]);
+          // What comes of the first is no more said, nor does it close the list.
+          first.complete();
+          await window.settle();
+          expect(window.open, isTrue);
+          expect(find.text('Send or clear your text first'), findsNothing);
+          studio.thinking!.complete();
+          await window.settle();
+          expect(window.open, isTrue);
+          expect(find.text('Send or clear your text first'), findsOneWidget);
+          expect(window.search.selected?.title, 'Third');
+        },
+      );
+    }
+
     testWidgets('Return on the row does what its button says', (tester) async {
       final (studio, window) = await opened(tester);
       await window.select('work');
