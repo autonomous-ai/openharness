@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:harness_mobile/demo/sample_voice.dart';
 import 'package:harness_mobile/phone/voice_input_controller.dart';
+import 'package:harness_mobile/phone/voice_notice.dart';
 
 /// Sample mode's takes stream as real ones do (#5723): the design's Vietnamese sample arrives word
 /// by word, the newest open and sometimes misheard, and the whole sentence is sent at the stop.
@@ -65,6 +66,69 @@ void main() {
         words,
         hasLength(SampleTranscriber.vietnamese.last.split(' ').length),
       );
+
+      voice.dispose();
+      language.dispose();
+    });
+  });
+
+  test('scripted faults: no words then the second try, a dropped stream '
+      'then offline, and a failed take', () {
+    fakeAsync((async) {
+      final transcriber = SampleTranscriber(
+        after: Timer.new,
+        answering: () => false,
+      );
+      final language = ValueNotifier('en');
+      final voice = VoiceInputController(
+        transcriber: (_, _, {required fallback, required cancel}) =>
+            transcriber.transcribe(fallback: fallback),
+        recorder: SampleVoiceRecorder(
+          every: (period, run) => Timer.periodic(period, (_) => run()),
+        ),
+        language: language,
+        stream: transcriber.stream,
+      );
+      final delivered = <String>[];
+      Future<bool> deliver(String text) async {
+        delivered.add(text);
+        return true;
+      }
+
+      SampleTranscriber.faults.addAll([
+        SampleFault.noWords,
+        SampleFault.dropped,
+        SampleFault.failed,
+      ]);
+      addTearDown(SampleTranscriber.faults.clear);
+
+      // No words: a voice, and nothing back.
+      unawaited(voice.startListening());
+      async.elapse(const Duration(milliseconds: 4500));
+      expect(voice.liveLine, VoiceNotice.noWordsYet);
+      unawaited(voice.submit(deliver));
+      async.elapse(const Duration(seconds: 2));
+      expect(voice.tryingAgain, isTrue);
+      async.elapse(SampleTranscriber.secondTry);
+      expect(delivered, hasLength(1));
+
+      // Dropped: words, then paused; offline at the stop.
+      unawaited(voice.startListening());
+      async.elapse(const Duration(milliseconds: 3200));
+      expect(voice.words.settled + voice.words.unsettled, isNotEmpty);
+      expect(voice.liveLine, VoiceNotice.livePaused);
+      unawaited(voice.submit(deliver));
+      async.elapse(const Duration(seconds: 1));
+      expect(voice.kept?.why, VoiceKeptWhy.offline);
+      voice.deleteKept();
+
+      // Failed: the stream and the batch both.
+      unawaited(voice.startListening());
+      async.elapse(const Duration(milliseconds: 2500));
+      unawaited(voice.submit(deliver));
+      async.elapse(const Duration(seconds: 1));
+      expect(voice.kept?.why, VoiceKeptWhy.failed);
+      expect(delivered, hasLength(1));
 
       voice.dispose();
       language.dispose();

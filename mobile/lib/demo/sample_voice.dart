@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data' show BytesBuilder;
 
+import 'package:dio/dio.dart'
+    show DioException, DioExceptionType, RequestOptions;
 import 'package:flutter/foundation.dart';
 
 import 'package:harness_mobile/phone/voice_recorder.dart';
 import 'package:harness_mobile/phone/voice_stream.dart';
+import 'package:harness_mobile/phone/voice_wav.dart';
 
 /// A microphone that records nothing.
 ///
@@ -22,6 +26,9 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
   final Random _random = Random(7);
   Timer? _meter;
   int _beats = 0;
+
+  /// The take's audio, kept as a real microphone's is: what a failed take's Retry sends.
+  final BytesBuilder _pcm = BytesBuilder(copy: false);
 
   /// The beats of room tone before the voice starts, as [SampleTranscriber.lead] waits before the
   /// first word: the card reads `listening…`, then `hearing you…`.
@@ -42,6 +49,7 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
     VoidCallback? onInterrupted,
   }) async {
     _beats = 0;
+    _pcm.clear();
     _meter?.cancel();
     _meter = every(_beat, () {
       _beats++;
@@ -51,7 +59,16 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
       _level.value = voiced
           ? 0.15 + 0.6 * syllable * (0.6 + 0.4 * _random.nextDouble())
           : 0.04;
-      onPcm(_buffer(voiced ? 3000 : 0));
+      // A short breath every fourth beat, as speech has between syllables.
+      final buffer = _buffer(
+        !voiced
+            ? 0
+            : _beats % 4 == 0
+            ? 30
+            : 3000,
+      );
+      _pcm.add(buffer);
+      onPcm(buffer);
     });
   }
 
@@ -67,12 +84,19 @@ class SampleVoiceRecorder implements VoiceRecorder, VoiceLevelMeter {
   @override
   Future<VoiceTake?> stop() async {
     _halt();
-    final length = Duration(milliseconds: max(1200, _beats * 90));
-    return (wav: Uint8List(44), length: length, peak: 12000);
+    final pcm = _pcm.takeBytes();
+    return (
+      wav: wavFromPcm16(pcm, sampleRate: 16000, channels: 1),
+      length: Duration(milliseconds: max(1200, _beats * 90)),
+      peak: 12000,
+    );
   }
 
   @override
-  Future<void> cancel() async => _halt();
+  Future<void> cancel() async {
+    _halt();
+    _pcm.clear();
+  }
 
   void _halt() {
     _meter?.cancel();
@@ -147,12 +171,44 @@ class SampleTranscriber {
   /// How long a take takes to come back.
   static const delay = Duration(milliseconds: 700);
 
-  Future<({String transcript, bool fallback})> transcribe() {
+  /// The next takes' faults, in order, one a take: for a walk-through of the failure states
+  /// (`integration_test/voice_captions_failures_demo_test.dart`). Empty, every take is heard.
+  @visibleForTesting
+  static final List<SampleFault> faults = [];
+
+  /// The fault of the take now streaming.
+  SampleFault? _fault;
+
+  Future<({String transcript, bool fallback})> transcribe({
+    bool fallback = false,
+  }) {
     final done = Completer<({String transcript, bool fallback})>();
-    final words = _next('en');
-    after(delay, () => done.complete((transcript: words, fallback: false)));
+    switch (_fault) {
+      case SampleFault.dropped:
+        after(delay, () => done.completeError(_offline));
+      case SampleFault.failed:
+        after(delay, () => done.completeError(Exception('HTTP 502')));
+      case SampleFault.noWords when fallback:
+        // The second transcriber takes its time: long enough to read its line on the card.
+        final words = _next('en');
+        after(
+          secondTry,
+          () => done.complete((transcript: words, fallback: false)),
+        );
+      case _:
+        final words = _next('en');
+        after(delay, () => done.complete((transcript: words, fallback: false)));
+    }
     return done.future;
   }
+
+  /// How long a scripted second try runs.
+  static const secondTry = Duration(seconds: 6);
+
+  static final _offline = DioException(
+    requestOptions: RequestOptions(path: '/api/voice/stt'),
+    type: DioExceptionType.connectionError,
+  );
 
   /// Where the sample's takes stream: no backend, the next of its words played as partials.
   late final VoiceStreamDial stream = (
@@ -166,6 +222,7 @@ class SampleTranscriber {
     connect: (url, _) => _SampleVoiceSocket(
       _next(url.queryParameters['lang'] ?? 'en').split(' '),
       after,
+      _fault = faults.isEmpty ? null : faults.removeAt(0),
     ),
   );
 
@@ -184,11 +241,14 @@ class SampleTranscriber {
 /// take is heard as a whole sentence, as it always was, and a tap before the first word must not
 /// come back as nothing.
 class _SampleVoiceSocket implements VoiceSocket {
-  _SampleVoiceSocket(this._words, this._after) {
+  _SampleVoiceSocket(this._words, this._after, this._fault) {
     _timers.add(_after(const Duration(milliseconds: 150), _ready));
   }
 
   final List<String> _words;
+
+  /// What goes wrong with this take, if anything ([SampleTranscriber.faults]).
+  final SampleFault? _fault;
   final Timer Function(Duration delay, void Function() run) _after;
   final StreamController<Object?> _frames = StreamController<Object?>();
   final List<Timer> _timers = [];
@@ -210,6 +270,25 @@ class _SampleVoiceSocket implements VoiceSocket {
 
   void _ready() {
     _say({'type': 'ready', 'model': 'sample'});
+    switch (_fault) {
+      case SampleFault.noWords:
+        return;
+      case SampleFault.failed:
+        _timers.add(
+          _after(
+            const Duration(milliseconds: 300),
+            () => _say({'type': 'error', 'code': 'UPSTREAM_FAILED'}),
+          ),
+        );
+        return;
+      case SampleFault.dropped:
+        // A few words, then the connection goes.
+        _timers.add(
+          _after(SampleTranscriber.lead + SampleTranscriber.wordGap * 6, close),
+        );
+      case null:
+        break;
+    }
     for (var i = 0; i < _words.length; i++) {
       _timers.add(
         _after(SampleTranscriber.lead + SampleTranscriber.wordGap * i, _hear),
@@ -250,7 +329,15 @@ class _SampleVoiceSocket implements VoiceSocket {
   void send(Object frame) {
     if (frame is! String) return;
     final type = (jsonDecode(frame) as Map)['type'];
-    if (type == 'finalize' && !_finalizing) {
+    if (type == 'finalize' && !_finalizing && _fault == SampleFault.noWords) {
+      _finalizing = true;
+      _timers.add(
+        _after(
+          const Duration(milliseconds: 500),
+          () => _say({'type': 'done', 'text': '', 'ms': 300}),
+        ),
+      );
+    } else if (type == 'finalize' && !_finalizing) {
       _finalizing = true;
       _timers.add(
         _after(const Duration(milliseconds: 300), () {
@@ -276,4 +363,16 @@ class _SampleVoiceSocket implements VoiceSocket {
     _timers.clear();
     unawaited(_frames.close());
   }
+}
+
+/// What goes wrong with a scripted sample take ([SampleTranscriber.faults]).
+enum SampleFault {
+  /// The voice is heard and no words come: "no words yet", then the second try's wait.
+  noWords,
+
+  /// A few words, then the connection drops: "live words paused", then offline at the stop.
+  dropped,
+
+  /// The stream fails and so does the batch: "couldn't transcribe".
+  failed,
 }

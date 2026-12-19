@@ -85,7 +85,7 @@ class SampleRuntime implements SampleHarnessHost {
   /// [transcriber] says, its words streamed as a real take's are.
   VoiceInputController voiceController() => VoiceInputController(
     transcriber: (_, _, {required fallback, required cancel}) =>
-        transcriber.transcribe(),
+        transcriber.transcribe(fallback: fallback),
     recorder: SampleVoiceRecorder(every: every),
     stream: transcriber.stream,
   );
