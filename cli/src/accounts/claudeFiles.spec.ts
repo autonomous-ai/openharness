@@ -180,12 +180,18 @@ describe('a task that is done here', () => {
     rmSync(join(into, 'tasks'), { recursive: true })
     put(`tasks/${ID}/1.json`, 'ours')
     linkFolder(join(home, 'tasks'), join(into, 'tasks'))
-    let next = 2
-    disk.reading = (path) => { if (path.endsWith(ID)) put(`tasks/${ID}/${next++}.json`, 'new') }
-    const all = await files()
-    const made = next
-    expect(await copySession(all)).toMatchObject({ ok: true })
-    expect(tasks(home)).toHaveLength(made - 1)
+    let [looks, next] = [0, 2]
+    // After each look but the last, one task is made, and another that is deleted at once.
+    disk.reading = (path) => {
+      if (!path.endsWith(ID) || ++looks === 3) return
+      const names = readdirSync(path)
+      put(`tasks/${ID}/${next}.json`, 'new')
+      removedUpTo(next + 1)
+      next += 2
+      return names
+    }
+    expect((await files()).done).toEqual([])
+    expect([looks, tasks(home)]).toEqual([3, ['1.json', '2.json', '4.json']])
   })
 })
 

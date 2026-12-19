@@ -81,8 +81,8 @@ async function doneTasks({ from, to }: SessionFile): Promise<string[]> {
   const [ours, theirs] = [await whatIs(from), await whatIs(to)]
   // What a link leads to is not looked at, here or there.
   if (!ours?.isDirectory() || !theirs?.isDirectory()) return []
-  // In one folder of both, a task made between the two looks at it would pass for a done one.
-  if (ours.ino === theirs.ino && ours.dev === theirs.dev) return []
+  // Read before the names: a task made after it has a higher number, so one made between the two looks at a folder of both
+  // accounts doesn't pass for a done one.
   const removed = Number(await orNothing(readSettings(join(from, HIGHEST_REMOVED))))
   const left = await orNothing(answeredAt(from, () => readdir(from)))
   if (!left) return []
