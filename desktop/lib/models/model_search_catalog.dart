@@ -74,6 +74,12 @@ class ModelSearchEntry {
 
   /// Whether [account] is none that is listed, but the one a pane was started on, whichever that is.
   bool get isPanesOwn => account?.id.isEmpty ?? false;
+
+  /// What its preview is headed by: of an account, all its Accounts page says.
+  String get title => switch (account) {
+    final account? when !isPanesOwn => accountTitle(account),
+    _ => name,
+  };
   final List<String> searchAliases;
   final ModelManagerController? controller;
   final bool own;
@@ -316,12 +322,12 @@ class ModelSearchCatalog extends ChangeNotifier {
     for (final account in engines.expand((engine) => engine.accounts)) {
       yield ModelSearchEntry(
         id: 'model:account:${account.engine.name}:${account.id}',
-        name: accountTitle(account),
+        name: accountName(account),
         source: account.engine.lab,
         node: machine?.machine.displayName,
         status: usageLine(account, _accounts.usageOf(account), now) ?? '',
         account: account,
-        searchAliases: [account.engine.label],
+        searchAliases: [accountTitle(account), account.engine.label],
       );
     }
     if (_accountsOf == null) return;

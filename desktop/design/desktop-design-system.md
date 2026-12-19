@@ -1300,11 +1300,12 @@ has closed. `Manage accounts…`, last, opens Settings ▸ Accounts. With no lis
 says what each reported account has used.
 
 **Models' accounts** (`SwarmSearchResults`; gallery `models-accounts`) — the Models picker lists one
-computer's accounts, named as on the Accounts page and never by an email: the name, the lab muted
-beside it, and that page's line flush right, `4% used · resets in 3h 11m`. A long name is cut before
-its lab and figures are. The one in use has an accent `●` in a column of its own, and VoiceOver hears
-`In use`. The button is in the preview, as any model's is, with `Refresh`; a click on a row selects
-it, and Return does what its button says. Who opened the picker decides what that is:
+computer's accounts, each named as its pane and its buttons name it (`System default`, never an email):
+the name, the lab muted beside it, and the Accounts page's line flush right, `4% used · resets in 3h
+11m`. A long name is cut before its lab and figures are. The one in use has an accent `●` in a column of
+its own, and VoiceOver hears `In use`. The button is in the preview, as any model's is, with `Refresh`,
+under the Accounts page's name in full (`System default · Personal`), which a search finds too; a click
+on a row selects it, and Return does what its button says. Who opened the picker decides what that is:
 
 - **A pane's model chip**: the heading adds `pane: Builder12 · Claude Code`, and `●` is the account that
   pane runs on. Another of its engine's says `Switch this pane`, unless it is signed out or at its limit,

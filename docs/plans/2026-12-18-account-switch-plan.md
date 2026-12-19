@@ -1547,7 +1547,8 @@ over all machines, titled by the lab and the email.
   - **Who asked:** `_openPaneModels` passes its pane on, and the picker keeps it until it closes. ⌘:, ⌘K and the menu
     pass none. Local, shared and API rows do as today from each.
   - **Rows:** from the chip, the accounts of the pane's machine; alone, this computer's, under `New agents · <machine>`.
-    The name is the Accounts screen's, the owner's own screen. `●` is the pane's account from the chip, and the account
+    The name is the one the pane and its buttons say (`System default`); the Accounts screen's in full heads the preview
+    and is found by a search. `●` is the pane's account from the chip, and the account
     in use alone; a pane on another model has its `●` there. The status is never `Use` in place of the figures.
   - **Which account a pane is on:** its computer says (`accounts_list { agentId }` → `{ agentId, account }`), asked as the
     chip opens the list and when the agent's home changes while it is open. The agent's row alone doesn't tell it: the id

@@ -1560,7 +1560,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       ),
       children: [
         Text(
-          entry.name,
+          entry.title,
           style: desktop
               ? DesktopChrome.text(size: 15, medium: true)
               : terminalContentStyle(color: theme.foreground)
