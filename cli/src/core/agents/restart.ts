@@ -19,6 +19,7 @@ import type { TerminalAgentReconciler } from '../../lib/terminalAgentReconciler.
 import { restartTargetOf, type RestartTarget } from '../../lib/terminalBackend.js'
 import type { TerminalBackendCoordinator } from '../../lib/terminalBackendCoordinator.js'
 import { terminalRouteKey } from '../../lib/terminalRuntime.js'
+import { holdsLaunch } from '../../lib/resumeStoppedAgent.js'
 import type { HeldRestart } from './heldLaunches.js'
 import { folderNotAnswering, workspaceMissing } from '../../lib/workspaceCheck.js'
 import type { createLaunchHelpers } from './launch.js'
@@ -91,7 +92,7 @@ export async function commitRelaunchedEngine(
   if (!selected) return 'vanished'
   const engine = selected.engine
   // `resolvePaneEngineProcess` answers null also when the probe could not answer: the refresh holds that as NO_ENGINE.
-  const published = identity
+  const publishing = identity
     ? publishEngine(identity, () => resolvePaneEngineProcess(place.backend, place.runtime, engine), { gone: NO_ENGINE, changed: ANOTHER_PROCESS },
       (process, refresh, expires) => {
         if (process !== identity) console.log(`[restart] publication · engine renamed · ${sid(agentId)}`)
@@ -104,7 +105,7 @@ export async function commitRelaunchedEngine(
         if (pane === 'gone' || pane === 'unknown' || pane.dead) throw new IdentityReadUnavailable(NO_SHELL)
       },
     })
-  const publication = await published.catch((error: unknown) => {
+  const publication = await publishing.catch((error: unknown) => {
     // The dispatch's line names only the error's kind; this one names the check that held it (nightly run 45237523183).
     if (error instanceof IdentityReadUnavailable) {
       console.warn(`[restart] publication held · ${HELD_BY.find(held => held.message === error.message)?.label ?? 'other'}`)
@@ -112,13 +113,15 @@ export async function commitRelaunchedEngine(
     throw error
   })
   if (publication.state !== 'confirmed') return 'changed'
-  const refreshed = publication.entry
-  if (!refreshed) return 'changed after commit'
-  const owns = () => operationCurrent() && matchesLaunchReceipt(deps.registry.byAgent(agentId), refreshed)
+  const published = publication.entry
+  if (!published) return 'changed after commit'
+  // The relaunched engine's own hook may bind its new conversation before this is done: the launch is still this one (#5716).
+  const owns = () => operationCurrent() && holdsLaunch(deps.registry.byAgent(agentId), published)
   if (!owns()) return 'changed after commit'
   await place.backend.releaseHold(place.runtime, owns)
   // The row has its new engine: cancelled from here on, the engine is still relaunched.
   if (!owns()) return 'changed after commit'
+  const refreshed = structuredClone(deps.registry.byAgent(agentId)!)
   deps.announceSession(refreshed)
   deps.refreshGridAssignment(refreshed)
   return refreshed

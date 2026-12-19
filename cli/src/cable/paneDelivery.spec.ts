@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentView, CoreApi, TurnDelivery } from '../core/api.js'
 import type { RegisteredSession } from '../lib/registry.js'
-import { BOX_NOT_EMPTY, SessionInputController, TYPED_MID_TURN } from '../lib/sessionInput.js'
+import { BOX_NOT_EMPTY, LEFT_UNREADABLE, SessionInputController, TYPED_MID_TURN } from '../lib/sessionInput.js'
 import type { TerminalActionResult } from '../lib/terminalTypes.js'
 import { readInlineScreen } from '../testing/inlineScreen.js'
 import { inlineSubmission } from '../testing/inlineSubmission.js'
@@ -9,7 +9,6 @@ import type { SendOutcome } from './cableSession.js'
 import { PANE_QUEUED_MS, PANE_TOLD_MAX, PANE_TOLD_MS, PANE_WAIT_MS, PaneDelivery, paneAgent } from './paneDelivery.js'
 import type { DeviceTell } from './outsideHolds.js'
 import type { ToastLine } from './toastLine.js'
-import { LEFT_UNREADABLE } from '../lib/sessionInput.js'
 
 const REACHED: SendOutcome = { ok: true }
 /** Held by the core, which types it once it can: ok, so the card goes, and said queued. */
