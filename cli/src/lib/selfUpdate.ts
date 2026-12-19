@@ -315,9 +315,11 @@ export type CanaryResult = { ok: true; ptyProtocol: number } | { ok: false; prob
 /** The protocol a build that prints only its version speaks: every build from before `version --json`. */
 const PLAIN_VERSION_PTY_PROTOCOL = 2
 
-/** What a build's last `version --json` line says: a G build's `{"version","ptyProtocol"}`, or, for any other line (a
- *  build from before, which ignores the flag and prints its version alone), that line as its version, at protocol 2. */
-function readVersionAnswer(line: string): { version: string; ptyProtocol: number } {
+/** A build's last line of output. */
+const lastLine = (stdout: string): string => stdout.trim().split('\n').at(-1)!.trim()
+
+/** A G build's `version --json` line, `{"version","ptyProtocol"}`; null for any other line. */
+function versionJson(line: string): { version: string; ptyProtocol: number } | null {
   try {
     const parsed: unknown = JSON.parse(line)
     const { version, ptyProtocol } = (parsed ?? {}) as { version?: unknown; ptyProtocol?: unknown }
@@ -325,7 +327,13 @@ function readVersionAnswer(line: string): { version: string; ptyProtocol: number
       return { version, ptyProtocol: ptyProtocol as number }
     }
   } catch { /* plain output */ }
-  return { version: line, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL }
+  return null
+}
+
+/** What a build's last `version --json` line says: a G build's `{"version","ptyProtocol"}`, or, for any other line (a
+ *  build from before, which ignores the flag and prints its version alone), that line as its version, at protocol 2. */
+function readVersionAnswer(line: string): { version: string; ptyProtocol: number } {
+  return versionJson(line) ?? { version: line, ptyProtocol: PLAIN_VERSION_PTY_PROTOCOL }
 }
 
 /** What a version a canary says looks like, to be said in the log as it is. */
@@ -339,8 +347,8 @@ export const CANARY_KILL_GRACE_MS = 2_000
 const INBOX_OFF = '{"off":true}'
 
 /** Run [args] on [node] within [timeoutMs]: its stdout once it exits 0, else how it ended (an exit code, a signal, no
- *  answer in time, or an error's kind), with no output. */
-function runWithin(node: string, args: string[], timeoutMs: number): Promise<{ failure: string | null; stdout: string }> {
+ *  answer in time, or an error's kind), with no output. [whole] says whether what was read of an answer is all of it. */
+function runWithin(node: string, args: string[], timeoutMs: number, whole: (stdout: string) => boolean): Promise<{ failure: string | null; stdout: string }> {
   // The deadline counts only time this process's event loop ran (patientDeadline): Node's own timeout,
   // fired late after a held loop, threw a build's answer away and took it for no answer. A build that
   // outlives it is sent SIGTERM, and SIGKILL [CANARY_KILL_GRACE_MS] later: one that ignores SIGTERM held
@@ -352,9 +360,9 @@ function runWithin(node: string, args: string[], timeoutMs: number): Promise<{ f
     const child = execFile(node, args, { encoding: 'utf8' }, (error, stdout) => {
       cancel()
       clearTimeout(grace)
-      // An answer is an answer, even one that raced the kill; not one whose output another process held, as what it said
-      // may not all have been read (#5749).
-      if (!error && !held) { resolve({ failure: null, stdout }); return }
+      // An answer is an answer, even one that raced the kill. One whose output another process held may not all have been
+      // read (#5749): it is an answer only where [whole] proves it is all the build said.
+      if (!error && (!held || whole(stdout))) { resolve({ failure: null, stdout }); return }
       const failed = error as NodeJS.ErrnoException & { signal?: NodeJS.Signals | null; code?: number | string }
       resolve({
         failure: timedOut ? `no answer within ${timeoutMs >= 1000 ? `${Math.round(timeoutMs / 1000)} s` : `${timeoutMs} ms`}`
@@ -409,10 +417,10 @@ export async function runCanary(
     // The interpreter the NEXT daemon will run on — managedNodePath(), or the Node an update moves it to
     // (`startSelfUpdater`'s `node`). Canarying on this process's interpreter would assert about a Node the
     // new build may never be started with.
-    const r = await runWithin(node, [tmpCli, 'version', '--json'], timeoutMs)
+    // Its `version --json` line is whole once it parses: one cut short never does. A plain version cut short is still one.
+    const r = await runWithin(node, [tmpCli, 'version', '--json'], timeoutMs, stdout => versionJson(lastLine(stdout)) !== null)
     if (r.failure !== null) return { ok: false, problem: 'failed', ended: r.failure }
-    const lines = r.stdout.trim().split('\n')
-    const said = readVersionAnswer(lines[lines.length - 1].trim())
+    const said = readVersionAnswer(lastLine(r.stdout))
     if (version !== undefined && said.version !== version) {
       // Not JSON, the version is the build's whole last line of output, which can name the person's folders.
       const shown = !said.version ? 'nothing' : VERSION_SHAPE.test(said.version) ? said.version : `text(${said.version.length})`
@@ -425,7 +433,7 @@ export async function runCanary(
       } catch (error) {
         return { ok: false, problem: 'unwritable', ended: errorKind(error) }
       }
-      const followed = await runWithin(node, [tmpInbox, 'device', 'claude', 'inbox', 'canary'], timeoutMs)
+      const followed = await runWithin(node, [tmpInbox, 'device', 'claude', 'inbox', 'canary'], timeoutMs, stdout => stdout.trim() === INBOX_OFF)
       if (followed.failure !== null) return { ok: false, problem: 'failed', ended: `${INBOX}: ${followed.failure}` }
       // Said as another answer, never quoted: the log names kinds, not a build's output.
       if (followed.stdout.trim() !== INBOX_OFF) return { ok: false, problem: 'failed', ended: `${INBOX}: another answer` }
