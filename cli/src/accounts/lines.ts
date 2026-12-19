@@ -1,0 +1,80 @@
+import { dialText } from '../cable/dialText.js'
+import { resetWhen } from '../cable/quotaStop.js'
+import { roundDrawable } from '../cable/roundGlyphs.js'
+import type { AccountEngine, AccountState, SwitchWhy } from './types.js'
+
+/**
+ * What a dial says of an agent at its account's limit, and the buttons it offers (#5661): pure, with no clock of its own.
+ * The row carries these parts and not the words, so a dial of another computer says each time in its own computer's clock.
+ */
+
+/** Bytes of a line: the Pro's card has two lines of 600 px for it. */
+export const LINE_MAX = 88
+/** Bytes of a button's label as every dial keeps it (the firmware's CABLE_NOTIF_OPT_MAX, with its end 42). */
+export const LABEL_MAX = 41
+
+const ENGINES: Record<AccountEngine, string> = { claude: 'Claude Code', codex: 'Codex' }
+
+/** [from] and [to] are the accounts' names, [computer] the agent's own: none of them where it is not known. */
+export interface ChoiceParts extends Pick<AccountState, 'show' | 'why' | 'resetsAt' | 'commands'> {
+  engine: AccountEngine
+  from?: string
+  to?: string
+  computer: string
+}
+/** Claude Code's own limit menu, open in the agent's pane: `resets` is the time it waits for, where it says one. */
+export interface ChoiceMenu { resets?: number }
+export interface ChoiceWords { line: string; opts: { key: 'stop' | 'wait'; label: string }[] }
+type Clock = Parameters<typeof resetWhen>[2]
+
+/** Null: nothing to ask. A switch under way needs nobody, and a stopped agent has a row of its own. */
+export function choiceWords(parts: ChoiceParts, now: number, clock: Clock, menu?: ChoiceMenu): ChoiceWords | null {
+  const { engine, show, why, commands = 0 } = parts
+  if (show !== 'choice' && show !== 'none' && show !== 'refused' || why === 'stopped') return null
+  const from = said(parts.from), to = said(parts.to), computer = said(parts.computer)
+  const when = (at: number): string => resetWhen(at, now, clock)
+  const resets = parts.resetsAt === undefined ? '' : when(parts.resetsAt)
+  const until = resets && ` (resets ${resets})`
+  const ending = commands > 0 ? `${commands} background command${commands === 1 ? '' : 's'} will stop` : ''
+  const signIn = (name: string): string => `Sign in${name && ` to ${name}`}${computer && ` on ${computer}`}`
+  const refused: Record<Exclude<SwitchWhy, 'stopped'>, (from: string, to: string) => string> = {
+    draft: () => 'Send or clear your text first',
+    commands: () => ending,
+    other_copy: (_, to) => `${to || 'The other account'} already has another copy of this conversation`,
+    two_panes: () => 'Open in another pane. Close that one first.',
+    signed_out: (_, to) => signIn(to),
+    busy: () => 'Still working. Try again.',
+    disk: () => 'Not enough disk space to switch',
+    went_back: (from, to) => `${to || 'The other account'} did not start. Still on ${from || 'this account'}.`,
+    no_room: (_, to) => `${to || 'The other account'} is at its limit${until}`,
+    unsure: (_, to) => `Couldn't switch${to && ` to ${to}`}. Check the agent.`,
+    lab_refused: (_, to) => `${ENGINES[engine]} can't continue this conversation on ${to || 'the other account'}`,
+  }
+  const line = show === 'refused' ? refused[why ?? 'unsure']
+    : show === 'none' ? (_: string, to: string) => `Every account hit its limit${resets && ` · ${to || 'First'} resets ${resets}`}`
+      : (from: string, to: string) => [`${from || 'This account'} hit its limit${until}`, why === 'signed_out' ? signIn(to) : ending].filter(Boolean).join(' · ')
+
+  const label = (text: string): string => dialText(text, LABEL_MAX)
+  const wait = { key: 'wait' as const, label: !menu ? 'Not now' : label(menu.resets === undefined ? 'Wait' : `Wait till ${when(menu.resets)}`) }
+  const goes = engine === 'claude' && show !== 'none' && why !== 'signed_out' && why !== 'no_room' && why !== 'unsure'
+  return {
+    line: fitted(line, from, to),
+    opts: why === 'lab_refused' ? [{ key: 'stop', label: label(`Go back${from && ` to ${from}`}`) }]
+      : goes ? [{ key: 'stop', label: label(`Switch${to && ` to ${to}`}`) }, wait] : [wait],
+  }
+}
+
+/** A name as any dial draws it: the round one refuses a whole question over one letter it cannot. */
+const said = (name = ''): string => roundDrawable(dialText(name, LINE_MAX))
+
+/** The line within LINE_MAX, the longer name cut a letter at a time: what it says beside the names is never cut. */
+function fitted(line: (from: string, to: string) => string, from: string, to: string): string {
+  const names = [[...from], [...to]]
+  const text = (): string => line(names[0]!.join('').trimEnd(), names[1]!.join('').trimEnd())
+  while (Buffer.byteLength(text(), 'utf8') > LINE_MAX) {
+    const longer = names[0]!.length >= names[1]!.length ? names[0]! : names[1]!
+    if (longer.length <= 1) break
+    longer.pop()
+  }
+  return dialText(text(), LINE_MAX)
+}

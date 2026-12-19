@@ -1213,7 +1213,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
   }
   const ask = (over: Partial<ChoiceAsk> = {}): ChoiceAsk => ({
     stop: STOP, go: GO, host: 'harness', rings: vi.fn(() => true),
-    words: (menu) => ({ line: LINE, opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: menu?.resets ? TILL : 'Wait' }] }),
+    words: (menu) => ({ line: LINE, opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: menu?.resets ? TILL : 'Not now' }] }),
     ...over,
   })
   /** A desk whose first dial has been there for long: what it hears is new. */
@@ -1234,7 +1234,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
     expect(needs.choice('a1', ask())).toBe('rang')
     expect(on(needs, true)).toEqual([{
       id: expect.stringMatching(QUESTION_ROW_ID), agentId: 'a1', engine: 'claude', text: LINE, at: CLOCK, kind: 'pane', act: 'm',
-      opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: 'Wait' }], pick: true, where: 'Harness', newAt: 1_000,
+      opts: [{ key: 'stop', label: 'Switch to Work' }, { key: 'wait', label: 'Not now' }], pick: true, where: 'Harness', newAt: 1_000,
       takes: true, replaces: expect.stringMatching(QUOTA_ROW_ID),
     }])
   })
@@ -1347,7 +1347,7 @@ describe("the row of an agent at its account's limit (#5661)", () => {
 
     it('to switch where there is nothing to switch to does nothing', () => {
       const { needs } = plugged()
-      needs.choice('a1', ask({ go: undefined, words: () => ({ line: LINE, opts: [{ key: 'wait', label: 'Wait' }] }) }))
+      needs.choice('a1', ask({ go: undefined, words: () => ({ line: LINE, opts: [{ key: 'wait', label: 'Not now' }] }) }))
       const { id } = on(needs, true)[0]!
       expect(needs.pick(id, 'stop')).toBeUndefined()
       expect(needs.pick(id, 'upgrade')).toBeUndefined()
@@ -1753,7 +1753,7 @@ describe("a row's first time across a restart (#5735)", () => {
   it("an offer of another account rings once a stop, a restart or not", () => {
     const { start } = restarts()
     const offer = (stop: string) => ({ stop: stop.repeat(16), host: 'harness', rings: () => true,
-      words: () => ({ line: LINE, opts: [{ key: 'wait' as const, label: 'Wait' }] }) })
+      words: () => ({ line: LINE, opts: [{ key: 'wait' as const, label: 'Not now' }] }) })
     const first = start()
     first.needs.attached(true)
     expect(first.needs.choice('a1', offer('d'))).toBe('rang')
