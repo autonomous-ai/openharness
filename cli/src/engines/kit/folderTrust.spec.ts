@@ -5,15 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { launchClaudeConfigDir, launchCodexHome } from '../../lib/engineHomes.js'
 import { launch as claude } from '../claude/launch.js'
 import { launch as codex } from '../codex/launch.js'
+import { canLinkFiles } from '../../testing/canLinkFiles.js'
 import { recordTrustIn, trustsIn } from './folderTrust.js'
-
-/** Whether this account may link to a file: Windows lets it only with Developer Mode or as an administrator (Window of Tim,
- *  #3815), and a person there with neither has no such link to write through. */
-const canLinkFiles = (() => {
-  const dir = mkdtempSync(join(tmpdir(), 'file-link-'))
-  try { writeFileSync(join(dir, 'f'), ''); symlinkSync(join(dir, 'f'), join(dir, 'l'), 'file'); return true } catch { return false }
-  finally { rmSync(dir, { recursive: true, force: true }) }
-})()
 
 // The former lib/claudeTrust.spec.ts, its cases unchanged, against the two engines' declared trust (`trust` in
 // claude/launch.ts and codex/launch.ts) applied by the kit, in the homes the former functions read.

@@ -18,6 +18,7 @@ import 'package:harness/ws/ws_conn.dart';
 import 'support/agent_picker.dart';
 import 'support/launch_menu.dart';
 import 'support/mixed_agents.dart';
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 Map<String, dynamic> catalog() => {
@@ -64,6 +65,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'grid_models_list':
         modelReads++;

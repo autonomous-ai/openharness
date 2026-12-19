@@ -1925,7 +1925,7 @@ private extension SwarmTabStrip {
     try checkTitlebar(clickedFields.map { $0.0 } == ["machine", "project", "branch"] &&
       clickedFields.allSatisfy { $0.1 == 7 }, "Each context action preserves field and pane identity")
     linked["subscriptionUsage"] = ["text": "Claude 0%  Codex 13%", "interactive": true,
-      "detail": "Remaining subscription usage",
+      "detail": "Subscription usage",
       "segments": [["text": "Claude ", "foreground": Int64(0xffdddddd)],
                    ["text": "0%", "foreground": Int64(0xffff6b6b)],
                    ["text": "  Codex ", "foreground": Int64(0xffdddddd)],
@@ -1941,8 +1941,8 @@ private extension SwarmTabStrip {
       subscriptionUsageButton.frame.height == contextButton.frame.height &&
       subscriptionUsageButton.frame.maxX <= statusBar.bounds.width,
       "Usage sits on the left opposite machine/repo/branch/PR")
-    try checkTitlebar(subscriptionUsageButton.toolTip == "Remaining subscription usage",
-      "Usage hint explains that percentages are remaining")
+    try checkTitlebar(subscriptionUsageButton.toolTip == "Subscription usage",
+      "Usage hint explains that percentages are used")
     let usageResting = subscriptionUsageButton.renderedPixels()
     subscriptionUsageButton.mouseEntered(with: pointer)
     try checkTitlebar(subscriptionUsageButton.renderedPixels() != usageResting &&
@@ -3086,7 +3086,7 @@ private extension SwarmTabStrip {
          "iconAsset": engine == "codex" ? "assets/engine-icons/codex.png" : "",
          "field": account, "paneId": 0, "interactive": true,
          "iconColor": Int64(dark ? 0xffcc7c5e : 0xffc2633f),
-         "detail": "Account: \(account)\n\(figure) remaining\nResets in 2h",
+         "detail": "Account: \(account)\n\(figure) used\nResets in 2h",
          "segments": [["text": figure, "foreground": color]]]
       }
       var state: [String: Any] = ["enabled": true,

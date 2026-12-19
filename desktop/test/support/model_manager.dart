@@ -9,6 +9,8 @@ import 'package:harness/core/project_folder.dart';
 import 'package:harness/state/app_state.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'no_accounts.dart';
+
 class ModelManagerConnection extends WsConn {
   ModelManagerConnection()
     : super(
@@ -58,6 +60,7 @@ class ModelManagerConnection extends WsConn {
         },
       };
     }
+    if (type == 'accounts_list') noAccounts();
     return {};
   }
 }

@@ -97,7 +97,7 @@ const STOPPED = deliveryLine('STOPPED')
 /** Refusals that prove nothing was typed (lib/sessionInput.ts; `held` and `stopped` are the gate's, lib/hostMove/gate.ts):
  *  the attempt goes back to the hook. Any other (`enter_withheld`: typed, its Enter held back; `paste_failed`: perhaps
  *  partly typed) may have left text. */
-const NOT_TYPED: ReadonlySet<string> = new Set(['agent_gone', 'runtime_gone_pre_paste', 'queue_full', 'queue_expired', 'cancelled', 'held', 'stopped', TERMINAL_LEASE_REFUSED])
+const NOT_TYPED: ReadonlySet<string> = new Set(['agent_gone', 'runtime_gone_pre_paste', 'queue_full', 'queue_expired', 'cancelled', 'held', 'stopped', 'left_in_box_unreadable', TERMINAL_LEASE_REFUSED])
 const notTyped = (reason: string | undefined): boolean =>
   !!reason && (reason.startsWith('team_waiting_') || NOT_TYPED.has(reason) || isMessageHold(reason))
 

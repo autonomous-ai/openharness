@@ -11,6 +11,7 @@ import 'package:harness/state/app_state.dart';
 import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 const _git = <String, dynamic>{
@@ -66,6 +67,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     calls.add((type, Map.of(payload)));
     if (replies[type] case final reply?) return reply(payload);
     return switch (type) {

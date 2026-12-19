@@ -14,6 +14,7 @@ import 'package:harness/state/new_harness.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/no_accounts.dart';
 import 'swarm_state_test.dart' show createApp;
 
 class _Request {
@@ -49,6 +50,7 @@ class _Connection extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') noAccounts();
     if (type == 'engines_probe') return Future.value({'engines': []});
     if (type == 'dsh_list') return Future.value({'dsh': []});
     final request = _Request(type, Map.of(payload));
@@ -365,6 +367,7 @@ class _Machine extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     final id = payload['creationId'];
     switch (type) {
       case 'agent_create':

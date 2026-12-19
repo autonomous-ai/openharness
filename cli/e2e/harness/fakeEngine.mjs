@@ -2,7 +2,8 @@
 // under test. It behaves the way the daemon depends on the real CLIs behaving, and nothing more:
 //
 //   - answers `--version` / `--help` probes;
-//   - as `codex app-server`, reads its stdin, answers nothing and ends when that stdin ends;
+//   - as `codex app-server`, reads its stdin, answers nothing and ends when that stdin ends (in a home with an account,
+//     its limits: fakeEngineAccounts.mjs);
 //   - as a one-shot, `claude --print …` or `codex exec …`, does the same, and Codex's exits 1;
 //   - as `codex queue --thread <id> --message=<text>`, notes the call under the test's root, in `codex-queue` or the
 //     config's `queueLedger` (the ChatGPT app's own CLI notes apart), when that thread's rollout is in its CODEX_HOME,
@@ -117,7 +118,8 @@
 // refuses to resume a conversation it archived, as the real one does.
 //
 // Two files a test writes in a made-up home (CLAUDE_CONFIG_DIR, else ~/.claude; CODEX_HOME) script what it does there,
-// each read as the engine starts. `fake-account.json` (Claude Code), `{"email": "…"}`, names who is signed in: a
+// each read as the engine starts. `fake-account.json`, `{"email": "…"}`, names who is signed in, for both engines' sign-in
+// status, limits, logins and logouts, which fakeEngineAccounts.mjs has with the files that script them. In Claude Code a
 // conversation begun there names that account as its owner, a resumed one keeps the owner it has, and a fork names its
 // source's. A resume or fork of a conversation another account owns draws the account screen first (see
 // `accountScreen`), unless CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG is 1, which changes no owner (2.1.351). `refuse-resume`
@@ -146,6 +148,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { accountCommand, accountIn } from './fakeEngineAccounts.mjs'
 
 /**
  * The events each CLI fires that the daemon installs hooks for (engines/<engine>/hookContract.ts), or will: Claude
@@ -513,7 +516,11 @@ export async function run(engine, config = {}, { native = false } = {}) {
     process.stdout.write('[]\n')
     return
   }
-  // Both are signed in, and say so and end. A sign-in status is no launch, so it is kept out of the launch-argv ledger,
+  // The home's account, where it has one or the wrapper keeps them (`accounts`): its status, its limits, a login, a logout.
+  // Never a home outside the root, which would be the person's own. None is a launch, so none is in the ledger.
+  const accountHome = engine === 'claude' ? process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude') : process.env.CODEX_HOME || config.codexHome
+  if (config.root && accountHome && within(config.root, accountHome) && await accountCommand(engine, args, accountHome, config.accounts)) return
+  // Else both are signed in, and say so and end. A sign-in status is no launch, so it is kept out of the launch-argv ledger,
   // and nothing of Harness's ends it (lib/engineAccount.ts): taken for a launch, it would outlive its daemon.
   if (engine === 'claude' && args.length === 3 && args[0] === 'auth' && args[1] === 'status' && args[2] === '--json') {
     process.stdout.write(`${JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', apiProvider: 'firstParty' })}\n`)
@@ -789,8 +796,7 @@ export async function run(engine, config = {}, { native = false } = {}) {
   }
   const claudeTranscript = (id) => join(projectsDir, cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`)
   // Who is signed in, and who owns the conversation this process goes on in or forks.
-  const accountFile = join(dirname(hookSettingsFile), 'fake-account.json')
-  const signedIn = engine === 'claude' && existsSync(accountFile) ? JSON.parse(readFileSync(accountFile, 'utf8')).email : null
+  const signedIn = engine === 'claude' ? accountIn(dirname(hookSettingsFile))?.email : null
   const sourceOwner = engine === 'claude' && resumed ? ownerIn(claudeTranscript(resumed)) : null
   // Before the conversation is opened: no transcript, process record or hook until it is answered. Its first row,
   // highlighted, is the exit, which Esc is too; the other rows are the person's to choose, and no test chooses one.

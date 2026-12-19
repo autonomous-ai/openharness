@@ -25,8 +25,8 @@ export interface ProgramSearch {
   /** Windows: the account's profile, where Scoop installs for it: accountHome's, never USERPROFILE. */
   home?: string
   /** macOS and Linux: where the login shell finds the program. By default in its PATH as loginShellEnv.ts read it,
-   *  once a process (the daemon's as it starts): gh is missing on most computers, and a shell for each miss, up to
-   *  5 s each, kept the pull request reader's slots full. The PATH is looked in again at each miss, so a program
+   *  once a process (the daemon's as it starts), or a minute after it said nothing: gh is missing on most computers,
+   *  and a shell for each miss, up to 5 s each, kept the pull request reader's slots full. The PATH is looked in again at each miss, so a program
    *  installed since into one of its folders is found with no new shell. */
   loginShell?: () => Promise<string | null>
 }

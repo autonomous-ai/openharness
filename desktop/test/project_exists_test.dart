@@ -18,6 +18,8 @@ import 'package:harness/widgets/new_harness_form.dart';
 import 'package:harness/ws/ws_conn.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/no_accounts.dart';
+
 const _folder = '/home/lee/harnesses/payments';
 
 /// A machine whose `agent_create` refuses a new project with [refusal].
@@ -48,6 +50,7 @@ class _Machine extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'accounts_list') noAccounts();
     switch (type) {
       case 'engines_probe':
         return {

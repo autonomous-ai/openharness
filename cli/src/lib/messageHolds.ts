@@ -55,6 +55,13 @@ export function messageBehindText(engine: string): string {
   return `Your message waits: ${engineName(engine)}'s prompt still holds an earlier one. Press Enter in its terminal to send that one, or clear it there.`
 }
 
+/** Their message was never typed: the prompt may still hold an earlier one, and has gone unread for too long to wait on.
+ *  [enterHelps]: the person's Enter there lets the next through (core/leftInBox.ts `entered`). */
+export function messageUnreadableText(engine: string, enterHelps: boolean): string {
+  const name = engineName(engine)
+  return `Not sent: ${name}'s prompt can't be read and may hold an earlier message. ${enterHelps ? 'Press Enter in its terminal or restart' : 'Restart'} ${name}, then send again.`
+}
+
 /** Their message was changed in the box before it was sent: it is theirs now. */
 export function messageChangedText(engine: string): string {
   return `Your message was changed in ${engineName(engine)}'s prompt, so it was not sent. Press Enter in its terminal to send it.`

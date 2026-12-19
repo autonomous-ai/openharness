@@ -141,7 +141,8 @@ export function createHandoffPublisher(deps: HandoffPublicationDeps) {
           verifyHandoffVersion(read, reserved ? nativeContentVersion(file.info) : read.version)
         }
         const last = records.at(-1)!
-        if (last.forkedFrom && !facts.reads.some(read => read.ownerAgentId === last.agentId)) return hold()
+        // A fork bound to a conversation of its own needs no source: a database engine's names no file read.
+        if (last.forkedFrom && !last.sessionId && !facts.reads.some(read => read.ownerAgentId === last.agentId)) return hold()
         if (facts.reads.some(read => !records.some(owner => owner.agentId === read.ownerAgentId))) return hold()
         if (!permit.current(request)) throw new HandoffError('HANDOFF_UNAVAILABLE')
       }

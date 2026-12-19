@@ -10,7 +10,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { RegisteredSession } from '../lib/registry.js'
-import { BOX_NOT_EMPTY, LEFT_IN_BOX, LEFT_UNSURE, PANE_WAIT_MAX_MS, type LeftEnd, type SessionInputDelivery } from '../lib/sessionInput.js'
+import { behindLeft, BOX_NOT_EMPTY, LEFT_UNREAD, LEFT_UNREADABLE, leftUnreadable, PANE_WAIT_MAX_MS, type LeftEnd, type SessionInputDelivery } from '../lib/sessionInput.js'
 import type { LiveEvent } from '../engines/kit/events.js'
 import { isMessageHold } from '../lib/messageHolds.js'
 import { enterWithheldReason, terminalActionNotStarted, terminalActionPossiblyExecuted, terminalEnterWithheld, type TerminalActionResult } from '../lib/terminalTypes.js'
@@ -70,7 +70,7 @@ export interface DeviceInputDeps {
   sendKey: (id: string, key: string, allowed?: () => boolean) => Promise<boolean | TerminalActionResult>
   capture: (id: string) => Promise<string | null>
   /** The words Harness left in an agent's box (core/leftInBox.ts). */
-  left?: { look: (agentId: string) => Promise<LeftEnd>; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
+  left?: { look: (agentId: string) => Promise<LeftEnd>; keep: (agentId: string, text: string) => void; has: (agentId: string) => boolean; stopped: (agentId: string) => boolean
     going: (agentId: string) => () => boolean }
   /** The engine's reading of its composer after a paste, from its worker; core decides on it. */
   submission: Pick<SubmissionReader, 'read' | 'policy'>
@@ -96,10 +96,10 @@ function busyMode(policy: SubmissionPolicy | undefined, session: RegisteredSessi
   return version && (Number(version[1]) > major || (Number(version[1]) === major && Number(version[2]) >= minor)) ? 'steering' : busy.mode
 }
 const executed = (result: boolean | TerminalActionResult) => result === true || (typeof result !== 'boolean' && result.dispatch === 'executed')
+/** One typed whose words left the box without Harness's Enter ([AutonomousDeviceInput.finishTyped]). */
+const LEFT_GONE = 'left_gone'
 const draftHeld = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
   && result.dispatch === 'not_started' && result.reason === BOX_NOT_EMPTY
-const behindLeft = (result: boolean | TerminalActionResult) => typeof result !== 'boolean' && result.state === 'failed'
-  && result.dispatch === 'not_started' && (result.reason === LEFT_IN_BOX || result.reason === LEFT_UNSURE)
 const rejected = (result: boolean | TerminalActionResult) => result === false || (typeof result !== 'boolean' && (result.dispatch === 'not_started' || result.dispatch === 'rejected'))
 
 /** A separate route, used exclusively by Autonomous Device turn.send. */
@@ -253,9 +253,10 @@ export class AutonomousDeviceInput {
     try {
       if (!await this.deps.validateRuntime(session)) { this.delivery(id, item, 'rejected', 'runtime_gone_pre_paste'); this.finishWrite(id, state, item); return }
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
-      const blocked = this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
+      // One typed is looked at whatever is open: its look presses nothing then, and knows when a box is waited for no more.
+      const blocked = item.typed ? false : this.deps.isAwaitingUser ? await this.deps.isAwaitingUser(session) : state.userAction
       if (this.states.get(id) !== state || item.cancelled) { this.finishWrite(id, state, item); return }
-      state.userAction = blocked
+      if (!item.typed) state.userAction = blocked
       if (blocked) { this.waitForUser(id, state, item); return }
       item.mode = !state.busy ? 'direct' : busyMode(this.deps.submission.policy(session.engine), session)
       this.deps.onDispatch?.(id, item.deliveryId, item.content)
@@ -284,7 +285,14 @@ export class AutonomousDeviceInput {
         if (item.typed && left?.stopped(session.agentId)) {
           this.delivery(id, item, 'unknown', 'cancelled_after_paste'); this.finishWrite(id, state, item); return
         }
-        this.waitForUser(id, state, item); return
+        this.waitForUser(id, state, item, behindLeft(result) === LEFT_UNREAD); return
+      }
+      if (leftUnreadable(result)) {
+        state.pending = state.pending.filter(next => next !== item)
+        // This one's own words may still be sent, by the person or before the next message; a later one was never typed.
+        if (item.typed) this.delivery(id, item, 'unknown', 'enter_withheld')
+        else this.delivery(id, item, 'rejected', LEFT_UNREADABLE)
+        this.finishWrite(id, state, item); return
       }
       if (enterWithheldReason(result)) {
         // Typed, its Enter not pressed, and the person's to send now.
@@ -296,6 +304,10 @@ export class AutonomousDeviceInput {
         // A dialog that opened between the look for one and the write: refused unwritten, and why.
         const reason = typeof result !== 'boolean' && result.state === 'failed' && isMessageHold(result.reason) ? result.reason : 'paste_failed'
         this.delivery(id, item, 'rejected', reason); this.finishWrite(id, state, item); return
+      }
+      if (item.typed && typeof result !== 'boolean' && result.state !== 'succeeded' && result.reason === LEFT_GONE) {
+        // Its words left the box and no Enter was pressed here: nothing to look for, as on the app's route.
+        this.delivery(id, item, 'unknown', 'dispatch_ambiguous'); this.finishWrite(id, state, item); return
       }
       item.retry = executed(result)
       this.status(id, item, 'submitted')
@@ -318,16 +330,18 @@ export class AutonomousDeviceInput {
     const look = await this.deps.left!.look(agentId)
     if (look.end === 'sent') return look.result
     if (look.end === 'waits') return terminalActionNotStarted(look.reason)
-    return look.end === 'gone' ? terminalActionPossiblyExecuted('left_gone') : terminalEnterWithheld(look.end)
+    if (look.end === 'unreadable') return terminalActionNotStarted(LEFT_UNREADABLE)
+    return look.end === 'gone' ? terminalActionPossiblyExecuted(LEFT_GONE) : terminalEnterWithheld(look.end)
   }
   /** Back to the queue's head, nothing written, until the person is done with the pane: looked at again `later`. One typed is
-   *  looked at so for PANE_WAIT_MAX_MS, then when something happens to the agent ([pump]). */
-  private waitForUser(id: string, state: State, item: Input): void {
+   *  looked at so for PANE_WAIT_MAX_MS, then when something happens to the agent ([pump]); behind a box that cannot be read
+   *  ([unread]), until it is waited for no more. */
+  private waitForUser(id: string, state: State, item: Input, unread = false): void {
     state.queue.unshift(item)
     this.status(id, item, 'waiting_for_user', 'daemon_queue')
     // Do not immediately pump the item returned to the queue.
     state.active = undefined; state.writing = false; state.release?.(); state.release = undefined
-    if (item.typedAt === undefined || Date.now() - item.typedAt < PANE_WAIT_MAX_MS) this.later(id, state)
+    if (unread || item.typedAt === undefined || Date.now() - item.typedAt < PANE_WAIT_MAX_MS) this.later(id, state)
   }
   private async verify(id: string, state: State, item: Input, allowRetry = true): Promise<void> {
     const stopped = () => item.going?.() === false
@@ -363,17 +377,25 @@ export class AutonomousDeviceInput {
         }
       }
       if (++item.observes <= 7) this.later(id, state)
-      else { this.delivery(id, item, 'unknown', 'input_acceptance_unconfirmed'); this.status(id, item, 'unconfirmed') }
+      else { this.delivery(id, item, 'unknown', 'input_acceptance_unconfirmed'); this.giveUp(id, state, item) }
     } catch {
       if (this.states.get(id) !== state || item.started) return
       this.delivery(id, item, 'unknown', 'dispatch_ambiguous')
       if (++item.observes <= 7) this.later(id, state)
-      else this.status(id, item, 'unconfirmed')
+      else this.giveUp(id, state, item)
     } finally {
       if (state.active === item) state.writing = false
       if (this.states.get(id) !== state) { state.release?.(); state.release = undefined }
       if (item.started) this.finishWrite(id, state, item)
     }
+  }
+  /** Never confirmed after its last look. Its words may still be in the box, so they are kept there for the next write to finish
+   *  or let go, as on the app's route, and what waits goes on; with nothing to keep them, it holds its place. */
+  private giveUp(id: string, state: State, item: Input): void {
+    this.status(id, item, 'unconfirmed')
+    const { left } = this.deps
+    left?.keep(id, item.content)
+    if (left?.has(id)) this.finishWrite(id, state, item)
   }
   /** Whether the prompt is still in the engine's composer, as its worker reads it; no reading is unreadable. */
   private async draft(id: string, pane: string, content: string): Promise<'pending' | 'clear' | 'unreadable'> {

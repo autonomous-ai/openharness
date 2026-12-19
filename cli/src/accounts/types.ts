@@ -1,0 +1,69 @@
+/**
+ * The person's Claude Code and Codex accounts on this computer, as the accounts service keeps and answers them
+ * (docs/plans/2026-12-18-account-switch-design.md). An account is known by its key, the same on every computer; an email
+ * or an organization is only ever read to show it, and is in no file, log or frame between computers.
+ */
+
+export type AccountEngine = 'claude' | 'codex'
+
+/** One account folder. `home` null: System default, the engine's normal login here. `id`: `profileId`, opaque. `made`:
+ *  Harness made the folder. `key`: whose it was when last read. `name`, and `number` for `Account <n>`, are the
+ *  account's, the same on every linked computer. System default has no number, and its `name` is the one its account has
+ *  where it was added, or null. */
+export interface Account {
+  id: string
+  engine: AccountEngine
+  home: string | null
+  name: string | null
+  made: boolean
+  key: string | null
+  number: number | null
+}
+
+/** Who a folder is signed in as. `apiKey`: not a subscription, by its login or its own settings. */
+export type Identity =
+  | { state: 'in'; key: string; email: string | null; organization: string | null; plan: string | null }
+  | { state: 'out' | 'apiKey' | 'unknown' | 'missing' }
+
+/** The account's two limits, and a model's own weekly one. */
+export type LimitWindow = 'five_hour' | 'seven_day' | 'model'
+
+/** One window of an account's last usage report, however old. `resetsAt`, `at`: epoch ms. */
+export interface UsageWindow {
+  window: LimitWindow
+  model?: string
+  usedPercent: number
+  resetsAt: number | null
+  at: number
+}
+
+/** An account at a limit. `ended`: when a later reading showed room. Such a one is kept until `until`, so that an older
+ *  word of the limit from another computer doesn't bring it back. */
+export interface Cooldown {
+  engine: AccountEngine
+  key: string
+  window: LimitWindow
+  model?: string
+  until: number
+  hitAt: number
+  ended?: number
+}
+
+/** What is the account's own, by its key: the same on every linked computer. `at`: when that was changed. */
+export interface SharedAccount {
+  engine: AccountEngine
+  key: string
+  /** `value` null: taken off. Left out: never named. */
+  name?: { value: string | null; at: number }
+  /** Sorts the order. `at` 0: nobody has dragged it. */
+  place: { value: number; at: number }
+  /** The first it was given, and when. */
+  number: { value: number; at: number }
+}
+
+/** What a linked computer last said of the accounts signed in there. `windows`: its last reading of each. */
+export interface Heard {
+  machineId: string
+  at: number
+  accounts: { engine: AccountEngine; key: string; windows: UsageWindow[] }[]
+}

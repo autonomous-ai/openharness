@@ -24,15 +24,17 @@ class _Subscriptions extends ModelsMenuController {
   Future<void> refresh() async => refreshes++;
 }
 
-Map<String, Object?> _claude({required num left}) => {
+Map<String, Object?> _claude({required num used}) => {
   'title': 'Claude',
   'account': 'sam@example.com',
   'accountKey': 'k1',
   'local': false,
   'machines': ['Studio Mac'],
-  'status': '$left% remaining',
-  'remainingPercent': left,
-  'details': ['Resets in 3 hours'],
+  'status': '${100 - used}% remaining',
+  'remainingPercent': 100 - used,
+  'usedPercent': used,
+  'details': ['Weekly — ${100 - used}% remaining'],
+  'usedDetails': ['Resets in 3 hours'],
   'engine': 'claude',
 };
 
@@ -52,10 +54,10 @@ void main() {
     return subscriptions;
   }
 
-  testWidgets('shows each subscription with what is left and where', (
+  testWidgets('shows each subscription with what is used and where', (
     tester,
   ) async {
-    final subscriptions = await mount(tester, [_claude(left: 62)]);
+    final subscriptions = await mount(tester, [_claude(used: 62)]);
     expect(subscriptions.refreshes, 1);
     expect(find.text('Claude Code'), findsOneWidget);
     // The figure once, at the row's end; the detail keeps only what it adds.
@@ -69,14 +71,13 @@ void main() {
   testWidgets('running low says so beside the figure, without repeating it', (
     tester,
   ) async {
-    await mount(tester, [_claude(left: 14)]);
-    expect(find.textContaining('14%'), findsOneWidget);
+    await mount(tester, [_claude(used: 86)]);
+    expect(find.textContaining('86%'), findsOneWidget);
     expect(find.textContaining('Running low'), findsOneWidget);
+    expect(find.textContaining('remaining'), findsNothing);
   });
 
-  testWidgets('with none yet, says so instead of an empty box', (
-    tester,
-  ) async {
+  testWidgets('with none yet, says so instead of an empty box', (tester) async {
     await mount(tester, const []);
     expect(
       find.widgetWithText(EmptyState, 'No subscriptions yet'),

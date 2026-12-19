@@ -16,16 +16,19 @@
  * This is not a new privilege: an engine started in a pane already runs with exactly this environment.
  * All it does is let the recap run where the agent it summarises runs.
  */
-import { spawn } from 'node:child_process'
+import { askShell } from './askShell.js'
 import { currentUserShell } from './userShell.js'
 
 /** Printed before the dump so anything a chatty rc file writes to stdout is skipped, not parsed. */
 const SENTINEL = '__HARNESS_ENV_BEGIN__'
 const CAPTURE_TIMEOUT_MS = 5_000
 const CAPTURE_MAX_BYTES = 1024 * 1024
+/** A shell that failed or was too slow once, at a busy start, may say it the next time. */
+const EMPTY_STANDS_MS = 60_000
 
 let cached: NodeJS.ProcessEnv | null = null
 let capturedKey = ''
+let capturedAt = 0
 let flightKey = ''
 // The in-flight capture, not just its resolved value — two overlapping warm-up calls (there is only
 // ever one production caller today, but this keeps it true regardless) must join the same spawn
@@ -49,59 +52,47 @@ function parse(stdout: string): NodeJS.ProcessEnv {
   return parsed
 }
 
+/** The code a capture that gave no environment is logged by, for each way the shell ended: one that exited with
+ *  nothing to parse, or not 0, failed. */
+const FAILURES = {
+  exited: 'LOGIN_SHELL_FAILED', failed: 'LOGIN_SHELL_FAILED', deadline: 'LOGIN_SHELL_TIMEOUT', limit: 'LOGIN_SHELL_OUTPUT_LIMIT',
+} as const
+
 async function capture(shell: string): Promise<NodeJS.ProcessEnv> {
-  return await new Promise<NodeJS.ProcessEnv>((resolve) => {
-    let child: ReturnType<typeof spawn>
-    let settled = false, bytes = 0
-    const chunks: Buffer[] = []
-    const finish = (value: NodeJS.ProcessEnv, failure?: string): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (failure) {
-        console.error(`[env] ${failure}: login shell environment unavailable; using daemon environment`)
-        child?.kill('SIGKILL')
-      }
-      child?.stdout?.destroy()
-      resolve(value)
-    }
-    // A descendant can inherit stdout after the shell dies. The deadline ends our wait independently of close.
-    const timer = setTimeout(() => finish({}, 'LOGIN_SHELL_TIMEOUT'), CAPTURE_TIMEOUT_MS)
-    try {
-      child = spawn(shell, ['-lic', `printf %s ${SENTINEL}; env -0`], {
-        stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true,
-      })
-    } catch {
-      finish({}, 'LOGIN_SHELL_FAILED')
-      return
-    }
-    child.stdout?.on('data', (chunk: Buffer) => {
-      if (settled) return
-      bytes += chunk.length
-      if (bytes > CAPTURE_MAX_BYTES) { finish({}, 'LOGIN_SHELL_OUTPUT_LIMIT'); return }
-      chunks.push(chunk)
-    })
-    child.once('error', () => finish({}, 'LOGIN_SHELL_FAILED'))
-    child.once('close', (code) => {
-      if (code !== 0) { finish({}, 'LOGIN_SHELL_FAILED'); return }
-      const value = parse(Buffer.concat(chunks).toString('utf8'))
-      finish(value, Object.keys(value).length ? undefined : 'LOGIN_SHELL_FAILED')
-    })
+  // A shell that does not answer in time, or prints past the cap, is cut with all it started (lib/askShell.ts).
+  const answer = await askShell(shell, ['-lic', `printf %s ${SENTINEL}; env -0`], {
+    deadlineMs: CAPTURE_TIMEOUT_MS, maxBytes: CAPTURE_MAX_BYTES,
   })
+  const value = answer.ended === 'exited' && answer.code === 0 ? parse(answer.stdout) : {}
+  if (!Object.keys(value).length) {
+    console.error(`[env] ${FAILURES[answer.ended]}: login shell environment unavailable; using daemon environment`)
+  }
+  return value
 }
 
-/** Capture once for this shell/PATH. Overlapping readers share one bounded asynchronous shell. */
+/** Capture once for this shell/PATH, and again a minute after a capture that came to nothing. Overlapping readers share
+ *  one bounded asynchronous shell. */
 export function warmLoginShellEnvironment(): Promise<NodeJS.ProcessEnv> {
   const shell = process.platform === 'win32' ? undefined : currentUserShell()
   const key = `${shell ?? ''}\0${process.env.PATH ?? ''}`
   if (inFlight) return flightKey === key ? inFlight : inFlight.then(() => warmLoginShellEnvironment())
-  if (cached && capturedKey === key) return Promise.resolve(cached)
+  const stands = cached && (!shell || Object.keys(cached).length > 0 || performance.now() - capturedAt < EMPTY_STANDS_MS)
+  if (cached && stands && capturedKey === key) return Promise.resolve(cached)
   cached = null
   capturedKey = flightKey = key
   inFlight = (shell ? capture(shell) : Promise.resolve({})).then(value => (cached = value)).finally(() => {
+    capturedAt = performance.now()
     inFlight = null
   })
   return inFlight
+}
+
+/** Whether the login shell said its environment, for who must not go by the daemon's alone. One that said nothing is asked
+ *  again now, as a person who tries again waits for that. True where there is no shell to ask. */
+export async function loginShellAnswers(): Promise<boolean> {
+  if (process.platform === 'win32' || !currentUserShell()) return true
+  if (cached && !Object.keys(cached).length) capturedAt = -Infinity
+  return Object.keys(await warmLoginShellEnvironment()).length > 0
 }
 
 /**
