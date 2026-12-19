@@ -1478,6 +1478,21 @@ describe('an agent that stops at its limit', () => {
         expect(await ask()).toEqual({ state: 'done', ...both })
       })
 
+      it('one that asks for itself each turn is moved once in 10 minutes', async () => {
+        doing = WORKING
+        await named()
+        expect(await ask({ self: true })).toEqual({ state: 'waiting', ...both })
+        await soon(() => expect([last()?.show, turns.agentIds]).toEqual(['waiting', ['one']]))
+        doing = IDLE
+        turns.end('one')
+        await isOver()
+        doing = WORKING
+        expect(await ask({ self: true, label: 'Personal' })).toMatchObject({ error: 'TOO_SOON', minutes: 10 })
+        expect([restarts.length, said]).toEqual([1, [said1]])
+        ahead = 10 * MINUTE
+        expect(await ask({ self: true, label: 'Personal' })).toEqual({ state: 'waiting', account: 'Personal', from: 'Work' })
+      })
+
       it('on from an account at its limit is never too soon, but not to one that cools down', async () => {
         link('third')
         people.third = signedIn(W)

@@ -10,6 +10,7 @@
  * An agent that stops at its account's limit is offered the next account on its own row (`accountState`), by ids alone, as
  * a guest may see that row, and the same row says how its switch goes (accounts/switcher.ts).
  */
+import { createAskByLabel, stillOn } from '../accounts/askByLabel.js'
 import { accountOf, createChoices, type Choice } from '../accounts/choices.js'
 import { accountMachines, isLinked } from '../accounts/computers.js'
 import { createCoreDoor, type CoreDoor } from '../accounts/coreDoor.js'
@@ -121,9 +122,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       turns.follow([...switched].reverse().sort((a, b) => waits(a) - waits(b)))
       inConversation(agentId)
       mark(agentId)
+      asks.changed(agentId)
     },
     // Counted with the dials' part (3.2).
     ended: () => {},
+    stays: stillOn,
   })
   /** The agents whose switch has something to say, and may hear the end of a turn. */
   const switched = new Set<string>()
@@ -492,6 +495,11 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
     },
   })
 
+  /** The switch that a tool asks for, by an account's label. */
+  const asks = createAskByLabel({
+    store, switcher, door, home, env, now, identity: identityOf, readNow, canMove, rows: async () => eachOnce(await rows()),
+  })
+
   void (async () => {
     await store.look()
     await connected
@@ -508,7 +516,9 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
   })
 
   const own = (type: string, answer: ServiceRequest): ServiceRequests => ({
-    [type]: internalOnThrow(type, (payload, asker, closed) => ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' }),
+    // `internalOnThrow` hands on no `closed`.
+    [type]: (payload, asker, closed) => internalOnThrow(type, () =>
+      ownAccount(asker) ? answer(payload, asker, closed) : { error: 'OWNER_REQUIRED' })(payload, asker),
   })
   return {
     ...own('accounts_list', (payload) => payload.labels === true ? labels.answer(payload)
@@ -522,7 +532,7 @@ export function startAccounts(core: CoreApi, deps: Partial<AccountsDeps> = {}): 
       return { ...answer }
     }),
     ...own('accounts_choices', () => ({ choices: choices.all().flatMap(choiceShown) })),
-    ...own('accounts_switch', switchAgent),
+    ...own('accounts_switch', (payload, _, closed) => payload.label === undefined ? switchAgent(payload) : asks.answer(payload, closed)),
   }
 }
 

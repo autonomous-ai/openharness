@@ -1,0 +1,187 @@
+/**
+ * The switch that a tool asks for: `accounts_switch { agentId, label, by, self? }` (docs/plans/2026-12-18-account-switch-design.md,
+ * "Agents check quota and switch"). The label is looked up here, on the agent's own computer, so that no tool needs an account's
+ * id, and an answer holds labels and codes alone: what was typed is in none, nor in a line of the log.
+ *
+ * What can be refused is refused first, with nothing queued and nothing counted. What isn't goes on as a tap's does
+ * (switcher.ts), and its end is told by what the agent's row says then. Nobody is held here for longer than the core waits for a
+ * service: `harness wait` is for that.
+ *
+ * `by` is the client's own word. It decides who goes first and whether the switch counts for `heldUntil`, and allows nothing: one
+ * that says `tap` can do what the person at that terminal can.
+ */
+import type { AgentView } from '../core/api.js'
+import { accountOf } from './choices.js'
+import type { CoreDoor } from './coreDoor.js'
+import { byLabel, labelOf } from './labels.js'
+import { isName } from './shared.js'
+import type { AccountStore, DefaultsDeps } from './store.js'
+import { inTime, type createSwitcher } from './switcher.js'
+import type { Account, Identity, SwitchWhy } from './types.js'
+
+export interface AskByLabelDeps extends DefaultsDeps {
+  store: Pick<AccountStore, 'look' | 'list'>
+  switcher: Pick<ReturnType<typeof createSwitcher>, 'meets' | 'heldUntil' | 'check' | 'ask' | 'state'>
+  door: Pick<CoreDoor, 'look'>
+  rows(): Promise<readonly AgentView[]>
+  /** Who was signed in when last read. Asks nobody. */
+  identity(id: string): Identity
+  /** Asks the engine, and what it says is in `identity` from then on. */
+  readNow(account: Account): Promise<Identity>
+  /** Whether the core can bring an agent back on another account. */
+  canMove(): Promise<boolean>
+  now(): number
+}
+
+/** How long an answer is held for the end of its switch: the core gives up on it after 30 s (core/serviceLinks.ts). */
+const HELD_MS = 25_000
+const MINUTE_MS = 60_000
+
+type Answer = Record<string, unknown>
+interface Asked { agentId: string; label: string; by: 'agent' | 'tap'; self: boolean }
+/** A switch that is under way, for this ask or one before it. */
+interface Going { to: Account; from: Account | undefined }
+
+const labelled = ({ to, from }: Going): Answer => ({ account: labelOf(to), ...(from ? { from: labelOf(from) } : {}) })
+
+export function createAskByLabel({ store, switcher, door, rows, identity, readNow, canMove, now, ...defaults }: AskByLabelDeps): {
+  /** It never waits longer than HELD_MS, nor past [closed], when the connection that asked is gone. */
+  answer(payload: Record<string, unknown>, closed?: AbortSignal): Promise<Answer>
+  /** That agent's `state` is another. */
+  changed(agentId: string): void
+} {
+  /** Those that are held until their agent's row says how it ended. */
+  const held = new Set<(agentId: string) => void>()
+  /** The last ask of each agent, until it is refused or queued. */
+  const last = new Map<string, Promise<unknown>>()
+
+  /** One after another for an agent, so that the same ask twice finds the first one under way, and two that go there and back
+   *  find the first one counted. */
+  function inTurn<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+    const mine = (last.get(agentId) ?? Promise.resolve()).then(work)
+    const over = mine.then(() => {}, () => {}).then(() => { if (last.get(agentId) === over) last.delete(agentId) })
+    last.set(agentId, over)
+    return mine
+  }
+
+  /** Refuses it, or has it [going]. It isn't asked for any more once [signal] is over. */
+  async function ask({ agentId, label, by, self }: Asked, going: (its: Going) => void, signal: AbortSignal): Promise<Answer | null> {
+    // One that is being restarted just then doesn't run.
+    const row = (await rows()).find((each) => each.agentId === agentId && (each.active || switcher.state(agentId)?.show === 'moving'))
+    if (!row) return { error: 'NOT_FOUND' }
+    if (row.guest) return { error: 'NOT_YOURS' }
+    const { engine } = row
+    if (engine !== 'claude' && engine !== 'codex' || row.grid || row.gateway) return { error: 'NO_ACCOUNTS' }
+    await store.look()
+    const accounts = store.list(engine)
+    // Of an account's folders the one that is signed in is meant, and since the service started nobody may have asked which is.
+    const isTwin = ({ id, key }: Account): boolean => key !== null && accounts.some((each) => each.id !== id && each.key === key)
+    for (const each of accounts) if (identity(each.id).state === 'unknown' && isTwin(each)) await readNow(each)
+    const to = byLabel(accounts, label, ({ id }) => identity(id).state === 'in')
+    if (to === 'none') return { error: 'UNKNOWN_ACCOUNT' }
+    if (to === 'several') return { error: 'SAME_LABEL' }
+    const want = { to, by, self, named: true, mayEnd: false }, met = switcher.meets(agentId, want)
+    // One that is being restarted is on neither of the two: its row says which it left. Where nobody can tell, the check says so.
+    const left = met && switcher.state(agentId)?.from
+    const from = accounts.find(({ id }) => id === left) ?? await accountOf(row, accounts, defaults).catch(() => null) ?? undefined
+    const its = { to, from }, both = labelled(its)
+    if (met === 'same') {
+      going(its)
+      return null
+    }
+    if (met) return { error: met, ...both }
+    const signedIn = from && await readNow(from)
+    if (signedIn?.state === 'apiKey') return { error: 'NO_ACCOUNTS' }
+    const key = signedIn?.state === 'in' ? signedIn.key : from?.key
+    if (from?.id === to.id || key && key === to.key) return { state: 'already', account: labelOf(to) }
+    if (!await canMove()) return { error: 'UNSUPPORTED', ...both }
+    const until = by === 'agent' ? await switcher.heldUntil(row) : null
+    if (until !== null) return { error: 'TOO_SOON', ...both, minutes: Math.ceil((until - now()) / MINUTE_MS) }
+    const no = await switcher.check(row, to, false)
+    if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
+    // The queue may be busy with another agent, so it is asked here whether this one waits.
+    const waits = self || ['working', 'asks'].includes((await door.look(row)).state)
+    if (signal.aborted) return null
+    const taken = switcher.ask({ row, stop: null, ...want })
+    if ('error' in taken) return { ...taken, ...both }
+    going(its)
+    return waits ? { state: 'waiting', ...both } : null
+  }
+
+  function refusal(its: Going, why: SwitchWhy, { resetsAt, commands }: { resetsAt?: number; commands?: number }): Answer {
+    // An account on a key has no limits to go by, which a switch only finds it can't judge.
+    const isOnKey = why === 'busy' && identity(its.to.id).state === 'apiKey'
+    return {
+      error: (isOnKey ? 'signed_out' : why).toUpperCase(), ...labelled(its),
+      ...(resetsAt === undefined ? {} : { resetsAt }), ...(commands ? { commands } : {}),
+    }
+  }
+
+  /** What the agent's row says of that switch. Null: it is on its way. */
+  function said(agentId: string, its: Going): Answer | null {
+    const state = switcher.state(agentId), both = labelled(its)
+    // The person cancelled it, or closed the agent, or it is in another conversation.
+    if (!state) return { error: 'CANCELLED', ...both }
+    // The person sent it elsewhere meanwhile.
+    if (state.to !== its.to.id) return { error: 'ALREADY', ...both }
+    if (state.show === 'refused') return refusal(its, state.why!, state)
+    if (state.show === 'moving') return null
+    return { state: state.show === 'waiting' ? 'waiting' : 'done', ...both }
+  }
+
+  /** The first that the agent's row says of that switch but that it is on its way. Null: not before the end of [signal]. */
+  function heard(agentId: string, its: Going, signal: AbortSignal): Promise<Answer | null> {
+    return new Promise((resolve) => {
+      const hear = (changed: string): void => {
+        const answer = changed === agentId ? said(agentId, its) : null
+        if (answer) over(answer)
+      }
+      const stop = (): void => { over(null) }
+      const over = (answer: Answer | null): void => {
+        held.delete(hear)
+        signal.removeEventListener('abort', stop)
+        resolve(answer)
+      }
+      held.add(hear)
+      signal.addEventListener('abort', stop)
+      hear(agentId)
+    })
+  }
+
+  return {
+    async answer({ agentId, label, by, self = false, to, stop, action, mayEnd }, closed) {
+      if (typeof agentId !== 'string' || !agentId || typeof label !== 'string' || typeof self !== 'boolean') return INVALID
+      // Only an agent asks for itself. The others are of a person's tap, by an account's id.
+      if (by !== 'agent' && (by !== 'tap' || self) || [to, stop, action, mayEnd].some((each) => each !== undefined)) return INVALID
+      if (!isName(label.trim()) || /\p{Cc}/u.test(label) || label.includes('@')) return { error: 'UNKNOWN_ACCOUNT' }
+      // Set as it is queued: the time can be over, or the connection closed, at that very moment.
+      let its = null as Going | null
+      const answer = await inTime(HELD_MS, async (signal) =>
+        await inTurn(agentId, () => ask({ agentId, label, by, self }, (going) => { its = going }, signal))
+          ?? (its && !signal.aborted ? heard(agentId, its, signal) : null), closed)
+      return answer ?? (its ? { state: 'moving', ...labelled(its) } : { error: 'BUSY' })
+    },
+    changed(agentId) { for (const hear of [...held]) hear(agentId) },
+  }
+}
+
+const INVALID = { error: 'INVALID_REQUEST' }
+
+/** Why it stays, as far as that is said to an agent: [to] is the label of where it was to go. None where it has unsent text,
+ *  which nothing is typed behind, nor where it isn't known to stand where it was. */
+const REASONS: Partial<Record<SwitchWhy, (to: string) => string>> = {
+  no_room: (to) => `${to} is at its limit`,
+  signed_out: (to) => `${to} is signed out`,
+  went_back: (to) => `${to} did not start`,
+  commands: () => 'background commands would stop',
+  other_copy: (to) => `${to} already has another copy of this conversation`,
+  disk: () => 'not enough disk space to switch',
+  two_panes: () => 'this conversation is open in another pane',
+  busy: (to) => `the switch to ${to} did not go through`,
+}
+
+/** What an agent that ended its turn to be switched is told when it stays on [from]. Null: nothing. */
+export function stillOn(from: Account, to: Account | undefined, why: SwitchWhy): string | null {
+  const reason = REASONS[why]?.(to ? labelOf(to) : 'that account')
+  return reason === undefined ? null : `Still on ${labelOf(from)}: ${reason}. Go on.`
+}

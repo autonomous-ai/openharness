@@ -176,6 +176,18 @@ describe('an ask by a label', () => {
     expect(await stuck).toEqual({ error: 'BUSY' })
   })
 
+  it('that broke leaves the next one its turn', async () => {
+    check = async () => {
+      check = async () => null
+      throw new Error('planted')
+    }
+    const broken = ask(), next = ask()
+    await expect(broken).rejects.toThrow()
+    await turns()
+    says({ show: 'moved', from: 'a', to: 'b' })
+    expect(await next).toEqual({ state: 'done', ...both })
+  })
+
   it('of one that is being restarted, whose engine is gone just then, joins it', async () => {
     row = { ...row, active: false } as AgentView
     expect(await ask()).toEqual({ error: 'NOT_FOUND' })
