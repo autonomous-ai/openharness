@@ -13,7 +13,7 @@ import 'accounts_section.dart';
 import 'add_account.dart';
 import 'sign_in_panel.dart';
 
-/// The accounts, with what the person does there: adds one, signs in to it, renames and removes it.
+/// The accounts, with what the person does there: adds one, signs in to it, uses, renames and removes it.
 class AccountsScreen extends StatefulWidget {
   const AccountsScreen({super.key, required this.notifier, this.opensOn});
 
@@ -155,17 +155,19 @@ class _AccountsScreenState extends State<AccountsScreen> {
     );
   }
 
-  /// None for System default: it has no name of its own, can't be removed, and the computer signs it in nowhere.
+  /// None for System default while it can't be used: there is nothing else to do with it.
   Widget? _menu(
     AccountsComputer computer,
     EngineAccount account,
     AccountMoves moves,
-  ) => account.isDefault
+    VoidCallback? onUse,
+  ) => account.isDefault && onUse == null
       ? null
       : AccountMenu(
           account: account,
           moves: moves,
           enabled: _adding == null,
+          onUse: onUse,
           onRename: () => unawaited(
             showRenameAccount(context, _accounts, computer, account),
           ),

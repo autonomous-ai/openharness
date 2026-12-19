@@ -600,7 +600,7 @@ void main() {
       await f.show(
         addAccount: (computer, engine) =>
             Text('add ${engine.engine.name} on ${computer.name}'),
-        menu: (computer, account, _) => Tooltip(
+        menu: (computer, account, _, _) => Tooltip(
           message: 'menu ${account.id} on ${computer.name}',
           child: const Icon(AppIcons.ellipsis),
         ),
@@ -884,7 +884,7 @@ void main() {
         text: text,
         addAccount: (_, _) =>
             OutlinedButton(onPressed: () {}, child: const Text('Add account')),
-        menu: (_, _, _) =>
+        menu: (_, _, _, _) =>
             AppIconButton(icon: AppIcons.ellipsis, onPressed: () {}),
         onSignIn: (_, _, _) async => null,
       );

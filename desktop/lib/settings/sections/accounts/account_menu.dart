@@ -16,11 +16,13 @@ import '../../../widgets/terminal_prompt.dart';
 import 'computer_accounts.dart' show AccountMoves, kNoMoves;
 import 'keyed_menu.dart';
 
-/// The ⋯ of an added account.
+/// The ⋯ of an account. System default can be used, and nothing else: it has no name of its own, can't be removed, and
+/// the computer signs it in nowhere.
 class AccountMenu extends StatelessWidget {
   const AccountMenu({
     super.key,
     required this.account,
+    required this.onUse,
     required this.onRename,
     required this.onSignIn,
     required this.onRemove,
@@ -29,6 +31,9 @@ class AccountMenu extends StatelessWidget {
   });
 
   final EngineAccount account;
+
+  /// Null: it is in use already, or can't be.
+  final VoidCallback? onUse;
   final VoidCallback onRename, onSignIn, onRemove;
   final AccountMoves moves;
   final bool enabled;
@@ -36,15 +41,23 @@ class AccountMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) => KeyedMenu(
     rows: (first) => [
-      AppMenuItem(label: kRename, focusNode: first, onPressed: onRename),
-      // One whose folder is gone has nowhere to sign in.
-      if (account.state != AccountState.missing)
-        AppMenuItem(label: kSignInAgain, onPressed: onSignIn),
-      if (moves.up case final up?) AppMenuItem(label: kMoveUp, onPressed: up),
-      if (moves.down case final down?)
-        AppMenuItem(label: kMoveDown, onPressed: down),
-      const AppMenuDivider(),
-      AppMenuItem(label: '$kRemove…', danger: true, onPressed: onRemove),
+      if (onUse case final use?)
+        AppMenuItem(label: kUse, focusNode: first, onPressed: use),
+      if (!account.isDefault) ...[
+        AppMenuItem(
+          label: kRename,
+          focusNode: onUse == null ? first : null,
+          onPressed: onRename,
+        ),
+        // One whose folder is gone has nowhere to sign in.
+        if (account.state != AccountState.missing)
+          AppMenuItem(label: kSignInAgain, onPressed: onSignIn),
+        if (moves.up case final up?) AppMenuItem(label: kMoveUp, onPressed: up),
+        if (moves.down case final down?)
+          AppMenuItem(label: kMoveDown, onPressed: down),
+        const AppMenuDivider(),
+        AppMenuItem(label: '$kRemove…', danger: true, onPressed: onRemove),
+      ],
     ],
     button: (toggle) => AppIconButton(
       icon: AppIcons.ellipsis,

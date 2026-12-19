@@ -14,6 +14,7 @@ const kSearchAccounts = 'Search';
 const kAddAccount = 'Add account';
 const kAdding = 'Adding…';
 const kUseFolder = 'Use a folder';
+const kUse = 'Use';
 const kRename = 'Rename';
 const kMoveUp = 'Move up';
 const kMoveDown = 'Move down';
