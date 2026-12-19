@@ -1126,6 +1126,16 @@ describe('a limit menu that Claude Code draws after the tap', () => {
     expect(restarts).toHaveLength(1)
   })
 
+  it('for a message that met the limit as the conversation was copied, is closed too', async () => {
+    await start('b')
+    agent()
+    instead = [async () => { does(MENU); return { refused: 'asks' } }]
+    const close = vi.spyOn(door, 'closeLimitMenu').mockResolvedValueOnce(false).mockResolvedValueOnce(false).mockImplementationOnce(async () => { does(IDLE); return true })
+    expect(await switched()).toBe('done')
+    expect(close).toHaveBeenCalledTimes(3)
+    expect(restarts).toHaveLength(2)
+  })
+
   it('that is another question stays, and nothing is closed', async () => {
     await start('b')
     agent()

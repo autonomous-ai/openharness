@@ -915,6 +915,26 @@ describe('an agent that stops at its limit', () => {
       expect(await choices(service)).toMatchObject([{ agentId: 'one', state: { stop: id, why: 'went_back' } }])
     })
 
+    it.each(['before', 'after'])('and stays in another conversation, which its row says just %s the end: the row says that it did not switch', async (when) => {
+      const id = await offeredOne(), other = '00000000-0000-4000-8000-000000000002'
+      const there = (): void => service.tell({ kind: 'running', session: agent })
+      instead = [async () => {
+        agent = { ...agent, claudeHome: join(home, 'spare'), sessionId: other, transcriptPath: join(home, 'spare', 'projects', 'p', `${other}.jsonl`) }
+        if (when === 'before') there()
+        return { ran: 'new', sessionId: other }
+      }, async () => ({ refused: 'other' })]
+      await pick({ stop: id, action: 'switch' })
+      const isSaid = () => expect(last()).toMatchObject({ show: 'refused', why: 'unsure', stop: id })
+      await soon(isSaid)
+      if (when === 'after') there()
+      await settled()
+      isSaid()
+      // Its choice was for the other conversation, and the line goes with the next turn.
+      turns.end('one')
+      await soon(() => expect(service.published.at(-1)).toEqual(['one', {}]))
+      expect(await choices(service)).toEqual([])
+    })
+
     it('a second tap while the first is under way', async () => {
       let go!: () => void
       const open = new Promise<void>((resolve) => { go = resolve })
