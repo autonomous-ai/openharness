@@ -1,0 +1,8 @@
+{
+  "station": "crake-moor",
+  "logger": "GL-4",
+  "thermometer": "GT-2",
+  "rain": "GR-1",
+  "mast": "GM-3W",
+  "wind": "GW-40"
+}

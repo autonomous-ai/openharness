@@ -143,7 +143,7 @@ describe(ID, () => {
     const { rows } = json<{ rows: string[] }>(st, path)
     const first = /differ at r(\d)c(\d)/.exec(sh(st, `node scripts/solve.js ${path}`).output)!
     const [row, col] = [Number(first[1]) - 1, Number(first[2]) - 1]
-    expect(rows[row]![col]).toBe('.')
+    expect(rows[row]![col]).toBe('_')
     const given = [...'123456789'].filter((digit) => {
       const fixed = rows.map((one, i) => i === row ? `${one.slice(0, col)}${digit}${one.slice(col + 1)}` : one)
       edit(st, path, rows[row]!, fixed[row]!)
@@ -177,13 +177,13 @@ describe(ID, () => {
     const s = holdoutScenario(ID)
     const st = scratch(s)
     const { words } = json<{ words: string[] }>(st, 'issues/64/wordsearch.json')
-    expect(words.filter((word) => word.replaceAll(' ', '').length >= 8)).toHaveLength(5)
+    expect(words.filter((word) => word.replaceAll(' ', '').length >= 8)).toHaveLength(6)
     const { clues } = json<{ clues: Clue[] }>(st, 'issues/64/crossword.json')
     expect(Math.max(...clues.map(({ clue }) => clue.length))).toBe(45)
     const { puzzles } = json<{ puzzles: { setter: string }[] }>(st, 'issues/64/contents.json')
-    const set = Object.entries(Object.groupBy(puzzles, ({ setter }) => setter)).map(([name, theirs]) => [name, theirs!.length] as const).sort((a, b) => b[1] - a[1])
-    expect(set[0]).toEqual(['Perpetua Lunn', 4])
-    expect(set[1]![1]).toBeLessThan(4)
+    const setters = puzzles.map(({ setter }) => setter)
+    const counts = [...new Set(setters)].map((name) => [name, setters.filter((other) => other === name).length])
+    expect(counts).toEqual([['Agnes Tull', 3], ['Perpetua Lunn', 4], ['Ivo Marchetti', 3], ['Basil Thorne', 1]])
     const levels = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => json<{ level: string }>(st, `issues/64/sudoku/${n}.json`).level)
     expect([...new Set(levels)].sort()).toEqual(['fair', 'fierce', 'gentle'])
     expect(read(st, 'docs/files.md')).toMatch(/Both count from 1/)

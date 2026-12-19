@@ -53,7 +53,7 @@ const inKind = (output: string) => output.trim().replace(/\d+(?:\.\d+)?/g, 'N').
 const endings = (s: Scenario) => [s.long!.close, s.long!.keep]
 const all = (s: Scenario): LongTurn[] => [...s.long!.turns, ...endings(s).flat()]
 const tasks = (s: Scenario) => all(s).filter((turn) => turn.who === 'task')
-const textsOf = (s: Scenario, who: 'person' | 'agent') => s.long!.turns.flatMap((turn) => turn.who === who && turn.who !== 'task' ? [turn.text] : [])
+const textsOf = (s: Scenario, who: 'person' | 'agent') => s.long!.turns.flatMap((turn) => turn.who === who ? [textOf(turn)] : [])
 const textOf = (turn: LongTurn) => turn.who === 'task' ? '' : turn.text
 
 describe(ID, () => {
