@@ -3,11 +3,13 @@
  * (accountSwitch.e2e.ts). Every account is made up and signed in by a file in its folder (fakeEngineAccounts.mjs); the
  * folders are linked, asked for and answered as an app does it, through the local client alone.
  */
+import { execFileSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import { claudeReportPath } from '../../src/lib/quotaReports.js'
 import { sid } from '../../src/lib/log.js'
+import { startMarkerMs } from '../../src/lib/processProof.js'
 import { LocalClient, type Frame } from './client.js'
 import { fakeEngineShim, IsolatedDaemon, until } from './daemon.js'
 import { defaultHome, enginesOf, makeHome, timesSaid, transcriptOf, writeStartGate, type Home, type HomeEngine } from './movedHomes.js'
@@ -218,6 +220,13 @@ export class AccountAgent {
     const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
     if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)
     const agent = new AccountAgent(on, a, opened.agent.id, cwd)
+    // The daemon gives a conversation that is open already to the engine that started later, by whole seconds: what `ps` says of
+    // a start. One that came in the same second stays without it until its first prompt, which no person is fast enough for.
+    if (again) {
+      const [first] = again.engines(), began = startMarkerMs(execFileSync('ps', ['-o', 'lstart=', '-p', String(first)], { env: { ...process.env, LC_ALL: 'C' } }).toString().trim())
+      if (began === null) throw new Error('When the first engine started can\'t be read')
+      await until('the second after the first engine started', () => Date.now() >= began + 1_000, 5_000, 20)
+    }
     const { tmuxPane } = await until('the terminal', async () => { const its = await agent.row(); return its.status === 'active' && its.tmuxPane ? its : null }, 60_000, 50)
     await d.tmux.run('send-keys', '-t', tmuxPane, '-l', [
       a.engine === 'claude' ? `CLAUDE_CONFIG_DIR='${a.home}' claude` : `CODEX_HOME='${a.home}' codex`,
