@@ -792,10 +792,9 @@ static const pod_hit_t *pick_hit(int opt)
     return NULL;
 }
 // The menu's geometry (#5735): its letter two lines whole (y 100..248) and the age in the row under it; the three choices
-// a row lower, from y 316, 76 tall and 88 apart (to y 568), each label centred in its pill; the line (no answer), when
-// shown, its box in the 36 px from the last choice's end to Send's top, centred there, and nothing touching it; Send
-// where it was.
-enum { MENU_CHOICE_Y = 316, MENU_CHOICE_H = 76, MENU_CHOICE_STEP = 88, MENU_CHOICES_END = 568, MENU_SEND_Y = 604 };
+// from y 306, 76 tall and 88 apart (to y 558), each label centred in its pill; the line (no answer), when shown, its box
+// in the 46 px from the last choice's end to Send's top, centred there, and nothing touching it; Send where it was.
+enum { MENU_CHOICE_Y = 306, MENU_CHOICE_H = 76, MENU_CHOICE_STEP = 88, MENU_CHOICES_END = 558, MENU_SEND_Y = 604 };
 static bool choice_at(int i, const char *label)
 {
     const int y = MENU_CHOICE_Y + MENU_CHOICE_STEP * i;
@@ -1030,9 +1029,9 @@ static void page_age(void)
     }
 }
 
-// The menu's letter keeps its two lines whole, the age in the row under it as on every card; the choices a row lower
-// and 4 px shorter each, so the line between the last and Send keeps its 36 px (#5735). In every state: picked or not,
-// the line or not, a stale scroll.
+// The menu's letter keeps its two lines whole, the age in the row under it as on every card; the choices under the age
+// and 4 px shorter each, so the line between the last and Send has 46 px (#5735). In every state: picked or not, the
+// line or not, a stale scroll.
 static void page_menu_age(void)
 {
     pod_model_reset(&M);
