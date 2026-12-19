@@ -1358,7 +1358,7 @@ describe('BackendSocket outbound queue', () => {
     // What goes back names what the person spends and on whose account, so it must leave encrypted.
     // The usage service answers it (services/usage.ts), with a Codex read that starts no codex.
     const socket = relaySocket('token')
-    const codex = { ok: true as const, at: 1, accountId: null, primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null }, secondary: null }
+    const codex = { ok: true as const, at: 1, account: null, primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: null }, secondary: null }
     const readings = [
       expect.objectContaining({ provider: 'claude', outcome: 'unreachable', source: 'cli' }),
       { provider: 'codex', account: null, outcome: 'answered', httpStatus: 200, source: 'cli',

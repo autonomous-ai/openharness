@@ -97,7 +97,7 @@ async function endSignIn(id: string): Promise<void> {
 const identities = () => createIdentities({
   readText: (path) => readSettings(path).catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return null; throw error }),
   env: async () => launch,
-  codex: async () => ({ ok: true, at: Date.now(), accountId: 'account-1', primary: null, secondary: null }),
+  codex: async () => ({ ok: true, at: Date.now(), account: 'account-1', primary: null, secondary: null }),
 })
 /** The service as it starts, or starts again. */
 const folders = (over: Partial<FoldersDeps> = {}) => createFolders({

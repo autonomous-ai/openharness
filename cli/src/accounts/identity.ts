@@ -95,8 +95,8 @@ export function createIdentities({
     const read = await codex({ codexHome: folder, fresh })
     // Signed in, yet with no limits to give: a key, or a login that ran out. Codex says the same of both.
     if (!read.ok) throw new Unknown(read.reason)
-    if (!read.accountId) throw new Unknown('account')
-    return { state: 'in', key: accountKey('codex', read.accountId), email: null, organization: null, plan: null }
+    if (!read.account) throw new Unknown('account')
+    return { state: 'in', key: accountKey('codex', read.account), email: null, organization: null, plan: null }
   }
 
   /** Whether the settings at [path] say so: yes or no alone. What the parser throws quotes the file, so only its kind does. */

@@ -41,7 +41,7 @@ const ASKER = { local: false, owner: true }
 const NOW = Date.parse('2026-11-07T01:00:00Z')
 const s = (iso: string) => Date.parse(iso) / 1000
 const CODEX: CodexRateLimits = {
-  ok: true, at: NOW - 1_000, accountId: 'acct-codex',
+  ok: true, at: NOW - 1_000, account: 'acct-codex',
   primary: { usedPercent: 42, windowDurationMins: 300, resetsAt: s('2026-11-07T03:00:00Z') },
   secondary: { usedPercent: 7, windowDurationMins: 10_080, resetsAt: s('2026-11-12T00:00:00Z') },
 }
@@ -141,7 +141,7 @@ describe('the usage service', () => {
 
   it('usage_read: the default accounts are the folders a session launches with, and a window Codex leaves out is left out', async () => {
     report({ seven_day: { used_percentage: 12, resets_at: null } }, '/fixture/claude-own')
-    const codex = vi.fn(async () => ({ ok: true as const, at: NOW, accountId: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }))
+    const codex = vi.fn(async () => ({ ok: true as const, at: NOW, account: null, primary: null, secondary: { usedPercent: 3, windowDurationMins: null, resetsAt: null } }))
     const { requests } = usage({ env: async () => ({ CLAUDE_CONFIG_DIR: '/fixture/claude-own/', CODEX_HOME: '/fixture/codex-own' }), codex })
     expect(await requests.usage_read!({}, ASKER)).toEqual({ providers: [
       expect.objectContaining({ provider: 'claude', body: { seven_day: { utilization: 12, resets_at: null } } }),
@@ -228,7 +228,7 @@ describe('the usage service', () => {
     })
 
     it('a kept Codex answer of the account before is passed by, and the new account\'s is kept', async () => {
-      const other: CodexRateLimits = { ...CODEX, accountId: 'acct-other' } as CodexRateLimits
+      const other: CodexRateLimits = { ...CODEX, account: 'acct-other' } as CodexRateLimits
       const codex = vi.fn(async (): Promise<CodexRateLimits> => other).mockResolvedValueOnce(CODEX)
       const { requests } = usage({ codex })
       keys([{ id: defaultOf('codex'), key: accountKey('codex', 'acct-codex') }])

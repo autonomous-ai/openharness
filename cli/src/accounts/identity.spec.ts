@@ -19,7 +19,7 @@ const CLAUDE_IN = {
   state: 'in', key: accountKey('claude', 'a@example.invalid:org-1'), email: 'a@example.invalid', organization: 'Example Org', plan: 'max',
 }
 const CODEX_IN = { state: 'in', key: accountKey('codex', 'acct-1'), email: null, organization: null, plan: null }
-const CODEX_READ: CodexRateLimits = { ok: true, at: 1, accountId: 'acct-1', primary: null, secondary: null }
+const CODEX_READ: CodexRateLimits = { ok: true, at: 1, account: 'acct-1', primary: null, secondary: null }
 const SECRET = 'made-up-value'
 const MB = 1024 * 1024
 
@@ -233,7 +233,7 @@ describe('who a Codex folder is signed in as', () => {
 
   it.each<[string, { codex?: null; read?: CodexRateLimits }]>([
     ['no answer', { codex: null }],
-    ['an account it does not name', { read: { ...CODEX_READ, accountId: null } as CodexRateLimits }],
+    ['an account it does not name', { read: { ...CODEX_READ, account: null } as CodexRateLimits }],
     // A key gives no limits, and neither does a login that ran out: Codex says the same of both.
     ['a login that gives no limits', { read: { ok: false, reason: 'signedOut' } }],
     ['a read that is late', { read: { ok: false, reason: 'late', settled: Promise.resolve(CODEX_READ) } }],

@@ -476,10 +476,10 @@ describe('how a read ends', () => {
   })
 
   it('an answer after 1 MiB, no more, is still taken', async () => {
-    const codex = fakeStart()
+    const codex = fakeStart(undefined, 4242, null)
     const first = outcome(read(codex))
     await writes(codex, 1024 * 1024)
-    codex.say(ANSWERED)
+    codex.stdout.write(`${JSON.stringify(WHO)}\n${JSON.stringify(ANSWERED)}\n`)
     await advance(0)
     expect(first.value).toEqual(ANSWER)
   })
@@ -748,6 +748,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   const { method } = JSON.parse(line)
   if (!${answers}) return
   if (method === 'initialize') say(${JSON.stringify(INITIALIZED)})
+  if (method === 'account/read') say(${JSON.stringify(WHO)})
   if (method !== 'account/rateLimits/read') return
   say(${JSON.stringify(ANSWERED)})
   for (let line = 0; line < 1024; line++) writeSync(1, 'x'.repeat(1023) + '\\n')

@@ -104,7 +104,7 @@ export function startUsage(core: CoreApi, deps: UsageDeps = DEPS): ServiceReques
     const asked: { value: Promise<CodexRateLimits>; until: number; account?: string } = { value: deps.codex({ codexHome: home }), until: now + CODEX_FRESH_MS }
     codexReads.set(home, asked)
     void asked.value.then((read) => {
-      if (read.ok && read.accountId) asked.account = accountKey('codex', read.accountId)
+      if (read.ok && read.account) asked.account = accountKey('codex', read.account)
       if (read.ok || (read.reason !== 'late' && read.reason !== 'busy')) return
       asked.until = 0
       if (read.reason === 'late') void read.settled.then((settled) => {
@@ -190,7 +190,7 @@ function codexReading(read: CodexRateLimits, now: number): UsageReading {
     limit_window_seconds: w.windowDurationMins === null ? null : w.windowDurationMins * 60,
     reset_at: w.resetsAt,
   }]))
-  return { provider: 'codex', account: read.accountId ? accountKey('codex', read.accountId) : null, outcome: 'answered', httpStatus: 200, source: 'cli', body: { rate_limit }, windows: codexWindows(read) }
+  return { provider: 'codex', account: read.account ? accountKey('codex', read.account) : null, outcome: 'answered', httpStatus: 200, source: 'cli', body: { rate_limit }, windows: codexWindows(read) }
 }
 
 /** Whole minutes under an hour, of which there are at least 10, then whole hours. */

@@ -77,16 +77,17 @@ function sayStatus(engine, account) {
   if (!account) process.exitCode = 1
 }
 
-/** `codex app-server` over stdio as lib/codexRateLimits.ts asks it: `initialize` and `account/rateLimits/read`, and no answer
- *  to anything else. It ends with its stdin. */
+/** `codex app-server` over stdio as lib/codexRateLimits.ts asks it: `initialize`, `account/read` and
+ *  `account/rateLimits/read`, and no answer to anything else. It ends with its stdin. */
 function answerCodexApp(home) {
   const say = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
   createInterface({ input: process.stdin }).on('line', (line) => {
     let message
     try { message = JSON.parse(line) } catch { return }
     if (message?.method === 'initialize') say({ id: message.id, result: { userAgent: 'codex/fake' } })
-    if (message?.method !== 'account/rateLimits/read') return
     const account = accountIn(home)
+    if (message?.method === 'account/read') say({ id: message.id, result: { account: account ? { type: 'chatgpt', email: account.email ?? 'codex@example.invalid', planType: 'plus' } : null, requiresOpenaiAuth: true } })
+    if (message?.method !== 'account/rateLimits/read') return
     say(account
       ? { id: message.id, result: { rateLimits: { limitId: 'codex', limitName: null, primary: null, secondary: null, ...account.rateLimits }, accountId: account.accountId ?? null } }
       : { id: message.id, error: { code: -32600, message: 'codex account authentication required to read rate limits' } })
