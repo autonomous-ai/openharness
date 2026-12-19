@@ -25,9 +25,10 @@ vi.mock('../accounts/store.js', async (original) => {
 })
 
 /** What the person's shell sets, and whether it says so when it is asked. */
-const shell = vi.hoisted(() => ({ sets: {} as Record<string, string>, answers: true }))
+const shell = vi.hoisted(() => ({ sets: {} as Record<string, string>, answers: true, fails: false }))
 vi.mock('../lib/loginShellEnv.js', async (original) => ({
-  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => shell.sets, loginShellAnswers: async () => shell.answers,
+  ...await original<typeof import('../lib/loginShellEnv.js')>(), warmLoginShellEnvironment: async () => shell.sets,
+  loginShellAnswers: async () => { if (shell.fails) throw new Error('fixture'); return shell.answers },
 }))
 
 const OWNER = { local: true, owner: true }
@@ -199,6 +200,17 @@ describe('an added account signed in, named by its id', () => {
     expect(await asks({ account: idOf(join(root, 'work')), start: true }))
       .toEqual({ error: 'NOT_ANSWERING', detail: "That account's folder doesn't answer. Try again." })
     expect(read).not.toHaveBeenCalled()
+  })
+
+  it('holds up none after it when the look at one fails', async () => {
+    const { engine_sign_in: signIn } = requestsWith({ read }), account = idOf(join(root, 'work'))
+    shell.fails = true
+    const failed = expect(signIn!({ operationId: 'op1', account, start: true }, OWNER)).rejects.toThrow('fixture')
+    const next = signIn!({ operationId: 'op2', account }, OWNER)
+    await failed
+    shell.fails = false
+    expect(await next).toEqual({ ok: true, state: 'starting' })
+    expect(read).toHaveBeenCalledTimes(1)
   })
 
   // Who the computer is shared with may control it, and is its `owner` so; the accounts are the person's own.

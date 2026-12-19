@@ -217,6 +217,11 @@ describe('the usage service', () => {
         windows: [{ window: 'seven_day', usedPercent: 100, resetsAt: Date.parse('2026-11-10T00:00:00Z'), at: NOW - 2 * HOUR }] })
     })
 
+    it('one of Codex\'s that names no reset', async () => {
+      const codex = async (): Promise<CodexRateLimits> => ({ ...CODEX, primary: { usedPercent: 1, windowDurationMins: 300, resetsAt: null }, secondary: null })
+      expect(await first(usage({ codex }).requests, 'codex')).toMatchObject({ windows: [{ window: 'five_hour', usedPercent: 1, resetsAt: null }] })
+    })
+
     it('a Claude reading names the account its folder is signed in as, and no engine is asked', async () => {
       report({ five_hour: { used_percentage: 5, resets_at: null } })
       keys([{ id: defaultOf('claude'), key: W }])
@@ -553,6 +558,8 @@ describe('the usage service', () => {
     // Its disk doesn't answer, which says nothing of whether it is there.
     vi.mocked(readAccountFolder).mockRejectedValueOnce(Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }))
     expect(await ask('claude')).toEqual({ error: 'NOT_ANSWERING' })
+    vi.mocked(readAccountFolder).mockRejectedValueOnce(new Error('fixture'))
+    expect(await ask('claude')).toEqual({ error: 'INTERNAL' })
     for (const engine of ['claude', 'codex'] as const) {
       rmSync(folders[engine], { recursive: true })
       expect(await ask(engine)).toEqual({ error: 'PROFILE_UNKNOWN' })
