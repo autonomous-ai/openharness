@@ -1137,6 +1137,29 @@ describe('the first turn after a switch', () => {
   })
 })
 
+describe('what a switch came to is taken off the row', () => {
+  it('once the person has read it, by the stop it was for', async () => {
+    await start('b')
+    agent()
+    does({ state: 'draft', dialog: null, commands: 0 })
+    await switched()
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'draft', stop: STOP })
+    expect([switcher.dismiss('agent-1', 'another'), switcher.dismiss('agent-2', STOP)]).toEqual([false, false])
+    changed = []
+    expect(switcher.dismiss('agent-1', STOP)).toBe(true)
+    expect([switcher.state('agent-1'), changed]).toEqual([null, ['agent-1']])
+    expect(switcher.dismiss('agent-1', STOP)).toBe(false)
+  })
+
+  it('but not one that is under way', async () => {
+    await start('b')
+    agent()
+    const { ended } = take()
+    expect(switcher.dismiss('agent-1', STOP)).toBe(false)
+    expect(await ended).toBe('done')
+  })
+})
+
 /** A step that waits until it is let go, and whether it has begun. */
 function gate(): { wait: () => Promise<void>; go: () => void; begun: () => boolean } {
   let go!: () => void, begun = false

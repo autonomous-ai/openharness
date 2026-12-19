@@ -162,6 +162,8 @@ export function createSwitcher(deps: SwitchDeps): {
   /** Also to be called when the agent has gone. False: there is none, or it is past that, as the agent is being closed. */
   cancel(agentId: string): boolean
   dropAutomatic(): void
+  /** The person read what the switch for that stop came to. False: there is none, or it is under way. */
+  dismiss(agentId: string, stopId: string): boolean
   /** The account a switch from [from] would take now, by the very choice `ask` makes. It queues and keeps nothing. Rejects
    *  when the accounts can't be read. */
   next(engine: AccountEngine, from: Whose): Promise<ReturnType<typeof nextAccount>>
@@ -732,6 +734,12 @@ export function createSwitcher(deps: SwitchDeps): {
         void firstTurn(row, was).catch((failed: unknown) => { log(`[accounts] codex turn not read · ${errorKind(failed)}`) })
       } else if (why === 'busy' && !was.turn) was.turn = true
       else if (moved || !error) show({ agentId: row.agentId, by: was.by }, null)
+    },
+    dismiss(agentId, stopId) {
+      const was = states.get(agentId)
+      if (!was || jobs.has(agentId) || was.state.stop !== stopId) return false
+      show({ agentId, by: was.by }, null)
+      return true
     },
     state: (agentId) => states.get(agentId)?.state ?? null,
   }

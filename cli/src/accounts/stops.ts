@@ -94,10 +94,20 @@ function windowOf({ kind }: QuotaStop, usage: LimitWindow | null): LimitWindow |
 const byReset = ({ resets }: QuotaStop, at: number): LimitWindow =>
   resets === undefined || resets - at <= FIVE_HOURS_MS ? 'five_hour' : 'seven_day'
 
+/** Whether the last turn in [lines] ended in an error, of whatever kind. */
+export function endedInError(engine: AccountEngine, lines: readonly string[]): boolean {
+  if (engine === 'claude') return record(lines[claudeEnd(lines)])?.isApiErrorMessage === true
+  return object(object(record(lines.findLast((line) => codexTaskBoundary(line) === 'ends') ?? '')?.payload)?.error) !== null
+}
+
+/** The line that a turn's end is told by: the last that is the agent's or the person's. */
+const claudeEnd = (lines: readonly string[]): number =>
+  lines.findLastIndex((line) => asks('claude', line) || ofAgent(record(line))?.type === 'assistant')
+
 /** Claude Code ends a refused turn with a line of its own in the assistant's name, marked `isApiErrorMessage`. 2.1.351
  *  adds the limit's type and reset. */
 function claudeStop(lines: readonly string[]): Read | null {
-  const end = lines.findLastIndex((line) => asks('claude', line) || ofAgent(record(line))?.type === 'assistant')
+  const end = claudeEnd(lines)
   const row = record(lines[end])
   if (row?.isApiErrorMessage !== true) return null
   const at = timeOf(row)

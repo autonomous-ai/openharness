@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { askedSince, modelIs, stopIn, type FoundStop } from './stops.js'
+import { askedSince, endedInError, modelIs, stopIn, type FoundStop } from './stops.js'
 
 /**
  * The fixtures in `__fixtures__/stops/`: captured lines, with every id, path and text made up.
@@ -184,6 +184,13 @@ describe('Claude Code\'s stop', () => {
     expect(claude([claudeSays('Reading.'), result])).toBeNull()
     expect(claude([...CLAUDE, claudeAsked('again', CLAUDE_AT + MINUTE), claudeSays('Done.')])).toBeNull()
     expect(claude([...CLAUDE, claudeSays('Done.')])).toBeNull()
+  })
+
+  it('a turn that ended in an error, a limit or another, and one that did not', () => {
+    const codexEnd = (error?: object): string => JSON.stringify({ timestamp: iso(CLAUDE_AT), type: 'event_msg', payload: { type: 'task_complete', turn_id: 't', ...(error ? { error } : {}) } })
+    const ended = { claude: (lines: string[]) => endedInError('claude', lines), codex: (lines: string[]) => endedInError('codex', lines) }
+    expect([CLAUDE, [claudeSays('Overloaded', { isApiErrorMessage: true })], [...CLAUDE, claudeSays('Done.')], [...CLAUDE, claudeAsked('go on', CLAUDE_AT + MINUTE)], []].map(ended.claude)).toEqual([true, true, false, false, false])
+    expect([[codexEnd({ message: 'no', codex_error_info: 'other' })], [codexEnd({ message: 'no' }), codexEnd()], ['half a li'], []].map(ended.codex)).toEqual([true, false, false, false])
   })
 
   it('a subagent\'s is none, in the agent\'s file or its own, and leaves the agent\'s own standing', () => {
