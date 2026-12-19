@@ -36,7 +36,7 @@ the one the agent runs on.
 |---|---|
 | A computer's list | The account has a row, with that line in place of its usage |
 | An agent at its limit, with an account here that has room | The choice, as approved: `Switch to <B>` |
-| An agent at its limit, with no account here to go to, but one not signed in here and not known to be at its limit | `<A> hit its limit (resets 3:45 pm)` · `Sign in to <B> on <computer>` · `Wait` |
+| An agent at its limit, with no account here to go to, but one not signed in here and not known to be at its limit | `<A> hit its limit (resets 3:45 pm)` · `Sign in to <B> on <computer>` · `Not now`, or `Wait` with Claude Code's menu open |
 | Every account known to be at its limit, wherever it is signed in | The approved second line, with the first reset |
 | That account picked by name | Refused as `signed_out`, with that line. Nothing is copied and no other account is taken |
 

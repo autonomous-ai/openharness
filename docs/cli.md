@@ -525,11 +525,13 @@ alone, with nothing to go to. Nothing is said of an agent on an API key, a provi
 is read again first: an old figure is never taken for room.
 
 `accounts_switch` takes the answer, from the computer's owner alone: `{ agentId, stop, action }`, where `stop` names the
-limit it answers and `action` is `switch`, `wait`, or `back` after the engine's maker refused the conversation there; or
-`{ agentId, to }`, an account picked by name, at a limit or not. `{ agentId, action: 'cancel' }` ends one that waits for
-its agent's turn to end. One that arrives twice moves the agent once. `mayEnd` is how many background commands
+limit it answers and `action` is `switch`, `dismiss`, which takes that row's line away, `wait`, or `back` after the
+engine's maker refused the conversation there; or `{ agentId, to }`, an account picked by name, at a limit or not.
+`{ agentId, action: 'cancel' }` ends one that waits for its agent's turn to end. One that arrives twice moves the agent once. `mayEnd` is how many background commands
 may end, as many as the person was told of: they end with the old engine. Where more run by then, nothing ends, and the
-row says the new count.
+row says the new count. `wait` takes the line away as `dismiss` does, and has Claude Code wait in its own limit menu, so it
+goes on by itself at the reset: `menu` is that menu's rows as `commander_question` told them. The answer is typed only where
+the pane still shows those very rows.
 
 The agent stays the same one, in its pane, with its conversation:
 

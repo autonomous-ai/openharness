@@ -54,10 +54,11 @@ verbs (part 6). The core is changed by part 1 alone; one file here talks to it.
 
   | Where | Line |
   |---|---|
-  | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `Wait` |
-  | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `Wait`; `Codex hit its limit (resets 3:45 pm)` · `Wait` |
-  | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `Wait`. `<computer>`: the agent's |
-  | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `Wait` · `Use Codex` |
+  | `<leave>`, below: the button that leaves the limit as it is, on every line with a stop | `Wait`, only while Claude Code's own limit menu is open in the pane: it answers that menu's `Wait here, then continue…`, so the agent goes on by itself at the reset. `Not now` anywhere else, and always for Codex: the line goes, and nothing more. With no stop, and for `unsure`: `Dismiss`. On a dial, where no line stands beside it: `Wait till 3:45 PM` in place of `Wait` |
+  | The choice | `<A> hit its limit (resets 3:45 pm)` · `Switch to <B>` · `<leave>` |
+  | The choice with neither `to` nor `why`, no other account anywhere, or nobody can tell who is signed in: the engine's name, as nobody with one account knows `System default` | `Claude Code hit its limit (resets 3:45 pm)` · `<leave>`; `Codex hit its limit (resets 3:45 pm)` · `Not now` |
+  | The choice with `signed_out`: the account was signed in here and is signed out, or is on another computer only. Never a folder that nobody has signed in to, as a cancelled `Add account` leaves | `<A> hit its limit (resets 3:45 pm) · Sign in to <B> on <computer>` · `Sign in` · `<leave>`. `<computer>`: the agent's |
+  | `none` | `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` · `<leave>` · `Use Codex` |
   | `waiting`; `moving` | `Switches to <B> when this turn ends` · `Cancel`; `Switching to <B>…` |
   | `moved`, at a limit; not at one | `Switched from <A> (limit) to <B> · same conversation`; `Switched from <A> to <B> · same conversation` |
   | `no_room` | `<B> is at its limit (resets 3:45 pm)` |
@@ -965,9 +966,9 @@ export function createChoices(deps: ChoiceDeps): {
   choices · the account is the one in the row's home, not the one in use · a spent reading makes a cooldown, a later one
   with room ends it and the end goes to the exchange as the limit did, and an open choice takes the account that has
   room now · all limited: `show: 'none'` with the first reset, and `codex: true` only with Codex signed in here with
-  room · background commands are counted in `commands` · `wait`, the person's next message and the reset each clear it;
-  `wait` asks the engine nothing · a clock that jumped past the reset in a sleep clears it at the first call after · the
-  same stop read again after `wait`, or after a restart, makes none; one not answered is made again from the transcript
+  room · background commands are counted in `commands` · the person's `wait` or `dismiss`, their next message and the
+  reset each clear it · a clock that jumped past the reset in a sleep clears it at the first call after · the
+  same stop read again after either, or after a restart, makes none; one not answered is made again from the transcript
   (2.6).
 - **As built:** readings become limits, and end them, in the exchange alone (2.14); 2.16 calls `again()` once that is
   done, and after a sign-in, an order or a limit heard. `identity` tells the store whose it is before it answers. With no
@@ -1000,7 +1001,7 @@ export function createChoices(deps: ChoiceDeps): {
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
 | `accounts_choices` | none | `{ choices: [{ agentId, state: AccountState, from: name, to: name, codex: boolean }] }` |
-| `accounts_switch`, a choice | `{ agentId, stop, action: 'switch' \| 'wait' \| 'back', mayEnd? }` | `{ ok }` at once, or `STALE_STOP`, `UNSUPPORTED` |
+| `accounts_switch`, a choice | `{ agentId, stop, action: 'switch' \| 'wait' \| 'dismiss' \| 'back', mayEnd?, menu? }` | `{ ok }` at once, or `STALE_STOP`, `UNSUPPORTED` |
 | `accounts_switch`, picked by name | `{ agentId, to: id, mayEnd? }` (4.18); `{ agentId, action: 'cancel' }`; by label, 6.2 | `{ state: 'waiting' \| 'moving' }` at once, or `{ error: 'REFUSED', why, resetsAt?, commands? }`, `ALREADY_ON`, `NO_ACCOUNTS`, `NOT_YOURS`, `ALREADY`, `UNSUPPORTED` |
 | `accounts_sync` | 2.14 | 2.14 |
 
@@ -1034,8 +1035,11 @@ export function createChoices(deps: ChoiceDeps): {
     `state`, with the choice still there.
   - **A stop** is worked once the core says it can move an agent (`moves`), the other computers were asked (10 minutes) and
     every account here was read. An agent's end drops its choice, but not the end that its own switch makes.
-  - **`accounts_switch`:** `wait` also takes off a refusal that was read. `back` is for `lab_refused` alone. Such a
-    conversation is not offered again. A tap on a choice that is no longer so is `STALE_STOP`; a second one is `ALREADY`.
+  - **`accounts_switch`:** `wait` and `dismiss` both take the line away, also a refusal that was read, and answer at once.
+    `wait` then has Claude Code wait too: `menu` is the rows of its limit menu as the app was told them, and the core's
+    `question_response` types the second only where the pane shows those very rows (`waitAtLimitMenu`,
+    `accounts/coreDoor.ts`). With no such menu, or another one by then, nothing is typed. `dismiss` never asks the engine
+    anything. `back` is for `lab_refused` alone. Such a conversation is not offered again. A tap on a choice that is no longer so is `STALE_STOP`; a second one is `ALREADY`.
     Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
   - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
     something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
@@ -1201,11 +1205,13 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `Needs.choice(agentId, ask: { stop: string; line: string; opts: { key: 'stop' | 'wait'; label: string }[]; rings():
   boolean }): 'rang' | 'quiet' | 'same'` · `Needs.choiceClosed(agentId, stop?)`.
 - **Code:** the firmware knows the keys `stop`, `wait` and `upgrade` and draws any 1 to 3 labels, so `Switch to <B>`
-  goes as `stop` and `Wait` as `wait`. No firmware change.
+  goes as `stop` and the other as `wait`. No firmware change. That other is `Wait till 3:45 PM` while Claude Code's own
+  menu is open, and is sent to the service as `wait` with the menu's rows; else it is `Not now`, sent as `dismiss`. A pick
+  does what its label said as it was picked.
 - **Red:** each line of Global Constraints from its code; one command reads `1 background command will stop` · one row
   for a stop, in place of the quota row and of Claude's limit menu, whichever came first, with one ring · with no choice
   for that agent, both are as today · a name of 60 bytes is cut to a 41-byte label on a letter · a dial without
-  `needsPick` gets the line, no choices · `none` has `Wait` alone, never `Use Codex`: the handoff runs in an app · the
+  `needsPick` gets the line, no choices · `none` has that other alone, never `Use Codex`: the handoff runs in an app · the
   choice gone: the menu's row does not come back for an answered menu.
 - **Depends on:** 2.23. **Effort:** high.
 
@@ -1254,7 +1260,7 @@ row(card: NoticePostCard, restored: boolean): void
   - **Changed** (another account to go to, its `why`): sent again, restored, so the same row has the new words. **Gone**
     (picked, waited, a message of the person's, the reset, ✕, the agent deleted): one `notice_close`, as for any card.
   - **The pick** is the request 3.4 sends here, asked of the agent's computer: `openDaemon(where, machineId)`,
-    `accounts_switch { agentId, stop, action, mayEnd? }`. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
+    `accounts_switch { agentId, stop, action, mayEnd?, menu? }`. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
     take the row off here, and its home closes it everywhere. Any other answer, or none in 15 s, leaves it, with `Not
     sent: <computer> did not answer.`
   - **Reply and ✕** on it go back as a card's do, `notice_answer`, and `answerNotice` looks among the limit rows too:
@@ -1469,9 +1475,10 @@ class AccountSignIn extends ChangeNotifier {
 
 - **Files:** `desktop/lib/accounts/account_note.dart`, `desktop/lib/widgets/terminal_panel.dart` (one call beside
   `_namedStateNote`), `desktop/lib/state/notification_inbox.dart`; `desktop/test/account_note_test.dart`.
-- **Red:** `choice` shows the line with `Switch to <B>` and `Wait`; `none` with `Wait` and, with `codex: true`, `Use
-  Codex`, which opens today's change-agent handoff · background commands add their line and the tap sends that count as `mayEnd`
-  · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
+- **Red:** `choice` shows the line with `Switch to <B>` and `Not now`; `none` with `Not now` and, with `codex: true`, `Use
+  Codex`, which opens today's change-agent handoff · `Not now` is `Wait` while the pane's question is Claude Code's own
+  limit menu, told by all three of its rows, and a press does what the button said, whatever opened or closed since ·
+  background commands add their line and the tap sends that count as `mayEnd` · each `why` its line · `waiting` has `Cancel`, which sends `cancel` · `moved` shows until the next turn · the same
   stop is one entry in Needs you and one alert, gone on every window once answered · someone else's shared pane shows
   `Switched accounts` and no buttons · an agent on another computer: the same line and buttons, and the tap asks that
   computer · VoiceOver reads it.
@@ -1593,7 +1600,7 @@ over all machines, titled by the lab and the email.
     reason · Codex the same · a local model picked from each entry: as today, test by test;
   - the focused pane changes, closes or gets another agent while the list is open: the pick changes nothing;
   - working, unsent text, background commands, each refusal: as under "Answers" · picked twice fast: one request, and
-    another one picked before the answer: the last counts, also right after `Wait` or `Cancel`;
+    another one picked before the answer: the last counts, also right after `Not now` or `Cancel`;
   - the pane on another computer: asked there, its accounts listed · a shared pane: no account row · an older CLI:
     today's rows and pick;
   - `&` on a Claude Code agent: one Claude Code row, `Current agent`; its Codex accounts as today · on a Codex agent:
@@ -2074,7 +2081,7 @@ export interface AccountEvent {
   - **An event is saved** in `accounts-state.json`, in the same write that keeps the stop or ends the switch, with the
     accounts' ids; the labels are put in as it is answered. 64 at most, none over a day. `seq` is saved too, so a
     restarted host goes on from it. An `after` higher than it has (the file was lost) is answered with all there is.
-  - **`limit` is not the choice** (2.23), which a `Wait` or the reset clears. `watch.ts` keeps each row's last
+  - **`limit` is not the choice** (2.23), which a `Wait`, a `Not now` or the reset clears. `watch.ts` keeps each row's last
     `FoundStop` with the account it was on. For agents named by id, it first reads what their transcripts have gained:
     an agent seen idle a moment after its turn is never answered without its limit.
   - A stop and what follows it are one step: the answer that first shows a `limit` already has `switching`, when the

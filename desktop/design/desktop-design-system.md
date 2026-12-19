@@ -1189,21 +1189,24 @@ agent's account, for Claude Code and Codex. It wraps, to 6 lines, with its butto
 beneath where they don't fit beside it, as a narrow pane would cut the names; one
 line is as tall as any pane note. Buttons are accent text with 8 points between
 them. At a limit, with the triangle mark: `Personal hit its limit (resets 3:45
-pm)`, `Switch to Work` and `Wait`, with ` · 2 background commands will stop` when
+pm)`, `Switch to Work` and `Not now`, with ` · 2 background commands will stop` when
 the switch ends them, or ` · Sign in to Work on Mac Studio`, the agent's computer,
 with `Sign in` (opens that computer's Accounts page at once, and begins there for
 an account that only another computer has: once, as soon as the page's list has
-it, and no more after the person did something else there) and `Wait`; where there is no
-other account, `Claude Code hit its limit (resets 3:45 pm)` with `Wait` alone, the
+it, and no more after the person did something else there) and `Not now`; where there is no
+other account, `Claude Code hit its limit (resets 3:45 pm)` with `Not now` alone, the
 engine's name, as nobody with one account knows that one's; or `Every Claude Code account
-is at its limit · first reset 3:45 pm (Work)`, `Wait` and, with room there, `Use
-Codex`. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
+is at its limit · first reset 3:45 pm (Work)`, `Not now` and, with room there, `Use
+Codex`. `Not now` takes the line away and does nothing more. While Claude Code's own
+limit menu is open in the pane it says `Wait`, and has Claude Code wait in that menu too,
+so the agent goes on by itself at the reset. It is one button whose word follows the
+menu, and a press does what it said as it was pressed. With the arrows mark: `Switches to Work when this turn ends` and `Cancel`,
 `Switching to Work…`, `Switched from Personal (limit) to Work · same
 conversation`. A switch that was not made says why, such as `Send or clear your
-text first`, with `Switch to Work` and `Wait`, or `Dismiss` where no limit is
+text first`, with `Switch to Work` and `Not now`, or `Dismiss` where no limit is
 open; `Claude Code can't continue this conversation on Work` has `Go back to
 Personal`. A Codex agent is offered no switch yet
-(`AccountEngine.switchesAgents`): its limit's line has `Wait` alone, and what its
+(`AccountEngine.switchesAgents`): its limit's line has `Not now` alone, and what its
 computer says of a switch asked elsewhere still shows, with `Go back to Personal`
 where Codex refused it: the way out of that one, not an offer. `Switch to Work`
 comes once the account's name was read, not before. A tap dims the buttons until the

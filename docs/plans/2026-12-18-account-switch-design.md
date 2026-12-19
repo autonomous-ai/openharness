@@ -208,13 +208,16 @@ same key:
 
 Shown on the pane, phone and dials, and in Needs you:
 
-- `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Wait`.
-- No account left: `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` with `Wait` and `Use Codex`.
+- `<A> hit its limit (resets 3:45 pm)` with `Switch to <B>` and `Not now`.
+- No account left: `Every Claude Code account is at its limit · first reset 3:45 pm (<A>)` with `Not now` and
+  `Use Codex`.
   `Use Codex` is today's change-agent handoff, shown only when Codex is signed in here and has room.
-- No other account anywhere: `Claude Code hit its limit (resets 3:45 pm)` with `Wait`.
+- No other account anywhere: `Claude Code hit its limit (resets 3:45 pm)` with `Not now`.
 - A turn that the same limit refuses again has its line and its row in Needs you, and no second alert.
-- `Wait` closes the row and leaves the engine's own choice alone. The row also goes when the person sends that agent a
-  message, or the limit resets.
+- `Not now` closes the row and does nothing more. While Claude Code's own limit menu is open in the pane it is `Wait`
+  instead, which also answers that menu's `Wait here, then continue…`: the agent goes on by itself at the reset. On a
+  dial that one says `Wait till 3:45 PM`. The row also goes when the person sends that agent a message, or the limit
+  resets.
 - On the Pro dial it is a Needs you row with two labelled choices, which firmware from #5587 on draws. It takes the
   place of the quota row and of Claude Code's own limit menu for that agent, so one stop is one row. A label is at most
   41 bytes, so a long name is cut. A dial on another of the person's computers shows the same row, also a limit's with
@@ -612,7 +615,7 @@ Each is a test that fails first, in the part that owns it.
 | Both spent | The account cools down until the later reset; the 5-hour reset alone does not bring it back |
 | A model's weekly limit | Blocks only agents on that model |
 | Every account at its limit | The second line, first reset named |
-| No other account anywhere | The limit's line names the engine, with `Wait` alone |
+| No other account anywhere | The limit's line names the engine, with `Not now` alone, or `Wait` with Claude Code's menu open |
 | The limit quoted in an answer, or in old scrollback | Nothing |
 | No reset time | 5 hours |
 | Two agents on one account stop together | One cooldown, two choices; automatic moves both, one after another |
