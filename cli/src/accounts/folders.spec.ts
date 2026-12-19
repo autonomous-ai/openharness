@@ -13,6 +13,7 @@ import { linkCodexProfile } from '../lib/codexProfiles.js'
 import { CLAUDE_ENV } from '../lib/engineAccount.js'
 import { startEngine, type EngineProcess, type EngineStart } from '../lib/engineProcess.js'
 import { EngineSignIns, startEngineLogin, type EngineLogin } from '../lib/engineSignIn.js'
+import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { answers, silentDisk, VOLUME } from '../testing/silentDisk.js'
 import { readSettings } from './files.js'
 import { createFolders, type FoldersDeps } from './folders.js'
@@ -430,9 +431,12 @@ describe('an account removed', () => {
     expect([signedIn(account.home), added('claude').map(({ id }) => id)]).toEqual([false, [other.id]])
   }, SLOW)
 
-  it('with four others on one volume that does not answer: it is on the list, and that volume holds one file thread', async () => {
+  // By links: Windows takes no folder by a network path, and a link to one needs its right there.
+  it.skipIf(!canLinkFiles)('with four others on one volume that does not answer: it is on the list, and that volume holds one file thread', async () => {
     const account = await made()
-    writeFileSync(CLAUDE_LINKED, JSON.stringify([...['a', 'b', 'c', 'd'].map((name) => join(VOLUME, name)), account.home]), { mode: 0o600 })
+    const others = ['a', 'b', 'c', 'd'].map((name) => join(root, name))
+    for (const other of others) symlinkSync(join(VOLUME, basename(other)), other, 'dir')
+    writeFileSync(CLAUDE_LINKED, JSON.stringify([...others, account.home]), { mode: 0o600 })
     silentDisk.path = VOLUME
     await store.look()
     expect([added('claude').map(({ home }) => home), silentDisk.most]).toEqual([[account.home], 1])

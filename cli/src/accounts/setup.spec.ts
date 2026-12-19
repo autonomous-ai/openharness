@@ -824,10 +824,10 @@ describe('on a disk that does not answer', () => {
     expect((await prepare()).changed).toBe(1)
   })
 
-  it.skipIf(!posix)('five links that lead to one volume hold one file thread, and the rest comes', ends, async () => {
+  it.skipIf(!canLinkFiles)('five links that lead to one volume hold one file thread, and the rest comes', ends, async () => {
     put('CLAUDE.md', 'Be short.')
     put('skills/z/SKILL.md', 'Last.')
-    for (const name of ['a', 'b', 'c', 'd', 'e']) symlinkSync(join(VOLUME, name), join(source, 'skills', name))
+    for (const name of ['a', 'b', 'c', 'd', 'e']) symlinkSync(join(VOLUME, name), join(source, 'skills', name), 'dir')
     silentDisk.path = VOLUME
     expect(await prepare()).toEqual({ changed: 2, left: 5 })
     expect([there('skills/z/SKILL.md'), silentDisk.most]).toEqual(['Last.', 1])

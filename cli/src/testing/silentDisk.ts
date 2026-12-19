@@ -34,7 +34,7 @@ export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
     return asked
   }])
   async function ask(name: typeof ASKS[number], path: string, rest: unknown[]): Promise<unknown> {
-    if (silentDisk.path && silentDisk.asks.includes(name) && `${leadsTo(path, OF_THE_LINK.has(name))}${sep}`.startsWith(`${leadsTo(silentDisk.path, true)}${sep}`)) {
+    if (silentDisk.path && silentDisk.asks.includes(name) && asFolder(leadsTo(path, OF_THE_LINK.has(name))).startsWith(asFolder(leadsTo(silentDisk.path, true)))) {
       silentDisk.asked.push(`${name} ${path}`)
       await new Promise<void>((go) => {
         silentDisk.waiting.push(go)
@@ -45,6 +45,9 @@ export function withSilentDisk(actual: typeof FsPromises): typeof FsPromises {
   }
   return { ...actual, ...Object.fromEntries(asks) }
 }
+
+// A share's own name ends in a separator already.
+const asFolder = (path: string): string => path.endsWith(sep) ? path : `${path}${sep}`
 
 function leadsTo(path: string, itself: boolean): string {
   let at = parse(path).root
