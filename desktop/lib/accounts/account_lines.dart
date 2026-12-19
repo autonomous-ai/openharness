@@ -254,7 +254,7 @@ String? agentAccountLine(
 }) {
   final resetsAt = state.resetsAt, why = state.why;
   final reset = resetsAt == null ? null : resetTime(resetsAt, now, h24: h24);
-  final limit = _atLimit(_hitLimit(from), reset);
+  final limit = _atLimit(_hitLimit(state.isAlone ? engine.label : from), reset);
   if (state.show == AgentAccountShow.choice && !engine.switchesAgents) {
     return limit;
   }
@@ -339,8 +339,13 @@ String? switchWhyLine(
 String limitNeed(AccountChoice? choice) =>
     choice?.state.show == AgentAccountShow.none
     ? _everyLimited(choice!.engine)
-    : _hitLimit(choice?.from);
+    : _hitLimit(
+        choice != null && choice.state.isAlone
+            ? choice.engine.label
+            : choice?.from,
+      );
 
+/// [name]: the account's, or the engine's where there is no other account: nobody knows one by a name then.
 String _hitLimit(String? name) => '${name ?? 'This account'} hit its limit';
 
 String _everyLimited(AccountEngine engine) =>

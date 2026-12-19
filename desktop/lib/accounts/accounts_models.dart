@@ -104,6 +104,10 @@ class AgentAccountState {
   bool get isOffer =>
       show == AgentAccountShow.choice || show == AgentAccountShow.none;
 
+  /// Whether a limit is told with nothing known to go to, as to a person with one account.
+  bool get isAlone =>
+      show == AgentAccountShow.choice && why == null && to == null;
+
   /// Whether a stop has no answer yet: also where a switch was not made after all.
   bool get asks =>
       stop != null &&
