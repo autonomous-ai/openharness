@@ -637,11 +637,33 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     // A shell a stop left, listed running an engine again, was taken by it (discovery adopts it under its id, with no
     // agent_deleted): its stopped row goes (#5545).
     for (const key of needs.stoppedKeys()) {
-      if ((core.agents.byAgent(key)?.engine ?? TERMINAL_ENGINE) !== TERMINAL_ENGINE) stoppedGone(key, 'place')
+      if (listedEngine(key) !== undefined) stoppedGone(key, 'place')
     }
     if (core.agents.advertised().length > 0) count((usage) => usage.agentsPresent(true))
     if (dialOn) count((usage) => usage.connectedToday())
   })
+  /** [agentId]'s engine as the core's view lists it, undefined too while it is the terminal that engine was typed into. The
+   *  devices' own process reads that view as a list is built or a turn starts, so with no dial here a new agent may be in
+   *  none (#5683). */
+  const listedEngine = (agentId: string): string | undefined => {
+    const engine = core.agents.byAgent(agentId)?.engine
+    return engine === TERMINAL_ENGINE ? undefined : engine
+  }
+  /** For each need that waits for the core's view (onceListed), at most FAILED_KEPT: the agents whose turn started, or who
+   *  were deleted, since it came. */
+  const unlistedNeeds = new Set<Set<string>>()
+  /** A need of an agent the view does not list yet (#5683): [made] once that view is read, by the one read all who ask
+   *  share, unless that takes longer than QUOTA_TURN_MS. Nothing else waits for it. It is told whose stop of before is over
+   *  by then, as their row would have gone. */
+  const onceListed = (made: (over: ReadonlySet<string>) => void): void => {
+    if (!deps.refresh) return
+    const [over, since] = [new Set<string>(), monotonic()]
+    unlistedNeeds.add(over)
+    if (unlistedNeeds.size > FAILED_KEPT) unlistedNeeds.delete(unlistedNeeds.values().next().value!)
+    void deps.refresh().then(() => {
+      if (unlistedNeeds.delete(over) && monotonic() - since <= QUOTA_TURN_MS) part.call('notices', () => made(over))
+    })
+  }
   /** Whether a dial is attached: the fleet tells `watching` for the first and the last alone. */
   let dialOn = false
   /** Whether a dial is there for this computer's rows, attached here or held a lane for (holdLane): their rings need one, and
@@ -2842,6 +2864,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   /** That agent's quota row goes ([id]: only while it is that row), for [why]: said in fixed words, as its making is, so a
    *  row that left the dials is seen in the log (#5343). */
   const quotaGone = (agentId: string, why: 'turn' | 'ended' | 'deleted' | 'left' | 'replied', id?: string): void => {
+    for (const over of unlistedNeeds) over.add(agentId)
     if (!needs.quotaClosed(agentId, id)) return
     log(`[device] quota · closed · ${why}`)
     needsChanged()
@@ -2918,9 +2941,11 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       if (!taken) usage.rowPostFailed()
     }),
   })
-  /** The agent of one of this computer's rows, as its row card names it. */
+  /** The agent of one of this computer's rows, as its row card names it: a Harness pane's, though the core's view may not
+   *  list it yet (#5683), unless another source holds it. */
   const rowAgent = ({ agentId, engine }: NeedRow): NoticePostCard['agent'] =>
-    postAgent(agentId, cableHost.describe(agentId)?.name, engine, paneAgent(core.agents, agentId) !== undefined)
+    postAgent(agentId, cableHost.describe(agentId)?.name, engine,
+      !rowEntries.has(agentId) && registry.kept(agentId) === undefined)
   /** This computer's own rows, as its dial hosts are told them (#5683). */
   const rowsOut = new RowsOut({ agent: rowAgent, refused: (kind) => log(`[device] row · post · ${kind} · refused`) })
   /** While this computer has a dial host elsewhere, its rows are posted there, with a dial here too (holdLane). */
@@ -4834,31 +4859,35 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
     return line
   }
   /** A stop the harness-device plugin's hook reported: the row of the agent its session names, found as its notice is. A
-   *  session no list holds has no agent a row could name, nor a next turn that would clear it. */
+   *  session no list holds, the core's view read once more, has no agent a row could name, nor a next turn that would clear
+   *  it. */
   const quotaReported = ({ engine, sessionId }: { engine: 'claude' | 'codex'; sessionId: string }, stop: QuotaStop): void => {
-    const caller = noticeCaller({ text: '', engine, sessionId })
-    if (caller.who) {
-      log(`[device] quota · ${engine} · ${stop.kind} · unlisted`)
-      return
+    const made = (over?: ReadonlySet<string>): boolean => {
+      const caller = noticeCaller({ text: '', engine, sessionId })
+      if (caller.who) return false
+      if (!over?.has(caller.agentId)) quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false, caller.host === 'harness' ? 'harness' : 'hook')
+      return true
     }
-    quotaStopped(caller.agentId, stop, engine, caller.host, `${engine}:${sessionId}`, false, caller.host === 'harness' ? 'harness' : 'hook')
+    if (made()) return
+    log(`[device] quota · ${engine} · ${stop.kind} · unlisted`)
+    onceListed(made)
   }
-  /** Each of this computer's agents' engine as its last turn started, at most FAILED_KEPT, until it is deleted (#5545). In
-   *  the devices' own process the core's view is read only as a list is built (a dial's tick, ⌘K), and holds live agents
-   *  alone: with no dial, an engine that died mid-turn is in no view, so its stop is read by this. */
+  /** Each of this computer's agents' engine as its last turn started, '' while the core's view has not listed it since, at
+   *  most FAILED_KEPT, until it is deleted (#5545). In the devices' own process the core's view is read only as a list is
+   *  built (a dial's tick, ⌘K), and holds live agents alone: with no dial, an engine that died mid-turn is in no view, so
+   *  its stop is read by this. */
   const turnEngines = new Map<string, string>()
   /** [agentId]'s turn started: its engine as the core's view gives it, the view read once more (one read at a time, shared
    *  with the lists') when it does not list that agent yet. */
   const turnEngine = (agentId: string): void => {
-    const note = (): boolean => {
-      const engine = core.agents.byAgent(agentId)?.engine
-      if (engine === undefined) return false
+    const note = (): string => {
+      const engine = listedEngine(agentId) ?? turnEngines.get(agentId) ?? ''
       turnEngines.delete(agentId)
       turnEngines.set(agentId, engine)
       if (turnEngines.size > FAILED_KEPT) turnEngines.delete(turnEngines.keys().next().value!)
-      return true
+      return engine
     }
-    if (!note() && !turnEngines.has(agentId)) void deps.refresh?.().then(note)
+    if (!note()) void deps.refresh?.().then(note)
   }
   /** The core's word that [agentId]'s engine left its pane mid-turn, the shell [stoppedIn] keeping the pane (#5545):
    *  Claude Code's and Codex's alone. The core may no longer list the agent (the devices' own process reads its live
@@ -4866,22 +4895,31 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
    *  next list read reaches the window. */
   const paneStopped = (agentId: string, stoppedIn: unknown): void => {
     if (typeof stoppedIn !== 'string') return
-    const engine = turnEngines.get(agentId)
-      ?? (core.agents.all().find((agent) => agent.agentId === agentId) ?? cableHost.describe(agentId))?.engine
+    const read = turnEngines.get(agentId)
+    const engine = read || (core.agents.all().find((agent) => agent.agentId === agentId) ?? cableHost.describe(agentId))?.engine
     if (engine === undefined) log('[device] stopped · pane · engine unknown')
-    if (engine !== 'claude' && engine !== 'codex') return
-    cableHost.noteAgent(core.machine.id(), stoppedIn)
-    stoppedMade(stoppedIn, agentId, engine, 'pane', hostDisplayName('harness'))
+    const made = (engine: string | undefined): boolean => {
+      if (engine !== 'claude' && engine !== 'codex') return false
+      cableHost.noteAgent(core.machine.id(), stoppedIn)
+      stoppedMade(stoppedIn, agentId, engine, 'pane', hostDisplayName('harness'))
+      return true
+    }
+    // The read its start asked for may land yet, and list it as it was then (#5683).
+    if (!made(engine) && read === '') onceListed((over) => { if (!over.has(stoppedIn)) made(listedEngine(agentId)) })
   }
   /** The row's line if that failed turn is this computer's Codex agent in a pane stopped on its quota, its row made if so.
    *  Codex's alone: Claude Code's quota comes from its hook, as its failed turn carries none of its text. A cloud agent has
-   *  no pane here (P22). */
+   *  no pane here (P22). One the core's view does not list yet is told failed now, and its row takes that card's place once
+   *  the view lists it (#5683). */
   const codexQuota = (agentId: string, text: string): string | undefined => {
-    const own = agentId.startsWith('cloud_') ? undefined : paneAgent(core.agents, agentId)
-    if (own?.engine !== 'codex') return undefined
-    const stop = quotaStop(text, Date.now())
+    const stop = agentId.startsWith('cloud_') ? undefined : quotaStop(text, Date.now())
     if (!stop) return undefined
-    return quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session, true, 'harness')
+    const made = (card: boolean): string | undefined => {
+      const own = paneAgent(core.agents, agentId)
+      return own?.engine === 'codex' ? quotaStopped(agentId, stop, 'codex', 'harness', listedAgent(agentId, own).session, card, 'harness') : undefined
+    }
+    if (listedEngine(agentId) === undefined) onceListed((over) => { if (!over.has(agentId)) made(false) })
+    return made(true)
   }
   /** A notice's outcome as the agent is told it, and for a card shown and new, its ring in this turn and its counts.
    *  [stops]: a session's notice, which the second look and the reminder read. */
@@ -5128,6 +5166,8 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       return
     }
     const question = cableQuestionFor(frame as Parameters<typeof cableQuestionFor>[0])
+    // Its row is made at once, and told its agent's name and engine as the view lists it (#5683).
+    if (question && listedEngine(question.agentId) === undefined) onceListed(needsChanged)
     // A dialog the engine waits on (#5479): the core says it again as a dial comes and after a repaint's miss, which is the
     // row already held ('same').
     if (question?.dialog) {
