@@ -534,8 +534,9 @@ export function removePart(to: string): Promise<void>
 
 ### Task 2.8: The copy, and Claude Code's files
 
-- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, `copy.spec.ts`, `claudeFiles.spec.ts`.
-- **Consumes:** `files.ts`.
+- **Files:** `src/accounts/copy.ts`, `claudeFiles.ts`, `compare.ts`, and a spec for each.
+- **Consumes:** `files.ts`. Its `sameFor` and `linesFrom` (2.24) did not land with 2A, which calls neither: they are in
+  `compare.ts`, with their cases.
 - **Produces:**
 
 ```ts
