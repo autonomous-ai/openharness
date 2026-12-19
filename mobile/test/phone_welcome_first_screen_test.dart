@@ -478,7 +478,7 @@ void main() {
     expect(computerSteps(null)[1].note, isNull);
   });
 
-  testWidgets('the emailed code: the address, then the four digits, and back', (
+  testWidgets('the emailed code: the address, then the six digits, and back', (
     tester,
   ) async {
     await pump(tester);
@@ -494,11 +494,11 @@ void main() {
     expect(find.text('Check your email'), findsOneWidget);
     expect(find.textContaining('ada@example.com'), findsOneWidget);
 
-    // The last digit signs in by itself.
-    await tester.enterText(find.byType(TextField), '4242');
+    // The sixth digit signs in by itself.
+    await tester.enterText(find.byType(TextField), '424242');
     await tester.pump();
     await tester.pump();
-    expect(signedIn, [('ada@example.com', '4242')]);
+    expect(signedIn, [('ada@example.com', '424242')]);
 
     // Back from the code is the email, and back from that the welcome.
     await tester.binding.handlePopRoute();

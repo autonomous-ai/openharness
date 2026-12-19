@@ -1,9 +1,13 @@
 import { createHash } from 'node:crypto'
-import { describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { dialText } from './dialText.js'
 import {
   cardAct, DIALOG_ROW_ID, Needs, NeedsDial, QUOTA_ROW_ID, STOPPED_KEPT, STOPPED_LINE, STOPPED_ROW_ID, type NeedRow, type RemoteNeed,
 } from './needs.js'
+import { NEEDS_FILE, NeedsFile } from './needsFile.js'
 import { NOTICE_RULES, type NoticeRules } from './noticeRules.js'
 import type { NeedCard } from './notices.js'
 import type { RemoteCard } from './remoteNotices.js'
@@ -22,7 +26,10 @@ const LOUD: ReadonlySet<string> = new Set()
 /** What each agent's hook says it waits on, each its first prompt. */
 const asks = (...open: [string, string][]) => new Map(open.map(([agentId, text]) => [agentId, { text, prompt: 1 }]))
 
-function desk(cards: NeedCard[] = [], rules = OFF) {
+/** The rows' first times, kept nowhere: each row's is when it is made. */
+const NO_TIMES: Pick<NeedsFile, 'opened' | 'moved' | 'closed'> = { opened: (_key, _what, now) => now, moved: () => {}, closed: () => {} }
+
+function desk(cards: NeedCard[] = [], rules = OFF, times = NO_TIMES) {
   const state = {
     now: 1_000, clock: CLOCK, uuids: 0, cards, voice: new Set<string>(['a1', 'a2']), asked: [] as string[],
     clarify: new Set<string>(['a1', 'a2']), askedClarify: [] as string[],
@@ -57,6 +64,7 @@ function desk(cards: NeedCard[] = [], rules = OFF) {
       return `${String(state.uuids).padStart(8, 'e')}-1111-4111-8111-111111111111`
     },
     rules,
+    times,
   })
   return {
     needs, state, row: () => needs.rows()[0],
@@ -78,11 +86,12 @@ const nth = (n: number, over: Partial<NeedRow> = {}): NeedRow =>
 
 interface Item { id: string; name: string; machine: string; engine: string; text: string; where: string; ageS: number; ring?: true; take?: true }
 const who = (agentId: string) => ({ name: `Agent ${agentId}`, machine: 'Mac' })
-/** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for. */
-function dial(greetedAt: number | undefined = 0, picks = false) {
+/** A dial greeted at [greetedAt], and its frames: [at] is how long past CLOCK, and past the monotonic 0, it is asked for.
+ *  [ages]: it says `needsAge` (#5735). */
+function dial(greetedAt: number | undefined = 0, picks = false, ages = false) {
   const of = new NeedsDial()
   if (greetedAt !== undefined) of.greeted(greetedAt)
-  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks)
+  const frame = (rows: NeedRow[], at = 60_000, always = false, names = who) => of.frame(rows, names, at, CLOCK + at, always, picks, ages)
   const items = (rows: NeedRow[], at = 60_000, names = who): Item[] | undefined =>
     frame(rows, at, false, names)?.items as Item[] | undefined
   /** Each row of the next frame by its id, with `r` and `t` for its ring and take. */
@@ -1269,6 +1278,157 @@ describe("a stopped turn's row (#5545)", () => {
   })
 })
 
+// A pane question or dialog, and a quota stop, keep the time they were first seen across a restart of the daemon (#5735):
+// its key, a digest of its words (a pane's, of its request's id) and that time in dial-needs.json (needsFile.ts), never
+// its words. A wait and a stopped turn keep none: nothing tells them again after a restart.
+describe("a row's first time across a restart (#5735)", () => {
+  const HOUR = 3_600_000
+  const LINE = 'Usage limit reached · Resets 15:40'
+  const quota = (line = LINE) => ({ line, host: 'harness', rings: () => false })
+  const stop = (dropped = () => {}) => ({ engine: 'claude', where: 'Harness', rings: () => false, dropped, agent: 'h1' })
+  /** The devices' process on one data folder: each start reads the file, an hour after the one before, and its `stop`
+   *  writes what waits, as the process does as it stops. `flush` runs the write a change set off. A start that does not
+   *  stop or flush writes nothing, so two such starts read the same file. */
+  const restarts = () => {
+    const folder = mkdtempSync(join(tmpdir(), 'dial-needs-'))
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }))
+    const file = join(folder, NEEDS_FILE)
+    let starts = 0
+    const start = () => {
+      const clock = CLOCK + HOUR * starts++
+      const writes: Array<() => void> = []
+      const times = new NeedsFile({ file, after: (_ms, run) => { writes.push(run); return () => {} }, clock: () => clock, log: () => {} })
+      times.load()
+      const d = desk([], OFF, times)
+      d.state.clock = clock
+      return { ...d, stop: () => times.close(), flush: () => { for (const run of writes.splice(0)) run() } }
+    }
+    const text = () => readFileSync(file, 'utf8')
+    const keys = () => (JSON.parse(text()) as { rows: Array<{ key: string }> }).rows.map(({ key }) => key)
+    return { start, text, keys }
+  }
+  type Opens = (needs: Needs) => void
+  const ats = (needs: Needs) => needs.rows().map(({ at }) => at)
+
+  it.each<[string, Opens]>([
+    ['a pane question', (needs) => needs.pane('a1', 'q_5a1c0e22', 'Which scope?')],
+    ['a pane dialog', (needs) => needs.pane('a1', 'd_7b2e9f01', 'Choose a Claude account', 'dialog')],
+    ['a quota stop', (needs) => needs.quota('a1', quota())],
+  ])('%s made again after a restart keeps the time it was first made', (_, open) => {
+    const { start } = restarts()
+    const first = start()
+    open(first.needs)
+    expect(ats(first.needs)).toEqual([CLOCK])
+    first.stop()
+    const next = start()
+    open(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK])
+  })
+
+  // A wait's words come from its hook's ask alone, and a stopped turn from the core's word that it stopped, each told
+  // once: after a restart the agent reads idle until its next hook, and no stop is told again. The same words or place
+  // after a restart can only be a new wait or stop, so it is not given an old one's time.
+  it.each<[string, Opens]>([
+    ['a wait', (needs) => needs.waits(asks(['a1', 'Run it?']), true, false, LOUD)],
+    ['a stopped turn', (needs) => needs.stopped('shell-1', stop())],
+  ])('%s made again with the same words after a restart is a row of its own, its time now', (_, open) => {
+    const { start } = restarts()
+    const first = start()
+    open(first.needs)
+    expect(ats(first.needs)).toEqual([CLOCK])
+    first.flush()
+    first.stop()
+    const next = start()
+    open(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK + HOUR])
+  })
+
+  // A dialog's line is fixed, so two dialogs of one agent read the same: a pane's row is told by its request's id, which
+  // the core makes of the session and what the pane asks (lib/questionController.ts questionRequestId, dialogRequestId).
+  it.each<[string, Opens, Opens]>([
+    ['a pane question of another request, in the same words', (needs) => needs.pane('a1', 'q_5a1c0e22', 'Which scope?'),
+      (needs) => needs.pane('a1', 'q_0d4f8b37', 'Which scope?')],
+    ['a pane dialog of another request, with the same line', (needs) => needs.pane('a1', 'd_7b2e9f01', 'Choose a Claude account', 'dialog'),
+      (needs) => needs.pane('a1', 'd_c3a85e14', 'Choose a Claude account', 'dialog')],
+    ['a quota stop with another line', (needs) => needs.quota('a1', quota()),
+      (needs) => needs.quota('a1', quota('Usage limit reached · Resets 18:00'))],
+  ])('%s after a restart is a row of its own, its time now', (_, before, after) => {
+    const { start } = restarts()
+    const first = start()
+    before(first.needs)
+    first.stop()
+    const next = start()
+    after(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK + HOUR])
+  })
+
+  // #5520: the row keeps its id, time and ring with the next question's own line.
+  it('a queued question that follows its open one in the same turn keeps the first time, by its own request', () => {
+    const { start } = restarts()
+    const first = start()
+    first.needs.pane('a1', 'qu_1b2c3d4e', 'Which file?')
+    first.advance(5_000)
+    expect(first.needs.pane('a1', 'qu_5f6a7b8c', 'Which scope?', 'question', { follows: true })).toBe('kept')
+    first.stop()
+    const older = start()
+    older.needs.pane('a1', 'qu_1b2c3d4e', 'Which file?')
+    expect(older.row().at).toBe(CLOCK + HOUR)
+    const newest = start()
+    newest.needs.pane('a1', 'qu_5f6a7b8c', 'Which scope?')
+    expect(newest.row().at).toBe(CLOCK)
+  })
+
+  it.each<[string, Opens, Opens, string]>([
+    ['a pane question closed', (needs) => needs.pane('a1', 'q_5a1c0e22', 'Which scope?'), (needs) => needs.paneClosed('a1', 'q_5a1c0e22'), 'q:a1'],
+    ['a pane dialog closed with its agent', (needs) => needs.pane('a1', 'd_7b2e9f01', 'Choose a Claude account', 'dialog'),
+      (needs) => needs.paneClosed('a1'), 'q:a1'],
+    ['a quota stop closed', (needs) => needs.quota('a1', quota()), (needs) => { needs.quotaClosed('a1') }, 'u:a1'],
+    ['a quota stop cleared from a dial', (needs) => needs.quota('a1', quota()),
+      (needs) => { needs.ignore(needs.rows()[0].id, 'pane') }, 'u:a1'],
+  ])('%s leaves the file, and is a row of its own after a restart', (_, open, close, key) => {
+    const { start, keys } = restarts()
+    const first = start()
+    open(first.needs)
+    first.flush()
+    expect(keys()).toEqual([key])
+    close(first.needs)
+    expect(first.needs.rows()).toEqual([])
+    first.flush()
+    expect(keys()).toEqual([])
+    first.stop()
+    const next = start()
+    open(next.needs)
+    expect(ats(next.needs)).toEqual([CLOCK + HOUR])
+  })
+
+  it('the close of an older request, or of an older quota row, leaves the open row in the file', () => {
+    const { start, keys } = restarts()
+    const first = start()
+    first.needs.pane('a1', 'q_5a1c0e22', 'Which scope?')
+    first.needs.quota('a2', quota())
+    first.flush()
+    first.needs.paneClosed('a1', 'q_0d4f8b37')
+    first.needs.quotaClosed('a2', 'u00000000')
+    first.stop()
+    expect(keys()).toEqual(['q:a1', 'u:a2'])
+  })
+
+  it('the file holds none of what the rows say, nor a request\'s id, and no wait or stopped turn', () => {
+    const { start, text, keys } = restarts()
+    const first = start()
+    first.needs.waits(asks(['a1', 'Run the staging tests on the VPN?']), true, false, LOUD)
+    first.needs.pane('a2', 'q_5a1c0e22', 'Which scope of the billing service?')
+    first.needs.pane('a3', 'd_7b2e9f01', 'Choose a Claude account', 'dialog')
+    first.needs.quota('a4', quota())
+    first.needs.stopped('shell-1', stop())
+    first.flush()
+    expect(keys()).toEqual(['q:a2', 'q:a3', 'u:a4'])
+    for (const said of ['VPN', 'staging', 'billing', 'q_5a1c0e22', '5a1c0e22', 'd_7b2e9f01', 'Claude account', 'Usage limit', 'Stopped']) {
+      expect(text()).not.toContain(said)
+    }
+  })
+})
+
 // A card whose session is gone is left out of the rows alone: not closed, as its agent may be listed again (#4829).
 describe('a card whose agent is not listed', () => {
   it('leaves the rows, and comes back as it was', () => {
@@ -1327,6 +1487,23 @@ describe("a dial's frame", () => {
     'says a row of %d ms is %d s old', (ms, age) => {
       expect(dial().items([row()], ms)?.[0].ageS).toBe(age)
     })
+
+  // A dial that says needsAge draws an age past a day (#5735): it is told the real one, up to 99 days.
+  const DAY_MS = 86_400_000
+  it.each([[25, 2_160_000], [50, 4_320_000], [99, 8_553_600], [100, 8_553_600], [400, 8_553_600]])(
+    'says a row of %d days is %d s old to a dial that says needsAge', (days, age) => {
+      expect(dial(0, false, true).items([row()], days * DAY_MS)?.[0].ageS).toBe(age)
+    })
+
+  it.each([25, 50, 100])('says a row of %d days is a day old to a dial that does not say needsAge', (days) => {
+    expect(dial().items([row()], days * DAY_MS)?.[0].ageS).toBe(86_400)
+  })
+
+  it('says the same ages to a dial that says needsAge under a day', () => {
+    for (const ms of [-5_000, 999, 1_000, 86_400_000]) {
+      expect(dial(0, false, true).items([row()], ms)?.[0].ageS).toBe(dial().items([row()], ms)?.[0].ageS)
+    }
+  })
 
   it('is not sent again when nothing but the ages and the ring changed', () => {
     const { frame } = dial()
@@ -1660,31 +1837,33 @@ describe('the eight a frame holds', () => {
 })
 
 describe("a frame's bytes", () => {
-  /** Eight rows with every field as wide as it can be, in a frame. */
-  const widest = (over: Partial<NeedRow> = {}) => dial().frame(Array.from({ length: 8 }, (_, n) => row({
+  /** Eight rows with every field as wide as it can be, in a frame; [ages], to a dial that says needsAge (#5735), whose
+   *  ages are as wide as they can be too. */
+  const widest = (over: Partial<NeedRow> = {}, ages = false) => dial(0, false, ages).frame(Array.from({ length: 8 }, (_, n) => row({
     id: `${n}${'"'.repeat(14)}`, agentId: '"'.repeat(47), engine: '"'.repeat(11), text: '"'.repeat(239), where: '"'.repeat(23), act: 'vc', at: 0,
     newAt: 999_999_999_999, ...over,
   })), 60_000, false, () => ({ name: '"'.repeat(39), machine: '"'.repeat(39) }))
 
-  it('are within the cap with every field as wide as it can be, so no row is left out', () => {
-    const frame = widest()
-    expect(frame?.items).toHaveLength(8)
-    expect(frame?.items).toMatchObject(Array(8).fill({
-      ageS: 86_400, text: '"'.repeat(239), ring: true, take: true,
-    }))
-    for (const item of frame!.items) expect(item).not.toHaveProperty('once')
-    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
-  })
+  it.each([[false, 86_400], [true, 8_553_600]])(
+    'are within the cap with every field as wide as it can be, so no row is left out (needsAge %s)', (ages, ageS) => {
+      const frame = widest({}, ages)
+      expect(frame?.items).toHaveLength(8)
+      expect(frame?.items).toMatchObject(Array(8).fill({
+        ageS, text: '"'.repeat(239), ring: true, take: true,
+      }))
+      for (const item of frame!.items) expect(item).not.toHaveProperty('once')
+      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(7_936)
+    })
 
   // A menu row's text is the daemon's own line, so its choices, the daemon's own words too, fit in what its text leaves
   // (#5326): eight menu rows with every other field at its widest stay within the cap.
-  it('are within the cap with eight usage-limit menus', () => {
+  it.each([false, true])('are within the cap with eight usage-limit menus (needsAge %s)', (ages) => {
     const opts = [{ key: 'stop', label: 'Stop and wait' }, { key: 'wait', label: 'Wait, then continue at Dec 17 12:50 PM' },
       { key: 'upgrade', label: 'Upgrade' }] as const
-    const frame = widest({ act: 'm', text: 'Not sent: the menu closed on your computer.', opts: [...opts] })
+    const frame = widest({ act: 'm', text: 'Not sent: the menu closed on your computer.', opts: [...opts] }, ages)
     expect(frame?.items).toHaveLength(8)
     expect(frame?.items).toMatchObject(Array(8).fill({ act: 'm', opts }))
-    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(Buffer.byteLength(JSON.stringify(widest())))
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThanOrEqual(Buffer.byteLength(JSON.stringify(widest({}, ages))))
   })
 
   // The whole text stays in the daemon: a dial asks for it by needs.text (PM, 2026-12-02).

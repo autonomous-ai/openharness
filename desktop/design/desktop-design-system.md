@@ -624,6 +624,37 @@ dialog's lines, each computer named by its name (the phone is none of them),
 and the same three actions: Close all (danger), Only <name>, Cancel. A long
 name in Only is cut with an ellipsis, so its row stays one line.
 
+**Voice captions** (`mobile/lib/phone/voice_captions.dart`, #5723): while a
+take runs, its words show in a card just above the mic and its status line,
+14 points in from each side, radius 14, one step up from the terminal's ground
+with a hairline border and a soft shadow. The card is the one exception to the
+terminal look's "no cards". Its top row, in the meta size and faint, has a red
+`●` and the take's clock on the left, and the language code on the right. Below
+it, the words are drawn at the row size: settled words in the text colour, and
+the newest, which may still change, faint with a dotted underline. Before the
+first word it reads `listening…`, then `hearing you…` once a voice is heard. It
+holds three lines, with a fourth fading up into its top edge. Then the right of
+the top row reads `<n> words · tap for all`, and a tap opens the whole take. A
+send that lands lifts the card away beside the mic's tick.
+The card stands on the status line in one column, so a line that wraps lifts
+the card rather than running into it. While a take records, silence says nothing,
+however long: the person may be thinking. The line says
+`hearing you · no words yet` only when the person is clearly speaking (judged
+against the take's own noise and speaking level) for 3 s with no new word,
+then `no words yet · audio is kept` at 6 s. It says
+`no sound from the mic · check its input` only for a mic dead from the take's
+start (3 s of digital silence), and `live words paused · still recording` in red
+when the live words stop. Before a voice is heard the card reads `listening…`. A second try puts `trying again · <m:ss> · audio is kept` in
+yellow under the words. A take that could not be sent stays on the card, kept:
+its top row reads `take <m:ss>` and `heard so far`, and its foot holds capsule
+buttons, `Delete`, `Copy` when words were heard, and the green `Retry`. Its
+line says why: `couldn't transcribe · audio kept` in red, then
+`offline · the whole take is kept`, `take interrupted · audio is kept` and the
+limits' lines in yellow. A take called off leaves only a green `Undo` over the
+faint `cancelled` for 5 s. Undone, it reads `kept · not sent` with `Delete` and
+`Send`. On the new-agent page the card and its line stand above the task field,
+and in Chat above the composer.
+
 **Another account's harness** (`mobile/lib/phone/terminal_page.dart`, #5592)
 offers what the Desktop's shared pane offers its grant, with its words, and
 nothing else. Under the title, the shared bar's line: `<engine> · <owner>`;
