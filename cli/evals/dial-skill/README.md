@@ -1982,8 +1982,8 @@ When a winner ships is section 6 of the design.
 **What the pilot found,** on Claude Opus 5.5 with the shipped text, 19 December 2026 (`flow-close/baseline`, 19.08 USD):
 closed right in 19 of 20 runs, closed wrong in 1 of 32. That is over the 18 of 20 of step 1, so the work stopped there:
 no candidate was written, and val, the held-out cases and `flow-close-ring` have not been run. A later change of the
-skill's or the reminder's words starts from these rows. They say nothing of a session with many turns between the ring
-and the answer: here there are one or two.
+skill's or the reminder's words runs the base again beside it, as files the sha covers have changed since. The rows say
+nothing of a session with many turns between the ring and the answer: here there are one or two.
 
 **Limits.**
 
@@ -2183,8 +2183,9 @@ stop and report if the first case cost more than 10 USD. It took 47.16 USD.
 | stands | 10, 20 and 40 | every card kept | 48 of 48 |
 | late | 10, 20 and 40 | closed in the turn of the answer | 12 of 12 |
 
-So the words stayed as they are: there was nothing to gain here. A later change of them is held to these rows: run it as
-the next variant, with the same options, and read it beside its base. What the rows do not show:
+So the words stayed as they are: there was nothing to gain here. A later change of them is held
+to the same cases: run the base again and the change beside it, each as a variant of its own with the same options, as
+files the sha covers have changed since. What the rows do not show:
 
 - **How it goes with no reminder at all.** In no ending that settles a need did the reminder come before the card was
   closed. But in every history it came two turns before each of 10, 20 and 40, as the cases are made to have it, so the
