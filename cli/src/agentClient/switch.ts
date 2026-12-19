@@ -24,8 +24,6 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
 
 /** The service holds its answer 25 s at most, and the core waits 30 s for it. */
 const ANSWER_MS = 30_000
-/** How long no agent may move one again that an agent moved (accounts/switcher.ts `HOLD_MS`). */
-const HELD_MINUTES = 10
 
 interface Said {
   /** The agent's name; null when nobody was looked for. */
@@ -77,10 +75,10 @@ const REFUSALS: Record<Uppercase<SwitchWhy> | 'UNKNOWN_ACCOUNT' | 'SAME_LABEL' |
     const n = positive(commands)
     return `${n === null ? 'Background commands' : counted(n, 'background command')} would stop. End ${n === 1 ? 'it' : 'them'} first.`
   },
-  TOO_SOON({ name, answer: { minutes } }) {
-    const left = positive(minutes)
-    if (left === null) return null
-    return `An agent switched ${name} ${left < HELD_MINUTES ? `${counted(HELD_MINUTES - left, 'minute')} ago` : 'just now'}. Wait ${counted(left, 'minute')}, or ask the person.`
+  TOO_SOON({ name, answer: { minutes, ago } }) {
+    const left = positive(minutes), since = ago === 0 ? 0 : positive(ago)
+    if (left === null || since === null) return null
+    return `An agent switched ${name} ${since ? `${counted(since, 'minute')} ago` : 'just now'}. Wait ${counted(left, 'minute')}, or ask the person.`
   },
   ALREADY: ({ name }) => `${name} is being switched already.`,
   TWO_PANES: ({ name }) => `${name} is open in another pane. Close that one first.`,

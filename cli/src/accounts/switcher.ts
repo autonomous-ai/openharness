@@ -58,7 +58,7 @@ export interface SwitchDeps {
 /** How long one picked by name waits for its agent's turn to end. */
 const WAIT_MS = 30 * 60_000
 /** How long no agent may move one again that an agent had moved, so that two of them go no rounds. */
-const HOLD_MS = 10 * 60_000
+export const HOLD_MS = 10 * 60_000
 /** Who goes first. */
 const RANK: Record<SwitchBy, number> = { tap: 0, agent: 1, auto: 2 }
 const MESSAGE = 'Continue where you left off. Use the same models as before, subagents too.'

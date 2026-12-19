@@ -16,7 +16,7 @@ import type { CoreDoor } from './coreDoor.js'
 import { byLabel, labelOf } from './labels.js'
 import { isName } from './shared.js'
 import type { AccountStore, DefaultsDeps } from './store.js'
-import { inTime, type createSwitcher } from './switcher.js'
+import { HOLD_MS, inTime, type createSwitcher } from './switcher.js'
 import type { Account, Identity, SwitchWhy } from './types.js'
 
 export interface AskByLabelDeps extends DefaultsDeps {
@@ -96,7 +96,10 @@ export function createAskByLabel({ store, switcher, door, rows, identity, readNo
     if (from?.id === to.id || key && key === to.key) return { state: 'already', account: labelOf(to) }
     if (!await canMove()) return { error: 'UNSUPPORTED', ...both }
     const until = by === 'agent' ? await switcher.heldUntil(row) : null
-    if (until !== null) return { error: 'TOO_SOON', ...both, minutes: Math.ceil((until - now()) / MINUTE_MS) }
+    if (until !== null) {
+      const left = until - now()
+      return { error: 'TOO_SOON', ...both, minutes: Math.ceil(left / MINUTE_MS), ago: Math.floor((HOLD_MS - left) / MINUTE_MS) }
+    }
     const no = await switcher.check(row, to, false)
     if (no) return refusal(its, no.why, { resetsAt: no.until, commands: no.commands })
     // The queue may be busy with another agent, so it is asked here whether this one waits.
