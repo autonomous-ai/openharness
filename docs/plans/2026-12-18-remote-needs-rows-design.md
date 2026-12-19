@@ -210,7 +210,8 @@ This was surveyed at eafa5a3970 and probed end to end on Linux with a round dial
    - B's outcome is shown as a remote card's is today;
    - a tap toasts `On <computer>`.
 4. **Losses.** B lost for a minute closes its rows, as its cards close today (`REMOTE_LOSS_MS`). B back brings them
-   again by the sync, restored.
+   again by the sync, restored, also when the list never said it came online. The fleet says a question's close once: one
+   with no row here as B is lost, or as A's last dial goes, is forgotten, so it holds back no later card of its agent.
 
 ### Measures and logs
 
