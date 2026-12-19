@@ -1,8 +1,9 @@
 // The devices' process table on macOS (macProcessRows.ts): one `ps` a read, with each process's terminal and whole path.
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { realpathSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { macProcessRows, type MacProcessRowsDeps } from './macProcessRows.js'
-import { readProcessRows } from './processTable.js'
+import { commandOf, readProcessRows } from './processTable.js'
 
 const START = 'Sat Dec 19 10:00:00 2026'
 const APP = '/Users/someone/Library/Application Support/Claude/claude.app/Contents/MacOS/claude'
@@ -129,20 +130,36 @@ describe('the process table the devices read on macOS', () => {
   })
 
   it.runIf(process.platform === 'darwin')('says of this Mac\'s processes what the daemon\'s own two reads say', async () => {
-    const read = macProcessRows()
-    const [mine, daemons] = [(await read())!, (await readProcessRows())!]
-    const own = new Set(execFileSync('ps', ['-xo', 'pid='], { encoding: 'utf8' }).trim().split('\n').map(Number))
-    const theirs = new Map(daemons.map((row) => [row.pid, row]))
-    const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker)
-    expect(both.length).toBeGreaterThan(20)
-    for (const { tty: _tty, other: _other, ...row } of both) {
-      const said = theirs.get(row.pid)!
-      // A title may change between the two reads.
-      if (own.has(row.pid) && row.args === said.args) expect(row).toEqual(said)
-      expect(row.parentPid, String(row.pid)).toBe(said.parentPid)
+    // Its own programs, so what else runs on the Mac cannot change the answer: one as it was started, one that rewrote
+    // its title as its path and its arguments, as a local redis-server does (#5764).
+    const node = realpathSync(process.execPath)
+    const titled = `process.title = ${JSON.stringify(`${node} 127.0.0.1:63834`)}; setTimeout(() => {}, 60_000)`
+    const children = [spawn(node, ['-e', 'setTimeout(() => {}, 60_000)']), spawn(node, ['-e', titled])]
+    try {
+      // Until `ps` shows each child as it will be read: the second with its new title.
+      for (const deadline = Date.now() + 10_000; ;) {
+        const shown = execFileSync('ps', ['-o', 'pid=,args=', '-p', children.map((child) => child.pid).join(',')], { encoding: 'utf8' })
+        if (shown.trim().split('\n').length === 2 && shown.includes(' 127.0.0.1:63834')) break
+        if (Date.now() > deadline) throw new Error(`the children never showed as started: ${shown}`)
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      const read = macProcessRows()
+      const [mine, daemons] = [(await read())!, (await readProcessRows())!]
+      const theirs = new Map(daemons.map((row) => [row.pid, row]))
+      for (const child of children) {
+        const { tty: _tty, other: _other, ...row } = mine.find((one) => one.pid === child.pid)!
+        // The daemon's reader gives a rewritten title whole as the program's path, where the devices' read gives the path.
+        const { commandPath: _path, ...said } = theirs.get(child.pid!)!
+        expect({ ...row, commandPath: undefined }).toEqual({ ...said, commandPath: undefined })
+        expect(commandOf(row), row.args).toBe(node)
+      }
+      const both = mine.filter((row) => theirs.get(row.pid)?.startMarker === row.startMarker)
+      for (const row of both) expect(row.parentPid, String(row.pid)).toBe(theirs.get(row.pid)!.parentPid)
+      const ttys = new Map(execFileSync('ps', ['-axo', 'pid=,tty='], { encoding: 'utf8' }).trim().split('\n')
+        .map((line): [number, string] => [Number(line.trim().split(/\s+/)[0]), line.trim().split(/\s+/)[1]]))
+      for (const row of both) if (ttys.has(row.pid)) expect(row.tty ?? '??', String(row.pid)).toBe(ttys.get(row.pid))
+    } finally {
+      for (const child of children) child.kill()
     }
-    const ttys = new Map(execFileSync('ps', ['-axo', 'pid=,tty='], { encoding: 'utf8' }).trim().split('\n')
-      .map((line): [number, string] => [Number(line.trim().split(/\s+/)[0]), line.trim().split(/\s+/)[1]]))
-    for (const row of both) if (ttys.has(row.pid)) expect(row.tty ?? '??', String(row.pid)).toBe(ttys.get(row.pid))
   })
 })
