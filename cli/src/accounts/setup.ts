@@ -122,7 +122,7 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     else leave(errorKind(error))
   }
 
-  const found = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
+  const { found, unseen } = await filesOf({ part, source, real, home, logins: [real, realHome], most, leave, failed })
   const files: ToCopy[] = found.flatMap((file) => {
     const was = record.files.get(file.path)
     return sameLook(was, file) ? [] : [{ ...file, cut: was?.begun === true }]
@@ -139,9 +139,11 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
     } catch (error) { failed(error) }
   }
   const here = new Set(found.map(({ path }) => path))
-  const gone = [...record.files].filter(([path, was]) => was.begun && !here.has(path))
+  /** Whether System default has [path] no more. What didn't answer may still be there. */
+  const isGone = (path: string): boolean => !here.has(path) && !unseen.some((each) => path === each || path.startsWith(`${each}/`))
+  const cutShort = [...record.files].filter(([path, was]) => was.begun && !here.has(path))
 
-  if (files.length || merges.length || gone.length) {
+  if (files.length || merges.length || cutShort.length) {
     // A folder Harness filled that isn't there any more was the account's to delete, so what is new in it stays behind too.
     const filled = new Set([...record.files].flatMap(([path, { hash }]) => hash === undefined ? [] : [posix.dirname(path)]))
     const folders = new Map([['.', Promise.resolve(true)]])
@@ -203,6 +205,15 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       }
       await forgetCopied(path)
     }
+    /** The folder a call cut short left aside is back when nothing is in its place. Once the link is there, or an agent made
+     *  one anew, it goes, unless something in it is the account's. */
+    async function bringBack(path: string): Promise<void> {
+      const to = join(home, path), aside = asideOf(to)
+      if (!await thereOrNot(lstat(aside))) return
+      const there = await thereOrNot(lstat(to))
+      if (!there) await rename(aside, to)
+      else if (there.isSymbolicLink() || await isAsWritten(path, aside)) await forgetCopied(path)
+    }
     async function forgetCopied(path: string): Promise<void> {
       for (const copied of below(path).keys()) record.files.delete(copied)
       await rm(asideOf(join(home, path)), { recursive: true, force: true })
@@ -213,10 +224,9 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       const to = join(home, path)
       let hash = was ?? OWN
       if (await isOpen(posix.dirname(path))) {
-        if (cut) await removePart(to)
-        if (cut && link && await thereOrNot(lstat(asideOf(to)))) {
-          if (await thereOrNot(lstat(to))) await forgetCopied(path)
-          else await rename(asideOf(to), to)
+        if (cut) {
+          await removePart(to)
+          await bringBack(path)
         }
         const there = await hashThere(to)
         if (link && there === null) {
@@ -282,9 +292,11 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
       record.merged.set(file.name, { ...look, begun: true, withKey: 0, hashes: record.merged.get(file.name)?.hashes ?? new Map() })
     }
     // Every plugin's update is a new folder. What is in System default no more is forgotten once it outweighs what is.
-    if (record.files.size > 2 * most.files) for (const path of record.files.keys()) if (!here.has(path)) record.files.delete(path)
+    if (record.files.size > 2 * most.files) for (const path of record.files.keys()) if (isGone(path)) record.files.delete(path)
     await saveRecord(recordFile, record)
-    for (const [path, { hash, size, time }] of gone) {
+    for (const [path, { hash, size, time }] of cutShort) {
+      await bringBack(path).catch(failed)
+      if (!isGone(path)) continue
       await removePart(join(home, path)).catch(failed)
       if (hash === undefined) record.files.delete(path)
       else record.files.set(path, { hash, size, time })
@@ -306,16 +318,16 @@ async function bringSetup(id: string, engine: AccountEngine, home: string, part:
 /**
  * Every file and link of [part]'s in System default, until it is past [most]. A link comes as a link, so it stays up to date
  * and no file behind it is copied: what it leads to can be another tool's folder, its login too. [logins]: the folders that
- * hold one, System default's and the account's.
+ * hold one, System default's and the account's. `unseen`: what could not be looked at, with all that is in it.
  */
 async function filesOf({ part, source, real, home, logins, most, leave, failed }: {
   part: EngineSetup; source: string; real: string; home: string; logins: readonly string[]; most: { files: number; bytes: number }
   leave(why: string): void; failed(error: unknown): void
-}): Promise<Found[]> {
+}): Promise<{ found: Found[]; unseen: string[] }> {
   const merged = new Set(part.merged.map(({ name }) => name))
   const stays = (path: string): boolean => merged.has(path) || part.stays(path)
   const comes = (path: string): boolean => part.copied.includes(path.split('/')[0]) && !stays(path)
-  const found: Found[] = []
+  const found: Found[] = [], unseen: string[] = []
   let [folders, bytes] = [0, 0]
 
   /** Whether a link to [target] leads to a login: to what System default's folder doesn't bring, or to a folder that one of
@@ -362,7 +374,10 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
         for (const name of (await answeredAt(from, () => readdir(from))).sort()) if (!await visit(`${path}/${name}`)) return false
       }
     } catch (error) {
-      if (!NOTHING_THERE.has(codeOf(error))) failed(error)
+      if (!NOTHING_THERE.has(codeOf(error))) {
+        failed(error)
+        unseen.push(path)
+      }
     }
     return true
   }
@@ -372,7 +387,7 @@ async function filesOf({ part, source, real, home, logins, most, leave, failed }
   }
 
   for (const path of part.copied) if (!await visit(path)) break
-  return found
+  return { found, unseen }
 }
 
 function parseRecord(text: string): SetupRecord {
