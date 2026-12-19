@@ -62,9 +62,6 @@ class NotificationInbox extends StatefulWidget {
 
   static const width = 440.0;
 
-  /// The most characters of a need that an entry's tooltip shows.
-  static const tooltipNeed = 400;
-
   @override
   State<NotificationInbox> createState() => _NotificationInboxState();
 }
@@ -183,7 +180,7 @@ class _NotificationInboxState extends State<NotificationInbox> {
     super.dispose();
   }
 
-  double _lineHeight(TextStyle style) {
+  double _lineHeight(TextStyle? style) {
     final painter = TextPainter(
       text: TextSpan(text: 'Ag', style: style),
       textDirection: Directionality.of(context),
@@ -350,14 +347,15 @@ class _NotificationInboxState extends State<NotificationInbox> {
     ),
   );
 
-  /// What [row]'s tooltip says: its line, with a very long need cut before where it is.
-  String _tooltip(InboxNotification row) {
-    final need = row.need;
-    final shown = need?.characters.take(NotificationInbox.tooltipNeed).string;
-    return [
-      row.title,
-      shown == need ? row.line : '$shown… · ${row.detail}',
-    ].join('\n');
+  /// How many whole lines an entry's tooltip has room for in a third of the
+  /// window's height, where it fits above or below its entry.
+  int get _tooltipLines {
+    final theme = TooltipTheme.of(context);
+    final height =
+        MediaQuery.sizeOf(context).height / 3 -
+        (theme.padding?.vertical ?? 0) -
+        2; // Its rim.
+    return math.max(2, height ~/ _lineHeight(theme.textStyle));
   }
 
   Widget _notificationRow(InboxNotification row) {
@@ -418,13 +416,17 @@ class _NotificationInboxState extends State<NotificationInbox> {
                 children: [
                   Expanded(
                     child: Tooltip(
-                      message: _tooltip(row),
-                      // As wide as the list, and low enough to fit above or
-                      // below its entry.
-                      constraints: BoxConstraints(
-                        maxWidth: NotificationInbox.width,
-                        maxHeight: MediaQuery.sizeOf(context).height / 3,
+                      // Where it is comes before a need, which can be long.
+                      richMessage: WidgetSpan(
+                        child: Text(
+                          [row.title, row.detail, ?row.need].join('\n'),
+                          maxLines: _tooltipLines,
+                          overflow: TextOverflow.ellipsis,
+                          // The tooltip scales what a span holds.
+                          textScaler: TextScaler.noScaling,
+                        ),
                       ),
+                      ignorePointer: true,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.start,

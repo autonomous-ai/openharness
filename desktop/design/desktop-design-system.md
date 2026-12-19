@@ -716,9 +716,11 @@ harness  main`; the line of a dialog only the person answers, `Trust this
 folder? · Mac Studio`, or `Needs you` from a CLI that sends none; or its
 account's limit, `Personal hit its limit · Mac Studio` or `Every account hit its
 limit · Mac Studio`. A question of the agent's own goes before
-the limit until it is read or answered (#5745). The line is cut at its end;
-VoiceOver has all of it, and so has the tooltip, up to 400 characters of the need
-and a third of the window's height. A click opens the pane, where it is
+the limit until it is read or answered (#5745). Its words redraw nothing: control
+characters and the marks that turn a line's direction are left out. The line is
+cut at its end; VoiceOver reads up to 2,000 characters of a question. The tooltip
+says where the agent is before the need, in whole lines with `…` at the end, as
+many as fit a third of the window's height. A click opens the pane, where it is
 answered; the entry has no buttons. The system's banners and the in-app alert
 keep their fixed words. The inbox opens from View → Notifications… on every
 system, in the Mac's menu bar and in the in-window menu on Windows and Linux
