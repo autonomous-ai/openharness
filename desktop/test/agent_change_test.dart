@@ -1613,7 +1613,62 @@ void main() {
   );
 
   group('accounts', () {
-    test('the picker lists one row per account with % left', () async {
+    test(
+      'an agent has one row of its own engine, and one per account of another',
+      () async {
+        for (final (engine, own, others) in [
+          (
+            'claude',
+            'Claude Code',
+            ['Codex · Default', 'Codex · A', 'Codex · B'],
+          ),
+          ('codex', 'Codex', ['Claude · Default', 'Claude · Work']),
+        ]) {
+          final connection = ProfileConnection();
+          final app = fixture(connection, sourceEngine: engine);
+          app.stateOf('m')!.localOnly = true;
+          addTearDown(app.dispose);
+          final search = SwarmSearchController(app, []);
+          addTearDown(search.dispose);
+          search.setQuery('&');
+          search.setAgentSelection('m', 'a0');
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          final titles = [for (final r in search.rows) r.title];
+          expect(titles.where((title) => title.startsWith(own)), [own]);
+          expect(titles, containsAll(others));
+          final current = search.rows.firstWhere((r) => r.title == own);
+          expect(current.current, isTrue);
+          expect(current.detail, 'Current agent');
+          expect(search.rows.where((r) => r.current), hasLength(1));
+          // What its own accounts have used is the model chip's to say.
+          expect([
+            for (final read in connection.usageReads)
+              (read['profile'] as Map)['engine'],
+          ], isNot(contains(engine)));
+          expect(search.rows.last.addsClaudeAccount, isTrue);
+        }
+      },
+    );
+
+    test('a row says what its account has used', () async {
+      final connection = ProfileConnection();
+      final app = fixture(connection, sourceEngine: 'codex');
+      app.stateOf('m')!.localOnly = true;
+      addTearDown(app.dispose);
+      final search = SwarmSearchController(app, []);
+      addTearDown(search.dispose);
+      search.setQuery('&');
+      search.setAgentSelection('m', 'a0');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final work = search.rows.firstWhere((r) => r.title == 'Claude · Work');
+      expect(work.detail, '88% used');
+      expect(work.agentProfile, '/home/me/.claude-work');
+      expect([
+        for (final r in connection.usageReads) (r['profile'] as Map)['id'],
+      ], contains('5629f1d572da7cc4'));
+    });
+
+    test('a row whose usage was not read says no figure', () async {
       final connection = ProfileConnection();
       final app = fixture(connection, sourceEngine: 'claude');
       app.stateOf('m')!.localOnly = true;
@@ -1623,37 +1678,14 @@ void main() {
       search.setQuery('&');
       search.setAgentSelection('m', 'a0');
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      final titles = [for (final r in search.rows) r.title];
-      expect(
-        titles,
-        containsAll([
-          'Claude · Default',
-          'Claude · Work',
-          'Codex · A',
-          'Codex · B',
-        ]),
-      );
-      expect(titles, isNot(contains('Claude Code')));
-      final work = search.rows.firstWhere((r) => r.title == 'Claude · Work');
-      expect(work.detail, '12% left');
-      expect(work.agentProfile, '/home/me/.claude-work');
-      expect(
-        search.rows.firstWhere((r) => r.title == 'Claude · Default').current,
-        isTrue,
-      );
       expect(
         search.rows.firstWhere((r) => r.title == 'Codex · A').detail,
-        '60% left',
+        '40% used',
       );
-      // A reading that failed leaves the row without a percent.
       expect(
         search.rows.firstWhere((r) => r.title == 'Codex · B').detail,
         isNot(contains('%')),
       );
-      expect(search.rows.last.addsClaudeAccount, isTrue);
-      expect([
-        for (final r in connection.usageReads) (r['profile'] as Map)['id'],
-      ], contains('5629f1d572da7cc4'));
     });
 
     test('a same-engine change to another account closes and creates with claudeHome', () async {
@@ -1697,19 +1729,28 @@ void main() {
       );
     });
 
-    test('picking the current engine and account does nothing', () async {
-      final connection = ProfileConnection();
-      final app = fixture(connection, sourceEngine: 'claude');
-      app.stateOf('m')!.localOnly = true;
-      addTearDown(app.dispose);
-      await app.addAgentToSwarm('m', 'a0');
-      expect(
-        await app.changeAgent('m', 'a0', 'claude', profile: 'default'),
-        isNull,
-      );
-      expect(connection.events, isEmpty);
-      expect(connection.creations, isEmpty);
-    });
+    test(
+      'a change to the engine it runs does nothing, whichever account',
+      () async {
+        for (final profile in [null, 'default', '/home/me/.claude-work']) {
+          final connection = ProfileConnection();
+          final app = fixture(connection, sourceEngine: 'claude');
+          app.stateOf('m')!.localOnly = true;
+          addTearDown(app.dispose);
+          await app.addAgentToSwarm('m', 'a0');
+          expect(
+            app.changeAgentStops('m', 'a0', 'claude', profile: profile),
+            isFalse,
+          );
+          expect(
+            await app.changeAgent('m', 'a0', 'claude', profile: profile),
+            isNull,
+          );
+          expect(connection.events, isEmpty);
+          expect(connection.creations, isEmpty);
+        }
+      },
+    );
 
     test('the default row (default: true) is keyed default, never by the home folder', () async {
       final connection = ProfileConnection();
@@ -1879,7 +1920,7 @@ void main() {
           'label': 'C$i',
         });
       }
-      final app = fixture(connection, sourceEngine: 'claude');
+      final app = fixture(connection, sourceEngine: 'codex');
       app.stateOf('m')!.localOnly = true;
       addTearDown(app.dispose);
       await pick(app);
