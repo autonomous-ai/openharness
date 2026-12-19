@@ -106,6 +106,8 @@ interface Job {
   seen: number
   /** It waits for the next one, and holds no place in the queue. */
   parked?: boolean
+  /** It waited once: a look that can't tell doesn't end it then. */
+  waited?: boolean
   /** Something of its agent changed since it was last looked at: it is to be looked at again. */
   stirred?: boolean
   /** Back to the account the agent came from, as its lab refused the conversation here: that one's limit doesn't count. */
@@ -249,7 +251,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (came !== PARKED) return end(job, came)
     // A turn of its agent ended as it was looked at, or it came to rest, or was found.
     if (job.turns !== job.seen || job.stirred) return enqueue(job)
-    job.parked = true
+    job.parked = job.waited = true
     show(job.record, shown(job, 'waiting'))
     arm()
   }
@@ -621,6 +623,7 @@ export function createSwitcher(deps: SwitchDeps): {
     if (state !== 'idle') {
       // It can't be read, or it is no longer the agent of that row.
       await here(job)
+      if (named && job.waited) return park(job)
       throw refused(job, 'busy')
     }
     if (look?.commands && !mayEnd) throw refused(job, 'commands', { commands: look.commands })
@@ -682,7 +685,7 @@ export function createSwitcher(deps: SwitchDeps): {
   /** The next account, asked afresh before it is taken, and the one after it when that shows it spent or signed out. `spent`:
    *  the limits those readings show. */
   async function choose(engine: AccountEngine, from: Whose): Promise<{ next: ReturnType<typeof nextAccount>; spent: Cooldown[] }> {
-    const candidates = await Promise.all(store.list(engine).map(async (account): Promise<Candidate> => {
+    const candidates = await Promise.all(store.list(engine).filter(({ id }) => !deps.leaving(id)).map(async (account): Promise<Candidate> => {
       const identity = await who(account)
       return { account, identity, windows: identity.state === 'in' ? await deps.reading(engine, identity.key) : null }
     }))
@@ -701,7 +704,7 @@ export function createSwitcher(deps: SwitchDeps): {
   async function fits(id: string, from: Whose, engine: AccountEngine, back: boolean):
     Promise<{ no: { why: SwitchWhy; until?: number } | null; spent: Cooldown[] }> {
     const to = store.list(engine).find((account) => account.id === id)
-    if (!to) return { no: { why: 'signed_out' }, spent: [] }
+    if (!to || deps.leaving(id)) return { no: { why: 'signed_out' }, spent: [] }
     const it = await afresh(to), { identity } = it, spent = limitsOf(it)
     if (identity.state !== 'in') return { no: { why: identity.state === 'out' || identity.state === 'missing' ? 'signed_out' : 'busy' }, spent }
     if (identity.key === from.key) return { no: { why: 'busy' }, spent }
