@@ -25,7 +25,8 @@ describe('launch preparation authority', () => {
     { runtimes: [{ backend: 'tmux', paneId: '%8' }] }, { codexHome: '/profile' },
     { dsh: 'fixture/other' }, { dshRuntime: 'other' }, { agent: 'other' },
     { gridLaunch: { model: 'replacement' } }, { scmLaunch: { kind: 'fixture' } },
-    { subscriptionModel: 'replacement' }, { permissionMode: 'auto' }, { bypassPermission: true },
+    { subscriptionModel: 'replacement' }, { bypassPermission: true },
+    { permissionMode: 'auto', processIdentity: { pid: 43, startMarker: 'old' } },
     { active: false }, { launch: { state: 'held', service: 'store' } }, { externalResume: { token: 'other' } },
   ])('revokes after changed launch facts: %j', change => {
     const row = agent()
@@ -44,6 +45,24 @@ describe('launch preparation authority', () => {
     if (after) row.launch = { ...after }; else delete row.launch
     expect(current()).toBe(true)
   })
+
+  // Discovery reads the mode off the running process a moment after it starts (core/agents/discovery.ts): a restart being
+  // prepared just then was refused as AGENT_CHANGED, though nothing about the agent had changed (#5716).
+  it.each([{ permissionMode: 'auto' }, { permissionMode: 'auto', bypassPermission: true }])(
+    'keeps its target when the same process has its mode learned: %j', learned => {
+      const row = agent()
+      const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+      Object.assign(row, learned)
+      expect(current()).toBe(true)
+    })
+
+  it.each([{ permissionMode: 'plan' }, { permissionMode: undefined }, { bypassPermission: undefined }])(
+    'revokes when a mode already recorded changes: %j', change => {
+      const row = Object.assign(agent(), { permissionMode: 'auto', bypassPermission: true })
+      const current = createLaunchAuthority({ byAgent: () => row, revision: () => 1, cancelled: () => false })(row.agentId)
+      Object.assign(row, change)
+      expect(current()).toBe(false)
+    })
 
   it('allows display-only updates and route ordering without losing the original target', () => {
     const row = agent()

@@ -297,8 +297,10 @@ export function createAgentRestarter({
     // Keep this route through publication, and release only this operation's own reservation.
     const releaseRoute = agentReconciler.holdRoute(routeKey, null)
     try {
-      const restartPermission = await downgradedPermission(session,
-        await bypassPermissionFor(session, () => liveBypassPermission(session)), 'restart', built.overrides.native)
+      // The row as it is now: its mode may have been read off its process while the launch was prepared (launchAuthority.ts).
+      const row = registry.byAgent(session.agentId) ?? session
+      const restartPermission = await downgradedPermission(row,
+        await bypassPermissionFor(row, () => liveBypassPermission(session)), 'restart', built.overrides.native)
       if (restartPermission.nativeHold || built.overrides.native?.current() === false) return { ok: false, error: 'NATIVE_LAUNCH_HELD', detail: restartPermission.nativeHold ?? 'Waiting for fresh executable and hook evidence.' }
       const dispatchCurrent = () => current() && built.overrides.native?.current() !== false
       const outcome = await restartAgent(

@@ -864,6 +864,13 @@ describe('restarting an agent', () => {
   })
 
   describe('an engine', () => {
+    it('comes back in the mode read off its process while the restart was being prepared (#5716)', async () => {
+      const learned = agent({ permissionMode: 'bypassPermissions', bypassPermission: true } as Partial<RegisteredSession>)
+      const { deps, restart } = setup(agent(), {}, learned)
+      expect(await restart('a1')).toMatchObject({ ok: true })
+      expect(deps.downgradedPermission).toHaveBeenCalledWith(expect.objectContaining({ permissionMode: 'bypassPermissions' }), expect.anything(), 'restart', undefined)
+    })
+
     it('comes back in the same pane with its launch, its permission and its conversation', async () => {
       const run = setup()
       expect(await run.restart('a1')).toEqual({ ok: true, session: expect.objectContaining({ agentId: 'a1', launch: { state: 'ready' }, processIdentity: newProcess }), resumed: true })
