@@ -917,7 +917,6 @@ describe('the copy and the restart', () => {
 
   it.each<[string, () => void]>([
     ['in another conversation', () => {}],
-    ['before Claude Code\'s account screen', () => { instead[0] = async (_, as) => { const ran = await as(); does({ state: 'asks', dialog: 'account', commands: 0 }); return ran } }],
   ])('%s, and still on its way back: its record stays until that is known', async (_, happens) => {
     await start('b')
     agent()
@@ -938,10 +937,6 @@ describe('the copy and the restart', () => {
 
   it.each<[string, () => void, string]>([
     ['as it came back', () => {}, 'restarting'],
-    ['at the message', () => {
-      instead[0] = (_, as) => as()
-      saying = [async () => { does({ state: 'asks', dialog: 'account', commands: 0 }); return 'taken' }]
-    }, 'saying'],
   ])('sent back %s by a core that goes away then is not said to be anywhere: its record stays', async (_, happens, step) => {
     await start('b')
     agent()
@@ -1034,47 +1029,29 @@ describe('the message', () => {
     expect(did.calls.at(-1)).toBe('say')
   })
 
-  it('Claude Code\'s account screen right after the restart: back to the old account, and none is sent', async () => {
-    await start('b')
-    const before = agent()
-    instead = [then(() => { does(SCREEN) }), async ({ row }, as) => { does(IDLE); expect(row.transcriptPath).toContain(folder('b')); return as() }]
-    expect(await switched()).toBe('server_refused')
-    expect(said).toEqual([])
-    expect(rowOf()).toMatchObject({ transcriptPath: before.transcriptPath, sessionId: before.sessionId })
-    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: STOP, from: id('default'), to: id('b') })
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
-    expect(ends).toEqual([['claude', 'tap', 'server_refused']])
-  })
-
-  it('Claude Code\'s account screen at the message: back to the old account with all that was said, and none is sent again', async () => {
-    await start('b')
-    const before = agent()
-    saying = [async () => { does(SCREEN); return 'taken' }]
-    instead = [(_, as) => as(), async (_, as) => { does(IDLE); return as() }]
-    expect(await switched()).toBe('server_refused')
-    expect(said).toHaveLength(1)
-    expect(rowOf().transcriptPath).toBe(before.transcriptPath)
-    expect(readFileSync(before.transcriptPath!, 'utf8')).toContain(MESSAGE)
-    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'lab_refused' })
-  })
-
-  it('an account screen the core won\'t restart behind: one try, the same words on the row, and nothing more sent', async () => {
+  // The core restarts no agent that stands at a question, and nothing answers this one but the person.
+  it('Claude Code\'s account screen right after the restart: the row says that it is there, and none is sent', async () => {
     await start('b')
     agent()
     instead = [then(() => { does(SCREEN) })]
     expect(await switched()).toBe('server_refused')
-    expect([restarts.length, said]).toEqual([2, []])
+    expect([restarts.length, said]).toEqual([1, []])
+    expect(rowOf().transcriptPath).toContain(folder('b'))
+    expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: STOP, from: id('default'), to: id('b') })
+    // The stop that came along in the copy is not the new account's.
+    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([true, 0, []])
+    expect(ends).toEqual([['claude', 'tap', 'server_refused']])
+  })
+
+  it('Claude Code\'s account screen at the message: the same, and none is sent again', async () => {
+    await start('b')
+    agent()
+    saying = [async () => { does(SCREEN); return 'taken' }]
+    expect(await switched()).toBe('server_refused')
+    expect([restarts.length, said.length]).toEqual([1, 1])
     expect(rowOf().transcriptPath).toContain(folder('b'))
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'lab_refused' })
     expect(store.switches(now)).toEqual([])
-  })
-
-  it('an account screen, and then no engine: the agent is stopped', async () => {
-    await start('b')
-    agent()
-    instead = [then(() => { does(SCREEN) }), async () => { agents.delete('agent-1'); return { ran: 'none' } }]
-    expect(await switched()).toBe('went_back')
-    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'stopped' })
   })
 })
 
@@ -1639,6 +1616,44 @@ describe('an agent at work that was picked an account for', () => {
     expect(restarts).toHaveLength(1)
   })
 
+  it('that was cancelled stays so when the core is back before its record is gone', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    does(WORKING)
+    take(pick())
+    await waits()
+    expect(switcher.cancel('agent-1')).toBe(true)
+    const back = switcher.resume([rowOf()])
+    switcher.back(rowOf())
+    await back
+    await until(() => store.switches(now).length === 0)
+    does(IDLE)
+    switcher.turnEnded(rowOf(), false)
+    expect([switcher.state('agent-1'), ends]).toEqual([null, []])
+    untouched()
+  })
+
+  // The core has every agent as stopped until it found it again, and tells that each runs as it does.
+  it('waits on while the core starts again, and goes on once its agent runs', async () => {
+    await start('b')
+    agent('agent-1', { lines: '' })
+    const { row } = agents.get('agent-1')!
+    does(WORKING)
+    const { ended } = take(pick())
+    await waits()
+    agents.get('agent-1')!.row = { ...row, active: false }
+    does(IDLE)
+    switcher.gone('agent-1')
+    await switcher.resume([rowOf()])
+    switcher.turnEnded(rowOf(), false)
+    await until(() => switcher.state('agent-1')?.show === 'waiting' && vi.getTimerCount() === 1)
+    untouched()
+    agents.get('agent-1')!.row = row
+    switcher.back(row)
+    expect(await ended).toBe('done')
+    expect(restarts).toHaveLength(1)
+  })
+
   it('that is at work again once its turn ended waits for that turn too, and no longer for it', async () => {
     await start('b')
     agent('agent-1', { lines: '' })
@@ -1717,6 +1732,62 @@ describe('an agent at work that was picked an account for', () => {
   })
 })
 
+describe('an account that is gone to', () => {
+  it('and is removed while the conversation is copied there: nothing is closed', async () => {
+    await start('b')
+    agent()
+    const b = id('b'), held = gate()
+    did.copying = held.wait
+    const taken = ask()
+    if ('error' in taken) throw new Error(taken.error)
+    await until(held.begun)
+    expect([switcher.goingTo(b), switcher.goingTo(id('default'))]).toEqual([['agent-1'], []])
+    await store.remove(b)
+    held.go()
+    expect(await taken.ended).toBe('refused')
+    expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'signed_out' })
+    expect(switcher.goingTo(b)).toEqual([])
+    untouched()
+  })
+
+  // Codex's home is kept as it was typed, and the core says the transcript's place in the disk's own letters.
+  it.skipIf(!existsSync(tmpdir().toUpperCase()))('in other letters than the disk\'s is the one it came to', async () => {
+    await codex()
+    rmSync(CODEX_LINKED, { force: true })
+    linkCodexProfile(join(home, 'B'))
+    await open()
+    signedIn.set('B', { state: 'in', key: keyOf('b'), email: null, organization: null, plan: null })
+    instead = [async ({ home: into }, as) => {
+      const ran = await as(), it = agents.get('agent-1')!
+      it.row = { ...it.row, transcriptPath: join(realpathSync.native(into!), relative(into!, it.row.transcriptPath!)) }
+      return ran
+    }]
+    expect(await switched({ stop: codexStop() })).toBe('done')
+    expect(restarts).toHaveLength(1)
+  })
+})
+
+describe('an agent that ended', () => {
+  it('leaves nothing of a switch that is over, nor one that was asked for at a limit', async () => {
+    await start('b')
+    agent()
+    does({ ...IDLE, state: 'draft' })
+    await switched()
+    changed = []
+    switcher.gone('agent-1')
+    expect([switcher.state('agent-1'), changed]).toEqual([null, ['agent-1']])
+    does(WORKING)
+    const taken = ask()
+    if ('error' in taken) throw new Error(taken.error)
+    await until(() => watching === 1)
+    switcher.gone('agent-1')
+    expect([await taken.ended, switcher.state('agent-1')]).toEqual(['refused', null])
+    switcher.gone('agent-1')
+    await until(() => watching === 0)
+    untouched()
+  })
+})
+
 describe('a service that starts again', () => {
   /** A switch was at [step] when the process ended. */
   async function left(step: SwitchRecord['step'], over: Partial<SwitchRecord> = {}): Promise<SwitchRecord> {
@@ -1746,6 +1817,27 @@ describe('a service that starts again', () => {
     writeFileSync(to, readFileSync(row.transcriptPath!))
     agents.get(agentId)!.row = { ...row, claudeHome: folder('b'), transcriptPath: to }
   }
+
+  it.each<SwitchRecord['step']>(['waiting', 'restarting', 'saying'])('as the core does, at %s: the switch is taken up once its agent runs', async (step) => {
+    await start('b')
+    const row = agent(), to = join(folder('b'), 'projects', '-work-app', basename(row.transcriptPath!))
+    mkdirSync(dirname(to), { recursive: true })
+    writeFileSync(to, readFileSync(row.transcriptPath!))
+    const there = step === 'waiting' ? row : { ...row, claudeHome: folder('b'), transcriptPath: to }
+    agents.get('agent-1')!.row = { ...there, active: false }
+    await store.saveSwitch({
+      agentId: 'agent-1', engine: 'claude', stop: STOP, from: id('default'), to: id('b'), by: 'tap', named: true, self: false, mayEnd: false,
+      step, said: false, creationId: 'made-up', inputId: 'program:made-up', at: NOW,
+    })
+    await open()
+    await switcher.resume([rowOf()])
+    expect([switcher.state('agent-1'), store.switches(now).length]).toEqual([null, 1])
+    agents.get('agent-1')!.row = there
+    switcher.back(there)
+    switcher.back(there)
+    await until(() => ends.length === 1)
+    expect([switcher.state('agent-1')?.show, said.length, restarts.length]).toEqual(['moved', 1, step === 'waiting' ? 1 : 0])
+  })
 
   it.each(['waiting', 'copying'] as const)('before the restart (%s) drops the switch, with its half files', async (step) => {
     await start('b')

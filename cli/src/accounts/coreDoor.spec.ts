@@ -343,9 +343,35 @@ describe("Claude Code's limit menu, closed", () => {
   it.each<[Record<string, unknown>, boolean]>([
     [{ ok: true }, true], [{ error: 'STALE_QUESTION', detail: 'x' }, false], [{ error: 'ANSWER_BUSY' }, false], [{}, false],
   ])('answered %j', async (reply, closed) => {
-    const { core, sent } = daemon(() => reply)
+    const { core, sent } = daemon((type) => type === 'question_response' ? reply : type === 'agents_watch' ? { ok: true } : { activity: 'idle' })
     expect(await core.closeLimitMenu(ROW)).toBe(closed)
-    expect(sent).toEqual([{ type: 'question_response', payload: { agentId: AGENT, answers: LIMIT_MENU_STOP } }])
+    expect(sent[0]).toEqual({ type: 'question_response', payload: { agentId: AGENT, answers: LIMIT_MENU_STOP } })
+    expect(sent.slice(1)).toEqual(closed ? [{ type: 'agents_watch', payload: { agentIds: [AGENT] } }, INSPECT] : [])
+  })
+
+  // The core keeps a question until it missed it twice, about 3 s: an agent looked at before then would seem to ask.
+  it('is waited for until the core has let it go', async () => {
+    let activity = 'needs_input'
+    const { core, lines, types } = daemon((type) => type === 'agent_close' ? { activity } : { ok: true })
+    let closed: boolean | undefined
+    void core.closeLimitMenu(ROW).then((answer) => { closed = answer })
+    await tick(500)
+    expect([closed, types().at(-1)]).toEqual([undefined, 'agent_close'])
+    activity = 'idle'
+    lines.at(-1)!.push('commander_question_close')
+    await tick()
+    expect(closed).toBe(true)
+  })
+
+  it.each<[string, (type: string) => Answer]>([
+    ['another question is there', (type) => type === 'agent_close' ? { activity: 'needs_input', dialog: 'permission' } : { ok: true }],
+    ['the core never lets it go', (type) => type === 'agent_close' ? { activity: 'needs_input' } : { ok: true }],
+    ['the agent can\'t be followed', (type) => type === 'question_response' ? { ok: true } : { error: 'INVALID_REQUEST' }],
+  ])('and then %s: whoever looks next says so', async (_, reply) => {
+    const { core } = daemon(reply)
+    const closed = core.closeLimitMenu(ROW)
+    await tick(10_000)
+    expect(await closed).toBe(true)
   })
 
   it('asks nothing of a Codex, which has no such menu', async () => {
@@ -375,7 +401,7 @@ describe("Claude Code's limit menu, closed", () => {
     expect(await createCoreDoor(async () => ({ machineId: 'm1', request, close })).closeLimitMenu(ROW)).toBe(typed !== null)
     expect(applied).toEqual(typed === null ? [] : [typed])
     expect(request.mock.calls[0][1]).toMatchObject({ requestId: '' })
-    expect(close).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(typed === null ? 1 : 2)
   })
 })
 

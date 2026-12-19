@@ -1,8 +1,9 @@
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Look } from '../accounts/coreDoor.js'
+import { stopIn } from '../accounts/stops.js'
 import type { ExchangeDeps } from '../accounts/exchange.js'
 import type { Account, AccountEngine, Heard, Identity, SharedAccount, UsageWindow } from '../accounts/types.js'
 import type { AgentLife, AgentView, Asker, ServiceRequests } from '../core/api.js'
@@ -774,8 +775,8 @@ describe('an agent that stops at its limit', () => {
 
     it('a conversation its lab refuses there, with the agent still there, can go back', async () => {
       const id = await offeredOne()
-      // Claude Code's account screen; and the core doesn't bring it back while that is open.
-      instead = [async () => { moves(join(home, 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }, async () => ({ refused: 'asks' })]
+      // Claude Code's account screen.
+      instead = [async () => { moves(join(home, 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }]
       await pick({ stop: id, action: 'switch' })
       await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'lab_refused', from: idOf('work') }))
       expect(await choices(service)).toEqual([])
@@ -818,14 +819,108 @@ describe('an agent that stops at its limit', () => {
       expect(restarts).toHaveLength(1)
     })
 
-    it('one that waits is over when its agent has ended', async () => {
+    it('one that waits goes on once the agent is there again, as after a start of the core', async () => {
       writeFileSync(path, '')
       doing = { ...IDLE, state: 'working' }
       begin().tell({ kind: 'running', session: agent })
       await pick({ to: idOf('spare') })
       await soon(() => expect(last()?.show).toBe('waiting'))
+      const { active } = agent
+      agent = { ...agent, active: false }
+      doing = IDLE
       service.tell({ kind: 'ended', agentId: 'one' })
-      expect(await pick({ action: 'cancel' })).toEqual({ error: 'NOT_FOUND' })
+      reconnect()
+      await settled()
+      expect(restarts).toEqual([])
+      agent = { ...agent, active }
+      service.tell({ kind: 'running', session: agent })
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('the ends of turns are heard first of those that wait, then of the last ones', async () => {
+      doing = { ...IDLE, state: 'working' }
+      const names = ['two', 'one'], all = names.map((agentId, i) => {
+        const at = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}${i + 1}.jsonl`)
+        writeFileSync(at, '')
+        return row({ agentId, sessionId: `${SESSION.slice(0, -1)}${i + 1}`, transcriptPath: at })
+      })
+      begin({ rows: async () => all, door: door({ look: async ({ agentId }) => agentId === 'two' ? IDLE : doing, settled: async () => doing }) })
+      for (const session of all) service.tell({ kind: 'running', session })
+      for (const agentId of names) await service.ask('accounts_switch', { agentId, to: idOf('spare') })
+      await soon(() => expect(turns.agentIds).toEqual(['one', 'two']))
+      // The other is on its way: it is over before the next case.
+      await soon(() => expect(service.published.filter(([id]) => id === 'two').at(-1)?.[1].accountState.show).not.toBe('moving'))
+    })
+
+    it('one whose agent was closed on the way leaves no choice behind', async () => {
+      const id = await offeredOne()
+      instead = [async () => { service.tell({ kind: 'ended', agentId: 'one' }); agent = { ...agent, active: false }; return { ran: 'none' } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(logged).toContain('[accounts] claude switch · tap · went_back · stopped'))
+      expect(await choices(service)).toEqual([])
+    })
+
+    it('an account that an agent is on its way to is in use', async () => {
+      let go!: () => void
+      const open = new Promise<void>((resolve) => { go = resolve })
+      const id = await offeredOne()
+      instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+      await pick({ stop: id, action: 'switch' })
+      await soon(() => expect(restarts).toHaveLength(1))
+      expect(await service.ask('accounts_remove', { id: idOf('spare') })).toEqual({ error: 'IN_USE', agents: ['one'] })
+      go()
+      await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+    })
+
+    it('one picked by name that was refused goes by its Wait too', async () => {
+      writeFileSync(path, '')
+      let first = true
+      begin({ door: door({ look: async () => { const its = first ? IDLE : { ...IDLE, state: 'draft' as const }; first = false; return its } }) })
+      service.tell({ kind: 'running', session: agent })
+      expect(await pick({ to: idOf('spare') })).toEqual({ state: 'moving' })
+      await soon(() => expect(last()).toMatchObject({ show: 'refused', why: 'draft' }))
+      expect(await pick({ action: 'cancel' })).toEqual({ ok: true })
+      expect(service.published.at(-1)).toEqual(['one', {}])
+    })
+
+    // The copy has the old account's stop as its last turn, at a place that this process never read.
+    it.each<[string, string, object]>([
+      ['it is there: the stop is the old account\'s, and cools no other', 'spare', { show: 'moved' }],
+      ['it is back: the choice is there again', 'work', { show: 'refused', why: 'went_back' }],
+    ])('one that was being restarted as the service ended, and %s', async (_, on, shown) => {
+      const to = join(home, on, 'projects', 'p', `${SESSION}.jsonl`)
+      mkdirSync(dirname(to), { recursive: true })
+      for (const each of [path, to]) writeFileSync(each, refused(at))
+      const stopId = stopIn('claude', 'one', refused(at).split('\n'), null)!.stop!.id
+      agent = row({ claudeHome: join(home, on), transcriptPath: to })
+      writeFileSync(join(root, 'data', 'accounts-state.json'), JSON.stringify({ v: 1, switches: [{
+        agentId: 'one', engine: 'claude', stop: stopId, from: idOf('work'), to: idOf('spare'), by: 'tap', named: false, self: false, mayEnd: false,
+        step: 'restarting', said: on === 'work', creationId: 'c', inputId: 'program:i', at: Date.now(),
+      }] }), { mode: 0o600 })
+      let core!: () => void
+      const connected = new Promise<void>((resolve) => { core = resolve })
+      let look!: () => void
+      const looked = new Promise<void>((resolve) => { look = resolve })
+      const later = join(folder('work/projects/p'), `${SESSION.slice(0, -1)}2.jsonl`)
+      writeFileSync(later, refused(at + 1_000))
+      const two = row({ agentId: 'two', sessionId: `${SESSION.slice(0, -1)}2`, transcriptPath: later })
+      let asked = 0
+      begin({
+        connected,
+        // What the switch asks first, once the service looked at them all: where the agent is, or what it does there.
+        rows: async () => { if (asked++ && on === 'work') await looked; return [agent, two] },
+        door: door({ look: async ({ agentId }) => { if (agentId === 'one' && on === 'spare') await looked; return IDLE } }),
+      })
+      for (const session of [agent, two]) service.tell({ kind: 'running', session })
+      core()
+      // The other agent stopped after it: once that one has its choice, all that this stop sets off is over too, and the switch
+      // doesn't know yet where its agent is.
+      await soon(() => expect(service.published.map(([id, { accountState }]) => [id, accountState.show])).toContainEqual(['two', 'choice']))
+      look()
+      await soon(() => expect(service.published.findLast(([id]) => id === 'one')?.[1].accountState).toMatchObject(shown))
+      const cooled = JSON.parse(readFileSync(join(root, 'data', 'accounts-state.json'), 'utf8')).cooldowns as { key: string }[]
+      expect((cooled ?? []).filter(({ key }) => key === Y)).toEqual([])
+      if (on === 'work') await soon(async () => expect(await choices(service)).toHaveLength(2))
     })
 
     it.each<[string, () => void, Json, Json]>([
@@ -836,6 +931,7 @@ describe('an agent that stops at its limit', () => {
       ['a guest\'s', () => { agent = row({ guest: 'guest@example.invalid' }) }, {}, { error: 'NOT_YOURS' }],
       ['another engine\'s', () => { agent = row({ engine: 'hermes' }) }, {}, { error: 'NO_ACCOUNTS' }],
       ['one on another model than the account\'s', () => { agent = row({ grid: { model: 'qwen' } as never }) }, {}, { error: 'NO_ACCOUNTS' }],
+      ['one on another provider', () => { agent = row({ gateway: 'ori' as never }) }, {}, { error: 'NO_ACCOUNTS' }],
       ['one on an API key', () => { people.work = { state: 'apiKey' } }, {}, { error: 'NO_ACCOUNTS' }],
       ['one with background commands', () => { doing = { ...IDLE, commands: 2 } }, {}, { error: 'REFUSED', why: 'commands', commands: 2 }],
       ['an account that is signed out', () => { people.spare = { state: 'out' } }, {}, { error: 'REFUSED', why: 'signed_out' }],
@@ -915,11 +1011,11 @@ describe('an agent that stops at its limit', () => {
       }] }), { mode: 0o600 })
       let down = true
       begin({ rows: async () => { if (down) throw Object.assign(new Error('x'), { code: 'EMADEUP' }); return [agent] } })
-      service.tell({ kind: 'running', session: agent })
-      await soon(() => expect(logged.filter((line) => line.includes('EMADEUP'))).toHaveLength(1))
+      await soon(() => expect(logged.some((line) => line.includes('EMADEUP'))).toBe(true))
       expect(service.published).toEqual([])
       down = false
       reconnect()
+      service.tell({ kind: 'running', session: agent })
       await soon(() => expect(last()).toMatchObject({ show: 'moved', to: idOf('spare') }))
       expect([restarts, said]).toEqual([[], []])
     })
