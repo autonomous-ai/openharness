@@ -102,6 +102,39 @@ describe('a message typed whose Enter waits (#5716)', () => {
     t.controller.forget('s1')
   })
 
+  it('is stopped before the Stop\'s key goes in, so that no look under way sends it meanwhile', async () => {
+    const order: string[] = []
+    const t = setup({ sendKey: async (_id, key) => { order.push(key); return true } })
+    t.stop.mockImplementation(() => { order.push('stop') })
+    t.controller.submit('s1', 'first')
+    await pass(1_500)
+    t.controller.cancel('s1')
+    await pass(1_000)
+    expect(order.slice(0, 2)).toEqual(['stop', 'C-c'])
+    t.controller.forget('s1')
+  })
+
+  it.each([undefined, 'd1'])('is never held to be sent later when the Stop came while it was typed (%s)', async (deliveryId) => {
+    const t = setup(), receipt = vi.fn()
+    let typed!: () => void
+    const withheld = t.inject.getMockImplementation()!
+    t.inject.mockReset().mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => { typed = resolve })
+      return withheld(...args)
+    }).mockResolvedValue(ok)
+    t.controller.submit('s1', 'first', deliveryId, receipt)
+    await pass(0)
+    t.controller.cancel('s1')
+    await pass(500)
+    t.stop.mockClear()
+    typed()
+    await pass(10_000)
+    expect(t.look).not.toHaveBeenCalled()
+    expect(t.onSubmitted).not.toHaveBeenCalled()
+    expect(t.told()).not.toContain(waits)
+    t.controller.forget('s1')
+  })
+
   it('leaves the pane to the person answering the dialog it waits for, messages queued or not', async () => {
     const t = setup()
     t.controller.submit('s1', 'first', 'd1')

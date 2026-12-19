@@ -95,9 +95,9 @@ export interface InputDeps {
  * delivery from Agent Messages, which waits for a draft too). The pane is read again once the text is in, right before its
  * Enter: a dialog opened in between (a long or multi-line paste waits up to 1.5 s for the engine to take
  * it, mid-turn) keeps the Enter from being pressed, which would answer it, and the text waits in the
- * composer, unsent, kept in [left] until it is finished or let go: nothing is typed behind it meanwhile (#5716). A list of suggestions opened by the message itself is no
- * reason. `submitTerminalAction` is called here and nowhere else in this file, and input.spec.ts keeps
- * it so.
+ * composer, unsent, kept in [left] until it is finished or let go: nothing is typed behind it meanwhile (#5716).
+ * A list of suggestions opened by the message itself is no reason. `submitTerminalAction` is called here and
+ * nowhere else in this file, and input.spec.ts keeps it so.
  */
 export function messageWriter({ readScreen, resolve, terminal: { captureTerminal, validateTerminal, submitTerminalAction }, promptTyped }: Pick<InputDeps, 'resolve' | 'terminal' | 'promptTyped' | 'readScreen'>, left?: LeftInBox) {
   return async (id: string, text: string, hold?: (session: RegisteredSession, screen: ScreenReading | null, capture: string | null) => string | null): Promise<TerminalActionResult> => {

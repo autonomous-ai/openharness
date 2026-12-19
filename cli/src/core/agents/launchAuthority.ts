@@ -10,7 +10,7 @@ const modeOf = (row: RegisteredSession) => [row.permissionMode, row.bypassPermis
  * moment was refused (#5716). Its yes/no comes from the same line, so it may turn on with it; any other change counts.
  */
 function comparedMode(row: RegisteredSession, before: RegisteredSession | undefined): ReturnType<typeof modeOf> {
-  const learned = !!before && !before.permissionMode && !!row.permissionMode && (!before.bypassPermission || !!row.bypassPermission)
+  const learned = !!before?.processIdentity && !before.permissionMode && !!row.permissionMode && (!before.bypassPermission || !!row.bypassPermission)
     && JSON.stringify(before.processIdentity) === JSON.stringify(row.processIdentity)
   return learned ? modeOf(before) : modeOf(row)
 }
