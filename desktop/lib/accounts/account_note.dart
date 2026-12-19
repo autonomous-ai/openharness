@@ -93,7 +93,9 @@ class AccountNote extends StatelessWidget {
       state.stop == null ? SwitchTap.cancel : SwitchTap.wait,
     );
     final openAccounts = notifier.openAccounts;
-    final go = !choice.signsIn
+    final go = !choice.engine.switchesAgents
+        ? null
+        : !choice.signsIn
         ? tap(switchToLabel(choice.to), SwitchTap.go)
         : openAccounts == null
         ? null

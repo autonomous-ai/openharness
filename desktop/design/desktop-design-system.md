@@ -1160,6 +1160,8 @@ there, `Use Codex`. With the arrows mark: `Switches to Work when this turn ends`
 conversation`. A switch that was not made says why, such as `Send or clear your text
 first`, with `Switch to Work` and `Wait`, or `Dismiss` where no limit is open;
 `Claude Code can't continue this conversation on Work` has `Go back to Personal`. A
+Codex agent is offered no switch yet (`AccountEngine.switchesAgents`): its limit's line
+has `Wait` alone, and what its computer says of a switch asked elsewhere still shows. A
 tap dims the buttons until the agent's next frame, and one that was not taken says
 why in the line's place. An account is named as on the Accounts page, never by an
 email. On someone else's computer it says `Switched accounts` alone. The same limit

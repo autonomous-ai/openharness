@@ -16,6 +16,10 @@ enum AccountEngine {
   const AccountEngine(this.label);
 
   final String label;
+
+  /// Whether a switch of its agents is offered. Not for Codex yet: nobody has checked that it resumes a real conversation
+  /// from another account's folder. What its computer says of a switch asked for elsewhere is shown all the same.
+  bool get switchesAgents => this == claude;
 }
 
 /// Who an account's folder is signed in as. [apiKey]: not a subscription. [missing]: the folder is gone.
