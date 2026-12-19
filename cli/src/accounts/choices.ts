@@ -168,9 +168,10 @@ export function createChoices(deps: ChoiceDeps): Choices {
       const offered = its.shown?.state.show === 'choice' && its.shown.state.to
       return unknown.some((each) => each.account.id === offered) ? undefined : show(its, alone)
     }
-    // No other account anywhere.
-    const keys = [...store.list(engine).map((each) => each.key), ...store.elsewhere().flatMap(({ accounts }) => accounts.flatMap((each) => each.engine === engine ? each.key : []))]
-    if (keys.every((each) => each === null || each === key)) return show(its, alone)
+    // No other account anywhere. One that another computer is on and that was never added is none of the person's accounts.
+    const others = store.elsewhere().flatMap(({ accounts }) => accounts)
+      .some((each) => each.engine === engine && each.key !== key && store.known(engine, each.key))
+    if (!others && store.list(engine).every((each) => each.key === null || each.key === key)) return show(its, alone)
     const codex = engine === 'claude' && hasRoom(await round.candidates('codex'), store.cooldowns(at), at)
     if (!isOpen(its)) return
     show(its, { ...chosen, codex, state: { show: 'none', ...base, ...(next.firstReset ? { to: next.firstReset.account.id, resetsAt: next.firstReset.until } : {}) } })
