@@ -6199,7 +6199,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
             ? entry?.gridModel?.id.toLowerCase() == current.toLowerCase()
             : search.isFocusedLogin(row);
       });
-      if (index >= 0) search.move(index - search.cursor);
+      search.place(index);
     }
 
     selectCurrent();

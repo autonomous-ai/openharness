@@ -115,6 +115,7 @@ class SwarmSearchController extends ChangeNotifier {
     }
     models?.showAccountsOf(modelsPane?.machineId);
     _readPaneAccount();
+    _toldOwn = _ownAccount?.id;
     _refresh();
     app.addListener(_refresh);
     app.addListener(_readPaneAccount);
@@ -326,18 +327,12 @@ class SwarmSearchController extends ChangeNotifier {
   /// alone doesn't always tell: it can be a link, and Codex's own is written out where System default's id has none.
   ({_AgentPlace place, ({String? id})? said})? _paneAccount;
 
-  /// It was asked again, so the row that is selected has been seen: the answer moves the mark alone.
-  bool _askedAgain = false;
-
   /// Asked as the picker opens, and again when the agent has another home or conversation meanwhile.
   void _readPaneAccount() {
     final agent = _paneAgent;
     if (agent == null) return;
     final place = _placeOf(agent);
-    if (_paneAccount case final asked?) {
-      if (asked.place == place) return;
-      _askedAgain = true;
-    }
+    if (_paneAccount?.place == place) return;
     _paneAccount = (place: place, said: null);
     app.accounts.accountOf(modelsPane!.machineId, agent.id).then((said) {
       if (_disposed || _paneAccount?.place != place) return;
@@ -373,7 +368,8 @@ class SwarmSearchController extends ChangeNotifier {
       (accountPick(row) == null || _ownAccount != null);
 
   /// Whether [modelsPane]'s agent can go on with [account], its limit aside: what its computer would refuse whatever the
-  /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known is.
+  /// agent does is not offered (cli/src/services/accounts.ts `pick`, accounts/switcher.ts `fits`), what isn't known of
+  /// [account] is. While the agent's own isn't known its computer takes no switch at all, so [accountPick] has none.
   bool _takesPane(EngineAccount account) {
     if (!account.engine.switchesAgents ||
         !account.hasLogin ||
@@ -400,7 +396,9 @@ class SwarmSearchController extends ChangeNotifier {
       return null;
     }
     if (agent.gridModel != null) return _isPaneOwn(account) ? kUse : null;
-    if (!_takesPane(account) || isLimited(account, paneListClock.now())) {
+    if (_ownAccount == null ||
+        !_takesPane(account) ||
+        isLimited(account, paneListClock.now())) {
       return null;
     }
     return _warningOn(row) == null ? kSwitchPane : kSwitchAnyway;
@@ -833,11 +831,19 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   /// Whether [row] is a subscription that may be one of this computer's accounts, for new agents, or a pane's login, which
-  /// its computer hasn't said yet: nothing is offered for it until then.
-  bool awaitsAccounts(SwarmDestination? row) =>
-      modelsPane == null &&
-      models?.entries[row?.modelId]?.subscription != null &&
-      !models!.hasNoAccounts;
+  /// its computer hasn't said yet: nothing is offered for it until then. From a pane, an account its agent can't switch to
+  /// before its own is known.
+  bool awaitsAccounts(SwarmDestination? row) {
+    final entry = models?.entries[row?.modelId];
+    if (modelsPane == null) {
+      return entry?.subscription != null && !models!.hasNoAccounts;
+    }
+    final agent = _paneAgent;
+    return agent != null &&
+        agent.gridModel == null &&
+        entry?.account?.engine.name == agent.engine &&
+        _ownAccount == null;
+  }
 
   bool canSelectModel(SwarmDestination? row) {
     if (isAccountRow(row)) return accountPick(row) != null;
@@ -1832,22 +1838,27 @@ class SwarmSearchController extends ChangeNotifier {
     if (!isModelMode) return;
     final before = selected?.id;
     _filter();
-    // The accounts took the place of the row that was selected, or only now it is said which is the pane's, and the person
-    // has selected none: not one that a pick would go to.
-    if (isAccountRow(selected) &&
-        (selected!.id != before ||
-            !_chosen &&
-                !_askedAgain &&
-                matchQuery.trim().isEmpty &&
-                _paneAgent?.gridModel == null)) {
-      final own = rows.indexWhere(isFocusedLogin);
-      if (own >= 0) move(own - cursor);
-      if (selected!.id != before) _accountsCameAt = clock.now();
+    final own = _ownAccount?.id, isTold = own != null && own != _toldOwn;
+    _toldOwn = own;
+    if (isAccountRow(selected)) {
+      // The accounts took the place of the row that was selected, or only now it is said which is the pane's, and the
+      // person has selected none: not one that a pick would go to.
+      if (selected!.id != before ||
+          isTold &&
+              !_chosen &&
+              matchQuery.trim().isEmpty &&
+              _paneAgent?.gridModel == null) {
+        place(rows.indexWhere(isFocusedLogin));
+      }
+      if (isTold || selected!.id != before) _accountsCameAt = clock.now();
     }
     notifyListeners();
   }
 
-  /// When the selection last went to an account by itself, or a press was held to be for what was there before.
+  /// The pane's own account as the rows last had it.
+  String? _toldOwn;
+
+  /// When an account was last selected by itself or the picks came, or a press was held to be for what was there before.
   DateTime? _accountsCameAt;
 
   Map<String, DshEntry> _storeEntries = {};
@@ -2644,6 +2655,14 @@ class SwarmSearchController extends ChangeNotifier {
     _groupScope = null;
     setQuery(scope.query);
     return true;
+  }
+
+  /// Selects the row at [index], if there is one, for a person who may have selected none.
+  void place(int index) {
+    if (index < 0) return;
+    final chosen = _chosen;
+    move(index - cursor);
+    _chosen = chosen;
   }
 
   void move(int delta) {

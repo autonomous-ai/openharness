@@ -1323,8 +1323,9 @@ on a row selects it, and Return does what its button says. Who opened the picker
   switch that began closes the picker, and the pane's note tells the rest; one that did not says why in
   the preview. A pane on another model goes back with `Use` on its own account; the others say `Back to
   Personal first`. Where its computer doesn't say which account that is, as for a new agent before its
-  conversation is found, and its folder is no account's, no row has `●` and the way back is a row of its
-  own, `Its own account`. Other engines' accounts, and a Codex pane's until
+  conversation is found, and its folder is no account's, no row has `●` and no switch is offered; the way
+  back is a row of its own, `Its own account`. Once it is said, the buttons are there and that row is
+  selected, if the person has chosen none. Other engines' accounts, and a Codex pane's until
   `AccountEngine.switchesAgents` allows it, are listed with no button. A pane on someone else's computer
   lists no accounts.
 - **Models alone**: the heading is `New agents · Mac Studio`, `●` is the account each engine's new agents
