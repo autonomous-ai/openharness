@@ -81,18 +81,19 @@ class _Window {
     for (final each in notificationInbox(app)) (each.agentId, each.kind),
   ];
 
-  Future<void> account(_Json? state) => app.handleEventForTest('m', {
-    'type': 'agent_synced',
-    'payload': {
-      'agent': {
-        'id': 'a1',
-        'name': 'Builder',
-        'engine': 'claude',
-        'terminal': {'available': true},
-        'accountState': ?state,
-      },
-    },
-  });
+  Future<void> account(_Json? state, {String engine = 'claude'}) =>
+      app.handleEventForTest('m', {
+        'type': 'agent_synced',
+        'payload': {
+          'agent': {
+            'id': 'a1',
+            'name': 'Builder',
+            'engine': engine,
+            'terminal': {'available': true},
+            'accountState': ?state,
+          },
+        },
+      });
 
   Future<void> question(String id) => app.handleEventForTest('m', {
     'type': 'commander_question',
@@ -250,6 +251,22 @@ void main() {
       expect(w.inbox, isEmpty);
       expect(w.alerts, 1);
     });
+  });
+
+  test('a Codex agent asks as well, with no word of a switch', () async {
+    final rows = <Object>[];
+    for (final engine in ['codex', 'claude']) {
+      final w = _Window();
+      await w.account(_choice, engine: engine);
+      expect(w.inbox, _entry);
+      expect(w.alerts, 1);
+      final row = notificationInbox(w.app).single;
+      rows.add((row.title, row.detail, row.label));
+      expect('${rows.last}', isNot(contains('witch')));
+      await w.account(null, engine: engine);
+      expect(w.inbox, isEmpty);
+    }
+    expect(rows.first, rows.last);
   });
 
   test('an agent of someone else\'s is nothing for this person', () async {

@@ -118,10 +118,13 @@ class _Fixture {
     await answer('accounts_list', list ?? _list());
   }
 
-  void frame(AgentAccountState? state, {String machine = 'studio'}) =>
-      state == null
+  void frame(
+    AgentAccountState? state, {
+    String machine = 'studio',
+    AccountEngine engine = AccountEngine.claude,
+  }) => state == null
       ? controller.agentGone(machine, 'a1')
-      : controller.agentRead(machine, 'a1', AccountEngine.claude, state);
+      : controller.agentRead(machine, 'a1', engine, state);
 
   AccountChoice? choice([String machine = 'studio']) =>
       controller.choice(machine, 'a1');
@@ -512,6 +515,41 @@ void main() {
     expect(f.choice()!.signsIn, isTrue);
     await f.listed();
     expect(f.choice()!.signsIn, isFalse);
+  });
+
+  test('no switch is sent for a Codex agent, and the rest is', () async {
+    final f = _Fixture();
+    final list = _list();
+    (list['engines'] as List).single['engine'] = 'codex';
+    await f.listed(list: list);
+    const engine = AccountEngine.codex;
+    final refused = _state(
+      AgentAccountShow.refused,
+      why: SwitchWhy.busy,
+      stop: null,
+      to: 'lab',
+    );
+    for (final state in [_choice, refused]) {
+      f.frame(state, engine: engine);
+      await f.tap(SwitchTap.go);
+      expect(f.choice()!.busy, isFalse);
+    }
+    final lab = f.controller.of('studio').single.accounts.last;
+    final answer = await f.controller.switchAgent('studio', 'a1', to: lab);
+    expect(answer.error, "Couldn't switch the account. Try again.");
+    expect(f.sent('accounts_switch'), isEmpty);
+    for (final (state, tap) in [
+      (_choice, SwitchTap.wait),
+      (_state(AgentAccountShow.waiting, to: 'lab'), SwitchTap.cancel),
+      (
+        _state(AgentAccountShow.refused, why: SwitchWhy.labRefused),
+        SwitchTap.back,
+      ),
+    ]) {
+      f.frame(state, engine: engine);
+      await f.tap(tap);
+      expect(f.sent('accounts_switch').last['action'], tap.name);
+    }
   });
 
   test(

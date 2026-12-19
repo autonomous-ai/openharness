@@ -381,6 +381,25 @@ void main() {
       expect(line(choice, why: SwitchWhy.signedOut), 'Sign in to Work first');
     });
 
+    test('a Codex limit is said alone: no switch is offered yet', () {
+      for (final (why, commands) in [
+        (null, 0),
+        (null, 2),
+        (SwitchWhy.signedOut, 0),
+      ]) {
+        expect(
+          line(
+            AgentAccountShow.choice,
+            why: why,
+            commands: commands,
+            resetsAt: resets,
+            engine: AccountEngine.codex,
+          ),
+          'Personal hit its limit (resets 3:45 pm)',
+        );
+      }
+    });
+
     test('every account at its limit', () {
       const none = AgentAccountShow.none;
       expect(

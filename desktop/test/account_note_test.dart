@@ -65,6 +65,9 @@ class _Computer extends WsConn {
   bool codex = false;
   String name = 'Work';
 
+  /// Whose accounts it has.
+  String engine = 'claude';
+
   List<_Json> get switches => [
     for (final (type, payload) in asked)
       if (type == 'accounts_switch') payload,
@@ -106,7 +109,7 @@ class _Computer extends WsConn {
       _ => {
         'engines': [
           {
-            'engine': 'claude',
+            'engine': engine,
             'accounts': [
               {'id': 'default', 'key': 'd', 'name': 'Ada', 'state': 'in'},
               {
@@ -188,7 +191,7 @@ class _Pane {
         'agent': {
           'id': 'a1',
           'name': 'Builder',
-          'engine': 'claude',
+          'engine': computer.engine,
           'terminal': {'available': true},
           'accountState': ?state,
         },
@@ -526,6 +529,58 @@ void main() {
     expect(pane.line, "Ada’s MacBook isn't reachable.");
     expect(pane.computer.switches, hasLength(1));
   });
+
+  testWidgets(
+    'a Codex agent is offered no switch, here and elsewhere, and says the rest as it is',
+    (tester) async {
+      const limit = 'System default hit its limit (resets 3:45 pm)';
+      for (final on in ['studio', 'book']) {
+        for (final (engine, offered) in [('codex', false), ('claude', true)]) {
+          final pane = _Pane(tester, on: on)..computer.engine = engine;
+          pane.app.openAccounts = (_) {};
+          await pane.open(_choice());
+          expect(pane.line, limit);
+          expect(pane.buttons, [if (offered) 'Switch to Work', 'Wait']);
+          if (offered) continue;
+          for (final (state, shown) in [
+            (_choice(commands: 2), '$limit | Wait'),
+            (_choice(why: 'signed_out'), '$limit | Wait'),
+            (
+              {..._choice(), 'show': 'none'},
+              'Every Codex account is at its limit · first reset 3:45 pm (Work) | Wait',
+            ),
+            (
+              {'show': 'waiting', 'from': 'default', 'to': 'work'},
+              'Switches to Work when this turn ends | Cancel',
+            ),
+            (
+              {'show': 'moving', 'from': 'default', 'to': 'work'},
+              'Switching to Work…',
+            ),
+            (
+              {'show': 'moved', 'from': 'default', 'to': 'work'},
+              'Switched from System default to Work · same conversation',
+            ),
+            (
+              _refused('draft', stop: 'stop-1'),
+              'Send or clear your text first | Wait',
+            ),
+            (_refused('signed_out'), 'Sign in to Work first | Dismiss'),
+            (
+              _refused('lab_refused'),
+              "Codex can't continue this conversation on Work | Go back to System default",
+            ),
+          ]) {
+            await pane.frame(state);
+            expect(pane.shown, shown);
+          }
+          await pane.frame(_choice());
+          await pane.tap('Wait');
+          expect(pane.computer.switches.single['action'], 'wait');
+        }
+      }
+    },
+  );
 
   testWidgets('someone else\'s agent says that it was switched, and no more', (
     tester,
