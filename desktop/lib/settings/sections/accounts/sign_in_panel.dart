@@ -88,7 +88,10 @@ class _SignInPanelState extends State<SignInPanel> {
     null => 'Add $_engine account · ${widget.machineName}',
   };
 
+  static const _removed = 'ACCOUNT_NOT_FOUND';
+
   String _failureLine(String failure) => switch (failure) {
+    _removed => kAccountRemoved,
     'ENGINE_UNAVAILABLE' =>
       '$_engine isn\'t installed on ${widget.machineName}.',
     'ENGINE_LAUNCH_REFUSED' =>
@@ -154,7 +157,8 @@ class _SignInPanelState extends State<SignInPanel> {
                     _ => 'Cancel',
                   }),
                 ),
-                if (step == SignInStep.failed)
+                // One that was removed can't be signed in to again.
+                if (step == SignInStep.failed && _signIn.failure != _removed)
                   FilledButton(
                     onPressed: () => unawaited(_signIn.start()),
                     child: const Text('Try again'),

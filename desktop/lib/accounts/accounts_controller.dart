@@ -94,6 +94,9 @@ class AccountsController extends ChangeNotifier {
   final _addedFor =
       <(String, AccountEngine, String), ({String id, int asked})>{};
 
+  /// The sign-ins that are not over, also those that a person left finishing, each with its computer.
+  final _signIns = <AccountSignIn, String>{};
+
   /// Counts every question, so that of two answers the one asked for later is told.
   int _asked = 0;
   bool _disposed = false;
@@ -336,19 +339,41 @@ class AccountsController extends ChangeNotifier {
         : account.key == null;
   }
 
-  /// Signs the account [id] of [machineId] in, once started. Whoever it is given to disposes it.
-  AccountSignIn signIn(String machineId, AccountEngine engine, String id) =>
-      AccountSignIn(
-        engine: engine.name,
-        accountId: id,
-        here: computers.any((each) => each.id == machineId && each.here),
-        ask: (payload) async {
-          final answer = await _ask(machineId, 'engine_sign_in', payload);
-          return answer['error'] == 'UNREACHABLE'
-              ? const {'error': 'UNAVAILABLE'}
-              : answer;
-        },
-      );
+  /// Signs the account [id] of [machineId] in, once started. Whoever it is given to disposes it, and once it is over the
+  /// account is read, however it ended: Codex has signed the folder out even for one that was cancelled.
+  AccountSignIn signIn(String machineId, AccountEngine engine, String id) {
+    late final AccountSignIn signIn;
+    signIn = AccountSignIn(
+      engine: engine.name,
+      accountId: id,
+      here: computers.any((each) => each.id == machineId && each.here),
+      ask: (payload) async {
+        final answer = await _ask(machineId, 'engine_sign_in', payload);
+        return answer['error'] == 'UNREACHABLE'
+            ? const {'error': 'UNAVAILABLE'}
+            : answer;
+      },
+      onOver: () {
+        if (_signIns.remove(signIn) != null) {
+          unawaited(refresh(machineId, id: id));
+        }
+      },
+    );
+    _signIns[signIn] = machineId;
+    return signIn;
+  }
+
+  /// Ends the sign-ins left finishing on [machineId], or on every computer.
+  void _letSignInsGo([String? machineId]) {
+    final gone = [
+      for (final MapEntry(key: signIn, value: on) in _signIns.entries)
+        if (machineId == null || on == machineId && signIn.isLeft) signIn,
+    ];
+    for (final signIn in gone) {
+      _signIns.remove(signIn);
+      signIn.letGo();
+    }
+  }
 
   /// Takes [account] out of Harness, signed out first when Harness made its folder. New agents start on System default
   /// when it was theirs.
@@ -390,11 +415,13 @@ class AccountsController extends ChangeNotifier {
   /// [machineId] went off or was removed. An answer of its that is still on its way says nothing.
   void machineGone(String machineId) {
     _connects[machineId]?.waitsNoMore();
+    _letSignInsGo(machineId);
     if (_machines.remove(machineId) != null) _changed();
   }
 
   /// The person signed out: nothing of their accounts stays.
   void reset() {
+    _letSignInsGo();
     _forgetConnects();
     _machines.clear();
     _changes.clear();
@@ -406,6 +433,7 @@ class AccountsController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _letSignInsGo();
     _forgetConnects();
     _foreground?.removeListener(_foregroundChanged);
     _inSight?.removeListener(_inSightChanged);

@@ -724,7 +724,8 @@ void main() {
           unawaited(desk.signIn.copyLink());
           unawaited(desk.signIn.openPage());
           desk.async.flushMicrotasks();
-          expect((desk.clipboard, desk.opened), (null, isEmpty));
+          expect(desk.clipboard, isNull);
+          expect(desk.opened, isEmpty);
           // Nobody is at its login's page.
           expect(desk.cancels, hasLength(1));
           desk.expectOver();
@@ -934,7 +935,8 @@ void main() {
         desk.asked.skip(before).any((each) => each.containsKey('callback')),
         isFalse,
       );
-      expect((desk.over, desk.cancels), (1, isEmpty));
+      expect(desk.over, 1);
+      expect(desk.cancels, isEmpty);
       desk.expectOver();
     });
 

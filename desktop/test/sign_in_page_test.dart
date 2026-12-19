@@ -74,8 +74,8 @@ void main() {
     ('', SignInRefusal.form),
     ('$_claudeUrl more', SignInRefusal.form),
     ('$_claudeUrl\n', SignInRefusal.form),
-    ('${_claudeUrl}é', SignInRefusal.form),
-    ('$_claudeUrl&x=%zz', SignInRefusal.form),
+    ('$_claudeUrl&x=é', SignInRefusal.form),
+    ('$_claudeUrl&x=%ff', SignInRefusal.form),
     (
       _claudeUrl.replaceFirst('claude.com', r'claude.com\@example.invalid'),
       SignInRefusal.form,

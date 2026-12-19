@@ -109,6 +109,8 @@ String removeTitle(EngineAccount account) => 'Remove ${accountName(account)}?';
 const kRemoveLine =
     'Its conversations stay on disk, and a folder Harness made is signed out.';
 
+const kAccountRemoved = 'That account was removed.';
+
 const kNameTooLong = 'Use at most $kNameMax characters.';
 
 /// Of an account's name, in code points, as the computer counts them (cli/src/accounts/shared.ts `isName`).
@@ -173,7 +175,7 @@ String _inUse(
 /// Why a rename, a drag, a pick or a dismissal was not kept.
 String updateError(Map<String, dynamic> answer, String computer) =>
     switch (answer['error']) {
-      'NOT_FOUND' => 'That account was removed.',
+      'NOT_FOUND' => kAccountRemoved,
       _ => _computerError(answer, computer) ?? "Couldn't save that. Try again.",
     };
 

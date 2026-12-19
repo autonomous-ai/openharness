@@ -8,6 +8,7 @@ import '../core/open_in_browser.dart';
 import '../logging/app_log.dart';
 import '../logging/redact.dart';
 import 'redirect_catcher.dart';
+import 'sign_in_page.dart';
 
 /// One `engine_sign_in` to the machine, 40 s at most: what it answered, `{error, detail}` when it refused, and
 /// `{error: 'UNAVAILABLE'}` when no answer came.
@@ -22,31 +23,7 @@ enum SignInStep { opening, browser, code, device, finishing, done, failed }
 /// What came of the last press, or of opening the page.
 enum SignInNote { notOpened, copied, notCopied }
 
-/// Each engine's own sign-in hosts, as the machine checks them (CLI `lib/engineSignIn.ts` `SIGN_IN_HOSTS`).
-const _hosts = {
-  'claude': {
-    'claude.com',
-    'platform.claude.com',
-    'claude.ai',
-    'console.anthropic.com',
-  },
-  'codex': {'auth.openai.com'},
-};
-const _devicePage = 'https://auth.openai.com/codex/device';
 final _oneTimeCode = RegExp(r'^[A-Z0-9]{3,8}-[A-Z0-9]{3,8}$');
-final _pageHost = RegExp(r'^https://([^/?]+)[\x21-\x7e]*$');
-
-/// [page], the machine's word, when it is [engine]'s own: the browser opens nothing else. Its host as written is its
-/// host as read, so it has no port, no user and nothing encoded there. [device]: the page that takes a one-time code.
-Uri? _ownPage(String engine, Object? page, {bool device = false}) {
-  if (page is! String || page.contains(RegExp(r'[\\#]'))) return null;
-  if (device) return page == _devicePage ? Uri.parse(page) : null;
-  final host = _pageHost.firstMatch(page)?[1];
-  final uri = Uri.tryParse(page);
-  return uri != null && uri.host == host && _hosts[engine]!.contains(host)
-      ? uri
-      : null;
-}
 
 /// An account signed in on one of the person's computers, from the Desktop they sit at (#5661): the phone's way
 /// (mobile `chat/engine_sign_in.dart`). The machine runs the engine's own login (CLI `lib/engineSignIn.ts`) and answers
@@ -54,7 +31,8 @@ Uri? _ownPage(String engine, Object? page, {bool device = false}) {
 ///
 /// The page, its redirect, a code and the `state` are in no log and no error. They are let go when the sign-in ends.
 class AccountSignIn extends ChangeNotifier {
-  /// [here]: the machine is this computer. [ask]: one request to it. The rest: a test's own.
+  /// [here]: the machine is this computer. [ask]: one request to it. [onOver]: told once, when nobody is at it any more
+  /// and it has ended, also one that was left finishing; without it, that one is looked at no more. The rest: a test's own.
   AccountSignIn({
     required this.engine,
     required this.accountId,
@@ -63,6 +41,7 @@ class AccountSignIn extends ChangeNotifier {
     this.open = openInBrowser,
     this.listen = RedirectCatcher.listen,
     this.copy = _toClipboard,
+    this.onOver,
   });
 
   /// `claude` or `codex`.
@@ -73,6 +52,7 @@ class AccountSignIn extends ChangeNotifier {
   final Future<bool> Function(Uri page) open;
   final Future<RedirectCatcher?> Function(Uri page) listen;
   final Future<void> Function(String text) copy;
+  final VoidCallback? onOver;
 
   /// Between two looks at how it goes: on this computer, and by a one-time code, nothing else says that it is done.
   static const lookEvery = Duration(seconds: 2);
@@ -114,7 +94,8 @@ class AccountSignIn extends ChangeNotifier {
     _ => false,
   };
 
-  bool _running = false, _disposed = false;
+  bool _running = false, _disposed = false, _toldOver = false;
+  late bool _followed = onOver != null;
   String _id = '';
 
   /// The page this step opens, and for Claude Code the one that ends on a code.
@@ -213,23 +194,24 @@ class AccountSignIn extends ChangeNotifier {
     Map<String, dynamic> answer, {
     required bool device,
   }) async {
-    final page = _ownPage(engine, answer['url'], device: device);
     if (device) {
+      final (:page, :refused) = devicePageOf(answer['url']);
+      if (refused != null) return _refuse(refused);
       final code = answer['userCode'];
-      if (page == null || code is! String || !_oneTimeCode.hasMatch(code)) {
-        return _giveUp('PAGE_REFUSED', line: _notItsPage);
+      if (code is! String || !_oneTimeCode.hasMatch(code)) {
+        return _refuse(SignInRefusal.form);
       }
       _within?.cancel();
       _page = page;
       _userCode = code;
       return _go(SignInStep.device);
     }
-    final codePage = engine == 'claude'
-        ? _ownPage(engine, answer['codeUrl'])
-        : null;
-    if (page == null || (engine == 'claude' && codePage == null)) {
-      return _giveUp('PAGE_REFUSED', line: _notItsPage);
-    }
+    final (:page, :codePage, :refused) = signInPagesOf(
+      engine,
+      url: answer['url'],
+      codeUrl: answer['codeUrl'],
+    );
+    if (refused != null) return _refuse(refused);
     _within?.cancel();
     _page = page;
     _codePage = codePage;
@@ -240,7 +222,7 @@ class AccountSignIn extends ChangeNotifier {
     } else {
       // Before the page opens: a browser signed in already returns at once.
       final id = _id;
-      final catcher = await listen(page);
+      final catcher = await listen(page!);
       if (id != _id || !_running || _step != SignInStep.opening) {
         await catcher?.close();
         return;
@@ -336,10 +318,21 @@ class AccountSignIn extends ChangeNotifier {
     ).then((_) {}, onError: (_) {}),
   );
 
-  /// A failure found on this side: the login there waits for nobody.
+  /// A failure found on this side: the login there waits for nobody, but for one left finishing, which goes on there.
   void _giveUp(String code, {String? line}) {
-    _tellCancelled();
+    if (!_disposed) _tellCancelled();
     _fail(code, line: line);
+  }
+
+  /// The machine's page is not one to open. The machine took it, so where a newer Harness may too, this one is behind.
+  void _refuse(SignInRefusal reason) {
+    appLog.info('sign-in', '$engine · page refused · ${reason.name}');
+    _giveUp(
+      'PAGE_REFUSED',
+      line: reason.mayBeNewer
+          ? 'Update Harness on this computer, then try again.'
+          : 'That sign-in page isn\'t ${engine == 'codex' ? 'Codex' : 'Claude'}\'s. Try again.',
+    );
   }
 
   void _fail(String code, {String? line}) {
@@ -359,7 +352,14 @@ class AccountSignIn extends ChangeNotifier {
     _page = _codePage = null;
     _userCode = null;
     _sending = const {};
+    if (_disposed) _tellOver();
     return _closePort();
+  }
+
+  void _tellOver() {
+    if (_toldOver) return;
+    _toldOver = true;
+    onOver?.call();
   }
 
   Future<void> _closePort() async {
@@ -381,20 +381,30 @@ class AccountSignIn extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Leaving the screen cancels it, but for one the machine is finishing: that one goes on there.
+  /// Leaving the screen cancels it, but for one the machine is finishing: that one goes on there, and is looked at, by
+  /// its id alone, for the time it has left.
   @override
   void dispose() {
-    if (_step == SignInStep.finishing) {
+    _disposed = true;
+    if (_step != SignInStep.finishing) {
+      unawaited(cancel());
+      _tellOver();
+    } else if (!_followed) {
       unawaited(_stop());
     } else {
-      unawaited(cancel());
+      _sending = const {};
     }
-    _disposed = true;
     super.dispose();
   }
 
-  String get _notItsPage =>
-      'That sign-in page isn\'t ${engine == 'codex' ? 'Codex' : 'Claude'}\'s. Try again.';
+  /// Looks no more at one that was, or will be, left finishing: its computer went, or its person signed out of Harness.
+  void letGo() {
+    _followed = false;
+    if (_disposed && _running) unawaited(_stop());
+  }
+
+  /// Whether nobody is at it any more.
+  bool get isLeft => _disposed;
 
   static String _newId() {
     final random = Random.secure();

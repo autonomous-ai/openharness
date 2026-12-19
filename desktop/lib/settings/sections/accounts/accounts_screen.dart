@@ -107,8 +107,6 @@ class _AccountsScreenState extends State<AccountsScreen> {
       machineName: computer.name,
       accountName: name,
     );
-    // Cancelled too: Codex has signed the folder out by then.
-    if (mounted) unawaited(_accounts.refresh(computer.id, id: id));
     return null;
   }
 
