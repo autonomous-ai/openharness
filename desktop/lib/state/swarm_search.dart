@@ -337,15 +337,17 @@ class SwarmSearchController extends ChangeNotifier {
     final account = models?.entries[row?.modelId]?.account;
     if (account == null || !isModelMode || modelRowInUse(row!)) return null;
     final agent = _paneAgent;
-    return agent != null &&
-            agent.engine == account.engine.name &&
-            account.engine.switchesAgents &&
-            account.hasLogin &&
-            !isLimited(account, paneListClock.now())
-        ? _warned?.id == row.id
-              ? kSwitchAnyway
-              : kSwitchPane
-        : null;
+    if (agent == null ||
+        agent.engine != account.engine.name ||
+        !account.hasLogin) {
+      return null;
+    }
+    if (agent.gridModel != null) return _isPaneOwn(account) ? kUse : null;
+    if (!account.engine.switchesAgents ||
+        isLimited(account, paneListClock.now())) {
+      return null;
+    }
+    return _warned?.id == row.id ? kSwitchAnyway : kSwitchPane;
   }
 
   bool _picking = false;
@@ -368,6 +370,10 @@ class SwarmSearchController extends ChangeNotifier {
             warned.id == row.id &&
             clock.now().difference(warned.at) < kDoubleTapTimeout) {
       return (done: false, said: null);
+    }
+    if (_paneAgent!.gridModel != null) {
+      unawaited(app.clearAgentGrid(pane.machineId, pane.agentId));
+      return (done: true, said: null);
     }
     final to = models!.entries[row.modelId]!.account!;
     final from = _ownAccount;
@@ -593,13 +599,20 @@ class SwarmSearchController extends ChangeNotifier {
     if (entry == null || canSelectModel(row)) return null;
     if (entry.account case final account?) {
       if (modelRowInUse(row!)) return null;
-      if (_paneAgent case final agent?
-          when agent.engine != account.engine.name) {
+      final agent = _paneAgent;
+      if (agent != null && agent.engine != account.engine.name) {
         return account.engine == AccountEngine.claude
             ? 'Claude only'
             : 'Codex only';
       }
-      return account.state == AccountState.signedOut ? 'Not signed in' : null;
+      if (account.state == AccountState.signedOut) return 'Not signed in';
+      if (agent?.gridModel == null ||
+          !account.engine.switchesAgents ||
+          _isPaneOwn(account)) {
+        return null;
+      }
+      final own = _ownAccount;
+      return backFirstLine(own == null ? null : accountName(own));
     }
     if (modelSelectionEngine == null) return 'No active harness';
     if (entry.subscription case final subscription?) {

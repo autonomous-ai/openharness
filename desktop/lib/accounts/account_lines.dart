@@ -360,6 +360,10 @@ String resetTime(DateTime at, DateTime now, {required bool h24}) {
   return '${_months[local.month - 1]} ${local.day} $time';
 }
 
+/// Why an agent on a model that is no account's is not switched: it goes on with another account only from [own].
+String backFirstLine(String? own) =>
+    'Back to ${own ?? 'its own account'} first';
+
 /// Why a tap on an agent's account was not taken, where its [answer] gives no [SwitchWhy].
 String switchError(Map<String, dynamic> answer, String computer) =>
     _computerError(answer, computer) ??
