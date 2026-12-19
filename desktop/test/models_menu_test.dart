@@ -201,6 +201,10 @@ void main() {
       expect(menu.rows.first['title'], 'Anthropic');
       expect(menu.rows.first['status'], '15% remaining');
       expect(menu.rows.first['details'], contains('Weekly — 70% remaining'));
+      // The same for the status bar, which says what is used.
+      expect(menu.rows.first['usedPercent'], 85);
+      expect(menu.rows.first['usedDetails'], contains('Weekly — 30% used'));
+      expect('${menu.rows.first['usedDetails']}', isNot(contains('remaining')));
       expect(menu.rows.first['account'], 'dev@example.com');
       expect(menu.rows.first['machines'], ['Shared Mac']);
       expect(menu.rows.first['accountKey'], 'aabbccddeeff0011');
@@ -388,6 +392,7 @@ void main() {
       final second = menu.refresh();
       expect(menu.rows.single['status'], 'Checking usage…');
       expect(menu.rows.single['remainingPercent'], isNull);
+      expect(menu.rows.single['usedPercent'], isNull);
       answer.complete(reading(fetched: now));
       await second;
       expect(menu.rows.single['status'], '15% remaining');
@@ -433,6 +438,10 @@ void main() {
       addTearDown(menu.dispose);
       await menu.refresh();
       expect(menu.rows.single['status'], '<1% remaining');
+      expect(
+        menu.rows.single['usedDetails'],
+        contains(startsWith('Session — 99% used')),
+      );
     },
   );
 

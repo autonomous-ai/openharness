@@ -701,6 +701,21 @@ void main() {
     expect(find.text("Mac Studio isn't reachable."), findsOneWidget);
   });
 
+  testWidgets('back in front, it reads every computer again', (tester) async {
+    final f = _Fixture(tester);
+    f.add('Mac Studio', _Service(_people()), here: true);
+    f.add('MacBook', _Service(_people()));
+    await f.show();
+    void become(AppLifecycleState state) =>
+        tester.binding.handleAppLifecycleStateChanged(state);
+    become(AppLifecycleState.inactive);
+    become(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    for (final each in f.services.values) {
+      expect(each.asked, hasLength(2));
+    }
+  });
+
   for (final (size, text) in const [
     (Size(555, 560), 2.0),
     (Size(360, 700), 2.0),

@@ -399,26 +399,37 @@ void main() {
     expect(f.controller.statusOf('studio'), AccountsStatus.read);
   });
 
-  test(
-    'the app back in front reads each computer again while somebody looks',
-    () async {
+  test('the app back in front reads this computer again while somebody looks, unless it just has', () {
+    fakeAsync((time) {
       final f = _Fixture(computers: ['studio', 'book']);
-      f.foreground.value = false;
-      f.foreground.value = true;
+      void back() {
+        f.foreground.value = false;
+        f.foreground.value = true;
+        time.flushMicrotasks();
+      }
+
+      back();
       expect(f.asked, isEmpty);
       void look() {}
       f.controller.addListener(look);
       f.foreground.value = false;
       expect(f.asked, isEmpty);
-      f.foreground.value = true;
-      expect(f.asked.map((each) => each.machine), ['studio', 'book']);
-      await f.answer(0, _list([_default]));
-      await f.answer(1, _list([_default]));
+      back();
+      expect(f.asked.map((each) => each.machine), ['studio']);
+      f.asked.single.answer.complete(_list([_default]));
+      time.elapse(const Duration(minutes: 4));
+      back();
+      expect(f.asked, hasLength(1));
+      time.elapse(const Duration(minutes: 1));
+      back();
+      expect(f.asked.map((each) => each.machine), ['studio', 'studio']);
       f.controller.removeListener(look);
       f.controller.machineConnected('studio');
       expect(f.asked, hasLength(2));
-    },
-  );
+      // Nothing waits: no reading is on a timer.
+      expect(time.pendingTimers, isEmpty);
+    });
+  });
 
   group('a rename', () {
     test(
@@ -574,6 +585,33 @@ void main() {
     await f.answer(2, _list([_default, _work]));
     expect(await dismissed, isNull);
   });
+
+  test(
+    'a pick for new agents shows at once, and goes back when it is refused',
+    () async {
+      final f = _Fixture(computers: ['studio', 'book']);
+      await f.has('studio', [_default, _work, _lab]);
+      await f.has('book', [_default, _work, _lab]);
+      String? inUse([String machine = 'studio']) =>
+          f.claude(machine).accounts.where((each) => each.inUse).single.id;
+      final work = f.controller.use('studio', f.account('work'));
+      expect((inUse(), f.claude().newAgents), ('work', 'work'));
+      // It is picked for each computer.
+      expect(
+        (inUse('book'), f.claude('book').newAgents),
+        ('default', 'default'),
+      );
+      // Another pick before the first is answered is the one that stays.
+      final lab = f.controller.use('studio', f.account('lab'));
+      expect(inUse(), 'lab');
+      await f.answer(2, {'error': 'INTERNAL'});
+      expect(await work, "Couldn't save that. Try again.");
+      expect(inUse(), 'lab');
+      await f.answer(3, {'error': 'INTERNAL'});
+      expect(await lab, "Couldn't save that. Try again.");
+      expect((inUse(), f.claude().newAgents), ('default', 'default'));
+    },
+  );
 
   group('an account added', () {
     Map<String, dynamic> made(String id) => {
@@ -747,6 +785,56 @@ void main() {
     });
   });
 
+  group('a usage report', () {
+    Map<String, dynamic> report(
+      num used, {
+      Object? account = 'w',
+      int at = _now + _minute,
+      Object? windows,
+    }) => {
+      'providers': [
+        {
+          'provider': 'claude',
+          'account': account,
+          'outcome': 'answered',
+          'windows': windows ?? [_window(used, at: at)],
+        },
+      ],
+    };
+    double? used(_Fixture f) =>
+        f.controller.usageOf(f.account('work'))?.windows.single.usedPercent;
+
+    test('taken after a turn is its account\'s newest reading', () async {
+      final f = _Fixture();
+      await f.has('studio', [
+        _default,
+        _account('work', key: 'w', usage: [_window(20)]),
+      ]);
+      var told = 0;
+      f.controller.addListener(() => told++);
+      f.controller.usageRead('studio', report(30));
+      expect((used(f), told), (30, 1));
+      // One from before it, of somebody else, or that can't be read says nothing.
+      f.controller.usageRead('studio', report(10, at: _now - _minute));
+      f.controller.usageRead('studio', report(90, account: 'another'));
+      for (final odd in <Object?>[
+        null,
+        7,
+        'text',
+        <Object?>[null],
+        {},
+      ]) {
+        f.controller.usageRead('studio', report(0, windows: odd));
+        f.controller.usageRead('studio', report(0, account: odd));
+        f.controller.usageRead('studio', {'providers': odd});
+      }
+      expect(used(f), 30);
+      f.controller.machineGone('studio');
+      await f.has('studio', [_default, _work]);
+      expect(used(f), isNull);
+    });
+  });
+
   test('a window whose reset has passed says nothing of now; the fuller of the two that is left does', () {
     AccountUsage usage(List<Object?> windows) =>
         EngineAccounts.listFrom(_list([_account('work', usage: windows)]))!
@@ -829,6 +917,45 @@ void main() {
       },
     );
 
+    test('a turn that ended reads the added account in use, with the usage that is read then', () async {
+      final f = _AppFixture();
+      addTearDown(f.app.dispose);
+      f.add('studio', here: true);
+      f.list = [
+        {..._default, 'inUse': false},
+        {..._work, 'inUse': true},
+      ];
+      final accounts = f.app.accounts;
+      await accounts.refreshAll();
+      f.asked.clear();
+      // Read for another reason, as by the timer of the Models menu: nothing more is asked.
+      await f.app.readMachineUsage('studio');
+      expect(f.asked, ['studio usage_read']);
+      await f.turnEnded('studio');
+      await f.app.readMachineUsage('studio');
+      await pumpEventQueue();
+      expect(f.asked.skip(1), [
+        'studio usage_read',
+        'studio usage_read claude work',
+      ]);
+      expect(
+        accounts
+            .usageOf(accounts.of('studio').single.accounts.last)!
+            .windows
+            .single
+            .usedPercent,
+        44,
+      );
+      // System default's own is in the plain answer.
+      f.list = [_default, _work];
+      await accounts.refreshAll();
+      f.asked.clear();
+      await f.turnEnded('studio');
+      await f.app.readMachineUsage('studio');
+      await pumpEventQueue();
+      expect(f.asked, ['studio usage_read']);
+    });
+
     test('one that goes off loses its accounts, and is read when it is back while somebody looks', () async {
       final f = _AppFixture();
       addTearDown(f.app.dispose);
@@ -864,6 +991,12 @@ class _AppFixture {
   late final AppNotifier app;
   final asked = <String>[];
   String? refused;
+  List<Object?> list = [_default];
+
+  Future<void> turnEnded(String id) => app.handleEventForTest(id, const {
+    'type': 'turn_ended',
+    'payload': {'agentId': 'a1'},
+  });
 
   void add(
     String id, {
@@ -929,11 +1062,32 @@ class _Daemon extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) async {
+    if (type == 'usage_read') {
+      final profile = payload['profile'];
+      fixture.asked.add(
+        [
+          id,
+          type,
+          if (profile is Map) ...[profile['engine'], profile['id']],
+        ].join(' '),
+      );
+      return {
+        'providers': [
+          if (profile != null)
+            {
+              'provider': 'claude',
+              'account': 'w',
+              'outcome': 'answered',
+              'windows': [_window(44)],
+            },
+        ],
+      };
+    }
     if (!type.startsWith('accounts_')) return const {'agents': []};
     fixture.asked.add('$id $type');
     if (fixture.refused case final code?) {
       throw WsRequestFailure(responseType: '${type}_result', code: code);
     }
-    return _list([_default]);
+    return _list(fixture.list);
   }
 }
