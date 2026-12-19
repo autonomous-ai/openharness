@@ -13,13 +13,15 @@ import type { QuotaStop } from '../quotaStop.js'
  * - Claude Code 2.1.346's own strings (`You've hit your limit`, `You've hit your fast limit`,
  *   `Fable 5 requires usage credits`), and the `claude -p` limit result the dial-skill evals replay
  *   (cli/evals/dial-skill/parse.spec.ts).
+ * - What Claude Code 2.1.351 wrote in a Linux container for a made-up account (#5661): the rows at E. On macOS the same
+ *   version writes `Dec 23 at 2:55am`.
  * - codex-rs protocol/src/error.rs format strings, as in Codex 0.172's binary and cli/evals/dial-skill/
  *   loginPass.real.spec.ts; the core spec's real rollout (core/cardText.spec.ts); openai/codex#12299.
  * The model name in the Codex model row is put into codex-rs's `usage limit for {}` format string here, not copied
  * from a real account's text.
  *
  * Times: every row is on a computer at UTC+7 (`offsetMin` 420). A is 2026-12-14T08:00Z (Mon 15:00 there),
- * B 2026-12-04T01:00Z, C 2026-12-14T03:00Z (Mon 10:00), D 2026-08-05T01:00Z.
+ * B 2026-12-04T01:00Z, C 2026-12-14T03:00Z (Mon 10:00), D 2026-08-05T01:00Z, E 2026-12-18T03:00Z (Fri 10:00).
  */
 export interface QuotaCase {
   engine: 'claude' | 'codex'
@@ -37,6 +39,7 @@ export const AT_A = 1797235200000
 export const AT_B = 1796346000000
 export const AT_C = 1797217200000
 export const AT_D = 1785891600000
+export const AT_E = 1797562800000
 
 /** The rows of #5343's case table, word for word as the fixtures name them. */
 export const ISSUE_ROWS = [
@@ -85,6 +88,17 @@ export const QUOTA_CASES: readonly QuotaCase[] = [
   // #5324's real capture.
   claude('Claude weekly limit', "You've hit your weekly limit · resets Dec 17 at 3:50pm (UTC)",
     { kind: 'weekly', resets: 1797522600000 }, 'Usage limit reached · Resets Thu 22:50'),
+  // #5661: on Linux the date has a comma where macOS has `at`; some texts go on after the time.
+  claude('Claude weekly limit', "You've hit your weekly limit · resets Dec 23, 2:56am (UTC)",
+    { kind: 'weekly', resets: 1797994560000 }, 'Usage limit reached · Resets Wed 09:56', AT_E),
+  claude("Claude a model's own limit", "You've hit your Opus limit · resets Dec 24, 2:57am (UTC)",
+    { kind: 'model', limit: 'Opus', resets: 1798081020000 }, 'Opus limit reached · Resets Thu 09:57', AT_E),
+  claude("Claude a model's own limit", "You've hit your Fable limit · resets Dec 23, 2:55am (UTC). Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue.",
+    { kind: 'model', limit: 'Fable', resets: 1797994500000 }, 'Fable limit reached · Resets Wed 09:55', AT_E),
+  claude('Claude session limit', "You've hit your 5-hour limit · resets 5:01am (UTC) (error type rate_limit, HTTP 429, request id req_made_up, model sent to the API: claude-opus-5-5)",
+    { kind: 'session', resets: 1797570060000 }, 'Usage limit reached · Resets 12:01', AT_E),
+  claude('Claude monthly limit', "You've hit your monthly spend limit · raise it at https://claude.ai/settings/usage?from=cc_cli_limit_message · your 5-hour limit resets 4:58am (UTC)",
+    { kind: 'monthly', resets: 1797569880000 }, 'Monthly limit reached · Resets 11:58', AT_E),
   claude('Claude session limit', "You've hit your session limit · resets 3pm (Europe/Paris)",
     { kind: 'session', resets: 1797256800000 }, 'Usage limit reached · Resets 21:00'),
   claude("Claude a model's own limit", "You've hit your Opus limit · resets 3:45pm",
