@@ -18,6 +18,10 @@ export const NOTICE_POST_WAIT_MS = 15_000
 /** The rows a host is remembered to have been told of, past their leaving: the oldest it holds no more go first. */
 export const ROWS_TOLD_MAX = 64
 
+/** What a host is owed of this computer's rows goes again after this long, twice as long each time, at most the second. */
+const ROWS_RETRY_MS = 1_000
+const ROWS_RETRY_MAX_MS = 60_000
+
 /** The way to the account's dial hosts, the cards' and the rows'. */
 export interface DialHostsDeps {
   /** The account's dial hosts now (accountDialHosts), read fresh each time. */
@@ -267,10 +271,16 @@ export interface RowsOutDeps extends DialHostsDeps {
   /** Once a post with rows was answered or failed: a kind per row card in it, and whether the host took one of them (the
    *  leader's answer 2). */
   rowsPosted(kinds: readonly RowKind[], taken: boolean): void
+  /** The live list shows that host offline. */
+  offline(machineId: string): boolean
 }
 
 /** A row as each host is to hold it: its card, quiet; that card in one word; and when it became new (NeedRow.newAt). */
 interface OutRow { card: NoticeRowCard; key: string; newAt?: number }
+
+/** How a host answered a close or a post: `refused`, by a code or with no dial, as it would the next; `lost`, not at all for
+ *  what is known. */
+type Said = 'taken' | 'refused' | 'lost'
 
 /** What this computer knows of its rows at one dial host. */
 interface RowHost {
@@ -287,6 +297,11 @@ interface RowHost {
   /** A close or a post of it is on its way, and whether the rows changed since it went. */
   asking: boolean
   changed: boolean
+  /** The link to it is down (`link`). */
+  down: boolean
+  /** What it is owed goes again after [wait], by [timer]. */
+  wait: number
+  timer?: { cancel(): void }
 }
 
 /**
@@ -295,6 +310,10 @@ interface RowHost {
  * gone, then a post of those it has not taken as they are. So no answer, late copy or crossing of two posts has to be told
  * apart. A row sounds once at each host for each time it became new since that host came, as a dial attached here rings it
  * (NeedsDial), and a usage-limit menu in its quota row's place was told as that row was.
+ *
+ * What a host is still owed then (a post or a close whose answer never came, a row past its limits) goes again by itself,
+ * as one post, by one timer a host while its link is up, and once as a link that was down is back. A host that refused or
+ * has no dial is asked again only with the next change, its link's return or its sync.
  */
 export class RowsOut {
   private readonly hosts = new Map<string, RowHost>()
@@ -319,12 +338,15 @@ export class RowsOut {
     for (const [machineId, host] of this.hosts) {
       if (listed.has(machineId)) continue
       this.hosts.delete(machineId)
+      host.timer?.cancel()
       const { close } = this.owed(host)
       if (close.length > 0) left.push(this.close(machineId, host, close))
     }
     for (const machineId of listed) {
       if (!this.hosts.has(machineId)) {
-        this.hosts.set(machineId, { since: this.deps.now(), all: true, took: new Map(), told: new Map(), asking: false, changed: false })
+        this.hosts.set(machineId, {
+          since: this.deps.now(), all: true, took: new Map(), told: new Map(), asking: false, changed: false, down: false, wait: ROWS_RETRY_MS,
+        })
       } else if (!moved) continue
       void this.bring(machineId, this.hosts.get(machineId)!)
     }
@@ -346,19 +368,45 @@ export class RowsOut {
     return { rows: [...this.target.values()].map(({ card }) => card), gone: (held ?? []).filter((id) => !this.target.has(id)) }
   }
 
-  /** Asks [host] for what it is owed, and again for what changed meanwhile. */
+  /** The link to [machineId] went down, or that machine was heard again: no timer runs meanwhile, and what it is owed goes
+   *  once as it is back. */
+  link(machineId: string, up: boolean): void {
+    const host = this.hosts.get(machineId)
+    if (!host || host.down !== up) return
+    host.down = !up
+    if (up) void this.bring(machineId, host)
+    else host.timer?.cancel()
+  }
+
+  /** Asks [host] for what it is owed, and again for what changed meanwhile; what it is owed after that waits for its
+   *  timer. */
   private async bring(machineId: string, host: RowHost): Promise<void> {
     host.changed = true
     if (host.asking) return
+    host.timer?.cancel()
     host.asking = true
+    let said: Said = 'taken'
     while (host.changed && this.hosts.get(machineId) === host) {
       host.changed = false
       const { close } = this.owed(host)
-      if (close.length > 0 && !await this.close(machineId, host, close)) continue
+      said = close.length > 0 ? await this.close(machineId, host, close) : 'taken'
       const { post } = this.owed(host)
-      if (post.length > 0 || host.all) await this.post(machineId, host, post)
+      if (said === 'taken' && (post.length > 0 || host.all)) said = await this.post(machineId, host, post)
     }
     host.asking = false
+    if (this.hosts.get(machineId) !== host) return
+    const { close, post } = this.owed(host)
+    if (!host.all && close.length + post.length === 0) {
+      host.wait = ROWS_RETRY_MS
+      return
+    }
+    // The lane tells only of a machine it had a session with.
+    if (said === 'lost' && this.deps.offline(machineId)) host.down = true
+    if (said === 'refused' || host.down) return
+    host.timer = this.deps.setTimer(host.wait, () => {
+      host.wait = Math.min(host.wait * 2, ROWS_RETRY_MAX_MS)
+      void this.bring(machineId, host)
+    })
   }
 
   /** What [host] is to close and to be posted: each row it has not taken as it is, or has not heard. One new again under
@@ -381,21 +429,22 @@ export class RowsOut {
     return last?.newAt !== newAt || !last.heard
   }
 
-  /** One close of [ids] at [host], and whether it answered. */
-  private close(machineId: string, host: RowHost, ids: string[]): Promise<boolean> {
+  /** One close of [ids] at [host]. */
+  private close(machineId: string, host: RowHost, ids: string[]): Promise<Said> {
     return this.deps.ask(machineId, 'notice_close', { machineId: this.deps.self(), ids }, NOTICE_POST_WAIT_MS).then(() => {
       for (const id of ids) host.took.delete(id)
-      return true
+      return 'taken'
     }, (error: unknown) => {
       const kind = failure(error)
       logger(this.deps, 'row · close')(kind)
-      if (!REFUSALS.has(kind)) host.all = true
-      return false
+      if (REFUSALS.has(kind)) return 'refused'
+      host.all = true
+      return 'lost'
     })
   }
 
   /** One post of [rows] to [host], every row when it is owed them all: paid once it took each of them. */
-  private async post(machineId: string, host: RowHost, rows: ReadonlyArray<OutRow & { sound: boolean }>): Promise<void> {
+  private async post(machineId: string, host: RowHost, rows: ReadonlyArray<OutRow & { sound: boolean }>): Promise<Said> {
     const { all } = host
     // A sync that comes meanwhile may owe it every row again.
     host.all = false
@@ -421,6 +470,7 @@ export class RowsOut {
     if (all && dial) for (const id of host.took.keys()) if (!rows.some(({ card }) => card.id === id)) host.took.delete(id)
     if (lost || (all && (!dial || taken.length < rows.length))) host.all = true
     if (dial === false) this.deps.noDial(machineId)
+    return dial ? 'taken' : lost ? 'lost' : 'refused'
   }
 
   private tell({ told, took }: RowHost, id: string, newAt: number | undefined, heard: boolean): void {

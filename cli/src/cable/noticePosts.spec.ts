@@ -864,8 +864,9 @@ describe('RowsOut: this computer\'s own rows at the dial hosts (#5683)', () => {
       void t.rows(need(S1, 1, START))
       await t.answer(A.machineId, LOST)
       t.sent()
-      // Its timer runs, then finds it so.
       t.offline.add(A.machineId)
+      expect(await after(t, 1_000)).toHaveLength(1)
+      await t.answer(A.machineId, LOST)
       expect(await after(t, 3_600_000)).toEqual([])
       // A change is told it all the same: the list may be behind.
       void t.rows(need(S1, 1, START), need(S2, 2, START))

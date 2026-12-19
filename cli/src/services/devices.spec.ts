@@ -34225,10 +34225,10 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
       // As a turn's start on one computer ends its row: B's own close of it may be lost on the way.
       it('its agent\'s next turn ends the stop though the row\'s close was lost: that turn\'s failure is told as it is', async () => {
         const p = await pair()
-        p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
         works(p.b, 1)
         reported(p.b, 1)
         await settle()
+        p.b.way = async () => LOST
         // A sub-agent of that turn still at work starts none.
         ofAgent(p.b, 1, { kind: 'processing', text: 'Working', subagent: true })
         ends(p.b, 1)
@@ -34239,7 +34239,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         failed(p.b, 1)
         await settle()
         for (const dial of [p.pro, p.round]) expect(errorsOn(dial)).toEqual(['The server is overloaded'])
-        // The row itself goes at the next sync.
+        // The row itself goes as B is heard again.
         expect(onlyRow(p.pro)).toMatchObject({ text: LIMIT })
       })
 
@@ -34549,7 +34549,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
         expect(said(p.a, '[device] notice · pick')).toEqual(['[device] notice · pick · failed · Error'])
         p.a.way = (_ask, go) => go()
         // The close of the menu there, and of its question, is lost on its way.
-        p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
+        p.b.way = async () => LOST
         p.b.crossing = () => {}
         closesMenu(p.b)
         await settle()
@@ -35175,7 +35175,7 @@ describe('every Needs you row of a linked computer reaches the account\'s dial (
     stopTurn(p.b, 2)
     await settle()
     const kept = idOn(p.pro, p.b, 2)
-    p.b.way = async (ask, go) => ask.type === 'notice_close' ? { ok: false, error: 'TIMEOUT' } : go()
+    p.b.way = async () => LOST
     closePlace(p.b)
     await settle()
     expect(said(p.b, '[device] row · close')).toEqual(['[device] row · close · error'])

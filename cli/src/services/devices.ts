@@ -2957,6 +2957,7 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
       for (const kind of kinds) usage.rowPosted(kind)
       if (!taken) usage.rowPostFailed()
     }),
+    offline: (machineId) => machines.find(machineId)?.state === 'offline',
   })
   /** While this computer has a dial host elsewhere, its rows are told to it at each change of them (holdLane). */
   let posting = false
@@ -3112,18 +3113,25 @@ export function startDevices(core: CoreApi, ports: CorePorts, deps: DevicesDeps)
   })
   // Another computer out of reach on the lane: its cards here close a minute on, unless it is back. One the live list shows
   // come up is back, and asked for its cards. The lane's own socket open again (a backend redeploy said every machine
-  // gone): each the live list shows ready is back, rather than at the router's next ask.
+  // gone): each the live list shows ready is back, rather than at the router's next ask. This computer's rows wait for the
+  // same word of a dial host (RowsOut.link).
+  const back = (machineId: string): void => {
+    remote.back(machineId)
+    rowsOut.link(machineId, true)
+  }
   fleet?.onLane((event) => part.call('dial', () => {
     if (event.kind === 'open') {
-      for (const m of machines.list().machines) if (m.state === 'ready') remote.back(m.machineId)
-    } else if (event.kind === 'gone') remote.lost(event.machineId)
-    else {
-      remote.back(event.machineId)
+      for (const m of machines.list().machines) if (m.state === 'ready') back(m.machineId)
+    } else if (event.kind === 'gone') {
+      remote.lost(event.machineId)
+      rowsOut.link(event.machineId, false)
+    } else {
+      back(event.machineId)
       syncs.alive(event.machineId)
     }
   }))
   machines.onOnline((machineId) => part.call('dial', () => {
-    remote.back(machineId)
+    back(machineId)
     syncs.online(machineId)
   }))
   /** The send-only lane is held while the account has a dial elsewhere and none is attached here, and never once the
