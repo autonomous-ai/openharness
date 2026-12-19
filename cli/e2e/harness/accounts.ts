@@ -189,6 +189,13 @@ export class AccountsDaemon {
   }
 }
 
+/** When that process started, as the daemon reads it. `$$`: one that starts now. */
+function startedAt(pid: string): number {
+  const said = execFileSync('/bin/sh', ['-c', `ps -o lstart= -p ${pid}`], { env: { ...process.env, LC_ALL: 'C' }, encoding: 'utf8' }).trim()
+  return startMarkerMs(said) ?? raise(`no start of a process in ${JSON.stringify(said)}`)
+}
+const raise = (what: string): never => { throw new Error(what) }
+
 /** A lab that takes no conversation there that another account began, in the way [what] names (fakeEngine.mjs). */
 export const refuses = ({ settings }: Home, what: 'organization' | 'owner' | 'history'): void => writeFileSync(join(settings, `refuse-${what}`), '')
 export const losesConversations = ({ settings }: Home): void => writeFileSync(join(settings, LOSES), '')
@@ -220,12 +227,12 @@ export class AccountAgent {
     const opened = await client.request('agent_create', { engine: 'terminal', cwd }, 60_000)
     if (opened.error) throw new Error(`agent_create: ${JSON.stringify(opened)}`)
     const agent = new AccountAgent(on, a, opened.agent.id, cwd)
-    // The daemon gives a conversation that is open already to the engine that started later, by whole seconds: what `ps` says of
-    // a start. One that came in the same second stays without it until its first prompt, which no person is fast enough for.
+    // The daemon gives a conversation that is open already to the engine that started later, by `ps`, which says whole seconds.
+    // One of the same second stays without it until its first prompt, which no person is fast enough for. On Linux `ps` can be
+    // a second behind the clock, so it is asked of a process that starts now.
     if (again) {
-      const [first] = again.engines(), began = startMarkerMs(execFileSync('ps', ['-o', 'lstart=', '-p', String(first)], { env: { ...process.env, LC_ALL: 'C' } }).toString().trim())
-      if (began === null) throw new Error('When the first engine started can\'t be read')
-      await until('the second after the first engine started', () => Date.now() >= began + 1_000, 5_000, 20)
+      const [first] = again.engines(), began = startedAt(`${first}`)
+      await until('a process to start in a later second than the first engine', () => startedAt('$$') > began, 10_000, 100)
     }
     const { tmuxPane } = await until('the terminal', async () => { const its = await agent.row(); return its.status === 'active' && its.tmuxPane ? its : null }, 60_000, 50)
     await d.tmux.run('send-keys', '-t', tmuxPane, '-l', [
