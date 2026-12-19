@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -483,6 +483,21 @@ describe('a part that fails', () => {
     expect(logged.filter((line) => line.startsWith('[accounts] key not kept'))).toHaveLength(1)
     expect(logged.filter((line) => line.startsWith('[accounts] folders not looked at'))).toHaveLength(1)
     expect(await service.ask('accounts_update', { engine: 'claude', action: 'rename', id: idOf('a'), name: 'Work' })).toEqual({ error: 'INTERNAL' })
+  })
+
+  it('store, whose file cannot be read now: the others are told nothing of who is signed in here, so they keep what they heard', async () => {
+    link('a')
+    people = { a: signedIn(X) }
+    await list(started())
+    const file = join(root, 'data', 'accounts.json')
+    renameSync(file, `${file}.kept`)
+    mkdirSync(file)
+    const service = started()
+    const answer = await service.ask('accounts_sync')
+    expect(answer).toEqual({ at: now, cooldowns: [], shared: [] })
+    rmSync(file, { recursive: true })
+    renameSync(`${file}.kept`, file)
+    expect((await service.ask('accounts_sync')).accounts).toEqual([there(X)])
   })
 
   it('store, as it starts: one line, and it answers', async () => {
