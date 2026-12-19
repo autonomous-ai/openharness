@@ -10,8 +10,9 @@
 //   apps' screens: tabs:switch, tabs:notices:switch, apps, apps:harness, apps:noicon, apps:nowindow, agent:chatgpt:seeit (apps_fixture), and the Needs you
 //   rows (needs_fixture): need:short|long|long:mid|long:end|one|answerin|pane|proceed|line|offline|again|sending|reply (the card over fw),
 //   need:ignored|ignored:last (need:short's Dismiss: the next row's page, k/N one less, or after the last row fw's screen, the card closed),
-//   need:menu|menu:picked|menu:sending|menu:upgrade|menu:closed (Claude Code's usage-limit menu alone, #5326: its choices, Wait
-//   picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers leave),
+//   need:menu|menu:picked|menu:sending|menu:upgrade|menu:closed|menu:line|menu:longest (Claude Code's usage-limit menu alone,
+//   #5326: its choices, Wait picked before Send, its Send on its way, then the lines Upgrade's and a closed menu's answers
+//   leave, the line after 10 s with no answer, and that with the longest text the daemon gives the row, #5735),
 //   inbox:needs, agent:fw:need, agent:be:needs (another room, the band), tabs:needs (Home on tab 0, the band), tabs:notices:needs, and a recap screen
 //   with the rows and the band: recap:<id>[:<suffix>]:need (recap:desk:short:need, recap:desk:long:need, recap:desk:long:mid:need), and the rest due
 //   over fw with the rows waiting: rest:need|need:aside (the first waiting card in the clock's place, #5553), and the pet's two asks
@@ -293,7 +294,7 @@ static const char NEED_LONG[] =
 static void needs_fixture(void)
 {
     const uint8_t vc = HT_NEED_VOICE | HT_NEED_CLARIFY;
-    const ht_need_t rows[] = {
+    ht_need_t rows[] = {
         need_row("n1", "bill", "billing-migrate", "claude", vc, HT_NEED_CARD, "Orca",
                  "Waiting \xc2\xb7 The billing migration is ready, but two staging rows have a currency code the new enum rejects: XBT, "
                  "and one that is blank. Map XBT to BTC and the blank to USD, then run it tonight?"),
@@ -307,6 +308,8 @@ static void needs_fixture(void)
         need_row("n6", "ota", "dial-ota", "claude", 0, HT_NEED_CARD, "", "Going on with the OTA build; nothing to answer until it is done."),
     };
     const int count = (int)(sizeof rows / sizeof rows[0]);
+    static const uint32_t AGES[] = { 240, 720, 3540, 7200, 10800, 86400 };   // how long ago each asked: 4m, 12m, 59m, 2h, 3h, 1d
+    for (int i = 0; i < count; i++) rows[i].age_s = AGES[i];
     pod_model_needs_on(&M, true, true);
     pod_model_needs(&M, rows, count, count, T0);
 }
@@ -318,7 +321,7 @@ static bool need_screen(const char *screen)
         {"short", "n1"}, {"long", "n1"}, {"long:mid", "n1"}, {"long:end", "n1"}, {"one", "n2"}, {"answerin", "n3"}, {"pane", "n5"},
         {"proceed", "n6"}, {"line", "n1"}, {"offline", "n1"}, {"again", "n1"}, {"sending", "n1"}, {"reply", "n1"},
         {"ignored", "n1"}, {"ignored:last", "n1"}, {"menu", "u1"}, {"menu:picked", "u1"}, {"menu:sending", "u1"},
-        {"menu:upgrade", "u1"}, {"menu:closed", "u1"},
+        {"menu:upgrade", "u1"}, {"menu:closed", "u1"}, {"menu:line", "u1"}, {"menu:longest", "u1"},
     };
     const char *page = screen + 5, *id = NULL;
     for (size_t i = 0; i < sizeof PAGES / sizeof PAGES[0]; i++)
@@ -331,8 +334,13 @@ static bool need_screen(const char *screen)
     const bool menu = !strncmp(page, "menu", 4);
     ht_need_t u = need_row("u1", "fw", "firmware-pro", "claude", HT_NEED_PICK, HT_NEED_PANE, "",
                            "Usage limit reached \xc2\xb7 Resets Dec 17 12:50 PM");
+    u.age_s = 1080;   // 18m
+    const bool longest = !strcmp(page, "menu:longest");
+    if (longest)   // the widest reset in the letter's face (test_ph_need menu_letter_whole)
+        snprintf(u.text, sizeof u.text, "%s", "Usage limit reached \xc2\xb7 Resets May 24 10:44 AM");
     if (menu) {   // a frame with the menu alone: the daemon's three choices, as it words them (cli limitMenu.ts)
-        static const char *const labels[] = {"Stop and wait", "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
+        const char *const labels[] = {"Stop and wait", longest ? "Wait, then continue at May 24 10:44 AM"
+                                                               : "Wait, then continue at Dec 17 12:50 PM", "Upgrade"};
         for (int i = 0; i < 3; i++) {
             u.opt[i].key = (uint8_t)i;
             snprintf(u.opt[i].label, sizeof u.opt[i].label, "%s", labels[i]);
@@ -353,6 +361,7 @@ static bool need_screen(const char *screen)
                                                                                  : "Not sent: the menu closed on your computer.");
             pod_model_needs(&M, &u, 1, 1, T0);
         }
+        if (!strcmp(page, "menu:line") || longest) ht_needs_tick(&M.needs, T0 + HT_NEEDS_PICK_MS);   // no answer in 10 s
         return true;
     }
     N.card.up = true;

@@ -105,6 +105,10 @@ export type DialRingFailedSource = typeof DIAL_RING_FAILED_SOURCES[number]
 export type DialRingFailedKind = typeof DIAL_RING_FAILED_KINDS[number]
 export type DialWaitCleared = typeof DIAL_WAIT_CLEARED[number]
 export type DialNeedsQuestionKind = typeof DIAL_NEEDS_QUESTION_KINDS[number]
+/** The kinds of a linked computer's own Needs you rows as they cross to the account's dial host, counted by kind alone
+ *  (#5683, docs/plans/2026-12-18-remote-needs-rows-design.md). */
+export const DIAL_REMOTE_ROW_KINDS = ['wait', 'question', 'dialog', 'menu', 'quota', 'stopped'] as const
+export type DialRemoteRowKind = typeof DIAL_REMOTE_ROW_KINDS[number]
 
 export const DIAL_USAGE_FILE = 'dial-usage.json'
 export const DIAL_USAGE_FILE_VERSION = 1
@@ -177,6 +181,12 @@ export const DIAL_DEVICE_METRICS = [
   // Each Needs you row for a dialog that rang a dial, by the dialog's kind alone
   // (docs/plans/2026-12-15-dialog-needs-you-design.md, "Measure").
   ...DIAL_NEEDS_DIALOG_KINDS.map(k => `dial_needs_dialog_${k}` as const),
+  // A linked computer's rows (docs/plans/2026-12-18-remote-needs-rows-design.md, "Measures and logs"): on the dial host,
+  // each row shown, rung and closed, by its kind; on the agent's computer, each new or changed row card in a post by its
+  // kind, and each post no host took.
+  ...DIAL_REMOTE_ROW_KINDS.flatMap(k => [`dial_remote_row_${k}_shown`, `dial_remote_row_${k}_rang`,
+    `dial_remote_row_${k}_closed`] as const),
+  ...DIAL_REMOTE_ROW_KINDS.map(k => `dial_row_post_${k}` as const), 'dial_row_post_failed',
   // Each outside wait the devices' 3 s check ended, by what ended it alone
   // (docs/plans/2026-12-16-card-closes-on-terminal-answer-design.md, "Measures").
   ...DIAL_WAIT_CLEARED.map(k => `dial_wait_cleared_${k}` as const),

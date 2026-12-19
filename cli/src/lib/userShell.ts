@@ -14,6 +14,8 @@ import { isAbsolute } from 'node:path'
  */
 export function currentUserShell(): string | undefined {
   if (process.env.SHELL && isAbsolute(process.env.SHELL)) return process.env.SHELL
+  // A Windows account has no shell.
+  if (process.platform === 'win32') return undefined
   try {
     const shell = userInfo().shell
     return shell && isAbsolute(shell) ? shell : undefined
