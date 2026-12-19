@@ -520,10 +520,10 @@ void main() {
           ],
         here: true,
       );
-      final signedIn = <(String, AccountEngine, String?)>[];
+      final signedIn = <(String, AccountEngine, AccountToSignIn)>[];
       await f.show(
         onSignIn: (computer, engine, account) =>
-            signedIn.add((computer.name, engine, account?.id)),
+            signedIn.add((computer.name, engine, account)),
       );
       final team = find.byKey(const ValueKey('account-elsewhere:t'));
       for (final text in ['Team', 'Sign in to Team on Mac Studio']) {
@@ -538,10 +538,22 @@ void main() {
         find.descendant(of: team, matching: find.text('Sign in')),
       );
       await tester.tap(f.within('lab', find.text('Sign in')));
-      expect(signedIn, [
-        ('Mac Studio', AccountEngine.claude, null),
-        ('Mac Studio', AccountEngine.claude, 'lab'),
-      ]);
+      expect(
+        [for (final (computer, engine, _) in signedIn) (computer, engine)],
+        [
+          ('Mac Studio', AccountEngine.claude),
+          ('Mac Studio', AccountEngine.claude),
+        ],
+      );
+      // Which one was clicked, also when it has no folder here.
+      expect(
+        signedIn.first.$3,
+        isA<AccountNotHere>().having((each) => each.account.key, 'key', 't'),
+      );
+      expect(
+        signedIn.last.$3,
+        isA<AccountHere>().having((each) => each.account.id, 'id', 'lab'),
+      );
       expect(f.within('work', find.text('Sign in')), findsNothing);
     },
   );
@@ -592,10 +604,17 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('MacBook Pro · Dell'), findsOneWidget);
+      // This computer is said once, over its accounts; the others have their names.
+      expect(find.text('This device'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('This device')).dy,
+        lessThan(tester.getTopLeft(find.text('Claude Code').first).dy),
+      );
       expect(f.row('work-b'), findsNothing);
       await tester.tap(find.text('Other machines'));
       await tester.pumpAndSettle();
       expect(find.text('add claude on MacBook Pro'), findsOneWidget);
+      expect(find.text('This device'), findsOneWidget);
       f
         ..has('work-b', '61% used · resets in 3h 11m')
         ..has('default-b', 'System default');

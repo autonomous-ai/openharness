@@ -94,6 +94,63 @@ Future<void> _pickLens(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets('the token mix is drawn as a bar of its parts', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness: Brightness.dark),
+        home: const Scaffold(
+          body: TokenMixBar(totals: UsageTotals(freshInput: 300, output: 100)),
+        ),
+      ),
+    );
+    Size drawn(Color colour) => tester.getSize(
+      find.byWidgetPredicate(
+        (widget) => widget is ColoredBox && widget.color == colour,
+      ),
+    );
+    final input = drawn(usageMixColours.freshInput);
+    final output = drawn(usageMixColours.output);
+    expect([input.height, output.height], [10, 10]);
+    expect(input.width / output.width, closeTo(3, .01));
+  });
+
+  testWidgets("a provider's share is drawn as a bar, as tall as its track", (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(brightness: Brightness.dark),
+        home: Scaffold(
+          body: ProviderUsageRow(
+            ledger: const ProviderLedger(
+              provider: LedgerProvider.claude,
+              totals: UsageTotals(output: 600),
+            ),
+            state: const LedgerScanState(
+              provider: LedgerProvider.claude,
+              status: LedgerStatus.ok,
+              enabled: true,
+            ),
+            grandTotal: 1000,
+            onToggle: (_) {},
+          ),
+        ),
+      ),
+    );
+    Size drawn(Color colour) => tester.getSize(
+      find.descendant(
+        of: find.byType(ProviderUsageRow),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is ColoredBox && widget.color == colour,
+        ),
+      ),
+    );
+    final used = drawn(AppPalette.accent), rest = drawn(AppSurface.recess);
+    expect(used.height, 5);
+    expect(rest.height, 5);
+    expect(used.width / (used.width + rest.width), closeTo(.6, .01));
+  });
+
   setUpAll(loadRealFonts);
 
   /// A controller over fake scanners and in-memory storage — never a real
