@@ -411,6 +411,56 @@ describe('links in System default', () => {
       expect([links('skills/a'), left()]).toEqual([join(person, 'dotfiles/a'), ['a']])
     })
 
+    describe('when the process ended with the copy aside', () => {
+      const dotfiles = () => join(person, 'dotfiles/a')
+      beforeEach(() => {
+        moves()
+        renameSync(join(home, 'skills/a'), join(home, 'skills/a.harness-aside'))
+        const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+        kept.files['skills/a'] = { size: 1, time: 1, begun: true }
+        writeFileSync(recordFile(), JSON.stringify(kept))
+      })
+      const isBack = () => expect([links('skills/a'), there('skills/a/SKILL.md'), there('skills/a/scripts/run.sh'), readdirSync(join(home, 'skills'))]).toEqual([null, 'First.', 'run', ['a']])
+
+      it('it is back when what the link leads to is gone', async () => {
+        renameSync(dotfiles(), join(person, 'away'))
+        expect(await prepare()).toEqual({ changed: 0, left: 0 })
+        isBack()
+      })
+
+      it('it is back when System default has a folder there again, and follows that', async () => {
+        rmSync(join(source, 'skills/a'))
+        renameSync(dotfiles(), join(source, 'skills/a'))
+        expect(await prepare()).toEqual({ changed: 0, left: 0 })
+        isBack()
+        put('skills/a/SKILL.md', 'Second, longer.')
+        expect(await prepare()).toEqual({ changed: 1, left: 0 })
+        expect(there('skills/a/SKILL.md')).toBe('Second, longer.')
+      })
+
+      it('it is back while what the link leads to does not answer, and makes way once it has', { timeout: 10_000 }, async () => {
+        silentDisk.path = dotfiles()
+        expect(await prepare()).toEqual(own)
+        isBack()
+        await answers()
+        expect(await prepare()).toEqual({ changed: 1, left: 0 })
+        expect([links('skills/a'), readdirSync(join(home, 'skills'))]).toEqual([dotfiles(), ['a']])
+      })
+
+      it('and a folder is there again since: that is the account\'s, and the copy goes', async () => {
+        put('skills/a/notes.md', 'Mine.', home)
+        for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
+        expect([readdirSync(join(home, 'skills')), readdirSync(join(home, 'skills/a'))]).toEqual([['a'], ['notes.md']])
+      })
+
+      it('and both hold something of the account\'s, both stay', async () => {
+        put('skills/a/notes.md', 'Mine.', home)
+        put('skills/a.harness-aside/more.md', 'Mine too.', home)
+        for (let i = 0; i < 2; i++) expect(await prepare()).toEqual(own)
+        expect([there('skills/a/notes.md'), there('skills/a.harness-aside/more.md')]).toEqual(['Mine.', 'Mine too.'])
+      })
+    })
+
     it('is done with when the process ended once the link was there, and follows System default back into a folder', async () => {
       const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
       moves()
@@ -731,6 +781,33 @@ describe('on a disk that does not answer', () => {
     answers()
     put('CLAUDE.md', 'Be very short.')
     expect(await prepare()).toEqual({ changed: 0, left: 0 })
+  })
+
+  it('a file that may have come in a call cut short is known again once its disk answers', ends, async () => {
+    put('skills/a/SKILL.md', 'First.')
+    await prepare()
+    const kept = JSON.parse(readFileSync(recordFile(), 'utf8'))
+    delete kept.files['skills/a/SKILL.md'].hash
+    kept.files['skills/a/SKILL.md'].begun = true
+    writeFileSync(recordFile(), JSON.stringify(kept))
+    silentDisk.path = join(source, 'skills/a')
+    expect(await prepare()).toEqual({ changed: 0, left: 1 })
+    await answers()
+    expect(await prepare()).toEqual({ changed: 0, left: 0 })
+    put('skills/a/SKILL.md', 'Second, longer.')
+    expect(await prepare()).toEqual({ changed: 1, left: 0 })
+  })
+
+  it('what it has is not forgotten for it, however much else there is', ends, async () => {
+    for (let i = 0; i < 5; i++) put(`skills/a/${i}.md`, 'First.')
+    await prepare()
+    silentDisk.path = join(source, 'skills/a')
+    put('CLAUDE.md', 'Be short.')
+    const most = { files: 2, bytes: 1000 }
+    expect(await prepare({ most })).toEqual({ changed: 1, left: 1 })
+    await answers()
+    put('skills/a/0.md', 'Second, longer.')
+    expect((await prepare()).changed).toBe(1)
   })
 
   it.skipIf(!posix)('five links that lead to one volume hold one file thread, and the rest comes', ends, async () => {
