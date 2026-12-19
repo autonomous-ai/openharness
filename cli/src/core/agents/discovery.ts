@@ -4,9 +4,9 @@
  * permissions, profile homes, DSH), is looked at again for the services that follow agents (its DSH's viewer, a
  * browser its person left on), and wakes a dormant one; a row whose engine exited keeps its conversation or goes
  * dormant; a row whose pane is gone is removed, unless restore never ran, and saved with its views kept when the pane
- * ended with its terminal server. A new agent that takes the pane its previous
- * agent ended in (an engine typed into the shell an exit left, or a process opened over a bound agent) is said to have
- * taken it, and what went with the pane goes to it (decision 19; core/agentLife.ts `taken`).
+ * ended with its terminal server, at a second look when its engine still ran at the first. A new agent that takes the
+ * pane its previous agent ended in (an engine typed into the shell an exit left, or a process opened over a bound agent)
+ * is said to have taken it, and what went with the pane goes to it (decision 19; core/agentLife.ts `taken`).
  *
  * Moved verbatim out of the reconciler's options in `runForeground` (the core boundary, step 10:
  * docs/design/2026-10-03-harnessd.md). The reconciler itself, with what it scans, stays there.
@@ -438,7 +438,15 @@ export function createDiscoveryHandlers({
     console.log(`[discovery] ${sid(agent.agentId)} dormant · ${reason}`)
     announceSession(agent)
   }
-  const onRemoved = async (agent: RegisteredSession, reason: AbsenceReason): Promise<void> => {
+  /**
+   * Agents whose terminal server ended while their engine still ran, kept for a second look, by agent and process: an
+   * engine still exiting then reads as running, and such an agent, retired at once, left its tab (#5708). Only rows still
+   * in the registry.
+   */
+  const kept = new Set<string>()
+  const keptKey = (agent: RegisteredSession): string =>
+    `${agent.agentId}\u0000${agent.processIdentity?.pid}\u0000${agent.processIdentity?.startMarker}`
+  const onRemoved = async (agent: RegisteredSession, reason: AbsenceReason): Promise<PassAnswer> => {
     // A missing waiting shell does not end the conversation held for preparation/recovery.
     if (agent.launch?.state === 'held') {
       registry.setActive(agent.agentId, false)
@@ -455,16 +463,30 @@ export function createDiscoveryHandlers({
       announceSession(agent)
       return
     }
+    for (const key of kept) if (!registry.byAgent(key.slice(0, key.indexOf('\u0000')))) kept.delete(key)
+    // Kept at a first look: this is its second, whatever this pass's reason. A new server that answered meanwhile makes
+    // it no less a pane that ended with its server.
+    const second = kept.delete(keptKey(agent))
     // Its terminal server ended, and every pane with it: nobody closed this agent. Retired as closed, every agent's
     // `agent_deleted` closed every tab's panes on the desk (#5407). Saved instead, and announced as saved: each pane
     // stays, says Stopped, and Opens the conversation again on whatever server runs by then. Archived like any other
     // stopped harness, so a stale pane id a new server hands out again never names it.
     // Not a shell: a person's `exit` in the last shell pane ends the server too (tmux keeps no shell pane whose
-    // process exited), and that pane was closed, with nothing to Open. Nor an agent whose engine may still run: a
-    // server whose socket was removed reads as none while its engines run on, and an Open would start a second one.
-    // Both are retired as before.
-    if (reason === TERMINAL_SERVER_GONE && !isTerminalEngine(agent.engine) && (await checkPidRuntime(agent)).state === 'gone') {
-      console.log(`[discovery] ${sid(agent.agentId)} saved · ${reason}`)
+    // process exited), and that pane was closed, with nothing to Open. Retired as before.
+    const serverGone = (second || reason === TERMINAL_SERVER_GONE) && !isTerminalEngine(agent.engine)
+    const engine = serverGone ? (await checkPidRuntime(agent)).state : null
+    // An engine that may still run: one still exiting reads as running, so the agent stays as it is, dormant in its tab,
+    // and the next pass, which comes soon, looks once more. One still running then runs on: a server whose socket was
+    // removed reads as none while its engines run on, and an Open would start a second one. Retired as before.
+    if (serverGone && engine !== 'gone' && !second) {
+      kept.add(keptKey(agent))
+      registry.setActive(agent.agentId, false)
+      announceSession(agent)
+      return 'soon'
+    }
+    if (engine === 'gone') {
+      console.log(second ? `[discovery] ${sid(agent.agentId)} saved at a second look · ${TERMINAL_SERVER_GONE}`
+        : `[discovery] ${sid(agent.agentId)} saved · ${reason}`)
       await forgetSession(agent.agentId, { force: true, captured: structuredClone(agent), keepViews: true })
       let saved: RegisteredSession | null = null
       try { saved = stoppedAgents.get(agent.agentId) } catch { /* unreadable: its views close, below */ }

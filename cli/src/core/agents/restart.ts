@@ -137,7 +137,8 @@ export interface RestartDeps {
   /** Each runtime's own backend: a row restarts on the one its pane is in (`restartTargetOf`). */
   terminals: Pick<TerminalBackendCoordinator, 'backendFor'>
   sameRestartTarget: PaneSwap['sameRestartTarget']
-  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute' | 'releaseRoute'>
+  /** Its `endedWithServer` absent, no pane is known to have ended with its server. */
+  agentReconciler: Pick<TerminalAgentReconciler, 'holdRoute' | 'releaseRoute'> & Partial<Pick<TerminalAgentReconciler, 'endedWithServer'>>
   terminalHintMachineName: () => string
   announceSession: (session: RegisteredSession) => void
   refreshGridAssignment: (session: RegisteredSession) => void
@@ -214,6 +215,9 @@ export function createAgentRestarter({
     }
     const held = restartHeld(session.agentId)
     if (held) return held
+    // Its pane ended with its server, and the core looks at it once more (core/agents/discovery.ts): a new server numbers
+    // its panes from %0 again, so one of its id is someone else's, never respawned. Busy until that look, seconds (#5708).
+    if (agentReconciler.endedWithServer?.(session)) return { ok: false, error: 'AGENT_BUSY' }
     // Restart respawns in place: a row with no runtime on a backend that can (holdOpen and respawn) cannot be
     // restarted here. Its tmux runtime first, never the bare `tmuxPane` (a ptyhost pane's id, on a ptyhost row).
     const place = restartTargetOf(session, (candidate) => terminals.backendFor(candidate))
@@ -221,7 +225,9 @@ export function createAgentRestarter({
     const { backend, runtime } = place
     const target = structuredClone(session)
     const operation = () => operationCurrent() && terminals.backendFor(runtime) === backend
+    // Its pane ending with its server meanwhile changes no receipt of an agent already inactive: only the mark says so.
     const current = () => operation() && sameRestartTarget(target) && matchesLaunchReceipt(registry.byAgent(target.agentId), target)
+      && !agentReconciler.endedWithServer?.(target)
     const changed = { ok: false, error: 'AGENT_CHANGED', detail: 'The harness changed or stopped during restart.' } as const
     if (!current()) return changed
     // A folder on a computer that does not answer would hold the core in the synchronous check below: asked first, bounded.

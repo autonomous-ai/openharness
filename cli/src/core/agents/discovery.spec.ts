@@ -1030,14 +1030,68 @@ describe('discovery', () => {
       removedAsBefore(run, shell)
     })
 
-    // A server whose socket was removed reads as none while its engines run on: Open would start a second one.
-    it.each(['alive', 'unknown'] as const)('retires an agent whose engine process is %s as before', async (state) => {
+    const running = (over: Partial<RegisteredSession> = {}) =>
+      row({ processIdentity: { pid: 42, startMarker: 'now', executable: 'claude' }, ...over } as Partial<RegisteredSession>)
+    const keptAsItIs = (run: ReturnType<typeof setup>, agent: RegisteredSession) => {
+      expect(run.deps.forgetSession).not.toHaveBeenCalled()
+      expect(run.deps.send).not.toHaveBeenCalled()
+      expect(run.deps.sendCommander).not.toHaveBeenCalled()
+      expect(run.deps.registry.setActive).toHaveBeenCalledWith(agent.agentId, false)
+      expect(run.deps.announceSession).toHaveBeenCalledWith(agent)
+    }
+
+    // An engine still exiting as its server ends reads as running: the agent was retired at once, and its pane left the
+    // tab (#5708). It stays as it is for one more look, which the pass that reaches it next makes, whatever that pass's
+    // reason: a new server that answered meanwhile makes it no less a pane that ended with its server.
+    it.each(['terminal server gone', 'terminal runtime absent after 2 confirmed scans'] as const)(
+      'keeps an agent whose engine runs at the first look, and saves it once its engine is gone at the second: %s', async (second) => {
+        const saved = { ...row(), active: false }
+        const run = setup({ stoppedAgents: { finishResume: vi.fn(), get: vi.fn(() => saved), list: vi.fn(() => []), remove: vi.fn(), resumeReservedAt: vi.fn(() => null) } })
+        const agent = running()
+        run.rows.set(agent.agentId, agent)
+        vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+        await expect(run.handlers.onRemoved(agent, 'terminal server gone')).resolves.toBe('soon')
+        keptAsItIs(run, agent)
+        vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'gone', reason: 'fixture' })
+        await run.handlers.onRemoved(agent, second)
+        expect(run.deps.forgetSession).toHaveBeenCalledExactlyOnceWith('a1', { force: true, captured: agent, keepViews: true })
+        expect(run.deps.publishStoppedAgent).toHaveBeenCalledWith(saved)
+        expect(run.deps.send).not.toHaveBeenCalled()
+        expect(console.log).toHaveBeenCalledWith('[discovery] a1 saved at a second look · terminal server gone')
+      })
+
+    // One that outlives its server by a whole look is not exiting: it runs on, as when the socket of a server that runs was
+    // removed, and Open would start a second one on the same conversation. Retired as before, once, at the second look.
+    it.each(['alive', 'unknown'] as const)('retires an agent whose engine process is %s at both looks, once, at the second', async (state) => {
       const run = setup()
-      const agent = row({ processIdentity: { pid: 42, startMarker: 'now', executable: 'claude' } } as Partial<RegisteredSession>)
+      const agent = running()
+      run.rows.set(agent.agentId, agent)
       vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state, reason: 'fixture' } as never)
       await run.handlers.onRemoved(agent, 'terminal server gone')
-      expect(checkPidRuntime).toHaveBeenCalledWith(agent)
+      keptAsItIs(run, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state, reason: 'fixture' } as never)
+      await expect(run.handlers.onRemoved(agent, 'terminal server gone')).resolves.toBeUndefined()
+      expect(checkPidRuntime).toHaveBeenLastCalledWith(agent)
       removedAsBefore(run, agent)
+    })
+
+    // What is kept for a second look is only the rows still in the registry: one decided elsewhere meanwhile (deleted,
+    // or its pane taken) is not remembered.
+    it('forgets a kept agent that left the registry before its second look', async () => {
+      const run = setup()
+      const agent = running(), other = running({ agentId: 'a2' })
+      run.rows.set(agent.agentId, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+      await run.handlers.onRemoved(agent, 'terminal server gone')
+      run.rows.delete(agent.agentId)
+      run.rows.set(other.agentId, other)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+      await run.handlers.onRemoved(other, 'terminal server gone')
+      // The same row again, with the same process: a first look, not a second.
+      run.rows.set(agent.agentId, agent)
+      vi.mocked(checkPidRuntime).mockResolvedValueOnce({ state: 'alive' })
+      await expect(run.handlers.onRemoved(agent, 'terminal server gone')).resolves.toBe('soon')
+      expect(run.deps.forgetSession).not.toHaveBeenCalled()
     })
 
     it('does not hold the pass for the saved announcement', async () => {
