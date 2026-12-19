@@ -11,6 +11,7 @@ import { LINKED_FILE, profileId } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { createFrameParts } from '../core/frameParts.js'
 import { fakeCore } from '../testing/fakeCore.js'
+import { PRODUCT_USAGE_ACCOUNT_METRICS } from '../lib/productUsageContract.js'
 import { answers, silentDisk } from '../testing/silentDisk.js'
 import { ACCOUNTS_REQUESTS, startAccounts, type AccountsDeps } from './accounts.js'
 
@@ -48,6 +49,8 @@ const AWAY: Asker = { local: false, owner: true, accountOwner: true }
 
 let root = '', home = '', now = NOW
 let logged: string[] = []
+/** The product counts asked for, in order. */
+let counted: string[] = []
 /** Who each folder is signed in as, and what the daemon last heard of its usage, by the folder's name. */
 let people: Record<string, Identity>, usage: Record<string, { key: string; windows: UsageWindow[] } | null>
 /** The identities asked for, by the folder's name, with whether afresh. */
@@ -59,7 +62,7 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'accounts-service-')))
   home = join(root, 'home')
   mkdirSync(home); mkdirSync(join(root, 'data'), { mode: 0o700 })
-  now = NOW; logged = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []
+  now = NOW; logged = []; counted = []; real.elsewhere = async () => false; people = {}; usage = {}; asked = []
   other = { sent: [], answer: null }
   for (const level of ['log', 'info', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation((...line) => { logged.push(line.map(String).join(' ')) })
 })
@@ -111,7 +114,7 @@ function started(over: Partial<AccountsDeps> = {}, machineId = '', put?: CoreApi
   let tell: (event: AgentLife) => void = () => {}
   const published: Service['published'] = []
   const requests: ServiceRequests = startAccounts(
-    fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, agents: {
+    fakeCore({ dataDir: join(root, 'data'), daemon: { machineId: () => machineId }, count: (metric) => { counted.push(metric) }, agents: {
       follow: (listener, options) => { expect(options).toEqual({ each: true, frames: true }); tell = listener; return () => {} },
       publishFrame: (session, fields) => {
         put?.(session, fields)
@@ -861,6 +864,49 @@ describe('an agent that stops at its limit', () => {
     expect(service.published.at(-1)).toEqual(['one', { accountState: offered() }])
   })
 
+  describe('is counted once a stop', () => {
+    it('as another account is offered, however often the choice is made again', async () => {
+      const service = up()
+      stop(service)
+      await soon(() => expect(counted).toEqual(['account_offered_claude']))
+      await list(service, { refresh: idOf('spare') })
+      service.tell({ kind: 'running', session: row() })
+      await settled()
+      expect(counted).toEqual(['account_offered_claude'])
+    })
+
+    it('as every account is at its limit', async () => {
+      const service = up()
+      const full = [{ engine: 'claude', key: Y, window: 'five_hour', until: at + HOUR, hitAt: Date.now() }]
+      await service.ask('accounts_sync', { at: Date.now(), cooldowns: full }, AWAY)
+      stop(service)
+      await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ show: 'none' }))
+      await soon(() => expect(counted).toEqual(['account_all_limited_claude']))
+      await list(service, { refresh: idOf('spare') })
+      await settled()
+      expect(counted).toEqual(['account_all_limited_claude'])
+    })
+
+    it('not as a sign-in is all there is', async () => {
+      people.spare = { state: 'out' }
+      const service = up()
+      stop(service)
+      await soon(() => expect(service.published.at(-1)?.[1].accountState).toMatchObject({ why: 'signed_out' }))
+      expect(counted).toEqual([])
+    })
+
+    it('not again by a service that starts again', async () => {
+      const before = up()
+      stop(before)
+      await soon(() => expect(counted).toEqual(['account_offered_claude']))
+      const after = up()
+      after.tell({ kind: 'running', session: row() })
+      await soon(() => expect(after.published).toHaveLength(1))
+      await settled()
+      expect(counted).toEqual(['account_offered_claude'])
+    })
+  })
+
   it('a row whose choice is gone is cleared', async () => {
     const service = up()
     stop(service)
@@ -1331,6 +1377,59 @@ describe('an agent that stops at its limit', () => {
       expect(await pick({ stop: id, action: 'back' })).toEqual({ ok: true })
       await soon(() => expect(last()).toEqual({ show: 'moved', from: idOf('spare'), to: idOf('work') }))
       expect([restarts.at(-1)!.home, said]).toEqual([join(home, 'work'), []])
+    })
+
+    describe('and is counted once', () => {
+      /** Every switch, as its end: the offer before it has a count of its own. */
+      const ends = () => counted.filter((metric) => metric.startsWith('account_switch_'))
+
+      it('as it is done', async () => {
+        const id = await offeredOne()
+        await pick({ stop: id, action: 'switch' })
+        await soon(() => expect(last()).toMatchObject({ show: 'moved' }))
+        await soon(() => expect(ends()).toEqual(['account_switch_claude_tap_done']))
+        // A tap too late, and the end of its first turn there.
+        await pick({ stop: id, action: 'switch' })
+        turns.end('one')
+        await settled()
+        expect(ends()).toEqual(['account_switch_claude_tap_done'])
+      })
+
+      it.each<[string, string, () => void]>([
+        ['refused', 'refused', () => { doing = { ...IDLE, state: 'draft' } }],
+        ['went back', 'went_back', () => { instead = [async () => { moves(join(home, 'work')); return { ran: 'old', sessionId: SESSION } }] }],
+        ['the lab refused it', 'server_refused', () => {
+          instead = [async () => { moves(join(home, 'spare')); doing = { state: 'asks', dialog: 'account', commands: 0 }; return { ran: 'new', sessionId: SESSION } }]
+        }],
+      ])('as it %s', async (_, end, happens) => {
+        const id = await offeredOne()
+        happens()
+        await pick({ stop: id, action: 'switch' })
+        await soon(() => expect(last()).toMatchObject({ show: 'refused' }))
+        await soon(() => expect(ends()).toEqual([`account_switch_claude_tap_${end}`]))
+      })
+
+      it('a second tap while it is under way, a stale one and a Wait count nothing', async () => {
+        let go!: () => void
+        const open = new Promise<void>((resolve) => { go = resolve })
+        const id = await offeredOne()
+        instead = [async () => { await open; moves(join(home, 'spare')); return { ran: 'new', sessionId: SESSION } }]
+        await pick({ stop: id, action: 'switch' })
+        await soon(() => expect(restarts).toHaveLength(1))
+        expect(await pick({ stop: id, action: 'switch' })).toEqual({ error: 'ALREADY' })
+        expect(await pick({ stop: 'x', action: 'switch' })).toEqual({ error: 'STALE_STOP' })
+        expect(await pick({ stop: 'x', action: 'wait' })).toEqual({ error: 'STALE_STOP' })
+        expect(ends()).toEqual([])
+        go()
+        await soon(() => expect(ends()).toEqual(['account_switch_claude_tap_done']))
+      })
+
+      it('with a name the counters have, and no id, name or folder', async () => {
+        const id = await offeredOne()
+        await pick({ stop: id, action: 'switch' })
+        await soon(() => expect(ends()).toHaveLength(1))
+        for (const metric of counted) expect(PRODUCT_USAGE_ACCOUNT_METRICS).toContain(metric)
+      })
     })
 
     it('a core that can\'t: UNSUPPORTED, for a choice and for one picked by name', async () => {
