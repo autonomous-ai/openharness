@@ -1723,6 +1723,20 @@ describe('a service that starts again', () => {
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
   })
 
+  it('as the agent was being sent back, and still on its way: the record stays until that is known', async () => {
+    await start('b')
+    agent()
+    const row = rowOf()
+    agents.get('agent-1')!.row = { ...row, launch: { state: 'ready', home: { home: null, transcriptPath: 'x' } } } as unknown as AgentView
+    await left('restarting', { said: true })
+    await until(() => switcher.state('agent-1')?.show === 'refused')
+    expect([switcher.state('agent-1')?.why, store.switches(now).length, restarts, ends]).toEqual(['unsure', 1, [], []])
+    agents.get('agent-1')!.row = row
+    await switcher.resume([row])
+    await over()
+    expect([switcher.state('agent-1')?.why, restarts, said]).toEqual(['went_back', [], []])
+  })
+
   it('finds the agent back on the old account after the message: it went back', async () => {
     await start('b')
     agent()
