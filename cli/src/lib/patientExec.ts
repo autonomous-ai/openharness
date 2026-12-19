@@ -103,8 +103,8 @@ export type ExitingChild = Partial<Pick<ChildProcess, 'stdout' | 'stderr' | 'exi
  * write end keeps it open as long as that process lives: on Windows any child started at the same moment inherits it.
  * Once the child has exited, its output gets one turn of the loop to reach its end: a child's exit and the end of its
  * output are read in the same turn, so one still open then is held. It is closed on our side, which ends the wait, after
- * `held` is told and the command named in the log. An output that ended is whole and left alone. The worker's copy is
- * in offThreadExec.ts, which cannot import this.
+ * `held` is told and the command named in the log. An output that ended is whole and left alone. The probe worker runs a
+ * copy (offThreadExec.ts): its source is a string, which imports nothing of this module.
  */
 export function endHeldOutput(file: string, child: ExitingChild | undefined, held: () => void = () => {}): void {
   const end = (): void => {
