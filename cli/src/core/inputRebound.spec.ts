@@ -12,7 +12,7 @@ const PASTE_MS = 100
 
 /**
  * An agent whose `/clear` gives it another conversation in the same pane and process (#5748), with the daemon's own input and
- * its own way to let a conversation go. Its screen is read only under the conversation it is in, as the reader's fence has it.
+ * its own way to let a conversation go. Its screen and its box are read only under the conversation it is in, as the reader's fence has it.
  */
 function build() {
   const t = { box: '', deaf: false, sent: [] as string[], said: [] as string[], dial: [] as string[],
@@ -20,7 +20,8 @@ function build() {
   const enter = (): void => { if (t.deaf) return; if (t.box) t.sent.push(t.box); t.box = '' }
   const { input, deviceInput } = createInput({
     readScreen: async (session: RegisteredSession, capture: string | null) => session.sessionId === t.session.sessionId ? readInlineScreen(session, capture) : null,
-    submission: inlineSubmission, resolve: (id: string) => id === 'a1' || id === t.session.sessionId ? t.session : undefined, byAgent: () => t.session,
+    submission: { ...inlineSubmission, read: async (session: RegisteredSession, capture: string, prompt: string) => session.sessionId === t.session.sessionId ? inlineSubmission.read(session, capture, prompt) : null },
+    resolve: (id: string) => id === 'a1' || id === t.session.sessionId ? t.session : undefined, byAgent: () => t.session,
     terminal: {
       validateTerminal: async () => true,
       captureTerminal: async () => ['● Done.', '', rule, `❯ ${t.box}`, rule, '  ? for shortcuts'].join('\n'),
@@ -90,6 +91,20 @@ describe('messages sent as /clear gives the agent another conversation (#5748)',
     await rebound()
     await pass(20_000)
     expect(t).toMatchObject({ sent: ['the first ask'], box: '' })
+  })
+
+  it.each([['a person\'s', undefined], ['a delivery', 'x1']])('%s, sent in the new conversation, is not said to be unconfirmed while its turn is slow to come', async (_, deliveryId) => {
+    const { t, input, rebound } = build()
+    input.submit('a1', 'the first ask', deliveryId)
+    await pass(PASTE_MS / 2)
+    await rebound()
+    while (!t.sent.length) await pass(100)
+    const said = [...t.said]
+    await pass(8_000)
+    expect(t.said).toEqual(said)
+    expect(input.awaitingConfirmation('a1')).toBe(true)
+    input.onTurnStarted('a1', 'the first ask')
+    expect(t.dial.at(-1)).toBe(deliveryId && 'x1 started')
   })
 
   it('a dial\'s message waits for a person\'s being typed', async () => {
