@@ -1,14 +1,17 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { harnessRoot } from '../config/harnessHome.js'
 import { LINKED_FILE as CLAUDE_LINKED, listClaudeProfiles } from '../lib/claudeHomes.js'
 import { linkClaudeProfile } from '../lib/claudeProfiles.js'
 import { LINKED_FILE as CODEX_LINKED } from '../lib/codexHomes.js'
 import { linkCodexProfile, listCodexProfiles } from '../lib/codexProfiles.js'
+import { answers, silentDisk } from '../testing/silentDisk.js'
 import { offeredFolders } from './offered.js'
 import type { Account, AccountEngine } from './types.js'
+
+vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
 let root = '', home = ''
 let environment: Record<string, string> = {}
@@ -19,6 +22,7 @@ beforeEach(() => {
   environment = { PATH: join(root, 'bin') }
 })
 afterEach(() => {
+  answers()
   rmSync(root, { recursive: true, force: true })
   for (const file of [CLAUDE_LINKED, CODEX_LINKED]) rmSync(file, { force: true })
 })
@@ -70,6 +74,12 @@ it('offers one folder found by two paths once', async () => {
   folder('.claude-a', 'settings.json')
   symlinkSync(join(home, '.claude-a'), join(home, '.claude-b'), 'junction')
   expect((await offered('claude')).map((each) => each.label)).toEqual(['.claude-a'])
+})
+
+it('offers the others when a file in one is on a disk that does not answer', async () => {
+  for (const name of ['.claude-a', '.claude-b']) folder(name, 'settings.json')
+  silentDisk.path = join(home, '.claude-a', '.claude.json')
+  expect((await offered('claude')).map((each) => each.label)).toContain('.claude-b')
 })
 
 it('offers 32 at most', async () => {

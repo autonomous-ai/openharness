@@ -3,11 +3,15 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readdirS
 import { open, rename, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openTranscript } from '../engines/kit/transcriptOpen.js'
 import { canLinkFiles } from '../testing/canLinkFiles.js'
 import { notAFile } from '../testing/notAFile.js'
+import { answers, silentDisk } from '../testing/silentDisk.js'
 import { copyFile, readSettings, removePart, type FileIo } from './files.js'
+import { LOOK_MS } from './store.js'
+
+vi.mock('node:fs/promises', async (real) => (await import('../testing/silentDisk.js')).withSilentDisk(await real()))
 
 const MiB = 1024 * 1024
 const posix = process.platform !== 'win32'
@@ -18,7 +22,11 @@ beforeEach(() => {
   to = join(dir, 'to')
   part = join(dir, 'to.harness-part')
 })
-afterEach(() => rmSync(dir, { recursive: true, force: true }))
+afterEach(() => {
+  answers()
+  vi.useRealTimers()
+  rmSync(dir, { recursive: true, force: true })
+})
 
 /** Bytes that differ from piece to piece, so one left out, read twice or put elsewhere shows. */
 const put = (bytes: number, path = from): Buffer => {
@@ -152,6 +160,61 @@ describe('one at a time, whoever asks', () => {
     ])
     expect([copied.status, read.status]).toEqual(['rejected', 'rejected'])
     expect(next).toEqual({ status: 'fulfilled', value: { bytes: 10, sha256: sha256(content) } })
+  })
+})
+
+describe('a disk that does not answer', () => {
+  /** How [asked] ended once its time was over. */
+  async function afterItsTime(asked: Promise<unknown>): Promise<unknown> {
+    let end: unknown
+    asked.then((value) => { end = value }, (error) => { end = error })
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(0))
+    await vi.advanceTimersByTimeAsync(LOOK_MS)
+    await vi.waitFor(() => expect(end).toBeDefined())
+    return end
+  }
+  const late = expect.objectContaining({ code: 'ETIMEDOUT' })
+
+  it('a settings file there is given up after its time, and not asked for again until it has answered; the next is read', async () => {
+    const settings = join(dir, 'settings.json'), other = join(dir, 'other.json')
+    for (const path of [settings, other]) writeFileSync(path, '{}')
+    silentDisk.path = settings
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const first = readSettings(settings), next = readSettings(other)
+    expect(await afterItsTime(first)).toEqual(late)
+    expect(await next).toBe('{}')
+    await expect(readSettings(settings)).rejects.toEqual(late)
+    expect(silentDisk.asked).toHaveLength(1)
+    answers()
+    await vi.waitFor(async () => expect(await readSettings(settings)).toBe('{}'))
+  })
+
+  it.each(['open', 'read'])('a copy whose source stops at its %s is given up, and the late answer is not in the next one', async (at) => {
+    put(10)
+    const content = put(MiB, join(dir, 'next'))
+    let go = (): void => {}, over = (): void => {}
+    const until = new Promise<void>((resolve) => { go = resolve }), came = new Promise<void>((resolve) => { over = resolve })
+    const slow = handles({ from: (handle) => through(handle, 'read', async (read, ...piece) => {
+      if (at === 'read') await until
+      const answer = await read(...piece)
+      over()
+      return answer
+    }) })
+    const openFrom = async (path: string) => { if (at === 'open') { await until; over() } return slow.io.openFrom!(path) }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    expect(await afterItsTime(copyFile(from, to, { io: { openFrom } }))).toEqual(late)
+    expect([existsSync(to), existsSync(part)]).toEqual([false, false])
+    vi.useRealTimers()
+    const { io } = handles({ from: (handle) => through(handle, 'read', async (read, ...piece) => {
+      const answer = await read(...piece)
+      go()
+      await came
+      return answer
+    }) })
+    await copyFile(join(dir, 'next'), to, { io })
+    expect(readFileSync(to).equals(content)).toBe(true)
+    // It is closed once it has answered.
+    await vi.waitFor(() => expect(slow.opened.map((handle) => handle.fd)).toEqual([-1]))
   })
 })
 

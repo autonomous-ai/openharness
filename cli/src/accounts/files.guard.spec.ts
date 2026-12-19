@@ -20,9 +20,9 @@ import ts = typescript
 /** The one reader of a whole file. */
 const READER = { file: 'files.ts', name: 'readSettings' }
 
-/** Node's own, and the two of lib/secureState.ts whose name does not say that they wait for the disk. */
+/** Node's own, and those of lib/secureState.ts and lib/codexProfiles.ts whose name does not say that they wait for the disk. */
 const WAITS = new Set([...Object.keys(fs), ...Object.keys(childProcess)].filter((name) => name.endsWith('Sync'))
-  .concat('atomicWriteFile', 'atomicWriteJson'))
+  .concat('atomicWriteFile', 'atomicWriteJson', 'defaultCodexHome'))
 
 const MESSAGE = 'Ask for a file with node:fs/promises, and read it with files.ts: readSettings for JSON and TOML, in pieces for the rest.'
 

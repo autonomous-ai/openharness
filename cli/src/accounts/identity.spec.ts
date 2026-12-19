@@ -354,7 +354,7 @@ describe('when the engine is asked', () => {
     expect(await read(added('claude', home), true)).toEqual({ state: 'missing' })
     expect([silentDisk.asked.length, runs.length]).toEqual([1, 1])
     answers()
-    await vi.waitFor(async () => expect(await read(added('claude', home), true)).toEqual(CLAUDE_IN))
+    await vi.waitFor(async () => expect(await read(added('claude', home))).toEqual(CLAUDE_IN))
   })
 
   it('an ask that fails is unknown, and the next one is asked', async () => {

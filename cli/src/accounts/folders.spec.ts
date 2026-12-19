@@ -282,6 +282,14 @@ describe('a folder linked', () => {
     expect(asked).not.toHaveBeenCalled()
   })
 
+  // The core waits for the disk as it links, and every service in its process with it.
+  it('one on a disk that does not answer is not found, and the core is not asked', async () => {
+    const folder = silentDisk.path = join(root, 'mine'), asked = vi.fn(link)
+    mkdirSync(folder)
+    expect(await folders({ door: { link: asked, endSignIn } }).link('claude', folder)).toEqual({ error: 'NOT_FOUND' })
+    expect(asked).not.toHaveBeenCalled()
+  })
+
   it('a file, and one that is not there, are not found', async () => {
     writeFileSync(join(root, 'file'), '')
     for (const name of ['file', 'gone']) expect(await folders().link('claude', join(root, name))).toEqual({ error: 'NOT_FOUND' })
@@ -421,6 +429,15 @@ describe('an account removed', () => {
     expect(await folders({ identities: all, signOutMs: 10_000 }).remove(account.id, [])).toEqual({ ok: true })
     expect([signedIn(account.home), added('claude').map(({ id }) => id)]).toEqual([false, [other.id]])
   }, SLOW)
+
+  // Each question holds one of the process's four file threads for as long as it has no answer.
+  it('with agents on a disk that does not answer: that disk is asked once, however many they are', async () => {
+    const account = await mine(), other = await mine('claude', 'silent')
+    silentDisk.path = other.home
+    const rows = Array.from({ length: 8 }, (_, i) => row({ agentId: `agent-${i}`, claudeHome: other.home, transcriptPath: join(other.home, 'projects', 'p', `${i}.jsonl`) }))
+    expect(await folders().remove(account.id, rows)).toEqual({ ok: true })
+    expect(silentDisk.asked).toEqual([`stat ${other.home}`])
+  })
 
   it('whose sign-in nobody can tell after it: the account stays', async () => {
     const account = await made()
