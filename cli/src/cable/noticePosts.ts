@@ -6,7 +6,7 @@
 
 import { ACCOUNT_MACHINES_MAX, type AccountMachine } from '../lib/accountDial.js'
 import { codeOrLength } from '../lib/log.js'
-import { DIALOG_ROW_ID, QUOTA_ROW_ID, STOPPED_ROW_ID, type NeedRow } from './needs.js'
+import { DIALOG_ROW_ID, QUESTION_ROW_ID, QUOTA_ROW_ID, STOPPED_ROW_ID, type NeedRow } from './needs.js'
 import {
   NOTICE_CARDS_MAX, parseNoticePostAnswer, parseRowCard, type NoticePostAnswer, type NoticePostCard, type NoticeRowCard,
   type NoticeSync, type NoticeSyncAnswer, type RowKind,
@@ -337,9 +337,10 @@ function rowOutcome(answer: NoticePostAnswer | string, id: string): string {
 
 /** The wire kind of one of this computer's own rows; none for any other row (a card, another computer's). Each kind is
  *  added as its parity test passes (#5683). */
-export function rowKindOf({ id }: NeedRow): RowKind | undefined {
+export function rowKindOf({ id, act }: NeedRow): RowKind | undefined {
   if (STOPPED_ROW_ID.test(id)) return 'stopped'
   if (QUOTA_ROW_ID.test(id)) return 'quota'
+  if (QUESTION_ROW_ID.test(id) && act === 'm') return 'menu'
   return DIALOG_ROW_ID.test(id) ? 'dialog' : undefined
 }
 
@@ -369,10 +370,10 @@ const keyOf = (card: NoticeRowCard): string => JSON.stringify({ ...card, sound: 
 /**
  * Which of this computer's own Needs you rows to post to the dial hosts, and which to close (#5683, Decision 5). Its
  * target is the newest forty the wire takes. A row sounds once for each time it became new since posting began, as a
- * dial attached here rings it (NeedsDial): what each was told is kept past its leaving. One posting's first change names
- * every row, until a host with a dial applied it, as this computer may have started again and a host holds rows it
- * forgot (the leader's answer 3). A row no host took is posted again with its sound (answer 4), and closed if it goes
- * first when a host may hold it all the same.
+ * dial attached here rings it (NeedsDial): what each was told is kept past its leaving, and a usage-limit menu in its
+ * quota row's place was told as that row was. One posting's first change names every row, until a host with a dial
+ * applied it, as this computer may have started again and a host holds rows it forgot (the leader's answer 3). A row no
+ * host took is posted again with its sound (answer 4), and closed if it goes first when a host may hold it all the same.
  */
 export class RowsOut {
   private since: number | undefined
@@ -413,6 +414,8 @@ export class RowsOut {
       const key = keyOf(card)
       const was = this.posted.get(card.id)
       if (!all && was?.key === key) continue
+      const replaced = row.replaces === undefined ? undefined : this.told.get(row.replaces)
+      if (replaced !== undefined && !this.told.has(card.id)) this.tell(card.id, replaced)
       const newAt = this.soundFor(row)
       if (newAt !== undefined) this.tell(card.id, newAt)
       post.push({ ...card, sound: newAt !== undefined })
@@ -464,7 +467,8 @@ export class RowsOut {
       const kind = rowKindOf(row)
       if (kind === undefined) continue
       const card = parseRowCard({
-        id: row.id, kind, line: row.text, where: row.where, act: row.act, sound: false, agent: this.deps.agent(row),
+        id: row.id, kind, line: row.text, where: row.where, act: row.act, opts: row.opts, pick: row.pick, replaces: row.replaces,
+        sound: false, agent: this.deps.agent(row),
       })
       if (card) {
         target.push({ row, card })

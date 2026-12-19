@@ -105,6 +105,8 @@ export type MenuPick = { key: 'upgrade'; agentId: string }
  *  is older than `needs` is told as its failed turn's words. */
 export interface QuotaNew { id: string; newAt?: number; line: string }
 
+/** A pane question's row id, the usage-limit menu's among them: `q` and 8 hex, apart from the other rows' ids. */
+export const QUESTION_ROW_ID = /^q[0-9a-f]{8}$/
 /** A stopped turn's row id (#5545): `s` and 8 hex, apart from the other rows' ids. */
 export const STOPPED_ROW_ID = /^s[0-9a-f]{8}$/
 /** A stopped turn's row text, and the older dials' `turn.error` words for it. */

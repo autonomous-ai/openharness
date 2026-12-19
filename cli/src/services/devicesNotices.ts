@@ -90,12 +90,13 @@ export function deviceNoticeRequests(deps: DeviceNoticesDeps): Record<'notice_po
    * waits for one, is answered as the first was, and its words are never sent twice. One not sent is forgotten as it is
    * told, so the person may try again; one that failed as it went is kept, as its words may have gone
    * (cable/replySends.ts). Another host's answer to the card is its own: the card's state answers it. So is a ✕ after a
-   * Reply, or a Reply after a ✕, and a pick beside either on a row (#5683): each kind is kept apart.
+   * Reply, or a Reply after a ✕, and a pick beside either on a row (#5683): each kind is kept apart, and each choice
+   * picked, as one may follow another that typed nothing.
    */
   const answerOnce = (from: string, answer: NoticeAnswer): Promise<NoticeAnswerOutcome> => {
     const now = deps.now()
     for (const [key, { at }] of answers) if (now - at >= NOTICE_POST_WAIT_MS) answers.delete(key)
-    const key = `${from} ${answer.id} ${'close' in answer ? 'close' : 'pick' in answer ? 'pick' : 'reply'}`
+    const key = `${from} ${answer.id} ${'close' in answer ? 'close' : 'pick' in answer ? `pick ${answer.pick}` : 'reply'}`
     const kept = answers.get(key)
     if (kept) return kept.outcome
     const outcome = deps.answered(from, answer)
