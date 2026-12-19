@@ -902,11 +902,7 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
               widget.search.canExpandApi(row))
         '$enter ${managing
             ? 'select'
-            : widget.search.canSelectModel(row)
-            ? 'Use'
-            : widget.search.canGetModel(row)
-            ? 'Get'
-            : widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
+            : widget.search.canSelectModel(row) || widget.search.canGetModel(row) || widget.search.isModelDownloadsRow(row) || widget.search.isGridSetupRow(row) || widget.search.canExpandApi(row)
             ? widget.search.actionLabel(row)
             : _isManagement
             ? _machineSetup
@@ -1119,6 +1115,8 @@ class _SwarmResourcePreviewState extends State<SwarmResourcePreview>
       }
       if (model?.subscription != null || model?.account != null) {
         return [
+          if (search.accountPick(selected) case final pick?)
+            _ResourceAction(pick, _open, command: 'picker.accept'),
           _ResourceAction(
             'Refresh',
             busy ? null : _refreshModels,

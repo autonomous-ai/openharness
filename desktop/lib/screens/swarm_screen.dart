@@ -6581,24 +6581,17 @@ class _SwarmScreenState extends State<SwarmScreen> {
       await _search!.getModel(choice.destination);
       return;
     }
+    if (_search!.isAccountRow(choice.destination)) {
+      await _pickAccount(choice.destination);
+      return;
+    }
     if (choice.destination.isModel &&
         (_search!.canSelectModel(choice.destination) ||
             _search!.canGetModelForUse(choice.destination))) {
       final search = _search!;
       if (search.usingModelId != null) return;
       final chosenFor = _modelSelectionTarget;
-      bool current() {
-        final now = WorkspacePaneContext.focused(app);
-        return mounted &&
-            identical(_search, search) &&
-            search.isModelMode &&
-            chosenFor != null &&
-            now != null &&
-            now.pane.id == chosenFor.pane.id &&
-            now.agentId == chosenFor.agentId &&
-            now.pane.machineId == chosenFor.pane.machineId &&
-            _canSwitchFocusedModel(now);
-      }
+      bool current() => _choosesFor(search, chosenFor);
 
       if (!current()) return;
       // A saved API's model. Decided first: the rest of this branch reads "no grid model" as the
@@ -6702,15 +6695,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
     // row selected before it in charge, so clicking Add machine after a machine did nothing
     // (2026-10-15). A phone shows the same row's page (swarmSearchRowSelectsOnly).
     if (swarmSearchRowSelectsOnly(_search!, choice.destination)) {
-      final index = _search!.rows.indexWhere(
-        (row) => row.id == choice.destination.id,
-      );
-      if (index >= 0) _search!.move(index - _search!.cursor);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _search?.selected?.id == choice.destination.id) {
-          _previewControls.invoke('picker.focus_actions');
-        }
-      });
+      _selectForActions(choice.destination);
       return;
     }
     if (choice.destination.addsClaudeAccount) {
@@ -6806,6 +6791,60 @@ class _SwarmScreenState extends State<SwarmScreen> {
     }
   }
 
+  /// A row that was clicked. One of an account is only selected: its button says what a pick does, and Return on the row
+  /// does that.
+  void _chooseListed(SwarmSearchSelection choice) {
+    if (_search?.isAccountRow(choice.destination) == true) {
+      _selectForActions(choice.destination);
+    } else {
+      unawaited(_chooseSearch(choice));
+    }
+  }
+
+  void _selectRow(SwarmDestination destination) {
+    final index = _search!.rows.indexWhere((row) => row.id == destination.id);
+    if (index >= 0) _search!.move(index - _search!.cursor);
+  }
+
+  void _selectForActions(SwarmDestination destination) {
+    _selectRow(destination);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _search?.selected?.id == destination.id) {
+        _previewControls.invoke('picker.focus_actions');
+      }
+    });
+  }
+
+  /// Whether [search] is open still and the pane [chosenFor] has the focus, with the same agent.
+  bool _choosesFor(
+    SwarmSearchController search,
+    WorkspacePaneContext? chosenFor,
+  ) {
+    final now = WorkspacePaneContext.focused(app);
+    return mounted &&
+        identical(_search, search) &&
+        search.isModelMode &&
+        chosenFor != null &&
+        now != null &&
+        now.pane.id == chosenFor.pane.id &&
+        now.agentId == chosenFor.agentId &&
+        now.pane.machineId == chosenFor.pane.machineId &&
+        _canSwitchFocusedModel(now);
+  }
+
+  Future<void> _pickAccount(SwarmDestination row) async {
+    final search = _search!;
+    _selectRow(row);
+    if (search.modelsPane != null &&
+        !_choosesFor(search, _modelSelectionTarget)) {
+      return;
+    }
+    final answer = await search.pickAccount(row);
+    if (answer == null || !mounted || !identical(_search, search)) return;
+    // What follows is on the pane.
+    if (answer.refused == null && answer.error == null) _closeSearch();
+  }
+
   void _chooseStartSearch(SwarmSearchSelection choice) {
     final row = choice.destination;
     if (row.isCreate && row.id != kSwarmCreateRowId) {
@@ -6851,7 +6890,7 @@ class _SwarmScreenState extends State<SwarmScreen> {
       search: search,
       editing: _searchText,
       focusNode: _searchFocus,
-      onChoose: _chooseSearch,
+      onChoose: _chooseListed,
       onClose: _dismissSearch,
       onRefocus: _focusSearch,
       previewBuilder: preview,

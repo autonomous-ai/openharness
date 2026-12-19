@@ -532,8 +532,8 @@ double swarmSearchResultsHeight(
 
 /// Shared harness search results, also used for commands and History.
 /// Whether choosing [row] only selects it, so that its preview's actions can be
-/// used: a machine or a signed-in phone or app in the Open Harness picker, and
-/// Add machine in any '@' scope. The one rule for the workspace's choose path
+/// used: a machine or a signed-in phone or app in the Open Harness picker, an
+/// account, and Add machine in any '@' scope. The one rule for the workspace's choose path
 /// and a phone's pages.
 ///
 /// On a phone (the web below [WorkspaceChrome.compactBelow]) the search's list
@@ -548,6 +548,7 @@ bool swarmSearchRowSelectsOnly(
   SwarmDestination row,
 ) =>
     (search.setupLayout && (row.isMachine || row.isAccountDevice)) ||
+    search.isAccountRow(row) ||
     (row.isCreate && search.isMachineMode);
 
 /// Whether [row], once selected, has a preview a phone can drill in to. Not

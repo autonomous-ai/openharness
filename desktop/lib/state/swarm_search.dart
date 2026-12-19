@@ -1,10 +1,13 @@
 import '../widgets/engine_identity.dart';
+import '../widgets/pane_list.dart' show paneListClock;
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:collection/collection.dart' show compareNatural;
 
+import '../accounts/account_lines.dart';
+import '../accounts/accounts_controller.dart' show SwitchAnswer;
 import '../accounts/accounts_models.dart';
 import '../models/api_connections_controller.dart'
     show ApiConnection, ApiModel, agentOnApiModel;
@@ -286,8 +289,10 @@ class SwarmSearchController extends ChangeNotifier {
     return 'pane: ${agent.displayName} · $engine';
   }
 
-  bool get _listsAccounts =>
-      rows.any((row) => models?.entries[row.modelId]?.account != null);
+  bool isAccountRow(SwarmDestination? row) =>
+      models?.entries[row?.modelId]?.account != null;
+
+  bool get _listsAccounts => rows.any(isAccountRow);
 
   /// Nothing is said of the accounts of someone else's computer.
   bool modelSectionHidden(ModelSearchSection section) =>
@@ -319,9 +324,40 @@ class SwarmSearchController extends ChangeNotifier {
         );
   }
 
+  /// What a pick of [row]'s account does, as its button says it. Null: nothing, and it has no button.
+  String? accountPick(SwarmDestination? row) {
+    final account = models?.entries[row?.modelId]?.account;
+    if (account == null || !isModelMode || modelRowInUse(row!)) return null;
+    final agent = _paneAgent;
+    return agent != null &&
+            agent.engine == account.engine.name &&
+            account.engine.switchesAgents &&
+            account.hasLogin &&
+            !isLimited(account, paneListClock.now())
+        ? kSwitchPane
+        : null;
+  }
+
+  bool _picking = false;
+
+  /// Asks for what [accountPick] says of [row], once at a time. Null: it was not asked.
+  Future<SwitchAnswer?> pickAccount(SwarmDestination row) async {
+    final pane = modelsPane;
+    if (_picking || pane == null || accountPick(row) == null) return null;
+    _picking = true;
+    final answer = await app.accounts.switchAgent(
+      pane.machineId,
+      pane.agentId,
+      to: models!.entries[row.modelId]!.account!,
+    );
+    _picking = false;
+    return answer;
+  }
+
   String? modelRowAction(SwarmDestination row) {
     final entry = models?.entries[row.modelId];
     if (entry == null) return null;
+    if (entry.account != null) return accountPick(row);
     return canSelectModel(row)
         ? 'Use'
         : canGetModel(row)
@@ -506,6 +542,16 @@ class SwarmSearchController extends ChangeNotifier {
   String? modelUseReason(SwarmDestination? row) {
     final entry = models?.entries[row?.modelId];
     if (entry == null || canSelectModel(row)) return null;
+    if (entry.account case final account?) {
+      if (modelRowInUse(row!)) return null;
+      if (_paneAgent case final agent?
+          when agent.engine != account.engine.name) {
+        return account.engine == AccountEngine.claude
+            ? 'Claude only'
+            : 'Codex only';
+      }
+      return account.state == AccountState.signedOut ? 'Not signed in' : null;
+    }
     if (modelSelectionEngine == null) return 'No active harness';
     if (entry.subscription case final subscription?) {
       if (subscription['engine'] != modelSelectionEngine) {
@@ -645,6 +691,7 @@ class SwarmSearchController extends ChangeNotifier {
   }
 
   bool canSelectModel(SwarmDestination? row) {
+    if (isAccountRow(row)) return accountPick(row) != null;
     if (!isModelMode || modelSelectionEngine == null || row?.isModel != true) {
       return false;
     }
@@ -1485,9 +1532,11 @@ class SwarmSearchController extends ChangeNotifier {
             ? 'Hide models'
             : 'Show models'
       : canSelectModel(row)
-      ? 'Use'
+      ? accountPick(row) ?? 'Use'
       : canGetModel(row)
       ? 'Get'
+      : isAccountRow(row) && modelRowInUse(row!)
+      ? 'In use'
       : row?.isModel == true
       ? 'Unavailable'
       : row?.isAccountDevice == true || (setupLayout && row?.isMachine == true)
@@ -2473,6 +2522,7 @@ class SwarmSearchController extends ChangeNotifier {
       return null;
     }
     if (destination.isModel &&
+        !isAccountRow(destination) &&
         !canSelectModel(destination) &&
         !canGetModel(destination)) {
       return null;
