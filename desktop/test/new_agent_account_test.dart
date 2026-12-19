@@ -455,6 +455,28 @@ void main() {
       });
     }
 
+    test('of a harness gets its tab once its account is known', () async {
+      f.app.adoptSessionForTest(terminal('a0', []));
+      final first = f.app.activeSwarmId;
+      Future<String?> start() => f.app.createAgent(
+        'm',
+        engine: 'claude',
+        folder: '/work',
+        dsh: 'made-up/harness',
+      );
+      f.daemon.gone.add('work');
+      for (var i = 0; i < 2; i++) {
+        expect(await start(), _goneLine);
+        expect(f.app.swarms, hasLength(1));
+        expect(f.app.activeSwarmId, first);
+      }
+      f.daemon.gone.clear();
+      expect(await start(), isNull);
+      expect(f.app.swarms, hasLength(2));
+      expect(f.app.activeSwarmId, isNot(first));
+      expect(f.app.panes.single.agentId, 'made');
+    });
+
     test(
       'waits while its computer reconnects, and starts as soon as it answers',
       () {
