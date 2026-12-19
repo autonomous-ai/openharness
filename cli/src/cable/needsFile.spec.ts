@@ -91,16 +91,16 @@ describe('the file of the Needs you rows\' first times (#5735)', () => {
     expect(start(file, T + 2 * HOUR).needsFile.opened('u:a1', 'Run it?', T + 2 * HOUR)).toBe(T + 2 * HOUR)
   })
 
-  // A wait's words are told again at each look, and a queued question that follows another keeps its row (#5520).
-  it('a row whose words change keeps its time, and the next start knows it by its newest words alone', () => {
+  // A queued question that follows another in the same turn keeps its row under a new request id (#5520).
+  it('a pane question whose request changes keeps its time, and the next start knows it by its newest request alone', () => {
     const file = aFile()
     const first = start(file)
-    first.needsFile.opened('u:a1', 'Run it?', T)
-    first.needsFile.moved('u:a1', 'Run the tests?')
+    first.needsFile.opened('q:a1', 'r1', T)
+    first.needsFile.moved('q:a1', 'r2')
     first.write()
-    expect(rowsIn(file)).toEqual([entry('u:a1', 'Run the tests?', T)])
-    expect(start(file, T + HOUR).needsFile.opened('u:a1', 'Run the tests?', T + HOUR)).toBe(T)
-    expect(start(file, T + HOUR).needsFile.opened('u:a1', 'Run it?', T + HOUR)).toBe(T + HOUR)
+    expect(rowsIn(file)).toEqual([entry('q:a1', 'r2', T)])
+    expect(start(file, T + HOUR).needsFile.opened('q:a1', 'r2', T + HOUR)).toBe(T)
+    expect(start(file, T + HOUR).needsFile.opened('q:a1', 'r1', T + HOUR)).toBe(T + HOUR)
   })
 
   it('a row that closes leaves the file', () => {

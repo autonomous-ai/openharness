@@ -1,7 +1,8 @@
 // The first time of each open pane question or dialog and quota stop of Needs you, kept on disk so a restart of the
 // daemon tells such a row's age from when it was first seen, not from the restart (#5735). A wait and a stopped turn keep
-// none, as nothing tells them again after a restart (needs.ts NeedsDeps.times). A card keeps its own in dial-notices.json (noticeFile.ts), beside this file in the daemon's data
-// folder. One writer: the devices' process. Nothing of what a row says: its kind and owner, a digest, and the time.
+// none, as nothing tells them again after a restart (needs.ts NeedsDeps.times). A card keeps its own in
+// dial-notices.json (noticeFile.ts), beside this file in the daemon's data folder. One writer: the devices' process.
+// Nothing of what a row says: its kind and owner, a digest, and the time.
 import { createHash } from 'node:crypto'
 import { closeSync, openSync, readSync } from 'node:fs'
 import { errorKind } from '../lib/log.js'
@@ -147,7 +148,7 @@ export class NeedsFile {
     return at
   }
 
-  /** That row's words, or its request, changed while it stayed open: its time stays, and a restart knows it by them. */
+  /** That row's request changed while it stayed open: its time stays, and a restart knows it by the new one. */
   moved(key: string, what: string): void {
     const entry = this.open.get(key)
     if (!entry) return
