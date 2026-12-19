@@ -172,6 +172,18 @@ describe('removing an old Team account', () => {
       expect(await removeTeamAccount(windows({ ok: false, code: 'FAILED', message: 'icacls said no' }).deps)).toEqual({ ok: false, code: 'FAILED', message: 'icacls said no' })
     })
 
+    it('reads a removal Windows did not confirm by whether the account is still here (#5754)', async () => {
+      const unconfirmed: AdminResult = { ok: false, code: 'UNCONFIRMED', message: 'Windows did not say how the administrator step ended.' }
+      // The script removes the config last but one step: gone, the account went with it.
+      const gone = windows(unconfirmed)
+      let left: TeamConfig | null = WINDOWS_CONFIG
+      gone.deps.target = () => left && target(left)
+      gone.deps.windowsAdmin = async () => async () => { left = null; return unconfirmed }
+      expect(await removeTeamAccount(gone.deps)).toEqual({ ok: true, removed: true })
+      expect(await removeTeamAccount(windows(unconfirmed).deps)).toEqual({ ok: false, code: 'FAILED',
+        message: 'Windows did not say whether the Team account was removed, and it is still here. Try again.' })
+    })
+
     it('elevates nothing when this account\'s SID cannot be read', async () => {
       const w = windows({ ok: true, stdout: '' }, fail(1, 'whoami failed'))
       expect(await removeTeamAccount(w.deps)).toEqual({ ok: false, code: 'FAILED', message: 'Could not read this account\'s SID (whoami /user).' })

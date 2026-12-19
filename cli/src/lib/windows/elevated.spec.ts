@@ -1,9 +1,10 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GuestRunner } from '../guestRunner.js'
-import { windowsAdminRunner } from './elevated.js'
+import { ELEVATED_PS1, NOT_CONFIRMED, windowsAdminRunner } from './elevated.js'
 
 const cleanup: string[] = []
 afterEach(() => { for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true }) })
@@ -89,6 +90,14 @@ describe('windowsAdminRunner', () => {
       .toEqual({ ok: false, code: 'FAILED', status: 5, message: 'could not make the account' })
   })
 
+  it('reads an exit the runner could not confirm as not confirmed, never as done (#5754)', async () => {
+    const f = windows({ code: NOT_CONFIRMED })
+    expect(await f.run('exit 0')).toEqual({ ok: false, code: 'UNCONFIRMED',
+      message: 'Windows did not say how the administrator step ended.' })
+    // The runner says so itself: a lost exit code is never `exit $null`, which PowerShell ends with 0.
+    expect(f.seen.wrapper).toContain(`if ($null -eq $p.ExitCode) { exit ${NOT_CONFIRMED} }`)
+  })
+
   it('runs nothing when the staging folder cannot be made private', async () => {
     const f = windows({ code: 0 }, 5)
     expect(await f.run('')).toEqual({ ok: false, code: 'FAILED',
@@ -107,4 +116,33 @@ describe('windowsAdminRunner', () => {
     expect(existsSync(f.stage)).toBe(false)
   })
 
+})
+
+/** The runner itself, run here as it runs elevated, on a stage of its own. Windows alone: it is Windows PowerShell's. */
+describe.runIf(process.platform === 'win32')('the elevated runner, in Windows PowerShell 5.1', { timeout: 60_000 }, () => {
+  function runner(script: string, before = '') {
+    const stage = mkdtempSync(join(tmpdir(), 'harness-admin-'))
+    cleanup.push(stage)
+    writeFileSync(join(stage, 'run.ps1'), `\ufeff${script}`)
+    writeFileSync(join(stage, 'elevated.ps1'), `\ufeff${before}${ELEVATED_PS1}`)
+    const powershell = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    return spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', join(stage, 'elevated.ps1')], { encoding: 'utf8', timeout: 50_000 })
+  }
+
+  it('exits with run.ps1\'s own code', () => {
+    expect(runner('exit 0').status).toBe(0)
+    expect(runner('exit 3').status).toBe(3)
+  })
+
+  it('exits not confirmed, never 0, when the child ended before its code could be read (#5754)', () => {
+    // Windows PowerShell 5.1's Start-Process hands back a process found again by its id, with the handle it started it
+    // with closed: one that has ended by then keeps no exit code. This stand-in returns only once it has.
+    const late = `function Start-Process {
+  $p = Microsoft.PowerShell.Management\\Start-Process @args
+  while (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 20 }
+  $p
+}
+`
+    expect(runner('exit 0', late).status).toBe(NOT_CONFIRMED)
+  })
 })
