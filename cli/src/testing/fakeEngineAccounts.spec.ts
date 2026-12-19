@@ -1,10 +1,13 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { stripVTControlCharacters } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { askedSince, modelIs, stopIn, type FoundStop } from '../accounts/stops.js'
+import { LIMIT_MENU_STOP, limitMenu } from '../cable/limitMenu.js'
+import { screen } from '../engines/claude/screen.js'
 import { resolveBinaryOnPath } from '../lib/binaryOnPath.js'
 import { readCodexRateLimits } from '../lib/codexRateLimits.js'
 import { engineExecutable, EngineSignIns, loopbackRedirectOf, printedPage, printedPageIn, signInPage, startEngineLogin, type EngineLogin, type SignInEngine } from '../lib/engineSignIn.js'
@@ -206,9 +209,14 @@ describe.each(['claude', 'codex'] as const)('the fake %s\'s `refuse-resume`', (n
   }, 40_000)
 })
 
+/** A conversation's file in [dir], either engine's. */
+const talkOf = (name: 'claude' | 'codex', dir: string, id: string): string => name === 'claude' ? transcript(dir, id)
+  : join(dir, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${id}.jsonl`)
+const linesOf = (name: 'claude' | 'codex', dir: string, id: string): string[] => readFileSync(talkOf(name, dir, id), 'utf8').split('\n').filter(Boolean)
+const resumeOf = (name: 'claude' | 'codex', id: string): string[] => name === 'claude' ? ['--resume', id] : ['resume', id]
+
 describe.each(['claude', 'codex'] as const)('the fake %s\'s `!resume`', (name) => {
-  const file = (dir: string, id: string): string => name === 'claude' ? transcript(dir, id)
-    : join(dir, 'sessions', '2026', '10', '03', `rollout-2026-10-03T00-00-00-${id}.jsonl`)
+  const file = (dir: string, id: string): string => talkOf(name, dir, id)
 
   it('leaves its conversation for another of its home, and writes on in that one', async () => {
     const dir = home('a')
@@ -234,6 +242,306 @@ describe.each(['claude', 'codex'] as const)('the fake %s\'s `!resume`', (name) =
     engine.type('still here\r')
     await vi.waitFor(() => { expect(readFileSync(file(dir, id), 'utf8')).toContain('still here') }, WAIT)
   }, 30_000)
+})
+
+const HOUR = 60 * 60_000
+/** The line the labs' engines ended a turn at a limit with, captured (accounts/stops.spec.ts). */
+const captured = (file: string, has: string): Record<string, any> => JSON.parse(
+  readFileSync(new URL(`../accounts/__fixtures__/stops/${file}.jsonl`, import.meta.url), 'utf8').split('\n').find((line) => line.includes(has))!)
+/** Its fields, and those within them. */
+const shape = (value: unknown): unknown => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).map(([key, each]) => [key, shape(each)]).sort()) : typeof value
+
+// Each `!limit` is read by the product's own reader as the stop it stands for.
+describe('the fake engines\' `!limit`', () => {
+  /** The engine started in [dir], ended at [limit]: the stop its transcript says, once it is there. */
+  const limited = async (name: 'claude' | 'codex', dir: string, limit: string, args: string[] = []) => {
+    const engine = start(name, dir, args), id = await engine.session(), since = Date.now()
+    engine.type(`${`!limit ${limit}`.trim()}\r`)
+    const found = await vi.waitFor((): FoundStop => {
+      const stop = stopIn(name, 'agent-1', linesOf(name, dir, id))
+      if (!stop) throw new Error(`no stop yet: ${engine.output()}`)
+      return stop
+    }, WAIT)
+    const record = linesOf(name, dir, id).map((line) => JSON.parse(line) as Record<string, any>)
+      .findLast((line) => name === 'claude' ? line.isApiErrorMessage : line.payload?.type === 'task_complete')!
+    return { engine, id, since, found, record }
+  }
+
+  it.each([
+    ['', 'five_hour', null, [], 'five_hour', 2 * HOUR],
+    ['five_hour', 'five_hour', null, [], 'five_hour', 2 * HOUR],
+    ['weekly', 'seven_day', null, [], 'seven_day', 96 * HOUR],
+    ['model', 'model', 'Opus', [], 'seven_day_opus', 120 * HOUR],
+    ['model', 'model', 'Sonnet', ['--model', 'claude-sonnet-5-5'], 'seven_day_sonnet', 120 * HOUR],
+    ['model', 'model', 'Fable', ['--model', 'claude-fable-5-2'], 'seven_day_overage_included', 120 * HOUR],
+  ] as const)('Claude Code: `!limit %s` is a %s stop, of %s', async (limit, window, model, args, type, ahead) => {
+    const { found, record, since } = await limited('claude', home('a', FIRST), limit, [...args])
+    const { resetsAt } = record.apiErrorParams.rate_limit_info
+    expect(found).toMatchObject({ model: args[1] ?? 'claude-opus-5-5', stop: { window, model, resetsAt: resetsAt * 1000 } })
+    expect(Math.abs(resetsAt * 1000 - since - ahead)).toBeLessThan(20_000)
+    if (model) expect(modelIs(model, found.model!)).toBe(true)
+    // With the fields the real one wrote.
+    expect(record.apiErrorParams.rate_limit_info.rateLimitType).toBe(type)
+    const real = captured(model === 'Fable' ? 'claude-fable-week' : 'claude-week', 'rate_limit_info')
+    for (const field of ['apiError', 'apiErrorParams', 'quotaLimits', 'error', 'isApiErrorMessage', 'apiErrorStatus', 'apiErrorType']) {
+      expect([field, shape(record[field])]).toEqual([field, shape(real[field])])
+    }
+  }, 30_000)
+
+  it.each([
+    ['', 'five_hour', null, 'codex', 2 * HOUR],
+    ['five_hour', 'five_hour', null, 'codex', 2 * HOUR],
+    ['weekly', 'seven_day', null, 'codex', 96 * HOUR],
+    ['model', 'model', 'GPT-5.3-CODEX-SPARK', 'codex_gpt-5.3-codex-spark', 120 * HOUR],
+  ] as const)('Codex: `!limit %s` is a %s stop, of %s', async (limit, window, model, limitId, ahead) => {
+    const dir = home('a', FIRST)
+    const { found, record, since, id } = await limited('codex', dir, limit, ['-m', 'gpt-5.3-codex-spark'])
+    const counts = linesOf('codex', dir, id).map((line) => JSON.parse(line).payload).findLast((payload) => payload.type === 'token_count')
+    const spent = [counts.rate_limits.primary, counts.rate_limits.secondary].filter((each) => each.used_percent === 100)
+    expect(spent).toHaveLength(1)
+    expect(counts.rate_limits.limit_id).toBe(limitId)
+    expect(found).toMatchObject({ model: 'gpt-5.3-codex-spark', stop: { window, model, resetsAt: spent[0].resets_at * 1000 } })
+    expect(Math.abs(found.stop!.resetsAt! - since - ahead)).toBeLessThan(20_000)
+    if (model) expect(modelIs(model, found.model!)).toBe(true)
+    expect(shape(record.payload)).toEqual(shape(captured('codex-five-hour', 'task_complete').payload))
+    const real = captured('codex-five-hour', 'token_count').payload
+    expect(Object.keys(counts).sort()).toEqual(Object.keys(real).sort())
+    expect(Object.keys(counts.rate_limits).sort()).toEqual(Object.keys(real.rate_limits).sort())
+  }, 30_000)
+
+  it.each(['claude', 'codex'] as const)('%s: `!limit old` is a weekly one, by its words alone', async (name) => {
+    const { found, record, since } = await limited(name, home('a', FIRST), 'old')
+    expect(found.stop).toMatchObject({ window: 'seven_day', model: null })
+    // Words name no seconds.
+    expect(found.stop!.resetsAt! % 60_000).toBe(0)
+    expect(Math.abs(found.stop!.resetsAt! - since - 96 * HOUR)).toBeLessThan(80_000)
+    if (name === 'claude') expect([record.apiError, record.apiErrorParams, record.quotaLimits]).toEqual([undefined, undefined, undefined])
+    else expect(Object.keys(record.payload.error)).toEqual(['message'])
+  }, 30_000)
+
+  it.each(['claude', 'codex'] as const)('%s: the next prompt carries the work on', async (name) => {
+    const dir = home('a', FIRST)
+    const { engine, id, found } = await limited(name, dir, 'five_hour')
+    engine.type('go on\r')
+    await vi.waitFor(() => { expect(engine.output()).toContain('answer 2: go on') }, WAIT)
+    await vi.waitFor(() => { expect(stopIn(name, 'agent-1', linesOf(name, dir, id))).toBeNull() }, WAIT)
+    expect(askedSince(name, linesOf(name, dir, id), found.at)).toBe(true)
+  }, 30_000)
+
+  it('says another one is none it has', async () => {
+    const engine = start('codex', home('a', FIRST))
+    await engine.session()
+    engine.type('!limit monthly\r')
+    expect(await engine.ended()).not.toBe(0)
+    expect(engine.output()).toContain('no such limit, monthly')
+  }, 30_000)
+
+  it('Claude Code tells its StopFailure hooks, and no Stop', async () => {
+    const dir = home('a', FIRST), told = join(root, 'told')
+    const hook = [{ hooks: [{ type: 'command', command: `cat >> '${told}'; echo >> '${told}'` }] }]
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ hooks: { StopFailure: hook, Stop: hook } }))
+    const { engine, record } = await limited('claude', dir, 'weekly')
+    // Its menu comes once they have run.
+    await vi.waitFor(() => { expect(engine.output()).toContain('What do you want to do?') }, WAIT)
+    const said = readFileSync(told, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toMatchObject({ hook_event_name: 'StopFailure', error: 'rate_limit', last_assistant_message: record.message.content[0].text })
+  }, 30_000)
+
+  describe('Claude Code\'s menu after it', () => {
+    /** The last menu in what [engine] drew, read as the daemon reads a pane. */
+    const menuOf = (engine: Started) => vi.waitFor(() => {
+      const output = engine.output(), question = output.lastIndexOf('What do you want to do?')
+      expect(stripVTControlCharacters(output.slice(question))).toContain('to cancel')
+      const view = screen.inspect(output.slice(output.lastIndexOf('\n', output.lastIndexOf('─', question))).replace(/\r/g, '')).question
+      if (view?.kind !== 'question') throw new Error(`no menu: ${output}`)
+      return { q: view.question, options: view.rows.map((row) => row.label) }
+    }, WAIT)
+    const COMPOSER = 'Try "fix lint errors"'
+
+    it.each(['weekly', 'model', 'old'])('`!limit %s` draws the menu the dial knows, with that reset', async (limit) => {
+      const { engine, found } = await limited('claude', home('a', FIRST), limit)
+      const menu = await menuOf(engine)
+      expect(Object.keys(LIMIT_MENU_STOP)).toEqual([menu.q])
+      expect(menu.options[0]).toMatch(new RegExp(`^${LIMIT_MENU_STOP[menu.q]}`))
+      expect(limitMenu(menu, Date.now())?.resets).toBe(Math.floor(found.stop!.resetsAt! / 60_000) * 60_000)
+      // The rows of the real one.
+      const real = screen.inspect(readFileSync(new URL('../engines/claude/__fixtures__/usage-limit-menu-2.1.351-80x24.txt', import.meta.url), 'utf8')).question
+      const timeless = (rows: string[]) => rows.map((row) => row.replace(/ at .*/, ''))
+      expect(timeless(menu.options)).toEqual(real?.kind === 'question' && timeless(real.rows.map((row) => row.label)))
+    }, 30_000)
+
+    it.each([['its first row', '1'], ['Enter', '\r'], ['Esc', '\x1b'], ['its last row', '3']])('%s closes it, and the agent takes a prompt again', async (_, key) => {
+      const dir = home('a', FIRST)
+      const { engine, id } = await limited('claude', dir, 'weekly')
+      await menuOf(engine)
+      const open = engine.output().length
+      engine.type(key)
+      await vi.waitFor(() => { expect(engine.output().slice(open)).toContain(COMPOSER) }, WAIT)
+      // It leaves the stop standing.
+      expect(stopIn('claude', 'agent-1', linesOf('claude', dir, id))?.stop).toMatchObject({ window: 'seven_day' })
+      expect(engine.output().slice(open)).not.toContain('continue automatically')
+      engine.type('go on\r')
+      await vi.waitFor(() => { expect(engine.output()).toContain('answer 2: go on') }, WAIT)
+    }, 30_000)
+
+    it('its second row waits, and says so', async () => {
+      const dir = home('a', FIRST)
+      const { engine, id } = await limited('claude', dir, 'weekly')
+      await menuOf(engine)
+      engine.type('\x1b[B\r')
+      await vi.waitFor(() => { expect(engine.output()).toContain('Usage limit reached · set to continue automatically at ') }, WAIT)
+      expect(stopIn('claude', 'agent-1', linesOf('claude', dir, id))?.stop).toMatchObject({ window: 'seven_day' })
+    }, 30_000)
+
+    it('a five-hour one waits by itself under a ready prompt, and draws it for `/rate-limit-options`', async () => {
+      const dir = home('a', FIRST)
+      const { engine, id } = await limited('claude', dir, 'five_hour')
+      await vi.waitFor(() => { expect(engine.output()).toContain('Usage limit reached · set to continue automatically at ') }, WAIT)
+      expect(engine.output()).not.toContain('What do you want to do?')
+      engine.type('/rate-limit-options\r')
+      expect(limitMenu(await menuOf(engine), Date.now())).not.toBeNull()
+      const open = engine.output().length
+      engine.type('1')
+      await vi.waitFor(() => { expect(engine.output().slice(open)).toContain(COMPOSER) }, WAIT)
+      engine.type('go on\r')
+      await vi.waitFor(() => { expect(engine.output()).toContain('answer 2: go on') }, WAIT)
+      expect(linesOf('claude', dir, id).some((line) => line.includes('rate-limit-options'))).toBe(false)
+    }, 30_000)
+  })
+})
+
+describe.each(['claude', 'codex'] as const)('the fake %s resumed where somebody is signed in', (name) => {
+  const REFUSED = { claude: 'No conversation found with session ID: ', codex: 'No saved session found with ID ' }
+
+  it('goes on in that home\'s copy, and is refused where there is none', async () => {
+    const a = home('a', FIRST), b = home('b', SECOND)
+    const id = await start(name, a).session()
+    const nowhere = start(name, b, resumeOf(name, id), SKIP)
+    expect(await nowhere.ended()).toBe(1)
+    expect(nowhere.output()).toContain(`${REFUSED[name]}${id}`)
+    expect(nowhere.output()).not.toContain(`session ${id}`)
+    expect(existsSync(talkOf(name, b, id))).toBe(false)
+
+    mkdirSync(dirname(talkOf(name, b, id)), { recursive: true })
+    copyFileSync(talkOf(name, a, id), talkOf(name, b, id))
+    const before = readFileSync(talkOf(name, a, id), 'utf8')
+    const resumed = start(name, b, resumeOf(name, id), SKIP)
+    expect(await resumed.session()).toBe(id)
+    resumed.type('on the other account\r')
+    await vi.waitFor(() => { expect(readFileSync(talkOf(name, b, id), 'utf8')).toContain('on the other account') }, WAIT)
+    expect(readFileSync(talkOf(name, a, id), 'utf8')).toBe(before)
+  }, 40_000)
+})
+
+describe('the fake engines\' refusals of another account\'s conversation', () => {
+  /** A conversation with a turn, begun where the first account is, with its copy where the second is and [refusal] too. */
+  const refusing = async (name: 'claude' | 'codex', refusal: string): Promise<{ a: string; b: string; id: string }> => {
+    const a = home('a', FIRST), b = home('b', SECOND), engine = start(name, a), id = await engine.session()
+    engine.type('hello\r')
+    await vi.waitFor(() => { expect(readFileSync(talkOf(name, a, id), 'utf8')).toContain('answer 1: hello') }, WAIT)
+    mkdirSync(dirname(talkOf(name, b, id)), { recursive: true })
+    copyFileSync(talkOf(name, a, id), talkOf(name, b, id))
+    writeFileSync(join(b, refusal), '')
+    return { a, b, id }
+  }
+
+  it.each([
+    ['claude', 'refuse-organization', 'Nothing was sent: this session has held a conversation from an organization'],
+    ['codex', 'refuse-history', 'could not be verified'],
+  ] as const)('%s, by `%s`: it resumes, and each turn ends in an error that is no limit', async (name, refusal, words) => {
+    const { a, b, id } = await refusing(name, refusal)
+    const resumed = start(name, b, resumeOf(name, id), SKIP)
+    expect(await resumed.session()).toBe(id)
+    for (const prompt of ['go on', 'again']) {
+      const before = linesOf(name, b, id).length
+      resumed.type(`${prompt}\r`)
+      const said = await vi.waitFor(() => {
+        const last = linesOf(name, b, id).slice(before).map((line) => JSON.parse(line) as Record<string, any>)
+          .find((line) => name === 'claude' ? line.isApiErrorMessage : line.payload?.error)
+        if (!last) throw new Error(`no refusal yet: ${resumed.output()}`)
+        return name === 'claude' ? last.message.content[0].text : last.payload.error.message
+      }, WAIT)
+      expect(said).toContain(words)
+      expect(stopIn(name, 'agent-1', linesOf(name, b, id))).toBeNull()
+    }
+    expect(resumed.output()).not.toMatch(/answer \d: (?:go on|again)/)
+    // A conversation of its own goes on there, and the first account's where it was.
+    for (const [dir, args] of [[b, []], [a, resumeOf(name, id)]] as const) {
+      const other = start(name, dir, [...args])
+      await other.session()
+      other.type('hello again\r')
+      await vi.waitFor(() => { expect(other.output()).toMatch(/answer \d: hello again/) }, WAIT)
+    }
+  }, 60_000)
+
+  it('codex, by `refuse-owner`: it ends at its launch, and starts a new conversation as ever', async () => {
+    const { b, id } = await refusing('codex', 'refuse-owner')
+    const refused = start('codex', b, ['resume', id])
+    expect(await refused.ended()).toBe(1)
+    expect(refused.output()).toContain('This thread was created with a different ChatGPT account or workspace.')
+    expect(refused.output()).not.toContain(`session ${id}`)
+    expect(await start('codex', b).session()).not.toBe(id)
+  }, 40_000)
+})
+
+// What a resumed engine would run, in the home it is given: the same one after a whole switch.
+describe('the fake engines\' models at a resume', () => {
+  const NONE = 'has no record in this home'
+  const runs = (engine: Started): string[] => engine.output().split('\r\n').map((line) => line.trim()).filter((line) => /^(?:subagent \S+ )?(?:runs|has no) /.test(line))
+  const resumed = async (name: 'claude' | 'codex', dir: string, id: string, args: string[] = []): Promise<string[]> => {
+    const engine = start(name, dir, [...args, ...resumeOf(name, id)], SKIP)
+    await engine.session()
+    return vi.waitFor(() => {
+      expect(runs(engine)).not.toEqual([])
+      return runs(engine)
+    }, WAIT)
+  }
+  const spawned = async (name: 'claude' | 'codex', engine: Started, asked: string): Promise<void> => {
+    engine.type(`!spawn ${asked}\r`)
+    const done = name === 'claude' ? `started ${asked.split(' ')[0]} in the background` : `: !spawn ${asked}\r\n`
+    await vi.waitFor(() => { expect(engine.output()).toContain(done) }, WAIT)
+  }
+
+  it('Claude Code: the agent\'s from its transcript and settings, a subagent\'s as asked, as its definition has it, or the agent\'s', async () => {
+    const a = home('a', FIRST), b = home('b', SECOND)
+    writeFileSync(join(a, 'settings.json'), JSON.stringify({ model: 'claude-sonnet-5-5', effortLevel: 'low' }))
+    mkdirSync(join(a, 'agents'))
+    writeFileSync(join(a, 'agents', 'scout.md'), '---\nname: scout\ndescription: Looks.\nmodel: haiku\neffort: max\n---\nmodel: not this\n')
+    const engine = start('claude', a), id = await engine.session()
+    for (const asked of ['scout', 'otter', 'badger model=opus']) await spawned('claude', engine, asked)
+    const whole = ['runs claude-sonnet-5-5 · low', 'subagent badger runs opus · low', 'subagent otter runs claude-sonnet-5-5 · low', 'subagent scout runs haiku · max']
+    expect((await resumed('claude', a, id)).sort()).toEqual(whole)
+
+    // With the transcript alone, neither the settings nor the subagents are there.
+    carry(a, b, id)
+    expect((await resumed('claude', b, id)).sort()).toEqual(['runs claude-sonnet-5-5 · high', `subagent badger ${NONE}`, `subagent otter ${NONE}`, `subagent scout ${NONE}`])
+    cpSync(join(conversations(a), id), join(conversations(b), id), { recursive: true })
+    expect((await resumed('claude', b, id)).sort()).toEqual([
+      'runs claude-sonnet-5-5 · high', 'subagent badger runs opus · high', 'subagent otter runs claude-sonnet-5-5 · high', 'subagent scout runs claude-sonnet-5-5 · high'])
+    copyFileSync(join(a, 'settings.json'), join(b, 'settings.json'))
+    cpSync(join(a, 'agents'), join(b, 'agents'), { recursive: true })
+    expect((await resumed('claude', b, id)).sort()).toEqual(whole)
+    expect((await resumed('claude', b, id, ['--model', 'claude-opus-5-5', '--effort', 'max']))).toContain('runs claude-opus-5-5 · max')
+  }, 90_000)
+
+  it('Codex: the agent\'s from its rollout, then its settings, a subagent\'s from its own rollout', async () => {
+    const a = home('a', FIRST), b = home('b', SECOND)
+    writeFileSync(join(a, 'config.toml'), 'model = "gpt-6-sol"\nmodel_reasoning_effort = "low"\n\n[profiles.other]\nmodel = "not-this"\n')
+    const engine = start('codex', a), id = await engine.session()
+    expect(await resumed('codex', a, id)).toEqual(['runs gpt-6-sol · low'])
+    for (const asked of ['scout', 'otter model=gpt-6-luna effort=max']) await spawned('codex', engine, asked)
+    const whole = ['runs gpt-6-sol · low', 'subagent otter runs gpt-6-luna · max', 'subagent scout runs gpt-6-sol · low']
+    expect((await resumed('codex', a, id)).sort()).toEqual(whole)
+
+    mkdirSync(dirname(talkOf('codex', b, id)), { recursive: true })
+    copyFileSync(talkOf('codex', a, id), talkOf('codex', b, id))
+    expect((await resumed('codex', b, id)).sort()).toEqual(['runs gpt-6-sol · low', `subagent otter ${NONE}`, `subagent scout ${NONE}`])
+    cpSync(join(a, 'sessions'), join(b, 'sessions'), { recursive: true })
+    expect((await resumed('codex', b, id)).sort()).toEqual(whole)
+    expect(await resumed('codex', b, id, ['-m', 'gpt-6-luna', '-c', 'model_reasoning_effort="max"'])).toContain('runs gpt-6-luna · max')
+  }, 90_000)
 })
 
 describe('the fake Codex in a home named through a link', () => {
