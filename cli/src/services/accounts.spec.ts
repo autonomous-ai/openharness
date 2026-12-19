@@ -242,7 +242,9 @@ describe('where new agents start', () => {
     const id = idOf('work')
     renameSync(join(home, 'work'), join(home, 'elsewhere'))
     expect(claude(await start(service))).toEqual({ engine: 'claude', newAgents: id, missing: true, name: 'Work', number: 1 })
-    expect((await list(service)).newAgents).toBe(idOf('claude default'))
+    // The list too: nothing says that agents start on System default.
+    const answer = await list(service)
+    expect([answer.newAgents, ...rows(answer, 'inUse')]).toEqual([id, [false], [true]])
     renameSync(join(home, 'elsewhere'), join(home, 'work'))
     expect(claude(await start(service))).toMatchObject({ newAgents: id, newAgentsHome: join(home, 'work') })
     rmSync(join(home, 'work'), { recursive: true })

@@ -208,7 +208,7 @@ describe('the folders', () => {
     environment = { CLAUDE_CONFIG_DIR: join(home, 'a') }
     const store = opened()
     await store.look()
-    expect(store.list('claude')).toEqual([store.inUse('claude')])
+    expect([store.list('claude'), store.picked('claude').there]).toEqual([[store.picked('claude').account], true])
     environment = {}
     const after = opened()
     await after.look()
