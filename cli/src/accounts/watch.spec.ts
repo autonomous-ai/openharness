@@ -387,11 +387,11 @@ describe('what is said of a stop that nobody can place', () => {
 
 describe('a stop already there as an agent is first followed', () => {
   /** How many are told of what is [written] there, looked at at [now]. */
-  const found = async (written: string, now: number) => {
+  const found = async (written: string, now: number, registeredAt = 0) => {
     clock(now - QUIET_MS)
     fakeWatches()
     writeFileSync(path, written)
-    follow.row(row())
+    follow.row(row({ registeredAt }))
     await quiet()
     return stops.length
   }
@@ -407,11 +407,37 @@ describe('a stop already there as an agent is first followed', () => {
     expect(stops[0].found.stop).toBeNull()
   })
   // A new agent's first prompt can be refused before the core says which file is its own.
-  it('is told with no stop and no reset when it is from the last minute', async () => {
-    expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + MINUTE + QUIET_MS)).toBe(1)
+  const credits = saidAt(AT, 'You\'re out of usage credits')
+  it('is told with no stop and no reset when it and its agent are from the last minute', async () => {
+    expect(await found(credits, AT + MINUTE + QUIET_MS, AT + 1)).toBe(1)
     expect(stops[0].found).toMatchObject({ quota: { kind: 'credits' }, stop: null })
   })
-  it('is not when it is older', async () => { expect(await found(saidAt(AT, 'You\'re out of usage credits'), AT + MINUTE + 1 + QUIET_MS)).toBe(0) })
+  it('is not when it is older', async () => { expect(await found(credits, AT + MINUTE + 1 + QUIET_MS, AT + 2)).toBe(0) })
+  it('is not when its agent is older', async () => { expect(await found(credits, AT + MINUTE + QUIET_MS, AT)).toBe(0) })
+
+  it.each<[string, () => void]>([
+    ['its agent ended and came back', () => { follow.ended('agent-1') }],
+    ['the service started again', () => {
+      follow.close()
+      follow = createStopWatch({ onStop: (found, of) => { stops.push({ found, row: of }) }, log: () => {} })
+    }],
+  ])('with no reset, told before %s, is not told again', async (_, again) => {
+    clock(AT - MINUTE)
+    const watches = fakeWatches()
+    writeFileSync(path, BEFORE)
+    follow.row(row({ registeredAt: AT - HOUR }))
+    await quiet()
+    vi.setSystemTime(AT)
+    appendFileSync(path, credits)
+    watches[0].tell()
+    await quiet()
+    expect(stops).toHaveLength(1)
+    again()
+    await passed(20_000)
+    follow.row(row({ registeredAt: AT - HOUR }))
+    await quiet()
+    expect(stops).toHaveLength(1)
+  })
 })
 
 describe('a fork, whose file begins with the conversation it was made from', () => {
