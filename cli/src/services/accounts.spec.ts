@@ -1649,25 +1649,58 @@ describe('the list by label, for the tools of the person\'s agents', () => {
   const inProcess = (requests: ServiceRequests, payload: Json, asker = HERE) => requests.accounts_list!({ labels: true, ...payload }, asker) as Promise<Json>
   const labelled = async (service: Service, payload: Json = {}): Promise<Json[]> => claude(await service.ask('accounts_list', { labels: true, ...payload })).accounts
 
-  it('is of what is known, with no engine, usage or other computer asked', async () => {
+  it('has who is signed in where and what is left right after the start, read once for all who ask at once, and what is a minute old is read again', async () => {
     link('work')
-    people = { work: signedIn(X) }; usage = { work: { key: X, windows: [read(40)] } }
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    usage = { 'claude default': { key: W, windows: [read(10)] }, work: { key: X, windows: [read(40, NOW - MINUTE / 2)] } }
     other.answer = holds([there(X, read(61, NOW, { window: 'seven_day' }))], record(X, 'Work'))
-    const asks = vi.fn(async () => usage.work), service = started({ door: { ...CORE, link: async (_engine, path) => ({ path }), usage: asks, endSignIn: async () => {} } })
-    // Not asked yet who is signed in there: that is not known, and nobody is asked for it here.
-    await vi.waitFor(() => expect(other.sent).toEqual([{}]))
-    await isLooked(service)
-    asked = []; other.sent = []; now += 2 * MINUTE
-    expect((await labelled(service)).map(({ label, state }) => [label, state])).toEqual([['System default', 'unknown'], ['Account 1', 'unknown']])
-    expect([asked, asks.mock.calls, other.sent]).toEqual([[], [], []])
-    await list(service)
-    asked = []; other.sent = []; asks.mockClear()
-    now += 2 * MINUTE
-    expect(await service.ask('accounts_list', { labels: true }, AWAY)).toMatchObject({ labels: true, engines: [{ engine: 'claude', accounts: [
-      { label: 'System default', state: 'signed_out', newAgents: true },
+    const asks = vi.fn(async (_engine: string, id: string) => usage[id === idOf('work') ? 'work' : 'claude default'])
+    const service = started({ door: { ...CORE, link: async (_engine, path) => ({ path }), usage: asks, endSignIn: async () => {} } })
+    const [accounts, away] = await Promise.all([labelled(service), service.ask('accounts_list', { labels: true }, AWAY)])
+    expect(accounts).toMatchObject([
+      { label: 'System default', state: 'ready', fiveHour: { usedPercent: 10 }, newAgents: true },
       { label: 'Work', state: 'ready', fiveHour: { usedPercent: 40 }, week: { usedPercent: 61 }, newAgents: false },
-    ] }, { engine: 'codex', accounts: [{ label: 'System default', state: 'signed_out' }] }] })
-    expect([asked, asks.mock.calls, other.sent]).toEqual([[], [], []])
+    ])
+    expect(away).toMatchObject({ labels: true, engines: [{ engine: 'claude', accounts }, { engine: 'codex', accounts: [{ label: 'System default', state: 'signed_out' }] }] })
+    const isDefault = ['claude', idOf('claude default')], isWork = ['claude', idOf('work')]
+    expect([asked.sort(), asks.mock.calls]).toEqual([[['claude default', false], ['codex default', false], ['work', false]], [isDefault, isWork]])
+    usage.work = { key: X, windows: [read(44, NOW + MINUTE / 2)] }
+    asks.mockClear(); now += MINUTE / 2 - 1
+    expect(await labelled(service)).toMatchObject([{}, { fiveHour: { usedPercent: 40 } }])
+    expect(asks.mock.calls).toEqual([])
+    now += 1
+    expect(await labelled(service)).toMatchObject([{ fiveHour: { usedPercent: 10 } }, { fiveHour: { usedPercent: 44 } }])
+    expect(asks.mock.calls).toEqual([isWork])
+  })
+
+  it('waits 5 s for what an engine does not say, then answers by what is known, and has the rest the next time', async () => {
+    link('work'); link('slow')
+    people = { work: signedIn(X) }; usage = { work: { key: X, windows: [read(40)] } }
+    let answer: ((identity: Identity) => void) | undefined
+    const service = started({ identities: { read: (account) => nameOf(account) === 'slow' ? new Promise((resolve) => { answer = resolve }) : Promise.resolve(people[nameOf(account)] ?? { state: 'out' }) } })
+    await isLooked(service)
+    await settled()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let came: Json[] | undefined
+    const late = labelled(service).then((accounts) => { came = accounts })
+    while (!answer) await new Promise((resolve) => setImmediate(resolve))
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(came).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1)
+    await late
+    expect(came!.map(({ state }) => state)).toEqual(['signed_out', 'ready', 'unknown'])
+    vi.useRealTimers()
+    answer(signedIn(Y))
+    await settled()
+    expect((await labelled(service)).map(({ state }) => state)).toEqual(['signed_out', 'ready', 'ready'])
+  })
+
+  it('the next one right after the start is picked by the readings of them all, not by whether they were taken', async () => {
+    link('work')
+    people = { 'claude default': signedIn(W), work: signedIn(X) }
+    // What is known of System default is hours old, so nobody knows whether it has room.
+    usage = { 'claude default': { key: W, windows: [read(10, NOW - 2 * HOUR)] }, work: { key: X, windows: [read(40)] } }
+    expect(await started().ask('accounts_list', { labels: true, next: 'claude' })).toMatchObject({ next: { label: 'Account 1', fiveHour: { usedPercent: 40 } } })
   })
 
   it.each<[string, Asker]>([

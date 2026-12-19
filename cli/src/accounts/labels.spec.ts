@@ -93,7 +93,7 @@ function world(over: Partial<World> = {}, deps: Partial<LabelDeps> = {}) {
       look: async () => {}, list, cooldowns: () => its.cooldowns,
       picked: (engine) => ({ account: list(engine).find(({ id }) => id === its.inUse) ?? standard({ engine, id: '' }), there: true }),
     },
-    rows: async () => its.rows, nameOf: (row) => row.title ?? '', leaving: () => false,
+    rows: async () => its.rows, nameOf: (row) => row.title ?? '', leaving: () => false, renew: async () => {},
     identity: (id) => its.identities[id] ?? { state: 'unknown' },
     reading: async (_engine, key) => its.readings[key] ?? null,
     readNow: async ({ id }) => { its.asked.push(`identity ${id}`); return its.identities[id] },
@@ -187,6 +187,12 @@ describe('the list by label', () => {
       .toEqual([['System default', 'ready', [], false, false], ['Work', 'ready', ['one', 'two'], true, true]])
   })
 
+  it('is of what is known once what was never read, or is old, has been read', async () => {
+    const readings: World['readings'] = {}
+    const { claude } = world({ accounts: [standard()], readings }, { renew: async () => { readings['key-default'] = [five(40)] } })
+    expect(await claude()).toMatchObject([{ fiveHour: { usedPercent: 40 } }])
+  })
+
   describe('its agents', () => {
     it('are on it by name, as harness ps has them: one with none by the start of its id', async () => {
       mkdirSync(join(home, '.claude'))
@@ -239,6 +245,14 @@ describe('the next account by label', () => {
       },
     })
     expect(its.asked).toEqual(['identity id-work', 'next key-work claude-opus-5-5', 'usage id-spare'])
+  })
+
+  it('is picked once what was never read, or is old, has been read: for an agent that can be switched alone', async () => {
+    const readings: World['readings'] = {}, renew = vi.fn(async () => { readings['key-spare'] = [five(7)] })
+    const { answer } = world({ accounts: three(), readings }, { renew })
+    expect(await answer({ next: 'claude', agentId: 'x' })).toEqual({ error: 'NOT_FOUND' })
+    expect(renew).not.toHaveBeenCalled()
+    expect(await answer({ next: 'claude' })).toMatchObject({ next: { label: 'Account 3' } })
   })
 
   it('for nobody leaves no account out', async () => {
@@ -303,7 +317,7 @@ describe('the next account by label', () => {
   })
 
   describe('that takes longer than 25 s', () => {
-    const late = async (over: Partial<World>, payload: Record<string, unknown> = {}, leaving: LabelDeps['leaving'] = () => false, silent: 'next' | 'readNow' = 'next') => {
+    const late = async (over: Partial<World>, payload: Record<string, unknown> = {}, leaving: LabelDeps['leaving'] = () => false, silent: 'next' | 'readNow' | 'renew' = 'next') => {
       let reject!: (error: Error) => void
       const { its, answer } = world({ accounts: three(), rows: [agent('one', 'work')], ...over }, { leaving, [silent]: () => new Promise((_, fail) => { reject = fail }) })
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -323,6 +337,11 @@ describe('the next account by label', () => {
 
     it('is told by the last readings', async () => {
       const { came } = await late({ readings: { 'key-default': [five(100)] } })
+      expect(came).toMatchObject({ labels: true, after: 'Work', next: { label: 'Account 3' }, firstReset: null })
+    })
+
+    it('is told by them too when it is the reading that takes so long', async () => {
+      const { came } = await late({ readings: { 'key-default': [five(100)] } }, {}, undefined, 'renew')
       expect(came).toMatchObject({ labels: true, after: 'Work', next: { label: 'Account 3' }, firstReset: null })
     })
 
