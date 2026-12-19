@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { Asker } from '../core/api.js'
-import { menuCard } from './limitMenu.js'
+import { CableType, encodeCableFrame } from './cableFrame.js'
+import { menuCard, MENU_LINES } from './limitMenu.js'
+import { Needs, NeedsDial } from './needs.js'
 import {
   noticeSender, parseNoticeAnswer, parseNoticeAnswerOutcome, parseNoticeClose, parseNoticePost, parseNoticePostAnswer,
-  parseNoticeSyncAnswer, parseRowCard,
+  parseNoticeSyncAnswer, parseRowCard, type NoticeRowCard,
 } from './noticeFrames.js'
+import { RemoteNotices } from './remoteNotices.js'
 
 const B = 'machine-b'
 const SELF = 'machine-self'
@@ -138,6 +141,62 @@ describe('parseRowCard', () => {
     { name: 'refuses an agent id that is not a UUID', value: row({ agent: { ...ROW.agent, id: 'agent-1' } }), want: null },
   ])('$name', ({ value, want }) => {
     expect(parseRowCard(value)).toEqual(want)
+  })
+})
+
+// A dial host's whole `needs` frame is dropped past the cable's cap, its own rows with it.
+describe("a dial host's frame of another computer's largest rows", () => {
+  const WIDE = '"' // one byte of text, two of JSON: a field's widest (dialText.ts)
+  const KEYS = ['stop', 'wait', 'upgrade'] as const
+  const row = (line: string, over: Partial<NoticeRowCard>) => ({
+    ...ROW, id: 'q0a1b2c3d', kind: 'question', act: '', line, where: WIDE.repeat(23), agent: { ...ROW.agent, name: WIDE.repeat(64) }, ...over,
+  })
+  const menu = (label: number) => (line: string) =>
+    row(line, { kind: 'menu', act: 'm', pick: true, opts: KEYS.map((key) => ({ key, label: WIDE.repeat(label) })) })
+
+  /** Eight of [card], posted to a dial host and written as its dial's frame. */
+  function frameOf(card: object): Uint8Array {
+    const rows = ids(8).map((id, n) => ({ ...card, id: `q${id}`, agent: { ...ROW.agent, name: WIDE.repeat(64), id: `${AGENT.slice(0, -1)}${n}` } }))
+    const post = parseNoticePost({ kind: 'post', machineId: B, restored: false, cards: [], rows }, B)
+    if (!('rows' in post)) throw new Error('the post was refused')
+    let made = 0
+    const remote = new RemoteNotices({
+      now: () => 1, clock: () => 1, hex8: () => (++made).toString(16).padStart(8, '0'), setTimer: () => ({ cancel: () => {} }),
+      machineOf: () => B, changed: () => {}, rowsChanged: () => {},
+    })
+    expect(remote.post(B, post).taken).toHaveLength(8)
+    const needs = new Needs({
+      cards: () => [], remote: () => [], remoteRows: () => remote.remoteRows().map((each) => ({ row: each, machine: WIDE.repeat(39), newAt: 1 })),
+      listed: () => true, voice: () => true, clarify: () => false, place: () => '', engineOf: () => 'claude', claimed: () => false,
+      now: () => 1, clock: () => 1, uuid: () => '', rules: { clarify: false },
+    })
+    const dial = new NeedsDial()
+    dial.greeted(0)
+    const frame = dial.frame(needs.rows(), () => ({ name: WIDE.repeat(39), machine: WIDE.repeat(39) }), 1, 86_400_000, false, true)
+    expect(frame?.items).toHaveLength(8)
+    return encodeCableFrame(CableType.Json, Buffer.from(JSON.stringify({ ...frame, seq: Number.MAX_SAFE_INTEGER })))
+  }
+
+  it.each<[string, (line: string) => object]>([
+    ['pane questions', (line) => row(line, {})],
+    ['menus whose labels are at their longest', menu(41)],
+    ['menus whose labels are at their shortest', menu(1)],
+  ])('holds eight %s', (_, card) => {
+    const longest = Array.from({ length: 239 }, (_each, n) => WIDE.repeat(239 - n)).find((line) => parseRowCard(card(line)))
+    expect(longest).toBeDefined()
+    expect(() => frameOf(card(longest!))).not.toThrow()
+  })
+
+  // What a menu's row may say on its own computer (limitMenu.ts): its card's line with the longest reset, and a pick's.
+  it.each([false, true])('refuses none of the menus a computer makes, its clock at 24 hours: %s', (h24) => {
+    const labels = { stop: 'Stop', wait: 'Wait', upgrade: 'Upgrade' }
+    for (const resets of [undefined, ...Array.from({ length: 400 }, (_, day) => day * 86_400_000 + 45_000_000)]) {
+      const { opts, line } = menuCard({ labels, ...(resets !== undefined && { resets }) }, 0, { h24, offsetMin: () => 0 })
+      for (const text of [line, ...Object.values(MENU_LINES)]) {
+        const card = row(text, { kind: 'menu', act: 'm', pick: true, opts })
+        expect(parseRowCard(card), text).toMatchObject({ line: text, opts })
+      }
+    }
   })
 })
 
