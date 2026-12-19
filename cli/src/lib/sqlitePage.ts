@@ -180,3 +180,31 @@ export function oversizeRow(engine: string, sessionId: string, key: string): voi
   said.add(id)
   console.error(`[${engine}] ${sid(sessionId)} ${key} unreadable · too big`)
 }
+
+/** Tries a reader's store may leave unanswered, one a second, before it is said (#4187). */
+export const UNSEEDED_TRIES = 30
+
+export interface UnseededLog { unanswered(): void; seeded(): void }
+
+/**
+ * One reader's count of the tries to load its history that the store did not answer: the first when it starts, then one
+ * per poll (a try can be several reads). A store that never answers left the reader unseeded for good (#4065) with
+ * nothing in the log. Past UNSEEDED_TRIES it says so once, and once more if the history then loads. Kept per reader, so
+ * a reader opened again starts fresh; the line carries the engine and the short session id, never the store's path.
+ */
+export function unseededLog(engine: string, sessionId: string): UnseededLog {
+  let tries = 0
+  let said = false
+  return {
+    unanswered() {
+      if (++tries !== UNSEEDED_TRIES) return
+      said = true
+      console.error(`[${engine}] ${sid(sessionId)} unseeded · store unanswered for ${UNSEEDED_TRIES} tries`)
+    },
+    seeded() {
+      if (!said) return
+      said = false
+      console.error(`[${engine}] ${sid(sessionId)} seeded · store answered`)
+    },
+  }
+}
