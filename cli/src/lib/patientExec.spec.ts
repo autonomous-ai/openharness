@@ -28,8 +28,8 @@ const holder = (then: 'exits' | 'hangs', code = 0) => {
   }
   return { args: ['-e', script, pidFile], endHolder }
 }
-const heldPipe = (run: ReturnType<typeof patientExec>, then: 'exits' | 'hangs') => {
-  const { args, endHolder } = holder(then)
+const heldPipe = (run: ReturnType<typeof patientExec>, then: 'exits' | 'hangs', code = 0) => {
+  const { args, endHolder } = holder(then, code)
   const answered = new Promise<{ error: (Error & { code?: unknown }) | null; stdout: string; stderr: string }>((resolve) => {
     run(process.execPath, args, { timeout: 1_000 }, (error, stdout, stderr) => resolve({ error, stdout, stderr }))
   })
@@ -53,6 +53,27 @@ const endsHeld = async (run: ReturnType<typeof patientExec>, then: 'exits' | 'ha
     expect(warn.mock.calls).toEqual([['[probe] node: output held open by another process']])
   } finally {
     endHolder()
+    warn.mockRestore()
+  }
+}
+
+// What was read goes with the failure, beside how the child exited, for a read whose answer proves it is whole (a marker,
+// then JSON that parses) and an act that goes by its exit code (#5749). The call's own output stays empty.
+const carriesHeld = async (run: ReturnType<typeof patientExec>): Promise<void> => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    for (const code of [0, 3]) {
+      const { answered, endHolder } = heldPipe(run, 'exits', code)
+      try {
+        expect(await within(3_000, answered)).toEqual({
+          error: expect.objectContaining({ code: 'ETIMEDOUT', outputHeld: true, held: { exitCode: code, stdout: 'answer\n', stderr: '' } }),
+          stdout: '', stderr: '',
+        })
+      } finally {
+        endHolder()
+      }
+    }
+  } finally {
     warn.mockRestore()
   }
 }
@@ -86,6 +107,10 @@ describe('execFile whose timeout a held event loop cannot fool', () => {
 
   it('ends a child it killed as soon as it exits, while another process holds its output pipe (#5749)', async () => {
     await endsHeld(run, 'hangs')
+  })
+
+  it('carries what it read of a child whose output another process holds, and its exit code, on the failure (#5749)', async () => {
+    await carriesHeld(run)
   })
 
   it('reads an answer whose output had ended when the deadline came, though Node had not called back yet (#5749)', async () => {
@@ -323,6 +348,11 @@ describe('the same contract, with the core\'s probes in their worker', () => {
   it('ends a child it killed as soon as it exits, while another process holds its output pipe (#5749)', async () => {
     enableOffThreadExec()
     await endsHeld(patientExec(execFile), 'hangs')
+  })
+
+  it('carries what it read of a child whose output another process holds, and its exit code, on the failure (#5749)', async () => {
+    enableOffThreadExec()
+    await carriesHeld(patientExec(execFile))
   })
 
   it('passes a failure through as it is', async () => {
