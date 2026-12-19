@@ -44,6 +44,7 @@ class _Creation extends WsConn {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 20),
   }) {
+    if (type == 'accounts_list') return Future.value({});
     calls.add(type);
     if (type == 'engines_probe') {
       return Future.value({
@@ -570,6 +571,7 @@ void main() {
           folder: '/work',
           split: split,
         );
+        await tester.pump();
         expect(connection.calls, ['agent_create']);
         if (change == 'layout') app.setPreset(2, PanePreset.rows);
         if (change == 'window') {

@@ -47,6 +47,7 @@ class _Connection extends WsConn {
   }) {
     if (type == 'engines_probe') return Future.value({'engines': []});
     if (type == 'dsh_list') return Future.value({'dsh': []});
+    if (type == 'accounts_list') return Future.value({});
     final request = _Request(type, Map.of(payload));
     calls.add(request);
     return request.reply.future;
@@ -72,6 +73,7 @@ void main() {
       );
       expect(app.swarms, hasLength(1), reason: 'the start page is reused');
       expect(app.activeSwarm.name, 'Autonomous Circuit');
+      await pumpEventQueue();
       expect(connection.calls.single.type, 'agent_create');
       expect(
         connection.calls.single.payload['dsh'],
@@ -104,6 +106,7 @@ void main() {
     expect(app.swarms, hasLength(2));
     expect(app.activeSwarm, isNot(same(busy)));
     expect(app.activeSwarm.name, 'Autonomous Workshop');
+    await pumpEventQueue();
     connection.calls.single.created('w1');
     expect(await create, isNull);
     expect(app.activeSwarm.panes.single.agentId, 'w1');
@@ -121,6 +124,7 @@ void main() {
     final create = app.createAgent('m', engine: 'claude', folder: '/w');
     expect(app.swarms, hasLength(1));
     expect(app.activeSwarm, same(busy));
+    await pumpEventQueue();
     connection.calls.single.created('p1');
     expect(await create, isNull);
     expect(busy.panes, hasLength(2));

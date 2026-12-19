@@ -78,6 +78,7 @@ class _Connection extends WsConn {
         ],
       });
     }
+    if (type == 'accounts_list') return Future.value({});
     if (type == 'codex_profiles_list') {
       return Future.value({'profiles': profiles});
     }
@@ -784,6 +785,7 @@ void main() {
       );
       final first = create();
       expect(app.swarms, [original]);
+      await pumpEventQueue();
       connection.requests.single.reply.completeError(
         const WsRequestTimeout('agent_create'),
       );
@@ -818,6 +820,7 @@ void main() {
         swarmId: original.id,
         placement: HarnessPlacement.currentTab,
       );
+      await pumpEventQueue();
       connection.created();
       expect(await creating, isNull);
       expect(app.swarms, [original]);
@@ -837,6 +840,7 @@ void main() {
       folder: '/missing',
       placement: HarnessPlacement.newTab,
     );
+    await pumpEventQueue();
     final request = connection.requests.single;
     request.reply.complete({
       'creationId': request.payload['creationId'],
