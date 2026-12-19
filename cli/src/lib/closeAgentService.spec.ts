@@ -65,6 +65,15 @@ it('backs up an idle session before stopping, without treating a tab switch as C
   expect(deps.checkpoint).toHaveBeenCalledOnce()
   expect(deps.activity).toHaveBeenCalledTimes(2)
 })
+it.each<CloseActivity>(['idle', 'working'])('an inspect of %s says that input is on its way, as it was before the activity was read', async activity => {
+  let underWay = true
+  deps.inputUnderWay = vi.fn(() => underWay)
+  // It is taken as the activity is read.
+  vi.mocked(deps.activity).mockImplementation(async () => { underWay = false; return seen(activity) })
+  expect(await service.request(request('inspect'))).toEqual({ activity, inputUnderWay: true })
+  expect(deps.inputUnderWay).toHaveBeenCalledWith(row.agentId)
+  expect(await service.request(request('inspect'))).toEqual({ activity })
+})
 it.each<CloseActivity>(['working', 'needs_input', 'draft', 'unknown'])('leaves %s work alive until explicitly approved', async activity => {
   vi.mocked(deps.activity).mockResolvedValue(seen(activity))
   expect(await service.request(request('inspect'))).toEqual({ activity })

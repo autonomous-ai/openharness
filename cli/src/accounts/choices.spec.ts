@@ -204,13 +204,11 @@ describe('a stop that does not count makes no limit and no choice', () => {
     nothing()
   })
 
-  it('before the person\'s last pick, here or for that agent', async () => {
+  it('before the person\'s last pick for that agent', async () => {
     const at = now
     now += MINUTE
     await store.pickFor('one', now)
     await stopped('one', { at })
-    await store.use('claude', idOf('default'))
-    await stopped('two', { at })
     nothing()
   })
 

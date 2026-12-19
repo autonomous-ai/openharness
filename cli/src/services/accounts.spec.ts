@@ -83,9 +83,9 @@ const link = (name: string): void => { linkClaudeProfile(folder(name), '') }
 
 /** The daemon's part in a switch, where a case doesn't say otherwise: an idle agent, and everything asked of it is done. */
 const IDLE: Look = { state: 'idle', dialog: null, commands: 0 }
-const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say' | 'queued'> = {
+const CORE: Pick<AccountsDeps['door'], 'moves' | 'look' | 'settled' | 'closeLimitMenu' | 'restart' | 'say'> = {
   moves: async () => true, look: async () => IDLE, settled: async () => IDLE, closeLimitMenu: async () => false,
-  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken', queued: async () => false,
+  restart: async ({ sessionId }) => ({ ran: 'new', sessionId }), say: async () => 'taken',
 }
 /** Whom the service follows for the end of a turn, and that end. */
 let turns: { agentIds: string[]; end(agentId: string): void; answered(agentId: string): void }
@@ -717,6 +717,19 @@ describe('an agent that stops at its limit', () => {
     after.tell({ kind: 'running', session: row() })
     await soon(() => expect(shown()).toEqual({}))
     expect(await choices(after)).toEqual([])
+  })
+
+  it.each(['work', 'spare'])('is offered the same by a service that starts again, also when %s was picked for new agents since', async (name) => {
+    const before = up()
+    stop(before)
+    await soon(() => expect(before.published).toHaveLength(1))
+    await list(before)
+    expect(await before.ask('accounts_update', { engine: 'claude', action: 'use', id: idOf(name) })).not.toHaveProperty('error')
+    const offer = before.published.at(-1)
+    expect(offer).toEqual(['one', { accountState: offered() }])
+    const after = up()
+    after.tell({ kind: 'running', session: row() })
+    await soon(() => expect(after.published.at(-1)).toEqual(offer))
   })
 
   it('that another engine took the place of has nothing of it on its row, nor has a service that starts again', async () => {

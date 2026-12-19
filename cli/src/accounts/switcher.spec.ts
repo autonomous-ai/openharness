@@ -91,8 +91,8 @@ let restarts: Parameters<SwitchDeps['door']['restart']>[0][]
 let said: { agentId: string; text: string; inputId: string }[]
 /** What the core does in place of the restart that was asked, and of the message, the first time, the second time… */
 let instead: ((ask: Parameters<SwitchDeps['door']['restart']>[0], as: () => Promise<Restarted>) => Promise<Restarted>)[]
-/** Whether a message of the person's waits for the new engine. */
-let held: boolean | Error
+/** Whether a message of the person's is on its way to the new engine, or its turn has begun. */
+let held: boolean | 'begun' | Error
 /** What can't be asked at the moment. */
 let broken: 'rows' | 'env' | null
 let saying: ((agentId: string) => Promise<'taken' | 'rejected' | 'unsure'>)[]
@@ -198,6 +198,10 @@ async function restartAsTheCore({ row: { agentId }, sessionId, home: into, bytes
 
 const door: SwitchDeps['door'] = {
   look: async ({ agentId }) => {
+    // The last one before it is told to go on.
+    const isLast = saved.at(-1)?.step === 'saying'
+    if (isLast && held instanceof Error) throw held
+    if (isLast && held) return held === 'begun' ? WORKING : { ...IDLE, coming: true }
     did.calls.push('look')
     return agents.get(agentId)?.doing ?? { state: 'unknown', dialog: null, commands: 0 }
   },
@@ -236,11 +240,6 @@ const door: SwitchDeps['door'] = {
     const answer = await saying.shift()?.(agentId) ?? 'taken'
     if (answer === 'taken') write(asked(text, now), agentId)
     return answer
-  },
-  queued: async () => {
-    did.calls.push('queued')
-    if (held instanceof Error) throw held
-    return held
   },
   usage: async (engine, accountId) => {
     const account = store.list(engine).find((each) => each.id === accountId)!
@@ -384,7 +383,7 @@ describe('an agent at its limit', () => {
     expect(await (taken as { ended: Promise<string> }).ended).toBe('done')
     expect(did.calls).toEqual([
       'saved waiting', 'closeLimitMenu', 'settled', 'identity b', 'usage b', 'setup', 'saved copying', 'files', 'copy', 'identity b', 'saved restarting', 'restart',
-      'look', 'saved saying', 'queued', 'saved saying said', 'say', 'settled',
+      'look', 'saved saying', 'look', 'saved saying said', 'say', 'settled',
     ])
     expect(restarts).toEqual([{
       row: expect.objectContaining({ agentId: 'agent-1' }), sessionId: idOf(1), home: folder('b'), bytes: Buffer.byteLength(before),
@@ -398,7 +397,7 @@ describe('an agent at its limit', () => {
     expect(changed.length).toBeGreaterThan(1)
     expect(ends).toEqual([['claude', 'tap', 'done']])
     // The old stop came along in the copy: it counts no more. And the person has picked.
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1')]).toEqual([true, NOW])
+    expect([store.handled(STOP), store.pickedAt('agent-1')]).toEqual([true, NOW])
     expect(store.switches(now)).toEqual([])
   })
 
@@ -407,7 +406,7 @@ describe('an agent at its limit', () => {
     for (const [i, by] of (['agent', 'auto'] as const).entries()) {
       const row = agent(`agent-${i}`, { n: i + 1 })
       expect(await switched({ row, by })).toBe('done')
-      expect([store.handled(stopOf(row.agentId).id), store.pickedAt('claude', row.agentId)]).toEqual([true, 0])
+      expect([store.handled(stopOf(row.agentId).id), store.pickedAt(row.agentId)]).toEqual([true, 0])
     }
   })
 
@@ -434,7 +433,7 @@ describe('an agent at its limit', () => {
     expect([...new Set(did.calls)]).toEqual(['saved waiting', 'closeLimitMenu', 'settled'])
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), ...why })
     // The choice stays: nobody answered that stop, and nobody picked.
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+    expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
     expect(ends).toEqual([['claude', 'tap', 'refused']])
   })
 
@@ -497,7 +496,7 @@ describe('the account it goes to', () => {
     else {
       untouched()
       expect(copies()).toBe(0)
-      expect([store.handled(STOP), store.pickedAt('claude', 'agent-1')]).toEqual([false, 0])
+      expect([store.handled(STOP), store.pickedAt('agent-1')]).toEqual([false, 0])
     }
     return to
   }
@@ -772,7 +771,7 @@ describe('the copy and the restart', () => {
       expect([copies(), restarts.length, said.length]).toEqual([3, 3, 0])
       expect(rowOf().transcriptPath).toContain(folder('default'))
       expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why })
-      expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+      expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
     })
 
   it('three copies that were each too late are over, and nothing was asked of the core', async () => {
@@ -890,7 +889,7 @@ describe('the copy and the restart', () => {
     expect(await switched()).toBe('went_back')
     expect([restarts.length, said]).toEqual([1, []])
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', stop: STOP, from: id('default'), to: id('b'), why: 'went_back' })
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+    expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
   })
 
   it.each<[string, Restarted | Error]>([['no known end', failure('RESTART_UNCONFIRMED')], ['no engine as last seen', { ran: 'none' }]])(
@@ -957,7 +956,7 @@ describe('the copy and the restart', () => {
     expect(restarts[1].creationId).not.toBe(restarts[0].creationId)
     expect(said).toEqual([])
     expect(switcher.state('agent-1')).toMatchObject({ show: 'refused', why: 'went_back' })
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([false, 0, []])
+    expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([false, 0, []])
   })
 
   /** The engine comes back in another conversation. */
@@ -1094,7 +1093,8 @@ describe('the message', () => {
 
   it.each<[string, () => void]>([
     ['is at work, on what was held meanwhile', () => { instead = [then(() => { does(WORKING) })] }],
-    ['has one of the person\'s waiting', () => { held = true }],
+    ['has one of the person\'s on its way, which its conversation doesn\'t show yet', () => { held = true }],
+    ['began on one of the person\'s as the switch was saved, which its conversation doesn\'t show yet', () => { held = 'begun' }],
     ['went on by itself since the stop', () => { instead = [then(() => { write(line('assistant', 'the tests passed', NOW - SECOND)) })] }],
     ['was written to since the stop', () => { instead = [then(() => { write(asked('do this instead', NOW + 1)) })] }],
   ])('is not sent to an agent that %s', async (_, happens) => {
@@ -1104,7 +1104,7 @@ describe('the message', () => {
     expect(await switched()).toBe('done')
     expect(said).toEqual([])
     expect(switcher.state('agent-1')).toEqual({ show: 'moved', stop: STOP, from: id('default'), to: id('b') })
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1')]).toEqual([true, NOW])
+    expect([store.handled(STOP), store.pickedAt('agent-1')]).toEqual([true, NOW])
   })
 
   it.each<[string, () => Promise<'rejected' | 'unsure'>]>([
@@ -1120,7 +1120,7 @@ describe('the message', () => {
   })
 
   it.each<[string, () => void]>([
-    ['it can\'t be known whether one waits', () => { held = failure('DISCONNECTED') }],
+    ['it can\'t be known whether one is on its way', () => { held = failure('DISCONNECTED') }],
     ['its record can\'t be saved', () => { unsaved.set('said', failure('ENOSPC')) }],
     ['the step before it can\'t be saved', () => { unsaved.set('saying', failure('ENOSPC')) }],
     ['the stop can\'t be marked', () => { unsaved.set('handle', failure('ENOSPC')) }],
@@ -1183,7 +1183,7 @@ describe('the message', () => {
     expect(rowOf().transcriptPath).toContain(folder('b'))
     expect(switcher.state('agent-1')).toEqual({ show: 'refused', why: 'lab_refused', stop: STOP, from: id('default'), to: id('b') })
     // The stop that came along in the copy is not the new account's.
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), store.switches(now)]).toEqual([true, 0, []])
+    expect([store.handled(STOP), store.pickedAt('agent-1'), store.switches(now)]).toEqual([true, 0, []])
     expect(ends).toEqual([['claude', 'tap', 'server_refused']])
   })
 
@@ -1369,7 +1369,7 @@ describe('two at once', () => {
     expect(await Promise.all([first, tap.ended])).toEqual(['done', 'done'])
     expect(restarted()).toEqual(['agent-9 b', 'agent-1 b'])
     expect(ends).toEqual([['claude', 'tap', 'done'], ['claude', 'tap', 'done']])
-    expect(store.pickedAt('claude', 'agent-1')).toBe(NOW)
+    expect(store.pickedAt('agent-1')).toBe(NOW)
   })
 
   it('a tap while an automatic one copies: that copy ends first, and one switch comes of both', async () => {
@@ -1514,7 +1514,7 @@ describe('cancelled', () => {
     untouched()
     expect(restarted()).toEqual(['agent-2 b'])
     expect(store.switches(now)).toEqual([])
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1'), ends.length]).toEqual([false, 0, 1])
+    expect([store.handled(STOP), store.pickedAt('agent-1'), ends.length]).toEqual([false, 0, 1])
     expect(switcher.state('agent-1')).toBeNull()
   })
 
@@ -2166,7 +2166,7 @@ describe('a service that starts again', () => {
       show: 'moved', from: id('default'), to: id('b'), ...(stop === null ? {} : { stop }), ...(what.said ? { why: 'unsure' } : {}),
     })
     // As of the restart: a limit the new account met since then is a new one.
-    expect([store.handled(STOP), store.pickedAt('claude', 'agent-1')])
+    expect([store.handled(STOP), store.pickedAt('agent-1')])
       .toEqual([stop !== null, by === 'tap' ? NOW : 0])
     expect(ends).toEqual([['claude', by, 'done']])
   })

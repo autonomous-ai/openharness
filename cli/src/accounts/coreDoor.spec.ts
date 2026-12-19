@@ -178,6 +178,7 @@ describe('a look at an agent', () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ['idle', { activity: 'idle', backgroundCommands: 2 }, { state: 'idle', dialog: null, commands: 2 }],
     ['idle, its commands not known', { activity: 'idle', backgroundCommands: null }, { state: 'idle', dialog: null, commands: 0 }],
+    ['idle, a message on its way to it', { activity: 'idle', backgroundCommands: 0, inputUnderWay: true }, { state: 'idle', dialog: null, commands: 0, coming: true }],
     ['working', { activity: 'working' }, { state: 'working', dialog: null, commands: 0 }],
     ['at a dialog', { activity: 'needs_input', dialog: 'account' }, { state: 'asks', dialog: 'account', commands: 0 }],
     ['at a question', { activity: 'needs_input' }, { state: 'asks', dialog: null, commands: 0 }],
@@ -550,20 +551,5 @@ describe('words for an agent', () => {
     const made = daemon(() => ({ state: 'taken' }))
     made.state.down = true
     await expect(made.core.say(AGENT, 'Go on.', INPUT)).rejects.toMatchObject({ code: 'DAEMON_UNREACHABLE' })
-  })
-})
-
-describe('a message that waits for its engine', () => {
-  const daemon = nothingLeft()
-  const agents = [{ id: 'agent-2', waitingFor: 'engine' }, { id: AGENT, waitingFor: null }]
-
-  it.each<[string, boolean]>([[AGENT, false], ['agent-2', true], ['agent-3', false]])('%s: %s', async (id, queued) => {
-    const { core, sent } = daemon(() => ({ agents }))
-    expect(await core.queued(id)).toBe(queued)
-    expect(sent).toEqual([{ type: 'agents_list', payload: {} }])
-  })
-
-  it.each<[Record<string, unknown>, string]>([[{ error: 'UNSUPPORTED' }, 'UNSUPPORTED'], [{}, 'INVALID_REPLY']])('rejects at %j', async (reply, code) => {
-    await expect(daemon(() => reply).core.queued(AGENT)).rejects.toMatchObject({ code })
   })
 })
