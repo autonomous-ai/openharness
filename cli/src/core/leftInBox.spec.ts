@@ -241,6 +241,24 @@ describe.each(['claude', 'codex'] as const)('%s: words left in the box (#5716)',
     expect(await a.left.look('a1')).toEqual({ end: 'gone' })
   })
 
+  it('typed as /clear ran, an empty box lets it go only once the engine had time to draw it, or drew it (#5757)', async () => {
+    const a = await leave()
+    vi.useFakeTimers()
+    try {
+      a.left.typed(a.t.session, 'the first ask')
+      Object.assign(a.t, { session: { ...a.t.session, sessionId: 's2', boundAt: 2 }, box: '', readable: true })
+      expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+      vi.advanceTimersByTime(4_000)
+      expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+      a.left.typed({ ...a.t.session, sessionId: 's1' }, 'the first ask')
+      Object.assign(a.t, { box: 'the first ask', enterLease: false })
+      expect(await a.left.look('a1')).toEqual({ end: 'waits', reason: LEFT_IN_BOX })
+      a.t.box = ''
+      expect(await a.left.look('a1')).toEqual({ end: 'gone' })
+      expect(a.t.sent).toEqual([])
+    } finally { vi.useRealTimers() }
+  })
+
   it('in a box that cannot be read, is lost with its process', async () => {
     const a = unread()
     a.t.session = { ...a.t.session, processIdentity: { pid: 2, startMarker: 'two' } } as RegisteredSession
