@@ -332,6 +332,23 @@ describe('Codex\'s stop', () => {
     await quiet()
     expect(stops.map(({ found }) => found.stop)).toEqual([expect.objectContaining({ engine: 'codex', window: 'five_hour', resetsAt: expect.any(Number) })])
   })
+
+  it('at a model\'s limit is that model\'s by the row, when its turn wrote more than is read', async () => {
+    const name = 'GPT-5.3-Codex-Spark'
+    const codex = fixture('codex-five-hour').flatMap((line) => {
+      const its = JSON.parse(line)
+      if (its.payload.rate_limits) its.payload.rate_limits.limit_name = name
+      if (its.payload.error) its.payload.error.message = `You’ve hit your usage limit for ${name}. Switch to another model now, or try again later.`
+      const wrote = { type: 'response_item', payload: { type: 'function_call_output', output: 'x'.repeat(TAIL_BYTES) } }
+      return [its, ...its.type === 'turn_context' ? [wrote] : []].map((each) => JSON.stringify(each))
+    })
+    clock(Date.parse('2026-12-18T03:51:27.111Z'))
+    fakeWatches()
+    writeFileSync(path, text(codex))
+    follow.row(row({ engine: 'codex', model: 'gpt-5.3-codex-spark' }))
+    await quiet()
+    expect(stops.map(({ found }) => found)).toEqual([expect.objectContaining({ model: null, stop: expect.objectContaining({ window: 'model', model: name }) })])
+  })
 })
 
 describe('a conversation\'s copy, followed in its place', () => {

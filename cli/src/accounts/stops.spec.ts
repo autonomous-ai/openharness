@@ -49,13 +49,14 @@ const typed = (type: string, text: string): string[] => edited(CLAUDE, refusal, 
   row.apiErrorParams.rate_limit_info.rateLimitType = type
   row.message.content[0].text = text
 })
-const claude = (lines: string[]): FoundStop | null => stopIn('claude', 'agent-1', lines)
+const claude = (lines: string[]): FoundStop | null => stopIn('claude', 'agent-1', lines, null)
 
 const CODEX = fixture('codex-five-hour')
 const CODEX_AT = Date.parse('2026-12-18T03:51:27.111Z')
 const ends = (row: Json): boolean => row.payload.type === 'task_complete'
 const counts = (row: Json): boolean => row.payload.type === 'token_count'
-const codex = (lines: string[]): FoundStop | null => stopIn('codex', 'agent-1', lines)
+/** [rowModel]: what the agent's row says it runs. */
+const codex = (lines: string[], rowModel: string | null = null): FoundStop | null => stopIn('codex', 'agent-1', lines, rowModel)
 /** The captured stop, saying [message], with [limits] in the token_count before it, and typed unless [info] is null. */
 const codexStop = (message: string, limits: Json | null, info: string | null = 'usage_limit_exceeded'): string[] =>
   edited(edited(CODEX, counts, (row) => { row.payload.rate_limits = limits }), ends, (row) => {
@@ -335,6 +336,17 @@ describe('Codex\'s stop', () => {
           expect(codex(lines)).toMatchObject({ quota: { kind: 'usage', resets: resetsAt }, stop: null })
         }
       }
+    })
+
+    // A long turn says its model before the lines that are read.
+    it('the row\'s model is what its name is compared with when the lines don\'t say one', () => {
+      const name = 'GPT-5.3-Codex-Spark', refused = codexStop(named(name), limits(name))
+      const cut = refused.filter((line) => !line.includes('"turn_context"'))
+      expect(codex(cut, 'gpt-5.3-codex-spark')).toMatchObject({
+        quota: { kind: 'model', limit: name, resets: resetsAt }, model: null, stop: { window: 'model', model: name, resetsAt },
+      })
+      expect(codex(cut, 'gpt-6-sol')).toMatchObject({ quota: { kind: 'usage' }, model: null, stop: null })
+      expect(codex(ranOn('gpt-6-sol', refused), 'gpt-5.3-codex-spark')).toMatchObject({ model: 'gpt-6-sol', stop: null })
     })
 
     it('nor is the account\'s a model\'s, where the windows beside it are another model\'s with room left', () => {
