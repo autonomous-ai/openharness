@@ -49,8 +49,9 @@ export function directoryChanged(attempt: HookPreparationAttempt, directory: str
 
 /** Flush the directory open as [fd], unless [attempt] flushed it and has changed none of its names since. */
 export async function flushDirectory(attempt: HookPreparationAttempt, fd: number): Promise<void> {
-  // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names.
-  if (!directorySyncSupported()) return
+  // Windows cannot flush a directory handle (secureState.ts `syncStateDirectory`); NTFS journals the names. What waits for
+  // the thread runs here all the same, as it does during a flush: typing waited for a whole preparation's file calls.
+  if (!directorySyncSupported()) return new Promise(resolve => { setImmediate(resolve) })
   const state = directoryFlushes.get(attempt), identity = fileIdentity(fstatSync(fd, { bigint: true }))
   if (state?.flushed.has(identity)) return
   const changes = state?.changes
