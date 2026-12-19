@@ -39,9 +39,9 @@ class _AccountNoteState extends State<AccountNote> {
   MachineState get machine => widget.machine;
   Agent get agent => widget.agent;
 
-  /// What the line said as the pointer went down on it: how many background commands end, and the rows of the menu `Wait`
-  /// waits at. Both can be others by the release, and be on the line.
-  ({int mayEnd, List<String>? menu})? _pressed;
+  /// What the line said as the pointer went down on it: the account it names, how many background commands end, and the rows
+  /// of the menu `Wait` waits at. Each can be another by the release, and be on the line.
+  ({String? to, int mayEnd, List<String>? menu})? _pressed;
 
   /// The rows of Claude Code's own menu at its limit, while that is open in the pane.
   List<String>? _menuOf(AccountChoice choice) =>
@@ -114,8 +114,11 @@ class _AccountNoteState extends State<AccountNote> {
       ],
     );
     return Listener(
-      onPointerDown: (_) =>
-          _pressed = (mayEnd: choice.state.mayEnd, menu: _menuOf(choice)),
+      onPointerDown: (_) => _pressed = (
+        to: choice.state.to,
+        mayEnd: choice.state.mayEnd,
+        menu: _menuOf(choice),
+      ),
       // After the tap itself, which this event also makes.
       onPointerUp: (_) => scheduleMicrotask(() => _pressed = null),
       onPointerCancel: (_) => _pressed = null,
@@ -127,7 +130,12 @@ class _AccountNoteState extends State<AccountNote> {
     final AccountChoice(:state, :machineId, :agentId) = choice;
     (String, VoidCallback) tap(String label, SwitchTap tap) => (
       label,
-      () => notifier.accounts.answer(choice, tap, mayEnd: _pressed?.mayEnd),
+      () => notifier.accounts.answer(
+        choice,
+        tap,
+        to: _pressed?.to,
+        mayEnd: _pressed?.mayEnd,
+      ),
     );
     final leave = state.stop == null
         ? tap(kNotNow, SwitchTap.cancel)
@@ -146,7 +154,9 @@ class _AccountNoteState extends State<AccountNote> {
             },
           );
     final openAccounts = notifier.openAccounts;
-    final go = !choice.engine.switchesAgents || state.isAlone
+    // None without where to, which a sign-in on another computer says by its name alone.
+    final go =
+        !choice.engine.switchesAgents || state.to == null && !choice.signsIn
         ? null
         : !choice.signsIn
         // Not before it can say where to.

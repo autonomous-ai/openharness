@@ -429,7 +429,7 @@ void main() {
         await f.answer('accounts_switch', const {'error': 'STALE_OFFER'});
         expect((f.choice()!.busy, f.choice()!.error), (false, null));
         f.frame(_state(AgentAccountShow.choice, to: 'default'));
-        expect((f.choice()!.to, f.choice()!.error), ('Personal', null));
+        expect((f.choice()!.to, f.choice()!.error), ('System default', null));
         await f.tap(SwitchTap.go);
         expect(f.sent('accounts_switch').last['to'], 'default');
       }

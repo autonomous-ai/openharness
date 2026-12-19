@@ -718,7 +718,7 @@ describe('the account it is on', () => {
       agent()
       signedIn.set('default', who)
       signedIn.set('b', { state: 'in', key: keyOf('default'), email: null, organization: null, plan: null })
-      expect(await switched()).toBe('done')
+      expect(await switched({ by: 'auto' })).toBe('done')
       expect(rowOf().transcriptPath).toContain(folder('c'))
     })
 
@@ -2143,7 +2143,7 @@ describe('an account that is gone to', () => {
     leaving.add(id('b'))
     expect(await switched({ stop: null, to: account('b'), named: true } as Partial<Want>)).toBe('refused')
     expect([switcher.state('agent-1')?.why, copies()]).toEqual(['signed_out', 0])
-    expect(await switched()).toBe('done')
+    expect(await switched({ by: 'auto' })).toBe('done')
     expect(rowOf().claudeHome).toBe(folder('c'))
   })
 

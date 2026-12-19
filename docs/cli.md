@@ -525,8 +525,10 @@ alone, with nothing to go to. Nothing is said of an agent on an API key, a provi
 is read again first: an old figure is never taken for room.
 
 `accounts_switch` takes the answer, from the computer's owner alone: `{ agentId, stop, action }`, where `stop` names the
-limit it answers and `action` is `switch`, `dismiss`, which takes that row's line away, `wait`, or `back` after the
+limit it answers and `action` is `switch`, with the offered account in `to`, `dismiss`, which takes that row's line away, `wait`, or `back` after the
 engine's maker refused the conversation there; or `{ agentId, to }`, an account picked by name, at a limit or not.
+A `switch` goes to that account or nowhere: where another one is next by then, nothing moves (`STALE_OFFER`, when that is
+known at once) and the row offers the new one.
 `{ agentId, action: 'cancel' }` ends one that waits for its agent's turn to end. One that arrives twice moves the agent once. `mayEnd` is how many background commands
 may end, as many as the person was told of: they end with the old engine. Where more run by then, nothing ends, and the
 row says the new count. `wait` takes the line away as `dismiss` does, and has Claude Code wait in its own limit menu, so it

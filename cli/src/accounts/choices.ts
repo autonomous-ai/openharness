@@ -64,6 +64,8 @@ export interface Choices {
   answered(agentId: string, stopId: string): void
   /** Something new was read or heard, and the store has it: every open choice is made again. */
   again(): void
+  /** The same for [engine] alone. Resolves once they are made. */
+  renewed(engine: AccountEngine): Promise<void>
   at(agentId: string): Choice | null
   all(): Choice[]
   close(): void
@@ -277,6 +279,10 @@ export function createChoices(deps: ChoiceDeps): Choices {
     again() {
       sweep()
       for (const engine of ENGINES) refresh(engine)
+    },
+    renewed(engine) {
+      refresh(engine)
+      return last[engine]
     },
     at(agentId) {
       sweep()

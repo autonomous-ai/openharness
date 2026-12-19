@@ -224,7 +224,7 @@ Shown on the pane, phone and dials, and in Needs you:
   or computer.
 - Outside a pane: today's ring, with `<B> has room` added.
 
-A choice names the stop it answers. One that arrives twice, or after the stop is gone, does nothing more.
+A choice names the stop it answers, and `Switch to <B>` the account too. One that arrives twice, or after the stop is gone, does nothing more.
 
 ### The switch
 
@@ -235,9 +235,12 @@ One at a time on a machine. For an agent:
 2. **Wait until it is idle:** not working, not waiting on the person, no unsent text. Unsent text is never thrown away:
    the row says `Send or clear your text first`. An automatic switch also leaves an agent with background commands
    alone, since a restart ends them: it shows the choice, with `2 background commands will stop`.
-3. **Check the destination again:** still signed in, still the next account, and its usage read afresh shows room. If
-   not, choose again, before anything is copied or closed. With no answer to that reading in 5 s, its last one decides.
-   An account picked by name is never replaced: the switch ends there and says why.
+3. **Check the destination again:** still signed in, still the next account, and its usage read afresh shows room. With
+   no answer to that reading in 5 s, its last one decides. If it is not, before anything is copied or closed:
+   - **the person's tap** goes to the account its button named or nowhere, as a conversation can't be taken back from an
+     account it reached. The line then offers the new one, or says what is true by then, with no second alert;
+   - **an automatic switch** chooses again;
+   - **an account picked by name** is never replaced: the switch ends there and says why.
 4. **Copy the session's files** into the new folder, each written beside its place and renamed into it. The old process
    only reads by then, so nothing is closed yet.
    - Claude Code: the transcript, its `subagents` and `tool-results`, `tasks/<id>` and `file-history/<id>`;
@@ -609,7 +612,7 @@ Each is a test that fails first, in the part that owns it.
 | Signed out, cooling down, or the same account in two folders | Skipped |
 | Room against no reading | Room first |
 | A spent reading, old, its reset ahead | Skipped |
-| The destination reached its limit since the choice was shown | Skipped before the copy; the next account, or the second line |
+| The destination reached its limit since the choice was shown | Skipped before the copy: a tap goes nowhere and the line offers the next account, or is the second line; an automatic switch takes the next one |
 | The 5-hour limit, the weekly limit | Each read from the stop and from the usage reading, each with its own reset |
 | Both spent | The account cools down until the later reset; the 5-hour reset alone does not bring it back |
 | A model's weekly limit | Blocks only agents on that model |

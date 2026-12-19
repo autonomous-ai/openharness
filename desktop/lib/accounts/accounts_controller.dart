@@ -573,11 +573,12 @@ class AccountsController extends ChangeNotifier {
   }
 
   /// The person's [tap] under [shown]. One that comes after the agent went on, or while another is on its way, is none.
-  /// [mayEnd]: how many background commands the line said as they pressed, where that isn't what [shown] says. [menu]: the
-  /// rows of Claude Code's own menu they wait at.
+  /// [to] and [mayEnd]: the account that the line named as they pressed, and how many background commands, where that isn't
+  /// what [shown] says. It goes to that account or nowhere. [menu]: the rows of Claude Code's own menu they wait at.
   Future<void> answer(
     AccountChoice shown,
     SwitchTap tap, {
+    String? to,
     int? mayEnd,
     List<String>? menu,
   }) async {
@@ -592,9 +593,13 @@ class AccountsController extends ChangeNotifier {
     final answer = await _switch(id, {
       ...switch (tap) {
         SwitchTap.cancel => const {'action': 'cancel'},
-        SwitchTap.go when stop == null => {'to': state.to},
+        SwitchTap.go when stop == null => {'to': to ?? state.to},
         SwitchTap.back when stop == null => {'to': state.from},
-        SwitchTap.go => {'stop': stop, 'action': 'switch'},
+        SwitchTap.go => {
+          'stop': stop,
+          'action': 'switch',
+          'to': to ?? state.to,
+        },
         SwitchTap.wait => {'stop': stop, 'action': 'wait', 'menu': ?menu},
         _ => {'stop': stop, 'action': tap.name},
       },
@@ -653,7 +658,10 @@ class AccountsController extends ChangeNotifier {
           ..isOver = error == 'STALE_STOP';
         _changed();
       }
-      if (error == 'STALE_STOP' || _goesOn(error, action)) {
+      // Another account is offered by now: the agent's own frame says which.
+      if (error == 'STALE_OFFER' ||
+          error == 'STALE_STOP' ||
+          _goesOn(error, action)) {
         return (refused: null, error: null);
       }
       if (error == 'REFUSED') {

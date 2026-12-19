@@ -746,6 +746,10 @@ export function createSwitcher(deps: SwitchDeps): {
   message leaves. `stop: null` is a silent move: no message.
   - **Picked by name** (`named`: 4.18's pick, and part 6): `to` or nothing. Where a choice goes to the next account, a
     named one ends as `refused`, with its `why`.
+  - **A tap on a choice** (`by: 'tap'`, not `named`): `to` is the account its button named, and it goes there or nowhere.
+    Where another is next once its agent is at rest, or none is, nothing is copied, the choice is made again
+    (`SwitchDeps.offers`), and the row has that choice in place of the switch. Only where that still names `to`, as when
+    it just didn't answer, it is `refused` with `busy`. An automatic one takes the next one.
   - **Its agent works, or asks the person:** a named one waits for the turn's end and holds no place in the queue
     meanwhile. `turnEnded` wakes it, with one timer for the first that runs out: no polling. It ends after 30 minutes
     (`busy`), with the agent stopped or deleted, at `cancel`, or at a later ask of a `by` that goes first. One tap
@@ -754,11 +758,13 @@ export function createSwitcher(deps: SwitchDeps): {
   - order: `closeLimitMenu`, `settled`, identity and usage asked fresh, setup, copy, restart with that copy's `bytes`,
     then `say('Continue where you left off. Use the same models as before, subagents too.')` once, then `moved`;
   - `draft` and `commands` (more than `mayEnd`): nothing copied, nothing restarted, the choice stays with its `why`;
-  - the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before answers the
-    account `ask` then takes, in each of these cases, and leaves no record;
+  - automatic, the destination signed out meanwhile: the next one is taken; none left: `no_account`; `next` just before
+    answers the account `ask` then takes, in each of these cases, and leaves no record;
+  - a tap, with the order changed, `to` spent by its fresh reading, signed out or being taken off: nothing copied, nothing
+    restarted, no state of the switch's own; a tap on the new one then goes there;
   - **the destination at its limit by its fresh usage reading** (five-hour, weekly, or the week of the agent's model),
-    its last reading having shown room: nothing is copied there, it cools down to that reading's reset, and the next one
-    is taken; none left: `no_account`, the second line, nothing closed · another model's week does not stop it · no
+    its last reading having shown room: nothing is copied there, it cools down to that reading's reset, and an automatic
+    switch takes the next one; none left: `no_account`, the second line, nothing closed · another model's week does not stop it · no
     answer in 5 s: the last reading decides;
   - `changed` three times: three copies, then `busy`, nothing closed; `changed` once: one switch; the row names another
     session by then (a resume inside the engine): no second copy, the switch and its choice end, nothing closed;
@@ -1005,7 +1011,7 @@ export function createChoices(deps: ChoiceDeps): {
 | `accounts_add` | `{ engine, creationId }` for a new folder, `{ engine, path }` for one that is there | `{ account }` or 2.15's errors |
 | `accounts_remove` | `{ id }` | `{ ok }` or 2.15's errors |
 | `accounts_choices` | none | `{ choices: [{ agentId, state: AccountState, from: name, to: name, codex: boolean }] }` |
-| `accounts_switch`, a choice | `{ agentId, stop, action: 'switch' \| 'wait' \| 'dismiss' \| 'back', mayEnd?, menu? }` | `{ ok }` at once, or `STALE_STOP`, `UNSUPPORTED` |
+| `accounts_switch`, a choice | `{ agentId, stop, action: 'switch', to: id, mayEnd? }`, `to` the account its button named; `{ agentId, stop, action: 'wait' \| 'dismiss' \| 'back', menu? }` | `{ ok }` at once, or `STALE_STOP`, `STALE_OFFER`, `UNSUPPORTED` |
 | `accounts_switch`, picked by name | `{ agentId, to: id, mayEnd? }` (4.18); `{ agentId, action: 'cancel' }`; by label, 6.2 | `{ state: 'waiting' \| 'moving' }` at once, or `{ error: 'REFUSED', why, resetsAt?, commands? }`, `ALREADY_ON`, `NO_ACCOUNTS`, `NOT_YOURS`, `ALREADY`, `UNSUPPORTED` |
 | `accounts_sync` | 2.14 | 2.14 |
 
@@ -1043,7 +1049,9 @@ export function createChoices(deps: ChoiceDeps): {
     `wait` then has Claude Code wait too: `menu` is the rows of its limit menu as the app was told them, and the core's
     `question_response` types the second only where the pane shows those very rows (`waitAtLimitMenu`,
     `accounts/coreDoor.ts`). With no such menu, or another one by then, nothing is typed. `dismiss` never asks the engine
-    anything. `back` is for `lab_refused` alone. Such a conversation is not offered again. A tap on a choice that is no longer so is `STALE_STOP`; a second one is `ALREADY`.
+    anything. `back` is for `lab_refused` alone. Such a conversation is not offered again. A tap on a stop that is over is `STALE_STOP`; a second one is `ALREADY`.
+    `switch` without `to` is `INVALID_REQUEST`. With a `to` that the choice doesn't offer any more it is `STALE_OFFER`: nothing
+    is asked of the agent, a refusal that named the old account goes, and the row has the choice as it is now.
     Picked by name: `NOT_FOUND` for an agent that doesn't run or an account that isn't there.
   - **A turn's end** comes from the daemon's own push to tools (`agents_watch`), by one line for the agents whose switch has
     something to say (`accounts/turns.ts`): no new line in the core. What ended before an agent was followed is looked at.
@@ -1226,7 +1234,8 @@ The real Claude Code check it waited for has passed ([a person's check](#a-perso
   `accounts.spec.ts`.
 - **Code:** a frame part is not told to other services (`core/agentLife.ts` `view`), so the service posts to the
   devices' own listener. The devices read the names from `accounts_choices`, also as they start, through `openDaemon`,
-  and send a pick as `accounts_switch`, with `mayEnd`, the count of background commands the row's line says will stop.
+  and send a pick as `accounts_switch`, with `to`, the account the row named, and `mayEnd`, the count of background
+  commands its line says will stop.
   `codexQuota` and the plugin's report for a session in a pane go. `limitMenuAsked` stays: it is how the menu's row
   gives way, and a menu with no failed turn behind it keeps today's card. The dials of the person's other computers are
   3.8's. Devices that run in the core's process with no listener (a data folder too deep for a socket) lose the pane's
@@ -1251,7 +1260,7 @@ question, and no row in Needs you. So the plain row, with no choice, has the sam
 
 ```ts
 // On NoticePostCard: the card stands for a usage limit. `choice`: only when there is one.
-limit?: { choice?: { stop: string; mayEnd?: number; opts: { key: 'stop' | 'wait'; label: string }[] } }
+limit?: { choice?: { stop: string; to?: string; mayEnd?: number; opts: { key: 'stop' | 'wait'; label: string }[] } }
 // NoticePosts: a row made or changed. Nobody waits for its answers.
 row(card: NoticePostCard, restored: boolean): void
 ```
@@ -1264,8 +1273,10 @@ row(card: NoticePostCard, restored: boolean): void
   - **Changed** (another account to go to, its `why`): sent again, restored, so the same row has the new words. **Gone**
     (picked, waited, a message of the person's, the reset, ✕, the agent deleted): one `notice_close`, as for any card.
   - **The pick** is the request 3.4 sends here, asked of the agent's computer: `openDaemon(where, machineId)`,
-    `accounts_switch { agentId, stop, action, mayEnd?, menu? }`. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
-    take the row off here, and its home closes it everywhere. Any other answer, or none in 15 s, leaves it, with `Not
+    `accounts_switch { agentId, stop, action, to?, mayEnd?, menu? }`. `to`, with `switch`, is the account the row named as it
+    was picked, never a newer one: it goes there or nowhere. One pick of a row at a time. `ok`, `ALREADY` and `STALE_STOP`
+    take the row off here, and its home closes it everywhere. `STALE_OFFER` leaves it, with no line of its own: its home
+    sends the same row with the new words. Any other answer, or none in 15 s, leaves it, with `Not
     sent: <computer> did not answer.`
   - **Reply and ✕** on it go back as a card's do, `notice_answer`, and `answerNotice` looks among the limit rows too:
     Reply by `quotaPin`, its words as they are; ✕ takes the row from every dial, and the apps keep the choice.
@@ -1287,7 +1298,8 @@ row(card: NoticePostCard, restored: boolean): void
   pick asks the agent's computer once and this one never; two hosts pick: one switch, counted once, as `tap`, on the
   agent's computer, and both rows go; the second gets `ALREADY` or `STALE_STOP` and says nothing · waited, answered on
   the phone, the person's message, the reset: gone on every dial · the account to go to changes: the same row, new
-  label, no ring · the computer doesn't answer: the row stays with its line, and picks again · the menu first, then the
+  label, no ring · it changes just before the pick: the old `to` is sent, nothing is switched, and the row stays with the
+  new label · the computer doesn't answer: the row stays with its line, and picks again · the menu first, then the
   row, and the other way; the failed turn first, then the row, and the other way: one entry, one ring · a dial plugged
   in an hour later shows it without a ring · 12 agents stop in one second: 12 rows · no listener and a dial elsewhere:
   woken once, then told; no dial anywhere: not woken · a `limit` with a label of 42 bytes, three choices or a `stop`
@@ -1924,7 +1936,8 @@ Anthropic or OpenAI may see moving at a limit as avoiding it, and lock an accoun
   table's, from the answer's code; `--json` is `{ agent, result, from, account, code?, detail? }`, `result` one of
   `switched`, `already_there`, `went_back`, `refused`, and `waiting` or `switching` when it isn't over: then `next` is
   `harness wait <name>`. Of itself it is always `waiting`: how it ended reaches it as its next message (6.2). An `@` in
-  `--account` is refused before anything is sent, and no line repeats what was typed.
+  `--account` is refused before anything is sent, and no line repeats what was typed. A tap's rule is this one's already:
+  it goes to the account that was named, or nowhere.
 - **Red** (`switchCommand is not a function`): each line of the table from its code, with its exit and its `result` · a
   part 2 machine, whatever it answers to a label: `UNSUPPORTED` · no name in a pane: `self` and `by: 'agent'`; the
   caller's own name: the same · no name in a plain terminal, for an agent outside Harness and for a pane whose agent is
